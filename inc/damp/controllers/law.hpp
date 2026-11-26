@@ -51,8 +51,8 @@ namespace damp {
  * StateFeedforward, OutputInverse), which all run on constants when kRes is `constexpr`, MPC
  * (controllers/mpc.hpp), whose QP data stays in members and whose filter, when it has one, is on
  * constants, design::mhe's MHE (estimation/mhe.hpp), whose QP data stays in members, and
- * PIDController (controllers/pid.hpp: design::PIDGains::discretize), whose gains stay members,
- * settable at run time, in the narrowest mode a `constexpr` design's gains need.
+ * PIDController (controllers/pid.hpp: design::pid), whose gains stay members, settable at run
+ * time, in the narrowest mode a `constexpr` design's gains need.
  * design::kalman's Law also names its recursive filter, `Law<kRes, float>::Recursive`: the KalmanFilter
  * of the same model and noise, on the same constants when kRes is `constexpr`.
  *

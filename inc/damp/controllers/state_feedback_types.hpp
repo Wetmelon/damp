@@ -7,8 +7,9 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRWeights, IntegralAction; InputLimits and
- *        InputRateLimits in design/input_limits.hpp) and what it hands its runtime
+ * @brief The types of an LQ design: what it is given (LQRWeights, IntegralAction;
+ *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles in estimation/observer.hpp)
+ *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
  *        design/input_limits.hpp)
  *
@@ -22,9 +23,10 @@
 #include "damp/design/detail/config.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
-#include "damp/estimation/detail/placed_filter.hpp" // detail::pole_scalar
+#include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
@@ -140,41 +142,6 @@ struct LQRWeights {
     Matrix<NU, NU, T> R{};             ///< On the inputs u (positive definite)
     Matrix<NX, NU, T> N{};             ///< Cross term between x and u (default zero)
 };
-
-/**
- * @struct Poles
- * @brief The closed-loop poles of a placed design (design::state_feedback): the weights' slot,
- *        in place of LQRWeights
- *
- * `design::state_feedback(plant, Ts, Poles{-8.0, -12.0}, opts...)` places eig(A − B·K) where the
- * list says, by design::place's machinery (KNV, Ackermann for one input), and builds the same law
- * the LQ weights would, with every option: the result and its runtime are the LQ design's types.
- * The count is the plant's states plus the integrators of an IntegralAction, refused at compile
- * time otherwise; an InputDelay's delay states, which only hold inputs already sent, take theirs
- * at 0 (deadbeat), and a disturbance spec's states none, since the target cancels them.
- *
- * The list is in the plant's own time domain, as design::place takes it: rad/s (s-plane) on the
- * sampled form, mapped to z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as
- * adjacent conjugate pairs, `Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}`, and a
- * real one converts, `Poles{-5.0, -5.0}`. The count and the scalar are deduced from the entries,
- * with bare braces (a deduction guide over the C array): the first entry's scalar, real or
- * complex, is the list's.
- *
- * @tparam N The poles listed
- * @tparam T Their scalar (the plant's, or converted to it)
- */
-template<size_t N, typename T = double>
-struct Poles {
-    using option_kind = kind::Weights;  ///< Its kind of design option
-    static constexpr size_t listed = N; ///< The poles it lists
-    static_assert(damp::is_floating_point_v<T>, "A pole is a floating-point number or a damp::complex of one: Poles{-5.0, -5.0}, Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}.");
-
-    damp::complex<T> poles[N]{}; ///< The closed-loop poles, adjacent conjugate pairs
-};
-
-/** @brief Poles{p, …}: the count from the list, the scalar from its first entry. */
-template<typename P, typename... Rest>
-Poles(P, Rest...) -> Poles<1 + sizeof...(Rest), typename detail::pole_scalar<P>::type>;
 
 /** @brief The spec of a law's gain: LQRWeights for the LQ gain, or Poles for a placed one. The weights are an argument, never an option. */
 template<typename W>
