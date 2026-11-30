@@ -17,6 +17,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
+#include "damp/design/poles.hpp" // detail::pole_scalar, detail::pole_list
 #include "damp/design/status.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp" // KalmanResult; the model's Domain, sampled_model and delays come with it
@@ -27,28 +28,6 @@
 namespace damp {
 namespace design {
 namespace detail {
-
-/** @brief The scalar of a pole as written: a floating-point number is its own. */
-template<typename P>
-struct pole_scalar {
-    using type = P; ///< The number's type
-};
-
-/** @brief A damp::complex: its parts'. */
-template<typename U>
-struct pole_scalar<damp::complex<U>> {
-    using type = U; ///< The parts' type
-};
-
-/** @brief A list of poles in the scalar @p T, as the placement takes them. */
-template<typename T, size_t N, typename U>
-[[nodiscard]] constexpr damp::array<damp::complex<T>, N> pole_list(const damp::complex<U> (&poles)[N]) {
-    damp::array<damp::complex<T>, N> out{};
-    for (size_t i = 0; i < N; ++i) {
-        out[i] = damp::complex<T>(poles[i]);
-    }
-    return out;
-}
 
 /** @brief The poles of a placed gain or filter, in the plant's scalar: the gain's or the filter's, and the design adds 0 for the delay states. */
 template<size_t N, typename T>
