@@ -37,7 +37,7 @@ u = law.step(r, y);                                                  // the tick
 
 | Family | `Law<kRes, T>` of a `constexpr` kRes | `::Constant` | `::Dense` | kRes made at start-up |
 | --- | --- | --- | --- | --- |
-| SISO laws (PID, PR, lead-lag, repetitive, SMC, STSMC, ADRC, ESC, Smith) | The design's structure (mode, resonators, sections, buffer, delay states), gains as members, `set_gains` within that structure | Same structure, gains constants of the type, no `set_gains` | The family's runtime, which any design of the same shape fits | `Law` is the runtime; `::Dense` names it; `::Constant` refused. Repetitive: no start-up `Law` |
+| SISO laws (PID, PR, lead-lag, repetitive, SMC, STSMC, ADRC, ESC, Smith) | The design's structure (mode, resonators, sections, buffer, delay states), gains as members, `set_gains` within that structure | Same structure, gains constants of the type, no `set_gains` | The family's runtime, which any design of the same shape fits | `Law` derives from the runtime, `::Dense`, and takes one of its shape assigned; `::Constant` refused. Repetitive: the buffer its call names, `design::repetitive<MaxPeriod>` |
 | LQ (`state_feedback`) | `StateFeedback` holding only the design's nonzeros (K, the integral maps, the target's maps, the demand terms) as members, each product skipping the exact zeros; `set_gains(K)` and `set_gains(res)` within that pattern | The same pattern, the values constants of the type, no `set_gains` | `StateFeedback` with dense members: any design of the same shape fits | `Law` is the runtime with members; `::Dense` names it; `::Constant` refused |
 | MPC | With a filter: the filter's nonzeros as members (retuned through `law.estimator`), the QP data in members. On the measured state: members | With a filter: the filter on constants, the QP data in members. On the measured state: the `Law` itself | `MPC` with members | members; `::Constant` refused |
 | Observers (`observer`, `kalman`, any gain spec), `eso`, the model inverses | The model's and the gain's nonzeros as members; `set_gains(res)` (and an observer's `set_gain(M)`) within that pattern | The same pattern, constants of the type | The runtime with dense members | members; `::Constant` refused |
@@ -133,11 +133,11 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `InputLimits<NU, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[NU]`, `T upper[NU]` (an end left out: unbounded) | Written flat, one entry per input: `InputLimits{.lower = {-12.0}, .upper = {12.0}}`. Entry count ≠ the plant's inputs: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter` |
 | `InputRateLimits<NU, T>` | same | `T lower[NU]`, `T upper[NU]`, per period (left out: unbounded) | As `InputLimits`. Units of u per sample, not per second |
 | `DemandLimit<M, T>` | [toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp) | `size_t state` (required), `size_t outer[M]`, `T lower` (−max), `T upper` (+max) | `.state` a plant state not among its own `.outer`; `.outer` indices < NX + NI, each once, M ≥ 1 (compile); box valid. Else `invalid_parameter` |
-| `IntegralAction<TQ, T>` | [controllers/state_feedback_types.hpp](../inc/damp/controllers/state_feedback_types.hpp) | `TQ Q` (required), `array<size_t, NI> outputs` (0 … NI − 1: every output when NI = NY; required when NI < NY), `Bounds<NI, T> limits` (unbounded), `T tracking_time` (0) | See `state_feedback`. Inside a template clang does not deduce `.Q` from a literal (llvm #114870): name the type, `IntegralAction<double>{.Q = 80.0}` |
+| `IntegralAction<TQ, T, NL>` | [controllers/state_feedback_types.hpp](../inc/damp/controllers/state_feedback_types.hpp) | `TQ Q` (required), `Bounds<NI, T> limits` (unbounded), `T tracking_time` (0), `size_t outputs[NL]` (last; left out, NL = 0: every output, which needs NI = NY) | No list with NI ≠ NY, or a list of other than NI: compile error. See `state_feedback`. Inside a template clang does not deduce `.Q` from a literal (llvm #114870): name the type, `IntegralAction<double>{.Q = 80.0}`, and with a list `IntegralAction<double, double, 1>{…}` |
 | `TrackedOutputs<NZ>` | [design/steady_state_target.hpp](../inc/damp/design/steady_state_target.hpp) | `size_t outputs[NZ]`; `TrackedOutputs{}` (NZ = 0) lists none: every output | Each index < NY, once (`bad_weights`); NZ (or NY for none listed) ≤ NU (compile) |
 | `InputDisturbance<NZ>` | [design/disturbance.hpp](../inc/damp/design/disturbance.hpp) | `size_t outputs[NZ]` (none: every measured output held) | d adds to u: B_d = B, C_d = D, one per input |
 | `OutputDisturbance<NZ>` | same | as above | A bias on each reading: B_d = 0, C_d = I, one per output |
-| `PlantDisturbance<NZ>` | same | as above | B_d = G, C_d = H, one per column of G; needs NV == NW (compile) |
+| `PlantDisturbance<NZ>` | same | as above | B_d = G, C_d = H, one per column of G; needs a plant that names both, NV == NW > 0 (compile) |
 | `CustomDisturbance<NX, NY, ND, NZ, T>` | same | `Matrix<NX, ND> Bd`, `Matrix<NY, ND> Cd` (left out: NY = 0, C_d = 0), `size_t outputs[NZ]` | Sizes and scalar the plant's (compile); not finite: `bad_weights`. B_d in the plant's time domain |
 | `NoDisturbance` | same | none | The default: the plain filter on x |
 | `MeasuredDisturbance<NX, NM, T>` | same | `Matrix<NX, NM> Bd` | NX rows, the plant's scalar (compile); not finite: `bad_weights`. B_d in the plant's time domain; it enters the plant, not delay states or readings |
@@ -157,7 +157,7 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `DerivativeFilter<T>` | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp) | `T Tf` (0: unfiltered) [s] | Finite ≥ 0, else `invalid_parameter` |
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | same | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the I term in u's units | tracking_time finite ≥ 0; limits a box. Else `invalid_parameter` |
-| `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, or h·ω₀·Ts ≥ π: `invalid_parameter`. Duplicates and order are not checked |
+| `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
 
@@ -338,8 +338,8 @@ A section's coefficients not finite → `invalid_parameter`.
 [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp)
 
 ```cpp
-design::repetitive(const RepetitiveSpec<T>& spec, T Ts);              // → RepetitiveResult<T, 0>: scalar robustness filter
-design::repetitive_binomial<M>(const RepetitiveSpec<T>& spec, T Ts);  // → RepetitiveResult<T, M>: binomial filter, 2M + 1 taps
+design::repetitive<MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts);              // → RepetitiveResult<T, 0, MaxPeriod>: scalar robustness filter
+design::repetitive_binomial<M, MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts);  // → RepetitiveResult<T, M, MaxPeriod>: binomial filter, 2M + 1 taps
 ```
 
 ```cpp
@@ -353,15 +353,16 @@ No trailing options: the law is a plug-in added to another law's command, clampe
 | Parameter | Type (default) | Meaning, units | Constraints → refusal |
 | --- | --- | --- | --- |
 | `spec.w0` | `T` (required) | [rad/s] Fundamental; N = round(2π/(ω₀·Ts)) samples per period | N ≥ 2 → else `invalid_parameter` |
-| `spec.gain` | `T` (1) | k_rc, the learning gain | 0 < k ≤ 2 |
+| `spec.gain` | `T` (1) | k_rc, the learning gain | 0 < k ≤ 2 (how much of it is stable is the plant's) |
 | `spec.q` | `T` (1) | The robustness filter's DC gain | 0 < q ≤ 1 (+ rounding slack) |
 | `spec.lead` | `size_t` (0) | m, phase-lead samples | m + M < N |
 | `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time` |
 | `M` | template | Binomial half-width; taps q·C(2M, M + i)/4^M | |
+| `MaxPeriod` | template (0) | The buffer a design made at start-up runs on, N + M at most | N + M > MaxPeriod (when > 0) → `invalid_parameter` |
 
 #### Output
 
-`RepetitiveResult<T = double, size_t MaxQHalf = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead, q_half, q_side}`, `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`.
+`RepetitiveResult<T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead, q_half, q_side}`, `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`, `period_max = MaxPeriod`.
 
 #### Runtime
 
@@ -370,7 +371,7 @@ No trailing options: the law is a plug-in added to another law's command, clampe
 - Ticks: `step(e)`, `track(u, e)`, `back_calculate(u_sat, u_ff = 0)`.
 - State: `last_command()`, `config()`, `valid()`, `reset()`. No limits, no `gains()`/`set_gains()`.
 
-`Law<kRes, T>`: `constexpr` kRes only, a `RepetitiveController<max(2, period + q_half), T, M>`; `::Constant` its tuning constants; `::Dense` the same buffer with members. A design made at start-up has no `Law` and runs as `RepetitiveController<MaxPeriod, T, M> rc{res}`.
+`Law<kRes, T>` of a `constexpr` kRes: a `RepetitiveController<max(2, period + q_half), T, M>`; `::Constant` its tuning constants; `::Dense` the same buffer with members. Of a design made at start-up: the `RepetitiveController<MaxPeriod, T, M>` its call names, `design::repetitive<MaxPeriod>(…)` (none named does not compile, and says so); `::Constant` refused.
 
 ### `design::smc`
 
@@ -391,7 +392,7 @@ constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0
 | --- | --- | --- | --- | --- |
 | `gains.lambda` | `T` | [1/s] surface slope, s = λe + ė | ✓ | > 0 |
 | `gains.k` | `T` | Switching gain, above the bound on the lumped disturbance on ÿ | ✓ | > 0 |
-| `gains.b0` | `T` | Input gain of ÿ = f + b₀u | ✓ | > 0 |
+| `gains.b0` | `T` | Input gain of ÿ = f + b₀u (< 0: a reverse-acting plant, the relay k/b₀ turned around) | ✓ | Finite ≠ 0 |
 | `gains.phi` | `T` | Boundary layer φ (0: sign(s), > 0: sat(s/φ)) | | ≥ 0 |
 | `Ts` | `T` | [s] | ✓ | Finite > 0 → `invalid_sample_time` |
 
@@ -469,7 +470,7 @@ constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3
 | `NX` | template | Plant order | ✓ | 1 or 2 (compile) |
 | `gains.wc` | `T` | [rad/s] Controller bandwidth: Kp = ωc (NX = 1) or ωc², K_d = 0 or 2ωc | ✓ | Finite > 0 → `invalid_parameter` |
 | `gains.wo` | `T` | [rad/s] Observer bandwidth: every ESO pole at −ω_o | ✓ | Finite > 0 |
-| `gains.b0` | `T` | b₀ in y⁽ⁿ⁾ = f + b₀u | ✓ | Finite > 0 |
+| `gains.b0` | `T` | b₀ in y⁽ⁿ⁾ = f + b₀u (< 0: a reverse-acting plant, as `design::eso` takes it) | ✓ | Finite ≠ 0 |
 | `Ts` | `T` | [s] | ✓ | Finite > 0 → `invalid_sample_time` |
 
 Then `design::eso`'s refusals of its observer (ω_o·Ts below eps, a β overflow, Φ, Γ or L not finite → `invalid_parameter`).
@@ -557,7 +558,7 @@ constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0},
 | `model` | `FOPDT<T>{K, L, tau}` | The delay-free plant K/(τs + 1); the dead time is `delay` | K, τ | K finite ≠ 0, τ > 0; L must be 0 → `invalid_parameter` |
 | `Ts` | `type_identity_t<T>` | [s] | ✓ | Finite > 0 → `invalid_sample_time` |
 | `delay` | `InputDelay<N, S>` | θ [s] in N delay states | ✓ | A scalar `S` (compile); 0 ≤ θ ≤ N·Ts → `invalid_parameter` |
-| `primary` | a PID rule, `Parallel<T>` or `Standard<T>` | The primary law, designed by `design::pid` on FOPDT{K, 0, τ}, or the gains given | | `SIMC` (τ_c > 0 since L = 0); `AMIGO` is refused (L = 0 → `invalid_parameter`); `LoopShape`, `PolePlacement`, `Poles` do not compile on an FOPDT |
+| `primary` | a PID rule, `Parallel<T>` or `Standard<T>` | The primary law, designed by `design::pid` on FOPDT{K, 0, τ}, or the gains given | | `SIMC` (τ_c > 0 since L = 0); `AMIGO`, which needs L > 0, does not compile here, and says so; `LoopShape`, `PolePlacement`, `Poles` do not compile on an FOPDT |
 
 Model gains not finite or 0 → `invalid_parameter`; then the primary's `PIDResult::status`.
 
@@ -606,7 +607,7 @@ constexpr auto oflqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}},
                                               KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
 ```
 
-The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`) an LQG; both an LQGI; a filter and a disturbance model option an OFLQG. A `MeasuredDisturbance` adds to any of them. With no `TrackedOutputs`, disturbance model option or `IntegralAction`, the law is a regulator and takes no r.
+The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`) an LQG; both an LQGI; a filter and a disturbance model option an OFLQG. A `MeasuredDisturbance` adds to any of them, an LQI or LQGI with at most NU integrators (with more, no steady state holds them under d, and it does not compile). With no `TrackedOutputs`, disturbance model option or `IntegralAction`, the law is a regulator and takes no r.
 
 #### Inputs
 
@@ -629,7 +630,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | `InputLimits` | The command is clamped into them per input; integrators, filter and delay states hold against or run on the clamped command. `limits.input` | NU entries per end | Not a box → `invalid_parameter` |
 | `InputRateLimits` | The move is clamped about u_prev (back_calculate's u_sat − u_ff, else the last command), then into the `InputLimits`, which win where the boxes do not meet. `limits.input_rate` (NDU = NU) | NU entries per end | Not a box → `invalid_parameter` |
 | `DemandLimit{.state, .outer, .lower, .upper}` | Clamps what the gain's outer terms (plant states 0…NX−1, then integrators NX…NX+NI−1) ask of x_state, as a deviation from the reference point. A heuristic: nothing certifies the loop while it binds. `limits.demand` | M ≥ 1 | Bad state, index, repeat or box → `invalid_parameter` |
-| `IntegralAction{.Q, .outputs, .limits, .tracking_time}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range, repeated, or left out with NI < NY → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged` |
+| `IntegralAction{.Q, .limits, .tracking_time, .outputs}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range or repeated → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged`. `.outputs` left out with NI ≠ NY, or listing other than NI, does not compile |
 | `TrackedOutputs{{i…}}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
 | Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `CustomDisturbance` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles), error dynamics not stable → `not_stabilizable` (ObserverGain); the target's statuses |
 | `MeasuredDisturbance{.Bd}` | The target is the steady state under d; a filter takes d as a known input after u; the runtime takes d after r. The gain is unchanged | Bd NX × NM in the plant's scalar; a regulator with NY > NU needs a `TrackedOutputs` | Bd not finite → `bad_weights`; no unique steady state → `singular` |
@@ -654,7 +655,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | `integral` | `IntegralDesign{Ci, Ci_x, Ci_u, step, unwind}` or empty | With an `IntegralAction` |
 | `target` | `SteadyStateTargetResult` or empty | With `TrackedOutputs`, a disturbance model option or a `MeasuredDisturbance` |
 | `limits` | `StateFeedbackLimits<NX, NU, T, NI, ND, NDU>{input, input_rate, integral, demand, disturbance}` | The limits the law starts with; `disturbance` (on d̂) unbounded, the runtime's to set |
-| `tracking_time` | `T` or empty | With an `IntegralAction` |
+| `tracking_time` | `T` or empty | With an `IntegralAction`; the runtime's `tracking_time()`, a new one through `set_gains(res)` |
 | `fade_time` | `T` or empty | With a `Handover` |
 | `success`, `status` | | Plus `operator bool`, `.as<U>()`, `state_gain()`, `delay_gain()`, `integral_gain()`, `is_stable()`, `to_ss()` |
 
@@ -683,8 +684,8 @@ m is the plant state (with its input-delay states) on a measured-state law, y th
 
 - Ticks: `update(m)`, `predict()`, `back_calculate(u_sat, u_ff = {})`. `step` is predict, update, control. `track` is void and solves the law's memory so that `control` here returns u.
 - Limits: `limits()`, `set_limits(lim)` (false, nothing changed, for a box that is not one or an invalid demand limit; a `constexpr` design's `Law` refuses another demand limit).
-- State: `last_command()`, `applied()` (with integrators, a filter or an `InputDelay`), `state_estimate()` (filter), `disturbance_estimate()` (disturbance model option), `getK()` (by value), `valid()`, `reset()`; public members `estimator`, `integral`, `K`, `target`, `tracking_time`. No `gains()`/`set_gains()`.
-- Gains: `gains()`; `[[nodiscard]] bool set_gains(K)` (recomputes the integrators' unwind map from K) and `set_gains(res)` (a redesign of the same shape, its filter included); false, nothing changed, for a failed design, a non-finite entry, an unwind map that cannot be formed, or on the default `Law` a nonzero where the design has an exact 0. `::Constant` has no `set_gains`.
+- State: `last_command()`, `applied()` (with integrators, a filter or an `InputDelay`), `state_estimate()` (filter), `disturbance_estimate()` (disturbance model option), `tracking_time()` (with integrators), `getK()` (by value), `valid()`, `reset()`; public members `estimator`, `integral`, `K`, `target`.
+- Gains: `gains()`; `[[nodiscard]] bool set_gains(K)` (recomputes the integrators' unwind map from K) and `set_gains(res)` (a redesign of the same shape, its filter and tracking time included); false, nothing changed, for a failed design, a non-finite entry, a tracking time below 0 or not finite, an unwind map that cannot be formed, or on the default `Law` a nonzero where the design has an exact 0. `::Constant` has no `set_gains`.
 - `Law<kRes, T>` of a `constexpr` design: K, the integral maps, the target's maps and the demand terms hold only their nonzeros; `::Constant` holds them as constants; `::Dense` is this `StateFeedback` with dense members.
 
 ### `design::steady_state_target`
@@ -787,7 +788,7 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 
 #### Output
 
-`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `observer` (the filter, `design::observer`'s result, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
+`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `observer` (the filter, `design::observer`'s result, or empty), `target`, `limits`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`. `limits` is the `MPCLimits<NU, NXC, NYC, T, ND, NDU>{input, input_rate, output, state, disturbance}` the law starts with, as every result holds them (`disturbance` unbounded, the runtime's; none on a refused design); limits edited there before deploying rewrite the QP's bounds as `set_limits` does, and ones it would refuse leave the law invalid. `res.mpc.constraints.limits` is the QP's own copy.
 
 `design::suggest_mpc_horizon(sys, settle_time_constants = 4)` and `(settling_time, Ts)` give advisory NP and NC.
 
