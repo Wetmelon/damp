@@ -692,6 +692,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto given = disturbance_channels(spec, sys, m.law, Ts);
     const auto ch = on_late_readings(spec, given, sys, Ts, delay); // d on a late reading as it was when taken
+    if (!finite_channels(given) || !finite_channels(ch)) {
+        return Model{.status = DesignStatus::bad_weights}; // a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
+    }
     if (!augment_detectable(m.law.A, m.law.C, ch.Bd, ch.Cd)) {
         return Model{.status = DesignStatus::not_detectable};
     }
@@ -894,7 +897,7 @@ consteval void refuse_kalman_noise() {
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     using Disturbance = option_t<kind::Disturbance, NoDisturbance, Opts...>;

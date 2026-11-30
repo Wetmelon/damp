@@ -255,7 +255,12 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
             }
         }
     } else {
-        const auto ch = on_late_readings(spec, disturbance_channels(spec, sys, m.law, Ts), sys, Ts, delay); // kalman_design's channels
+        const auto given = disturbance_channels(spec, sys, m.law, Ts);
+        const auto ch = on_late_readings(spec, given, sys, Ts, delay); // kalman_design's channels
+        if (!finite_channels(given) || !finite_channels(ch)) {
+            out.status = DesignStatus::bad_weights; // a CustomDisturbance's B_d or C_d not finite, as kalman_design refuses it
+            return out;
+        }
         out.law = disturbance_augment<NWK>(m.law, ch.Bd, ch.Cd, h);
         if constexpr (D == Domain::plant) {
             out.law.G.template block<NXE, NW>(0, 0) = m.law.G;

@@ -10,15 +10,16 @@
  * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
  * A disturbance model is an option recognized by type among design::steady_state_target's
- * options, and the disturbance option of design::kalman, design::state_feedback and design::mpc with a KalmanNoise: ND integrating
+ * options, and the disturbance option of design::observer (and design::kalman), design::mhe, and design::state_feedback and design::mpc with a filter: ND integrating
  * disturbances d_{k+1} = d_k enter the filter's model through B_d and the readings through C_d.
  * A disturbance model's .outputs are the ones the target holds at r, every measured output when it lists none,
  * and at most one per input: a longer list, or none on a plant with more outputs than inputs,
  * does not compile. On readings that arrive late (OutputDelay) d is a state of the plant held
  * over the period, so each reading holds d as it was when the reading was taken (held_channel);
  * an InputDisturbance's adds to u, which the model carries there. A MeasuredDisturbance is the other kind, an input the
- * law reads each tick: the option of design::state_feedback, design::mpc, design::kalman and
- * design::steady_state_target, alone or beside a disturbance model, whose d̂ then estimates only
+ * law reads each tick: the option of design::state_feedback, design::mpc, design::observer (and
+ * design::kalman), design::mhe and design::steady_state_target, alone or beside a disturbance
+ * model, whose d̂ then estimates only
  * what it does not measure.
  */
 
@@ -26,6 +27,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/options.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -85,7 +87,8 @@ struct OutputDisturbance<0> {
 
 /**
  * @brief The plant's own disturbance channel: B_d = G and C_d = H, one disturbance per column of
- *        G (H needs as many columns).
+ *        G (H needs as many columns), on a plant that names both (NV = NW > 0; else it does not
+ *        compile, as the noise convention G = I is not a channel).
  *
  * For a plant whose G and H describe how an unmeasured force enters the dynamics and the
  * sensors (a force on the carriage that an accelerometer also reads). The process and
@@ -149,13 +152,14 @@ struct CustomDisturbance<NX, NY, ND, 0, T> {
  *        plant's state through @c Bd (a load torque, a feed rate, the ambient temperature), read
  *        each tick.
  *
- * A trailing option of design::state_feedback, design::mpc, design::kalman and
- * design::steady_state_target. The law's target is the steady state under it, steady_state_target's
+ * A trailing option of design::state_feedback, design::mpc, design::observer (and design::kalman),
+ * design::mhe and design::steady_state_target. The law's target is the steady state under it, steady_state_target's
  * with the same options (target_d per unit [d̂; d]): u = u_t(r, d) − K·(x − x_t(r, d)) on an LQ law
  * and the QP posed about that target on an MPC, which also holds d over its horizon; the runtime
  * takes it each tick, after the reference and its feedforward: control(r, d),
  * control(r, x_ref, u_ref, d), step(r, d, m), step(r, x_ref, u_ref, d, m). A filter (a
- * KalmanNoise) takes it as a known input after u, its model's B being [B, B_d] and its noise
+ * KalmanNoise, ObserverPoles or an ObserverGain; an MHE's window) takes it as a known input after
+ * u, its model's B being [B, B_d] and its noise
  * unchanged, so beside a disturbance model its d̂ estimates only the part of a load that is not
  * measured.
  *
@@ -213,6 +217,13 @@ struct DisturbanceChannels {
     Matrix<NY, ND, T>  Cd{};   ///< Into the readings
     Matrix<NX, ND, T>  Bd_c{}; ///< Into the continuous plant (Van Loan of the random walk)
 };
+
+/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::bad_weights, as steady_state_target does. */
+template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
+[[nodiscard]] constexpr bool finite_channels(const DisturbanceChannels<NX, NXE, NY, ND, T>& ch) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    return mat::all_of(ch.Bd, finite) && mat::all_of(ch.Cd, finite) && mat::all_of(ch.Bd_c, finite);
+}
 
 /**
  * @brief Where a disturbance d held over the period enters the model a design is on, d entering
@@ -377,15 +388,25 @@ inline constexpr size_t disturbance_states = [] {
 
 /**
  * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
- *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor).
+ *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor), and a
+ *        PlantDisturbance on a plant that names its G and H (NW > 0 columns of each). A plant that
+ *        names none has its noise read on every state (G = I) by a filter's design and none at all
+ *        by steady_state_target's, so the channel would be NX disturbances in one and none in the
+ *        other.
  * @return It is
  */
-template<size_t NX, size_t NY, typename T, typename... Opts>
+template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 consteval bool check_disturbance() {
     using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
     constexpr bool fits = !DisturbanceSpec<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
+    constexpr bool named = !instance_of<Spec, PlantDisturbance> || (NW > 0 && NV == NW);
     static_assert(fits, "A CustomDisturbance is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
-    return fits;
+    static_assert(
+        named,
+        "PlantDisturbance is the plant's own channel, B_d = G and C_d = H: a plant that names both, StateSpace<NX, NU, NY, T, NW, NV> with NV = NW > 0. "
+        "On a plant that names neither, give the channel: CustomDisturbance{.Bd = ..., .Cd = ...}."
+    );
+    return fits && named;
 }
 
 /**
@@ -458,8 +479,8 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
         }
         if (plant.Ts == T{0}) {
             // plant.A has already been sampled, so the exponential fails only on a non-finite B_d; it is
-            // carried into Bd, which design::kalman refuses (not_detectable) and steady_state_target
-            // refuses (invalid_parameter).
+            // carried into Bd, which every design refuses with bad_weights (finite_channels; the
+            // target's measured and held channels).
             const auto d = ::damp::detail::discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
             out.Bd.template block<NX, ND>(0, 0) = d ? d->B : spec.Bd;
         } else {

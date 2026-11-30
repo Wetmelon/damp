@@ -36,6 +36,7 @@
 #include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/observer.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -319,6 +320,24 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).success);
         //! C_d left out (NY 0) is C_d zero on the plant's outputs: the same target.
         CHECK(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d == design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d);
+    }
+
+    TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with bad_weights by every filter design, as by the target") {
+        //! steady_state_target said bad_weights; the filter designs said whatever the NaN met first.
+        volatile double                            zero = 0.0;
+        const double                               nan = zero / zero; // at run time, so the guard is not folded
+        const design::CustomDisturbance            bad_bd{.Bd = Matrix<2, 1>{{0.0}, {nan}}, .Cd = Matrix<1, 1>{{0.0}}};
+        const design::CustomDisturbance            bad_cd{.Bd = Matrix<2, 1>{{0.0}, {1.0}}, .Cd = Matrix<1, 1>{{nan}}};
+        const design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 0.1};
+        const design::LQRWeights<2, 1>             w{.Q = Matrix<2, 2>::identity(), .R = Matrix<1, 1>{{1.0}}};
+        for (const auto& bad : {bad_bd, bad_cd}) {
+            CHECK(design::kalman(mass_spring(), kTs, noise, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::kalman(kPlantD, noise, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::observer(mass_spring(), kTs, {-20.0, -25.0, -30.0}, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::observer(kPlantD, design::ObserverGain{.M = Matrix<3, 1>{{0.5}, {1.0}, {0.1}}}, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::state_feedback(mass_spring(), kTs, w, noise, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::steady_state_target(mass_spring(), kTs, bad).status == design::DesignStatus::bad_weights);
+        }
     }
 
     TEST_CASE("a discrete plant with a non-finite entry is refused, as a continuous one is") {
