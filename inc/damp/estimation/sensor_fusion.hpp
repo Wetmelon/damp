@@ -10,7 +10,7 @@
  * @brief Orientation estimation filters for IMU sensor fusion
  *
  * Provides several filters of increasing sophistication:
- *   - ComplementaryFilter: simple α-blend of gyro and accelerometer
+ *   - ComplementaryFilter: simple α-blend of gyro and accelerometer (ComplementaryFilter<T, T>: one scalar from a reading and its rate)
  *   - MadgwickFilter: gradient-descent AHRS (accel + mag)
  *   - MahonyFilter: nonlinear complementary filter with PI correction
  *   - ESKFOrientationFilter: Tier-3 attitude ESKF (IMU NY=3 or MARG NY=6)
@@ -37,14 +37,62 @@
 
 namespace damp {
 
+namespace detail {
+
 /**
- * @brief Simple complementary filter for orientation estimation
+ * @brief A complementary filter's blend over one tick: α = τ/(τ + dt), the share the propagated
+ *        estimate keeps; 0 (follow the reading) when τ + dt is not finite and positive
+ */
+template<typename T>
+[[nodiscard]] constexpr T complementary_alpha(T tau, T dt) {
+    const T den = tau + dt;
+    return damp::finite_positive(den) ? (tau / den) : T{0};
+}
+
+} // namespace detail
+
+/**
+ * @brief Complementary filter: a fast, drifting rate fused with a slow, absolute reading,
+ *        crossing over at 1/τ
+ *
+ * One law on two kinds of estimate. Each tick propagates the estimate with the rate over dt and
+ * blends it toward what the reading says by 1 − α, α = τ/(τ + dt):
+ *
+ *     x ← α·(x ⊕ rate·dt) + (1 − α)·reading
+ *
+ * so the rate is high-passed and the reading low-passed at the same crossover 1/τ, whatever the
+ * sample rate. Larger τ trusts the rate longer. The first usable reading seeds the estimate (no
+ * start-up ramp from zero or the identity), reset() waits for the next one, and a reading that
+ * cannot be used (not finite, or an accelerometer that reads nothing) skips the blend: the rate
+ * alone carries the estimate that tick.
+ *
+ * - `ComplementaryFilter<T>` (Estimate = Quaternion<T>, the default) estimates an orientation
+ *   from an accelerometer's tilt and a gyro's rates: step(accel, gyro, dt), orientation().
+ * - `ComplementaryFilter<T, T>` estimates one scalar from an absolute reading and its rate: a
+ *   tilt angle from an inclinometer and one gyro axis, an altitude from a barometer and a
+ *   vertical speed. step(measurement, rate, dt), value().
+ *
+ * For a gain on the orientation error and a gyro-bias estimate use @ref MahonyFilter (the
+ * nonlinear complementary filter on SO(3)); for a covariance, @ref ESKFOrientationFilter.
+ *
+ * @see "A Comparison of Complementary and Kalman Filtering" (Higgins, 1975), IEEE Trans. Aerospace and Electronic Systems 11(3)
+ * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony et al., 2008)
+ *
+ * @tparam T        Scalar type (default: float)
+ * @tparam Estimate What the filter estimates: Quaternion<T> (default) or T
+ */
+template<typename T = float, typename Estimate = Quaternion<T>>
+class ComplementaryFilter;
+
+/**
+ * @brief Complementary filter for orientation: gyro rates fused with the accelerometer's tilt
  *
  * Blends gyroscope integration (high-frequency) with accelerometer tilt
  * (low-frequency), crossing over at 1/τ: each tick slerps toward the accelerometer
- * tilt by dt/(τ + dt), i.e. α = τ/(τ + dt) as in the scalar @ref Complementary, so
+ * tilt by dt/(τ + dt), i.e. 1 − α as in the scalar ComplementaryFilter<T, T>, so
  * the crossover does not depend on the sample rate. Yaw is carried by the gyro
- * alone (the accelerometer does not observe it).
+ * alone (the accelerometer does not observe it). The first usable accelerometer reading sets
+ * the tilt outright, and reset() returns to the identity and waits for the next.
  *
  * Conventions (shared by @ref MadgwickFilter and @ref MahonyFilter):
  * @c orientation() is body → world (@c q.rotate(v_body) is in the world frame,
@@ -55,10 +103,11 @@ namespace damp {
  *
  * @tparam T Scalar type (default: float)
  */
-template<typename T = float>
-class ComplementaryFilter {
+template<typename T>
+class ComplementaryFilter<T, Quaternion<T>> {
     T             tau{static_cast<T>(0.5)};
     Quaternion<T> q{Quaternion<T>::identity()};
+    bool          seeded{false};
 
 public:
     constexpr ComplementaryFilter() = default;
@@ -70,13 +119,13 @@ public:
      * @brief One tick: integrate @p gyro over @p dt, then blend toward the accelerometer tilt
      *
      * A zero or non-finite @p accel skips the blend (gyro only), as the
-     * @ref ESKFOrientationFilter accel gate does.
+     * @ref ESKFOrientationFilter accel gate does. The first usable one takes its tilt outright.
      */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
         q = q.integrate_body_rates(gyro, dt);
 
         const T a_mag = accel.norm();
-        if (!(a_mag > T{0}) || !damp::isfinite(a_mag)) {
+        if (!damp::finite_positive(a_mag)) {
             return;
         }
 
@@ -91,12 +140,84 @@ public:
         const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q).yaw();
         const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
 
-        const T den = tau + dt;
-        const T weight = (den > T{0}) ? (dt / den) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
+        const T weight = seeded ? (T{1} - detail::complementary_alpha(tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
+        seeded = true;
         q = Quaternion<T>::slerp(q, q_accel, weight).normalized();
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief Back to the identity; the next usable accelerometer reading sets the tilt again. τ stays. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        seeded = false;
+    }
+};
+
+/**
+ * @brief Scalar (1-D) complementary filter: an absolute reading fused with its rate
+ *
+ * The classic two-input sensor blend: high-pass an integrated *rate* signal
+ * (low drift, but accumulates error) and low-pass an *absolute* measurement
+ * (no drift, but noisy), crossing them over at `1/τ`:
+ *
+ *   y ← α·(y + rate·dt) + (1−α)·measurement,   α = τ / (τ + dt).
+ *
+ * The textbook example is tilt from a gyro (`rate`) and accelerometer
+ * (`measurement`); also altitude from baro + vertical speed, etc. For full
+ * 3-D orientation use ComplementaryFilter<T> (on a quaternion) or @ref MahonyFilter.
+ *
+ * The first finite measurement seeds the state (no start-up ramp); a measurement that is not
+ * finite skips the blend, so the rate alone carries the estimate that tick.
+ *
+ * @tparam T Scalar type (default: float)
+ */
+template<typename T>
+class ComplementaryFilter<T, T> {
+public:
+    constexpr ComplementaryFilter() = default;
+
+    /** @param tau Crossover time constant [s] (larger ⇒ trust the rate longer; default 1 s). */
+    constexpr explicit ComplementaryFilter(T tau) : tau_(tau) {}
+
+    /**
+     * @brief One tick: propagate with @p rate over @p dt and blend toward @p measurement
+     *
+     * @param measurement Absolute (slow/noisy) reading
+     * @param rate        Its derivative (fast/low-drift)
+     * @param dt          Sample time [s]
+     */
+    constexpr void step(T measurement, T rate, T dt) {
+        const bool usable = damp::isfinite(measurement);
+        if (!init_) {
+            if (usable) {
+                y_ = measurement;
+                init_ = true;
+            }
+            return;
+        }
+        const T predicted = y_ + (rate * dt);
+        if (!usable) {
+            y_ = predicted;
+            return;
+        }
+        const T alpha = detail::complementary_alpha(tau_, dt); // τ = dt = 0: follow the measurement
+        y_ = (alpha * predicted) + ((T{1} - alpha) * measurement);
+    }
+
+    /** @brief The estimate. */
+    [[nodiscard]] constexpr T value() const { return y_; }
+
+    /** @brief Back to 0; the next finite measurement seeds the estimate again. τ stays. */
+    constexpr void reset() {
+        y_ = T{0};
+        init_ = false;
+    }
+
+private:
+    T    tau_{T{1}};
+    T    y_{T{0}};
+    bool init_{false};
 };
 
 namespace detail {

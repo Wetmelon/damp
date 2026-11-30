@@ -165,6 +165,7 @@ TEST_SUITE("Sensor Fusion Filters") {
 
     TEST_CASE("ComplementaryFilter crossover τ does not depend on the sample rate") {
         //! τ = 0.5 s: after 1 s the tilt error is about e⁻² of its start at both 100 Hz and 1 kHz.
+        //! The first reading seeds the tilt, so the filter starts level and then sees the step.
         const Vec3<double> accel = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.5)
                                        .value()
                                        .conjugate()
@@ -173,7 +174,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         int                i = 0;
         for (const double dt : {0.01, 0.001}) {
             ComplementaryFilter<double> comp(0.5);
-            const int                   n = static_cast<int>(1.0 / dt + 0.5);
+            comp.step(Vec3<double>{0.0, 0.0, 9.81}, Vec3<double>{0.0, 0.0, 0.0}, 0.0); // seeds level
+            const int n = static_cast<int>(1.0 / dt + 0.5);
             for (int k = 0; k < n; ++k) {
                 comp.step(accel, Vec3<double>{0.0, 0.0, 0.0}, dt);
             }
@@ -472,6 +474,21 @@ TEST_SUITE("Sensor Fusion Filters") {
         }
         comp.step(Vec3<double>{runtime_nan(), 0.0, 0.0}, Vec3<double>{}, 0.01);
         CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-3);
+    }
+
+    TEST_CASE("Complementary filter: the first usable reading sets the tilt, and reset waits for the next") {
+        //! As the scalar ComplementaryFilter<T, T> seeds from its first measurement: no start-up ramp.
+        const Quaternion<double>    q_true = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.4).value();
+        const Vec3<double>          f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, kStandardGravity<double>});
+        ComplementaryFilter<double> comp(5.0);           // a slow crossover: blending alone would take seconds
+        comp.step(Vec3<double>{}, Vec3<double>{}, 0.01); // a dropped sample seeds nothing
+        CHECK(rotation_angle_between(comp.orientation(), Quaternion<double>::identity()) < 1e-12);
+        comp.step(f, Vec3<double>{}, 0.01);
+        CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-9);
+        comp.reset();
+        CHECK(rotation_angle_between(comp.orientation(), Quaternion<double>::identity()) < 1e-12);
+        comp.step(f, Vec3<double>{}, 0.01);
+        CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-9);
     }
 
     TEST_CASE("ESKFOrientationFilter::reset states the covariance") {
