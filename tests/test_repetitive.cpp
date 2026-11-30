@@ -472,15 +472,33 @@ TEST_SUITE("repetitive: the runtime contract") {
 }
 
 TEST_SUITE("Repetitive Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr repetitive design: the period, gain, taps and lead constants of the type") {
-        //! The tuning is the type's: the Law stores only the internal model, its clamp flags, the ring's
-        //! index and the last error and command, so it is smaller than its runtime of the same buffer.
-        //! Neither has a set_gains: a new period is a new buffer.
-        static_assert(sizeof(Law<kBinomial, float>) < sizeof(Law<kBinomial, float>::Runtime));
-        static_assert(sizeof(Law<kRep, float>) < sizeof(Law<kRep, float>::Runtime));
+    TEST_CASE("Law<kRes, T> of a constexpr repetitive design: the design's buffer, its tuning a member") {
+        //! The structure is the buffer the design's period needs: the Law is the runtime of that
+        //! buffer, and ::Runtime is that same runtime. Neither has a set_gains: a new period is a new buffer.
+        static_assert(std::is_base_of_v<RepetitiveController<202, float, 2>, Law<kBinomial, float>>);
+        static_assert(sizeof(Law<kBinomial, float>) == sizeof(Law<kBinomial, float>::Runtime));
+        // law = kBinomial.as<float>(); // ill-formed: nothing is assigned to it (Law::operator=)
 
         static constinit Law<kBinomial, float>          law;
         static constinit Law<kBinomial, float>::Runtime same{kBinomial};
+        CHECK(law.config().period == 200);
+        CHECK(law.config().gain == 0.5f);
+        for (size_t k = 0; k < 600; ++k) {
+            const float e = static_cast<float>(std::sin(2.0 * pi * static_cast<double>(k) / 200.0));
+            const float u = law.step(e);
+            const float v = same.step(e);
+            CHECK(u == doctest::Approx(v).epsilon(1e-5)); // two inlined copies of the tick: a few ulps, carried a period on
+        }
+    }
+
+    TEST_CASE("Law<kRes, T>::Constant of a constexpr repetitive design: the period, gain, taps and lead constants of the type") {
+        //! The tuning is the type's: the Law stores only the internal model, its clamp flags, the ring's
+        //! index and the last error and command, so it is smaller than its runtime of the same buffer.
+        static_assert(sizeof(Law<kBinomial, float>::Constant) < sizeof(Law<kBinomial, float>::Runtime));
+        static_assert(sizeof(Law<kRep, float>::Constant) < sizeof(Law<kRep, float>::Runtime));
+
+        static constinit Law<kBinomial, float>::Constant law;
+        static constinit Law<kBinomial, float>::Runtime  same{kBinomial};
         CHECK(law.config().period == 200);
         CHECK(law.config().q_half == 2);
         CHECK(law.config().gain == 0.5f);
@@ -496,7 +514,7 @@ TEST_SUITE("Repetitive Law") {
             }
         }
         //! It has no limits of its own: a clamp is the law's it adds to, reported with back_calculate (above).
-        // law = Law<kBinomial, float>::Runtime{kBinomial}; // ill-formed: nothing replaces the type's tuning (Law::operator=)
+        // law = Law<kBinomial, float>::Runtime{kBinomial}; // ill-formed: nothing replaces the type's tuning (ConstantLaw::operator=)
         //! The Law's learned model carries over to a Runtime.
         Law<kBinomial, float>::Runtime copied{law};
         CHECK(copied.valid());

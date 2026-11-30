@@ -226,6 +226,15 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings: `Law<kRes, T>`, the default,
+takes its structure from the design (which terms exist, the sizes) and holds its gains as members,
+which `set_gains` retunes within that structure; `Law<kRes, T>::Constant` has the same structure
+with the gains constants of the type and no `set_gains`; `Law<kRes, T>::Runtime` is the family's
+runtime class, which any design of the same shape fits. A design made at start-up has no
+structure: its `Law` is the full runtime, the same type as its `::Runtime`, and its `::Constant`
+does not compile. Every SISO law has the three; the LQ laws, the observers, the ESO and MPC still
+run their `Law<kRes, T>` on constants until they take them too.
+
 ### Naming
 
 - Descriptive English primary names (`design::state_feedback`); MATLAB-style aliases

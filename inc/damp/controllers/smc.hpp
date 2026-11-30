@@ -232,7 +232,7 @@ template<typename T, typename... Opts>
  *
  * @tparam T     Scalar type (default: float)
  * @tparam Gains Where the gains live: void, the default, for members (settable), or the constants
- *               of a `constexpr` design's Law (detail::ConstantSMCGains)
+ *               of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantSMCGains)
  *
  * @see STSMCController for the chatter-free (second-order) sibling.
  * @see Utkin, "Variable Structure Systems with Sliding Modes," IEEE TAC 22(2),
@@ -278,7 +278,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law's constant gains, onto members). */
+    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>::Constant's gains, onto members). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit SMCController(const SMCController<U, G>& other)
@@ -376,7 +376,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
 private:
-    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law, whose gains are the type's, only check it. */
+    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::SMCGains<T>& g, T Ts) {
         const auto set = detail::smc_gain_set(g.lambda, g.k, g.b0, g.phi, Ts);
         if (!set) {
@@ -399,7 +399,7 @@ private:
         return de;
     }
 
-    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law
+    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
     Bounds<1, T>                  u_lim_{};      ///< The command's limits
     T                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
     T                             u_cmd_{};      ///< The command the last step() returned, or the input track() recorded
@@ -427,11 +427,15 @@ concept smc_design = is_smc_result<design_t<Res>>;
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of an SMC design initialized at start-up: the SMCController it runs as. A runtime assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of an SMC design initialized at start-up: the SMCController it runs as. A
+ *        runtime assigned replaces it; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::smc_design<Res>
 struct Law<Res, T> : SMCController<T> {
-    using Runtime = SMCController<T>; ///< The runtime the design runs as
+    using Runtime = SMCController<T>;              ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
     constexpr Law() : Runtime{Res} {}
@@ -440,31 +444,37 @@ struct Law<Res, T> : SMCController<T> {
 };
 
 /**
- * @brief Law<kRes, T> of a `constexpr` SMC design: the SMCController with its gains constants of
- *        the type (detail::ConstantSMCGains)
+ * @brief Law<kRes, T> of a `constexpr` SMC design: the SMCController, its gains members,
+ *        retuned with set_gains
  *
- * The gains, T_s and k/b₀, 1/T_s, 1/φ are in flash and fold into the tick; the limits stay
- * members, settable at run time; there is no set_gains. A law retuned at run time is
- * `Law<kRes, T>::Runtime law{kRes.as<T>()};`. A failed design, or one whose gains or T_s its
- * runtime refuses, does not compile wherever the Law is declared.
+ * λ, k, b₀, φ, T_s and k/b₀, 1/T_s, 1/φ are members, and set_gains retunes them at run time,
+ * refusing (false, nothing changed) a gain outside its domain.
+ * The limits are members, settable at run time. A failed design, or one whose gains or T_s its
+ * runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
+ * Beside it:
+ * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
+ *   (detail::ConstantSMCGains): in flash, folded into the tick; no set_gains.
+ * - `Law<kRes, T>::Runtime`: the SMCController, the same type as this Law's base: a member a
+ *   redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::smc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : SMCController<T, detail::ConstantSMCGains<Res, T>> {
-    using Runtime = SMCController<T>; ///< The runtime with members: the type of a member a redesign assigns
-    using Base = SMCController<T, detail::ConstantSMCGains<Res, T>>;
+struct Law<Res, T> : SMCController<T> {
+    using Base = SMCController<T>;                                                                 ///< The runtime, its gains members
+    using Constant = detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>; ///< The same law, its gains constants of the type
+    using Runtime = SMCController<T>;                                                              ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");
 
-    /** @brief The design's law: its gains the type's, its limits members. */
+    /** @brief The design's law: its gains and limits members. */
     constexpr Law() : Base{Res} {}
 
-    /** @brief There is nothing to replace: the gains are in the type. */
+    /** @brief Nothing replaces the design's law: new gains are a set_gains. */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr SMC design's: its gains are constants of the type, so there is nothing to replace. A member a redesign assigns, or a law retuned with set_gains, is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr SMC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

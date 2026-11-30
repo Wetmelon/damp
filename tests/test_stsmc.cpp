@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
+#include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/stsmc.hpp"
@@ -344,16 +345,36 @@ TEST_SUITE("stsmc") {
         CHECK(law.limits().input.upper(0) == 0.1);
     }
 
-    TEST_CASE("a constexpr super-twisting design's Law: its gains constants of the type") {
+    TEST_CASE("a constexpr super-twisting design's Law: its gains members, retuned with set_gains; ::Constant holds them as constants of the type") {
         static constexpr auto  kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
         Law<kSt, float>        law;
         STSMCController<float> held{kSt};
-        static_assert(sizeof(Law<kSt, float>) < sizeof(STSMCController<float>));
+        static_assert(std::is_base_of_v<STSMCController<float>, Law<kSt, float>> && std::is_same_v<Law<kSt, float>::Runtime, STSMCController<float>>);
+        static_assert(sizeof(Law<kSt, float>) == sizeof(STSMCController<float>));
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
-            CHECK(law.step(1.0f, y) == doctest::Approx(held.step(1.0f, y)).epsilon(1e-5));
+            const float a = law.step(1.0f, y);
+            const float b = held.step(1.0f, y);
+            CHECK(a == doctest::Approx(b).epsilon(1e-5));
         }
-        law.track(0.5f, 1.0f, 0.3f);
-        CHECK(law.step(1.0f, 0.3f) == doctest::Approx(0.5f).epsilon(1e-5));
+        auto g = law.gains();
+        g.k1 = 2.0f * g.k1;
+        REQUIRE(law.set_gains(g)); // the default Law retunes
+        auto bad = g;
+        bad.k2 = 0.0f;
+        CHECK_FALSE(law.set_gains(bad)); // outside its domain: nothing changed
+        CHECK(law.gains().k1 == g.k1);
+
+        Law<kSt, float>::Constant fixed;
+        STSMCController<float>    ref{kSt};
+        static_assert(sizeof(Law<kSt, float>::Constant) < sizeof(STSMCController<float>));
+        for (int k = 0; k < 20; ++k) {
+            const float y = 0.01f * static_cast<float>(k);
+            const float a = fixed.step(1.0f, y);
+            const float b = ref.step(1.0f, y);
+            CHECK(a == doctest::Approx(b).epsilon(1e-5));
+        }
+        fixed.track(0.5f, 1.0f, 0.3f);
+        CHECK(fixed.step(1.0f, 0.3f) == doctest::Approx(0.5f).epsilon(1e-5));
     }
 }

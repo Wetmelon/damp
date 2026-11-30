@@ -486,13 +486,13 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(std::isfinite(deployed.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
-    TEST_CASE("ADRC: the same commands, its ESO on constants") {
+    TEST_CASE("ADRC: the same commands, its ESO on constants (Law<kRes, T>::Constant; Law<kRes, T> holds its maps as members)") {
         static constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kAdrc.success);
-        static_assert(sizeof(Law<kAdrc, float>) < sizeof(Law<kAdrc, float>::Runtime));
-        Law<kAdrc, double>::Runtime held{kAdrc};
-        Law<kAdrc, double>          fixed;
-        double                      worst = 0.0;
+        static_assert(sizeof(Law<kAdrc, float>::Constant) < sizeof(Law<kAdrc, float>::Runtime));
+        Law<kAdrc, double>::Runtime  held{kAdrc};
+        Law<kAdrc, double>::Constant fixed;
+        double                       worst = 0.0;
         for (int k = 0; k < 2000; ++k) {
             worst = std::max(worst, std::abs(held.step(second(k), reading(k)) - fixed.step(second(k), reading(k))));
         }
