@@ -46,43 +46,73 @@ u = law.step(r, y);                                                  // the tick
 
 A `constexpr` design's `Law` holds the design's structure in its type, so assigning another design to it does not compile: a member that a redesign assigns is `Law<kRes, T>::Dense law{kRes.as<T>()};`. Every family's `Law` retunes within its structure with `set_gains` (`[[nodiscard]] bool`, false and nothing changed when refused). Every product skips the design's exact zeros in the source, so a zero gain costs no multiply under any compiler flags.
 
-## Option matrix
+## Option matrices
 
-✓ accepted as a trailing option. **pos** the same type is a positional argument of that call (given among the options it does not compile). Blank: does not compile.
+One matrix per family, since most options belong to one. ✓ means accepted as a trailing option. **pos** means the same type is a positional argument of that call (given among the options, it does not compile). A blank does not compile. Options that cross families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appear in each family they apply to. For one design's full list, see "Accepted kinds" in its section.
 
-| Option | `pid` | `pr` | `lead`… ¹ | `repetitive` ² | `smc` | `stsmc` | `adrc` | `esc` ³ | `smith_predictor` | `state_feedback` | `steady_state_target` | `mpc` | `kalman` | `observer` | `place_observer` | `reduced_order_observer` | `mhe` | `eso` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `InputLimits` | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ ⁴ | ✓ | | ✓ | | | | | | |
-| `InputRateLimits` | | | | | | | | | | ✓ | | ✓ | | | | | | |
-| `DemandLimit` | | | | | | | | | | ✓ | | | | | | | | |
-| `IntegralAction` | | | | | | | | | | ✓ | | | | | | | | |
-| `TrackedOutputs` | | | | | | | | | | ✓ | ✓ | ✓ | | | | | | |
-| Disturbance model ⁵ | | | | | | | | | | ✓ | ✓ | ✓ | ✓ | ✓ | | | | |
-| `MeasuredDisturbance` | | | | | | | | | | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | |
-| `KalmanNoise` | | | | | | | | | | ✓ | ✓ ⁶ | ✓ | pos | | | | pos | |
-| `ObserverPoles` | | | | | | | | | | ✓ | | ✓ | | pos | | | | |
-| `InputDelay` ⁷ | | | | | | | | | pos | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | |
-| `OutputDelay` ⁷ | | | | | | | | | | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ | |
-| `Handover` | | | | | | | | | | ✓ | | ⁸ | | | | | | |
-| `OutputLimits` | | | | | | | | | | | | ✓ | | | | | | |
-| `StateLimits` | | | | | | | | | | | | ✓ | | | | | ✓ | |
-| `DareCost` | | | | | | | | | | | | ✓ | | | | | | |
-| `InvariantSet` | | | | | | | | | | | | ✓ | | | | | | |
-| `QPIterations` | | | | | | | | | | | | ✓ | | | | | ✓ | |
-| `RecursiveArrival` | | | | | | | | | | | | | | | | | ✓ | |
-| `DerivativeFilter` | ✓ | | | | | | | | ✓ ⁴ | | | | | | | | | |
-| `SetpointWeights` | ✓ | | | | | | | | ✓ ⁴ | | | | | | | | | |
-| `AntiWindup` | ✓ | | | | | | | | ✓ ⁴ | | | | | | | | | |
-| `Harmonics` | | ✓ | | | | | | | | | | | | | | | | |
+### SISO laws
+
+| Design | `InputLimits` | `AntiWindup` | `DerivativeFilter` | `SetpointWeights` | `Harmonics` | `InputDelay` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `pid` | ✓ | ✓ | ✓ | ✓ | | |
+| `pr` | ✓ | | | | ✓ | |
+| `lead`… ¹ | ✓ | | | | | |
+| `repetitive` ² | | | | | | |
+| `smc` | ✓ | | | | | |
+| `stsmc` | ✓ | | | | | |
+| `adrc` | ✓ | | | | | |
+| `esc` ³ | ✓ | | | | | |
+| `smith_predictor` | ✓ ⁴ | ✓ ⁴ | ✓ ⁴ | ✓ ⁴ | | pos |
 
 1. `lead`, `lag`, `lead_lag`, `lead_lag_direct`.
-2. `repetitive`, `repetitive_binomial`.
+2. `repetitive`, `repetitive_binomial`: a plug-in add-on, clamped together with the law it adds to, so it takes no options.
 3. `esc`, `esc_mppt`.
 4. On the four-argument form, forwarded to the primary's `design::pid`.
+
+### LQ and MPC
+
+| Option | `state_feedback` | `steady_state_target` | `mpc` |
+| --- | --- | --- | --- |
+| `InputLimits` | ✓ | | ✓ |
+| `InputRateLimits` | ✓ | | ✓ |
+| `DemandLimit` | ✓ | | |
+| `IntegralAction` | ✓ | | |
+| `TrackedOutputs` | ✓ | ✓ | ✓ |
+| Disturbance model ⁵ | ✓ | ✓ | ✓ |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |
+| `KalmanNoise` | ✓ | ✓ ⁶ | ✓ |
+| `ObserverPoles` | ✓ | | ✓ |
+| `InputDelay` ⁷ | ✓ | ✓ | ✓ |
+| `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
+| `Handover` | ✓ | | ⁸ |
+| `OutputLimits` | | | ✓ |
+| `StateLimits` | | | ✓ |
+| `DareCost` | | | ✓ |
+| `InvariantSet` | | | ✓ |
+| `QPIterations` | | | ✓ |
+
 5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `DisturbanceModel`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise` or `ObserverPoles`).
 6. Accepted and ignored, so the same option pack fits a law and its target.
 7. On the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 8. Listed by `mpc` only to refuse it with its own message: an MPC hands over from the input `track()` holds.
+
+### Estimators
+
+| Option | `kalman` | `observer` | `mhe` |
+| --- | --- | --- | --- |
+| Disturbance model ⁵ | ✓ | ✓ | ⁹ |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |
+| `KalmanNoise` | pos | | pos |
+| `ObserverPoles` | | pos | |
+| `InputDelay` ⁷ | ✓ | ✓ | ✓ |
+| `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
+| `StateLimits` | | | ✓ |
+| `QPIterations` | | | ✓ |
+| `RecursiveArrival` | | | ✓ |
+
+9. Not yet: an offset-free MHE is [#170](https://github.com/Wetmelon/damp/issues/170).
+
+`place_observer`, `reduced_order_observer` and `eso` take no options. The first two are deleted by [#173](https://github.com/Wetmelon/damp/issues/173), and [#177](https://github.com/Wetmelon/damp/issues/177) merges `kalman` and `observer` into one call whose gain spec is positional.
 
 The weights and rules are positional and never options (`kind::Weights`: `LQRWeights`, `Poles`; `kind::Rule`: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`). Among the options they are "given twice" and do not compile.
 
