@@ -264,7 +264,10 @@ TEST_SUITE("Runtime contract") {
         // A few ulps a tick, which a recursion near the unit circle (a resonance, a lag's slow pole,
         // an integrator) carries on: PR's bank and the Smith predictor's PI drift furthest, up to about
         // 2⁷ ulps of the command over the run, in float and in double, with fused multiply-adds or without.
+        // ADRC closes its ESO through its PD, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
+        // rounding for about 1/(ω_c·Ts)² = 10⁴ ticks: about 2¹¹ ulps in float under clang, 2¹⁰ in double.
         const double tol = 1024.0 * static_cast<double>(eps<T>());
+        const double adrc_tol = 16.0 * tol;
         const int    n = 2000;
         const double pid = worst_of_three<kPid, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
@@ -283,7 +286,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(repetitive <= tol);
         CHECK(smc <= tol);
         CHECK(stsmc <= tol);
-        CHECK(adrc <= tol);
+        CHECK(adrc <= adrc_tol);
         CHECK(esc <= tol);
         CHECK(smith <= tol);
     }
