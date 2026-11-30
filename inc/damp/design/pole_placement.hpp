@@ -1132,29 +1132,38 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *
  * The check a given gain takes in place of a placement's certificate (placement_matches): every
  * entry of A, B and K finite, then the eigenvalues of A − B·K inside the stability region of
- * the domain, |λ| < 1 at @p Ts > 0 (Schur), Re λ < 0 at @p Ts = 0 (Hurwitz). A filter's given
- * innovation gain M is the dual, (A, B, K) = (Aᵀ, (C·A)ᵀ, Mᵀ): eig(Aᵀ − (C·A)ᵀ·Mᵀ) are the
- * eigenvalues of (I − M·C)·A, the error dynamics of the current form.
+ * the domain, |λ| < 1 at @p Ts > 0 (Schur), Re λ < 0 at @p Ts = 0 (Hurwitz), each farther inside
+ * than the roundoff of computing it (on_boundary_band, the band an LQ design's certificate
+ * takes): a pole on the boundary would otherwise pass or fail by the last bit, with or without
+ * fused multiply-adds. A filter's given innovation gain M is the dual, (A, B, K) =
+ * (Aᵀ, (C·A)ᵀ, Mᵀ): eig(Aᵀ − (C·A)ᵀ·Mᵀ) are the eigenvalues of (I − M·C)·A, the error dynamics
+ * of the current form.
  *
  * @return K, e = eig(A − B·K) and Ts; status invalid_parameter for an entry that is not finite
  *         (e zero), not_converged when the eigenvalues do not converge, not_stabilizable for a
- *         pole outside the stability region (e the poles found)
+ *         pole outside the stability region or on its boundary to roundoff (e the poles found)
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NU, NX, T>& K, T Ts) {
+    using ::damp::detail::balanced_norm;
+    using ::damp::detail::on_boundary_band;
     PlaceResult<NX, NU, T> out{.K = K, .Ts = Ts};
     const auto             finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite) || !mat::all_of(B, finite) || !mat::all_of(K, finite) || !damp::finite_non_negative(Ts)) {
         return set_status(out, DesignStatus::invalid_parameter);
     }
-    const auto eigen = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
+    const Matrix<NX, NX, T> Acl = A - (B * K);
+    const auto              eigen = mat::compute_eigenvalues(Acl);
     if (!eigen.success) {
         return set_status(out, DesignStatus::not_converged); // poles not known: not certified
     }
     out.e = eigen.values;
     const bool discrete = Ts > T{0};
+    const T    bal_norm = balanced_norm(Acl);
+    const T    band = discrete ? on_boundary_band<true, NX>(bal_norm) : on_boundary_band<false, NX>(bal_norm);
     for (size_t i = 0; i < NX; ++i) {
-        if (discrete ? !(out.e[i].abs() < T{1}) : !(out.e[i].real() < T{0})) {
+        const T margin = discrete ? (T{1} - out.e[i].abs()) : -out.e[i].real(); // distance inside the boundary
+        if (!damp::isfinite(margin) || !(margin > band)) {
             return set_status(out, DesignStatus::not_stabilizable);
         }
     }

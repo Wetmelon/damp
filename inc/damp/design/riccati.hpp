@@ -890,22 +890,6 @@ template<size_t NX, size_t NU, typename T>
     return out;
 }
 
-/** @brief ‖D⁻¹·A_cl·D‖_F, D the scaling of mat::detail::balance_exponents: the scale of the roundoff of A_cl's poles, in no unit of the states'. */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr T balanced_norm(const Matrix<NX, NX, T>& Acl) {
-    return mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl)).norm();
-}
-
-/**
- * @brief The distance inside the stability boundary (1 − |λ|, or −Re λ) within which a pole of a
- *        loop of @p NX states whose balanced norm is @p bal_norm is on the boundary to within the
- *        roundoff of computing it: n·ε·max(1, ‖D⁻¹·A_cl·D‖_F) discrete, n·ε·‖D⁻¹·A_cl·D‖_F continuous.
- */
-template<bool Discrete, size_t NX, typename T>
-[[nodiscard]] constexpr T on_boundary_band(T bal_norm) {
-    return static_cast<T>(NX) * eps<T>() * (Discrete ? damp::max(T{1}, bal_norm) : bal_norm);
-}
-
 /**
  * @brief True when A − BK is stable with every pole off the stability boundary by more than
  *        roundoff: Schur (@p Discrete) or Hurwitz.

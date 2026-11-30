@@ -1433,8 +1433,6 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
     return any;
 }
 
-using ::damp::detail::balanced_norm;
-using ::damp::detail::on_boundary_band;
 using ::damp::detail::riccati_failure;
 
 /**
@@ -1446,7 +1444,8 @@ using ::damp::detail::riccati_failure;
  * K the first NU rows of H_z⁻¹·F_x on z = [x − x_t; u′_prev − u′_t]. The law then closes
  * z⁺ = (A_z − B_z·K)·z on its model (mpc_terminal_model, the Δu form), the terms that do not depend
  * on z entering from outside it. Its poles are checked as a given gain's are (given_gain_on):
- * every entry finite and every pole inside the unit circle, else not_stabilizable. This covers
+ * every entry finite and every pole inside the unit circle by more than the roundoff of computing
+ * it (on_boundary_band, an LQ design's band), else not_stabilizable. This covers
  * what the terminal cost's argument does not, a TerminalWeight or NC < NP; with the DARE cost and
  * NC = NP the law is the terminal LQR and the check confirms it. A filter's poles are its own
  * design's (separation): the loop checked is the law's on its model, the disturbance states
@@ -1459,8 +1458,7 @@ using ::damp::detail::riccati_failure;
  * steady state, with Ru = 0). That is tested first, as a DARE tests its weights
  * (riccati_failure): a mode on or past the unit circle the move cannot reach is
  * not_stabilizable, one on it the cost does not see bad_weights, as the terminal cost's DARE
- * refuses the same weights. A pole within the roundoff
- * of computing it (on_boundary_band, an LQ design's band) is refused too.
+ * refuses the same weights.
  *
  * H_z is factored once here, for K's NU columns of H_z⁻¹ (H being symmetric, K = (H_z⁻¹·E)ᵀ·F_x
  * with E the first NU columns of I); one that does not factor is refused (singular). The slack's
@@ -1492,17 +1490,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
             return unseen;
         }
     }
-    const auto loop = given_gain_on(m.A, m.B, K, art.Ts);
-    if (loop.status != DesignStatus::ok) {
-        return loop.status;
-    }
-    const T band = on_boundary_band<true, NZD>(balanced_norm(Matrix<NZD, NZD, T>(m.A - (m.B * K))));
-    for (size_t i = 0; i < NZD; ++i) {
-        if (!(T{1} - loop.e[i].abs() > band)) {
-            return DesignStatus::not_stabilizable; // on the unit circle to roundoff
-        }
-    }
-    return DesignStatus::ok;
+    return given_gain_on(m.A, m.B, K, art.Ts).status;
 }
 
 template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXP, size_t NYC, size_t NXC, size_t NDU>
