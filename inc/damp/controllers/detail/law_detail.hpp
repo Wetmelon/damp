@@ -100,6 +100,9 @@ enum class OffSlot : uint8_t {
     pid_derivative,       ///< PIDController's derivative term (a P or a PI)
     pid_integral_gains,   ///< PIDGainSet's integral gains (a P or a PD)
     pid_derivative_gains, ///< PIDGainSet's derivative gains (a P or a PI)
+    filter_process_noise, ///< ObserverResult::Q (a gain placed or given: no noise)
+    filter_reading_noise, ///< ObserverResult::R (a gain placed or given: no noise)
+    filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
 };
 
 /**

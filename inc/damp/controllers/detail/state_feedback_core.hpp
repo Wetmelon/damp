@@ -277,10 +277,10 @@ struct StateFeedbackCore {
      * limit that is not a box does not compile when constant-evaluated; at run time the first two
      * leave the law invalid.
      */
-    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Kalman, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR>
-    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Kalman, NZR, NIDR, NMR, NDR, HOR>& result) { // NOLINT
+    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Observer, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR>
+    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR>& result) { // NOLINT
         constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO
-                           && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>;
+                           && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
         static_assert(same, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
         if constexpr (same) {
             valid_ = usable(result, damp::finite_positive(result.Ts));
@@ -294,7 +294,7 @@ struct StateFeedbackCore {
                 }
             }
             if constexpr (kEstimated) {
-                estimator = Est(result.kalman);
+                estimator = Est(result.observer);
             }
             if constexpr (NI > 0) {
                 integral.step = static_cast<T>(result.integral.step);
@@ -623,14 +623,14 @@ struct StateFeedbackCore {
      * that is not finite, and on a `constexpr` design's Law<kRes, T> a matrix with a nonzero where
      * the Law's design has an exact 0. A law that was not valid() is valid after one it takes.
      */
-    template<typename U, typename Kalman>
-        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>)
-    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NID, NMD, NDU, HO>& result) {
+    template<typename U, typename Observer>
+        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NMD, NDU, HO>& result) {
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
         }
         if constexpr (kEstimated) {
-            if (!estimator.set_gains(result.kalman)) {
+            if (!estimator.set_gains(result.observer)) {
                 return false; // all or none: nothing of the law's is installed yet
             }
         }

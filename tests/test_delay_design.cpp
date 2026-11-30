@@ -261,16 +261,16 @@ void check_output_laws(double theta) {
     CHECK(td.worst < 1e-3);
 }
 
-/// design::place_observer on N delay states: the plant's poles as asked, the delay states' at 0, and the error gone on the true plant.
+/// design::observer on a model with N delay states: the plant's poles as asked, the delay states' at 0, and the error gone on the true plant.
 template<size_t N>
 void check_placed_observer(double Ts) {
     constexpr size_t NS = 2 + N;
     CAPTURE(N);
-    const auto                       model = discretize(mass_spring(), Ts, InputDelay<N>{static_cast<double>(N) * Ts}).value();
-    damp::array<complex<double>, NS> poles{};
-    poles[0] = complex<double>{0.9, 0.0};
-    poles[1] = complex<double>{0.92, 0.0};
-    const auto placed = design::place_observer(model, poles);
+    const auto                model = discretize(mass_spring(), Ts, InputDelay<N>{static_cast<double>(N) * Ts}).value();
+    design::ObserverPoles<NS> poles{};
+    poles.poles[0] = complex<double>{0.9, 0.0};
+    poles.poles[1] = complex<double>{0.92, 0.0};
+    const auto placed = design::observer(model, poles);
     REQUIRE(placed.success);
     CHECK(placed.is_stable());
     FixedGainObserver observer{placed};
@@ -679,7 +679,7 @@ TEST_SUITE("Design on the delayed model") {
         const design::KalmanNoise      noise{Matrix{{1e-2, 0.0}, {0.0, 1.0}}, Matrix{{1e-6}}, Matrix{{1.0}}};
         const auto                     aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{}, InputDelay{kTs});
         REQUIRE(aware.success);
-        CHECK(aware.kalman.M == design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M);
+        CHECK(aware.observer.M == design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M);
         CHECK(aware.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d);
         OFMPC         ca{aware};
         Truth<3>      a{kTrue1};
@@ -707,7 +707,7 @@ TEST_SUITE("Design on the delayed model") {
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{}, in, out);
         for (size_t i = 0; i < 6; ++i) {
-            CHECK(both.kalman.M(i, 0) == kf.M(i, 0));
+            CHECK(both.observer.M(i, 0) == kf.M(i, 0));
         }
         CHECK(both.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d);
         OFMPC         cb{both};
@@ -877,33 +877,25 @@ TEST_SUITE("Design on the delayed model") {
         }
 
         // Delay states the plant never reads cannot be observed: refused, where the Kalman gain takes them.
-        const auto                      spare = discretize(mass_spring(), kTs, InputDelay<3>{1.0 * kTs}).value();
-        damp::array<complex<double>, 5> poles{};
-        poles[0] = complex<double>{0.9, 0.0};
-        poles[1] = complex<double>{0.92, 0.0};
-        CHECK(design::place_observer(spare, poles).status == design::DesignStatus::not_placeable);
+        const auto               spare = discretize(mass_spring(), kTs, InputDelay<3>{1.0 * kTs}).value();
+        design::ObserverPoles<5> poles{};
+        poles.poles[0] = complex<double>{0.9, 0.0};
+        poles.poles[1] = complex<double>{0.92, 0.0};
+        CHECK(design::observer(spare, poles).status == design::DesignStatus::not_placeable);
 
         // A pole the pinned mode cannot have is still refused, with the fallback in the way.
-        const auto                      whole = discretize(mass_spring(), kTs, InputDelay<2>{2.0 * kTs}).value();
-        damp::array<complex<double>, 4> slow{};
-        slow[0] = complex<double>{0.9, 0.0};
-        slow[1] = complex<double>{0.92, 0.0};
-        slow[2] = complex<double>{0.5, 0.0};
-        slow[3] = complex<double>{0.6, 0.0};
-        CHECK(design::place_observer(whole, slow).status == design::DesignStatus::not_placeable);
+        const auto                  whole = discretize(mass_spring(), kTs, InputDelay<2>{2.0 * kTs}).value();
+        const design::ObserverPoles slow{0.9, 0.92, 0.5, 0.6};
+        CHECK(design::observer(whole, slow).status == design::DesignStatus::not_placeable);
 
         //! A⁺L is a gain only where A M = L. It was accepted on the poles it showed, with a tolerance
         //! that grew with the gain: unstable observers at a faster Ts, ρ = 1.6 at 1 ms.
         for (const double ts : {1e-3, 1e-4}) {
             CAPTURE(ts);
             const auto fast = discretize(mass_spring(), ts, InputDelay<2>{2.0 * ts}).value();
-            CHECK(design::place_observer(fast, slow).status == design::DesignStatus::not_placeable);
+            CHECK(design::observer(fast, slow).status == design::DesignStatus::not_placeable);
         }
-        damp::array<complex<double>, 3> all_07{};
-        for (auto& p : all_07) {
-            p = complex<double>{0.7, 0.0};
-        }
-        CHECK(design::place_observer(kDelayed, all_07).status == design::DesignStatus::not_placeable);
+        CHECK(design::observer(kDelayed, {0.7, 0.7, 0.7}).status == design::DesignStatus::not_placeable);
     }
 
     TEST_CASE("two inputs on two delay states each: offset-free LQG and MPC on the true plant") {
@@ -1122,8 +1114,8 @@ TEST_SUITE("Design on the delayed model") {
         const auto                     ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
-        CHECK(held_model_gap(of.kalman.sys, held_both) < 1e-12);
-        CHECK(held_model_gap(ofm.kalman.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(of.observer.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(ofm.observer.sys, held_both) < 1e-12);
 
         //! The reading's noise holds d's walk up to when it was taken: [C, C_d]·Q(s)·[C, C_d]ᵀ on [x; d].
         Matrix<3, 3> Qc{};

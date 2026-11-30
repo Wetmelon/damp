@@ -256,7 +256,7 @@ TEST_SUITE("LQ limits") {
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.input.upper(0) == kLimit);
         CHECK(lqg_bound.K == design::state_feedback(plant(), kTs, kFree, kBound).K);
-        CHECK(lqg_bound.kalman.M == design::kalman(plant(), kTs, kNoise).M);
+        CHECK(lqg_bound.observer.M == design::kalman(plant(), kTs, kNoise).M);
     }
 
     TEST_CASE_TEMPLATE("the integral action's limits clamp the integral state, and move at run time", T, float, double) {

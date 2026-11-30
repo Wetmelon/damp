@@ -478,7 +478,7 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every.success);
         static_assert(std::is_same_v<decltype(reg.target), design::SteadyStateTargetResult<2, 2, 0, 0, double>>);
         CHECK(same_map(reg.mpc.H, every.mpc.H));
-        CHECK(same_map(reg.kalman.M, every.kalman.M));
+        CHECK(same_map(reg.observer.M, every.observer.M));
         const design::MeasuredDisturbance load{kLoadOnX2};
         const auto                        reg_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, load);
         const auto                        every_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{}, load);

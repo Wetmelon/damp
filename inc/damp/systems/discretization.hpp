@@ -982,9 +982,11 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
  * noise,
  InputDelay<N>{θ}): the plant's weights and noise, the cost and the noise discretized exactly on this
  * model, and a law that holds the delay states itself or a filter that carries them.
- * design::place_observer needs every delay state read, and A pins NU of the delay-state poles at 0,
- * one per input. It places a pole at most NY times, so with more delay states than that put the
- * other delay-state poles near 0 but apart (1e-3, 2e-3, …), or use design::kalman.
+ * A filter placed on this model as a plant (design::observer(model, {p, …})) needs every delay state
+ * read, and A pins NU of the delay-state poles at 0, one per input. It places a pole at most NY
+ * times, so with more delay states than that put the other delay-state poles near 0 but apart (1e-3,
+ * 2e-3, …), or give the continuous plant and the delay, design::observer(plant, Ts, {p, …},
+ * InputDelay<N>{θ}), which places the delay states at 0 itself, or use design::kalman.
  *
  * @note Compare with MATLAB®'s c2d on a model with InputDelay, then absorbDelay.
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell, Workman, 1998), §4.3.3
@@ -1029,8 +1031,9 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * state from the late readings; the delay states are observable through y. A state weight covers the
  * delay states, none on them: `{.Q = blkdiag(Q, Matrix<N * NY, N * NY>{}), .R = R}`. MPC predicts
  * the delayed output, and design::mpc and suggest_mpc_horizon count its dead time like an input
- * delay's. design::place_observer needs every delay state read, and A pins NY of the delay-state poles
- * at 0, one per output (nothing in A reads the oldest delay state); place the others freely.
+ * delay's. A filter placed on this model as a plant (design::observer(model, {p, …})) needs every
+ * delay state read, and A pins NY of the delay-state poles at 0, one per output (nothing in A reads
+ * the oldest delay state); place the others freely.
  *
  * @code
  * constexpr auto late = discretize(plant, 0.01, OutputDelay{0.004});                 // NX + NY states

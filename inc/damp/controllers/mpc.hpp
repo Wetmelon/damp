@@ -1626,8 +1626,8 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  *        target the runtime poses the QP about; consumed by damp::MPC
  *
  * @tparam Law       The QP on the law's model, MPCArtifacts
- * @tparam Estimator design::kalman's result with the design's options, or NoEstimator when the
- *                   measurement is the state
+ * @tparam Estimator design::observer's result with the design's options (an ObserverResult of the
+ *                   filter spec's kind), or NoEstimator when the measurement is the state
  * @tparam Target    SteadyStateTargetResult on the estimator's model (the law's without one), on
  *                   the outputs it holds
  * @tparam NID       Delay states per input of a plant whose input arrives late (InputDelay), NID·NU
@@ -1640,7 +1640,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
 template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0>
 struct [[nodiscard]] MPCResult {
     Law                             mpc{};                               ///< The Δu QP on the law's model
-    [[no_unique_address]] Estimator kalman{};                            ///< The filter's design (nothing when the measurement is the state)
+    [[no_unique_address]] Estimator observer{};                          ///< The filter's design (nothing when the measurement is the state)
     Target                          target{};                            ///< The maps from the reference and the disturbance to (x_t, u_t)
     bool                            success{false};                      ///< status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -1654,7 +1654,7 @@ struct [[nodiscard]] MPCResult {
         const auto         law = mpc.template as<U>();
         const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
         return MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH>{
-            law, kalman.template as<U>(), target.template as<U>(), st == DesignStatus::ok, st
+            law, observer.template as<U>(), target.template as<U>(), st == DesignStatus::ok, st
         };
     }
 };
@@ -1663,7 +1663,7 @@ namespace detail {
 
 /** @brief The options design::mpc takes after the weights. */
 using mpc_options = option_set<
-    kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
+    kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
     kind::StateLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Handover>; // a Handover only for its message
 
 /**
@@ -1680,10 +1680,7 @@ constexpr void check_mpc_options() {
         "Handover is an LQ law's: an offset added outside the QP would break its constraints. An MPC hands over from the input track() holds, the base of its first move."
     );
     mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice
-    static_assert(
-        option_count<kind::KalmanNoise, Opts...> + option_count<kind::ObserverPoles, Opts...> <= 1,
-        "One filter: a KalmanNoise for the Kalman gain, or ObserverPoles for a placed one, not both."
-    );
+    check_one_filter<Opts...>();
     check_held_outputs<NU, NY, 0, Opts...>(); // the target's: none beside a disturbance model, at most NU held
     constexpr bool kSet = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;
     static_assert(
@@ -1696,7 +1693,7 @@ constexpr void check_mpc_options() {
     );
 }
 
-/** @brief Whether a design::mpc call has an estimator: a KalmanNoise or ObserverPoles among its options. */
+/** @brief Whether a design::mpc call has an estimator: a KalmanNoise, ObserverPoles or an ObserverGain among its options. */
 template<typename... Opts>
 inline constexpr bool mpc_estimated = (FilterSpec<Opts> || ...);
 
@@ -1806,9 +1803,9 @@ template<
 }
 
 /**
- * @brief The MPC through an estimator: the filter of @p filter (a KalmanNoise, design::kalman's
- *        with the same options, or ObserverPoles' PlacedPoles, design::state_feedback's placed
- *        one: filter_design), the QP on the law's model and every output with the disturbance
+ * @brief The MPC through an estimator: the filter of @p filter (a KalmanNoise, ObserverPoles'
+ *        PlacedPoles or an ObserverGain's gain: design::observer's with the same options,
+ *        filter_design), the QP on the law's model and every output with the disturbance
  *        channel, and the target of design::steady_state_target: under the disturbance model,
  *        holding the outputs it lists, else on the outputs a TrackedOutputs @p held lists, else a
  *        regulator's. A @p measured disturbance (NM > 0) is the filter's known input after u, and
@@ -1841,7 +1838,7 @@ template<
     using Target = held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>;
     using Law = MPCArtifacts<NXL, NU, NY, NP, NC, ND + NM, T, NT_max, NXC, NYC, NDU>;
     using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, input_delay_states<Delay>, reference_outputs<Aim, NY>>; // the filter carries the delay states
-    Result     out{.kalman = kf};
+    Result     out{.observer = kf};
     const auto m = sampled_model(sys, Ts, D, in);
     if (m.status != DesignStatus::ok || !Bm) {
         return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::bad_weights)); // a delay refused, a non-finite B_d
@@ -1871,11 +1868,10 @@ template<
  */
 template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCWeights<NU, NY, T>& weights, const Opts&... opts) {
-    constexpr bool   kEstimated = mpc_estimated<Opts...>;
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
-    constexpr size_t NKF = NX + disturbance_states_in<NX, NU, NY, NW, Opts...>; // the poles ObserverPoles lists
-    constexpr size_t NF = listed_by<kind::ObserverPoles, Opts...>;
-    constexpr bool   kFilterCount = (option_count<kind::ObserverPoles, Opts...> == 0) || (NF == NKF);
+    constexpr bool kEstimated = mpc_estimated<Opts...>;
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
+    constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;
     const auto       constraints = constraint_set<NU, T>(opts...);
     const auto       terminal = terminal_choice<T>(opts...);
@@ -1884,7 +1880,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       measured = measured_of<NX, T>(opts...);
     if constexpr (!kModelFits || !kFilterCount) {
         if constexpr (kModelFits) {
-            static_cast<void>(observer_pole_count<NKF, NF>());
+            static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
         }
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
@@ -2077,7 +2073,8 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *                 too its filter's input after u and the target under [d̂; d]; or ObserverPoles{…} in
  *                 place of the KalmanNoise, the same filter on the same model with its error poles
  *                 placed there, as design::state_feedback places an LQG's, one per plant state and per
- *                 disturbance state (a delay state's at 0); TrackedOutputs{{i, …}}
+ *                 disturbance state (a delay state's at 0), or ObserverGain{.M} with its gain given
+ *                 (design::observer's check: finite, error dynamics Schur stable); TrackedOutputs{{i, …}}
  *                 without a disturbance model, the outputs r holds through the target (TrackedOutputs{}:
  *                 every output; neither it nor a disturbance model: a regulator, no r);
  *                 OutputLimits{.outputs, .lower, .upper}, limits on the outputs it lists;
@@ -2289,13 +2286,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 namespace detail {
 
-/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs. */
+/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs and any kind of gain spec. */
 template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t ND>
-inline constexpr bool is_kalman_design = false;
+inline constexpr bool is_filter_design = false;
 
-/** @brief A design::kalman result on NXK states, NU inputs, NY readings and ND disturbance states. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
-inline constexpr bool is_kalman_design<design::KalmanResult<NXK, NU, NY, T, NW, NV, ND>, NXK, NU, NY, T, ND> = true;
+/** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind. */
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
+inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec>, NXK, NU, NY, T, ND> = true;
 
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
@@ -2311,7 +2308,7 @@ struct mpc_estimator_traits {
     static constexpr bool built_from = damp::is_same_v<Design, NoEstimator>;
 };
 
-/** @brief A FixedGainObserver: its sizes, and the design::kalman results it runs (any noise inputs). */
+/** @brief A FixedGainObserver: its sizes, and the design::observer results it runs (any noise inputs, any kind). */
 template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
 struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
     static constexpr bool   estimated = true;  ///< Whether there is a filter
@@ -2320,9 +2317,9 @@ struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
     static constexpr size_t outputs = NY;      ///< NY: the readings it takes
     static constexpr size_t disturbances = ND; ///< ND: its disturbance states
 
-    /** @brief The design results it is built from: design::kalman's, of its sizes and scalar. */
+    /** @brief The design results it is built from: design::observer's, of its sizes and scalar. */
     template<typename Design>
-    static constexpr bool built_from = is_kalman_design<Design, NXK, NU, NY, T, ND>;
+    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND>;
 };
 
 /** @brief No measured state: the estimator holds the state. */
@@ -2432,8 +2429,8 @@ public:
     /** @brief The filter and its anchor, as the LQ laws' estimator: restart it with estimator.reset(x0, d0) (no storage on the measured state). */
     [[no_unique_address]] Estimator estimator{};
     /** @brief A design it is built from: the QP and the target, and @p Kalman, the estimator's design (NoEstimator without one). */
-    template<typename Kalman>
-    using ResultWith = design::MPCResult<Artifacts, Kalman, TargetResult, NID, NH>;
+    template<typename Observer>
+    using ResultWith = design::MPCResult<Artifacts, Observer, TargetResult, NID, NH>;
     static constexpr size_t NXA = Artifacts::NXA;
     static constexpr size_t NZ = Artifacts::NZ;
     static constexpr size_t NZ1 = Artifacts::NZ1;
@@ -2448,20 +2445,20 @@ public:
     constexpr MPCCore() = default;
 
     /** @brief From the design. A failed design is a compile error when constant-evaluated (`static constinit MPC law{art};`). */
-    template<typename Kalman>
-        requires(Traits::template built_from<Kalman>)
-    constexpr explicit MPCCore(const ResultWith<Kalman>& result)
-        : estimator(make_estimator(result.kalman)), art(artifacts_of(result)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+    template<typename Observer>
+        requires(Traits::template built_from<Observer>)
+    constexpr explicit MPCCore(const ResultWith<Observer>& result)
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         if (!result.success && damp::is_constant_evaluated()) {
             refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 
     /** @brief Construct with a specific solver instance (for stateful solver policies) */
-    template<typename Kalman>
-        requires(Traits::template built_from<Kalman>)
-    constexpr MPCCore(const ResultWith<Kalman>& result, const Solver& solver)
-        : estimator(make_estimator(result.kalman)), art(artifacts_of(result)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+    template<typename Observer>
+        requires(Traits::template built_from<Observer>)
+    constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         if (!result.success && damp::is_constant_evaluated()) {
             refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -2874,8 +2871,8 @@ private:
     }
 
     /** @brief The estimator from its design; nothing on the measured state. */
-    template<typename Kalman>
-    [[nodiscard]] static constexpr Estimator make_estimator(const Kalman& design) {
+    template<typename Observer>
+    [[nodiscard]] static constexpr Estimator make_estimator(const Observer& design) {
         if constexpr (requires { Estimator(design); }) {
             return Estimator(design);
         } else {
@@ -2885,8 +2882,8 @@ private:
     }
 
     /** @brief The QP of a design, refused with the design when its filter or target was: valid() is false and control holds its input. */
-    template<typename Kalman>
-    [[nodiscard]] static constexpr Artifacts artifacts_of(const ResultWith<Kalman>& result) {
+    template<typename Observer>
+    [[nodiscard]] static constexpr Artifacts artifacts_of(const ResultWith<Observer>& result) {
         Artifacts a = result.mpc;
         if (!result.success && a.success) {
             a.success = false;
@@ -3265,14 +3262,14 @@ public:
     constexpr MPC() = default;
 
     /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. */
-    template<typename Kalman>
-        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Kalman>)
-    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NID, NH>& result) : Core(result) {}
+    template<typename Observer>
+        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
+    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result) : Core(result) {}
 
     /** @brief From that design with a specific solver instance (for stateful solver policies). */
-    template<typename Kalman>
-        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Kalman>)
-    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
+    template<typename Observer>
+        requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
+    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
 
     /** @brief The measurement update with @p m: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
@@ -3500,8 +3497,8 @@ struct mpc_default_solver {
 };
 
 /** @brief The measured-disturbance inputs of a design whose QP has @p NDQ disturbance channels: those its filter @p Kalman does not estimate, every one on the measured state. */
-template<typename Kalman, size_t NDQ, typename T>
-inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<runtime_estimator_t<Kalman, T>>::disturbances;
+template<typename Observer, size_t NDQ, typename T>
+inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<runtime_estimator_t<Observer, T>>::disturbances;
 
 } // namespace detail
 
@@ -3514,14 +3511,14 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
  * (MPCArtifacts::nx, …): OFMPC, an alias, deduces through this guide, and a size it reads off a
  * member is one it cannot deduce.
  */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NID, size_t NH>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NID, NH>&) -> MPC<
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&) -> MPC<
     NXM,
     NU,
     NY,
     NP,
     NC,
-    detail::mpc_measured_disturbances<Kalman, NDQ, T>,
+    detail::mpc_measured_disturbances<Observer, NDQ, T>,
     T,
     typename detail::mpc_default_solver<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, T>::type,
     NT,
@@ -3530,12 +3527,12 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
     NID,
     NH,
     NDU,
-    detail::runtime_estimator_t<Kalman, T>>;
+    detail::runtime_estimator_t<Observer, T>>;
 
 /** @brief MPC law{res, solver}: as MPC law{res}, with that solver. */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NID, size_t NH, typename Solver>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NID, NH>&, const Solver&)
-    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Kalman, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Kalman, T>>;
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH, typename Solver>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&, const Solver&)
+    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>>;
 
 namespace detail {
 
@@ -3544,8 +3541,8 @@ template<typename R, typename T>
 struct mpc_runtime {};
 
 /** @brief design::mpc runs as MPC: on the measured state, or with its filter, on dense members or on the design's nonzeros (members, or constants of the type). */
-template<typename Art, typename Kalman, typename Target, size_t NID, size_t NH, typename T>
-struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NID, NH>, T> {
+template<typename Art, typename Observer, typename Target, size_t NID, size_t NH, typename T>
+struct mpc_runtime<design::MPCResult<Art, Observer, Target, NID, NH>, T> {
     /** @brief The design's MPC with the estimator @p Estimator. */
     template<typename Estimator>
     using with = MPC<
@@ -3554,7 +3551,7 @@ struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NID, NH>, T> {
         Art::ny,
         Art::np,
         Art::nc,
-        mpc_measured_disturbances<Kalman, Art::nd, T>,
+        mpc_measured_disturbances<Observer, Art::nd, T>,
         T,
         typename mpc_default_solver<Art, T>::type,
         Art::nt_max,
@@ -3564,12 +3561,12 @@ struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NID, NH>, T> {
         NH,
         Art::ndu,
         Estimator>;
-    using type = with<runtime_estimator_t<Kalman, T>>;                      ///< MPC, its filter's matrices dense members
-    static constexpr bool filtered = !damp::is_same_v<Kalman, NoEstimator>; ///< Whether it has a filter, which can run on the design's nonzeros
+    using type = with<runtime_estimator_t<Observer, T>>;                      ///< MPC, its filter's matrices dense members
+    static constexpr bool filtered = !damp::is_same_v<Observer, NoEstimator>; ///< Whether it has a filter, which can run on the design's nonzeros
     template<const auto& Res>
-    using masked = with<typename observer_runtime<Res, T, Kalman>::masked>; ///< MPC with its filter on the design's nonzeros, as members
+    using masked = with<typename observer_runtime<Res, T, Observer>::masked>; ///< MPC with its filter on the design's nonzeros, as members
     template<const auto& Res>
-    using on_constants = with<typename observer_runtime<Res, T, Kalman>::on_constants>; ///< MPC with its filter on the design's nonzeros, as constants of the type
+    using on_constants = with<typename observer_runtime<Res, T, Observer>::on_constants>; ///< MPC with its filter on the design's nonzeros, as constants of the type
 };
 
 /**
@@ -3608,7 +3605,7 @@ concept filtered_mpc_design = mpc_design<Res, T> && mpc_runtime<detail::design_t
  *
  * The QP's data is dense, and stays in members: set_limits rewrites it. The filter's products are
  * masked by the design's zeros (detail::sparse_mul), and its gain and model retune through
- * `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.kalman)`, within that structure. A
+ * `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.observer)`, within that structure. A
  * failed design does not compile wherever the Law is declared, and nothing is assigned to it. Beside
  * it, `Law<kRes, T>::Constant` holds the filter's nonzeros as constants of the type, and
  * `Law<kRes, T>::Dense` is the MPC with its filter on dense members, which any design of the shape
@@ -3629,7 +3626,7 @@ struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::template mas
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr MPC design's, its filter on its nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.kalman). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr MPC design's, its filter on its nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

@@ -7,46 +7,29 @@
 
 /**
  * @file fixed_gain_observer.hpp
- * @brief The fixed-gain state observer (FixedGainObserver) and its pole-placement designs.
+ * @brief The fixed-gain state observer (FixedGainObserver), the runtime of every filter design, and
+ *        its Law<kRes, T>
  *
- * FixedGainObserver is the fixed-gain observer: it holds a gain and the plant model, and its gain comes
- * from design::place_observer (pole placement on the plant), design::observer (pole placement on the
- * model design::kalman builds, with its options: observer.hpp) or design::kalman (the steady-state
- * Kalman gain: the filter DARE). It is the estimator inside LQG, LQGI, OFLQG and an MPC through a filter, with the disturbance anchor
- * the offset-free laws use. For a covariance that updates (R or C changing per reading) use
- * KalmanFilter (kalman.hpp).
+ * FixedGainObserver is the fixed-gain observer: it holds a gain and the model, and runs any
+ * design::observer result (observer.hpp): the steady-state Kalman gain of a KalmanNoise
+ * (design::kalman, the filter DARE), a gain placed at ObserverPoles, or one given as an
+ * ObserverGain, on the model the options build. It is the estimator inside LQG, LQGI, OFLQG and an
+ * MPC through a filter, with the disturbance anchor the offset-free laws use. For a covariance that
+ * updates (R or C changing per reading, a reading at no fixed rate) use KalmanFilter (kalman.hpp),
+ * `Law<kRes, T>::Recursive` of a Kalman design.
  *
- * Both design results carry MATLAB®'s two gains: the predictor gain L and the innovation gain M
+ * Every design result carries MATLAB®'s two gains: the predictor gain L and the innovation gain M
  * (MATLAB®'s Mx), with L = A M. The observer runs M in the current form:
  *
  *     x̂[k|k−1] = A x̂[k−1|k−1] + B u[k−1]                   (predict)
  *     x̂[k|k]   = x̂[k|k−1] + M (y[k] − C x̂[k|k−1] − D u)      (update)
  *
- * so the error after an update evolves as e[k|k] = (I − M C) A e[k−1|k−1].
- *
- * design::place_observer places the eigenvalues of the predictor error dynamics,
- * e[k+1] = (A − L C) e[k], by the dual of state-feedback pole placement:
- * eig(A − LC) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for the pair (Aᵀ, Cᵀ) and
- *
- *     L = place(Aᵀ, Cᵀ, p)ᵀ
- *
- * via the robust Kautsky–Nichols–Van Dooren routine (design::place). On a discrete plant
- * A M = L, so (I − M C) A = A⁻¹ (A − L C) A: the current form has the placed poles. On a
- * singular or ill-conditioned A, M is placed directly on (A, C A) instead (design::place_observer).
- * Because place() is multi-input, the observer is multi-output (NY ≤ NX) for free; the
- * spectrum is assigned exactly and place() minimizes the eigenvector conditioning,
- * so the placed poles are less perturbation-sensitive than the single-output
- * Ackermann formula would give. Two requirements inherited from place(): complex
- * poles must be supplied as adjacent conjugate pairs, and the desired spectrum must
- * be non-defective — nudge exact repeats apart, or place a Jordan structure directly.
- *
- * A reduced-order (Gopinath) observer is also provided: it estimates only the
- * unmeasured states and reads the measured state directly from y — ideal when
- * the measurement is essentially noise-free (e.g. encoder counts).
+ * so the error after an update evolves as e[k|k] = (I − M C) A e[k−1|k−1], whose eigenvalues are
+ * the design's error poles (ObserverResult::e).
  *
  * Example: observer for a double integrator (position measured, velocity estimated)
  * @code
- * #include "damp/estimation/fixed_gain_observer.hpp"
+ * #include "damp/estimation/observer.hpp"
  * #include "damp/systems/state_space.hpp"
  *
  * using namespace damp;
@@ -58,493 +41,32 @@
  *     .Ts = 0.1
  * };
  *
- * // Place observer error poles inside the unit circle (faster than the plant).
- * constexpr auto result = design::place_observer(sys, {0.3, 0.4});
+ * // Place the error poles inside the unit circle (faster than the plant).
+ * constexpr auto result = design::observer(sys, {0.3, 0.4});
  * static constinit FixedGainObserver observer{result.as<float>()};  // deploy in float; a failed design does not compile
  * // In the loop: auto xhat = observer.step(y, u);  // or observer.predict(u); observer.update(y);
  *
  * // The steady-state Kalman gain instead (a plant with noise inputs G, H):
- * // static constinit FixedGainObserver kf{design::kalman(noisy_sys, {.process = Qn, .measurement = Rn}).as<float>()};
+ * // static constinit FixedGainObserver kf{design::observer(noisy_sys, {.process = Qn, .measurement = Rn}).as<float>()};
  * @endcode
  *
  * @see "An Introduction to Observers" (Luenberger, 1971), IEEE TAC
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
- * @see kalman.hpp: design::kalman (a gain this observer runs) and KalmanFilter (the recursive filter)
+ * @see observer.hpp: design::observer, the gain this observer runs; kalman.hpp: KalmanFilter (the recursive filter)
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
-#include "damp/controllers/law.hpp"       // IWYU pragma: export
-#include "damp/design/pole_placement.hpp" // design::place (dual placement)
-#include "damp/design/stability.hpp"
+#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/kalman.hpp" // design::KalmanResult, a gain the observer runs
-#include "damp/math/complex.hpp"
+#include "damp/estimation/kalman.hpp" // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
 #include "damp/math/math.hpp"
-#include "damp/matrix/functions.hpp" // mat::one_norm (κ₁(A))
 #include "damp/matrix/matrix.hpp"
-#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
-
-namespace design {
-
-/**
- * @struct PlaceObserverResult
- * @brief Luenberger observer design result: the plant, the gains L and M, and the achieved error poles.
- *
- * Carries the plant the gain was placed on (the ZOH model when a sample period was
- * given), so `FixedGainObserver observer{res}` needs nothing else. Use .as<float>() to convert
- * for embedded deployment.
- *
- * | Member | What it is | MATLAB® |
- * | --- | --- | --- |
- * | L | predictor gain: e[k+1] = (A − L C) e[k] | place(A', C', p)' |
- * | M | innovation gain, A M = L: e[k\|k] = (I − M C) A e[k−1\|k−1]; zero on a continuous plant | Mx |
- * | e | achieved error poles: eig((I − M C) A), the runtime's, on a discrete plant; eig(A − L C) on a continuous one | |
- *
- * @tparam NX Number of states
- * @tparam NU Number of inputs
- * @tparam NY Number of outputs (NY ≤ NX)
- * @tparam T  Scalar type
- * @tparam NW Process noise inputs of the plant
- * @tparam NV Measurement noise inputs of the plant
- *
- * @see "An Introduction to Observers" (Luenberger, 1971)
- */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
-struct [[nodiscard]] PlaceObserverResult {
-    StateSpace<NX, NU, NY, T, NW, NV> sys{};                               ///< Plant the gain was placed on; sys.Ts is the observer's sample time
-    Matrix<NX, NY, T>                 L{};                                 ///< Predictor gain (MATLAB®'s L): x̂[k+1] = A x̂ + B u + L (y − C x̂ − D u)
-    Matrix<NX, NY, T>                 M{};                                 ///< Innovation gain, A M = L (MATLAB®'s Mx): x̂ ← x̂ + M (y − C x̂ − D u); zero on a continuous plant
-    damp::array<damp::complex<T>, NX> e{};                                 ///< Achieved error poles: eig((I − M C) A) when discrete (the runtime's), eig(A − L C) when continuous
-    bool                              success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the design failed
-
-    /** @brief True when the design succeeded (success). */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        return PlaceObserverResult<NX, NU, NY, U, NW, NV>{
-            sys.template as<U>(),
-            L.template as<U>(),
-            M.template as<U>(),
-            array_as<damp::complex<U>>(e),
-            success,
-            status,
-        };
-    }
-
-    /**
-     * @brief Check whether the observer error dynamics are stable
-     * @return true if the design succeeded and every error pole is strictly inside the unit circle
-     *         (discrete) or in the open left half plane (continuous)
-     */
-    [[nodiscard]] constexpr bool is_stable() const {
-        if (!success) {
-            return false; // a refused design's e is zero-filled
-        }
-        for (size_t i = 0; i < NX; ++i) {
-            if (sys.is_discrete() ? !(e[i].abs() < T{1}) : !(e[i].real() < T{0})) {
-                return false;
-            }
-        }
-        return true;
-    }
-};
-
-namespace detail {
-
-/**
- * @brief Whether A M = L may be solved for the current-form gain: A invertible with
- *        κ₁(A) = ‖A‖₁ ‖A⁻¹‖₁ ≤ 1/√ε (see place_observer).
- */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr bool solvable_for_innovation_gain(const Matrix<NX, NX, T>& A) {
-    const auto A_inv = mat::solve(A, Matrix<NX, NX, T>::identity());
-    if (!A_inv) {
-        return false;
-    }
-    const T kappa = mat::one_norm(A) * mat::one_norm(*A_inv);
-    return damp::isfinite(kappa) && kappa * damp::sqrt(eps<T>()) <= T{1};
-}
-
-/**
- * @brief The current-form gain of a discrete design: A M = L, or, on a numerically singular A,
- *        M placed on (A, C A) or else A⁺ L, with L = A M; e = eig((I − M C) A) either way (see place_observer).
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceObserverResult<NX, NU, NY, T, NW, NV> with_innovation_gain(
-    PlaceObserverResult<NX, NU, NY, T, NW, NV> out,
-    const damp::array<damp::complex<T>, NX>&   poles
-) {
-    //! eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ), so Mᵀ is a state-feedback gain for (Aᵀ, (C A)ᵀ).
-    const Matrix<NX, NX, T>           At = out.sys.A.transpose();
-    const Matrix<NX, NY, T>           CAt = Matrix<NY, NX, T>(out.sys.C * out.sys.A).transpose();
-    damp::optional<Matrix<NX, NY, T>> M{};
-    if (solvable_for_innovation_gain(out.sys.A)) {
-        M = mat::solve(out.sys.A, out.L); // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
-    }
-    if (M) {
-        out.M = *M;
-    } else {
-        //! A numerically singular: place M directly, never dividing by A. A's (near) null space
-        //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
-        Matrix<NY, NX, T> Mt{};
-        DesignStatus      status = place_gain(At, CAt, poles, Mt);
-        if (status != DesignStatus::ok) {
-            //! That pair is rank-deficient by construction, and a repeated pole at 0 (two or more
-            //! delay states) reaches a rank test that reads roundoff. L places the poles, and an
-            //! M with A M = L has them too: eig((I − M C) A) = eig(A − L C). A⁺L is such an M only
-            //! where L lies in A's range, which a request on a pinned delay state's mode can leave.
-            if (const auto A_pinv = mat::pseudo_inverse(out.sys.A)) {
-                const Matrix<NX, NY, T> M_L = *A_pinv * out.L;
-                const T                 tol = T{64} * static_cast<T>(NX) * eps<T>() * ((out.sys.A.norm() * M_L.norm()) + out.L.norm());
-                const bool              solves = Matrix<NX, NY, T>((out.sys.A * M_L) - out.L).norm() <= tol;
-                const Matrix<NY, NX, T> from_L = M_L.transpose();
-                if (solves && placement_matches(At, CAt, from_L, poles)) {
-                    Mt = from_L;
-                    status = DesignStatus::ok;
-                }
-            }
-        }
-        if (status != DesignStatus::ok) {
-            out.L = Matrix<NX, NY, T>{}; // a failed design ships no gain
-            out.e = damp::array<damp::complex<T>, NX>{};
-            return set_status(out, status);
-        }
-        out.M = Mt.transpose();
-        out.L = out.sys.A * out.M;
-    }
-    out.e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(out.M.transpose())); // the runtime's error poles
-    return set_status(out, DesignStatus::ok);
-}
-
-/** @brief Observer gains on a plant whose domain is already the observer's: L = place(Aᵀ, Cᵀ, p)ᵀ, and M with A M = L when discrete. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceObserverResult<NX, NU, NY, T, NW, NV> place_observer_on(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<damp::complex<T>, NX>& poles
-) {
-    static_assert(NY <= NX, "An observer cannot place more poles than states (NY <= NX).");
-    PlaceObserverResult<NX, NU, NY, T, NW, NV> out{};
-    out.sys = sys;
-    if (!sys.is_discrete() && !sys.is_continuous()) {
-        return set_status(out, DesignStatus::invalid_sample_time); // no time domain
-    }
-    if (!finite_model(sys)) {
-        return set_status(out, DesignStatus::bad_weights); // placement reads only A and C; the runtime runs B and D
-    }
-    // eig(A − LC) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for (Aᵀ, Cᵀ).
-    Matrix<NY, NX, T>  Lt{};
-    const DesignStatus status = place_gain(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(sys.C.transpose()), poles, Lt);
-    if (status != DesignStatus::ok) {
-        return set_status(out, status);
-    }
-    out.L = Lt.transpose();
-    if (sys.is_discrete()) {
-        return with_innovation_gain(out, poles);
-    }
-    out.e = stability::closed_loop_poles(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(sys.C.transpose()), Lt);
-    return set_status(out, DesignStatus::ok); // continuous: no current form, M = 0
-}
-
-} // namespace detail
-
-/**
- * @brief Design a Luenberger observer by robust pole placement, in the domain of @p sys.
- *
- * Places the eigenvalues of (A − L C) at @p poles via the dual of design::place:
- * L = place(Aᵀ, Cᵀ, p)ᵀ, the predictor gain. Multi-output (NY ≤ NX). A discrete plant
- * takes z-plane poles; a continuous one takes s-plane poles and gives a continuous gain
- * (not a runtime: the FixedGainObserver runtime refuses it under constant evaluation). Real poles
- * convert implicitly: `design::place_observer(sys, {0.3, 0.4})`.
- *
- * On a discrete plant the result also carries the innovation gain M the FixedGainObserver runtime
- * runs in the current form, from A M = L: then (I − M C) A = A⁻¹ (A − L C) A, so the
- * current-form error e[k|k] = (I − M C) A e[k−1|k−1] has the placed poles. The solve is taken
- * only when κ₁(A) = ‖A‖₁ ‖A⁻¹‖₁ ≤ 1/√ε (A⁻¹ from mat::solve(A, I)): its error in M is about
- * κ₁(A)·ε relative, amplified along the directions A nearly erases. Past that bound M keeps
- * fewer than half its digits, and the error puts large components into x̂[k|k], which the next
- * predict erases but u = −K x̂[k|k] reads. A singular or ill-conditioned A (a pure delay, a
- * delay state, a mode much faster than the sample rate) takes the direct placement instead,
- * which never divides by A: Mᵀ = place(Aᵀ, (C A)ᵀ, p), then L = A M. The modes in A's (near)
- * null space are (nearly) unobservable through C A, and the status is the one that placement
- * reports, unless M = A⁺ L has the requested poles: where that pair's rank deficit decides the
- * placement (a pole at 0 repeated, on two or more delay states), any M with A M = L has them.
- *
- * A mode the plant forgets within a sample (an eigenvalue λ of A near 0) has a current-form
- * error pole near 0 for any bounded gain: request a pole near 0 for it. A slow pole requested
- * for it either takes a gain of order 1/|λ| or, once the mode is numerically unobservable
- * through C A, is refused with not_placeable. An exactly singular A pins those modes at z = 0.
- *
- * @c e holds the error poles the runtime has, eig((I − M C) A) computed from M (eig(A − L C)
- * on a continuous plant). It equals eig(A − L C) whenever L = A M, and differs from @p poles
- * by the rounding of the placement (and of the solve, about κ₁(A)·ε), which grows on a nearly
- * defective spectrum or a nearly unobservable mode. A continuous plant has no current form:
- * M = 0.
- *
- * Status: not_placeable if the pair is unobservable or the spectrum cannot be placed
- * (a pole repeated more than NY times, or complex poles not in adjacent conjugate
- * pairs), singular if C (or C A, on a numerically singular A) is rank-deficient.
- *
- * The bare observer gain. A filter placed the same way on the model design::kalman builds (the
- * delay states and a disturbance model's states included) is design::observer(sys, [Ts,] {p, …},
- * opts…), and a law's is ObserverPoles{…} among design::state_feedback's or design::mpc's options,
- * in place of a KalmanNoise.
- *
- * @note Compare with MATLAB®'s L = place(A', C', p)' and the current estimator's Mx = A \ L.
- * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
- *
- * @param sys   Plant (A, C used for the gain; the whole model is kept for the runtime)
- * @param poles Desired error poles, adjacent conjugate pairs
- * @return PlaceObserverResult with sys, L, M and the achieved poles e
- *
- * @see design::place for the underlying robust placement and its pole requirements
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceObserverResult<NX, NU, NY, T, NW, NV> place_observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<damp::complex<T>, NX>& poles
-) {
-    return detail::place_observer_on(sys, poles);
-}
-
-/**
- * @brief Design a discrete Luenberger observer for a continuous plant sampled at @p Ts.
- *
- * ZOH-discretizes @p sys, maps each s-plane pole to z = e^{s·Ts}, and places on the
- * sampled model, which the result carries. A discrete @p sys, or a Ts that is not
- * positive and finite, is refused with DesignStatus::invalid_sample_time.
- *
- * @param sys   Continuous plant (sys.Ts == 0)
- * @param poles Desired continuous error poles (s-plane), adjacent conjugate pairs
- * @param Ts    [s] Observer sample period
- * @return PlaceObserverResult with the sampled sys, the discrete L and M, and the z-plane poles e
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr PlaceObserverResult<NX, NU, NY, T, NW, NV> place_observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<damp::complex<T>, NX>& poles,
-    T                                        Ts
-) {
-    StateSpace<NX, NU, NY, T, NW, NV> sampled{};
-    const DesignStatus                status = detail::sample_plant(sys, Ts, sampled);
-    if (status != DesignStatus::ok) {
-        return detail::refused<PlaceObserverResult<NX, NU, NY, T, NW, NV>>(status);
-    }
-    return detail::place_observer_on(sampled, detail::poles_s_to_z(poles, Ts));
-}
-
-/**
- * @struct ReducedOrderObserverResult
- * @brief Reduced-order (Gopinath) observer design result.
- *
- * Estimates only the NX−1 unmeasured states from a single measured output,
- * reading the measured state directly from y. Carries the runtime-ready
- * matrices; use .as<float>() for embedded deployment.
- *
- * @tparam NX Number of plant states
- * @tparam NU Number of inputs
- * @tparam T  Scalar type
- *
- * @see "On the Synthesis of Minimal-Order Observers" (Gopinath, 1971)
- */
-template<size_t NX, size_t NU, typename T = double>
-struct [[nodiscard]] ReducedOrderObserverResult {
-    static constexpr size_t NM = NX - 1; ///< Number of estimated (unmeasured) states
-
-    Matrix<NM, NM, T>                 F{};                                 ///< Internal dynamics (Abb − L Aab); error poles
-    Matrix<NM, 1, T>                  L{};                                 ///< Reduced gain (x̂_b = z + L y)
-    Matrix<NM, 1, T>                  Gy{};                                ///< Internal-state update gain on y
-    Matrix<NM, NU, T>                 Gu{};                                ///< Internal-state update gain on u
-    Matrix<NX, NX, T>                 Tinv{};                              ///< State reconstruction: x = Tinv [y; x̂_b]
-    damp::array<damp::complex<T>, NM> e{};                                 ///< Achieved error poles, eig(F)
-    bool                              success{false};                      ///< status == DesignStatus::ok
-    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    T                                 Ts{0};                               ///< Sample time of the observer: 0 continuous, > 0 discrete
-
-    /** @brief True when the design succeeded (success). */
-    [[nodiscard]] constexpr explicit operator bool() const { return success; }
-
-    template<typename U>
-    [[nodiscard]] constexpr auto as() const {
-        return ReducedOrderObserverResult<NX, NU, U>{
-            F.template as<U>(),
-            L.template as<U>(),
-            Gy.template as<U>(),
-            Gu.template as<U>(),
-            Tinv.template as<U>(),
-            array_as<damp::complex<U>>(e),
-            success,
-            status,
-            static_cast<U>(Ts),
-        };
-    }
-
-    /**
-     * @brief Check whether the reduced error dynamics are stable
-     * @return true if the design succeeded and every error pole is strictly inside the unit circle
-     *         (discrete) or in the open left half plane (continuous)
-     */
-    [[nodiscard]] constexpr bool is_stable() const {
-        if (!success) {
-            return false; // a refused design's e is zero-filled
-        }
-        for (size_t i = 0; i < NM; ++i) {
-            if (Ts > T{0} ? !(e[i].abs() < T{1}) : !(e[i].real() < T{0})) {
-                return false;
-            }
-        }
-        return true;
-    }
-};
-
-namespace detail {
-
-/** @brief Reduced-order observer on a plant whose domain is already the observer's. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr ReducedOrderObserverResult<NX, NU, T> reduced_order_observer_on(
-    const StateSpace<NX, NU, NY, T, NW, NV>&     sys,
-    const damp::array<damp::complex<T>, NX - 1>& poles
-) {
-    static_assert(NX >= 2, "Reduced-order observer requires at least two states.");
-    static_assert(NY == 1, "Reduced-order observer is single-output (NY == 1).");
-    constexpr size_t NM = NX - 1;
-    using Result = ReducedOrderObserverResult<NX, NU, T>;
-    const auto& A = sys.A;
-    const auto& B = sys.B;
-    const auto& C = sys.C;
-
-    Result result{};
-    result.Ts = sys.Ts;
-    if (!sys.is_discrete() && !sys.is_continuous()) {
-        return set_status(result, DesignStatus::invalid_sample_time); // no time domain
-    }
-    if (!finite_model(sys)) {
-        return set_status(result, DesignStatus::bad_weights); // placement does not read B; Gu does
-    }
-    if (!mat::all_of(sys.D, [](T v) { return v == T{0}; })) {
-        return set_status(result, DesignStatus::bad_weights); // the measured state is read as y: no feedthrough
-    }
-
-    // Pick the measured-state pivot (largest |C| entry) and build the transform
-    // Tf = [C; eⱼ for j ≠ m] so the first transformed state equals the output y.
-    size_t m = 0;
-    T      best = damp::abs(C(0, 0));
-    for (size_t j = 1; j < NX; ++j) {
-        const T v = damp::abs(C(0, j));
-        if (v > best) {
-            best = v;
-            m = j;
-        }
-    }
-
-    Matrix<NX, NX, T> Tf = Matrix<NX, NX, T>::zeros();
-    for (size_t j = 0; j < NX; ++j) {
-        Tf(0, j) = C(0, j);
-    }
-    size_t r = 1;
-    for (size_t j = 0; j < NX; ++j) {
-        if (j == m) {
-            continue;
-        }
-        Tf(r, j) = T{1};
-        ++r;
-    }
-
-    // Tinv is a stored deliverable (state reconstruction); form it via LU solve
-    // Tf · Tinv = I rather than an unguarded inverse (fail closed if singular).
-    const auto Tf_inv_opt = mat::lu_solve(Tf, Matrix<NX, NX, T>::identity());
-    if (!Tf_inv_opt) {
-        return set_status(result, DesignStatus::singular); // C not full rank / Tf singular
-    }
-    const Matrix<NX, NX, T> Tf_inv = *Tf_inv_opt;
-
-    // Transform to coordinates where the first state is the measurement.
-    const Matrix<NX, NX, T> A_bar = Tf * A * Tf_inv;
-    const Matrix<NX, NU, T> B_bar = Tf * B;
-
-    const Matrix<1, 1, T>   A_aa = A_bar.template block<1, 1>(0, 0);
-    const Matrix<1, NM, T>  A_ab = A_bar.template block<1, NM>(0, 1);
-    const Matrix<NM, 1, T>  A_ba = A_bar.template block<NM, 1>(1, 0);
-    const Matrix<NM, NM, T> A_bb = A_bar.template block<NM, NM>(1, 1);
-    const Matrix<1, NU, T>  B_a = B_bar.template block<1, NU>(0, 0);
-    const Matrix<NM, NU, T> B_b = B_bar.template block<NM, NU>(1, 0);
-
-    // Place eig(A_bb − L A_ab) via the dual robust placement on the reduced system.
-    const Matrix<NM, NM, T> A_bb_t = A_bb.transpose();
-    const Matrix<NM, 1, T>  A_ab_t = A_ab.transpose();
-    Matrix<1, NM, T>        Lt{};
-    const DesignStatus      status = place_gain(A_bb_t, A_ab_t, poles, Lt);
-    if (status != DesignStatus::ok) {
-        return set_status(result, status); // unobservable reduced subsystem
-    }
-    const Matrix<NM, 1, T> L = Lt.transpose();
-
-    const Matrix<NM, NM, T> F = A_bb - L * A_ab;
-    result.F = F;
-    result.L = L;
-    result.Gy = Matrix<NM, 1, T>(F * L + (A_ba - L * A_aa));
-    result.Gu = Matrix<NM, NU, T>(B_b - L * B_a);
-    result.Tinv = Tf_inv;
-    result.e = stability::closed_loop_poles(A_bb_t, A_ab_t, Lt); // eig(F)
-    return set_status(result, DesignStatus::ok);
-}
-
-} // namespace detail
-
-/**
- * @brief Design a reduced-order (Gopinath) observer by pole placement, in the domain of @p sys.
- *
- * Estimates the NX−1 unmeasured states from a single measured output, reading
- * the measured state directly from y (no filtering of the measurement). Places
- * the NX−1 error poles eig(A_bb − L A_ab) with the dual placement on the reduced
- * subsystem. Single measured output only (NY == 1).
- *
- * Status: bad_weights on a non-finite model entry or a feedthrough D ≠ 0 (the measured
- * state is read as y), singular if C has no usable measured-state pivot, not_placeable if
- * the reduced subsystem is unobservable or the spectrum cannot be placed.
- *
- * @param sys   Plant (D = 0); C (1 × NX) has one dominant entry (a state measurement)
- * @param poles NX−1 desired error poles, adjacent conjugate pairs
- * @return ReducedOrderObserverResult with runtime matrices, achieved poles and Ts = sys.Ts
- *
- * @see "On the Synthesis of Minimal-Order Observers" (Gopinath, 1971)
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr ReducedOrderObserverResult<NX, NU, T> reduced_order_observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&     sys,
-    const damp::array<damp::complex<T>, NX - 1>& poles
-) {
-    return detail::reduced_order_observer_on(sys, poles);
-}
-
-/**
- * @brief Design a discrete reduced-order observer for a continuous plant sampled at @p Ts.
- *
- * Same domain rule as place_observer(sys, poles, Ts): ZOH model, z = e^{s·Ts}; a discrete
- * @p sys or a Ts that is not positive and finite is refused with
- * DesignStatus::invalid_sample_time.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr ReducedOrderObserverResult<NX, NU, T> reduced_order_observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&     sys,
-    const damp::array<damp::complex<T>, NX - 1>& poles,
-    T                                            Ts
-) {
-    StateSpace<NX, NU, NY, T, NW, NV> sampled{};
-    const DesignStatus                status = detail::sample_plant(sys, Ts, sampled);
-    if (status != DesignStatus::ok) {
-        return detail::refused<ReducedOrderObserverResult<NX, NU, T>>(status);
-    }
-    return detail::reduced_order_observer_on(sampled, detail::poles_s_to_z(poles, Ts));
-}
-
-} // namespace design
 
 namespace detail {
 
@@ -556,17 +78,13 @@ struct HeldObserver {
     using Gain = Matrix<NX, NY, T>;          ///< M
 };
 
-/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs: none but the two below. */
+/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs: none but an ObserverResult. */
 template<typename R, size_t NX, size_t NU, size_t NY, size_t ND>
 inline constexpr bool observer_result_for = false;
 
-/** @brief design::kalman's of its sizes: its disturbance states, or any on an absolute observer (ND = 0). */
-template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV, size_t NDR>
-inline constexpr bool observer_result_for<design::KalmanResult<NX, NU, NY, U, NW, NV, NDR>, NX, NU, NY, ND> = (ND == 0 || NDR == ND);
-
-/** @brief design::place_observer's of its sizes, without a disturbance. */
-template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV>
-inline constexpr bool observer_result_for<design::PlaceObserverResult<NX, NU, NY, U, NW, NV>, NX, NU, NY, ND> = (ND == 0);
+/** @brief design::observer's of its sizes, any kind: its disturbance states, or any on an absolute observer (ND = 0). */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV, size_t NDR, typename Spec>
+inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec>, NX, NU, NY, ND> = (ND == 0 || NDR == ND);
 
 } // namespace detail
 
@@ -575,13 +93,14 @@ inline constexpr bool observer_result_for<design::PlaceObserverResult<NX, NU, NY
  * @brief The fixed-gain state observer: the innovation gain M held, the current form, and the
  *        optional disturbance anchor
  *
- * Built from design::kalman (the steady-state Kalman gain: the filter DARE), from
- * design::place_observer (pole placement), or from the model and a gain. Either result carries the
- * innovation gain M (MATLAB®'s Mx) and the predictor gain L = A M (MATLAB®'s L); the observer runs
- * M. It is the estimator inside LQG, LQGI, OFLQG and an MPC through a filter. A fixed Kalman gain costs about
- * 2–13 % of the recursive filter's multiply-accumulates per tick (2.4 % at 10 states, 6 outputs),
- * with no per-tick solve and no failure path; for a covariance that updates (R or C changing per
- * reading) use KalmanFilter.
+ * Built from design::observer, whatever its gain spec (the steady-state Kalman gain of
+ * design::kalman, a gain placed at ObserverPoles or one given as an ObserverGain), or from the
+ * model and a gain. Every result carries the innovation gain M (MATLAB®'s Mx) and the predictor
+ * gain L = A M (MATLAB®'s L); the observer runs M. It is the estimator inside LQG, LQGI, OFLQG and
+ * an MPC through a filter. A fixed Kalman gain costs about 2–13 % of the recursive filter's
+ * multiply-accumulates per tick (2.4 % at 10 states, 6 outputs), with no per-tick solve; for a
+ * covariance that updates (R or C changing per reading, a reading at no fixed rate) use
+ * KalmanFilter.
  *
  * The tick is the current form:
  *
@@ -591,8 +110,13 @@ inline constexpr bool observer_result_for<design::PlaceObserverResult<NX, NU, NY
  *   the held input unless @p u is given;
  * - step(y, u): predict(u), then update(y, u) (StateEstimator).
  *
- * The error after an update evolves as @f$ e[k|k] = (I - M C) A\, e[k-1|k-1] @f$: for a
- * design::place_observer result, the poles it placed for A − L C (A M = L makes the two similar).
+ * predict() runs every tick and update() only when a reading arrives, so a sensor read at a fraction
+ * of the tick rate takes predict() alone between readings: the estimate moves on the model, its
+ * states together, and the next update corrects them together through M.
+ *
+ * The error after an update evolves as @f$ e[k|k] = (I - M C) A\, e[k-1|k-1] @f$: its eigenvalues
+ * are the design's error poles, ObserverResult::e (for a placed gain, the poles it placed for
+ * A − L C: A M = L makes the two similar).
  *
  * The model is [x; d]: x the law's model (NXE states) and d the ND disturbance states.
  *
@@ -644,27 +168,15 @@ public:
     constexpr FixedGainObserver() = default;
 
     /**
-     * @brief From design::place_observer (any scalar): the innovation gain M, held.
-     *
-     * A failed or continuous design (sys.Ts = 0, a gain for ẋ) does not compile when
-     * constant-evaluated; at run time it installs M = 0 and valid() = false.
-     */
-    template<typename U, size_t NW, size_t NV>
-        requires(ND == 0)
-    constexpr FixedGainObserver(const design::PlaceObserverResult<NX, NU, NY, U, NW, NV>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(usable(result.success, result.status, result.sys.Ts)) {
-        take(result.sys, result.M);
-    }
-
-    /**
-     * @brief From design::kalman (any scalar): the steady-state innovation gain M, held.
+     * @brief From design::observer (any scalar, any kind of gain spec: the steady-state Kalman gain
+     *        of design::kalman, a gain placed or given): the innovation gain M, held.
      *
      * ND = 0 accepts a design that augments a disturbance and runs it as an absolute observer on
      * [x; d]; ND > 0 is that design's anchor. A failed design does not compile when
      * constant-evaluated; at run time it installs M = 0 and valid() = false.
      */
-    template<typename U, size_t NW, size_t NV, size_t NDR>
-    constexpr FixedGainObserver(const design::KalmanResult<NX, NU, NY, U, NW, NV, NDR>& result) // NOLINT(google-explicit-constructor): assign-from-design
+    template<typename U, size_t NW, size_t NV, size_t NDR, typename Spec>
+    constexpr FixedGainObserver(const design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(usable(result.success, result.status, result.sys.Ts)) {
         static_assert(ND == 0 || NDR == ND, "The anchor's disturbance states are the design's.");
         take(result.sys, result.M);
@@ -864,7 +376,7 @@ public:
 
     /**
      * @brief Install a redesign of the same shape: the model and the innovation gain of
-     *        @p result, design::kalman's or design::place_observer's (any scalar)
+     *        @p result, design::observer's of any kind (any scalar)
      *
      * For a plant re-identified, or a noise retuned, at run time. The estimate, the anchor and the
      * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
@@ -1025,16 +537,16 @@ namespace detail {
  *        Law<kRes, T> and Law<kRes, T>::Constant take their structure from (their exact zeros) and,
  *        for the constant one, their values
  *
- * @tparam Res A design with static storage, `constexpr`: an observer's (KalmanResult,
- *             PlaceObserverResult) or a law's, its `.kalman`
+ * @tparam Res A design with static storage, `constexpr`: an observer's (ObserverResult, any kind)
+ *             or a law's, its `.observer`
  * @tparam T   The runtime scalar
  */
 template<const auto& Res, typename T>
 struct ObserverMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto filter = [] {
-        if constexpr (requires { design.kalman; }) {
-            return design.kalman;
+        if constexpr (requires { design.observer; }) {
+            return design.observer;
         } else {
             return design;
         }
@@ -1111,25 +623,42 @@ struct ConstantObserver : ObserverMatrices<Res, T> {
 template<const auto& Res, typename T, typename R = detail::design_t<Res>>
 struct observer_runtime {};
 
-/** @brief design::kalman: the observer and its disturbance, on dense members or on the design's nonzeros. */
-template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND>
-struct observer_runtime<Res, T, design::KalmanResult<NX, NU, NY, U, NW, NV, ND>> {
+/** @brief design::observer, any kind: the observer and its disturbance, on dense members or on the design's nonzeros. */
+template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec>
+struct observer_runtime<Res, T, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec>> {
     using type = FixedGainObserver<NX, NU, NY, T, ND>;                                            ///< On dense members
     using masked = FixedGainObserver<NX, NU, NY, T, ND, MaskedObserver<Res, T, NX - ND>>;         ///< On the design's nonzeros, as members
     using on_constants = FixedGainObserver<NX, NU, NY, T, ND, ConstantObserver<Res, T, NX - ND>>; ///< On the design's nonzeros, as constants of the type
 };
 
-/** @brief design::place_observer: no disturbance. */
-template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV>
-struct observer_runtime<Res, T, design::PlaceObserverResult<NX, NU, NY, U, NW, NV>> {
-    using type = FixedGainObserver<NX, NU, NY, T>;                                          ///< On dense members
-    using masked = FixedGainObserver<NX, NU, NY, T, 0, MaskedObserver<Res, T, NX>>;         ///< On the design's nonzeros, as members
-    using on_constants = FixedGainObserver<NX, NU, NY, T, 0, ConstantObserver<Res, T, NX>>; ///< On the design's nonzeros, as constants of the type
+/**
+ * @brief Law<kRes, T>::Recursive of a filter whose gain was placed or given: refused wherever it is
+ *        used, since the recursive filter propagates a noise that design has none of
+ */
+template<const auto& Res>
+struct NoRecursiveFilter {
+    static_assert(
+        sizeof(design_t<Res>) == 0,
+        "Law<kRes, T>::Recursive is the recursive KalmanFilter, which propagates the noise (Q, R). This design's gain was placed or given, so it has no noise: "
+        "design the filter with a KalmanNoise, design::observer(plant, Ts, {.process = ..., .measurement = ...}, ...) or its alias design::kalman(...), to run it recursively."
+    );
 };
 
-/** @brief The recursive filter a design also runs as, named Law<kRes, T>::Recursive: none but design::kalman's. */
+/** @brief The recursive filter a design also runs as, named Law<kRes, T>::Recursive: none but an observer design's. */
 template<const auto& Res, typename T, bool OnConstants, typename R = detail::design_t<Res>>
 struct recursive_filter_of {};
+
+/**
+ * @brief design::observer of a gain placed or given: Recursive names NoRecursiveFilter, which does
+ *        not compile where it is used, so `Law<kRes, T>::Recursive` says why rather than that it is
+ *        missing. A test of whether a design has the recursive filter reads its kind
+ *        (ObserverResult::kKalman), since the name is there for every kind.
+ */
+template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec>
+struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec>> {
+    /** @brief Refused where it is used: a gain placed or given has no noise to propagate. */
+    using Recursive = NoRecursiveFilter<Res>;
+};
 
 /**
  * @brief design::kalman: the KalmanFilter of the same model and noise, on the design's constants
@@ -1143,7 +672,7 @@ struct recursive_filter_of {};
 template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND>
 struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY, U, NW, NV, ND>> {
     /** @brief The recursive filter of the same design: P propagates every tick, from the design's steady state on constants. */
-    using Recursive = damp::conditional_t<OnConstants, KalmanFilter<NX, NU, NY, T, NW, NV, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV>>;
+    using Recursive = damp::conditional_t<OnConstants, KalmanFilter<NX, NU, NY, T, NW, NV, ND, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV, ND>>;
 };
 
 /** @brief An observer design: a result that has a runtime in observer_runtime. */
@@ -1159,7 +688,7 @@ struct ConstantObserverLaw : ConstantLaw<Res, typename observer_runtime<Res, T>:
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of an observer design (design::kalman, design::place_observer) initialized at
+ * @brief Law<kRes, T> of an observer design (design::observer, design::kalman) initialized at
  *        start-up: the FixedGainObserver it runs as on dense members, the same type as its ::Dense. A
  *        runtime of the same shape assigned replaces it; its ::Constant does not compile.
  */
@@ -1186,9 +715,10 @@ struct Law<Res, T> : detail::observer_runtime<Res, T>::type, detail::recursive_f
  *
  * Nothing is assigned to it. Beside it, `Law<kRes, T>::Constant` holds the same nonzeros as
  * constants of the type (no RAM for them, no set_gain), and `Law<kRes, T>::Dense` is the
- * FixedGainObserver on dense members, which any design of the shape fits. On design::kalman,
- * `Law<kRes, T>::Recursive` (and `::Constant::Recursive`) is the KalmanFilter of the same model and
- * noise, on the design's constants.
+ * FixedGainObserver on dense members, which any design of the shape fits. On a design with a
+ * KalmanNoise (design::kalman's), `Law<kRes, T>::Recursive` (and `::Constant::Recursive`) is the
+ * KalmanFilter of the same model and noise, on the design's constants; on a gain placed or given it
+ * does not compile, and says why (detail::NoRecursiveFilter).
  */
 template<const auto& Res, typename T>
     requires(detail::observer_design<Res, T> && detail::constant_design<Res>)
@@ -1212,221 +742,9 @@ struct Law<Res, T> : detail::observer_runtime<Res, T>::masked, detail::recursive
     }
 };
 
-namespace detail {
-
-/** @brief Where a reduced observer keeps its maps: in the object, any value at run time. */
-template<size_t NX, size_t NU, typename T>
-struct HeldReducedObserver {
-    static constexpr bool constant = false; ///< The matrices are members
-    using F = Matrix<NX - 1, NX - 1, T>;    ///< F
-    using L = Matrix<NX - 1, 1, T>;         ///< L
-    using Gy = Matrix<NX - 1, 1, T>;        ///< G_y
-    using Gu = Matrix<NX - 1, NU, T>;       ///< G_u
-    using Tinv = Matrix<NX, NX, T>;         ///< T⁻¹
-};
-
-/** @brief A `constexpr` reduced observer design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
-template<const auto& Res, typename T>
-struct ReducedObserverMatrices {
-    static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
-    static constexpr auto kF = design.F;                 ///< F
-    static constexpr auto kL = design.L;                 ///< L
-    static constexpr auto kGy = design.Gy;               ///< G_y
-    static constexpr auto kGu = design.Gu;               ///< G_u
-    static constexpr auto kTinv = design.Tinv;           ///< T⁻¹
-};
-
-/** @brief A reduced observer's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
-template<const auto& Res, typename T>
-struct MaskedReducedObserver : ReducedObserverMatrices<Res, T> {
-    using Matrices = ReducedObserverMatrices<Res, T>; ///< The design's maps
-    static constexpr bool constant = false;           ///< The values are members
-    using F = MaskedOf<Matrices::kF>;                 ///< F
-    using L = MaskedOf<Matrices::kL>;                 ///< L
-    using Gy = MaskedOf<Matrices::kGy>;               ///< G_y
-    using Gu = MaskedOf<Matrices::kGu>;               ///< G_u
-    using Tinv = MaskedOf<Matrices::kTinv>;           ///< T⁻¹
-};
-
-/** @brief A reduced observer's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
-template<const auto& Res, typename T>
-struct ConstantReducedObserver : ReducedObserverMatrices<Res, T> {
-    using Matrices = ReducedObserverMatrices<Res, T>; ///< The design's maps
-    static constexpr bool constant = true;            ///< The matrices are constants of the type
-    using F = ConstantMasked<Matrices::kF>;           ///< F
-    using L = ConstantMasked<Matrices::kL>;           ///< L
-    using Gy = ConstantMasked<Matrices::kGy>;         ///< G_y
-    using Gu = ConstantMasked<Matrices::kGu>;         ///< G_u
-    using Tinv = ConstantMasked<Matrices::kTinv>;     ///< T⁻¹
-};
-
-} // namespace detail
-
-/**
- * @ingroup discrete_estimators
- * @brief Reduced-order (Gopinath) state observer (runtime).
- *
- * Estimates the NX−1 unmeasured states from a single measured output and
- * reconstructs the full state, reading the measured state directly from y.
- * Use when the measurement is essentially noise-free (e.g. encoder counts):
- * it does no filtering of the measured channel. For noisy measurements prefer
- * the full-order FixedGainObserver (with a Kalman gain) or the KalmanFilter.
- *
- * @tparam NX Number of plant states
- * @tparam NU Number of inputs
- * @tparam T  Scalar type (default: float for embedded deployment)
- */
-template<size_t NX, size_t NU, typename T = float, typename Store = detail::HeldReducedObserver<NX, NU, T>>
-class ReducedOrderObserver {
-    static constexpr size_t NM = NX - 1;
-
-public:
-    constexpr ReducedOrderObserver() = default;
-    /**
-     * @brief From a reduced-order observer design result (any scalar); converts via @c .as\<T\>().
-     *
-     * A failed or continuous design is ill-formed under constant evaluation, as for FixedGainObserver.
-     * At run time it leaves the observer inert (zero matrices, a zero estimate) and valid() false,
-     * instead of stepping a continuous F as if it were a discrete transition. On a `constexpr`
-     * design's Law<kRes, T> the maps hold the design's nonzeros; on its ::Constant they are the
-     * type's, and nothing is taken.
-     */
-    template<typename U>
-    constexpr ReducedOrderObserver(const design::ReducedOrderObserverResult<NX, NU, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : valid_(result.success && damp::finite_positive(result.Ts)) {
-        if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed or continuous design does not compile
-        }
-        if constexpr (!Store::constant) {
-            if (valid_ && !admits(result)) {
-                valid_ = false;
-                if (damp::is_constant_evaluated()) {
-                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a map the Law's store has no place for
-                }
-            }
-            if (valid_) {
-                install(result);
-            }
-        }
-    }
-
-    /**
-     * @brief Install a redesign of the same shape: every map of @p result (any scalar)
-     *
-     * The internal state, the estimate and the held reading stay. Refused (false, nothing changed)
-     * for a failed or continuous design, an entry that is not finite, and on a `constexpr`
-     * design's Law<kRes, T> a nonzero where its design has an exact 0. Law<kRes, T>::Constant has no
-     * set_gains.
-     */
-    template<typename U>
-        requires(!Store::constant)
-    [[nodiscard]] constexpr bool set_gains(const design::ReducedOrderObserverResult<NX, NU, U>& result) {
-        if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
-            return false;
-        }
-        install(result);
-        valid_ = true;
-        return true;
-    }
-
-    /**
-     * @brief Fused tick: advance z over the last period with @p u, reconstruct the estimate from
-     *        @p y, return it.
-     *
-     * Advances the internal state z ← F z + G_y y⁻ + G_u u (y⁻ the previous reading), forms the
-     * unmeasured-state estimate x̂_b = z + L y, and reconstructs the full state
-     * x̂ = Tinv [y; x̂_b]. The reduced estimation error evolves as e ← (A_bb − L A_ab) e.
-     * One call is one complete observer tick (StateEstimator).
-     *
-     * @param y Measured output taken now (single channel)
-     * @param u Input applied over the previous interval
-     * @return The full-state estimate
-     */
-    constexpr const ColVec<NX, T>& step(const ColVec<1, T>& y, const ColVec<NU, T>& u) {
-        z_ = ColVec<NM, T>(F_ * z_ + Gy_ * y_prev_ + Gu_ * u);
-        y_prev_ = y;
-
-        ColVec<NX, T> x_bar{};
-        x_bar(0, 0) = y(0, 0);
-        x_bar.template block<NM, 1>(1, 0) = ColVec<NM, T>(z_ + L_ * y);
-        x_ = ColVec<NX, T>(Tinv_ * x_bar);
-        return x_;
-    }
-
-    /** @brief Scalar-measurement convenience overload. */
-    constexpr const ColVec<NX, T>& step(T y, const ColVec<NU, T>& u) { return step(ColVec<1, T>{y}, u); }
-
-    /** @brief Current full-state estimate. */
-    [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
-
-    /** @brief True if built from a successful discrete design; false leaves the observer inert. */
-    [[nodiscard]] constexpr bool valid() const { return valid_; }
-
-    /**
-     * @brief Internal recursion state (estimate of the NX−1 unmeasured states in
-     * transformed coordinates), before the +L·y reconstruction.
-     */
-    [[nodiscard]] constexpr const ColVec<NM, T>& internal_state() const { return z_; }
-
-    /** @brief Reset the internal and reconstructed states and the held reading to zero. */
-    constexpr void reset() {
-        z_ = ColVec<NM, T>{};
-        x_ = ColVec<NX, T>{};
-        y_prev_ = ColVec<1, T>{};
-    }
-
-    /**
-     * @brief Overwrite the internal recursion state z (constraint enforcement).
-     *
-     * The reduced observer reconstructs the full estimate x̂ = Tinv·[y; z + L·y]
-     * fresh on every step(), so writing the full state directly would be
-     * discarded next tick — the persistent state is the internal z. To clamp an
-     * unmeasured state, map your constraint into z. The measured channel is read
-     * straight from y and is never filtered, so it needs no clamping here.
-     */
-    constexpr void set_internal_state(const ColVec<NM, T>& z_new) { z_ = z_new; }
-    constexpr void set_internal_state(size_t i, T value) { z_[i] = value; }
-
-private:
-    /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
-    template<typename U>
-    [[nodiscard]] static constexpr bool admits(const design::ReducedOrderObserverResult<NX, NU, U>& result) {
-        return detail::store_admits<typename Store::F>(result.F.template as<T>()) && detail::store_admits<typename Store::L>(result.L.template as<T>())
-            && detail::store_admits<typename Store::Gy>(result.Gy.template as<T>()) && detail::store_admits<typename Store::Gu>(result.Gu.template as<T>())
-            && detail::store_admits<typename Store::Tinv>(result.Tinv.template as<T>());
-    }
-
-    /** @brief @p result's maps into the stores, which admits() has checked they fit. */
-    template<typename U>
-    constexpr void install(const design::ReducedOrderObserverResult<NX, NU, U>& result)
-        requires(!Store::constant)
-    {
-        using FMap = typename Store::F; // never Store::F( : Arduino defines F() as a macro
-        F_ = FMap(result.F.template as<T>());
-        L_ = typename Store::L(result.L.template as<T>());
-        Gy_ = typename Store::Gy(result.Gy.template as<T>());
-        Gu_ = typename Store::Gu(result.Gu.template as<T>());
-        Tinv_ = typename Store::Tinv(result.Tinv.template as<T>());
-    }
-
-    [[no_unique_address]] typename Store::F    F_{};
-    [[no_unique_address]] typename Store::L    L_{};
-    [[no_unique_address]] typename Store::Gy   Gy_{};
-    [[no_unique_address]] typename Store::Gu   Gu_{};
-    [[no_unique_address]] typename Store::Tinv Tinv_{};
-    ColVec<NM, T>                              z_{};
-    ColVec<NX, T>                              x_{};
-    ColVec<1, T>                               y_prev_{}; ///< The previous reading, which drives z over the period that followed it
-    bool                                       valid_{Store::constant};
-};
-
-/** @brief Deduce the runtime from its design, keeping the result's scalar: FixedGainObserver obs{res.as<float>()}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-FixedGainObserver(const design::PlaceObserverResult<NX, NU, NY, T, NW, NV>&) -> FixedGainObserver<NX, NU, NY, T>;
-
-/** @brief The steady-state Kalman gain, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::kalman(sys, noise)}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
-FixedGainObserver(const design::KalmanResult<NX, NU, NY, T, NW, NV, ND>&) -> FixedGainObserver<NX, NU, NY, T, ND>;
+/** @brief Deduce the runtime from its design, any kind, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::observer(sys, spec)}; */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
+FixedGainObserver(const design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>&) -> FixedGainObserver<NX, NU, NY, T, ND>;
 
 /** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -1435,76 +753,5 @@ FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY,
 /** @brief From the model, an innovation gain and the initial estimate: FixedGainObserver obs{sys, M, x0}; */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>&, const Matrix<NX, NY, T>&, const ColVec<NX, T>&) -> FixedGainObserver<NX, NU, NY, T>;
-
-/** @brief Deduce the runtime from its design, keeping the result's scalar. */
-template<size_t NX, size_t NU, typename T>
-ReducedOrderObserver(const design::ReducedOrderObserverResult<NX, NU, T>&) -> ReducedOrderObserver<NX, NU, T>;
-
-namespace detail {
-
-/** @brief The runtime a reduced-observer design runs as: none for anything else. */
-template<const auto& Res, typename T, typename R = detail::design_t<Res>>
-struct reduced_observer_runtime {};
-
-/** @brief design::reduced_order_observer: on dense members, or on the design's nonzeros. */
-template<const auto& Res, typename T, size_t NX, size_t NU, typename U>
-struct reduced_observer_runtime<Res, T, design::ReducedOrderObserverResult<NX, NU, U>> {
-    using type = ReducedOrderObserver<NX, NU, T>;                                          ///< On dense members
-    using masked = ReducedOrderObserver<NX, NU, T, MaskedReducedObserver<Res, T>>;         ///< On the design's nonzeros, as members
-    using on_constants = ReducedOrderObserver<NX, NU, T, ConstantReducedObserver<Res, T>>; ///< On the design's nonzeros, as constants of the type
-};
-
-/** @brief A reduced-observer design. */
-template<const auto& Res, typename T>
-concept reduced_observer_design = requires { typename reduced_observer_runtime<Res, T>::type; };
-
-} // namespace detail
-
-/**
- * @brief Law<kRes, T> of a design::reduced_order_observer initialized at start-up: the
- *        ReducedOrderObserver it runs as on dense members, the same type as its ::Dense. A runtime
- *        of the same shape assigned replaces it; its ::Constant does not compile.
- */
-template<const auto& Res, typename T>
-    requires detail::reduced_observer_design<Res, T>
-struct Law<Res, T> : detail::reduced_observer_runtime<Res, T>::type {
-    using Dense = detail::reduced_observer_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
-    using Constant = detail::StartUpConstant<Res>;                ///< Refused where it is used: maps made at start-up are not constants of a type
-
-    /** @brief The design's observer. */
-    constexpr Law() : Dense{Res} {}
-
-    using Dense::operator=;
-};
-
-/**
- * @brief Law<kRes, T> of a `constexpr` design::reduced_order_observer: the observer on the nonzeros
- *        of the design's maps, as members, which set_gains replaces within that structure
- *
- * `Law<kRes, T>::Constant` holds the same nonzeros as constants of the type; `Law<kRes, T>::Dense`
- * is the observer on dense members. A failed or continuous design does not compile wherever the
- * Law is declared, and nothing is assigned to it.
- */
-template<const auto& Res, typename T>
-    requires(detail::reduced_observer_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::reduced_observer_runtime<Res, T>::masked {
-    using Base = detail::reduced_observer_runtime<Res, T>::masked;                                              ///< The observer on the design's nonzeros, as members
-    using Constant = detail::ConstantLaw<Res, typename detail::reduced_observer_runtime<Res, T>::on_constants>; ///< The same structure, the nonzeros constants of the type
-    using Dense = detail::reduced_observer_runtime<Res, T>::type;                                               ///< The observer on dense members: the type of a member a redesign assigns
-
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
-
-    /** @brief The design's observer. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's structure: new maps are a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr reduced observer design's, on its nonzeros: retune it with set_gains(res), which keeps its zeros. A member a redesign assigns, or one that needs a new nonzero, is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
-};
 
 } // namespace damp

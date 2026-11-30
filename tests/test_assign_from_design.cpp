@@ -58,7 +58,7 @@ constexpr auto kLowPass = design::lowpass<2>(50.0, kTs);
 constexpr auto kNotch = design::notch(50.0, 2.0, kTs);
 constexpr auto kHighPass = design::highpass_1st(5.0, kTs);
 constexpr auto kChirp = design::chirp(design::ChirpConfig<double>{.amplitude = 1.0, .f_start_hz = 1.0, .f_end_hz = 10.0, .duration_s = 1.0}, kTs);
-constexpr auto kObserver = design::place_observer(
+constexpr auto kObserver = design::observer(
     StateSpace{
         .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
         .B = Matrix{{0.005}, {0.1}},

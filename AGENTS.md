@@ -110,21 +110,25 @@ the repo root.
   plant (`InputDelay{θ}` is N = 1), and a late reading `OutputDelay<N>{θ}` the
   same way; a `ColVec` of seconds gives one delay per channel. A delay is a model
   of the plant, never a parameter of a law's tick. `state_feedback` (every LQ
-  law), `kalman`, `observer` (the filter placed at its error poles, `kalman`'s
-  counterpart), `mhe`, `steady_state_target` and `mpc` take the continuous plant and
+  law), `observer` (every filter: its gain from a noise, error poles or given;
+  `kalman` its name for a noise), `mhe`, `steady_state_target` and `mpc` take the continuous plant and
   the delay as a trailing option,
   `fn(plant, Ts, config, …, InputDelay<N>{θ})`, and design on that model, the
   cost and the noise discretized exactly; a measured-state law holds the delay
   states (`update` takes the plant state), a filter carries them (an `MHE`
-  holds them and its window reads them as inputs). `kalman`, `observer` and
-  `mhe`, and a `state_feedback` or `mpc` with a `KalmanNoise` (or
-  `ObserverPoles`), take `OutputDelay<M>{θ}` the same way: the filter carries
+  holds them and its window reads them as inputs). `observer` (and `kalman`) and
+  `mhe`, and a `state_feedback` or `mpc` with a filter (a `KalmanNoise`,
+  `ObserverPoles` or `ObserverGain`), take `OutputDelay<M>{θ}` the same way: the filter carries
   the late readings' delay states, the gain and the QP read none of them. Many
   samples of dead time is a slower sample or `SmithPredictor`.
 - **Design calls:** what every call needs is positional (the plant, `Ts` for a
   continuous one, the weights: `state_feedback`'s `LQRWeights`, or `Poles{…}` for the
-  gain placed there, a filter design's noise, `kalman(plant, Ts, {.process, .measurement})` and `mhe`'s; `observer`'s error poles `{p, …}`), so braces size it from the plant; the rest is a
-  trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`,
+  gain placed there, a filter design's gain spec, `observer(plant, Ts, spec)`: designated braces
+  `{.process, .measurement}` a noise (the Kalman gain; `kalman(plant, Ts, noise)` is the same call, and `mhe` takes
+  the noise too), plain braces `{p, …}` the error poles, `ObserverGain{.M}` a gain given), so braces size it from the
+  plant; the result is one template, `ObserverResult<…, Spec>`, the spec's kind in its type (`KalmanResult` the
+  Kalman kind, the only one with Q, R and P, and with a `Law<kRes, T>::Recursive`); the rest is a
+  trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
   `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
@@ -145,9 +149,9 @@ the repo root.
   options pick the law: `state_feedback`'s runtime is `StateFeedback`, and five
   names name what the options produce, each an alias of it that refuses another
   kind's design: LQR, LQI with an `IntegralAction`, LQG with a `KalmanNoise` (or
-  `ObserverPoles`, the filter placed), LQGI with both, OFLQG with a filter and a
+  `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given), LQGI with both, OFLQG with a filter and a
   disturbance model, its weights `LQRWeights` or `Poles` for any of them, the same result and runtime; `mpc` runs as one
-  runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`), and `OFMPC` names the
+  runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`, `ObserverGain`), and `OFMPC` names the
   offset-free one, with a noise and a disturbance model (an alias: `OFMPC law{res}` refuses a design without a
   disturbance); a `MeasuredDisturbance` adds to any of them, the target under d and a filter's known
   input after u. `pid(model, Ts, rule, opts...)` is the PID's one call, its runtime `PIDController`: the

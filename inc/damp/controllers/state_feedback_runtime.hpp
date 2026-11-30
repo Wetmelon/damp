@@ -347,9 +347,9 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Kalman, T>, NZ, detail::HeldGains, NID, NM, NDU, HO>;
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
+StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO>&)
+    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::HeldGains, NID, NM, NDU, HO>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -366,9 +366,9 @@ template<typename Est>
 concept estimates_disturbance = estimator_traits<Est>::ND > 0;
 
 /** @brief Every LQ design runs as StateFeedback: on dense members, or on a store of the design's nonzeros. */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, typename T>
-struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NID, NM, NDU, HO>, T> {
-    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Kalman, T>, NZ, HeldGains, NID, NM, NDU, HO>; ///< StateFeedback on dense members
+template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, typename T>
+struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO>, T> {
+    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Observer, T>, NZ, HeldGains, NID, NM, NDU, HO>; ///< StateFeedback on dense members
     template<typename Est, typename Store>
     using on_store = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< StateFeedback with the filter @p Est on the store @p Store
 };

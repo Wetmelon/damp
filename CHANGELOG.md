@@ -11,6 +11,11 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `design::ObserverGain{.M}` runs a filter gain you hold: `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)`, or an option of `design::state_feedback` and `design::mpc` in place of a `KalmanNoise`, refused unless it is finite and its error dynamics are stable on the model.
+- A filter design's result carries its error poles `e` and `is_stable()`, whatever its gain spec: eig((I − M·C)·A), the current form's.
+- `KalmanFilter` on a design with a disturbance model reports `state_estimate()` and `disturbance_estimate()`, as `FixedGainObserver` does.
+- The guide's encoder recipe: an encoder read every N ticks, `predict()` every tick and `update()` per reading, with the gain designed for the reading interval.
+
 - `design::mhe<NH>(plant, Ts, noise, …)` designs a moving-horizon estimator from a continuous plant, reading the noise as `design::kalman(plant, Ts, …)` does: the process noise a density discretized exactly over the period, the measurement noise the variance of one reading.
 - `MHE` reads and moves its state limits at run time with `limits()` and `set_limits(lim)` (`design::MHELimits`, which the result holds as `limits`), reports the slack its soft limits took with `last_slack()`, and `Law<kRes, T>` names it for a `design::mhe` result.
 - `design::mhe(plant, Ts, noise, …)` takes `InputDelay<N>{θ}` and `OutputDelay<M>{θ}`, and either form a `MeasuredDisturbance{.Bd}`, as `design::kalman` does: the window is on the same delayed model and `MHE::state()` carries its delay states, the input's held by the runtime and read as inputs so the QP stays the plant's size. A `StateLimits` lists plant states only.
@@ -45,9 +50,15 @@ and [known limitations](docs/known_limitations.md)).
 - A SISO law's `Law<kRes, T>` of a `constexpr` design takes its structure from the design (a PI when Kd = 0, the PR bank's resonators, the lead-lag sections) and holds its gains as members, which `set_gains` retunes within that structure. `Law<kRes, T>::Dense` is the runtime any design of the shape fits (a full PID, a Smith predictor on a full PID primary, as a Smith design made at start-up now runs), built from the Law with its state.
 - The LQ laws', the observers', the ESO's, the model inverses' and an MPC's filter's `Law<kRes, T>` of a `constexpr` design holds the nonzeros of each matrix its tick multiplies by as members, and `Law<kRes, T>::Constant` as constants of the type, so an exact 0 is no code by construction, under strict IEEE too: a two-axis LQR with decoupled axes holds 4 floats of K and does 4 multiply-adds where `::Dense` does 8.
 - Every LQ law takes `set_gains(K)` and `gains()`, which retune K and recompute the integrators' back-calculation map, and `set_gains(res)`, which installs a redesign of the same shape, its filter included; a `constexpr` design's `Law<kRes, T>` refuses a gain that needs a nonzero where the design has an exact 0.
-- `FixedGainObserver::set_gains(res)`, `ESO::set_gains(res)`, `ReducedOrderObserver::set_gains(res)` and the model inverses' `set_gains(res)` install a redesign of the same shape, refused within a `constexpr` design's zeros as an LQ law's.
+- `FixedGainObserver::set_gains(res)`, `ESO::set_gains(res)` and the model inverses' `set_gains(res)` install a redesign of the same shape, refused within a `constexpr` design's zeros as an LQ law's.
 
 ### Changed
+
+- Breaking: `design::observer(plant, [Ts,] spec, opts…)` is the one filter design call, its gain spec positional: designated braces a noise (the steady-state Kalman gain), plain braces error poles, or an `ObserverGain`; `design::kalman` is its name for a noise and refuses any other spec.
+- Breaking: a filter design returns `ObserverResult<…, Spec>`, the kind of its gain spec in the type; `KalmanResult` is the Kalman kind, the only one that holds Q, R and P.
+- Breaking: a state-feedback or MPC design's filter is `.observer`, in place of `.kalman`.
+- Breaking: `Law<kRes, T>::Recursive` of a filter placed or given does not compile, and says why, where it gave a recursive filter with no noise.
+- Breaking: `KalmanFilter` counts its disturbance states, `KalmanFilter<NX, NU, NY, T, NW, NV, ND, Store>`, deduced from the design.
 
 - Breaking: `DisturbanceModel{.Bd, .Cd, .outputs}` is `CustomDisturbance`, with no alias, and the docs and refusals call its category (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`) a disturbance model, not a disturbance spec.
 - Breaking: the template parameters that count an `InputDelay`'s and an `OutputDelay`'s delay states are `NID` and `NOD`, after the options, in place of `NRU` and `NRY`, whose R said "registers" (`StateFeedbackResult`, the LQ runtimes, `MPCResult`, `MPC`, `MHEResult`, `MHE`); `MHEResult::nru` and `nry` are `nid` and `nod`.
@@ -120,6 +131,9 @@ and [known limitations](docs/known_limitations.md)).
 - `StateSpace::is_discrete()` and `is_continuous()` are both false for a `Ts` that is NaN, ±Inf or negative: such a model has no time domain, and every design, conversion and analysis that reads one refuses it (`invalid_sample_time`, or an empty result). Under `-ffast-math` a NaN `Ts` read as continuous.
 
 ### Removed
+
+- Breaking: `design::place_observer` and `PlaceObserverResult`: `design::observer(plant, [Ts,] {p, …}, opts…)` places the filter on the same model, with the filter designs' options.
+- Breaking: `design::reduced_order_observer`, `ReducedOrderObserverResult` and `ReducedOrderObserver`: a full-order `design::observer` carries θ̂ between readings, where the reduced one held a stale θ (see the guide's encoder recipe).
 
 - `design::lqg_from_parts(kest, reg)` (a breaking change: 0.3 shipped it): an LQG is one call, `design::state_feedback(plant, [Ts,] weights, KalmanNoise{…})` (or `ObserverPoles{…}`), with the same gain, filter and commands, and `matlab::lqgreg(kest, k)` still assembles one from its halves.
 - `LQR` no longer runs a bare gain, `design::place`'s `PlaceResult` or `discrete_lqr`'s `LQRResult` (a breaking change: the releases through 0.3.1 ran both), so `design::state_feedback` is the one way to build a law: `LQR law{design::place(plant, poles, Ts)}` becomes `LQR law{design::state_feedback(plant, Ts, design::Poles{…})}` and `LQR law{design::discrete_lqr(A, B, Q, R)}` becomes `LQR law{design::state_feedback(sys, {.Q = Q, .R = R})}`, the same gains. `design::place`, `place_observer`, `discrete_lqr`, `continuous_lqr` and their `matlab::` aliases stay the bare gains, as MATLAB®'s are.
