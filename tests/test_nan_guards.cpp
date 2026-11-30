@@ -662,8 +662,9 @@ TEST_SUITE("NaN guards") {
         struct First {
             [[nodiscard]] ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = static_cast<T>(0.01), .Q = Matrix<2, 2, T>::identity() * static_cast<T>(0.01), .x0 = ColVec<2, T>{T{1}, T{2}}, .unscented = p}};
-        CHECK(ukf.predict({}));
+        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+        ukf.predict({});
+        CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
         CHECK(damp::isfinite(ukf.state()[0]));
         CHECK(damp::isfinite(ukf.state()[1]));
@@ -955,8 +956,9 @@ TEST_SUITE("NaN guards") {
         for (int which = 0; which < 2; ++which) {
             UnscentedParams<T> p{};
             (which == 0 ? p.alpha : p.beta) = runtime_nan<T>();
-            UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = static_cast<T>(0.01), .Q = Matrix<2, 2, T>::identity() * static_cast<T>(0.01), .x0 = ColVec<2, T>{T{1}, T{2}}, .unscented = p}};
-            CHECK(ukf.predict({}));
+            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+            ukf.predict({});
+            CHECK(ukf.valid());
             CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
             CHECK(damp::isfinite(ukf.state()[0]));
             CHECK(damp::isfinite(ukf.covariance()(0, 0)));

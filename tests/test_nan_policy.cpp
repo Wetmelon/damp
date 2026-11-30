@@ -177,8 +177,9 @@ TEST_SUITE("NaN/Inf policy") {
         struct First {
             [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = 0.01f, .Q = Matrix<2, 2, float>::identity() * 0.01f, .x0 = ColVec{1.0f, 2.0f}, .unscented = p}};
-        CHECK(ukf.predict({}));
+        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.process = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
+        ukf.predict({});
+        CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec{1.5f}, 0.1f));
         CHECK(all_finite(ukf.state()));
         CHECK(ukf.state()[0] == doctest::Approx(1.45f).epsilon(0.05));

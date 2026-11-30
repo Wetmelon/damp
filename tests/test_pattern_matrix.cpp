@@ -414,11 +414,11 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     static_assert(!PatternMeasurement<ReadingOnPattern, 4, 1, 2, float>); // its C is double
 
     TEST_CASE("EKF: a measurement whose Jacobian is on its pattern is the dense filter's") {
-        const ExtendedKalmanFilterConfig<PendulumCart> config{.Ts = 0.01, .Q = Matrix<4, 4>::identity() * 1e-4, .x0 = ColVec{0.3, 0.0, 1.0, 0.2}, .P0 = spd<4>(0.9)};
-        ExtendedKalmanFilter                           sparse{PendulumCart{}, config};
-        ExtendedKalmanFilter                           dense{PendulumCart{}, config};
-        const Matrix                                   R{{1e-2, 0.0}, {0.0, 4e-2}};
-        double                                         worst = 0.0;
+        const ColVec         x0{0.3, 0.0, 1.0, 0.2};
+        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.process = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.process = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        const Matrix         R{{1e-2, 0.0}, {0.0, 4e-2}};
+        double               worst = 0.0;
         for (int k = 0; k < 50; ++k) {
             const double    seed = 0.1 * static_cast<double>(k);
             const ColVec<1> u{0.2 * std::sin(seed)};

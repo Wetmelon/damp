@@ -11,6 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `valid()` and `reset()` on `ExtendedKalmanFilter` and `UnscentedKalmanFilter`, and `last_status()` on the UKF, as `KalmanFilter` has them: a filter whose `Ts`, density or P₀ cannot run holds its estimate and refuses every update, and does not compile where it is constant-evaluated.
 - `design::mhe<NH>(plant, Ts, noise, …)` designs a moving-horizon estimator from a continuous plant, reading the noise as `design::kalman(plant, Ts, …)` does: the process noise a density discretized exactly over the period, the measurement noise the variance of one reading.
 - `MHE` reads and moves its state limits at run time with `limits()` and `set_limits(lim)` (`design::MHELimits`, which the result holds as `limits`), reports the slack its soft limits took with `last_slack()`, and `Law<kRes, T>` names it for a `design::mhe` result.
 - `design::observer(plant, [Ts,] {p, …}, opts...)` places a filter's error poles on the model `design::kalman` builds with the same options (a disturbance spec, a measured d, delays), the poles sized from the plant so bare braces take them, and returns the Kalman design's result, which `FixedGainObserver` and `Law<kRes, T>` deploy unchanged. A placed filter with an `OutputDelay` and a disturbance spec, in `state_feedback` and `mpc` too, is now on that model, d reaching each late reading as it was when taken.
@@ -43,6 +44,9 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `ExtendedKalmanFilter` and `UnscentedKalmanFilter` are built from their model, `Ts` and a `KalmanNoise` whose `.process` is a density on ẋ, `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0, P0}`, as `design::kalman` reads it on a continuous plant; the filter integrates it over each step by the trapezoidal rule, so an old per-step Q is about `Q / Ts`. `ExtendedKalmanFilterConfig` and `UnscentedKalmanFilterConfig` are gone.
+- Breaking: `UnscentedKalmanFilter::predict` returns nothing, as the EKF's and `KalmanFilter`'s do; a covariance that no sigma points can be drawn from makes `valid()` false until `reset(x0, P0)`.
+- Breaking: the `UKF` alias is removed: it is no MATLAB® name (MATLAB®'s `unscentedKalmanFilter` takes a discrete model), so there is nothing for `matlab::` to call through to.
 - Breaking: `design::kalman` takes its noise as the argument after the plant (and `Ts`), sized from them, so bare braces take it, `design::kalman(plant, Ts, {.process = Qc, .measurement = 0.01})`, as `design::mhe` does; a `KalmanNoise` after another option no longer compiles.
 - Breaking: the SMC, STSMC, ADRC and ESO designs take a spec and `Ts` second, `design::smc({.lambda, .k, .b0, .phi}, Ts, opts...)`, `design::stsmc({.disturbance_bound, …}, Ts, opts...)` (`{.k1, .k2, …}` in place of `stsmc_gains`), `design::adrc<NX>({.wc, .wo, .b0}, Ts, opts...)` and `design::eso<NX>({.wo, .b0}, Ts)`, and refuse a `Ts` that is not finite and positive: `Ts = 0` is no longer a continuous design, whose analysis is the result's `to_tf()`/`to_ss()` at any `Ts`.
 - Breaking: SMC, STSMC, ADRC and ESC take their limits as an `InputLimits` among the design's options in place of a `u_lim` on the spec or the result, and their runtimes read and set them with `limits()`/`set_limits()`; ESC's are `input` (û + dither) and `operating_point` (û).

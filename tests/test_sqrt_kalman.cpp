@@ -408,13 +408,9 @@ struct EkfRun {
 
 template<typename T>
 EkfRun run_ekf(double ratio) {
-    const double                                         r = 1e-6;
-    const ExtendedKalmanFilterConfig<DecayAndBias<T>, T> config{
-        .Ts = static_cast<T>(0.01),
-        .Q = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-8), static_cast<T>(1e-12)}),
-        .P0 = Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r),
-    };
-    ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, config};
+    const double                             r = 1e-6;
+    const Matrix<2, 2, T>                    Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-6), static_cast<T>(1e-10)}); // a density: 1e-8 and 1e-12 a step
+    ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.process = Qc}, ColVec<2, T>{}, Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r)};
     Normal                                   noise{555ULL};
     double                                   x = 0.3;
     const double                             bias = 0.05;
@@ -1177,8 +1173,8 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         }
     }
 
-    TEST_CASE("reset takes a singular P₀, and a P₀ that is not a covariance becomes the identity") {
-        ExtendedKalmanFilter<DecayAndBias<double>, double> ekf{DecayAndBias<double>{}, {.Ts = 0.01, .Q = Matrix<2, 2>::zeros(), .P0 = Matrix<2, 2>::zeros()}};
+    TEST_CASE("reset takes a singular P₀, and a P₀ that is not a covariance becomes the identity, not valid") {
+        ExtendedKalmanFilter<DecayAndBias<double>, double> ekf{DecayAndBias<double>{}, 0.01, {.process = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         CHECK(largest(ekf.covariance()) == 0.0);
         ekf.predict(ColVec{1.0});
         CHECK(largest(ekf.covariance()) == 0.0);
@@ -1186,6 +1182,10 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         CHECK(ekf.state()[1] == 0.0);
         ekf.reset(ColVec<2>{}, Matrix{{1.0, 2.0}, {2.0, 1.0}});
         CHECK(gap(ekf.covariance(), Matrix<2, 2>::identity()) == 0.0);
+        CHECK_FALSE(ekf.valid());
+        CHECK_FALSE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5)); // an invalid filter takes nothing
+        ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        REQUIRE(ekf.valid());
         CHECK_FALSE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, -0.5)); // R is not a covariance
         CHECK(gap(ekf.covariance(), Matrix<2, 2>::identity()) == 0.0);
         REQUIRE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.0)); // a perfect reading of x₀ + x₁
