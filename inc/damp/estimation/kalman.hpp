@@ -459,9 +459,21 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
 }
 
 /**
- * @brief The sampled-data Kalman design on a continuous plant (see kalman(sys, Ts, noise)), on
- *        discretize(sys, Ts) or, with @p delay, on discretize(sys, Ts, delay): the filter carries
- *        the delay states.
+ * @brief The discrete model a filter design is on and its noise, as sampled_filter_model() builds
+ *        them from a continuous plant: what kalman_plain() designs the filter on, and design::mhe
+ *        its window.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+struct FilterModel {
+    StateSpace<NX, NU, NY, T, NW, NV> sys{};                    ///< The discrete model: the plant, then its delay states
+    KalmanNoise<NW, NV, T>            noise{};                  ///< Its noise: per step on the inputs of G, per reading on those of H
+    DesignStatus                      status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay or the noise was refused
+};
+
+/**
+ * @brief The model and the noise of the sampled-data Kalman design on a continuous plant (see
+ *        kalman(sys, Ts, noise)): discretize(sys, Ts) or, with @p delay, discretize(sys, Ts,
+ *        delay), its delay states after the plant's, and the noise over one period on it.
  *
  * - No delay: the plant's ZOH model and Q_d over the period (discretize_process_noise), G = I.
  * - An InputDelay: the process noise acts on the plant, not through the delay: Q_d is the plant's,
@@ -471,45 +483,51 @@ template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
  *   over the period on the plant's state, and on each late reading up to when it was taken
  *   (late_reading_noise); the input's delay states and the older readings take none. The
  *   measurement noise is the reading's as it arrives.
+ *
+ * @return The model and its noise; status invalid_sample_time for a discrete plant or a Ts that
+ *         is not finite and positive, sampled_model()'s or discretize's refusal of the plant or
+ *         the delay, bad_weights for a noise entry that is not finite
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
-[[nodiscard]] constexpr auto kalman_sampled(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const KalmanNoise<NW, NV, T>& noise, const Delay& delay = Delay{}) {
+[[nodiscard]] constexpr auto sampled_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const KalmanNoise<NW, NV, T>& noise, const Delay& delay = Delay{}) {
     constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
     if constexpr (damp::is_same_v<Delay, NoDelay>) {
-        using Result = KalmanResult<NX, NU, NY, T, NX, NV>;
+        using Model = FilterModel<NX, NU, NY, T, NX, NV>;
         if (!damp::isfinite(sys.Ts) || sys.Ts != T{0} || !damp::finite_positive(Ts)) {
-            return refused<Result>(DesignStatus::invalid_sample_time); // one discretization, at a valid Ts
+            return Model{.status = DesignStatus::invalid_sample_time}; // one discretization, at a valid Ts
         }
         const auto plant_d = ::damp::discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C, .D = sys.D}, Ts);
         if (!plant_d) {
-            return refused<Result>(plant_d.status); // a non-finite A or B, or an overflow
+            return Model{.status = plant_d.status}; // a non-finite A or B, or an overflow
         }
         const auto Qd = discretize_process_noise(sys.A, sys.G, noise.process, Ts);
         if (!Qd) {
-            return refused<Result>(DesignStatus::bad_weights); // a non-finite G or noise entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite G or noise entry
         }
-        const StateSpace sys_d{.A = plant_d->A, .B = plant_d->B, .C = sys.C, .D = sys.D, .G = Matrix<NX, NX, T>::identity(), .H = sys.H, .Ts = Ts};
-        return kalman_plain(sys_d, KalmanNoise<NX, NV, T>{.process = *Qd, .measurement = noise.measurement});
+        return Model{
+            .sys = {.A = plant_d->A, .B = plant_d->B, .C = sys.C, .D = sys.D, .G = Matrix<NX, NX, T>::identity(), .H = sys.H, .Ts = Ts},
+            .noise = {.process = *Qd, .measurement = noise.measurement},
+        };
     } else if constexpr (OptionOf<Delay, kind::InputDelay>) {
-        using Result = KalmanResult<NXE, NU, NY, T, NX, NV>;
+        using Model = FilterModel<NXE, NU, NY, T, NX, NV>;
         const auto m = sampled_model(sys, Ts, Domain::sampled, delay);
         if (m.status != DesignStatus::ok) {
-            return refused<Result>(m.status);
+            return Model{.status = m.status};
         }
         const auto Qd = discretize_process_noise(sys.A, sys.G, noise.process, Ts);
         if (!Qd) {
-            return refused<Result>(DesignStatus::bad_weights); // a non-finite noise entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
-        StateSpace<NXE, NU, NY, T, NX, NV> model{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = Ts};
-        model.G = Matrix<NXE, NX, T>{};
-        model.G.template block<NX, NX>(0, 0) = Matrix<NX, NX, T>::identity();
-        return kalman_plain(model, KalmanNoise<NX, NV, T>{.process = *Qd, .measurement = noise.measurement});
+        Model out{.sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = Ts}, .noise = {.process = *Qd, .measurement = noise.measurement}};
+        out.sys.G = Matrix<NXE, NX, T>{};
+        out.sys.G.template block<NX, NX>(0, 0) = Matrix<NX, NX, T>::identity();
+        return out;
     } else {
-        using Result = KalmanResult<NXE, NU, NY, T, NXE, NV>;
+        using Model = FilterModel<NXE, NU, NY, T, NXE, NV>;
         const auto m = sampled_model(sys, Ts, Domain::sampled, delay);
         const auto outputs = ::damp::detail::channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
         if (m.status != DesignStatus::ok || !outputs) {
-            return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::invalid_parameter);
+            return Model{.status = (m.status != DesignStatus::ok) ? m.status : DesignStatus::invalid_parameter};
         }
         damp::array<size_t, NX> row{};
         for (size_t i = 0; i < NX; ++i) {
@@ -517,11 +535,28 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
         }
         const auto Q = late_reading_noise<NXE>(sys.A, sys.G, noise.process, sys.C, *outputs, Ts, row, NX + (input_delay_states<Delay> * NU));
         if (!Q) {
-            return refused<Result>(DesignStatus::bad_weights); // a non-finite noise entry
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise entry
         }
-        StateSpace<NXE, NU, NY, T, NXE, NV> model{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .G = Matrix<NXE, NXE, T>::identity(), .H = sys.H, .Ts = Ts};
-        return kalman_plain(model, KalmanNoise<NXE, NV, T>{.process = *Q, .measurement = noise.measurement});
+        return Model{
+            .sys = {.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .G = Matrix<NXE, NXE, T>::identity(), .H = sys.H, .Ts = Ts},
+            .noise = {.process = *Q, .measurement = noise.measurement},
+        };
     }
+}
+
+/**
+ * @brief The sampled-data Kalman design on a continuous plant (see kalman(sys, Ts, noise)): the
+ *        filter DARE on sampled_filter_model()'s model and noise, discretize(sys, Ts) or, with
+ *        @p delay, discretize(sys, Ts, delay), so the filter carries the delay states.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay = NoDelay>
+[[nodiscard]] constexpr auto kalman_sampled(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const KalmanNoise<NW, NV, T>& noise, const Delay& delay = Delay{}) {
+    const auto m = sampled_filter_model(sys, Ts, noise, delay);
+    using Result = decltype(kalman_plain(m.sys, m.noise));
+    if (m.status != DesignStatus::ok) {
+        return refused<Result>(m.status);
+    }
+    return kalman_plain(m.sys, m.noise);
 }
 
 /** @brief A plain design result as the result of a design with options: its ND. */
