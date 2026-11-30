@@ -18,10 +18,10 @@
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/design/status.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 

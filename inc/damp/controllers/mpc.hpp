@@ -170,11 +170,11 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/detail/placed_design.hpp"
 #include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
-#include "damp/design/disturbance.hpp"               // IWYU pragma: export
-#include "damp/design/input_limits.hpp"              // IWYU pragma: export
+#include "damp/design/detail/config.hpp"
+#include "damp/design/disturbance.hpp"  // IWYU pragma: export
+#include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/qp.hpp" // IWYU pragma: export

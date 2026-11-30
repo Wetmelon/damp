@@ -32,6 +32,7 @@
 #include "damp/filters/iir_design.hpp"
 #include "damp/filters/lowpass.hpp"
 #include "damp/matrix/core.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

@@ -21,8 +21,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <type_traits>
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
@@ -45,8 +47,11 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
 

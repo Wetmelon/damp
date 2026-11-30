@@ -26,7 +26,6 @@
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
-#include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"

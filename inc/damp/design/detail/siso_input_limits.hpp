@@ -15,7 +15,6 @@
  * .upper = {hi}}` among their trailing options, as design::pid does, and nothing else.
  */
 
-#include "damp/backend.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/toolbox/bounds.hpp"

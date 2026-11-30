@@ -19,6 +19,7 @@
 #include "damp/controllers/mpc.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::place_filter_gain)

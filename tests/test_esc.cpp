@@ -11,6 +11,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

@@ -58,7 +58,6 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
-#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"          // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
