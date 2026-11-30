@@ -111,6 +111,51 @@ TEST_SUITE("MPC reference preview") {
         CHECK(std::abs(x_without - 80.0) < 1e-6);
     }
 
+    TEST_CASE("an input delay does not shift the preview: the plan reads r at the step it names, and moves the delay ahead") {
+        //! control()'s doc said the preview the plan reads is r shifted by the delay; nothing shifts
+        //! it, and that is right: r[j] is the reference of step j + 1, the moves reach the outputs d
+        //! steps late, so the plan starts d periods earlier. A preview shifted by d makes the output lag.
+        constexpr StateSpace     heater{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
+        constexpr double         Ts = 2.0;
+        constexpr int            d = 3;
+        const auto               ref = [](int k) { return (k < kStep) ? 100.0 : 110.0; }; // a step the heater can follow unclamped
+        design::MPCWeights<1, 1> w{};
+        w.Qy = 1.0;
+        w.Rdu = 1e-3;
+        const auto art = design::mpc<NP, NC>(heater, Ts, w, design::InputLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, InputDelay<3>{d * Ts});
+        REQUIRE(art.success);
+        const auto truth = discretize(heater, Ts, InputDelay<3>{d * Ts}).value(); // [x; v(k−1); v(k−2); v(k−3)]
+        const auto run = [&](int shift) {
+            constexpr double u_rest = 100.0 / 6.0; // the input that holds 100
+            MPC              law{art};
+            ColVec<4>        z{100.0, u_rest, u_rest, u_rest}; // at rest at 100, the inputs on their way too
+            for (int i = 0; i < d; ++i) {
+                law.back_calculate(ColVec<1>{u_rest}); // the law's delay states fill with the input applied
+                law.predict();
+            }
+            law.back_calculate(ColVec<1>{u_rest});
+            double err = 0.0;
+            for (int k = 0; k < 120; ++k) {
+                decltype(law)::Preview ahead{};
+                for (std::size_t j = 0; j < NP; ++j) {
+                    ahead[j] = ColVec<1>{ref(k + 1 + static_cast<int>(j) - shift)};
+                }
+                const double u = law.step(ahead, ColVec<1>{z(0)})[0];
+                z = (truth.A * z) + (truth.B * ColVec<1>{u});
+                if (k >= kStep - static_cast<int>(NP)) {
+                    err += std::abs(z(0) - ref(k + 1));
+                }
+            }
+            CHECK(std::abs(z(0) - 110.0) < 1e-3);
+            return err;
+        };
+        const double as_given = run(0);
+        const double shifted = run(d);
+        CAPTURE(as_given);
+        CAPTURE(shifted);
+        CHECK(as_given < 0.5 * shifted); // about 11 against 29: the shifted run lags the step by d periods
+    }
+
     TEST_CASE("per-move input targets: a constant preview equals the single target, and a ramp differs") {
         const auto                      art = plain_design(0.5);
         MPC<1, 1, 1, NP, NC, 0, double> one{art};
