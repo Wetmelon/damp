@@ -600,12 +600,13 @@ TEST_SUITE("Smith Predictor") {
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
         static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>    law;
-        static_assert(std::is_same_v<Law<kSmith, float>::Runtime, SmithPredictor<12, float>>);
+        static_assert(std::is_base_of_v<SmithPredictor<12, float>, Law<kSmith, float>>);                             // SIMC's PI, the default primary
+        static_assert(std::is_same_v<Law<kSmith, float>::Runtime, SmithPredictor<12, float, PIDController<float>>>); // a full PID primary
         SmithPredictor<12, float> held{kSmith};
         for (int k = 0; k < 30; ++k) {
             const float a = law.step(1.0f, 0.0f);
             const float b = held.step(1.0f, 0.0f);
-            CHECK(a == doctest::Approx(b).epsilon(1e-6)); // the gains folded into the Law's tick: a few ulps
+            CHECK(a == doctest::Approx(b).epsilon(1e-6)); // two inlined copies of the tick: a few ulps
         }
     }
 }
@@ -620,23 +621,55 @@ inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .t
 } // namespace
 
 TEST_SUITE("Smith Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr Smith design: its model and its PID's gains constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr Smith design: its delay states and its PID's mode, the model and the gains members") {
         using Smith = Law<kLate, float>;
-        static_assert(std::is_same_v<Smith::Runtime, SmithPredictor<12, float>>); // SIMC's PI: the narrowest mode is the runtime's own
+        //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
+        //! Law runs it. ::Runtime takes a full PID primary, which any Smith design of 12 states fits.
+        static_assert(std::is_base_of_v<SmithPredictor<12, float, PIController<float>>, Smith>);
+        static_assert(std::is_same_v<Smith::Runtime, SmithPredictor<12, float, PIDController<float>>>);
+        static_assert(sizeof(Smith) < sizeof(Smith::Runtime)); // no derivative memory or gains
+        using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
+        static_assert(std::is_same_v<Primary, PIController<float>> && Retunable<Primary>);
+
+        static constinit Smith                     law;
+        static constinit SmithPredictor<12, float> same{kLate};
+        for (int k = 0; k < 100; ++k) {
+            const float a = law.step(1.0f, 0.1f * static_cast<float>(k % 7));
+            const float b = same.step(1.0f, 0.1f * static_cast<float>(k % 7));
+            CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick: a few ulps, which the PI integrates
+        }
+        //! The primary retunes within its mode: a D term is refused, nothing changed.
+        auto g = law.primary().gains();
+        g.Kp = 0.5f * g.Kp;
+        REQUIRE(law.primary().set_gains(g));
+        CHECK(law.primary().gains().Kp == g.Kp);
+        auto with_d = g;
+        with_d.Kd = 0.1f;
+        CHECK_FALSE(law.primary().set_gains(with_d));
+        //! A primary that gains a term is the Runtime: built from the Law, its state carried over.
+        Smith::Runtime full{law};
+        CHECK(full.valid());
+        CHECK(full.model_output() == law.model_output());
+        CHECK(full.primary().integral() == law.primary().integral());
+        CHECK(full.primary().set_gains(with_d));
+    }
+
+    TEST_CASE("Law<kRes, T>::Constant of a constexpr Smith design: its model and its PID's gains constants of the type") {
+        using Smith = Law<kLate, float>::Constant;
         //! The model's pole, gains and whole samples of delay are the type's, and the primary is the
         //! PID's constant-gains runtime, its gains, T_s and coefficients the type's too: the Law stores
         //! the commands in flight, both models' outputs, the PI's integral and the limits.
-        static_assert(sizeof(Smith) < sizeof(Smith::Runtime));
+        static_assert(sizeof(Smith) < sizeof(Law<kLate, float>));
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
         static_assert(sizeof(Primary) < sizeof(PIController<float>));
         static_assert(!Retunable<Primary>);
         static_assert(Retunable<PIController<float>>);
         static_assert(kLate.success && kLate.b_stale != 0.0);
 
-        static constinit Smith          law;
-        static constinit Smith::Runtime same{kLate}; // the PI's coefficients computed at compile time, as the Law's are
-        const StateSpace<1, 1, 1>       plant{.A = {{-1.0 / 2.0}}, .B = {{1.5 / 2.0}}, .C = {{1.0}}};
-        const auto                      delayed = discretize(plant, 0.1, InputDelay<12>{1.05});
+        static constinit Smith                     law;
+        static constinit SmithPredictor<12, float> same{kLate}; // the PI's coefficients computed at compile time, as the Law's are
+        const StateSpace<1, 1, 1>                  plant{.A = {{-1.0 / 2.0}}, .B = {{1.5 / 2.0}}, .C = {{1.0}}};
+        const auto                                 delayed = discretize(plant, 0.1, InputDelay<12>{1.05});
         REQUIRE(delayed.success);
         ColVec<13, double> xa{};
         ColVec<13, double> xb{};
@@ -655,9 +688,9 @@ TEST_SUITE("Smith Law") {
         lim.input.upper(0) = 0.5f;
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(10.0f, 0.0f) == 0.5f);
-        // law = Smith::Runtime{kLate}; // ill-formed: nothing replaces the type's model and gains (Law::operator=)
-        //! The Law's state carries over to a Runtime: the commands in flight, both models and the PI's integral.
-        Smith::Runtime copied{law};
+        // law = Law<kLate, float>::Runtime{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)
+        //! Its state carries over to a Runtime: the commands in flight, both models and the PI's integral.
+        Law<kLate, float>::Runtime copied{law};
         CHECK(copied.valid());
         CHECK(copied.model_output() == law.model_output());
         CHECK(copied.delayed_model_output() == law.delayed_model_output());

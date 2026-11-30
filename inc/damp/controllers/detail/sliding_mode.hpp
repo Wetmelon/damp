@@ -10,7 +10,7 @@
  * @file sliding_mode.hpp
  * @brief What the sliding-mode runtimes (SMCController, STSMCController) tick on: their gains at
  *        the fixed sample period, with the coefficients computed once when the gains are set, as
- *        members or as the constants of a `constexpr` design's Law
+ *        members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
  */
 
 #include "damp/backend.hpp"
@@ -20,7 +20,7 @@ namespace damp::detail {
 
 /**
  * @brief An SMCController's gains, its fixed sample period and the coefficients at it: the
- *        members an SMCController holds, or the constants of a `constexpr` design's Law
+ *        members an SMCController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
  */
 template<typename T>
 struct SMCGainSet {
@@ -62,8 +62,8 @@ template<typename T>
  * @brief A `constexpr` SMC design's gains as constants of the type: what an SMCController reads
  *        in place of its gain members, in the runtime's scalar
  *
- * Each member is static, so the Law stores none of them: they sit in flash and fold into the
- * tick. A result whose gains are refused has no set, which the Law's static_assert reports.
+ * Each member is static, so Law<kRes, T>::Constant stores none of them: they sit in flash and fold into the
+ * tick. A result whose gains are refused has no set, which Law<kRes, T>'s static_assert reports.
  */
 template<const auto& Res, typename T>
 struct ConstantSMCGains {
@@ -86,7 +86,7 @@ struct ConstantSMCGains {
 
 /**
  * @brief An STSMCController's gains, its fixed sample period and the coefficients at it: the
- *        members an STSMCController holds, or the constants of a `constexpr` design's Law
+ *        members an STSMCController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
  */
 template<typename T>
 struct STSMCGainSet {

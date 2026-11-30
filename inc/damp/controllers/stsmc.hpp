@@ -270,7 +270,7 @@ template<typename T, typename... Opts>
  *
  * @tparam T     Scalar type (default: float)
  * @tparam Gains Where the gains live: void, the default, for members (settable), or the constants
- *               of a `constexpr` design's Law (detail::ConstantSTSMCGains)
+ *               of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantSTSMCGains)
  * @see "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno &
  *      Osorio, 2012), IEEE TAC, https://doi.org/10.1109/TAC.2012.2186179
  */
@@ -312,7 +312,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law's constant gains, onto members). */
+    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>::Constant's gains, onto members). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
@@ -467,7 +467,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
 private:
-    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law, whose gains are the type's, only check it. */
+    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
         const auto set = detail::stsmc_gain_set(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
@@ -493,7 +493,7 @@ private:
         return -((k_.lambda * e) + de);
     }
 
-    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law
+    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
     Bounds<1, T>                  u_lim_{};      ///< The command's limits: the integral state holds against them
     T                             v_{T{0}};      ///< The integral state v
     T                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
@@ -523,11 +523,15 @@ concept stsmc_design = is_stsmc_result<design_t<Res>>;
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a super-twisting design initialized at start-up: the STSMCController it runs as. A runtime assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of a super-twisting design initialized at start-up: the STSMCController it
+ *        runs as. A runtime assigned replaces it; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::stsmc_design<Res>
 struct Law<Res, T> : STSMCController<T> {
-    using Runtime = STSMCController<T>; ///< The runtime the design runs as
+    using Runtime = STSMCController<T>;            ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
     constexpr Law() : Runtime{Res} {}
@@ -536,31 +540,37 @@ struct Law<Res, T> : STSMCController<T> {
 };
 
 /**
- * @brief Law<kRes, T> of a `constexpr` super-twisting design: the STSMCController with its gains
- *        constants of the type (detail::ConstantSTSMCGains)
+ * @brief Law<kRes, T> of a `constexpr` super-twisting design: the STSMCController, its gains
+ *        members, retuned with set_gains
  *
- * The gains and T_s are in flash and fold into the tick; the limits stay members, settable at
- * run time; there is no set_gains. A law retuned at run time is
- * `Law<kRes, T>::Runtime law{kRes.as<T>()};`. A failed design, or one whose gains or T_s its
- * runtime refuses, does not compile wherever the Law is declared.
+ * k₁, k₂, λ, k_lin, φ and T_s are members, and set_gains retunes them at run time, refusing
+ * (false, nothing changed) a gain outside its domain.
+ * The limits are members, settable at run time. A failed design, or one whose gains or T_s its
+ * runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
+ * Beside it:
+ * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
+ *   (detail::ConstantSTSMCGains): in flash, folded into the tick; no set_gains.
+ * - `Law<kRes, T>::Runtime`: the STSMCController, the same type as this Law's base: a member a
+ *   redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::stsmc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : STSMCController<T, detail::ConstantSTSMCGains<Res, T>> {
-    using Runtime = STSMCController<T>; ///< The runtime with members: the type of a member a redesign assigns
-    using Base = STSMCController<T, detail::ConstantSTSMCGains<Res, T>>;
+struct Law<Res, T> : STSMCController<T> {
+    using Base = STSMCController<T>;                                                                   ///< The runtime, its gains members
+    using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>; ///< The same law, its gains constants of the type
+    using Runtime = STSMCController<T>;                                                                ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
 
-    /** @brief The design's law: its gains the type's, its limits members. */
+    /** @brief The design's law: its gains and limits members. */
     constexpr Law() : Base{Res} {}
 
-    /** @brief There is nothing to replace: the gains are in the type. */
+    /** @brief Nothing replaces the design's law: new gains are a set_gains. */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: its gains are constants of the type, so there is nothing to replace. A member a redesign assigns, or a law retuned with set_gains, is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

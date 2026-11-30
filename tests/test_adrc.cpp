@@ -793,21 +793,56 @@ void run_axis(L& law, DoubleIntegrator& plant, int steps, double* commands) {
 } // namespace
 
 TEST_SUITE("ADRC Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr design::adrc: its PD gains and b₀ constants of the type, beside its ESO's maps") {
+    TEST_CASE("Law<kRes, T> of a constexpr design::adrc: the design's order, its gains and ESO maps members, retuned with set_gains") {
+        //! The structure is the order, which the runtime's type already carries: the Law is the
+        //! ADRCController of the design's order with its ESO's maps members, and ::Runtime is that
+        //! same runtime.
+        static_assert(std::is_base_of_v<ADRCController<2, float>, Law<kAxis, float>>);
         static_assert(std::is_same_v<Law<kAxis, float>::Runtime, ADRCController<2, float>>);
-        //! K_p, K_d, b₀ and T_s are the type's, as the ESO's Φ, Γ and L are: the Law stores the ESO's
-        //! estimate, the input it holds as applied, the limits and the last command, and it has no set_gains.
-        static_assert(sizeof(Law<kAxis, float>) < sizeof(ADRCController<2, float>));
-        static_assert(!Retunable<Law<kAxis, float>>);
-        static_assert(Retunable<ADRCController<2, float>>);
+        static_assert(sizeof(Law<kAxis, float>) == sizeof(ADRCController<2, float>));
+        static_assert(Retunable<Law<kAxis, float>>);
 
-        //! In double the same commands to a few ulps of the operands, closed loop.
         static constinit Law<kAxis, double>          law;
         static constinit Law<kAxis, double>::Runtime same{kAxis};
         DoubleIntegrator                             plant_a{.b = 2.0, .d = -0.3};
         DoubleIntegrator                             plant_b{.b = 2.0, .d = -0.3};
-        static double                                ua[5000];
-        static double                                ub[5000];
+        static double                                ua[3000];
+        static double                                ub[3000];
+        run_axis<double>(law, plant_a, 3000, ua);
+        run_axis<double>(same, plant_b, 3000, ub);
+        double worst = 0.0;
+        for (int k = 0; k < 3000; ++k) {
+            worst = std::max(worst, std::abs(ua[k] - ub[k]));
+        }
+        CAPTURE(worst);
+        CHECK(worst < 1e-10);
+        //! set_gains retunes the PD and the ESO's maps and keeps the estimate; a b₀ ≤ 0 is refused, nothing changed.
+        const double f_hat = law.observer()[2];
+        auto         g = law.gains();
+        g.wo = 80.0;
+        REQUIRE(law.set_gains(g));
+        CHECK(law.gains().wo == 80.0);
+        CHECK(law.observer()[2] == f_hat);
+        auto bad = g;
+        bad.b0 = 0.0;
+        CHECK_FALSE(law.set_gains(bad));
+        CHECK(law.gains().b0 == 2.0);
+    }
+
+    TEST_CASE("Law<kRes, T>::Constant of a constexpr design::adrc: its PD gains and b₀ constants of the type, beside its ESO's maps") {
+        //! K_p, K_d, b₀ and T_s are the type's, as the ESO's Φ, Γ and L are: the Law stores the ESO's
+        //! estimate, the input it holds as applied, the limits and the last command, and it has no set_gains.
+        static_assert(sizeof(Law<kAxis, float>::Constant) < sizeof(ADRCController<2, float>));
+        static_assert(!Retunable<Law<kAxis, float>::Constant>);
+        static_assert(Retunable<ADRCController<2, float>>);
+
+        //! In double the same commands to a few ulps of the operands, closed loop.
+        static constinit Law<kAxis, double>::Constant law;
+        static constinit Law<kAxis, double>::Runtime  same{kAxis};
+        DoubleIntegrator                              plant_a{.b = 2.0, .d = -0.3};
+        DoubleIntegrator                              plant_b{.b = 2.0, .d = -0.3};
+        static double                                 ua[5000];
+        static double                                 ub[5000];
         run_axis<double>(law, plant_a, 5000, ua);
         run_axis<double>(same, plant_b, 5000, ub);
         double worst = 0.0;
@@ -823,10 +858,10 @@ TEST_SUITE("ADRC Law") {
         //! In float the commands agree as far as the float ESO at 1 kHz resolves them: its third state
         //! is ÿ, ∝ 1/T_s² of the readings' rounding, and the constant maps sum in another order. The
         //! same holds of the ESO's constant maps before the PD gains moved, so it is not this change.
-        static constinit Law<kAxis, float>          law_f;
-        static constinit Law<kAxis, float>::Runtime same_f{kAxis};
-        DoubleIntegrator                            plant_f{.b = 2.0, .d = -0.3};
-        DoubleIntegrator                            plant_g{.b = 2.0, .d = -0.3};
+        static constinit Law<kAxis, float>::Constant law_f;
+        static constinit Law<kAxis, float>::Runtime  same_f{kAxis};
+        DoubleIntegrator                             plant_f{.b = 2.0, .d = -0.3};
+        DoubleIntegrator                             plant_g{.b = 2.0, .d = -0.3};
         run_axis<float>(law_f, plant_f, 5000, ua);
         run_axis<float>(same_f, plant_g, 5000, ub);
         double worst_f = 0.0;
@@ -841,8 +876,8 @@ TEST_SUITE("ADRC Law") {
         lim.input.upper(0) = 0.25f;
         REQUIRE(law_f.set_limits(lim));
         CHECK(law_f.step(10.0f, 0.0f) == 0.25f);
-        // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (Law::operator=)
-        //! The Law's state carries over to a Runtime, which retunes.
+        // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
+        //! Its state carries over to a Runtime, which retunes.
         Law<kAxis, float>::Runtime copied{law_f};
         CHECK(copied.valid());
         CHECK(copied.applied() == law_f.applied());
