@@ -54,6 +54,7 @@
 #include "damp/estimation/ukf.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -273,12 +274,13 @@ static_assert(damp::constructible_from<UKF, Cart, float, design::KalmanNoise<2, 
 // ---------------------------------------------------------------------------------------------
 // The error-state filters: valid(), last_status(), reset(δx₀, P₀) and an update that says whether
 // it took the reading; the nominal state is outside the filter, so predict takes the error
-// transition F (or an IMU sample), not u. Each is built from its design::ESKFResult.
+// transition F and the step's dt (or an IMU sample and its dt), not u. Each is built from its
+// design::ESKFResult, whose process noise is a density each predict integrates over its dt.
 // ---------------------------------------------------------------------------------------------
 
 static_assert(ReportsValidity<ESKF> && ReportsUpdateStatus<ESKF> && ResetsEstimate<ESKF, 6, float> && UpdatesInnovation<ESKF, 6, 3, float>);
 static_assert(damp::constructible_from<ESKF, design::ESKFResult<6, 3, float>>);
-static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F), error_state()
+static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F, dt), error_state()
 static_assert(ReportsValidity<Attitude> && ReportsUpdateStatus<Attitude> && damp::constructible_from<Attitude, design::ESKFResult<6, 6, float>>);
 static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && damp::constructible_from<Navigator, design::ESKFResult<kInsErrorDim, kInsMeasDim, float>>);
 
@@ -293,17 +295,24 @@ static_assert(StateEstimator<FixedGainObserver<2, 1, 1, float>, 2, 1, 1, float> 
 static_assert(damp::constructible_from<FixedGainObserver<2, 1, 1, float>, design::KalmanResult<2, 1, 1, float>>);
 static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
 static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
-static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
+static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
+static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
 static_assert(ReportsValidity<RlsVector<2, float>> && ReportsUpdateStatus<RlsVector<2, float>> && damp::constructible_from<RlsVector<2, float>, design::RlsVectorResult<2, float>>);
-static_assert(ReportsValidity<StateVariableFilter<2, float>> && damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
+static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
+static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
 
-// The orientation filters tuned by a gain or τ: valid() on the gain, last_status() on whether the
-// step's readings could be used, reset().
+// The orientation filters tuned by a gain or τ: built from their design (design::complementary,
+// madgwick, mahony), valid() on whether it succeeded, last_status() on whether the step's readings
+// could be used, reset(). No gain alone builds one.
 static_assert(ReportsValidity<ComplementaryFilter<float>> && ReportsUpdateStatus<ComplementaryFilter<float>>);
 static_assert(ReportsValidity<ComplementaryFilter<float, float>> && ReportsUpdateStatus<ComplementaryFilter<float, float>>);
 static_assert(ReportsValidity<MadgwickFilter<float>> && ReportsUpdateStatus<MadgwickFilter<float>>);
 static_assert(ReportsValidity<MahonyFilter<float>> && ReportsUpdateStatus<MahonyFilter<float>>);
+static_assert(damp::constructible_from<ComplementaryFilter<float>, design::ComplementaryResult<double>> && damp::constructible_from<ComplementaryFilter<float, float>, design::ComplementaryResult<double>>);
+static_assert(damp::constructible_from<MadgwickFilter<float>, design::MadgwickResult<double>> && damp::constructible_from<MahonyFilter<float>, design::MahonyResult<double>>);
+static_assert(!damp::constructible_from<ComplementaryFilter<float>, float> && !damp::constructible_from<ComplementaryFilter<float, float>, float>);
+static_assert(!damp::constructible_from<MadgwickFilter<float>, float> && !damp::constructible_from<MahonyFilter<float>, float, float>);
 
 // Every estimator design carries success, its status and as<U>().
 static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
@@ -313,6 +322,7 @@ static_assert(CarriesStatus<design::RlsVectorResult<2, double>> && CarriesStatus
 static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
 static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
 static_assert(CarriesStatus<design::StepTrainResult<double>> && CarriesStatus<design::SteppedSineResult<3, double>>);
+static_assert(CarriesStatus<design::ComplementaryResult<double>> && CarriesStatus<design::MadgwickResult<double>> && CarriesStatus<design::MahonyResult<double>>);
 
 // ---------------------------------------------------------------------------------------------
 // Known gaps on the estimator side, each a static_assert(!…) of what the estimator lacks, until a
@@ -323,12 +333,6 @@ static_assert(CarriesStatus<design::StepTrainResult<double>> && CarriesStatus<de
 static_assert(!ReportsUpdateStatus<FixedGainObserver<2, 1, 1, float>>);
 static_assert(!ReportsUpdateStatus<ReducedOrderObserver<3, 1, float>>);
 static_assert(!ReportsUpdateStatus<ESO<2, float>>);
-// No last_status(): the Q-filter and the state-variable filter take every sample.
-static_assert(!ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
-static_assert(!ReportsUpdateStatus<StateVariableFilter<2, float>>);
-// No design: the orientation filters are built from their gain or τ, not a result with a status.
-static_assert(damp::constructible_from<ComplementaryFilter<float>, float> && damp::constructible_from<ComplementaryFilter<float, float>, float>);
-static_assert(damp::constructible_from<MadgwickFilter<float>, float> && damp::constructible_from<MahonyFilter<float>, float, float>);
 
 namespace {
 
@@ -409,6 +413,65 @@ TEST_SUITE("Runtime contract") {
         CHECK(running_ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
         CHECK(running_ekf.last_status() == UpdateStatus::ok);
         CHECK(running_ukf.last_status() == UpdateStatus::ok);
+    }
+
+    TEST_CASE_TEMPLATE("ClassicalDOB, StateVariableFilter and DOB refuse a reading that is not finite, and say so", T, float, double) {
+        const T nan = damp::test::runtime_nan<T>();
+        const T inf = damp::test::runtime_inf<T>();
+
+        // ClassicalDOB: the filters and d̂ hold through the refused sample, and the command is less the d̂ held.
+        const auto dob_design = design::classical_dob(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
+        REQUIRE(dob_design.success);
+        ClassicalDOB<1, 2, 1, 2, T> cdob{dob_design.template as<T>()};
+        for (int k = 0; k < 10; ++k) {
+            (void)cdob.step(static_cast<T>(0.1 * k), static_cast<T>(0.5));
+        }
+        CHECK(cdob.last_status() == UpdateStatus::ok);
+        for (const T bad : {nan, inf}) {
+            const T d_hat = cdob.disturbance();
+            CHECK(static_cast<double>(cdob.step(bad, static_cast<T>(0.5))) == doctest::Approx(static_cast<double>(static_cast<T>(0.5) - d_hat)).epsilon(4.0 * static_cast<double>(eps<T>())));
+            CHECK(cdob.last_status() == UpdateStatus::refused);
+            CHECK(cdob.disturbance() == d_hat);
+        }
+        (void)cdob.step(static_cast<T>(1.0), nan); // a NaN command is returned as it is, never held
+        CHECK(cdob.last_status() == UpdateStatus::ok);
+        CHECK(damp::isfinite(cdob.step(static_cast<T>(1.0), static_cast<T>(0.5))));
+        cdob.reset();
+        CHECK(cdob.last_status() == UpdateStatus::ok);
+        ClassicalDOB<1, 2, 1, 2, T> inert{};
+        CHECK(inert.step(T{1}, static_cast<T>(0.5)) == static_cast<T>(0.5));
+        CHECK(inert.last_status() == UpdateStatus::refused);
+
+        // StateVariableFilter: a sample with a NaN in any channel is refused whole, every channel held.
+        StateVariableFilter<2, T> svf{design::state_variable_filter(2.0 * kPi * 20.0, 1e-3)};
+        for (int k = 0; k < 10; ++k) {
+            svf.step(ColVec<2, T>{static_cast<T>(k), static_cast<T>(2 * k)});
+        }
+        CHECK(svf.last_status() == UpdateStatus::ok);
+        const FilteredSignal<T> first = svf[0];
+        for (const T bad : {nan, inf}) {
+            svf.step(ColVec<2, T>{T{1}, bad});
+            CHECK(svf.last_status() == UpdateStatus::refused);
+            CHECK(svf[0].x == first.x);
+            CHECK(svf[0].dx == first.dx);
+            CHECK(damp::isfinite(svf[1].ddx));
+        }
+        svf.reset();
+        CHECK(svf.last_status() == UpdateStatus::ok);
+        StateVariableFilter<2, T> no_design{};
+        no_design.step(ColVec<2, T>{T{1}, T{1}});
+        CHECK(no_design.last_status() == UpdateStatus::refused);
+
+        // DOB: an innovation that is not finite is refused, d̂ held.
+        DOB<T> dob{design::dob(design::DOBConfig<double>{.gain = 0.5}).template as<T>()};
+        REQUIRE(dob.update(T{0}, T{1}));
+        const T held = dob.state().disturbance_hat;
+        for (const T bad : {nan, inf}) {
+            CHECK_FALSE(dob.update(T{0}, bad));
+            CHECK_FALSE(dob.update(bad, T{0}));
+            CHECK(dob.last_status() == UpdateStatus::refused);
+            CHECK(dob.state().disturbance_hat == held);
+        }
     }
 
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {

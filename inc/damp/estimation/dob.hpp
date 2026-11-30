@@ -387,6 +387,8 @@ struct DOBState {
  *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false, every update returns false and compensate() passes the command through.
+ * An update whose innovation is not finite (a NaN or ±Inf reading or prediction) is refused and
+ * the estimate stays: last_status() says which happened.
  */
 template<typename T = float>
 class DOB {
@@ -404,23 +406,19 @@ public:
 
     /** @brief From its design. */
     constexpr DOB(const design::DOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-    }
+        : config_(design.config), valid_(detail::design_runs(design.success, design.status)) {}
 
     /**
      * @brief Update disturbance estimate from predicted and measured outputs.
-     * @return false when the design failed: the estimate is unchanged
+     * @return false when the design failed or the innovation is not finite: the estimate is unchanged
      */
     [[nodiscard]] constexpr bool update(T y_predicted, T y_measured) {
-        if (!valid_) {
-            return record(false);
+        T innovation = y_measured - y_predicted;
+        if (!valid_ || !damp::isfinite(damp::abs(innovation))) {
+            return record(false); // a NaN or ±Inf would stay in d̂
         }
 
         const scalar_type innovation_mag_deadband = config_.innovation_deadband;
-        T                 innovation = y_measured - y_predicted;
 
         if (innovation_mag_deadband > scalar_type{0} && damp::abs(innovation) < innovation_mag_deadband) {
             innovation = T{};
@@ -489,6 +487,12 @@ DOB(const design::DOBResult<T>&) -> DOB<T>;
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false and step() passes the command through.
  *
+ * last_status() says what the last step did with its measurement: taken, or refused. A
+ * measurement that is not finite (a NaN or ±Inf), or any on an observer that is not valid(), is
+ * refused: both filters and d̂ stay as they were, and the step returns the command less the d̂ it
+ * holds. A command that is not finite is returned as it is but never held for the Q·u path, so a
+ * NaN cannot reach the filters' state.
+ *
  * @tparam NBn,NAn,NQn,NQd Plant/Q sizes (must match the design result)
  * @tparam T Scalar type (float or double)
  */
@@ -508,18 +512,17 @@ public:
 
     /** @brief From its design. */
     constexpr ClassicalDOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : fy_{.num = design.fy_num, .den = design.fy_den}, fu_{.num = design.fu_num, .den = design.fu_den}, valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-    }
+        : fy_{.num = design.fy_num, .den = design.fy_den},
+          fu_{.num = design.fu_num, .den = design.fu_den},
+          valid_(detail::design_runs(design.success, design.status)) {}
 
     /**
      * @brief One tick: estimate d̂ from measurement @p y and return the command to apply,
      * u = u_command − d̂.
      *
      * The Q·u path takes the command returned on the previous tick, so apply the returned
-     * value. d̂ is read back with @ref disturbance.
+     * value. d̂ is read back with @ref disturbance. A measurement that is not finite is refused
+     * (last_status()): the filters and d̂ stay, and the command is u_command less the d̂ held.
      *
      * @param y         Measurement this tick
      * @param u_command Controller command this tick
@@ -527,11 +530,17 @@ public:
      */
     [[nodiscard]] constexpr T step(T y, T u_command) {
         if (!valid_) {
+            last_status_ = UpdateStatus::refused;
             return u_command;
         }
-        d_hat_ = fy_.step(y) - fu_.step(u_prev_);
+        if (damp::isfinite(y)) {
+            d_hat_ = fy_.step(y) - fu_.step(u_prev_);
+            last_status_ = UpdateStatus::ok;
+        } else {
+            last_status_ = UpdateStatus::refused; // the filters skip the sample: a NaN would stay in their state
+        }
         const T u = u_command - d_hat_;
-        u_prev_ = u;
+        hold(u);
         return u;
     }
 
@@ -545,7 +554,7 @@ public:
      */
     constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) {
         if (valid_) {
-            u_prev_ = u_sat;
+            hold(u_sat);
         }
     }
 
@@ -553,20 +562,31 @@ public:
     [[nodiscard]] constexpr T disturbance() const { return d_hat_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+    /** @brief What the last step did with its measurement: taken, or refused (an observer that is not valid(), a measurement that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    /** @brief Clear both filters, the estimate and the held command. */
+    /** @brief Clear both filters, the estimate, the held command and the last status. */
     constexpr void reset() {
         fy_.reset();
         fu_.reset();
         d_hat_ = T{0};
         u_prev_ = T{0};
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
+    /** @brief Hold @p u for the Q·u path when it is finite; a NaN or ±Inf command keeps the last one. */
+    constexpr void hold(T u) {
+        if (damp::isfinite(u)) {
+            u_prev_ = u;
+        }
+    }
+
     detail::IirDF2<result_type::NFyNum, result_type::NFyDen, T> fy_{};
     detail::IirDF2<NQn, NQd, T>                                 fu_{};
     T                                                           d_hat_{T{0}};
     T                                                           u_prev_{T{0}};
+    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its measurement
     bool                                                        valid_{false};
 };
 

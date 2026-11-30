@@ -39,7 +39,7 @@ concept StateOnlyReset = requires(F& f, const X& x) { f.reset(x); };
 
 TEST_SUITE("Sensor Fusion Filters") {
     TEST_CASE("ComplementaryFilter basic functionality") {
-        ComplementaryFilter<float> filter(0.49f);
+        ComplementaryFilter<float> filter{design::complementary({.tau = 0.49})};
 
         // Test initial orientation is identity
         auto q_init = filter.orientation();
@@ -72,7 +72,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("MadgwickFilter basic functionality") {
-        MadgwickFilter<float> filter(0.1f);
+        MadgwickFilter<float> filter{design::madgwick({.beta = 0.1})};
 
         // Test initial orientation
         auto q_init = filter.orientation();
@@ -94,7 +94,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("MahonyFilter basic functionality") {
-        MahonyFilter<float> filter(0.5f, 0.0f);
+        MahonyFilter<float> filter{design::mahony({.Kp = 0.5})};
 
         // Test initial orientation
         auto q_init = filter.orientation();
@@ -174,7 +174,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         double             residual[2] = {0.0, 0.0};
         int                i = 0;
         for (const double dt : {0.01, 0.001}) {
-            ComplementaryFilter<double> comp(0.5);
+            ComplementaryFilter<double> comp{design::complementary({.tau = 0.5})};
             comp.step(Vec3<double>{0.0, 0.0, 9.81}, Vec3<double>{0.0, 0.0, 0.0}, 0.0); // seeds level
             const int n = static_cast<int>(1.0 / dt + 0.5);
             for (int k = 0; k < n; ++k) {
@@ -187,7 +187,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("ComplementaryFilter convergence test") {
-        ComplementaryFilter<float> filter(0.49f);
+        ComplementaryFilter<float> filter{design::complementary({.tau = 0.49})};
 
         // Start with identity orientation
         Vec3<float> accel{0.0f, 0.0f, 9.81f}; // level at rest (specific force)
@@ -208,9 +208,9 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("Filter orientation consistency") {
-        ComplementaryFilter<float>      comp_filter(0.19f);
-        MadgwickFilter<float>           madgwick_filter(0.1f);
-        MahonyFilter<float>             mahony_filter(0.5f, 0.0f);
+        ComplementaryFilter<float>      comp_filter{design::complementary({.tau = 0.19})};
+        MadgwickFilter<float>           madgwick_filter{design::madgwick({.beta = 0.1})};
+        MahonyFilter<float>             mahony_filter{design::mahony({.Kp = 0.5})};
         ESKFOrientationFilter<float, 6> eskf_filter;
 
         // Every filter takes specific force (+z at rest in ENU).
@@ -256,7 +256,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("Filter robustness to noisy measurements") {
-        ComplementaryFilter<float> filter(0.09f);
+        ComplementaryFilter<float> filter{design::complementary({.tau = 0.09})};
 
         Vec3<float> true_accel{0.0f, 0.0f, 9.81f};
         Vec3<float> true_gyro{0.0f, 0.0f, 0.0f};
@@ -297,7 +297,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         // Body-frame specific force for a body→world attitude.
         Vec3<float> accel = q_true.conjugate().rotate(Vec3<float>{0.0f, 0.0f, 9.81f});
 
-        ComplementaryFilter<float> filter(0.045f);
+        ComplementaryFilter<float> filter{design::complementary({.tau = 0.045})};
         for (int i = 0; i < 4000; ++i) {
             filter.step(accel, Vec3<float>{0.0f, 0.0f, 0.0f}, 0.005f);
         }
@@ -317,7 +317,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         Vec3<float> accel = q_true.conjugate().rotate(Vec3<float>{0.0f, 0.0f, 9.81f});
         Vec3<float> mag = q_true.conjugate().rotate(Vec3<float>{0.0f, 1.0f, 0.0f}); // north = +Y
 
-        MahonyFilter<float> filter(8.0f, 0.0f); // strong proportional gain for the test
+        MahonyFilter<float> filter{design::mahony({.Kp = 8.0})}; // strong proportional gain for the test
         for (int i = 0; i < 6000; ++i) {
             filter.step(accel, Vec3<float>{0.0f, 0.0f, 0.0f}, mag, 0.005f);
         }
@@ -336,7 +336,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         Vec3<float> accel = q_true.conjugate().rotate(Vec3<float>{0.0f, 0.0f, 9.81f});
         Vec3<float> mag = q_true.conjugate().rotate(Vec3<float>{0.0f, 1.0f, 0.0f});
 
-        MadgwickFilter<float> filter(5.0f); // large beta for fast test convergence
+        MadgwickFilter<float> filter{design::madgwick({.beta = 5.0})}; // large beta for fast test convergence
         for (int i = 0; i < 8000; ++i) {
             filter.step(accel, Vec3<float>{0.0f, 0.0f, 0.0f}, mag, 0.005f);
         }
@@ -372,7 +372,7 @@ TEST_SUITE("Sensor Fusion Filters") {
 
     TEST_CASE("ESKFOrientationFilter uses the full accel R block") {
         // Correlated accel noise must reach the update, not just its diagonal.
-        auto d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3}, 0.01);
+        auto d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3});
         REQUIRE(d.success);
         Matrix<3, 3> R_corr = d.R;
         R_corr(0, 1) = R_corr(1, 0) = 0.6 * d.R(0, 0);
@@ -404,9 +404,9 @@ TEST_SUITE("Sensor Fusion Filters") {
         // Truth is body→world and the sensors read world vectors in the body
         // (q*·v·q), as on hardware. The filters' gyro integration (q ⊗ ω) and
         // their accel/mag models must agree on that convention.
-        MahonyFilter<double>        mahony(2.0, 0.0);
-        MadgwickFilter<double>      madgwick(0.5);
-        ComplementaryFilter<double> comp(0.245);
+        MahonyFilter<double>        mahony{design::mahony({.Kp = 2.0})};
+        MadgwickFilter<double>      madgwick{design::madgwick({.beta = 0.5})};
+        ComplementaryFilter<double> comp{design::complementary({.tau = 0.245})};
         const double                dt = 0.005;
         const Vec3<double>          gyro{0.3, -0.2, 0.4};
         Quaternion<double>          q_true = Quaternion<double>::identity();
@@ -426,7 +426,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     TEST_CASE("Complementary filter keeps gyro-integrated yaw") {
         // Level body yawing: the accelerometer carries no heading, so the blend
         // must not drag yaw back toward zero.
-        ComplementaryFilter<double> comp(0.09);
+        ComplementaryFilter<double> comp{design::complementary({.tau = 0.09})};
         const double                dt = 0.01;
         const double                rate = 0.5;
         for (int k = 0; k < 200; ++k) {
@@ -445,10 +445,10 @@ TEST_SUITE("Sensor Fusion Filters") {
         const Vec3<double>       m = q_true.conjugate().rotate(Vec3<double>{0.0, 1.0, 0.0});
         const Vec3<double>       w{};
 
-        ComplementaryFilter<double>      comp(0.9);
-        MahonyFilter<double>             mahony(4.0, 0.0);
-        MadgwickFilter<double>           madgwick(0.2);
-        ESKFOrientationFilter<double, 6> eskf{design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3, .mag_std = 0.3}, 0.01)};
+        ComplementaryFilter<double>      comp{design::complementary({.tau = 0.9})};
+        MahonyFilter<double>             mahony{design::mahony({.Kp = 4.0})};
+        MadgwickFilter<double>           madgwick{design::madgwick({.beta = 0.2})};
+        ESKFOrientationFilter<double, 6> eskf{design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3, .mag_std = 0.3})};
         for (int k = 0; k < 3000; ++k) {
             comp.step(f, w, 0.01);
             mahony.step(f, w, m, 0.01);
@@ -465,7 +465,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         // A dropped sample reads (0, 0, 0): the tilt must hold, not slerp toward 180 deg roll.
         const Quaternion<double>    q_true = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.5).value();
         const Vec3<double>          f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, kStandardGravity<double>});
-        ComplementaryFilter<double> comp(0.98);
+        ComplementaryFilter<double> comp{design::complementary({.tau = 0.98})};
         for (int k = 0; k < 2000; ++k) {
             comp.step(f, Vec3<double>{}, 0.01);
         }
@@ -481,8 +481,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         //! As the scalar ComplementaryFilter<T, T> seeds from its first measurement: no start-up ramp.
         const Quaternion<double>    q_true = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.4).value();
         const Vec3<double>          f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, kStandardGravity<double>});
-        ComplementaryFilter<double> comp(5.0);           // a slow crossover: blending alone would take seconds
-        comp.step(Vec3<double>{}, Vec3<double>{}, 0.01); // a dropped sample seeds nothing
+        ComplementaryFilter<double> comp{design::complementary({.tau = 5.0})}; // a slow crossover: blending alone would take seconds
+        comp.step(Vec3<double>{}, Vec3<double>{}, 0.01);                       // a dropped sample seeds nothing
         CHECK(rotation_angle_between(comp.orientation(), Quaternion<double>::identity()) < 1e-12);
         comp.step(f, Vec3<double>{}, 0.01);
         CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-9);
@@ -497,8 +497,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         //! and the quaternion stays finite; normalizing the zero vector used to poison it.
         const Quaternion<double> q_true = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.3).value();
         const Vec3<double>       f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, kStandardGravity<double>});
-        MahonyFilter<double>     mahony(4.0, 0.0);
-        MadgwickFilter<double>   madgwick(0.2);
+        MahonyFilter<double>     mahony{design::mahony({.Kp = 4.0})};
+        MadgwickFilter<double>   madgwick{design::madgwick({.beta = 0.2})};
         for (int k = 0; k < 3000; ++k) {
             mahony.step(f, Vec3<double>{}, Vec3<double>{}, 0.01); // no magnetometer
             madgwick.step(f, Vec3<double>{}, Vec3<double>{}, 0.01);
@@ -518,12 +518,20 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK(rotation_angle_between(mahony.orientation(), Quaternion<double>::identity()) == 0.0);
     }
 
-    TEST_CASE("an orientation filter with a gain or τ that is not finite and ≥ 0 is not valid and changes nothing") {
-        for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
-            ComplementaryFilter<double>         comp(bad);
-            ComplementaryFilter<double, double> scalar(bad);
-            MadgwickFilter<double>              madgwick(bad);
-            MahonyFilter<double>                mahony(0.5, bad);
+    TEST_CASE("an orientation filter's design refuses a gain or τ that is not finite and positive, and its runtime then changes nothing") {
+        for (const double bad : {runtime_nan(), runtime_inf(), -1.0, 0.0}) {
+            const auto comp_design = design::complementary({.tau = bad});
+            const auto madgwick_design = design::madgwick({.beta = bad});
+            const auto madgwick_spec = design::madgwick({.gyro_error = bad});
+            const auto mahony_design = design::mahony({.Kp = bad});
+            CHECK(comp_design.status == design::DesignStatus::invalid_parameter);
+            CHECK(madgwick_design.status == design::DesignStatus::invalid_parameter);
+            CHECK(madgwick_spec.status == design::DesignStatus::invalid_parameter);
+            CHECK(mahony_design.status == design::DesignStatus::invalid_parameter);
+            ComplementaryFilter<double>         comp{comp_design};
+            ComplementaryFilter<double, double> scalar{comp_design};
+            MadgwickFilter<double>              madgwick{madgwick_design};
+            MahonyFilter<double>                mahony{mahony_design};
             CHECK_FALSE(comp.valid());
             CHECK_FALSE(scalar.valid());
             CHECK_FALSE(madgwick.valid());
@@ -538,17 +546,70 @@ TEST_SUITE("Sensor Fusion Filters") {
             CHECK(madgwick.orientation().w() == 1.0);
             CHECK(mahony.orientation().w() == 1.0);
             CHECK(comp.last_status() == UpdateStatus::refused);
+            CHECK(scalar.last_status() == UpdateStatus::refused);
+            CHECK(madgwick.last_status() == UpdateStatus::refused);
+            CHECK(mahony.last_status() == UpdateStatus::refused);
         }
-        CHECK(ComplementaryFilter<double>{}.valid());
-        CHECK(MadgwickFilter<double>{}.valid());
-        CHECK(MahonyFilter<double>{}.valid());
+        // Ki may be 0 (no bias estimate), not negative or not finite.
+        CHECK(design::mahony({.Kp = 1.0}).success);
+        for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
+            CHECK(design::mahony({.Kp = 1.0, .Ki = bad}).status == design::DesignStatus::invalid_parameter);
+        }
+        // A filter with no design is not valid until it is assigned one.
+        CHECK_FALSE(ComplementaryFilter<double>{}.valid());
+        CHECK_FALSE((ComplementaryFilter<double, double>{}.valid()));
+        CHECK_FALSE(MadgwickFilter<double>{}.valid());
+        CHECK_FALSE(MahonyFilter<double>{}.valid());
+    }
+
+    TEST_CASE("the orientation filters' designs: their numbers, in any scalar, and constinit runtimes") {
+        // Madgwick's β from the gyroscope's error, β = √(3/4)·ω̃_β (Madgwick 2010, §3.6), or β given.
+        constexpr auto from_error = design::madgwick({.gyro_error = 0.1});
+        static_assert(from_error.success);
+        CHECK(from_error.gains.beta == doctest::Approx(std::sqrt(0.75) * 0.1).epsilon(1e-15));
+        constexpr auto from_beta = design::madgwick({.beta = 0.033});
+        static_assert(from_beta.success && from_beta.gains.beta == 0.033);
+        constexpr auto mahony = design::mahony({.Kp = 2.0, .Ki = 1.0});
+        static_assert(mahony.success && mahony.gains.Kp == 2.0 && mahony.gains.Ki == 1.0);
+        constexpr auto comp = design::complementary({.tau = 0.49});
+        static_assert(comp.success && comp.tau == 0.49);
+
+        // .as<U>() and the runtimes' CTAD keep the scalar; any scalar's design builds any runtime.
+        static constinit MadgwickFilter      madgwick_f{from_error.as<float>()};
+        static constinit MahonyFilter        mahony_f{mahony.as<float>()};
+        static constinit ComplementaryFilter comp_f{comp.as<float>()};
+        static_assert(damp::is_same_v<decltype(madgwick_f), MadgwickFilter<float>> && damp::is_same_v<decltype(mahony_f), MahonyFilter<float>>);
+        static_assert(damp::is_same_v<decltype(comp_f), ComplementaryFilter<float>>);
+        const ComplementaryFilter<float, float> scalar_f{comp};
+        CHECK(madgwick_f.valid());
+        CHECK(madgwick_f.gains().beta == doctest::Approx(std::sqrt(0.75) * 0.1).epsilon(1e-6));
+        CHECK(mahony_f.gains().Kp == 2.0F);
+        CHECK(mahony_f.gains().Ki == 1.0F);
+        CHECK(comp_f.time_constant() == doctest::Approx(0.49).epsilon(1e-6));
+        CHECK(scalar_f.time_constant() == doctest::Approx(0.49).epsilon(1e-6));
+
+        // Mahony with Ki = 0 on one axis is the complementary filter with τ = 1/Kp: the same tilt
+        // step response from a gyro at rest and a tilted accelerometer.
+        MahonyFilter<double>        p_only{design::mahony({.Kp = 2.0})};
+        ComplementaryFilter<double> blend{design::complementary({.tau = 0.5})};
+        const double                tilt = 0.2;
+        const Vec3<double>          f{0.0, 9.81 * std::sin(tilt), 9.81 * std::cos(tilt)};
+        blend.step(Vec3<double>{0.0, 0.0, 9.81}, Vec3<double>{}, 0.001); // seed level: the first reading sets the tilt
+        for (int k = 0; k < 500; ++k) {
+            p_only.step(f, Vec3<double>{}, Vec3<double>{}, 0.001);
+            blend.step(f, Vec3<double>{}, 0.001);
+        }
+        // Both have closed 1 − e^{−0.5/0.5} = 63 % of the 0.2 rad step at t = τ.
+        const double expected = tilt * (1.0 - std::exp(-1.0));
+        CHECK(rotation_angle_between(p_only.orientation(), Quaternion<double>::identity()) == doctest::Approx(expected).epsilon(0.02));
+        CHECK(rotation_angle_between(blend.orientation(), Quaternion<double>::identity()) == doctest::Approx(expected).epsilon(0.02));
     }
 
     TEST_CASE("ESKFOrientationFilter::reset states the covariance") {
         // No identity default: a bare reset() would discard the design's P₀ (1 (rad/s)² gyro-bias prior).
         static_assert(!BareReset<ESKFOrientationFilter<double, 3>>);
         static_assert(!StateOnlyReset<ESKFOrientationFilter<double, 3>, Quaternion<double>>);
-        const auto                       d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}, 0.01);
+        const auto                       d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
         ESKFOrientationFilter<double, 3> filt{d};
         filt.reset(Quaternion<double>::identity(), Vec3<double>{}, d.P0);
         CHECK(filt.covariance()(3, 3) == doctest::Approx(d.P0(3, 3)));

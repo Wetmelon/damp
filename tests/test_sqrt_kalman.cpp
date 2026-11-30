@@ -22,6 +22,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: keep (defines Law<kRes, T>::Recursive)
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/estimation/ukf.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
@@ -406,18 +407,20 @@ struct EkfRun {
     double output_rms{0.0};
 };
 
-template<typename T>
+/// The run through the ExtendedKalmanFilter, or through the UnscentedKalmanFilter with @p Unscented.
+template<typename T, bool Unscented = false>
 EkfRun run_ekf(double ratio) {
-    const double                             r = 1e-6;
-    const Matrix<2, 2, T>                    Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-6), static_cast<T>(1e-10)}); // a density: 1e-8 and 1e-12 a step
-    ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.process = Qc}, ColVec<2, T>{}, Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r)};
-    Normal                                   noise{555ULL};
-    double                                   x = 0.3;
-    const double                             bias = 0.05;
-    const double                             decay = std::exp(-0.01);
-    EkfRun                                   out{};
-    double                                   sum = 0.0;
-    const int                                ticks = 5000;
+    using Filter = damp::conditional_t<Unscented, UnscentedKalmanFilter<DecayAndBias<T>, T>, ExtendedKalmanFilter<DecayAndBias<T>, T>>;
+    const double          r = 1e-6;
+    const Matrix<2, 2, T> Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-6), static_cast<T>(1e-10)}); // a density: 1e-8 and 1e-12 a step
+    Filter                ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.process = Qc}, ColVec<2, T>{}, Matrix<2, 2, T>::identity() * static_cast<T>(ratio * r)};
+    Normal                noise{555ULL};
+    double                x = 0.3;
+    const double          bias = 0.05;
+    const double          decay = std::exp(-0.01);
+    EkfRun                out{};
+    double                sum = 0.0;
+    const int             ticks = 5000;
     for (int k = 0; k < ticks; ++k) {
         const double u = std::sin(2e-3 * k);
         x = (decay * x) + ((1.0 - decay) * u) + (1e-4 * noise());
@@ -766,6 +769,17 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             CHECK(untouched());
             CHECK_FALSE(kf.update(y2, C2, Matrix<2, 2, T>{{T{0}, static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}}));
             CHECK(untouched());
+        }
+        SUBCASE("a reading that is not finite, alone, the model's own, or the second row of two: the first row is not applied either") {
+            for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+                CHECK_FALSE(kf.update(ColVec<1, T>{bad}, C1, static_cast<T>(0.04)));
+                CHECK(untouched());
+                CHECK(kf.last_status() == UpdateStatus::refused);
+                CHECK_FALSE(kf.update(ColVec<1, T>{bad}));
+                CHECK(untouched());
+                CHECK_FALSE(kf.update(ColVec<2, T>{static_cast<T>(0.4), bad}, C2, R2));
+                CHECK(untouched());
+            }
         }
         SUBCASE("R that is not finite") {
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
@@ -1160,6 +1174,22 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
     }
 }
 
+TEST_SUITE("UnscentedKalmanFilter on the factor of its covariance") {
+    TEST_CASE_TEMPLATE("a prior 10¹⁰ times the reading's variance: no update refused, the double filter's error", T, float, double) {
+        for (const double ratio : {1e4, 1e10, 1e12}) {
+            const EkfRun run = run_ekf<T, true>(ratio);
+            const EkfRun in_double = run_ekf<double, true>(ratio);
+            const EkfRun ekf = run_ekf<double>(ratio);
+            CAPTURE(ratio);
+            CHECK(run.refused == 0);
+            CHECK(run.factor_ok);
+            CHECK(in_double.output_rms < 5e-4);
+            CHECK(run.output_rms <= 1.05 * in_double.output_rms);
+            CHECK(in_double.output_rms <= 1.01 * ekf.output_rms); // a linear reading: the EKF's filter
+        }
+    }
+}
+
 TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
     TEST_CASE_TEMPLATE("a prior 10¹⁰ times the reading's variance: no update refused, the double filter's error", T, float, double) {
         for (const double ratio : {1e4, 1e10}) {
@@ -1171,6 +1201,41 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
             CHECK(in_double.output_rms < 5e-4);
             CHECK(run.output_rms <= 1.05 * in_double.output_rms);
         }
+    }
+
+    TEST_CASE_TEMPLATE("a reading that is not finite is refused, the estimate and the factor bit for bit", T, float, double) {
+        ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}};
+        ekf.predict(ColVec<1, T>{T{1}});
+        REQUIRE(ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2)));
+        const ColVec<2, T>    x_before = ekf.state();
+        const Matrix<2, 2, T> S_before = ekf.covariance_factor();
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            CHECK_FALSE(ekf.update(BiasedReading<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2)));
+            CHECK(ekf.last_status() == UpdateStatus::refused);
+            CHECK(same_bits(ekf.state(), x_before));
+            CHECK(same_bits(ekf.covariance_factor(), S_before));
+        }
+        CHECK(ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2)));
+    }
+
+    TEST_CASE("a model that is not finite stops the filter, the estimate and the factor where they were, as the UKF's does") {
+        struct Blowup { // ẋ₀ is not finite past x₀ = 0.97
+            [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& u) const {
+                const double nan = runtime_nan<double>();
+                return ColVec<2>{(x[0] > 0.97) ? nan : u[0], 0.0};
+            }
+        };
+        ExtendedKalmanFilter<Blowup, double> ekf{Blowup{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-4}, ColVec{0.8, 0.0}};
+        ekf.predict(ColVec{1.0}); // to 0.9; the next step's last RK4 stage reads f at 1.0
+        REQUIRE(ekf.valid());
+        const ColVec<2>    x_before = ekf.state();
+        const Matrix<2, 2> S_before = ekf.covariance_factor();
+        ekf.predict(ColVec{1.0});
+        CHECK_FALSE(ekf.valid());
+        CHECK(same_bits(ekf.state(), x_before));
+        CHECK(same_bits(ekf.covariance_factor(), S_before));
+        ekf.reset(ColVec{0.0, 0.0}, Matrix<2, 2>::identity());
+        CHECK(ekf.valid());
     }
 
     TEST_CASE("reset takes a singular P₀, and a P₀ that is not a covariance becomes the identity, not valid") {

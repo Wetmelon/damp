@@ -80,14 +80,10 @@ Free-run position error grows roughly as $`\tfrac12 |b_a|\,t^2`$ while the bias 
 design::ins_eskf(
   {.gyro_density = 0.003, .accel_density = 0.03,
    .gyro_bias_walk = 0.0001, .accel_bias_walk = 0.001,
-   .position_std = 1.0},
-  dt)
+   .position_std = 1.0})
 ```
 
-Full 15-state error dynamics, discrete $`Q`$ (per-axis integrated RW — not full
-van Loan of $`F`$; see accuracy note there), default $`P_0`$, and position
-$`R_p = I_3`$ are documented in
-[`../ins_navigator/ins_navigator_derivation.md`](../ins_navigator/ins_navigator_derivation.md).
+Full 15-state error dynamics, the density $`Q_c`$ the navigator integrates over each step's $`\Delta t`$ through $`F`$ (trapezoidal), default $`P_0`$, and position $`R_p = I_3`$ are documented in [`../ins_navigator/ins_navigator_derivation.md`](../ins_navigator/ins_navigator_derivation.md).
 
 Heading measurement covariance in this SIL:
 

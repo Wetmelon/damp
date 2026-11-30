@@ -127,12 +127,12 @@ TEST_SUITE("NaN/Inf policy") {
         CHECK_FALSE(damp::isfinite(detail::fast_sin(zd / zd)));
     }
 
-    TEST_CASE("scalar complementary filter with zero tau and zero dt follows the measurement") {
-        ComplementaryFilter<float, float> f{0.0f};
+    TEST_CASE("scalar complementary filter whose tau + dt is not positive follows the measurement") {
+        ComplementaryFilter<float, float> f{design::complementary({.tau = 0.5})};
         f.step(1.0f, 0.0f, 0.01f);
-        f.step(2.0f, 5.0f, 0.0f);
+        f.step(2.0f, 5.0f, -0.5f); // tau + dt = 0: no blend to divide
         CHECK(f.value() == 2.0f);
-        ComplementaryFilter<float, float> g{0.5f};
+        ComplementaryFilter<float, float> g{design::complementary({.tau = 0.5})};
         g.step(1.0f, 0.0f, 0.01f);
         g.step(2.0f, 5.0f, 0.0f);
         CHECK(g.value() == 1.0f); // dt = 0: hold

@@ -91,10 +91,12 @@ namespace damp {
  *
  * Validity. valid() is false for a filter that cannot run: a Ts that is not finite and positive,
  * or a density or a P₀ that is not positive semidefinite and finite. None of these compiles where
- * the filter is constant-evaluated. At run time an invalid filter changes nothing: predict leaves
- * the estimate and the factor where they are and every update returns false (last_status()
- * refused). reset(x0, P0) with a P₀ that factors makes it valid again, unless Ts or the density is
- * what failed. A default-constructed filter is not valid.
+ * the filter is constant-evaluated. It is false too once a predict's step of f or its Jacobian
+ * comes back not finite, the estimate and the factor then left as they were. At run time an
+ * invalid filter changes nothing: predict leaves the estimate and the factor where they are and
+ * every update returns false (last_status() refused). reset(x0, P0) with a P₀ that factors makes
+ * it valid again, unless Ts or the density is what failed. A default-constructed filter is not
+ * valid. A reading whose h, Jacobian or value is not finite is refused, and the filter runs on.
  *
  * Central differences, for a model with no jacobian(x, u), step state i by
  * hᵢ = ∛eps·max(|x̂ᵢ|, 1), as linearize does. A state much smaller than one unit (a gap of a few
@@ -181,7 +183,8 @@ struct ExtendedKalmanFilter {
      *     x[k+1|k] = RK4 step of f from x[k|k] over Ts, u held
      *     S        ← the triangular factor of [S, Γ], then of [Φ·S, Γ],  Γ Γᵀ = Q_c·Ts/2
      *
-     * An invalid filter changes nothing.
+     * An invalid filter changes nothing. A step of f or a Φ that is not finite leaves the estimate
+     * and the factor as they were, and valid() is false from then on, until a reset(x0, P0).
      *
      * @param u Input held over the step; the next updates' h sees it too
      */
@@ -191,7 +194,13 @@ struct ExtendedKalmanFilter {
         }
         const Matrix<NX, NX, T> A = detail::dynamics_state_jacobian<NX, NU, T>(model_, x_, u, detail::default_jacobian_step<T>());
         const Matrix<NX, NX, T> Phi = detail::rk4_transition(A, Ts_);
-        x_ = detail::rk4_step<NX, NU, T>(model_, x_, u, Ts_);
+        const ColVec<NX, T>     x_next = detail::rk4_step<NX, NU, T>(model_, x_, u, Ts_);
+        const auto              finite = [](T v) { return damp::isfinite(v); };
+        if (!mat::all_of(Phi, finite) || !mat::all_of(x_next, finite)) {
+            covariance_valid_ = false; // f or its Jacobian is not finite here: nothing to carry
+            return;
+        }
+        x_ = x_next;
         u_ = u;
         detail::sqrt_add_noise(S_, Gamma_);
         detail::sqrt_time_update<true>(S_, Phi, Gamma_);
@@ -237,7 +246,8 @@ struct ExtendedKalmanFilter {
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: a Ts finite and positive and a density that factors, with a
-     *        P₀ that factors (the last reset(x0, P0)'s, if any). An invalid filter changes nothing.
+     *        P₀ that factors (the last reset(x0, P0)'s, if any) and every predict since carried. An
+     *        invalid filter changes nothing.
      */
     [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
     /** @brief The estimate covariance P = S Sᵀ, formed from the factor on each call: exactly symmetric, rounded to eps·‖P‖. */
@@ -283,10 +293,7 @@ private:
     /** @brief S ← the factor of @p P0, and whether it factored: the identity when it does not, which does not compile when constant-evaluated. */
     constexpr void start_covariance(const Matrix<NX, NX, T>& P0) {
         Matrix<NX, NX, T> S{};
-        covariance_valid_ = detail::semidefinite_factor(P0, S);
-        if (!covariance_valid_) {
-            S = detail::covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
-        }
+        covariance_valid_ = detail::start_factor(P0, S);
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
     }
 
@@ -305,7 +312,7 @@ private:
     UpdateStatus      last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     ColVec<NU, T>     u_{};                           ///< The input the last predict held, for the readings' h
     bool              model_valid_{false};            ///< A Ts finite and positive and a density that factors
-    bool              covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
+    bool              covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}}`. */

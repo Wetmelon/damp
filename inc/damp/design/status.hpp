@@ -194,5 +194,17 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
     }
 }
 
+/**
+ * @brief Whether a runtime built from a design result runs: the result's @p success. A failed
+ *        design does not compile where the runtime is constant-evaluated, the error naming
+ *        @p status; at run time the runtime is not valid().
+ */
+[[nodiscard]] constexpr bool design_runs(bool success, design::DesignStatus status) noexcept {
+    if (!success && damp::is_constant_evaluated()) {
+        refuse_failed_design(status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    }
+    return success;
+}
+
 } // namespace detail
 } // namespace damp

@@ -36,7 +36,7 @@ inline constexpr float    kBaRw = 0.001f;   // m/s^{5/2} class (≡ m/s³/√Hz)
 inline constexpr float    kPosStd = 1.0f;   // m (position aid)
 
 // design::ins_eskf → float design payload (Q/R/P0 baked at compile time)
-inline constexpr auto kInsDesign = design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd}, kTs);
+inline constexpr auto kInsDesign = design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd});
 
 // Optional dual-antenna baseline along body +x [m]
 inline constexpr Vec3<float> kBaselineBody{1.0f, 0.0f, 0.0f};
