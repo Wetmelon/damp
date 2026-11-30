@@ -526,4 +526,30 @@ TEST_SUITE("Repetitive Law") {
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
     }
+
+    TEST_CASE("Law<kRes, T> of a repetitive design made at start-up: the buffer its design call names") {
+        //! Every SISO law had a start-up Law but this one, whose period sizes its buffer: the design
+        //! call names the buffer now, design::repetitive<MaxPeriod>, as a runtime's template does.
+        static const auto kAtInit = design::repetitive<64>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 1000.0); // N = 20, measured at init
+        static_assert(!detail::constant_design<kAtInit>);
+        static_assert(std::is_base_of_v<RepetitiveController<64, float>, Law<kAtInit, float>>);
+        static_assert(std::is_same_v<Law<kAtInit, float>::Dense, RepetitiveController<64, float>>);
+        Law<kAtInit, float>             law;
+        RepetitiveController<64, float> same{kAtInit};
+        REQUIRE(law.valid());
+        CHECK(law.config().period == 20);
+        for (size_t k = 0; k < 200; ++k) {
+            const float e = static_cast<float>(std::sin(2.0 * pi * static_cast<double>(k) / 20.0));
+            CHECK(law.step(e) == doctest::Approx(same.step(e)).epsilon(1e-6));
+        }
+        law = RepetitiveController<64, float>{design::repetitive<64>({.w0 = hz(60.0), .gain = 0.5}, 1.0 / 1000.0)}; // a runtime of the same buffer replaces it
+        CHECK(law.config().period == 17);
+        //! A period past the buffer named is refused by the design call, binomial taps included.
+        CHECK(design::repetitive<16>({.w0 = hz(50.0)}, 1.0 / 1000.0).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::repetitive_binomial<2, 21>({.w0 = hz(50.0)}, 1.0 / 1000.0).status == design::DesignStatus::invalid_parameter); // N + M = 22
+        CHECK(design::repetitive_binomial<2, 22>({.w0 = hz(50.0)}, 1.0 / 1000.0).success);
+        //! A constexpr design's Law sizes its buffer from its own period, a MaxPeriod named or not.
+        static constexpr auto kNamed = design::repetitive<64>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 1000.0);
+        static_assert(std::is_same_v<Law<kNamed, float>::Dense, RepetitiveController<20, float>>);
+    }
 }

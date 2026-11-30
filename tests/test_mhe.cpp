@@ -1177,7 +1177,7 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
     const design::KalmanNoise<1, 1, double, 1> tank_noise{.process = 1e-4, .measurement = 2.5e-3, .disturbance = 1e-4};
     const design::CustomDisturbance            bad{.Bd = Matrix{{runtime_nan<double>()}}};
     CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::kalman(kTank, tank_noise, bad).status);
-    CHECK_FALSE(design::mhe<8>(kTank, tank_noise, bad).success);
+    CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::DesignStatus::bad_weights); // a channel that is not finite, as steady_state_target says
 }
 
 TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::kalman's filter on the same model") {

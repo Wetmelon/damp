@@ -87,6 +87,11 @@ namespace design {
  * fast the disturbance may move, in the plant's time domain like @c process (a density on a
  * continuous plant, a covariance per step on a discrete one). Without one it has no entries.
  *
+ * Both are covariances, symmetric and positive semidefinite (GQGᵀ and HRHᵀ the DARE's weights),
+ * refused with DesignStatus::bad_weights otherwise. A singular @c measurement is a reading, or a
+ * combination of readings, with no noise of its own: taken as long as the innovation covariance
+ * S = CPCᵀ + HRHᵀ the gain inverts is not singular, refused with DesignStatus::singular when it is.
+ *
  * @tparam NW Process-noise inputs (columns of G); NV Measurement-noise inputs (columns of H). A plant
  *            that declares none (`StateSpace<NX, NU, NY>`, NW = NV = 0) has noise on every state and
  *            reading: the design reads it with G = I and H = I, so the noise is NX × NX and NY × NY.
@@ -107,7 +112,8 @@ struct KalmanNoise {
      */
     Matrix<NW, NW, T> process = Matrix<NW, NW, T>::identity();
     /**
-     * @brief Variance of each reading as the firmware gets it (NV × NV, positive definite)
+     * @brief Variance of each reading as the firmware gets it (NV × NV, positive semidefinite, with
+     *        S = CPCᵀ + HRHᵀ nonsingular)
      *
      * The same on either plant, with no Ts scaling. Log the sensor at rest and take the
      * variance, or from a datasheet σ² = ASD² × B with B the noise bandwidth of the configured
@@ -664,7 +670,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  * and d moved up to when it was taken (late_reading_noise), so G on the model is I.
  *
  * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts or the delay,
- *         bad_weights for an entry that is not finite, not_detectable when the augment is not
+ *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
  *         (augment_detectable), bad_weights for a walk of d that is not positive definite (a d
  *         that never moves, whose mode the filter DARE cannot stabilize; an MHE's window, which
  *         regularizes its noise, would hold d̂ fixed), invalid_parameter for a late reading's delay
@@ -692,6 +698,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto given = disturbance_channels(spec, sys, m.law, Ts);
     const auto ch = on_late_readings(spec, given, sys, Ts, delay); // d on a late reading as it was when taken
+    if (!finite_channels(given) || !finite_channels(ch)) {
+        return Model{.status = DesignStatus::bad_weights}; // a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
+    }
     if (!augment_detectable(m.law.A, m.law.C, ch.Bd, ch.Cd)) {
         return Model{.status = DesignStatus::not_detectable};
     }
@@ -894,7 +903,7 @@ consteval void refuse_kalman_noise() {
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     using Disturbance = option_t<kind::Disturbance, NoDisturbance, Opts...>;
@@ -957,12 +966,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @p opts trail in any order: a disturbance model puts the filter on [x; d], ND integrating
  * disturbances after the plant state; without one it is the plain filter on x. A
  * MeasuredDisturbance{.Bd} adds known inputs after u, B on the model [B, B_d] and D [D, 0], the
- * gain unchanged (see kalman(sys, Ts, opts…)). The disturbance model says
+ * gain unchanged (see kalman(sys, Ts, noise, opts…)). The disturbance model says
  * where d enters: InputDisturbance (B_d = B, C_d = D), OutputDisturbance (a bias on each reading,
  * B_d = 0, C_d = I), PlantDisturbance (the plant's G and H) or CustomDisturbance (B_d and C_d given). The process noise enters through G as without one, and @c noise.disturbance is the random
  * walk of d (G on [x; d] is [G 0; 0 I]). The augment must be detectable, rank [A − I, B_d; C, C_d]
- * = NX + ND (so ND ≤ NY), or the design is refused with DesignStatus::not_detectable; a
- * @c noise.disturbance that is not positive definite is refused with DesignStatus::bad_weights.
+ * = NXE + ND on the filter's model before d (NXE = NX here; the plant and its delay states on the
+ * sampled form), so ND ≤ NY, or the design is refused with DesignStatus::not_detectable; a B_d or
+ * C_d that is not finite, or a @c noise.disturbance that is not positive definite, is refused with
+ * DesignStatus::bad_weights.
  * A delayed plant, its input late or its readings, is the model discretize(plant, Ts,
  * InputDelay{θ}, OutputDelay{θ}) returns, or kalman(plant, Ts, noise, InputDelay<N>{θ},
  * OutputDelay<M>{θ}) from the continuous plant; a delay among this form's options is refused at
@@ -982,8 +993,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *      Badgwell, 2002), Journal of Process Control 12(5)
  * @param noise  KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *               options, so bare braces take it: per-step process covariance (NW × NW, positive
- *               semidefinite), per-reading measurement variance (NV × NV, positive definite) and,
- *               with a disturbance model, the random walk of d (positive definite)
+ *               semidefinite), per-reading measurement variance (NV × NV, positive semidefinite,
+ *               the innovation covariance nonsingular) and, with a disturbance model, the random
+ *               walk of d (positive definite)
  * @param opts   A disturbance model and a MeasuredDisturbance, each or none
  * @return KalmanResult, on [x; d] with a disturbance model: the gains L and M, the error poles e,
  *         the error covariance P and status
@@ -1077,8 +1089,8 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  * @param noise  KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *               options, so bare braces take it: process-noise density on the NW inputs of G
  *               (positive semidefinite), per-reading measurement variance on the NV inputs of H
- *               (positive definite, no Ts scaling) and, with a disturbance model, the density of
- *               d's random walk
+ *               (positive semidefinite, the innovation covariance nonsingular; no Ts scaling) and,
+ *               with a disturbance model, the density of d's random walk (positive definite)
  * @param opts   A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return KalmanResult on the discretized plant, its delay states and d (G = I, or [I; 0] with an InputDelay alone), with L, M, e, P and status
  */
@@ -1285,7 +1297,8 @@ struct KalmanFilter {
      *
      * @p noise is the KalmanNoise the designs take, sized to the model: @c process is the
      * covariance added per step on the inputs of G, @c measurement the covariance of each reading
-     * on the inputs of H, so the model's own reading (update(y)) has covariance H R Hᵀ. A
+     * on the inputs of H, so the model's own reading (update(y)) has covariance H R Hᵀ. A model
+     * that names no G or H is read as the designs read it, G = I or H = I (the next constructor). A
      * continuous model (Ts not finite and positive), or a P0, a Q or an R that is not positive
      * semidefinite and finite, does not compile when constant-evaluated; at run time valid() is
      * false and the filter changes nothing.
@@ -1311,6 +1324,21 @@ struct KalmanFilter {
           model_valid_(usable(true, design::DesignStatus::ok, model, noise.process, noise.measurement)) {
         start_covariance(P0);
     }
+
+    /**
+     * @brief From a discrete model that names no G or no H (NW or NV of 0), read as the designs read
+     *        it (design::detail::noise_model): noise on every state (G = I) or on every reading
+     *        (H = I), so @p noise is NX × NX or NY × NY there, as design::kalman's is
+     */
+    template<size_t NWP, size_t NVP>
+        requires(!Store::constant && (NWP != NW || NVP != NV) && design::detail::noise_inputs<NX, NWP> == NW && design::detail::noise_inputs<NY, NVP> == NV)
+    constexpr KalmanFilter(
+        const StateSpace<NX, NU, NY, T, NWP, NVP>& model,
+        const design::KalmanNoise<NW, NV, T>&      noise,
+        const ColVec<NX, T>&                       x0 = ColVec<NX, T>{},
+        const Matrix<NX, NX, T>&                   P0 = Matrix<NX, NX, T>::identity()
+    )
+        : KalmanFilter(design::detail::noise_model(model), noise, x0, P0) {}
 
     /** @brief The same filter in another scalar: the factors are converted, not refactored. */
     template<typename U>
@@ -1606,22 +1634,26 @@ private:
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
 KalmanFilter(const design::KalmanResult<NX, NU, NY, T, NW, NV, ND>&) -> KalmanFilter<NX, NU, NY, T, NW, NV, ND>;
 
-/** @brief Deduce the filter from its model, the noise in braces: KalmanFilter kf{sys, {.process = Q, .measurement = R}}. */
+/**
+ * @brief Deduce the filter from its model, the noise in braces: KalmanFilter kf{sys, {.process = Q, .measurement = R}}.
+ *        The noise is sized as the designs size it: a plant that names no G (or H) has noise on every state (reading).
+ */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::KalmanNoise<NW, NV, T>>&) -> KalmanFilter<NX, NU, NY, T, NW, NV>;
+KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&)
+    -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
 
 /** @brief Deduce the filter from its model, with the initial estimate: KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::KalmanNoise<NW, NV, T>>&, const damp::type_identity_t<ColVec<NX, T>>&)
-    -> KalmanFilter<NX, NU, NY, T, NW, NV>;
+KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&, const damp::type_identity_t<ColVec<NX, T>>&)
+    -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
 
 /** @brief Deduce the filter from its model, with the initial estimate and covariance: KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0, P0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 KalmanFilter(
     const StateSpace<NX, NU, NY, T, NW, NV>&,
-    const damp::type_identity_t<design::KalmanNoise<NW, NV, T>>&,
+    const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&,
     const damp::type_identity_t<ColVec<NX, T>>&,
     const damp::type_identity_t<Matrix<NX, NX, T>>&
-) -> KalmanFilter<NX, NU, NY, T, NW, NV>;
+) -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
 
 } // namespace damp

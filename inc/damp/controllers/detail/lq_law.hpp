@@ -38,9 +38,9 @@ concept lq_design = requires { typename lq_runtime<detail::design_t<Res>, T>::ty
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of an LQ design initialized at start-up: the StateFeedback it runs as (an
- *        LQR, LQI, LQG, LQGI or OFLQG) on dense members, the same type as its ::Dense. A runtime
- *        of the same shape assigned replaces it; its ::Constant does not compile.
+ * @brief Law<kRes, T> of an LQ design initialized at start-up: derived from the StateFeedback it
+ *        runs as (an LQR, LQI, LQG, LQGI or OFLQG) on dense members, its ::Dense. A runtime of the
+ *        same shape assigned replaces it; its ::Constant does not compile.
  */
 template<const auto& Res, typename T>
     requires detail::lq_design<Res, T>

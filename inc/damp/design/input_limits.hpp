@@ -8,8 +8,8 @@
 /**
  * @file input_limits.hpp
  * @brief InputLimits and InputRateLimits, the limits on a law's command and on its move, trailing
- *        options of design::state_feedback and design::mpc; and StateFeedbackLimits, the limits an
- *        LQ law takes at run time
+ *        options of design::state_feedback and design::mpc (InputLimits of every SISO design too);
+ *        and StateFeedbackLimits, the limits an LQ law takes at run time
  *
  * Both design families read them the same way, input_limits_of<NU, T>(opts...) and
  * input_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -28,8 +28,8 @@ namespace damp::design {
 
 /**
  * @struct InputLimits
- * @brief The limits on a law's command u, per input: among design::state_feedback's and
- *        design::mpc's options
+ * @brief The limits on a law's command u, per input: among design::state_feedback's,
+ *        design::mpc's and every SISO design's options
  *
  * Not part of the cost: the weights are the same with or without them, so they are an option,
  * and left out the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
@@ -43,10 +43,12 @@ namespace damp::design {
  * | --- | --- |
  * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | the command control returns is clamped into them, per input, and the law's memory holds against that clamp |
  * | design::mpc (MPC, OFMPC) | hard rows on u over the control horizon |
+ * | design::pid, pr, lead_lag, smc, stsmc, adrc, esc and smith_predictor (one input) | the command step returns is clamped into them, and the law's memory holds against that clamp (its integral, resonators, sections, ESO or operating point; the Smith predictor's primary) |
  *
- * The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input), and
- * back_calculate stays for a stage that clamps after the law. Either design refuses an end that
- * is NaN or ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter.
+ * The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input, each SISO
+ * family's limits().input), and back_calculate stays for a stage that clamps after the law. Every
+ * design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * DesignStatus::invalid_parameter.
  *
  * The other limits are options of their own: InputRateLimits on the move, a DemandLimit on what
  * an LQ gain's outer terms ask of one state, an IntegralAction's on its integrators, and an MPC's

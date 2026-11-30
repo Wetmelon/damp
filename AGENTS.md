@@ -144,7 +144,7 @@ the repo root.
   Both families hold r through one target, `steady_state_target`'s: on the outputs a disturbance
   model's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given
   lists none, at most one per input; with neither the law is a regulator and takes no r, an MPC
-  as an LQR. An MPC's QP weighs and bounds every plant output, the others toward the target's values. A
+  as an LQR. An MPC's QP weighs every plant output, the others toward the target's values, and bounds the ones an `OutputLimits` lists. A
   delay is an option of every sampled design (`InputDelay<N>{θ}` with the
   continuous plant and `Ts`), the runtime holding or filtering its delay states;
   a model with the delay built in is the plant route, for a model one holds. The
@@ -155,21 +155,21 @@ the repo root.
   disturbance model, its weights `LQRWeights`, `Poles` or `Gain` for any of them, the same result and runtime; `mpc` runs as one
   runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`, `ObserverGain`), and `OFMPC` names the
   offset-free one, with a noise and a disturbance model (an alias: `OFMPC law{res}` refuses a design without a
-  disturbance); a `MeasuredDisturbance` adds to any of them, the target under d and a filter's known
+  disturbance); a `MeasuredDisturbance` adds to any of them (an LQI or LQGI with at most one integrator per input), the target under d and a filter's known
   input after u. `pid(model, Ts, rule, opts...)` is the PID's one call, its runtime `PIDController`: the
   model an `FOPDT`, a relay test's `Ultimate` or a continuous `StateSpace` / `TransferFunction`, the rule
   in the weights' slot (`SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`, refused at compile time
   on a model it cannot use), or gains you have, `Parallel` / `Standard`, in place of both; its options
   `InputLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and
   `AntiWindup{.tracking_time, .limits}`, the integral term's clamp in u's units. An option carries its own numbers, so the
-  weights are the same with or without it: `IntegralAction{.Q, .outputs, .limits,
-  .tracking_time}` the integrators' cost and limits, `KalmanNoise` the noise and
+  weights are the same with or without it: `IntegralAction{.Q, .limits,
+  .tracking_time, .outputs}` the integrators' cost and limits, `KalmanNoise` the noise and
   the disturbance's walk, `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` the delays. A weight an option's
   size comes from is a value (a scalar or a Matrix); `KalmanNoise` deduces its
   sizes from its fields. A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a
   `Bounds`' are (vectors written flat, `{-0.5}` for one channel; a `DemandLimit`'s scalars); a box inside an option
   that is not a limit is `.limits` (`IntegralAction`, `AntiWindup`). A list of indices is a C array (`DemandLimit::outer`,
-  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, the disturbance models' `outputs`), so its length
+  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, the disturbance models' `outputs`), so its length
   is deduced from bare braces, which no class member's is, and so are `InputLimits`' and `InputRateLimits`' ends,
   one entry per input (an end left out starts at the other end's unbounded value, `detail::end_left_out`); the type with none
   listed (NZ = 0) is a specialization without the array. Two overloads per design, `fn(sys, …, opts...)` and
@@ -233,7 +233,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0) and holds its values as members, which `set_gains` retunes within that structure, refusing a gain that needs a term or a nonzero the design does not have; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` is the dense runtime, the same type as its `::Dense`, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0) and holds its values as members, which `set_gains` retunes within that structure, refusing a gain that needs a term or a nonzero the design does not have; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
 
 ### Naming
 
@@ -332,7 +332,7 @@ must be finite refuses +Inf too; unbounded is `numeric_limits::max()`. A test of
 a guard builds its NaN from bits at run time (through a volatile), as
 `tests/test_nan_guards.cpp` does.
 
-The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands. Check a change with `-march=x86-64-v3` on the host.
+The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
 ### Safety profile
 

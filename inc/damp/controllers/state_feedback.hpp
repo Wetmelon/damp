@@ -25,11 +25,10 @@
  * | KalmanNoise | IntegralAction | LQGI (lqgtrack) |
  * | KalmanNoise | TrackedOutputs | LQG holding the outputs at r |
  * | KalmanNoise | a disturbance model | OFLQG: a filter on [x; d] and the target under d̂ |
- * | either | MeasuredDisturbance{Bd}, beside any of these | the same law, its target under the d it reads each tick |
+ * | either | MeasuredDisturbance{Bd}, beside any of these (an LQI or LQGI with at most NU integrators) | the same law, its target under the d it reads each tick |
  *
  * With Ts, InputDelay<N>{θ} among the options designs any of these on the plant whose input
- * arrives θ late, and OutputDelay<M>{θ} the ones with a KalmanNoise on readings that arrive θ
- * late. The options trail in any order, at most one of each kind (design/options.hpp).
+ * arrives θ late, and OutputDelay<M>{θ} the ones with a filter on readings that arrive θ late. The options trail in any order, at most one of each kind (design/options.hpp).
  * This header includes StateFeedback and the five names, so the law a design names deploys from it. The matlab::
  * aliases (lqr, dlqr, lqrd, lqi, lqg, lqgtrack) take MATLAB®'s arguments and call through.
  */
@@ -64,12 +63,12 @@ namespace detail {
 /**
  * @brief The integrators of an IntegralAction as the design reads them, on a plant of NY outputs in
  *        its scalar @p T: Ci of the outputs it lists (every one, in order, when it lists none), its
- *        cost and tracking time; nullopt for an output out of range or listed twice, or left out
- *        with fewer integrators than outputs.
+ *        cost and tracking time; nullopt for an output out of range or listed twice. A list left
+ *        out with NI ≠ NY, or one whose length is not NI, does not compile.
  */
-template<size_t NY, typename T, typename TQ, typename TI>
-[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI>& action) {
-    constexpr size_t NI = ::damp::design::IntegralAction<TQ, TI>::NI;
+template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
+[[nodiscard]] constexpr auto integrators_of(const ::damp::design::IntegralAction<TQ, TI, NL>& action) {
+    constexpr size_t NI = ::damp::design::IntegralAction<TQ, TI, NL>::NI;
     static_assert(
         NI > 0,
         "IntegralAction::Q is the cost on the integrators: IntegralAction{.Q = ...}, a scalar for one, an NI x NI Matrix for more. "
@@ -78,12 +77,18 @@ template<size_t NY, typename T, typename TQ, typename TI>
     );
     static_assert(NI == 0 || SquareWeight<TQ, NI>, "IntegralAction::Q is NI x NI, one integrator per integrated output: a Matrix, or a scalar for one.");
     static_assert(NI <= NY, "IntegralAction::Q has one integrator per integrated output: at most one per measured output.");
-    damp::array<size_t, NI> outputs = action.outputs;
-    if constexpr (NI == NY) {
-        if (outputs[0] == kEveryOutput) {
-            for (size_t i = 0; i < NI; ++i) {
-                outputs[i] = i; // left out: every output, in order
-            }
+    static_assert(
+        NI == 0 || NI > NY || NL > 0 || NI == NY,
+        "An IntegralAction that lists no outputs integrates every one, an integrator each, so its Q is NY x NY. "
+        "To integrate fewer, list them, one per integrator: IntegralAction{.Q = ..., .outputs = {i, ...}}."
+    );
+    static_assert(NL == 0 || NL == NI, "IntegralAction::outputs lists one output per integrator: as many as Q's NI.");
+    damp::array<size_t, NI> outputs{};
+    for (size_t i = 0; i < NI; ++i) {
+        if constexpr (NL == 0) {
+            outputs[i] = i; // left out: every output, in order
+        } else if constexpr (NL == NI) {
+            outputs[i] = action.outputs[i];
         }
     }
     const auto Ci = output_selector<NI, NY, T>(outputs);
@@ -228,7 +233,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr bool kTracked = option_count<kind::TrackedOutputs, Opts...> > 0;
     static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
     static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && !(kIntegral && (kDisturbance || kTracked));
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
@@ -256,10 +261,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The linear-quadratic state-feedback law (DARE on a discrete plant, CARE on a continuous one): runs as StateFeedback, an LQR, LQI, LQG, LQGI or OFLQG as its options say.
+ * @brief The linear-quadratic state-feedback law in the plant's own time domain (DARE on a discrete plant; CARE on a continuous one with no option, a gain for analysis that no runtime runs): runs as StateFeedback, an LQR, LQI, LQG, LQGI or OFLQG as its options say.
  *
  * The cost is @p weights in the plant's own time domain: LQRWeights {.Q, .R, .N}, the same with
- * or without integral action, which brings its own cost. Poles{…} in their place places the gain
+ * or without integral action, which brings its own cost. A law for a continuous plant is the
+ * sampled form, state_feedback(plant, Ts, weights, opts…): on a continuous plant this form gives
+ * the CARE gain alone, with no option, for analysis (StateFeedback refuses a continuous design), and
+ * an option that needs a sampled model is refused with DesignStatus::invalid_sample_time. Poles{…} in their place places the gain
  * instead, and Gain{.K} gives it, with the same options (state_feedback(sys, poles, opts…),
  * state_feedback(sys, gain, opts…)). @p opts trail in any order, at most one of each kind:
  * - InputLimits{.lower, .upper}: the limits the law's command runs within, clamped into them
@@ -270,13 +278,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - DemandLimit{.state, .outer, .lower, .upper}: a limit on what the outer terms, listed by index (the plant
  *   states, then the integrators), ask of one state (DemandLimit). The gain is the same without
  *   either.
- * - IntegralAction{.Q, .outputs, .limits, .tracking_time}: integrators on the listed
- *   outputs y = C·x + D·u, in that order (r follows it), every output when it lists none, with
+ * - IntegralAction{.Q, .limits, .tracking_time, .outputs}: integrators on the listed
+ *   outputs y = C·x + D·u, in that order (r follows it), every output when it lists none (then one
+ *   integrator per output: a Q of another size with no list does not compile), with
  *   their cost .Q (NI × NI, a scalar for one), their limits and tracking time: runs as LQI,
  *   xi += Ts·(r − Ci·y).
  * - TrackedOutputs{{i, …}}: the listed outputs held at r through the model's steady-state target
  *   (x* = Nₓ·r, u* = Nᵤ·r): step(r, x). Refused with DesignStatus::singular when the steady state is
- *   not unique (NZ = NU) or none holds every r (NZ < NU); more tracked outputs than inputs does not
+ *   not unique (NZ = NU) or none holds every r (NZ < NU), and with not_converged when the target's
+ *   least-squares solve does not converge (design::steady_state_target's); more tracked outputs than inputs does not
  *   compile, as no steady state holds them all. A model error or a constant disturbance leaves an
  *   offset: an IntegralAction removes it.
  * - KalmanNoise{.process, .measurement[, .disturbance]}: the law runs on a steady-state Kalman
@@ -292,7 +302,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   disturbance's) and one column per reading; refused with invalid_parameter for an entry that
  *   is not finite and with not_stabilizable when (I − M·C)·A is not Schur stable (design::observer's
  *   check).
- * - A disturbance model, with a KalmanNoise: runs as OFLQG, the filter on [x; d] and the target under
+ * - A disturbance model, with a filter (a KalmanNoise, ObserverPoles or an ObserverGain): runs as
+ *   OFLQG, the filter on [x; d] and the target under
  *   d̂. It says where d enters: InputDisturbance (B_d = B), OutputDisturbance (a bias on each
  *   reading), PlantDisturbance (the plant's own G and H) or CustomDisturbance (B_d and C_d given, with the
  *   outputs held offset-free); the noise's .disturbance is the random walk of d (ND × ND). The filter's model is
@@ -306,8 +317,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *     =
  *     \begin{bmatrix} -B_d\hat d \\ r - C_{d,z}\hat d \end{bmatrix},
  *   @f]
- *   so the law is @f$ u = u_t - K(\hat x - x_t) @f$ with the plain gain. The augment must be
- *   detectable (ND ≤ NY), else DesignStatus::not_detectable; a target needs a unique steady state
+ *   so the law is @f$ u = u_t - K(\hat x - x_t) @f$ with the plain gain. ND > NY does not
+ *   compile; an augment the readings do not detect is refused with DesignStatus::not_detectable
+ *   through a KalmanNoise and not_placeable (or singular) through ObserverPoles, and an
+ *   ObserverGain whose error dynamics are not stable with not_stabilizable. A target needs a unique steady state
  *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a disturbance model that lists
  *   none, on a plant with more outputs than inputs) does not compile. An IntegralAction and a
  *   disturbance model are two offset-free choices, refused together.
@@ -319,8 +332,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   target. A law whose r is not the target's takes the steady state under d that holds at 0 every
  *   output (a regulator, control(d)) or its integrated outputs (LQI, LQGI: d is fed forward, and the
  *   integrators hold r and take up what the model leaves). That is at most NU outputs, as any
- *   target's: a regulator on a plant with more outputs than inputs does not compile under a
- *   MeasuredDisturbance, and lists the ones it holds, TrackedOutputs{{i, …}} with r = 0. A filter
+ *   target's: a regulator on a plant with more outputs than inputs, or an LQI or LQGI with more
+ *   integrators than inputs, does not compile under a MeasuredDisturbance; a regulator lists the
+ *   ones it holds, TrackedOutputs{{i, …}} with r = 0. A filter
  *   takes d as a known input after u, its model's B [B, B_d] and its noise unchanged, and with a
  *   disturbance model the target is under [d̂; d], so d̂ estimates only what d does not account for.
  *   The runtime takes d after the reference and its feedforward: control(r, d), step(r, d, m),
@@ -337,8 +351,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   their way, a filter carries them. An InputDisturbance adds to u, so it reaches the plant through
  *   the delay states; a load on the plant itself, which acts at once, is CustomDisturbance{.Bd =
  *   sys.B, .Cd = sys.D}.
- * - OutputDelay<M>{θ}, on the sampled form with a KalmanNoise (LQG, LQGI, OFLQG): the readings
- *   arrive θ late. The filter is design::kalman(plant, Ts, noise, …, OutputDelay<M>{θ})'s, which
+ * - OutputDelay<M>{θ}, on the sampled form with a filter (LQG, LQGI, OFLQG): the readings
+ *   arrive θ late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which
  *   carries the delay states of the readings already taken, so the estimate is the current
  *   state; the gain is the plant's (the input-delayed plant's with an InputDelay too) and reads
  *   none of those delay states, and the target holds each at the steady output. update(y) takes

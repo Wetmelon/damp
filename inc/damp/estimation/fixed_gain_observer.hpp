@@ -713,7 +713,7 @@ struct ConstantObserverLaw : ConstantLaw<Res, typename observer_runtime<Res, T>:
 
 /**
  * @brief Law<kRes, T> of an observer design (design::observer, design::kalman) initialized at
- *        start-up: the FixedGainObserver it runs as on dense members, the same type as its ::Dense. A
+ *        start-up: derived from the FixedGainObserver it runs as on dense members, its ::Dense. A
  *        runtime of the same shape assigned replaces it; its ::Constant does not compile.
  */
 template<const auto& Res, typename T>

@@ -218,7 +218,7 @@ template<size_t N, typename T>
  * The model is the delay-free plant K/(τs + 1), `FOPDT{.K, .tau}` with L = 0: the dead time is the
  * InputDelay's, θ ≤ N·T_s, which sizes the runtime (N delay states, deduced by SmithPredictor) and
  * is exact for a fraction of a sample. The primary is `design::pid` on the delay-free model at
- * @p Ts: a rule (SIMC, AMIGO needs L > 0 and so refuses here) with the PID's options
+ * @p Ts: a rule (SIMC; AMIGO needs L > 0 and does not compile here) with the PID's options
  * (InputLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
  * or Standard, with the same options.
  *
@@ -254,8 +254,18 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
     const Opts&... opts
 ) {
     static_assert(detail::channel_delays<S, 1>, "A Smith predictor has one input: InputDelay<N>{theta}, a scalar delay.");
+    constexpr bool kAmigo = damp::is_same_v<Primary, AMIGO>;
+    static_assert(
+        !kAmigo,
+        "AMIGO tunes on the dead time L > 0, and a Smith predictor's primary sees the delay-free plant (L = 0): "
+        "SIMC{.tau_c = ...} tunes it, or give the gains you have, Parallel{...} or Standard{...}."
+    );
     const T seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    if constexpr (detail::is_pid_gain_form<Primary>) {
+    if constexpr (kAmigo) {
+        static_cast<void>(primary); // the message says why: nothing further
+        (static_cast<void>(opts), ...);
+        return SmithPredictorResult<T, N>{};
+    } else if constexpr (detail::is_pid_gain_form<Primary>) {
         return detail::smith_result<N>(pid(primary, Ts, opts...), model, seconds, Ts);
     } else {
         return detail::smith_result<N>(pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, primary, opts...), model, seconds, Ts);

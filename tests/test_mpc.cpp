@@ -447,6 +447,51 @@ TEST_CASE("set_limits changes the input limit at run time; a bad limit is refuse
     CHECK(controller.limits().input.lower(0) == -0.5); // unchanged
 }
 
+TEST_CASE("MPCResult::limits: the limits the law starts with, as every result holds them") {
+    //! The limits were only at res.mpc.constraints.limits, while every other result holds .limits.
+    const design::OutputLimits cap{.outputs = {0}, .upper = {1.5}};
+    const auto                 art = design::mpc<20, 8>(double_integrator, move_weight(0.05), design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, cap, design::TrackedOutputs{});
+    REQUIRE(art.success);
+    static_assert(std::is_same_v<decltype(art.limits), design::MPCLimits<1, 0, 1, double>>);
+    CHECK(art.limits.input.upper(0) == 0.5);
+    CHECK(art.limits.output.upper(0) == 1.5);
+    CHECK(MPC{art}.limits().input.upper(0) == 0.5);
+    CHECK(art.as<float>().limits.input.lower(0) == -0.5f);
+
+    //! Edited on the result before it is deployed, the law starts from them, as set_limits would set them.
+    auto edited = art;
+    edited.limits.input.upper(0) = 0.2;
+    MPC        from_result{edited};
+    MPC        set{art};
+    const auto lim = [&] {
+        auto l = set.limits();
+        l.input.upper(0) = 0.2;
+        return l;
+    }();
+    REQUIRE(set.set_limits(lim));
+    CHECK(from_result.limits().input.upper(0) == 0.2);
+    ColVec<2> xa{};
+    ColVec<2> xb{};
+    for (size_t k = 0; k < 100; ++k) {
+        const auto ua = from_result.step(ColVec{1.0}, xa);
+        const auto ub = set.step(ColVec{1.0}, xb);
+        CHECK(std::abs(ua(0) - ub(0)) <= 1e-12); // the same QP, the same data: the same command, to a few ulps
+        xa = plant_step(xa, ua(0));
+        xb = plant_step(xb, ub(0));
+    }
+
+    //! Limits that are not a box leave the law invalid, as a failed design does.
+    auto inverted = art;
+    inverted.limits.input.lower(0) = 0.6; // above its upper end
+    const MPC refused{inverted};
+    CHECK_FALSE(refused.valid());
+
+    //! A refused design ships none.
+    const auto failed = design::mpc<20, 8>(double_integrator, move_weight(-1.0), design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{});
+    REQUIRE_FALSE(failed.success);
+    CHECK(failed.limits.input.upper(0) == damp::numeric_limits<double>::max());
+}
+
 TEST_CASE("hard output constraint caps the predicted response") {
     auto weights = move_weight(0.01);
 

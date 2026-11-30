@@ -119,6 +119,12 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(continuous.step(1.0, 0.0) == doctest::Approx(0.0)); // no sampled rate: hold
         CHECK_FALSE(design::smc({.lambda = runtime_nan(), .k = 5.0, .b0 = 1.0}, 0.01).success);
 
+        //! A reverse-acting plant, b0 < 0, is taken as design::adrc takes one: the relay turns around.
+        const auto reverse = design::smc({.lambda = 10.0, .k = 5.0, .b0 = -2.0}, 0.01);
+        REQUIRE(reverse.success);
+        SMCController<double> flipped{reverse};
+        CHECK(flipped.step(1.0, 0.0) == doctest::Approx(-2.5)); // s > 0: u = k/b0 < 0, so b0·u = −k
+        CHECK_FALSE(design::smc({.lambda = 10.0, .k = 5.0, .b0 = runtime_nan()}, 0.01).success);
         SMCController<double> bad(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 0.0}, 0.01)); // b0 = 0 -> invalid
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 0.0) == doctest::Approx(0.0)); // no k/b0 divide-by-zero

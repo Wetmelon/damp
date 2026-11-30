@@ -1084,9 +1084,9 @@ struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::template
 };
 
 /**
- * @brief Law<kRes, T> of a model inverse initialized at start-up: StateFeedforward or
- *        OutputInverse on dense members, the same type as its ::Dense, default-constructed from the
- *        design; its ::Constant does not compile.
+ * @brief Law<kRes, T> of a model inverse initialized at start-up: derived from StateFeedforward or
+ *        OutputInverse on dense members, its ::Dense, default-constructed from the design; its
+ *        ::Constant does not compile.
  */
 template<const auto& Res, typename T>
     requires detail::inverse_design<Res, T>

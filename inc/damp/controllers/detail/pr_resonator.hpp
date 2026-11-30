@@ -217,8 +217,9 @@ private:
  * @brief The coefficients of every resonator of a PR bank: the h-th harmonic's resonant term,
  *        Kᵢ/h at h·ω₀, for each order h of @p orders, at the period @p Ts
  * @return The coefficients, or nullopt when Kp or Kᵢ is not finite, ω_c or the tracking time is
- *         below 0 or not finite, ω₀ or Ts is not finite and positive, an order is 0, a resonance
- *         is at or above Nyquist, or a coefficient overflows
+ *         below 0 or not finite, ω₀ or Ts is not finite and positive, an order is 0 or not above
+ *         the one before it (the orders are a set, listed in increasing order), a resonance is at
+ *         or above Nyquist, or a coefficient overflows
  */
 template<typename T, size_t NH>
 [[nodiscard]] constexpr damp::optional<damp::array<PRCoefficients<T>, NH>>
@@ -231,6 +232,9 @@ pr_bank_coefficients(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::
     for (size_t i = 0; i < NH; ++i) {
         if (orders[i] == 0) {
             return damp::nullopt; // the 0th harmonic (DC) is not a resonant target
+        }
+        if (i > 0 && orders[i] <= orders[i - 1]) {
+            return damp::nullopt; // listed twice, or out of order: a set, increasing, so each resonance has one resonator and a clamp's excess one order
         }
         const T order = static_cast<T>(orders[i]);
         if (!pr_resonance_ok(order * w0, Ts)) {

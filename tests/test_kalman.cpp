@@ -918,3 +918,28 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     static_assert(one_input.success);
     CHECK(one_input.M != sampled.M);
 }
+
+TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the designs do: G = I, H = I") {
+    //! It deduced KalmanFilter<…, 0, 0> and its 0 × 0 noise: a filter with no process noise and
+    //! readings without noise, which design::kalman on the same plant and noise is not.
+    constexpr StateSpace                        bare{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+    constexpr StateSpace<2, 1, 1, double, 2, 1> full{.A = bare.A, .B = bare.B, .C = bare.C, .Ts = 0.1};
+    constexpr design::KalmanNoise<2, 1>         noise{.process = diag(1e-3, 1e-2), .measurement = 0.05};
+    KalmanFilter                                from_bare{bare, {.process = diag(1e-3, 1e-2), .measurement = 0.05}};
+    KalmanFilter                                from_full{full, noise};
+    static_assert(std::is_same_v<decltype(from_bare), KalmanFilter<2, 1, 1, double, 2, 1>>);
+    REQUIRE(from_bare.valid());
+    for (int k = 0; k < 400; ++k) {
+        const ColVec<1> y{std::sin(0.05 * k)};
+        from_bare.predict(ColVec<1>{0.0});
+        from_full.predict(ColVec<1>{0.0});
+        REQUIRE(from_bare.update(y));
+        REQUIRE(from_full.update(y));
+    }
+    from_bare.predict(ColVec<1>{0.0});
+    from_full.predict(ColVec<1>{0.0});
+    CHECK((from_bare.covariance() - from_full.covariance()).norm() <= 1e-12 * from_full.covariance().norm());
+    const auto steady = design::kalman(bare, noise);
+    REQUIRE(steady.success);
+    CHECK((from_bare.covariance() - steady.P).norm() <= 1e-4 * steady.P.norm()); // the steady state: P[k|k−1] after a predict, design::kalman's P
+}
