@@ -51,7 +51,7 @@ template<typename T = double>
 struct ADRCGains {
     T                        wc{}; ///< [rad/s] Controller bandwidth ω_c (> 0)
     damp::type_identity_t<T> wo{}; ///< [rad/s] Observer bandwidth ω_o (> 0), as design::eso's
-    damp::type_identity_t<T> b0{}; ///< Plant gain b₀ in y⁽ⁿ⁾ = f + b₀u (> 0)
+    damp::type_identity_t<T> b0{}; ///< Plant gain b₀ in y⁽ⁿ⁾ = f + b₀u (finite and non-zero; < 0 for a reverse-acting plant, as design::eso's)
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -156,7 +156,7 @@ struct [[nodiscard]] ADRCResult {
     [[nodiscard]] constexpr StateSpace<NX + 1, 2, 1, T> to_ss_2dof() const {
         StateSpace<NX + 1, 2, 1, T> sys{};
         const T                     b0 = gains.b0;
-        if (!success || !damp::finite_positive(b0)) {
+        if (!success || !damp::finite_positive(damp::abs(b0))) {
             return sys;
         }
         if constexpr (NX == 1) {
@@ -234,10 +234,14 @@ struct [[nodiscard]] ADRCResult {
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *
+ * b₀ < 0 is a reverse-acting plant: the law divides by it, u = (u₀ − f̂)/b₀, so y⁽ⁿ⁾ = f − f̂ + u₀
+ * whatever its sign, and the ESO, which never divides by it, takes it as design::eso does.
+ *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
- * invalid_parameter for ω_c, ω_o or b₀ not finite and positive or an InputLimits that is not a box
- * (with zero gains, so the runtime cannot divide by an invalid b0), and as design::eso refuses its
- * observer. An option other than one InputLimits on one input does not compile.
+ * invalid_parameter for ω_c or ω_o not finite and positive, a b₀ that is 0 or not finite, or an
+ * InputLimits that is not a box (with zero gains, so the runtime cannot divide by an invalid b0),
+ * and as design::eso refuses its observer. An option other than one InputLimits on one input does
+ * not compile.
  *
  * @param gains ω_c, ω_o and b₀
  * @param Ts    [s] Sample period of the runtime (> 0)
@@ -259,7 +263,7 @@ template<size_t NX, typename T, typename... Opts>
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
     const T    wc = gains.wc;
-    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && damp::finite_positive(gains.b0) && limits.input.valid();
+    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && damp::finite_positive(damp::abs(gains.b0)) && limits.input.valid(); // b₀ either sign, not 0
     if (!ok) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
     }
@@ -373,12 +377,12 @@ public:
         : k_(gains_of(result)),
           u_lim_(result.limits.input),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(result.gains.b0) && result.limits.input.valid()) {
+          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && result.limits.input.valid()) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ not finite and positive, or a limit that is not a box
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero or not finite, or a limit that is not a box
         }
     }
 
@@ -475,7 +479,7 @@ public:
      */
     constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) { eso_.back_calculate(u_sat, u_ff); }
 
-    /** @brief A successful design with b0 > 0 and a limit that is a box; gates step(). */
+    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(). */
     [[nodiscard]] constexpr bool valid() const { return valid_ && eso_.valid(); }
 
     /** @brief ESO state [ŷ, (ŷ̇,) f̂] — plot these when commissioning. */
@@ -496,7 +500,7 @@ public:
      * Recomputes the PD gains and the ESO's maps at sample_time() (design::adrc), and keeps the
      * estimate: a new b₀ moves f̂ by −Δb₀·u, u the input the ESO holds as applied, so the estimate
      * of y⁽ⁿ⁾ = f + b₀u and the next command at the same estimate do not jump. Refused (false,
-     * nothing changed) for ω_c, ω_o or b₀ not finite and positive, or an observer design::eso
+     * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero or not finite, or an observer design::eso
      * refuses at sample_time(). A `constexpr` design's Law<kRes, T>::Constant, whose gains and ESO maps are the
      * type's, has no set_gains.
      */
@@ -615,7 +619,7 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(Res.limits.input.valid(), "The design's limits are not a box: an end is not finite, or the lower one is above the upper one.");
-    static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is not finite and positive, or a PD gain is not finite, in the runtime's scalar");
+    static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is zero or not finite, or a PD gain is not finite, in the runtime's scalar");
 
     /** @brief The design's law: its order the type's, its gains, ESO maps and limits members. */
     constexpr Law() : Base{Res} {}

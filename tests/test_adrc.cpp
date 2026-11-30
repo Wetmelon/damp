@@ -204,7 +204,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         static_assert(ok_f.success);
         CHECK(ok_f.Kp == doctest::Approx(static_cast<float>(ok.Kp)));
 
-        constexpr auto bad = design::adrc<1>({.wc = 5.0, .wo = 20.0, .b0 = -1.0}, 1e-3);
+        constexpr auto bad = design::adrc<1>({.wc = 5.0, .wo = 20.0, .b0 = 0.0}, 1e-3);
         static_assert(!bad.success);
         static_assert(!bad.as<float>().success);
     }
@@ -542,7 +542,35 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     TEST_CASE("non-finite design knobs fail closed") {
         CHECK_FALSE(design::adrc<1>({.wc = runtime_inf(), .wo = 10.0, .b0 = 1.0}, 1e-3).success);
         CHECK_FALSE(design::adrc<2>({.wc = 10.0, .wo = runtime_nan(), .b0 = 1.0}, 1e-3).success);
-        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = -2.0}, 1e-3).success);
+        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = runtime_inf()}, 1e-3).success);
+        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = -runtime_nan()}, 1e-3).success);
+    }
+
+    TEST_CASE("a reverse-acting plant: b0 < 0 is taken, as design::eso takes it, and the law tracks") {
+        //! design::adrc refused b0 < 0 while design::eso took one; the law divides by b0, so either sign works.
+        const double Ts = 1e-3;
+        const auto   res = design::adrc<1>({.wc = 20.0, .wo = 100.0, .b0 = -1.5}, Ts);
+        REQUIRE(res.success);
+        const auto eso = design::eso<1>({.wo = 100.0, .b0 = -1.5}, Ts);
+        REQUIRE(eso.success);
+        CHECK((res.Gamma - eso.Gamma).norm() <= 1e-12 * eso.Gamma.norm()); // the same observer, to roundoff
+        ADRCController<1, double> ctrl{res};
+        REQUIRE(ctrl.valid());
+        //! ẏ = −a·y + b·u + d with b < 0: a positive command lowers y.
+        const double a = 2.0, b = -1.5, d = 0.5, r = 1.0;
+        double       y = 0.0;
+        for (int k = 0; k < 20000; ++k) {
+            const double u = ctrl.step(r, y);
+            y += (-a * y + b * u + d) * Ts;
+        }
+        CHECK(y == doctest::Approx(r).epsilon(0.01));
+        CHECK(ctrl.last_command() < 0.0); // r = 1 against −a·y + d: the reverse-acting input is negative
+        auto g = ctrl.gains();
+        g.b0 = -2.0;
+        CHECK(ctrl.set_gains(g)); // a retune keeps the sign it is given
+        g.b0 = 0.0;
+        CHECK_FALSE(ctrl.set_gains(g));
+        CHECK(ctrl.gains().b0 == -2.0);
     }
 
     TEST_CASE("1st-order to_tf is (Kp β2 + (Kp β1 + β2)s) / (b0 s (s + β1 + Kp))") {
@@ -816,7 +844,7 @@ TEST_SUITE("ADRC Law") {
         }
         CAPTURE(worst);
         CHECK(worst < 1e-10);
-        //! set_gains retunes the PD and the ESO's maps and keeps the estimate; a b₀ ≤ 0 is refused, nothing changed.
+        //! set_gains retunes the PD and the ESO's maps and keeps the estimate; a b₀ of 0 is refused, nothing changed.
         const double f_hat = law.observer()[2];
         auto         g = law.gains();
         g.wo = 80.0;

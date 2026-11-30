@@ -43,7 +43,7 @@ template<typename T = double>
 struct SMCGains {
     T                        lambda{}; ///< [1/s] Sliding-surface slope λ in s = λe + ė (> 0): larger is faster and noisier
     damp::type_identity_t<T> k{};      ///< Switching gain (> 0), above the lumped disturbance's bound on ÿ
-    damp::type_identity_t<T> b0{};     ///< Input gain of the plant ÿ = f + b₀u (> 0)
+    damp::type_identity_t<T> b0{};     ///< Input gain of the plant ÿ = f + b₀u (finite and non-zero; < 0 for a reverse-acting plant)
     damp::type_identity_t<T> phi{};    ///< Boundary-layer thickness φ (≥ 0; 0: the hard relay sign(s), > 0: sat(s/φ))
 
     /** @brief The same gains in another scalar. */
@@ -106,7 +106,7 @@ struct [[nodiscard]] SMCResult {
      */
     [[nodiscard]] constexpr TransferFunction<2, 1, T> to_tf() const {
         TransferFunction<2, 1, T> tf{};
-        if (!success || !damp::finite_positive(gains.phi) || !damp::finite_positive(gains.b0)) {
+        if (!success || !damp::finite_positive(gains.phi) || !damp::finite_positive(damp::abs(gains.b0))) {
             return tf;
         }
         const T g = gains.k / (gains.b0 * gains.phi);
@@ -128,8 +128,11 @@ struct [[nodiscard]] SMCResult {
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
  *
+ * The relay is k/b₀ in u's units, so a b₀ < 0, a reverse-acting plant, turns it around: b₀u is
+ * −k·sat(s/φ) either way, as design::adrc takes one.
+ *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
- * invalid_parameter for λ, k or b₀ not finite and positive, φ below 0 or not finite, a
+ * invalid_parameter for λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a
  * coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits that is not a box. An option
  * other than one InputLimits on one input does not compile.
  *
@@ -179,7 +182,8 @@ template<typename T, typename... Opts>
  *
  * @f[ u = +\frac{k}{b_0}\,\operatorname{sign}(s) @f]
  *
- * — positive error gives a positive command, the same sign as a PID on @f$ r - y @f$.
+ * — positive error gives a positive command, the same sign as a PID on @f$ r - y @f$; with
+ * @f$ b_0 < 0 @f$, a reverse-acting plant, k/b₀ turns it around, and @f$ b_0 u @f$ is the same.
  * On a first-order plant @f$ \dot y = f + b_0 u @f$ the surface itself contains
  * @f$ -b_0 u @f$ and the relay settles off the reference; use @ref ADRCController
  * (NX = 1) or a PID there.
@@ -199,8 +203,8 @@ template<typename T, typename... Opts>
  *    amplifies measurement noise through `ė`.
  *  - `k` — increase until disturbances are rejected; if it buzzes, that's
  *    chattering — add a `phi` boundary layer rather than dropping `k`.
- *  - `b0` — your plant's input gain (ÿ = f + b0·u, > 0); if unsure,
- *    set 1 and fold the scaling into `k`.
+ *  - `b0` — your plant's input gain (ÿ = f + b0·u, < 0 for a reverse-acting
+ *    plant); if unsure, set ±1 and fold the scaling into `k`.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -351,8 +355,9 @@ public:
     /**
      * @brief Change the gains at run time; the next tick uses them
      *
-     * Recomputes k/b₀ and 1/φ and keeps the last error. Refused (false, nothing changed) for λ, k
-     * or b₀ not finite and positive, φ below 0 or not finite, or a coefficient that overflows.
+     * Recomputes k/b₀ and 1/φ and keeps the last error. Refused (false, nothing changed) for λ or
+     * k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, or a coefficient
+     * that overflows.
      */
     [[nodiscard]] constexpr bool set_gains(const design::SMCGains<T>& g)
         requires kHeld
