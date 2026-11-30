@@ -793,6 +793,46 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK_FALSE(matlab::lqgtrack(cont, Q_aug, R, Q_kf, R_kf, pick_position).success);
     }
 
+    TEST_CASE("the LQ aliases call design::state_feedback: lqi and lqgtrack through an IntegralAction, the noise read on a plant with no G or H") {
+        //! lqr and dlqr called the Riccati gains, lqi and lqgtrack the internal design with integrators
+        //! of their own and the noise as the plant named it, which did not compile on a plant with no G or H.
+        const StateSpace               bare{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+        const Matrix                   Q_aug{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 10.0}};
+        const Matrix                   R{{0.1}};
+        const Matrix                   Q_kf{{0.01, 0.0}, {0.0, 0.01}}; // NX x NX: noise on every state, as design::state_feedback reads it
+        const Matrix                   R_kf{{0.1}};
+        const design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = R};
+
+        const auto lqi = matlab::lqi(bare, Q_aug, R);
+        const auto lqi_direct = design::state_feedback(bare, w, design::IntegralAction{.Q = 10.0});
+        static_assert(std::is_same_v<decltype(lqi), decltype(lqi_direct)>);
+        REQUIRE(lqi.success);
+        CHECK((lqi.K - lqi_direct.K).norm() <= 1e-12 * lqi_direct.K.norm()); // the same call: to roundoff, not bit for bit
+        CHECK(lqi.tracking_time == 0.0);                                     // the integrators hold against a clamp, unbounded: IntegralAction's defaults
+
+        const auto track = matlab::lqgtrack(bare, Q_aug, R, Q_kf, R_kf);
+        const auto track_direct = design::state_feedback(bare, w, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = 10.0});
+        static_assert(std::is_same_v<decltype(track), decltype(track_direct)>);
+        REQUIRE(track.success);
+        CHECK((track.K - track_direct.K).norm() <= 1e-12 * track_direct.K.norm());
+        CHECK((track.observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+
+        //! A Ci that does not pick one output per row is not an IntegralAction's list.
+        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_weights);
+
+        //! The bare gains are the design's, MATLAB®'s shape: [K, S, e] with no sample time.
+        const auto dlqr = matlab::dlqr(bare.A, bare.B, Matrix<2, 2>::identity(), R);
+        REQUIRE(dlqr.success);
+        CHECK(dlqr.discrete);
+        CHECK(dlqr.Ts == 0.0);
+        CHECK((dlqr.K - design::state_feedback(bare, w).K).norm() <= 1e-12 * dlqr.K.norm());
+        const auto lqr = matlab::lqr(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}, Matrix<2, 2>::identity(), R);
+        REQUIRE(lqr.success);
+        CHECK_FALSE(lqr.discrete);
+        CHECK((lqr.K - design::state_feedback(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}, w).K).norm() <= 1e-12 * lqr.K.norm());
+    }
+
     // Test lqgreg: Form LQG from Kalman and LQR results
     TEST_CASE("lqgreg: combine Kalman result and LQR result") {
         StateSpace sys{
