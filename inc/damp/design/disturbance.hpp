@@ -446,7 +446,11 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
         return Channels{.Cd = Matrix<NY, NY, T>::identity()};
     } else if constexpr (instance_of<Spec, PlantDisturbance>) {
         static_assert(NV == NW && NWE == NW, "PlantDisturbance takes C_d = H: H needs one column per column of G.");
-        return Channels{.Bd = model.G, .Cd = plant.H, .Bd_c = plant.G};
+        if constexpr (NV == NW && NWE == NW) {
+            return Channels{.Bd = model.G, .Cd = plant.H, .Bd_c = plant.G};
+        } else {
+            return Channels{}; // the message says why: nothing further
+        }
     } else if constexpr (DisturbanceSpec<Spec>) {
         Channels out{.Bd_c = spec.Bd};
         if constexpr (Spec::ny > 0) {
