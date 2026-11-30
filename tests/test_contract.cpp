@@ -552,3 +552,80 @@ TEST_SUITE("Runtime contract") {
         CHECK(mpc.estimator.set_gains(kOfmpcSpring.observer));
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The estimators' last_status() (#182): a fixed gain says what its last measurement update did, as
+// the recursive filters do. A reading it cannot use (a NaN or ±Inf in it, or any reading on an
+// observer that is not valid()) is refused, and the estimate stays where predict left it.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+/** @brief An estimator that says what its last measurement update did: taken, or refused. */
+template<typename E>
+concept ReportsLastUpdate = requires(const E& e) {
+    { e.last_status() } -> damp::convertible_to<UpdateStatus>;
+};
+
+} // namespace
+
+static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<2, 1, 1, float>>);
+static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Constant> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
+static_assert(ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Constant> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
+static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>&>().estimator)>>); // the filter an LQ law holds
+
+TEST_SUITE("Runtime contract") {
+    TEST_CASE_TEMPLATE("a fixed-gain observer and an ESO refuse a reading that is not finite, and say so", T, float, double) {
+        using C1 = ColVec<1, T>;
+        const T nan = damp::test::runtime_nan<T>();
+        const T inf = damp::test::runtime_inf<T>();
+
+        Law<kPlacedSpring, T> observer;
+        Law<kEsoChain, T>     eso;
+        for (int k = 0; k < 20; ++k) {
+            observer.predict(C1{matrix_second<T>(k)});
+            observer.update(C1{matrix_reading<T>(k)});
+            (void)eso.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)});
+        }
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+
+        for (const T bad : {nan, inf}) {
+            observer.predict(C1{T{0}});
+            const auto predicted = observer.state();
+            const auto innovation = observer.innovation();
+            observer.update(C1{bad});
+            CHECK(observer.last_status() == UpdateStatus::refused);
+            CHECK((observer.state() - predicted).norm() == T{0}); // where predict left it
+            CHECK((observer.innovation() - innovation).norm() == T{0});
+
+            eso.predict(C1{T{0}});
+            const auto eso_predicted = eso.state();
+            eso.update(C1{bad});
+            CHECK(eso.last_status() == UpdateStatus::refused);
+            CHECK((eso.state() - eso_predicted).norm() == T{0});
+        }
+
+        // The next finite reading is taken; reset() forgets the status.
+        observer.update(C1{T{0}});
+        eso.update(C1{T{0}});
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+        observer.update(C1{nan});
+        eso.update(C1{nan});
+        observer.reset();
+        eso.reset();
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+
+        // An observer that cannot run refuses every reading.
+        FixedGainObserver<2, 1, 1, T> inert{};
+        CHECK_FALSE(inert.valid());
+        inert.update(C1{T{1}});
+        CHECK(inert.last_status() == UpdateStatus::refused);
+        ESO<2, T> inert_eso{};
+        CHECK_FALSE(inert_eso.valid());
+        inert_eso.update(C1{T{1}});
+        CHECK(inert_eso.last_status() == UpdateStatus::refused);
+    }
+}

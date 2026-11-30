@@ -31,6 +31,7 @@
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -335,7 +336,8 @@ struct ConstantEso : EsoMatrices<Res, T> {
  *
  * Same verbs as the other estimators. predict(u) advances the state one period with the
  * input the plant holds over it; call it alone through a missed sample. update(y) corrects
- * the state without advancing time. step(y, u) is the fused tick: u is the input applied over
+ * the state without advancing time, and last_status() says whether it took the reading: one that
+ * is not finite, or any on an ESO that is not valid(), is refused and the state left as it was. step(y, u) is the fused tick: u is the input applied over
  * the last period, then y corrects.
  *
  * Low-latency ISR: update(y), compute and write the command, back_calculate(u_sat), predict().
@@ -353,12 +355,13 @@ class ESO {
     template<size_t, typename, typename>
     friend class ESO;
 
-    [[no_unique_address]] typename Store::Phi   Phi_{};                  ///< ZOH state map
-    [[no_unique_address]] typename Store::Gamma Gamma_{};                ///< ZOH input map
-    [[no_unique_address]] typename Store::L     L_{};                    ///< Current-estimator gain
-    ColVec<NX + 1, T>                           z_{};                    ///< ESO state: [ŷ, ŷ̇, …, f̂]
-    T                                           u_prev_{T{0}};           ///< Last applied command (post-saturation)
-    bool                                        valid_{Store::constant}; ///< A successful discrete (Ts > 0) design
+    [[no_unique_address]] typename Store::Phi   Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] typename Store::Gamma Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] typename Store::L     L_{};                           ///< Current-estimator gain
+    ColVec<NX + 1, T>                           z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    T                                           u_prev_{T{0}};                  ///< Last applied command (post-saturation)
+    UpdateStatus                                last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                                        valid_{Store::constant};        ///< A successful discrete (Ts > 0) design
 
     /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
     [[nodiscard]] static constexpr bool admits(const design::ESOResult<NX, T>& result) {
@@ -421,6 +424,7 @@ public:
           L_(detail::dense_of(other.L_).template as<T>()),
           z_(other.z_.template as<T>()),
           u_prev_(static_cast<T>(other.u_prev_)),
+          last_status_(other.last_status_),
           valid_(other.valid_) {}
 
     /** @brief Time update with the input the plant holds over the period: ẑ ← Φ ẑ + Γ u. */
@@ -438,13 +442,24 @@ public:
         }
     }
 
-    /** @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀). Does not advance time. */
+    /**
+     * @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀). Does not advance time.
+     *
+     * Refused, the state left as it was, on an ESO that is not valid() and for an innovation that
+     * is not finite (a NaN or ±Inf reading): last_status() says which happened.
+     */
     constexpr void update(const ColVec<1, T>& y) {
-        if (valid_) {
-            const T innovation = y[0] - z_[0];
-            z_ = ColVec<NX + 1, T>(z_ + (L_ * ColVec<1, T>{innovation}));
+        const T innovation = y[0] - z_[0];
+        if (!valid_ || !damp::isfinite(innovation)) {
+            last_status_ = UpdateStatus::refused; // the state stays where predict left it
+            return;
         }
+        z_ = ColVec<NX + 1, T>(z_ + (L_ * ColVec<1, T>{innovation}));
+        last_status_ = UpdateStatus::ok;
     }
+
+    /** @brief What the last measurement update did: taken, or refused (an ESO that is not valid(), a reading that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief Install a redesign of the same order: Φ, Γ and L of @p result (any scalar), a new ω_o
@@ -508,13 +523,14 @@ public:
     /** @brief Command the ESO used last tick (post-back_calculate if you called it). */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
-    /** @brief Zero the state and the held input. */
+    /** @brief Zero the state and the held input, and forget the last status. */
     constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
 
-    /** @brief Start from @p z0 with no held input: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
+    /** @brief Start from @p z0 with no held input and the last status forgotten: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         z_ = z0;
         u_prev_ = T{0};
+        last_status_ = UpdateStatus::ok;
     }
 };
 

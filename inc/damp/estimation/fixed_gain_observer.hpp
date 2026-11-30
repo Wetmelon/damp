@@ -60,7 +60,8 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/kalman.hpp" // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
+#include "damp/estimation/kalman.hpp"          // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
@@ -107,12 +108,14 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * - predict(u): @f$ \hat x \leftarrow A \hat x + B u @f$, u the input the plant received over the
  *   last period;
  * - update(y[, u]): @f$ \hat x \leftarrow \hat x + M (y - C \hat x - D u) @f$, the feedthrough on
- *   the held input unless @p u is given;
+ *   the held input unless @p u is given; last_status() says whether the reading was taken;
  * - step(y, u): predict(u), then update(y, u) (StateEstimator).
  *
  * predict() runs every tick and update() only when a reading arrives, so a sensor read at a fraction
  * of the tick rate takes predict() alone between readings: the estimate moves on the model, its
- * states together, and the next update corrects them together through M.
+ * states together, and the next update corrects them together through M. A reading that cannot be
+ * used, a NaN or ±Inf in it or in the innovation, or any reading on an observer that is not
+ * valid(), is refused: the estimate stays where predict left it and last_status() is refused.
  *
  * The error after an update evolves as @f$ e[k|k] = (I - M C) A\, e[k-1|k-1] @f$: its eigenvalues
  * are the design's error poles, ObserverResult::e (for a placed gain, the poles it placed for
@@ -205,6 +208,7 @@ public:
           x_(other.x_.template as<T>()),
           innov_(other.innov_.template as<T>()),
           u_prev_(other.u_prev_.template as<T>()),
+          last_status_(other.last_status_),
           valid_(other.valid_) {
         if constexpr (ND > 0) {
             anchor_.x = other.anchor_.x.template as<T>();
@@ -223,13 +227,26 @@ public:
         }
     }
 
-    /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. */
+    /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. last_status() says whether it was taken. */
     constexpr void update(const ColVec<NY, T>& y) { update(y, u_prev_); }
 
-    /** @brief Measurement update with an explicit feedthrough input (absolute units): x̂ ← x̂ + M (y − C x̂ − D u). */
+    /**
+     * @brief Measurement update with an explicit feedthrough input (absolute units):
+     *        x̂ ← x̂ + M (y − C x̂ − D u).
+     *
+     * Refused, the estimate and the innovation left as they were, on an observer that is not
+     * valid() and for an innovation that is not finite (a NaN or ±Inf in the reading or in u):
+     * last_status() says which happened.
+     */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-        innov_ = reading_deviation(y) - ((sys_.C * x_) + (sys_.D * deviation(u)));
+        const ColVec<NY, T> innovation = reading_deviation(y) - ((sys_.C * x_) + (sys_.D * deviation(u)));
+        if (!valid_ || !mat::all_of(innovation, [](T v) { return damp::isfinite(v); })) {
+            last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
+            return;
+        }
+        innov_ = innovation;
         x_ += M_ * innov_;
+        last_status_ = UpdateStatus::ok;
     }
 
     /**
@@ -334,6 +351,9 @@ public:
     /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0). */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
+    /** @brief What the last measurement update did: taken, or refused (an observer that is not valid(), a reading or an input that is not finite), the estimate then as predict left it. */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
     /** @brief True if built from a successful discrete design, or a discrete model and its gain. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -400,8 +420,11 @@ public:
         return true;
     }
 
-    /** @brief Forget the applied input; the estimate and its anchor are left in place. */
-    constexpr void reset() { u_prev_ = ColVec<NU, T>{}; }
+    /** @brief Forget the applied input and the last status; the estimate and its anchor are left in place. */
+    constexpr void reset() {
+        u_prev_ = ColVec<NU, T>{};
+        last_status_ = UpdateStatus::ok;
+    }
 
     /**
      * @brief Restart the estimate at @p x0 on the law's model and @p d0 on the disturbance (ND > 0),
@@ -418,6 +441,7 @@ public:
         }
         innov_ = ColVec<NY, T>{};
         u_prev_ = ColVec<NU, T>{};
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
@@ -484,13 +508,14 @@ private:
     };
     struct NoAnchor {};
 
-    [[no_unique_address]] typename Store::Model                           sys_{};                  ///< The observer's model, [x; d]
-    [[no_unique_address]] typename Store::Gain                            M_{};                    ///< The innovation gain (zero when !valid_)
-    ColVec<NX, T>                                                         x_{};                    ///< Estimate (a deviation from the anchor when ND > 0)
-    ColVec<NY, T>                                                         innov_{};                ///< y − C x̂ − D u
-    ColVec<NU, T>                                                         u_prev_{};               ///< The input the plant holds, for the feedthrough
-    [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};               ///< The anchor of the deviations (ND > 0)
-    bool                                                                  valid_{Store::constant}; ///< Built from a successful discrete design or model; a fixed store is refused at compile time otherwise
+    [[no_unique_address]] typename Store::Model                           sys_{};                         ///< The observer's model, [x; d]
+    [[no_unique_address]] typename Store::Gain                            M_{};                           ///< The innovation gain (zero when !valid_)
+    ColVec<NX, T>                                                         x_{};                           ///< Estimate (a deviation from the anchor when ND > 0)
+    ColVec<NY, T>                                                         innov_{};                       ///< y − C x̂ − D u
+    ColVec<NU, T>                                                         u_prev_{};                      ///< The input the plant holds, for the feedthrough
+    [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
+    UpdateStatus                                                          last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                                                                  valid_{Store::constant};        ///< Built from a successful discrete design or model; a fixed store is refused at compile time otherwise
 
     /** @brief A model without its noise inputs, in the observer's scalar. */
     template<typename U, size_t NW, size_t NV>

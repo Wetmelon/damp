@@ -25,6 +25,7 @@
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -613,6 +614,7 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
             if (k % kEvery == 0) {
                 const T before = encoder.state_estimate()[0];
                 encoder.update(C1{static_cast<T>(x[0])});
+                REQUIRE(encoder.last_status() == UpdateStatus::ok);
                 held = x[0];
                 if (k >= 3000) {
                     worst_jump = std::max(worst_jump, std::abs(static_cast<double>(encoder.state_estimate()[0] - before)));
