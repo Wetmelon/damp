@@ -233,8 +233,10 @@ template<typename T, typename... Opts>
         .Ts = Ts,
     };
     // The runtime's own check: a dither of 8 samples per period at least, and coefficients that do not overflow.
-    const bool resolved = detail::esc_gain_set(out.gains, out.direction, out.demod_phase, out.u_init, Ts).has_value();
-    detail::set_status(out, resolved ? DesignStatus::ok : DesignStatus::invalid_parameter);
+    if (!detail::esc_gain_set(out.gains, out.direction, out.demod_phase, out.u_init, Ts)) {
+        return detail::refused<ESCResult<T>>(DesignStatus::invalid_parameter); // empty, as every refusal
+    }
+    detail::set_status(out, DesignStatus::ok);
     return out;
 }
 
@@ -446,12 +448,12 @@ public:
      *        or replaced its command, and the feedforward @p u_ff added to the command before it
      *
      * The operating point moves by what the clamp cut off, û ← û + u_sat − (u + u_ff) with u the
-     * input step() returned, then into the limits: û stays where the applied input was, less the
-     * dither, and does not integrate on behind the clamp. An input applied as commanded changes
-     * nothing.
+     * input step() returned or track() recorded (last_command()), then into the limits: û stays
+     * where the applied input was, less the dither, and does not integrate on behind the clamp. An
+     * input applied as commanded changes nothing.
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        const T asked = input() + u_ff;
+        const T asked = u_cmd_ + u_ff; // the command that went out, not input() recomputed: after track(u) that is u
         const T diff = u_sat - asked;
         const T tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked));
         if (valid_ && damp::abs(diff) > tol) {
