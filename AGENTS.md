@@ -204,7 +204,8 @@ the repo root.
   (clamped on an LQ law, rows of an MPC's QP); state and output limits are
   `design::mpc` (`OutputLimits`, `StateLimits`), `design::mhe` (`StateLimits`,
   soft or hard as the MPC's) or an `ActionGovernor` around any law. A new law
-  with memory gets all of it.
+  with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime
+  against `SisoLaw` (`concepts.hpp`) and lists the gaps each still has.
 - **Errors:** `optional` / `bool success` / `DesignStatus` / `valid()` /
   compile-time constraints. No exceptions, and no run-time faults anywhere: a
   refusal is a compile error only under constant evaluation; at run time it is
