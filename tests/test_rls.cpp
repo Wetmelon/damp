@@ -43,6 +43,8 @@ TEST_SUITE("Recursive Least Squares") {
         RlsVector<1, double> rls(rls_vector(cfg));
         CHECK_FALSE(rls.valid());
         CHECK_FALSE(rls.update(1.0, 1.0));
+        CHECK(rls.last_status() == UpdateStatus::refused);
+        CHECK(rls_vector(cfg).status == design::DesignStatus::invalid_parameter);
         rls.reset();
         CHECK_FALSE(rls.valid()); // reset keeps the failed design inert
         CHECK_FALSE(rls.update(1.0, 1.0));

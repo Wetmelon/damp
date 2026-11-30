@@ -5,7 +5,8 @@
 
 /**
  * @file test_contract.cpp
- * @brief The SISO runtime contract (#142), checked for every runtime at compile time
+ * @brief The SISO runtime contract (#142) and the estimators' (#152), checked for every runtime at
+ *        compile time
  *
  * Every SISO law holds its limits behind limits()/set_limits(), hands over with track(u, r, y),
  * reports its command with last_command() and whether it runs with valid(), and is built from its
@@ -16,6 +17,10 @@
  *
  * A `constexpr` design's Law<kRes, T>, its ::Constant and its ::Runtime are checked against each
  * other: what each holds, which retunes, and that they run the same law.
+ *
+ * Every estimator says whether it runs with valid() and what its last update did with
+ * last_status(), and is built from its design (concepts.hpp: RecursiveEstimator for the recursive
+ * filters), with its own list of gaps.
  */
 
 #include <algorithm>
@@ -33,6 +38,19 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/estimation/dob.hpp"
+#include "damp/estimation/ekf.hpp"
+#include "damp/estimation/eskf.hpp"
+#include "damp/estimation/eso.hpp"
+#include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/ins_eskf.hpp"
+#include "damp/estimation/kalman.hpp"
+#include "damp/estimation/mhe.hpp"
+#include "damp/estimation/parameter_estimation.hpp"
+#include "damp/estimation/rls.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
+#include "damp/estimation/state_variable_filter.hpp"
+#include "damp/estimation/ukf.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "doctest.h"
 
@@ -188,6 +206,120 @@ static_assert(ErrorTracking<Law<kRepetitive, float>::Constant, float> && Reports
 // static_assert(!…) of what it lacks, until a PR closes it and moves the runtime up.
 // ---------------------------------------------------------------------------------------------
 
+// =============================================================================================
+// The estimator side (#152). A recursive filter is a RecursiveEstimator (concepts.hpp):
+// valid(), last_status(), state(), covariance(), predict(u), reset() and reset(x0, P0), its
+// measurement update returning whether the reading was taken, and built from its design (or its
+// model and the KalmanNoise the designs take). The other estimators are checked on the share of
+// it their shape has, and every design they are built from carries success, status and as<U>().
+// =============================================================================================
+
+namespace {
+
+struct Cart { // ẋ = [v, u]: the nonlinear filters' model
+    [[nodiscard]] ColVec<2, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& u) const { return ColVec<2, float>{x[1], u[0]}; }
+};
+struct CartPosition { // y = p
+    [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
+};
+
+using KF = KalmanFilter<2, 1, 1, float>;
+using EKF = ExtendedKalmanFilter<Cart, float>;
+using UKF = UnscentedKalmanFilter<Cart, float>;
+using ESKF = ErrorStateKalmanFilter<6, float>;
+using Attitude = ESKFOrientationFilter<float, 6>;
+using Navigator = InsNavigator<float>;
+
+/** @brief A measurement update through a Measurement h that says whether the reading was taken: update(h, y, R). */
+template<typename E, typename H, size_t NY, typename T>
+concept UpdatesThrough = requires(E e, const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R) {
+    { e.update(h, y, R) } -> damp::convertible_to<bool>;
+};
+
+/** @brief A measurement update with a linear reading that says whether it was taken: update(y, C, R). */
+template<typename E, size_t NX, size_t NY, typename T>
+concept UpdatesLinear = requires(E e, const ColVec<NY, T>& y, const Matrix<NY, NX, T>& C, const Matrix<NY, NY, T>& R) {
+    { e.update(y, C, R) } -> damp::convertible_to<bool>;
+};
+
+/** @brief An error-state update from an innovation through H that says whether it was taken: update_innovation(ν, H, R). */
+template<typename E, size_t NX, size_t NY, typename T>
+concept UpdatesInnovation = requires(E e, const ColVec<NY, T>& nu, const Matrix<NY, NX, T>& H, const Matrix<NY, NY, T>& R) {
+    { e.update_innovation(nu, H, R) } -> damp::convertible_to<bool>;
+};
+
+/** @brief A design result as every design's: success, a DesignStatus that says why it failed, and as<U>(). */
+template<typename R>
+concept CarriesStatus = requires(const R& r) {
+    { r.success } -> damp::convertible_to<bool>;
+    { r.status } -> damp::convertible_to<design::DesignStatus>;
+    r.template as<float>();
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Full contract: the recursive filters
+// ---------------------------------------------------------------------------------------------
+
+static_assert(RecursiveEstimator<KF, 2, 1, float> && UpdatesLinear<KF, 2, 1, float>);
+static_assert(damp::constructible_from<KF, design::KalmanResult<2, 1, 1, float, 2, 1>> && damp::constructible_from<KF, StateSpace<2, 1, 1, float, 2, 1>, design::KalmanNoise<2, 1, float>>);
+static_assert(RecursiveEstimator<EKF, 2, 1, float> && UpdatesThrough<EKF, CartPosition, 1, float>);
+static_assert(damp::constructible_from<EKF, Cart, float, design::KalmanNoise<2, 0, float>>); // the model, Ts and the noise as design::kalman reads it
+static_assert(RecursiveEstimator<UKF, 2, 1, float> && UpdatesThrough<UKF, CartPosition, 1, float>);
+static_assert(damp::constructible_from<UKF, Cart, float, design::KalmanNoise<2, 0, float>>);
+
+// ---------------------------------------------------------------------------------------------
+// The error-state filters: valid(), last_status(), reset(δx₀, P₀) and an update that says whether
+// it took the reading; the nominal state is outside the filter, so predict takes the error
+// transition F (or an IMU sample), not u. Each is built from its design::ESKFResult.
+// ---------------------------------------------------------------------------------------------
+
+static_assert(ReportsValidity<ESKF> && ReportsUpdateStatus<ESKF> && ResetsEstimate<ESKF, 6, float> && UpdatesInnovation<ESKF, 6, 3, float>);
+static_assert(damp::constructible_from<ESKF, design::ESKFResult<6, 3, float>>);
+static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F), error_state()
+static_assert(ReportsValidity<Attitude> && ReportsUpdateStatus<Attitude> && damp::constructible_from<Attitude, design::ESKFResult<6, 6, float>>);
+static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && damp::constructible_from<Navigator, design::ESKFResult<kInsErrorDim, kInsMeasDim, float>>);
+
+// ---------------------------------------------------------------------------------------------
+// The fused-tick estimators (StateEstimator: step(y, u), state()), the parameter estimators and
+// the disturbance observers, each built from its design and saying whether it runs.
+// ---------------------------------------------------------------------------------------------
+
+static_assert(StateEstimator<MHE<1, 1, 1, 4, float>, 1, 1, 1, float> && ReportsValidity<MHE<1, 1, 1, 4, float>> && ReportsUpdateStatus<MHE<1, 1, 1, 4, float>>);
+static_assert(damp::constructible_from<MHE<1, 1, 1, 4, float>, design::MHEResult<1, 1, 1, 4, float>>);
+static_assert(StateEstimator<FixedGainObserver<2, 1, 1, float>, 2, 1, 1, float> && ReportsValidity<FixedGainObserver<2, 1, 1, float>>);
+static_assert(damp::constructible_from<FixedGainObserver<2, 1, 1, float>, design::KalmanResult<2, 1, 1, float>>);
+static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<ESO<2, float>> && damp::constructible_from<ESO<2, float>, design::ESOResult<2, float>>);
+static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
+static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
+static_assert(ReportsValidity<RlsVector<2, float>> && ReportsUpdateStatus<RlsVector<2, float>> && damp::constructible_from<RlsVector<2, float>, design::RlsVectorResult<2, float>>);
+static_assert(ReportsValidity<StateVariableFilter<2, float>> && damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
+static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
+
+// Every estimator design carries success, its status and as<U>().
+static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
+static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
+static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDobResult<1, 2, 1, 2, double>>);
+static_assert(CarriesStatus<design::RlsVectorResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
+
+// ---------------------------------------------------------------------------------------------
+// Known gaps on the estimator side, each a static_assert(!…) of what the estimator lacks, until a
+// PR closes it and moves the estimator up.
+// ---------------------------------------------------------------------------------------------
+
+// No last_status(): a fixed gain takes every reading, a NaN one included (#160 holds these runtimes).
+static_assert(!ReportsUpdateStatus<FixedGainObserver<2, 1, 1, float>>);
+static_assert(!ReportsUpdateStatus<ReducedOrderObserver<3, 1, float>>);
+static_assert(!ReportsUpdateStatus<ESO<2, float>>);
+// No last_status(): the Q-filter and the state-variable filter take every sample.
+static_assert(!ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
+static_assert(!ReportsUpdateStatus<StateVariableFilter<2, float>>);
+// No valid(), no last_status(), no design: the orientation filters are tuned by a gain or τ.
+static_assert(!ReportsValidity<ComplementaryFilter<float>> && !ReportsUpdateStatus<ComplementaryFilter<float>>);
+static_assert(!ReportsValidity<ComplementaryFilter<float, float>>);
+static_assert(!ReportsValidity<MadgwickFilter<float>> && !ReportsValidity<MahonyFilter<float>>);
+
 namespace {
 
 /**
@@ -231,6 +363,44 @@ T reading_at(int k) {
 } // namespace
 
 TEST_SUITE("Runtime contract") {
+    TEST_CASE("a recursive filter that cannot run changes nothing and refuses every reading") {
+        KF   kf{};
+        EKF  ekf{};
+        UKF  ukf{};
+        ESKF eskf{};
+        CHECK_FALSE(kf.valid());
+        CHECK_FALSE(ekf.valid());
+        CHECK_FALSE(ukf.valid());
+        CHECK_FALSE(eskf.valid());
+        const ColVec<1, float> u{1.0F};
+        kf.predict(u);
+        ekf.predict(u);
+        ukf.predict(u);
+        CHECK(kf.state()[1] == 0.0F);
+        CHECK(ekf.state()[1] == 0.0F);
+        CHECK(ukf.state()[1] == 0.0F);
+        CHECK_FALSE(kf.update(ColVec<1, float>{1.0F}, Matrix<1, 2, float>{{1.0F, 0.0F}}, 1.0F));
+        CHECK_FALSE(ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
+        CHECK_FALSE(ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
+        CHECK_FALSE(eskf.update_innovation(ColVec<1, float>{1.0F}, Matrix<1, 6, float>{{1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}, 1.0F));
+        CHECK(kf.last_status() == UpdateStatus::refused);
+        CHECK(ekf.last_status() == UpdateStatus::refused);
+        CHECK(ukf.last_status() == UpdateStatus::refused);
+        CHECK(eskf.last_status() == UpdateStatus::refused);
+
+        // The same filters from a model and its noise run, and take the reading.
+        EKF running_ekf{Cart{}, 0.01F, {.process = Matrix<2, 2, float>::identity()}};
+        UKF running_ukf{Cart{}, 0.01F, {.process = Matrix<2, 2, float>::identity()}};
+        REQUIRE(running_ekf.valid());
+        REQUIRE(running_ukf.valid());
+        running_ekf.predict(u);
+        running_ukf.predict(u);
+        CHECK(running_ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
+        CHECK(running_ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
+        CHECK(running_ekf.last_status() == UpdateStatus::ok);
+        CHECK(running_ukf.last_status() == UpdateStatus::ok);
+    }
+
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }

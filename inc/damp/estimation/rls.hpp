@@ -40,6 +40,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -205,7 +206,7 @@ public:
      */
     [[nodiscard]] constexpr bool update(const ColVec<NP, T>& phi, T y) {
         if (!valid_) {
-            return false;
+            return record(false);
         }
 
         const ColVec<NP, T> p_phi = state_.covariance * phi;
@@ -213,7 +214,7 @@ public:
         // denom ≥ λ > 0 while P ≥ 0; otherwise P is corrupt: skip without
         // poisoning P or theta.
         if (!damp::finite_positive(detail::real_part(denom))) {
-            return false;
+            return record(false);
         }
 
         state_.gain = p_phi / denom;
@@ -242,7 +243,7 @@ public:
             state_.covariance = state_.covariance * static_cast<T>(tr_max / tr);
         }
         state_.initialized = true;
-        return true;
+        return record(true);
     }
 
     /** @brief The model's output φᵀθ for the regressor @p phi. */
@@ -253,6 +254,7 @@ public:
     /** @brief Restart from @p theta0 and the prior covariance p₀·I. */
     constexpr void reset(const ColVec<NP, T>& theta0 = ColVec<NP, T>{}) {
         state_ = RlsVectorState<NP, T>{.theta = theta0, .covariance = prior_covariance(config_)};
+        last_status_ = UpdateStatus::ok;
     }
 
     /** @brief The configuration it runs. */
@@ -261,6 +263,8 @@ public:
     [[nodiscard]] constexpr const auto& state() const { return state_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+    /** @brief What the last update did: taken, or refused (update returned false: a failed design, or λ + φᵀPφ degenerate). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
     [[nodiscard]] static constexpr Matrix<NP, NP, T> prior_covariance(const design::RlsConfig<T, NP>& config) {
@@ -270,6 +274,13 @@ private:
     design::RlsConfig<T, NP> config_{};
     RlsVectorState<NP, T>    state_{};
     bool                     valid_{false};
+    UpdateStatus             last_status_{UpdateStatus::ok}; ///< What the last update did
+
+    /** @brief Keep an update's outcome for last_status(), and pass it on. */
+    constexpr bool record(bool taken) {
+        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+        return taken;
+    }
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

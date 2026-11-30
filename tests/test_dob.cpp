@@ -122,6 +122,7 @@ TEST_SUITE("Disturbance Observer") {
         DOB<double> dob{design::dob(DOBConfig<double>{2.0})}; // gain > 1
         CHECK_FALSE(dob.valid());
         CHECK_FALSE(dob.update(0.0, 1.0));
+        CHECK(dob.last_status() == UpdateStatus::refused);
         dob.reset();
         CHECK_FALSE(dob.valid());
         CHECK_FALSE(dob.update(0.0, 1.0));

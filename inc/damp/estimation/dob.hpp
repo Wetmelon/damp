@@ -19,6 +19,7 @@
 
 #include "damp/backend.hpp" // damp::array
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -415,7 +416,7 @@ public:
      */
     [[nodiscard]] constexpr bool update(T y_predicted, T y_measured) {
         if (!valid_) {
-            return false;
+            return record(false);
         }
 
         const scalar_type innovation_mag_deadband = config_.innovation_deadband;
@@ -434,7 +435,7 @@ public:
 
         state_.innovation = innovation;
         state_.initialized = true;
-        return true;
+        return record(true);
     }
 
     /**
@@ -445,7 +446,10 @@ public:
     }
 
     /** @brief Clear the estimate and the last innovation. */
-    constexpr void reset() { state_ = DOBState<T>{}; }
+    constexpr void reset() {
+        state_ = DOBState<T>{};
+        last_status_ = UpdateStatus::ok;
+    }
 
     /** @brief The gains it runs. */
     [[nodiscard]] constexpr const auto& config() const { return config_; }
@@ -453,11 +457,20 @@ public:
     [[nodiscard]] constexpr const auto& state() const { return state_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
+    /** @brief What the last update did: taken, or refused (update returned false). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
+    /** @brief Keep an update's outcome for last_status(), and pass it on. */
+    constexpr bool record(bool taken) {
+        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+        return taken;
+    }
+
     design::DOBConfig<T> config_{};
     DOBState<T>          state_{};
     bool                 valid_{false};
+    UpdateStatus         last_status_{UpdateStatus::ok}; ///< What the last update did
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

@@ -600,6 +600,7 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             CHECK_FALSE(design::RlsConfig<T>{.lambda = bad}.valid());
             CHECK_FALSE(design::RlsConfig<T>{.p0 = bad}.valid());
+            CHECK(design::rls_vector(design::RlsConfig<T>{}, ColVec<1, T>{bad}).status == design::DesignStatus::invalid_parameter); // θ₀ not finite
 
             for (T design::FirstOrderPlantEstimatorConfig<T>::* field :
                  {&design::FirstOrderPlantEstimatorConfig<T>::Ts, &design::FirstOrderPlantEstimatorConfig<T>::forgetting,
