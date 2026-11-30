@@ -6,7 +6,6 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -22,8 +21,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 /**
  * @brief Tests for discretization methods (ZOH, Tustin)
@@ -182,13 +184,13 @@ TEST_SUITE("Control Design: Discretization") {
         StateSpace<1, 1, 1> unspecified = cont;
         unspecified.Ts = -1.0;
         CHECK(discretize(unspecified, 0.1).status == design::DesignStatus::invalid_sample_time);
-        unspecified.Ts = std::numeric_limits<double>::quiet_NaN();
+        unspecified.Ts = runtime_nan();
         CHECK(discretize(unspecified, 0.1).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("discretize refuses a model with a non-finite entry, for every method") {
-        const double nan = std::numeric_limits<double>::quiet_NaN();
-        const double inf = std::numeric_limits<double>::infinity();
+        const double nan = runtime_nan();
+        const double inf = runtime_inf();
         for (const auto method : {DiscretizationMethod::ForwardEuler, DiscretizationMethod::ZOH, DiscretizationMethod::Tustin}) {
             for (const double bad : {nan, inf}) {
                 StateSpace<2, 1, 1, double, 1> in_A{.A = {{0.0, 1.0}, {-4.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
@@ -328,8 +330,8 @@ TEST_SUITE("DiscretizationResult") {
 
     TEST_CASE("each refusal names its cause") {
         constexpr auto sys = make_lag();
-        const double   nan = std::numeric_limits<double>::quiet_NaN();
-        const double   inf = std::numeric_limits<double>::infinity();
+        const double   nan = runtime_nan();
+        const double   inf = runtime_inf();
 
         //! Plain discretize.
         const StateSpace pole_at_2_over_Ts{.A = {{4.0}}, .B = {{1.0}}, .C = {{1.0}}}; // I − A·Ts/2 = 0 at Ts = 0.5
@@ -537,7 +539,7 @@ TEST_SUITE("Resampling (d2d / upsample)") {
         const auto fast = *discretize(plant, 0.1);
         CHECK_FALSE(resample(fast, 0.0).has_value());
         CHECK_FALSE(resample(fast, -0.1).has_value());
-        CHECK_FALSE(resample(fast, std::numeric_limits<double>::quiet_NaN()).has_value());
+        CHECK_FALSE(resample(fast, runtime_nan()).has_value());
 
         //! A pole at z = −0.5 alternates sign every sample: no real logarithm, so no fractional
         //! resample; an integer ratio is still a plain power.
@@ -681,7 +683,7 @@ TEST_SUITE("Fractional delay (thiran)") {
         CHECK_FALSE(fractional_delay<3>(0.15, 0.1).has_value()); // D = 1.5 ≤ 2: unstable
         CHECK_FALSE(fractional_delay<1>(-0.2, 0.1).has_value()); // D = −2 ≤ 0
         CHECK_FALSE(fractional_delay<2>(0.15, 0.0).has_value());
-        CHECK_FALSE(fractional_delay<2>(std::numeric_limits<double>::quiet_NaN(), 0.1).has_value());
+        CHECK_FALSE(fractional_delay<2>(runtime_nan(), 0.1).has_value());
 
         //! Float.
         constexpr auto Hf = fractional_delay<2>(0.0125f, 0.01f); // D = 1.25

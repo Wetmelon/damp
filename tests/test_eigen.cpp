@@ -20,8 +20,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using namespace damp::mat;
 
 namespace {
@@ -716,7 +719,7 @@ TEST_SUITE("compute_eigenvalues balancing in float") {
 
     TEST_CASE("a non-finite entry leaves the matrix unbalanced") {
         Matrix A{{1.0, 2.0}, {3.0, 4.0}};
-        A(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        A(0, 1) = runtime_nan();
         damp::array<int, 2> e{};
         CHECK_FALSE(mat::detail::gebal_log2_scale(A, e));
         CHECK(e[0] == 0);
@@ -731,8 +734,8 @@ TEST_CASE("2x2 eigenvalues: small eigenvalue keeps relative accuracy") {
 }
 
 TEST_CASE("a non-finite entry reports converged = false at every size") {
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = runtime_nan();
+    const double inf = runtime_inf();
     CHECK_FALSE(mat::compute_eigenvalues(Matrix<1, 1>{{nan}}).success);
     CHECK_FALSE(mat::compute_eigenvalues(Matrix<2, 2>{{nan, 0.0}, {1.0, 2.0}}).success);
     CHECK_FALSE(mat::compute_eigenvalues(Matrix<3, 3>{{inf, 1.0, 0.0}, {1.0, 2.0, 0.0}, {0.0, 0.0, 3.0}}).success);

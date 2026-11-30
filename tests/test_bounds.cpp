@@ -9,8 +9,10 @@
 #include "damp/toolbox/bounds.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 TEST_CASE("Bounds: default is unbounded (not a zero box)") {
     constexpr Bounds<2> b{};
@@ -65,7 +67,7 @@ TEST_CASE("Bounds::as maps the unbounded ends to the target's max and casts the 
 }
 
 TEST_CASE("Bounds::valid: every end finite and no lower end above its upper one") {
-    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double nan = runtime_nan();
     CHECK(Bounds<2>{}.valid());                                          // unbounded
     CHECK(Bounds<2>{.lower = {-1.0, 0.0}, .upper = {1.0, 0.0}}.valid()); // lower == upper pins a channel
     CHECK_FALSE(Bounds<2>{.lower = {-1.0, 2.0}, .upper = {1.0, 1.0}}.valid());
@@ -99,9 +101,7 @@ TEST_CASE("Bounds::as saturates a finite end past the narrower type's range") {
 }
 
 TEST_CASE("Bounds::as keeps a NaN end, so a narrower copy of a box that is not one is refused too") {
-    volatile double zero = 0.0;
-    const double    nan = zero / zero; // at run time: a constant could be folded
-    const Bounds<1> bad{.lower = nan, .upper = 1.0};
+    const Bounds<1> bad{.lower = runtime_nan(), .upper = 1.0};
     REQUIRE_FALSE(bad.valid());
     CHECK_FALSE(bad.as<float>().valid()); // clamp made the NaN the float range's end
 }

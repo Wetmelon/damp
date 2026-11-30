@@ -11,11 +11,8 @@
  *        under it, the target those laws hold.
  */
 
-#include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -36,8 +33,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -86,12 +85,6 @@ bool same_map(const Matrix<R, C>& a, const Matrix<R, C>& b, double tol = 1e-12) 
 
 /// A load on x₂, continuous: x₂' gains w.
 constexpr Matrix kLoadOnX2C{{0.0}, {1.0}};
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7ff8000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
 
 /// Whether two targets hold the same maps of d and r.
 template<typename A, typename B>
@@ -461,7 +454,7 @@ TEST_SUITE("MeasuredDisturbance") {
 
     TEST_CASE("a non-finite B_d is refused, as a non-finite channel of a disturbance spec is") {
         Matrix<2, 1> bad = kLoadOnX2;
-        bad(1, 0) = std::numeric_limits<double>::quiet_NaN();
+        bad(1, 0) = runtime_nan();
         CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
         CHECK(design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
         CHECK(design::kalman(kNoisyLags, kNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);

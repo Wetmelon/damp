@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -20,8 +19,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::mat;
 
 namespace {
@@ -595,11 +596,11 @@ TEST_SUITE("Reduced-Order FixedGainObserver") {
 
         //! Placement reads only (A, C); a NaN in B or D would ship to the runtime.
         StateSpace nan_b{.A = A, .B = B, .C = C, .Ts = 0.1};
-        nan_b.B(1, 0) = std::numeric_limits<double>::quiet_NaN();
+        nan_b.B(1, 0) = runtime_nan();
         CHECK(design::reduced_order_observer(nan_b, {0.5}).status == design::DesignStatus::bad_weights);
         CHECK(design::place_observer(nan_b, {0.3, 0.4}).status == design::DesignStatus::bad_weights);
         StateSpace nan_d{.A = A, .B = B, .C = C, .Ts = 0.1};
-        nan_d.D(0, 0) = std::numeric_limits<double>::quiet_NaN();
+        nan_d.D(0, 0) = runtime_nan();
         CHECK(design::place_observer(nan_d, {0.3, 0.4}).status == design::DesignStatus::bad_weights);
 
         //! A refused design's poles are zero-filled, inside the unit circle: not stable.

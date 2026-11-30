@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
-#include <limits>
 
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
@@ -14,8 +13,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 TEST_SUITE("Linearization") {
     TEST_CASE("linearize computes A B C D at operating point") {
@@ -127,8 +128,8 @@ TEST_SUITE("Linearization") {
         const auto ok = design::linearize(dynamics, output, ColVec{1.0}, ColVec{0.0});
         CHECK(ok.success);
         CHECK(ok.status == design::DesignStatus::ok);
-        const auto nan_model = [](const ColVec<1>& x, const ColVec<1>&) { return ColVec<1>{x(0) * std::numeric_limits<double>::quiet_NaN()}; };
+        const auto nan_model = [](const ColVec<1>& x, const ColVec<1>&) { return ColVec<1>{x(0) * runtime_nan()}; };
         CHECK(design::linearize(nan_model, output, ColVec{1.0}, ColVec{0.0}).status == design::DesignStatus::bad_weights);
-        CHECK(design::linearize(dynamics, output, ColVec{1.0}, ColVec{0.0}, std::numeric_limits<double>::quiet_NaN()).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::linearize(dynamics, output, ColVec{1.0}, ColVec{0.0}, runtime_nan()).status == design::DesignStatus::invalid_parameter);
     }
 }

@@ -4,9 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <array>
-#include <bit>
 #include <cmath>
-#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <type_traits>
@@ -26,20 +24,16 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using design::DesignStatus;
 
 namespace {
 
 /// The sample period of the designs whose rule is continuous: their gains do not depend on it.
 constexpr double kTs = 0.01;
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7ff8000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
 
 /// s-plane pole whose ZOH image at Ts is the real z-plane pole z: s = ln(z)/Ts.
 constexpr damp::complex<double> s_pole(double z, double Ts) {

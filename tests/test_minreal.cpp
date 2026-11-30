@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/design/minreal.hpp"
@@ -16,8 +15,10 @@
 #include "damp/systems/transfer_function.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::design;
 
 namespace {
@@ -367,7 +368,7 @@ TEST_SUITE("minreal: units, noise inputs and non-finite models") {
 
     TEST_CASE("a non-finite model is refused with bad_weights") {
         auto sys = coupled_minimal();
-        sys.C(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        sys.C(0, 1) = runtime_nan();
         const auto mr = minreal(sys);
         CHECK_FALSE(mr.success);
         CHECK(mr.status == DesignStatus::bad_weights);

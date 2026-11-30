@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/design/model_inverse.hpp"
@@ -18,8 +17,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -450,7 +451,7 @@ TEST_SUITE("model inverse: roundoff in A − B·D*⁻¹C* and non-finite models"
 
     TEST_CASE("state_feedforward refuses a non-finite model with bad_weights") {
         auto sys = mimo_minimum_phase();
-        sys.A(0, 0) = std::numeric_limits<double>::quiet_NaN();
+        sys.A(0, 0) = runtime_nan();
         const auto ff = design::state_feedforward(sys);
         CHECK_FALSE(ff.success);
         CHECK(ff.status == design::DesignStatus::bad_weights);

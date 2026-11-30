@@ -5,7 +5,6 @@
 
 
 #include <cmath>
-#include <limits>
 
 #include "damp/controllers/smc.hpp"
 #include "damp/design/status.hpp"
@@ -13,8 +12,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 TEST_SUITE("Sliding Mode Control (SMC)") {
     TEST_CASE("SMC InputLimits clamps the relay; limits that are not a box are refused") {
@@ -109,11 +110,11 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         //! that is not finite and positive is refused now, and to_tf needs none.
         CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, -0.01).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, std::numeric_limits<double>::quiet_NaN()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
         SMCController<double> continuous(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.0));
         CHECK_FALSE(continuous.valid());
         CHECK(continuous.step(1.0, 0.0) == doctest::Approx(0.0)); // no sampled rate: hold
-        CHECK_FALSE(design::smc({.lambda = std::numeric_limits<double>::quiet_NaN(), .k = 5.0, .b0 = 1.0}, 0.01).success);
+        CHECK_FALSE(design::smc({.lambda = runtime_nan(), .k = 5.0, .b0 = 1.0}, 0.01).success);
 
         SMCController<double> bad(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 0.0}, 0.01)); // b0 = 0 -> invalid
         CHECK_FALSE(bad.valid());

@@ -6,10 +6,8 @@
 // design::state_feedback with Poles in the weights' slot and ObserverPoles in place of a
 // KalmanNoise: the placed gain and the placed filter, with every option, on the LQ runtimes.
 
-#include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -37,8 +35,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -64,18 +65,6 @@ constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}
 /// Two designs of the same result type, cv aside.
 template<typename A, typename B>
 inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::remove_cvref_t<B>>;
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7ff8000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
-
-/// -Inf from its bits, read through a volatile.
-double runtime_minus_inf() {
-    volatile std::uint64_t bits = 0xfff0000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
 
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
@@ -523,7 +512,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, InputDelay{0.004}).success); // one each: NU poles at 0
 
         //! Not finite: NaN, and −∞ in the s-plane, which z = e^{s·Ts} would map to a finite 0.
-        for (const double bad : {runtime_nan(), runtime_minus_inf()}) {
+        for (const double bad : {runtime_nan(), -runtime_inf()}) {
             CHECK(design::state_feedback(kCart, kTs, design::Poles{bad, -12.0}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::state_feedback(kCartD, design::Poles{bad, 0.9}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, bad}).status == design::DesignStatus::invalid_parameter);

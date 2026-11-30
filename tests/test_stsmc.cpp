@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/stsmc.hpp"
@@ -13,8 +12,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -176,7 +178,7 @@ TEST_SUITE("stsmc") {
         CHECK(c.integral_state() == 0.0);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, std::numeric_limits<double>::infinity()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("invalid design is inert; reset clears state") {
@@ -247,7 +249,7 @@ TEST_SUITE("stsmc") {
         }
         CHECK(worst < phi);
 
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK(design::stsmc({.disturbance_bound = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .gain_margin = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = -5.0}, 1e-3).status == design::DesignStatus::invalid_parameter);

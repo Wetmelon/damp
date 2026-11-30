@@ -3,10 +3,8 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <type_traits>
 
@@ -28,8 +26,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -1174,7 +1174,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, 
         prev = u;
         x = plant_step(x, u);
     }
-    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double nan = runtime_nan();
     for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
         auto refused = rated.limits();
         refused.input_rate = bad;
@@ -1685,8 +1685,7 @@ TEST_CASE("design::mpc refuses NaN or inverted limits, negative softness and ind
     design::InputLimits<1> inverted{.lower = {1.0}, .upper = {-1.0}};
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), inverted, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     design::InputRateLimits<1> nan_du{};
-    volatile std::uint64_t     nan_bits = 0x7ff8000000000000ull; // a NaN from its bits at run time: -ffast-math folds a constant one
-    nan_du.upper[0] = std::bit_cast<double>(static_cast<std::uint64_t>(nan_bits));
+    nan_du.upper[0] = runtime_nan(); // a NaN from its bits at run time: -ffast-math folds a constant one
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), nan_du, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::InputRateLimits{.lower = {0.2}, .upper = {-0.2}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
     CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::OutputLimits{.outputs = {0}, .upper_ecr = {-1.0}}, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);

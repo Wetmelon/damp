@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <type_traits>
 
 #include "damp/design/status.hpp"
@@ -16,8 +15,10 @@
 #include "damp/systems/state_space.hpp"
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -193,7 +194,7 @@ TEST_SUITE("Input delay") {
     }
 
     TEST_CASE("a delay that cannot be honoured is refused, not silently wrong") {
-        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK_FALSE(discretize(double_integrator(), 0.01, InputDelay{0.014}).has_value()); // more than one sample
         CHECK_FALSE(discretize(double_integrator(), 0.01, InputDelay{0.02}).has_value());  // two whole samples
         CHECK_FALSE(discretize(double_integrator(), 0.01, InputDelay{-0.001}).has_value());
@@ -310,7 +311,7 @@ TEST_SUITE("Input delay") {
     TEST_CASE("InputDelay<N>: the capacity and the rules of a fraction") {
         using design::DesignStatus;
         constexpr double Ts = 0.01;
-        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+        const double     nan = runtime_nan();
         const auto       sys_d = discretize(double_integrator(), Ts, DiscretizationMethod::ZOH).value();
         CHECK(discretize(double_integrator(), Ts, InputDelay<3>{3.0 * Ts}).has_value());
         CHECK(discretize(double_integrator(), Ts, InputDelay<3>{3.0 * Ts * (1.0 + (4.0 * eps<double>()))}).has_value()); // roundoff of the product

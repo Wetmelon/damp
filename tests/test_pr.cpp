@@ -6,7 +6,6 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <limits>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -21,8 +20,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 /**
  * @brief Tests for Proportional-Resonant controller (pr.hpp)
@@ -346,8 +348,8 @@ TEST_SUITE("PR Controller") {
 
     TEST_CASE("Ts is refused unless finite and positive, by the design and by a runtime built from an edited result") {
         // Ts = 0 was a continuous design, which the runtime refused: there is no Tustin map at Ts = 0.
-        const double inf = std::numeric_limits<double>::infinity();
-        for (const double Ts : {0.0, -1e-4, inf, std::numeric_limits<double>::quiet_NaN()}) {
+        const double inf = runtime_inf();
+        for (const double Ts : {0.0, -1e-4, inf, runtime_nan()}) {
             CAPTURE(Ts);
             const auto res = design::pr({.Kp = 2.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts);
             CHECK(res.status == design::DesignStatus::invalid_sample_time);
@@ -373,7 +375,7 @@ TEST_SUITE("PR Controller") {
         CHECK_FALSE(ctrl.set_frequency(2.0 * std::numbers::pi * 6000.0));
         CHECK(ctrl.gains().w0 == 314.0);
 
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, nan).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0, .tracking_time = -1.0}, Ts).status == design::DesignStatus::invalid_parameter);
     }

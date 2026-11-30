@@ -20,8 +20,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 constexpr double pi = std::numbers::pi_v<double>;
@@ -46,7 +48,7 @@ TEST_CASE("poles() handles systems larger than 4 states") {
 
 TEST_CASE("poles(), damp() and pzmap(A) report a failed eigensolve, not zero poles") {
     // Zero poles read as deadbeat-stable in discrete time; a NaN entry has no eigenvalues.
-    const Matrix<2, 2, double> A{{0.5, std::numeric_limits<double>::quiet_NaN()}, {0.0, 0.5}};
+    const Matrix<2, 2, double> A{{0.5, runtime_nan()}, {0.0, 0.5}};
     CHECK_FALSE(analysis::poles(A).has_value());
     CHECK_FALSE(analysis::damp(A).has_value());
     CHECK(analysis::pzmap(A).poles.empty());

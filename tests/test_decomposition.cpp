@@ -16,8 +16,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using namespace damp::mat;
 using damp::complex;
 
@@ -872,7 +875,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         // The bound comparison is false for NaN and for ±Inf (whose scale is infinite), so a
         // non-finite strict-upper entry passed the symmetry test and Cholesky, which reads only
         // the lower triangle, returned inv([[2, 0.1], [0.1, 3]]) as a success.
-        for (const T x : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+        for (const T x : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
             const Matrix<2, 2, T> A{{T(2), x}, {T(0.1), T(3)}};
             CHECK_FALSE(is_symmetric_or_hermitian(A));
             CHECK_FALSE(A.inverse().has_value());
@@ -884,7 +887,7 @@ TEST_SUITE("scale-invariant singularity and symmetry") {
         }
         // |NaN + 0i| is 0, so the complex test checks the parts.
         using C = complex<T>;
-        const Matrix<2, 2, C> Ac{{C{T(2), T(0)}, C{std::numeric_limits<T>::quiet_NaN(), T(0)}}, {C{T(0.1), T(0)}, C{T(3), T(0)}}};
+        const Matrix<2, 2, C> Ac{{C{T(2), T(0)}, C{runtime_nan<T>(), T(0)}}, {C{T(0.1), T(0)}, C{T(3), T(0)}}};
         CHECK_FALSE(is_symmetric_or_hermitian(Ac));
         CHECK_FALSE(Ac.inverse().has_value());
     }

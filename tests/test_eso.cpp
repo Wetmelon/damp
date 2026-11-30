@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -18,8 +17,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -312,11 +314,11 @@ TEST_SUITE("Extended State Observer (ESO)") {
     TEST_CASE("invalid knobs fail closed") {
         CHECK(design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::eso<2>({.wo = -10.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = std::numeric_limits<double>::infinity()}, 1e-3).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = std::numeric_limits<double>::quiet_NaN()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_inf()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::eso<2>({.wo = 10.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::eso<1>({.wo = 10.0, .b0 = 1.0}, std::numeric_limits<double>::quiet_NaN()).status == design::DesignStatus::invalid_sample_time);
-        CHECK_FALSE(design::eso<1>({.wo = std::numeric_limits<double>::infinity(), .b0 = 1.0}, 1e-3).success);
+        CHECK(design::eso<1>({.wo = 10.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
+        CHECK_FALSE(design::eso<1>({.wo = runtime_inf(), .b0 = 1.0}, 1e-3).success);
 
         ESO<1, double> bad{design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3)};
         CHECK_FALSE(bad.valid());
@@ -337,7 +339,7 @@ TEST_SUITE("Extended State Observer (ESO)") {
 
     TEST_CASE("a Ts of 0, once the continuous design, is refused and leaves the runtime invalid") {
         CHECK(design::eso<2>({.wo = 40.0, .b0 = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::eso<1>({.wo = 40.0, .b0 = 1.0}, std::numeric_limits<double>::infinity()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::eso<1>({.wo = 40.0, .b0 = 1.0}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
         auto obs = ESO<2, double>(design::eso<2>({.wo = 40.0, .b0 = 1.0}, 0.0));
         CHECK_FALSE(obs.valid());
         CHECK(obs.step(1.0, 0.5)[0] == 0.0);

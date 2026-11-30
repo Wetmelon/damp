@@ -16,8 +16,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::design;
 using damp::complex;
 
@@ -271,7 +273,7 @@ TEST_SUITE("place_jordan") {
         const Matrix                        B = {{0}, {1}};
         const damp::array<JordanBlock<>, 2> slow = {{{{-1e-8, 0}, 1}, {{-2e-8, 0}, 1}}};
         CHECK(place_jordan(plant(A, B), slow).success);
-        const damp::array<JordanBlock<>, 2> bad = {{{{std::nan(""), 0}, 1}, {{-2, 0}, 1}}};
+        const damp::array<JordanBlock<>, 2> bad = {{{{runtime_nan(), 0}, 1}, {{-2, 0}, 1}}};
         CHECK(place_jordan(plant(A, B), bad).status == DesignStatus::invalid_parameter);
     }
 }

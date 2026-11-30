@@ -20,8 +20,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -403,7 +405,7 @@ TEST_SUITE("Second-order sections") {
         // The denominator's leading zero leaves more zeros than poles: not causal
         CHECK(design::second_order_sections(TransferFunction<3, 3, double>{.num = {1.0, 2.0, 3.0}, .den = {0.0, 1.0, 0.5}}).status == DesignStatus::invalid_parameter);
         CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {1.0, 0.0}, .den = {0.0, 0.0}}).status == DesignStatus::invalid_parameter); // zero denominator
-        CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {std::nan(""), 0.0}, .den = {1.0, 0.5}}).status == DesignStatus::invalid_parameter);
+        CHECK(design::second_order_sections(TransferFunction<2, 2, double>{.num = {runtime_nan(), 0.0}, .den = {1.0, 0.5}}).status == DesignStatus::invalid_parameter);
         CHECK(design::lowpass_sections<4>(600.0, Ts).status == DesignStatus::invalid_parameter); // above Nyquist
         CHECK(design::lowpass_sections<4>(50.0, 0.0).status == DesignStatus::invalid_sample_time);
         CHECK(design::highpass_sections<3>(-1.0, Ts).status == DesignStatus::invalid_parameter);

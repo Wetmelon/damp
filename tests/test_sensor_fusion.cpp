@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstdlib>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/estimation/eskf.hpp"
@@ -17,8 +16,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -469,7 +470,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         for (int k = 0; k < 100; ++k) {
             comp.step(Vec3<double>{}, Vec3<double>{}, 0.01);
         }
-        comp.step(Vec3<double>{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0}, Vec3<double>{}, 0.01);
+        comp.step(Vec3<double>{runtime_nan(), 0.0, 0.0}, Vec3<double>{}, 0.01);
         CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-3);
     }
 

@@ -4,10 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
-#include <cstdint>
-#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -17,8 +14,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 // Run the ESC loop on a static scalar objective J(u); return the converged û.
@@ -36,12 +35,6 @@ double seek(const design::ESCResult<double>& art, Obj J, int steps) {
 template<typename T>
 constexpr T w(T hz) {
     return T{2} * std::numbers::pi_v<T> * hz;
-}
-
-/** @brief A NaN that reaches the guard at run time, from bits through a volatile (tests/test_nan_guards.cpp). */
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7FF8000000000000ULL;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
 }
 } // namespace
 
@@ -204,7 +197,7 @@ TEST_SUITE("esc") {
     }
 
     TEST_CASE("ESC refuses NaN and negative corners, naming the cause") {
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         // A NaN Ts used to pass, and the runtime's dither rotation cos(NaN) emitted NaN forever.
         const auto bad_ts = design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, nan);
         CHECK_FALSE(bad_ts.success);
@@ -223,7 +216,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("InputLimits is a box or the design is refused; it starts û inside and moves at run time") {
         //! lower ≥ upper, or a NaN end, switched the clamp off without a word.
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0}, 1e-3, design::InputLimits{.lower = {nan}, .upper = {1.0}}).status == design::DesignStatus::invalid_parameter);
 

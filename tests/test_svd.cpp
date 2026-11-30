@@ -18,8 +18,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using namespace damp::mat;
 using damp::complex;
 
@@ -518,8 +521,8 @@ TEST_SUITE("svd scaling") {
     TEST_CASE("a NaN or ±Inf entry fails the SVD, and rank, pinv, null space and two-norm do not read it") {
         // Regression: the sweeps zeroed a NaN column and reported success with finite,
         // plausible singular values, so rank and pinv returned plain garbage.
-        const double               nan = std::numeric_limits<double>::quiet_NaN();
-        const double               inf = std::numeric_limits<double>::infinity();
+        const double               nan = runtime_nan();
+        const double               inf = runtime_inf();
         const Matrix<3, 3, double> A{{1.0, 2.0, 3.0}, {4.0, nan, 6.0}, {7.0, 8.0, 10.0}};
         const Matrix<2, 3, double> W{{1.0, inf, 0.0}, {0.0, 1.0, 0.0}};
         const auto                 s = mat::svd(A);
