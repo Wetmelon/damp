@@ -81,6 +81,18 @@ using ::damp::detail::dual_status;
 using ::damp::detail::refused;
 using ::damp::detail::set_status;
 
+/**
+ * @brief The status of a design whose checks are its sample time and its parameters:
+ *        invalid_sample_time when the sample time fails, else invalid_parameter when a parameter
+ *        does, else ok
+ */
+[[nodiscard]] constexpr DesignStatus checked_status(bool sample_time_ok, bool parameters_ok) {
+    if (!sample_time_ok) {
+        return DesignStatus::invalid_sample_time;
+    }
+    return parameters_ok ? DesignStatus::ok : DesignStatus::invalid_parameter;
+}
+
 } // namespace design::detail
 
 namespace detail {

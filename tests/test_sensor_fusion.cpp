@@ -19,6 +19,7 @@
 #include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 
 namespace {
@@ -489,6 +490,58 @@ TEST_SUITE("Sensor Fusion Filters") {
         CHECK(rotation_angle_between(comp.orientation(), Quaternion<double>::identity()) < 1e-12);
         comp.step(f, Vec3<double>{}, 0.01);
         CHECK(rotation_angle_between(comp.orientation(), q_true) < 1e-9);
+    }
+
+    TEST_CASE("Madgwick and Mahony leave out a reading they cannot use, as the complementary filter does") {
+        //! A magnetometer that drops out (zero) or a NaN accelerometer: the other field still corrects
+        //! and the quaternion stays finite; normalizing the zero vector used to poison it.
+        const Quaternion<double> q_true = Quaternion<double>::from_axis_angle(Vec3<double>{1.0, 0.0, 0.0}, 0.3).value();
+        const Vec3<double>       f = q_true.conjugate().rotate(Vec3<double>{0.0, 0.0, kStandardGravity<double>});
+        MahonyFilter<double>     mahony(4.0, 0.0);
+        MadgwickFilter<double>   madgwick(0.2);
+        for (int k = 0; k < 3000; ++k) {
+            mahony.step(f, Vec3<double>{}, Vec3<double>{}, 0.01); // no magnetometer
+            madgwick.step(f, Vec3<double>{}, Vec3<double>{}, 0.01);
+        }
+        CHECK(mahony.last_status() == UpdateStatus::refused);
+        CHECK(madgwick.last_status() == UpdateStatus::refused);
+        const auto tilt = [](const Quaternion<double>& q) { return q.conjugate().rotate(Vec3<double>{0.0, 0.0, 1.0}); };
+        CHECK((tilt(mahony.orientation()) - tilt(q_true)).norm() < 1e-3); // the tilt from the accelerometer alone
+        CHECK((tilt(madgwick.orientation()) - tilt(q_true)).norm() < 1e-2);
+        mahony.step(Vec3<double>{runtime_nan(), 0.0, 0.0}, Vec3<double>{}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+        madgwick.step(Vec3<double>{runtime_nan(), 0.0, 0.0}, Vec3<double>{}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+        CHECK(damp::isfinite(mahony.orientation().w()));
+        CHECK(damp::isfinite(madgwick.orientation().w()));
+        mahony.step(f, Vec3<double>{}, q_true.conjugate().rotate(Vec3<double>{0.0, 1.0, 0.0}), 0.01);
+        CHECK(mahony.last_status() == UpdateStatus::ok);
+        mahony.reset();
+        CHECK(rotation_angle_between(mahony.orientation(), Quaternion<double>::identity()) == 0.0);
+    }
+
+    TEST_CASE("an orientation filter with a gain or τ that is not finite and ≥ 0 is not valid and changes nothing") {
+        for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
+            ComplementaryFilter<double>         comp(bad);
+            ComplementaryFilter<double, double> scalar(bad);
+            MadgwickFilter<double>              madgwick(bad);
+            MahonyFilter<double>                mahony(0.5, bad);
+            CHECK_FALSE(comp.valid());
+            CHECK_FALSE(scalar.valid());
+            CHECK_FALSE(madgwick.valid());
+            CHECK_FALSE(mahony.valid());
+            const Vec3<double> w{0.3, 0.0, 0.0};
+            comp.step(Vec3<double>{0.0, 0.0, 9.81}, w, 0.1);
+            scalar.step(1.0, 1.0, 0.1);
+            madgwick.step(Vec3<double>{0.0, 0.0, 9.81}, w, Vec3<double>{0.0, 1.0, 0.0}, 0.1);
+            mahony.step(Vec3<double>{0.0, 0.0, 9.81}, w, Vec3<double>{0.0, 1.0, 0.0}, 0.1);
+            CHECK(comp.orientation().w() == 1.0);
+            CHECK(scalar.value() == 0.0);
+            CHECK(madgwick.orientation().w() == 1.0);
+            CHECK(mahony.orientation().w() == 1.0);
+            CHECK(comp.last_status() == UpdateStatus::refused);
+        }
+        CHECK(ComplementaryFilter<double>{}.valid());
+        CHECK(MadgwickFilter<double>{}.valid());
+        CHECK(MahonyFilter<double>{}.valid());
     }
 
     TEST_CASE("ESKFOrientationFilter::reset states the covariance") {

@@ -29,6 +29,7 @@
 #include "damp/backend.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -108,24 +109,31 @@ class ComplementaryFilter<T, Quaternion<T>> {
     T             tau{static_cast<T>(0.5)};
     Quaternion<T> q{Quaternion<T>::identity()};
     bool          seeded{false};
+    UpdateStatus  last_status_{UpdateStatus::ok};
 
 public:
     constexpr ComplementaryFilter() = default;
 
-    /** @param tau_s Crossover time constant τ [s] (larger ⇒ trust the gyro longer; default 0.5 s). */
+    /** @param tau_s Crossover time constant τ [s] (larger ⇒ trust the gyro longer; default 0.5 s), finite and ≥ 0. */
     constexpr explicit ComplementaryFilter(T tau_s) : tau(tau_s) {}
 
     /**
      * @brief One tick: integrate @p gyro over @p dt, then blend toward the accelerometer tilt
      *
      * A zero or non-finite @p accel skips the blend (gyro only), as the
-     * @ref ESKFOrientationFilter accel gate does. The first usable one takes its tilt outright.
+     * @ref ESKFOrientationFilter accel gate does, and last_status() is refused. The first usable
+     * one takes its tilt outright. A filter that is not valid() changes nothing.
      */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
         q = q.integrate_body_rates(gyro, dt);
 
         const T a_mag = accel.norm();
         if (!damp::finite_positive(a_mag)) {
+            last_status_ = UpdateStatus::refused;
             return;
         }
 
@@ -142,15 +150,23 @@ public:
 
         const T weight = seeded ? (T{1} - detail::complementary_alpha(tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
         seeded = true;
+        last_status_ = UpdateStatus::ok;
         q = Quaternion<T>::slerp(q, q_accel, weight).normalized();
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
 
+    /** @brief True when τ is finite and ≥ 0; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_non_negative(tau); }
+
+    /** @brief What the last step did with its accelerometer reading: blended it, or refused one that was zero or not finite (gyro only). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
     /** @brief Back to the identity; the next usable accelerometer reading sets the tilt again. τ stays. */
     constexpr void reset() {
         q = Quaternion<T>::identity();
         seeded = false;
+        last_status_ = UpdateStatus::ok;
     }
 };
 
@@ -168,7 +184,8 @@ public:
  * 3-D orientation use ComplementaryFilter<T> (on a quaternion) or @ref MahonyFilter.
  *
  * The first finite measurement seeds the state (no start-up ramp); a measurement that is not
- * finite skips the blend, so the rate alone carries the estimate that tick.
+ * finite skips the blend, so the rate alone carries the estimate that tick, and last_status() is
+ * refused.
  *
  * @tparam T Scalar type (default: float)
  */
@@ -177,18 +194,24 @@ class ComplementaryFilter<T, T> {
 public:
     constexpr ComplementaryFilter() = default;
 
-    /** @param tau Crossover time constant [s] (larger ⇒ trust the rate longer; default 1 s). */
+    /** @param tau Crossover time constant [s] (larger ⇒ trust the rate longer; default 1 s), finite and ≥ 0. */
     constexpr explicit ComplementaryFilter(T tau) : tau_(tau) {}
 
     /**
      * @brief One tick: propagate with @p rate over @p dt and blend toward @p measurement
+     *
+     * A filter that is not valid() changes nothing.
      *
      * @param measurement Absolute (slow/noisy) reading
      * @param rate        Its derivative (fast/low-drift)
      * @param dt          Sample time [s]
      */
     constexpr void step(T measurement, T rate, T dt) {
-        const bool usable = damp::isfinite(measurement);
+        const bool usable = valid() && damp::isfinite(measurement);
+        last_status_ = usable ? UpdateStatus::ok : UpdateStatus::refused;
+        if (!valid()) {
+            return;
+        }
         if (!init_) {
             if (usable) {
                 y_ = measurement;
@@ -208,16 +231,24 @@ public:
     /** @brief The estimate. */
     [[nodiscard]] constexpr T value() const { return y_; }
 
+    /** @brief True when τ is finite and ≥ 0; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_non_negative(tau_); }
+
+    /** @brief What the last step did with its measurement: blended it, or refused one that was not finite (the rate alone). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
     /** @brief Back to 0; the next finite measurement seeds the estimate again. τ stays. */
     constexpr void reset() {
         y_ = T{0};
         init_ = false;
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
-    T    tau_{T{1}};
-    T    y_{T{0}};
-    bool init_{false};
+    T            tau_{T{1}};
+    T            y_{T{0}};
+    bool         init_{false};
+    UpdateStatus last_status_{UpdateStatus::ok};
 };
 
 namespace detail {
@@ -225,7 +256,8 @@ namespace detail {
 /**
  * Mahony-style field-alignment error (measured × estimated, body frame) for a
  * body→world @p q: up from @p a_norm (unit specific force) and heading from
- * @p m_norm, whose world-frame reference is flattened to north = +Y.
+ * @p m_norm, whose world-frame reference is flattened to north = +Y. A zero
+ * a_norm or m_norm drops its term.
  */
 template<typename T>
 [[nodiscard]] constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
@@ -234,6 +266,20 @@ template<typename T>
     const Vec3<T>  h = q.rotate(m_norm);
     const Vec3<T>  m_est = q.conjugate().rotate(Vec3<T>{T{0}, damp::hypot(h[0], h[1]), h[2]});
     return up_meas.cross(up_est) + m_norm.cross(m_est);
+}
+
+/** @brief The direction of a field reading, @p v / |v|, or zero (its term left out) when |v| is zero or not finite. */
+template<typename T>
+[[nodiscard]] constexpr Vec3<T> usable_direction(const Vec3<T>& v) {
+    const T n = v.norm();
+    return damp::finite_positive(n) ? Vec3<T>(v / n) : Vec3<T>{};
+}
+
+/** @brief A field-aided orientation step's status: ok when both readings were used, refused when one was left out. */
+template<typename T>
+[[nodiscard]] constexpr UpdateStatus field_readings_status(const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
+    const bool both = damp::finite_positive(a_norm.norm()) && damp::finite_positive(m_norm.norm());
+    return both ? UpdateStatus::ok : UpdateStatus::refused;
 }
 
 } // namespace detail
@@ -245,6 +291,11 @@ template<typename T>
  * algorithm to minimize orientation error. Conventions as
  * @ref ComplementaryFilter (body → world, specific-force accel).
  *
+ * A reading that is zero or not finite is left out of the correction (a magnetometer that
+ * drops out leaves the tilt correction, an accelerometer the heading), as ComplementaryFilter
+ * skips one, and last_status() is refused for that step. valid() is false for a β that is not
+ * finite and ≥ 0, and such a filter's step changes nothing.
+ *
  * @see "An efficient orientation filter for inertial and inertial/magnetic
  *      sensor arrays" (Madgwick, 2010)
  *
@@ -254,13 +305,21 @@ template<typename T = float>
 class MadgwickFilter {
     T             beta;
     Quaternion<T> q;
+    UpdateStatus  last_status_{UpdateStatus::ok};
 
 public:
     constexpr MadgwickFilter(T beta_gain = static_cast<T>(0.1)) : beta(beta_gain), q(Quaternion<T>::identity()) {}
 
     /** @brief One tick: gyro rate plus a gradient-descent correction toward the accel/mag fields, integrated over @p dt. */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
-        const Vec3<T> e = detail::attitude_field_error(q, accel.normalized(), mag.normalized());
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        const Vec3<T> a_norm = detail::usable_direction(accel);
+        const Vec3<T> m_norm = detail::usable_direction(mag);
+        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const Vec3<T> e = detail::attitude_field_error(q, a_norm, m_norm);
 
         // q̇_gyro = ½ q ⊗ ω
         const Quaternion<T> q_dot_gyro = static_cast<T>(0.5) * q * Quaternion<T>{T{0}, gyro[0], gyro[1], gyro[2]};
@@ -278,6 +337,18 @@ public:
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief True when β is finite and ≥ 0; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_non_negative(beta); }
+
+    /** @brief What the last step did with its readings: used both, or refused one that was zero or not finite (left out). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to the identity. β stays. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        last_status_ = UpdateStatus::ok;
+    }
 };
 
 /**
@@ -286,6 +357,10 @@ public:
  * Uses a proportional-integral controller on the orientation error
  * to correct gyroscope drift. Conventions as @ref ComplementaryFilter
  * (body → world, specific-force accel).
+ *
+ * A reading that is zero or not finite is left out of the correction, as in MadgwickFilter, and
+ * last_status() is refused for that step. valid() is false for a Kp or a Ki that is not finite
+ * and ≥ 0, and such a filter's step changes nothing.
  *
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group"
  *      (Mahony et al., 2008)
@@ -297,6 +372,7 @@ class MahonyFilter {
     T             Kp, Ki;
     Vec3<T>       integral_error{};
     Quaternion<T> q;
+    UpdateStatus  last_status_{UpdateStatus::ok};
 
 public:
     constexpr MahonyFilter(T Kp_gain = static_cast<T>(0.5), T Ki_gain = T{0})
@@ -304,14 +380,34 @@ public:
 
     /** @brief One tick: gyro rate plus the PI correction toward the accel/mag fields, integrated over @p dt. */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
         // Without the magnetometer term yaw drift is uncorrected.
-        const Vec3<T> error = detail::attitude_field_error(q, accel.normalized(), mag.normalized());
+        const Vec3<T> a_norm = detail::usable_direction(accel);
+        const Vec3<T> m_norm = detail::usable_direction(mag);
+        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const Vec3<T> error = detail::attitude_field_error(q, a_norm, m_norm);
         integral_error += error * dt;
         const Vec3<T> omega = gyro + Kp * error + Ki * integral_error;
         q = q.integrate_body_rates(omega, dt);
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief True when Kp and Ki are finite and ≥ 0; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return damp::finite_non_negative(Kp) && damp::finite_non_negative(Ki); }
+
+    /** @brief What the last step did with its readings: used both, or refused one that was zero or not finite (left out). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to the identity, the integral of the error cleared. The gains stay. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        integral_error = Vec3<T>{};
+        last_status_ = UpdateStatus::ok;
+    }
 };
 
 namespace detail {

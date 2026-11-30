@@ -11,6 +11,8 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `valid()`, `last_status()` and `reset()` on `MadgwickFilter`, `MahonyFilter` and both `ComplementaryFilter`s: a gain or τ that is not finite and ≥ 0 makes the filter change nothing, and a reading that is zero or not finite is left out of the correction, the other field still correcting, where Madgwick and Mahony turned the quaternion to NaN.
+- The excitation designs (`design::chirp`, `impulse`, `multi_sine`, `prbs`, `ramp`, `step`, `step_train`, `stepped_sine`) carry a `DesignStatus` beside `success` (`invalid_sample_time` or `invalid_parameter`), which a runtime built from a failed `constexpr` design names in the compile error.
 - `RecursiveEstimator`, `ReportsUpdateStatus` and `ResetsEstimate` in `concepts.hpp` state the estimators' contract (`valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)`), and `tests/test_contract.cpp` checks every estimator against it, each gap listed until a PR closes it; `DOB` and `RlsVector` gain `last_status()`.
 - The results of `design::dob`, `design::classical_dob`, `design::rls_vector` and `design::state_variable_filter` carry a `DesignStatus` beside `success`, which a runtime built from a failed `constexpr` design names in the compile error; `rls_vector` also refuses a θ₀ that is not finite.
 - `design::ESKFResult` carries a `DesignStatus`, and `ErrorStateKalmanFilter`, `ESKFOrientationFilter` and `InsNavigator` have `valid()` and `last_status()`: built from a failed design or a noise or P₀ that is not a covariance, they change nothing and refuse every update, and a failed `constexpr` design names its status in the compile error.

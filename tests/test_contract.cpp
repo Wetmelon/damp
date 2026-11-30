@@ -42,6 +42,7 @@
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
+#include "damp/estimation/excitation.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -297,11 +298,21 @@ static_assert(ReportsValidity<RlsVector<2, float>> && ReportsUpdateStatus<RlsVec
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
 
+// The orientation filters tuned by a gain or τ: valid() on the gain, last_status() on whether the
+// step's readings could be used, reset().
+static_assert(ReportsValidity<ComplementaryFilter<float>> && ReportsUpdateStatus<ComplementaryFilter<float>>);
+static_assert(ReportsValidity<ComplementaryFilter<float, float>> && ReportsUpdateStatus<ComplementaryFilter<float, float>>);
+static_assert(ReportsValidity<MadgwickFilter<float>> && ReportsUpdateStatus<MadgwickFilter<float>>);
+static_assert(ReportsValidity<MahonyFilter<float>> && ReportsUpdateStatus<MahonyFilter<float>>);
+
 // Every estimator design carries success, its status and as<U>().
 static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
 static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDobResult<1, 2, 1, 2, double>>);
 static_assert(CarriesStatus<design::RlsVectorResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
+static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
+static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
+static_assert(CarriesStatus<design::StepTrainResult<double>> && CarriesStatus<design::SteppedSineResult<3, double>>);
 
 // ---------------------------------------------------------------------------------------------
 // Known gaps on the estimator side, each a static_assert(!…) of what the estimator lacks, until a
@@ -315,10 +326,9 @@ static_assert(!ReportsUpdateStatus<ESO<2, float>>);
 // No last_status(): the Q-filter and the state-variable filter take every sample.
 static_assert(!ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
 static_assert(!ReportsUpdateStatus<StateVariableFilter<2, float>>);
-// No valid(), no last_status(), no design: the orientation filters are tuned by a gain or τ.
-static_assert(!ReportsValidity<ComplementaryFilter<float>> && !ReportsUpdateStatus<ComplementaryFilter<float>>);
-static_assert(!ReportsValidity<ComplementaryFilter<float, float>>);
-static_assert(!ReportsValidity<MadgwickFilter<float>> && !ReportsValidity<MahonyFilter<float>>);
+// No design: the orientation filters are built from their gain or τ, not a result with a status.
+static_assert(damp::constructible_from<ComplementaryFilter<float>, float> && damp::constructible_from<ComplementaryFilter<float, float>, float>);
+static_assert(damp::constructible_from<MadgwickFilter<float>, float> && damp::constructible_from<MahonyFilter<float>, float, float>);
 
 namespace {
 
