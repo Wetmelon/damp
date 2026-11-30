@@ -201,7 +201,7 @@ TEST_SUITE("place_jordan") {
 
         const auto K = place_jordan(plant(A, B), blocks);
         REQUIRE(K.success);
-        CHECK(std::isfinite(K.K(0, 0)));
+        CHECK(damp::isfinite(K.K(0, 0)));
         CHECK(has_jordan_structure(A - (B * K.K), blocks));
     }
 

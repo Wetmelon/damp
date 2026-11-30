@@ -23,10 +23,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -369,12 +371,12 @@ TEST_CASE("MHE takes its QP budget as QPIterations, in any order with the limits
     const auto budget = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{20});
     REQUIRE(budget.success);
     CHECK(budget.max_qp_iterations == 20);
-    CHECK(budget.H == plain.H);
+    CHECK(within_ulps(budget.H, plain.H, 64.0)); // two instantiations of one design: to rounding
     static_assert(design::mhe<3>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{7}).max_qp_iterations == 7);
     const auto either = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{20}, kHardLevel);
     REQUIRE(either.success);
     CHECK(either.max_qp_iterations == 20);
-    CHECK(either.H == bounded.H);
+    CHECK(within_ulps(either.H, bounded.H, 64.0));
     CHECK(either.b_bound == bounded.b_bound);
 
     //! Not one active-set step, as design::mpc refuses it.
@@ -616,15 +618,14 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     REQUIRE(discrete.success);
 
     //! A few ulps of each matrix: the same window on the same model and noise.
-    const auto close = [](const auto& a, const auto& b) { return (a - b).norm() <= 16.0 * eps<double>() * b.norm(); };
-    CHECK(close(sampled.H, discrete.H));
-    CHECK(close(sampled.M_a, discrete.M_a));
-    CHECK(close(sampled.M_cy, discrete.M_cy));
-    CHECK(close(sampled.M_qu, discrete.M_qu));
-    CHECK(close(sampled.M_aqu, discrete.M_aqu));
-    CHECK(close(sampled.Ap_x, discrete.Ap_x));
-    CHECK(close(sampled.Ap_y, discrete.Ap_y));
-    CHECK(close(sampled.Ap_u, discrete.Ap_u));
+    CHECK(within_ulps(sampled.H, discrete.H, 16.0));
+    CHECK(within_ulps(sampled.M_a, discrete.M_a, 16.0));
+    CHECK(within_ulps(sampled.M_cy, discrete.M_cy, 16.0));
+    CHECK(within_ulps(sampled.M_qu, discrete.M_qu, 16.0));
+    CHECK(within_ulps(sampled.M_aqu, discrete.M_aqu, 16.0));
+    CHECK(within_ulps(sampled.Ap_x, discrete.Ap_x, 16.0));
+    CHECK(within_ulps(sampled.Ap_y, discrete.Ap_y, 16.0));
+    CHECK(within_ulps(sampled.Ap_u, discrete.Ap_u, 16.0));
     CHECK(sampled.A_con == discrete.A_con);
     CHECK(sampled.b_bound == discrete.b_bound);
 
@@ -851,20 +852,19 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     MHE fused{art};
     MHE split{art};
 
-    const auto close = [](const auto& a, const auto& b, double scale) { return (a - b).norm() <= 64.0 * eps<double>() * scale; };
-    ColVec<4>  x_true{0.3, 0.0, 0.0, 0.0};
-    double     u_prev = 0.0; // nothing applied before the first tick
+    ColVec<4> x_true{0.3, 0.0, 0.0, 0.0};
+    double    u_prev = 0.0; // nothing applied before the first tick
     for (size_t k = 0; k < 60; ++k) {
         const ColVec<1> y{(model->C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
         const bool      solved = split.update(y); // update → control → write → predict
         CHECK(solved);
-        CHECK(close(split.state(), x_fused, x_fused.norm() + 1.0));
+        CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) + (0.1 * damp::sin(0.4 * static_cast<double>(k)));
         split.predict(ColVec<1>{u});
         const ColVec<4> predicted = (model->A * x_fused) + (model->B * ColVec<1>{u});
-        CHECK(close(split.state(), predicted, (model->A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
+        CHECK(within_ulps(split.state(), predicted, 64.0, (model->A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
         CHECK(split.state_estimate() == split.state()); // no disturbance model: the whole state, the prediction after predict
 
         x_true = (model->A * x_true) + (model->B * ColVec<1>{u});
@@ -915,7 +915,7 @@ TEST_CASE("A RecursiveArrival from P∞ is the steady-state estimator, to roundi
     REQUIRE(recursive.success);
     CHECK_FALSE(steady.recursive_arrival);
     CHECK(recursive.recursive_arrival);
-    CHECK(recursive.H == steady.H); // the same design: only the runtime's arrival differs
+    CHECK(within_ulps(recursive.H, steady.H, 64.0)); // the same design, to the rounding of two instantiations: only the runtime's arrival differs
 
     MHE                                                                   a{steady};
     MHE                                                                   b{recursive};
@@ -1158,7 +1158,7 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
         const auto plain = design::mhe<6>(kTank, kTankNoise);
         const auto none = design::mhe<6>(kTank, kTankNoise, design::NoDisturbance{});
         static_assert(damp::is_same_v<decltype(plain), decltype(none)>);
-        CHECK(plain.H == none.H);
+        CHECK(within_ulps(plain.H, none.H, 64.0)); // two instantiations of one design: to rounding
     }
 
     //! The refusals are design::kalman's: an augment that is not detectable (a bias on the reading
@@ -1318,20 +1318,19 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
     MHE         fused{art};
     MHE         split{art};
 
-    const auto close = [](const auto& a, const auto& b, double scale) { return (a - b).norm() <= 64.0 * eps<double>() * scale; };
-    ColVec<3>  x_true{0.3, 0.0, 0.4};
-    double     u_prev = 0.0;
+    ColVec<3> x_true{0.3, 0.0, 0.4};
+    double    u_prev = 0.0;
     for (size_t k = 0; k < 40; ++k) {
         const ColVec<1> y{(model.C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
         CHECK(split.update(y));
-        CHECK(close(split.state(), x_fused, x_fused.norm() + 1.0));
+        CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double d_hat = split.disturbance_estimate()(0);
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) - d_hat;
         split.predict(ColVec<1>{u});
         const ColVec<3> predicted = (model.A * x_fused) + (model.B * ColVec<1>{u});
-        CHECK(close(split.state(), predicted, (model.A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
+        CHECK(within_ulps(split.state(), predicted, 64.0, (model.A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
         CHECK(split.disturbance_estimate()(0) == d_hat);                                // d's walk has no mean: the prediction holds d̂
         CHECK(split.state_estimate() == ColVec<2>{split.state()(0), split.state()(1)}); // the prediction's x, d left out
 

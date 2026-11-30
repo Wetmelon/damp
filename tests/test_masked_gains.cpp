@@ -107,13 +107,13 @@ TEST_SUITE("Masked gains") {
         const Held   held{kSparse};
         const auto   a = held * x;
         const auto   b = Folded{} * x;
-        CHECK(std::isfinite(a[0]));
-        CHECK(std::isfinite(b[0]));
+        CHECK(damp::isfinite(a[0]));
+        CHECK(damp::isfinite(b[0]));
         CHECK(a[1] == 0.0); // 0·∞ would be NaN
         CHECK(b[1] == 0.0);
-        CHECK(std::isinf(a[2]));
+        CHECK(damp::test::is_inf(a[2]));
         const ColVec<3> dense = kSparse * x;
-        CHECK(std::isnan(dense[0])); // the dense product carries the 0·∞ term
+        CHECK(damp::test::is_nan(dense[0])); // the dense product carries the 0·∞ term
     }
 #endif
 }

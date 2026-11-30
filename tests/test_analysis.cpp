@@ -325,10 +325,10 @@ TEST_SUITE("Stability Analysis") {
         Matrix K{{0.0, 0.0}};
 
         const auto poles = stability::closed_loop_poles(A, B, K);
-        CHECK(std::isfinite(poles[0].real()));
-        CHECK(std::isfinite(poles[0].imag()));
-        CHECK(std::isfinite(poles[1].real()));
-        CHECK(std::isfinite(poles[1].imag()));
+        CHECK(damp::isfinite(poles[0].real()));
+        CHECK(damp::isfinite(poles[0].imag()));
+        CHECK(damp::isfinite(poles[1].real()));
+        CHECK(damp::isfinite(poles[1].imag()));
         // Order is not guaranteed; both diagonal entries must appear.
         const double r0 = poles[0].real();
         const double r1 = poles[1].real();

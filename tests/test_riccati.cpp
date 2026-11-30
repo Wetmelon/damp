@@ -304,7 +304,7 @@ TEST_SUITE("Riccati Solvers") {
         const auto P_opt = dare(A, B, Q, R);
         REQUIRE(P_opt.has_value());
         CHECK(P_opt.value()(0, 0) > 0.0f);
-        CHECK(std::isfinite(P_opt.value()(0, 0)));
+        CHECK(damp::isfinite(P_opt.value()(0, 0)));
     }
 
     TEST_CASE("float DARE succeeds on discretized double integrator") {
@@ -316,8 +316,8 @@ TEST_SUITE("Riccati Solvers") {
         const auto P_opt = dare(A, B, Q, R);
         REQUIRE(P_opt.has_value());
         CHECK(P_opt.value()(0, 0) > 0.0f);
-        CHECK(std::isfinite(P_opt.value()(0, 0)));
-        CHECK(std::isfinite(P_opt.value()(1, 1)));
+        CHECK(damp::isfinite(P_opt.value()(0, 0)));
+        CHECK(damp::isfinite(P_opt.value()(1, 1)));
     }
 }
 

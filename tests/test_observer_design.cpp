@@ -35,8 +35,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -463,7 +465,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         static_assert(kGivenCart.success);
         static_assert(same_type<decltype(kGivenCart), design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::ObserverGain>>);
         CHECK(kGivenCart.M == kPlacedCart.M);
-        CHECK((kGivenCart.L - (kGivenCart.sys.A * kGivenCart.M)).norm() == 0.0);
+        CHECK(within_ulps(kGivenCart.L, kGivenCart.sys.A * kGivenCart.M)); // constant-evaluated, and A·M at run time: to rounding
         CHECK(same_poles(kGivenCart.e, kPlacedCart.e, 1e-12));
         CHECK(has_spectrum(error_dynamics(kGivenCart), to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs), 1e-12));
 

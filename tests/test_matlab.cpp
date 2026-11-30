@@ -35,9 +35,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 TEST_SUITE("matlab") {
 
@@ -232,9 +234,9 @@ TEST_SUITE("matlab") {
         REQUIRE(E);
         REQUIRE(S);
         REQUIRE(L);
-        CHECK(*E == *mat::expm(A));
-        CHECK(*S == *mat::sqrt(A));
-        CHECK(*L == *mat::log(A));
+        CHECK(within_ulps(*E, *mat::expm(A), 64.0)); // the alias and the function: two inlined copies, to rounding
+        CHECK(within_ulps(*S, *mat::sqrt(A), 64.0));
+        CHECK(within_ulps(*L, *mat::log(A), 64.0));
         CHECK((*S)(1, 1) == doctest::Approx(2.0));
         CHECK((*L)(1, 1) == doctest::Approx(std::log(4.0)));
         CHECK_FALSE(matlab::sqrtm(Matrix{{-1.0, 0.0}, {0.0, 1.0}}));
@@ -658,7 +660,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(kest.R(0, 0) == doctest::Approx(0.2).epsilon(1e-14));                // Rd = Rn/Ts, as kalmd
         CHECK(kest.M(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-9)); // SciPy, see test_kalman.cpp
         CHECK(kest.M(1, 0) == doctest::Approx(0.13651425878842288).epsilon(1e-9));
-        CHECK((kest.L - (kest.sys.A * kest.M)).norm() == 0.0); // MATLAB®'s L, the predictor gain
+        CHECK(within_ulps(kest.L, kest.sys.A * kest.M)); // MATLAB®'s L, the predictor gain: constant-evaluated, and A·M at run time
 
         //! design::kalman takes the per-reading variance itself: kalmd's Rd = 0.2 gives the same filter.
         constexpr auto same = design::kalman(sys, 0.1, design::KalmanNoise{.process = 0.3, .measurement = 0.2});
@@ -858,7 +860,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         double y = 1.0;
         for (int k = 0; k < 200; ++k) {
             const double u = a.step(ColVec{y})(0);
-            CHECK(b.step(ColVec{y})(0) == u);
+            CHECK(within_ulps(b.step(ColVec{y})(0), u, 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
             y = (0.95 * y) + (0.01 * u);
         }
 

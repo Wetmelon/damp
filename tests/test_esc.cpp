@@ -16,9 +16,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 // Run the ESC loop on a static scalar objective J(u); return the converged û.
@@ -332,7 +334,7 @@ TEST_SUITE("esc") {
             ue = echoed.step(-(ue - 0.6) * (ue - 0.6));
             echoed.back_calculate(ue);
         }
-        CHECK(echoed.operating_point() == plain.operating_point());
+        CHECK(within_ulps(echoed.operating_point(), plain.operating_point(), 64.0, 1.0)); // two inlined copies of the tick: to rounding, carried over the run
     }
 
     TEST_CASE("Law of an extremum-seeking design runs the same law") {

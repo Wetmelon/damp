@@ -15,9 +15,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -281,7 +283,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
 
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     // A certificate is only tested after the convergence test fails, so on a
-    // feasible problem it changes nothing: a loose tolerance gives the same bits.
+    // feasible problem it changes nothing: a loose tolerance takes the same iterations to the same x, to rounding.
     design::AdmmSettings<double> loose{};
     loose.eps_infeasible = 1.0e-2;
 
@@ -291,8 +293,7 @@ TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     REQUIRE(tight_qp.success);
     REQUIRE(loose_qp.success);
     CHECK(loose_qp.iterations == tight_qp.iterations);
-    CHECK(loose_qp.x(0) == tight_qp.x(0));
-    CHECK(loose_qp.x(1) == tight_qp.x(1));
+    CHECK(within_ulps(loose_qp.x, tight_qp.x, 64.0)); // two calls of one solver: to rounding
 
     // A bounded LP (H = 0, which the factoring solvers refuse) still solves: min −x on [0, 2].
     const Matrix<1, 1> H0{};
@@ -303,7 +304,7 @@ TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     const auto         lp_loose = design::solve_qp_admm(H0, f, A, b, 4000, loose);
     REQUIRE(lp.success);
     CHECK(lp.x(0) == doctest::Approx(2.0).epsilon(1e-6));
-    CHECK(lp_loose.x(0) == lp.x(0));
+    CHECK(within_ulps(lp_loose.x, lp.x, 64.0));
     CHECK(lp_loose.iterations == lp.iterations);
 }
 

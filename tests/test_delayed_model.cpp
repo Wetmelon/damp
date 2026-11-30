@@ -45,9 +45,11 @@
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -88,18 +90,6 @@ struct ModelPlant {
     double              y() const { return (m.C * x)(0, 0); }
     void                step(double u, double w) { x = m.A * x + m.B * ColVec<1>{u + w}; }
 };
-
-/// Largest |a − b| over two matrices of one shape.
-template<size_t R, size_t C>
-double max_diff(const Matrix<R, C>& a, const Matrix<R, C>& b) {
-    double worst = 0.0;
-    for (size_t i = 0; i < R; ++i) {
-        for (size_t j = 0; j < C; ++j) {
-            worst = std::max(worst, std::abs(a(i, j) - b(i, j)));
-        }
-    }
-    return worst;
-}
 
 /// The delay-free cost per step, and the same on the delayed model: the temperature weighted, the delay state not.
 constexpr design::LQRWeights<1, 1> kLq{.Q = 1.0, .R = 0.02};
@@ -354,7 +344,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         // ∫ e^{Aη} Qc e^{Aᵀη} dη on the input-disturbance augment [a b; 0 0]
         const auto res = design::state_feedback(heater_block(), kTs, kLq, noise, design::InputDisturbance{});
         REQUIRE(res.success);
-        CHECK(max_diff(res.K, design::state_feedback(heater_block(), kTs, kLq).K) == 0.0);
+        CHECK(within_ulps(res.K, design::state_feedback(heater_block(), kTs, kLq).K, 64.0)); // two instantiations of one design: to rounding
         const double e1 = std::exp(a * kTs) - 1.0;
         const double e2 = std::exp(2.0 * a * kTs) - 1.0;
         const double g = b / a;
@@ -369,7 +359,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         // offset-free MPC from the continuous plant: the same estimator noise
         const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, {}, noise, design::InputDisturbance{});
         REQUIRE(ofmpc.success);
-        CHECK(max_diff(ofmpc.observer.Q, res.observer.Q) == 0.0);
+        CHECK(within_ulps(ofmpc.observer.Q, res.observer.Q, 64.0));
         CHECK(ofmpc.observer.R(0, 0) == 0.01);
     }
 }

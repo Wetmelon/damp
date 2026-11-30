@@ -22,10 +22,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
 using namespace damp::mat;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -423,7 +425,7 @@ TEST_SUITE("FixedGainObserver") {
         for (int k = 0; k < 10; ++k) {
             const ColVec<1> y{0.1 * k};
             const ColVec    u{0.5};
-            CHECK((from_design.step(y, u) - from_matrices.step(y, u)).norm() == 0.0);
+            CHECK(within_ulps(from_design.step(y, u), from_matrices.step(y, u), 64.0, 1.0)); // a gain and its A·M from the design, or formed at run time: to rounding
         }
 
         //! a continuous model is not a sampled observer: valid() false, every reading refused

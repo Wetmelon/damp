@@ -33,8 +33,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -279,10 +281,10 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto lqr = design::state_feedback(noisy(), kTs, kW, InputDelay<2>{kTheta});
         const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta});
         REQUIRE(res.success);
-        CHECK((res.K - lqr.K).norm() == 0.0);
+        CHECK(within_ulps(res.K, lqr.K, 64.0)); // two instantiations of one design: to rounding
         const auto model = delayed_model();
-        CHECK((res.observer.sys.A - model.A).norm() == 0.0);
-        CHECK((res.observer.sys.B - model.B).norm() == 0.0);
+        CHECK(within_ulps(res.observer.sys.A, model.A, 64.0));
+        CHECK(within_ulps(res.observer.sys.B, model.B, 64.0));
         for (size_t i = 2; i < 4; ++i) { // the delay states hold the inputs applied: no error, no reading moves them
             CHECK(damp::abs(res.observer.P(i, i)) <= 1e-10 * res.observer.P.norm());
             CHECK(damp::abs(res.observer.M(i, 0)) <= 1e-10 * res.observer.M.norm());
@@ -397,7 +399,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta}, kIntegral);
         REQUIRE(lqi.success);
         REQUIRE(lqgi.success);
-        CHECK((lqgi.K - lqi.K).norm() == 0.0);
+        CHECK(within_ulps(lqgi.K, lqi.K, 64.0)); // two instantiations of one design: to rounding
         LQI       measured{lqi};
         LQGI      filtered{lqgi};
         ColVec<1> y{};

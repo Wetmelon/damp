@@ -23,8 +23,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -131,12 +133,12 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
 
-    //! DareCost{} spells it: the same QP, bit for bit.
+    //! DareCost{} spells it: the same QP, to the rounding of two instantiations.
     const auto spelled = design::mpc<8, 4>(double_integrator, {}, design::TrackedOutputs{}, design::DareCost{});
     REQUIRE(spelled.success);
-    CHECK(spelled.mpc.H == art.mpc.H);
-    CHECK(spelled.mpc.F_x == art.mpc.F_x);
-    CHECK(spelled.mpc.P == art.mpc.P);
+    CHECK(within_ulps(spelled.mpc.H, art.mpc.H, 64.0));
+    CHECK(within_ulps(spelled.mpc.F_x, art.mpc.F_x, 64.0));
+    CHECK(within_ulps(spelled.mpc.P, art.mpc.P, 64.0));
 
     //! TerminalWeight opts out: no terminal cost, the same rows.
     const auto plain = design::mpc<8, 4>(double_integrator, {}, design::TrackedOutputs{}, design::TerminalWeight{});

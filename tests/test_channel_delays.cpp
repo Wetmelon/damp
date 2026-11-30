@@ -27,8 +27,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -174,21 +176,11 @@ void check_against_continuous(const StateSpace<NS, 2, 2, double, NW, NV>& model,
     CHECK(relative_gap(model_readings(model, K), truth) < 1e-9);
 }
 
-template<size_t R, size_t C>
-bool same(const Matrix<R, C>& a, const Matrix<R, C>& b) {
-    for (size_t i = 0; i < R; ++i) {
-        for (size_t j = 0; j < C; ++j) {
-            if (a(i, j) != b(i, j)) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
+/// Two models of one plant and delays: A, B and G, which two discretizations compute and round apart,
+/// to a few ulps of each one's largest entry; C, D and H, which no discretization computes, exactly.
 template<size_t NS, size_t NU, size_t NY, size_t NW, size_t NV>
 bool same_model(const StateSpace<NS, NU, NY, double, NW, NV>& a, const StateSpace<NS, NU, NY, double, NW, NV>& b) {
-    return same(a.A, b.A) && same(a.B, b.B) && same(a.C, b.C) && same(a.D, b.D) && same(a.G, b.G) && same(a.H, b.H) && a.Ts == b.Ts;
+    return within_ulps(a.A, b.A, 64.0) && within_ulps(a.B, b.B, 64.0) && within_ulps(a.G, b.G, 64.0) && a.C == b.C && a.D == b.D && a.H == b.H && a.Ts == b.Ts;
 }
 
 /// The true plant, the delayed model itself, driven by u plus a load at the input.
@@ -291,9 +283,9 @@ TEST_SUITE("Delay per channel and on the measurement") {
         CHECK(same_model(*discretize(discrete, kTs, InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, OutputDelay{kTs}), *discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, OutputDelay{kTs})));
         CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs}, DiscretizationMethod::Tustin).success);
         const auto none = *discretize(two_by_two(), kTs, OutputDelay<2>{0.0});
-        CHECK(same(Matrix<3, 3>(none.A.block<3, 3>(0, 0)), discrete.A));
-        CHECK(same(Matrix<2, 3>(none.C.block<2, 3>(0, 0)), discrete.C)); // no delay: the plant's own reading, the delay states unread
-        CHECK(same(none.D, discrete.D));
+        CHECK(within_ulps(Matrix<3, 3>(none.A.block<3, 3>(0, 0)), discrete.A, 64.0)); // two discretizations: to rounding
+        CHECK(Matrix<2, 3>(none.C.block<2, 3>(0, 0)) == discrete.C);                  // no delay: the plant's own reading, the delay states unread
+        CHECK(none.D == discrete.D);
     }
 
     TEST_CASE("refusals: a delay that is negative, not finite or past N·Ts, and a fraction where it cannot be exact") {

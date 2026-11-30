@@ -31,8 +31,10 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -600,9 +602,9 @@ TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = 
     static_assert(std::is_same_v<decltype(by_spec), decltype(by_model)>);
     REQUIRE(by_spec.success);
     REQUIRE(by_model.success);
-    CHECK((by_spec.mpc.H - by_model.mpc.H).norm() == 0.0);
-    CHECK((by_spec.mpc.F_x - by_model.mpc.F_x).norm() == 0.0);
-    CHECK((by_spec.observer.M - by_model.observer.M).norm() == 0.0);
+    CHECK(within_ulps(by_spec.mpc.H, by_model.mpc.H, 64.0)); // two instantiations of one design: to rounding
+    CHECK(within_ulps(by_spec.mpc.F_x, by_model.mpc.F_x, 64.0));
+    CHECK(within_ulps(by_spec.observer.M, by_model.observer.M, 64.0));
 }
 
 TEST_CASE("offset-free MPC rejects an undetectable or unsupported general disturbance model") {
@@ -968,8 +970,8 @@ TEST_CASE("OFMPC is the MPC of an offset-free design, and refuses a design witho
     for (int k = 0; k < 50; ++k) {
         const ColVec<1> y{x(0)};
         const ColVec<1> u = law.step(ColVec{1.0}, y);
-        CHECK(offset_free_law.step(ColVec{1.0}, y)(0) == u(0));
+        CHECK(within_ulps(offset_free_law.step(ColVec{1.0}, y)(0), u(0), 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
         x = plant_step(x, u(0) + 0.2);
     }
-    CHECK(law.disturbance_estimate()(0) == offset_free_law.disturbance_estimate()(0));
+    CHECK(within_ulps(law.disturbance_estimate()(0), offset_free_law.disturbance_estimate()(0), 64.0, 1.0));
 }

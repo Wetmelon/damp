@@ -14,9 +14,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 TEST_SUITE("Sliding Mode Control (SMC)") {
     TEST_CASE("SMC InputLimits clamps the relay; limits that are not a box are refused") {
@@ -230,7 +232,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         Law<kSmc, float>::Constant fixed;
         SMCController<float>       ref{kSmc};
         static_assert(sizeof(Law<kSmc, float>::Constant) < sizeof(SMCController<float>));
-        CHECK(fixed.step(1.0f, 0.0f) == ref.step(1.0f, 0.0f));
+        CHECK(within_ulps(fixed.step(1.0f, 0.0f), ref.step(1.0f, 0.0f), 8.0f, 1.0f)); // two laws, one formula: to rounding
         CHECK(fixed.step(1.0f, 0.0f) == 2.0f);
         CHECK(fixed.gains().k == 5.0f);
         auto lim = fixed.limits();

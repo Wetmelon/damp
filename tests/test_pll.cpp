@@ -68,8 +68,8 @@ TEST_SUITE("Single-Phase PLL") {
             pll.step(input, Ts);
         }
 
-        CHECK(std::isfinite(pll.frequency()));
-        CHECK(std::isfinite(pll.phase()));
+        CHECK(damp::isfinite(pll.frequency()));
+        CHECK(damp::isfinite(pll.phase()));
         CHECK(pll.frequency() <= Fnom * 1.5f); // nominal + max offset
         CHECK(pll.frequency() >= Fnom * 0.5f); // nominal − max offset
         CHECK(pll.phase() >= 0.0f);
