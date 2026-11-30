@@ -46,8 +46,9 @@
  * The QP is fixed-size and allocation-free (Hessian and constraint rows are
  * constant; only the gradient changes with data), solved by the warm-started
  * active-set solver — at steady state the active constraint set barely changes
- * between ticks, so solves are a few iterations. It carries rows for the listed states alone,
- * and with no StateLimits none at all: the solve is the unconstrained minimum. The arrival mean
+ * between ticks, so solves are a few iterations. It carries rows for the listed states alone (and
+ * for d̂ with a disturbance model, skipped until set_limits bounds it), and with neither none at
+ * all: the solve is the unconstrained minimum. The arrival mean
  * is the a-priori prediction of the window start, advanced each tick by one Kalman step over the
  * sample leaving the window, @f$ \bar x \leftarrow A\bigl(\bar x + M(y_0 - C\bar x)\bigr) + B u_0 @f$
  * with the innovation gain M (the filtering prior of Rao et al.). Using the previous solve's
@@ -60,6 +61,14 @@
  * form does. R is the variance of one reading on either. The sampled form takes design::kalman's
  * delays, InputDelay<N>{θ} and OutputDelay<M>{θ}, and either form its MeasuredDisturbance{.Bd}: the
  * window is on the model design::kalman's filter is on (see design::mhe(plant, Ts, noise, opts…)).
+ *
+ * Offset-free, with design::kalman's disturbance model among the options (InputDisturbance,
+ * OutputDisturbance, PlantDisturbance or CustomDisturbance): each window state is [x; d], the
+ * dynamics @f$ x_{k+1} = A x_k + B u_k + B_d d_k @f$, @f$ d_{k+1} = d_k @f$ read through
+ * @f$ y_k = C x_k + C_d d_k @f$, and the walk of d weighted by the inverse of
+ * KalmanNoise::disturbance as the plant's process noise is by Q's, so a reading the model of x
+ * does not explain moves d̂ rather than x̂. Unconstrained, the estimate is design::kalman's filter
+ * on [x; d] with the same options; MHELimits::disturbance bounds d̂ at run time, hard.
  *
  * Feedthrough is not supported (D = 0), matching the MPC. Bounds use the
  * `numeric_limits` sentinels (never infinity; -ffinite-math-only).
@@ -84,6 +93,9 @@
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
  * constexpr auto sampled = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
+ * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
+ * constexpr auto leak = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{});
+ * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  */
 
@@ -160,23 +172,31 @@ struct RecursiveArrival {
 
 /**
  * @brief The limits an MHE takes at run time: the bounds on the states its design's StateLimits
- *        lists, in physical units and in the order of StateLimits::states. One left out is
- *        unbounded, and with no StateLimits state is empty.
+ *        lists, in physical units and in the order of StateLimits::states, and with a disturbance
+ *        model the bounds on the disturbance estimate d̂, in d's units. One left out is unbounded,
+ *        and a field the estimator does not have is empty.
  *
  * The softness (ECR), the weights and the QP budget stay as designed. `auto l = mhe.limits();
  * l.state.lower(0) = …; mhe.set_limits(l);` moves one, as on an MPC (MPCLimits::state). A design's
  * result holds the limits its runtime starts with in the same struct (MHEResult::limits).
  *
+ * @c disturbance means what StateFeedbackLimits::disturbance and MPCLimits::disturbance mean, the
+ * most of a load the estimate takes, and is the runtime's alone (unbounded from the design), but
+ * the window holds it as hard rows on d at every window state rather than clamping d̂ after the
+ * update: the estimate of x is then the one that fits the readings with d̂ inside its bounds.
+ *
  * @tparam NXC States with bounds (the design's StateLimits; 0: none, state empty)
+ * @tparam ND  Disturbance states (the design's disturbance model; 0: none, disturbance empty)
  */
-template<size_t NXC = 0, typename T = double>
+template<size_t NXC = 0, typename T = double, size_t ND = 0>
 struct MHELimits {
-    Bounds<NXC, T> state{}; ///< Bounds on the states the design's StateLimits lists
+    Bounds<NXC, T> state{};       ///< Bounds on the states the design's StateLimits lists
+    Bounds<ND, T>  disturbance{}; ///< Bounds on the disturbance estimate d̂, in d's units (ND > 0): hard rows of the window
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
-    [[nodiscard]] constexpr MHELimits<NXC, U> as() const {
-        return {state.template as<U>()};
+    [[nodiscard]] constexpr MHELimits<NXC, U, ND> as() const {
+        return {state.template as<U>(), disturbance.template as<U>()};
     }
 };
 
@@ -191,10 +211,13 @@ struct MHELimits {
  * (bound sentinels convert safely); it refuses (singular) a Hessian that does not factor in float.
  *
  * The window is on the model the design is on: the plant, then the delay states of a late reading
- * (OutputDelay), NXW = NX + NOD·NY states at each window sample, which it estimates. The delay
- * states of an InputDelay, the inputs applied over the last NID periods, are known: the runtime
- * holds them and the window reads them as inputs after u and the measured d, NUW = NU + NM + NID·NU
- * in all, so they cost the QP nothing. MHE::state() is the model's state, [x; v; late readings].
+ * (OutputDelay), then the disturbance states of a disturbance model, NXW = NX + NOD·NY + ND states
+ * at each window sample, which it estimates. The delay states of an InputDelay, the inputs applied
+ * over the last NID periods, are known: the runtime holds them and the window reads them as inputs
+ * after u and the measured d, NUW = NU + NM + NID·NU in all, so they cost the QP nothing. An
+ * InputDisturbance adds d to u on its way through them, so they are not known then: the window
+ * estimates them after the plant's states (@p HoldsInputDelay false). MHE::state() is the model's
+ * state, [x; v; late readings; d].
  *
  * @tparam NX  Plant states
  * @tparam NU  Plant inputs u
@@ -203,36 +226,46 @@ struct MHELimits {
  * @tparam NID Input delay states per input (InputDelay<NID>; 0: none)
  * @tparam NOD Delay states per output of a late reading (OutputDelay<NOD>; 0: none)
  * @tparam NM  Measured-disturbance inputs after u (MeasuredDisturbance; 0: none)
+ * @tparam ND  Disturbance states of the disturbance model, last in the window (0: none)
+ * @tparam HoldsInputDelay The runtime holds the input delay states and the window reads them as
+ *                         inputs; false when an InputDisturbance rides u through them and the
+ *                         window estimates them
  */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T = double, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0>
+template<
+    size_t NX, size_t NU, size_t NY, size_t NH, typename T = double, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0, size_t ND = 0,
+    bool HoldsInputDelay = true>
 struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM>;
+    using as_t = MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM, ND, HoldsInputDelay>;
 
-    using scalar = T;                                 ///< The scalar of its matrices
-    static constexpr size_t nx = NX;                  ///< Plant states
-    static constexpr size_t nu = NU;                  ///< Plant inputs u
-    static constexpr size_t ny = NY;                  ///< Outputs
-    static constexpr size_t nh = NH;                  ///< Estimation horizon
-    static constexpr size_t nxc = NXC;                ///< Bounded states
-    static constexpr size_t nid = NID;                ///< Input delay states per input
-    static constexpr size_t nod = NOD;                ///< Delay states per output of a late reading
-    static constexpr size_t nm = NM;                  ///< Measured-disturbance inputs
-    static constexpr size_t nxd = NID * NU;           ///< Input delay states, the inputs applied over the last NID periods: held by the runtime
-    static constexpr size_t nxw = NX + (NOD * NY);    ///< States the window estimates at each sample: the plant's, then the late readings'
-    static constexpr size_t nxe = nxw + nxd;          ///< The model's states, [x; v; late readings]: what MHE::state() returns
-    static constexpr size_t nut = NU + NM;            ///< Inputs the runtime takes, [u; d]
-    static constexpr size_t nuw = nut + nxd;          ///< Inputs the window reads: u, d, then the input delay states
-    static constexpr size_t NV = nxw * (NH + 1);      ///< Window states
-    static constexpr size_t NS = (NXC > 0) ? 1 : 0;   ///< Slack ε of the soft rows: one with a StateLimits, none without
-    static constexpr size_t NZ = NV + NS;             ///< QP decision variables: the window states, then ε
-    static constexpr size_t NIB = 2 * NXC * (NH + 1); ///< Box rows: the listed states' upper rows, then their lower ones, at every window state
-    static constexpr size_t NI = NIB + NS;            ///< QP constraint rows: the box rows, then ε ≥ 0
+    using scalar = T;                                                ///< The scalar of its matrices
+    static constexpr size_t nx = NX;                                 ///< Plant states
+    static constexpr size_t nu = NU;                                 ///< Plant inputs u
+    static constexpr size_t ny = NY;                                 ///< Outputs
+    static constexpr size_t nh = NH;                                 ///< Estimation horizon
+    static constexpr size_t nxc = NXC;                               ///< Bounded states
+    static constexpr size_t nid = NID;                               ///< Input delay states per input
+    static constexpr size_t nod = NOD;                               ///< Delay states per output of a late reading
+    static constexpr size_t nm = NM;                                 ///< Measured-disturbance inputs
+    static constexpr size_t nd = ND;                                 ///< Disturbance states, last in the window
+    static constexpr bool   holds_input_delay = HoldsInputDelay;     ///< The runtime holds the input delay states (false: the window estimates them)
+    static constexpr size_t nxd = HoldsInputDelay ? (NID * NU) : 0;  ///< Input delay states held by the runtime, the inputs applied over the last NID periods
+    static constexpr size_t nxe = NX + (NID * NU) + (NOD * NY) + ND; ///< The model's states, [x; v; late readings; d]: what MHE::state() returns
+    static constexpr size_t nxw = nxe - nxd;                         ///< States the window estimates at each sample: the model's but the held ones
+    static constexpr size_t nut = NU + NM;                           ///< Inputs the runtime takes, [u; d]
+    static constexpr size_t nuw = nut + nxd;                         ///< Inputs the window reads: u, d, then the input delay states held
+    static constexpr size_t NV = nxw * (NH + 1);                     ///< Window states
+    static constexpr size_t NS = (NXC > 0) ? 1 : 0;                  ///< Slack ε of the soft rows: one with a StateLimits, none without
+    static constexpr size_t NZ = NV + NS;                            ///< QP decision variables: the window states, then ε
+    static constexpr size_t NIB = 2 * NXC * (NH + 1);                ///< Box rows: the listed states' upper rows, then their lower ones, at every window state
+    static constexpr size_t NDB = 2 * ND * (NH + 1);                 ///< Rows on d̂, hard: its upper rows, then its lower ones, at every window state
+    static constexpr size_t NI = NIB + NDB + NS;                     ///< QP constraint rows: the box rows, the rows on d̂, then ε ≥ 0
+    static_assert(HoldsInputDelay || (ND == NU && NID > 0), "Only an InputDisturbance on a delayed input puts the input delay states in the window.");
 
     Matrix<NZ, NZ, T>        H{};                                           ///< Window QP Hessian (positive definite), 2ρ_ε on ε
-    Matrix<NI, NZ, T>        A_con{};                                       ///< Box rows on the scaled listed states, −V on ε, then −ε ≤ 0
-    ColVec<NI, T>            b_bound{};                                     ///< The scaled bounds [upper…; −lower…; 0] (sentinel rows disabled)
+    Matrix<NI, NZ, T>        A_con{};                                       ///< Box rows on the scaled listed states, −V on ε, rows on d̂, then −ε ≤ 0
+    ColVec<NI, T>            b_bound{};                                     ///< The scaled bounds [upper…; −lower…; d̂'s upper…; −lower…; 0] (sentinel rows disabled)
     Matrix<nxw, nxw, T>      M_a{};                                         ///< 2·P∞⁻¹ (arrival gradient map)
     Matrix<nxw, NY, T>       M_cy{};                                        ///< 2·CᵀR⁻¹ (measurement gradient map)
     Matrix<nxw, nuw, T>      M_qu{};                                        ///< 2·Q⁻¹B (process gradient map, next state)
@@ -246,7 +279,7 @@ struct [[nodiscard]] MHEResult {
     Matrix<nxw, nxw, T>      arrival_factor{};                              ///< Lower-triangular factor of P∞ = S Sᵀ: the arrival covariance a RecursiveArrival starts from
     Matrix<nxw, nxw, T>      process_factor{};                              ///< Lower-triangular factor of the window's process covariance Q (the recursive arrival's time update)
     Matrix<NY, NY, T>        reading_factor{};                              ///< Lower-triangular factor of the window's reading covariance R (its measurement update)
-    MHELimits<NXC, T>        limits{};                                      ///< The limits in force: the design's, or the last set_limits
+    MHELimits<NXC, T, ND>    limits{};                                      ///< The limits in force: the design's (d̂ unbounded), or the last set_limits
     damp::array<size_t, NXC> states{};                                      ///< The bounded states (StateLimits::states), the plant's
     ColVec<NXC, T>           lower_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the limits.state.lower rows (0: hard)
     ColVec<NXC, T>           upper_ecr = Matrix<NXC, 1, T>::constant(T{1}); ///< Softness of the limits.state.upper rows (0: hard)
@@ -306,17 +339,22 @@ namespace detail {
 
 /**
  * @brief Write the box rows of the window QP's bound vector from @p lim with the design's scales:
- *        the listed states' upper rows, then their lower ones, at every window state. The design
- *        writes the first, set_limits each one after.
+ *        the listed states' upper rows, then their lower ones, then d̂'s (unscaled), at every window
+ *        state. The design writes the first, set_limits each one after.
  */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM>
-constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>& art, const design::MHELimits<NXC, T>& lim) {
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM, size_t ND, bool HID>
+constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>& art, const design::MHELimits<NXC, T, ND>& lim) {
     constexpr size_t lower_rows = NXC * (NH + 1);
+    constexpr size_t d_rows = design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>::NIB; // d̂'s upper rows, then its lower ones
     for (size_t k = 0; k <= NH; ++k) {
         for (size_t j = 0; j < NXC; ++j) {
             const T s = art.scale_x(j);
             art.b_bound((k * NXC) + j) = design::detail::scaled_bound(lim.state.upper(j), s);
             art.b_bound(lower_rows + (k * NXC) + j) = design::detail::scaled_bound(-lim.state.lower(j), s);
+        }
+        for (size_t i = 0; i < ND; ++i) {
+            art.b_bound(d_rows + (k * ND) + i) = lim.disturbance.upper(i);
+            art.b_bound(d_rows + (ND * (NH + 1)) + (k * ND) + i) = -lim.disturbance.lower(i);
         }
     }
 }
@@ -397,8 +435,8 @@ namespace detail {
 using ::damp::detail::mhe_box_bounds;
 using ::damp::detail::window_covariance;
 
-/** @brief The options design::mhe takes after the noise: limits, a QP budget, the delays, a measured disturbance, the arrival's recursion. */
-using mhe_options = option_set<kind::StateLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::MeasuredDisturbance, kind::ArrivalCost>;
+/** @brief The options design::mhe takes after the noise: limits, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion. */
+using mhe_options = option_set<kind::StateLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::ArrivalCost>;
 
 /** @brief The slack penalty ρ_ε of an MHE's soft rows: 10⁵, MPCWeights::ecr_weight's default. */
 template<typename T>
@@ -450,9 +488,10 @@ template<size_t NX, size_t NXC, typename T>
 }
 
 /**
- * @brief The window's model: the states it estimates (the plant's, then the late readings'), its
- *        inputs (u, the measured d, then the input delay states it reads), its reading, and the
- *        noise on them as covariances, before the window regularizes them (window_covariance).
+ * @brief The window's model: the states it estimates (the plant's, then the late readings', then a
+ *        disturbance model's), its inputs (u, the measured d, then the input delay states it
+ *        reads), its reading, and the noise on them as covariances, before the window regularizes
+ *        them (window_covariance).
  */
 template<size_t NXW, size_t NUW, size_t NY, typename T>
 struct MHEWindow {
@@ -467,11 +506,13 @@ struct MHEWindow {
 /**
  * @brief The window of a model of NXE states whose @p NXD input delay states start at @p NXP (the
  *        plant's states): those columns of A become inputs after u and the measured channel @p Bm,
- *        and the rest, the plant then a late reading's delay states, are the window's.
+ *        and the rest, the plant, a late reading's delay states, then a disturbance model's d, are
+ *        the window's.
  *
  * An input delay state holds a command already sent, with no noise and nothing that moves it but
  * the next command, so the window reads it rather than estimating it; its rows of A, B and the noise
  * are dropped, and the reading has none on it (C's columns there are the plant's D, zero for MHE).
+ * With @p NXD = 0 (an InputDisturbance adds d to u on its way through them) the window is the model.
  */
 template<size_t NXP, size_t NXD, size_t NXE, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NM>
 [[nodiscard]] constexpr MHEWindow<NXE - NXD, NU + NM + NXD, NY, T> mhe_window_of(
@@ -540,15 +581,18 @@ constexpr void mhe_hessian(Result& art, const Matrix<NXW, NXW, T>& A, const Matr
 }
 
 /**
- * @brief The rows on the listed states, scaled by their range, at every window state: x_i/s_i ≤ upper/s_i + V⁺ε,
- *        −x_i/s_i ≤ −lower/s_i + V⁻ε, then −ε ≤ 0. None without a StateLimits.
+ * @brief The rows of the window QP, at every window state: on the listed states, scaled by their
+ *        range, x_i/s_i ≤ upper/s_i + V⁺ε and −x_i/s_i ≤ −lower/s_i + V⁻ε; on a disturbance model's
+ *        d, hard, d_i ≤ upper and −d_i ≤ −lower; then −ε ≤ 0. None without a StateLimits or a
+ *        disturbance model, and the rows on d̂ unbounded (skipped) until set_limits bounds them.
  */
 template<typename Result>
-constexpr void mhe_state_rows(Result& art) {
+constexpr void mhe_rows(Result& art) {
+    using T = Result::scalar;
     constexpr size_t NXC = Result::nxc;
+    constexpr size_t ND = Result::nd;
+    constexpr size_t NH = Result::nh;
     if constexpr (NXC > 0) {
-        using T = Result::scalar;
-        constexpr size_t NH = Result::nh;
         constexpr size_t lower_rows = NXC * (NH + 1);
         for (size_t j = 0; j < NXC; ++j) {
             art.scale_x(j) = scale_from_range(art.limits.state.lower(j), art.limits.state.upper(j));
@@ -563,15 +607,24 @@ constexpr void mhe_state_rows(Result& art) {
                 art.A_con(lower_rows + hi, Result::NV) = -art.lower_ecr(j);
             }
         }
-        art.A_con(Result::NIB, Result::NV) = T{-1};
-        art.b_bound(Result::NIB) = T{0};
-        mhe_box_bounds(art, art.limits);
+        art.A_con(Result::NIB + Result::NDB, Result::NV) = T{-1};
+        art.b_bound(Result::NIB + Result::NDB) = T{0};
     }
+    for (size_t k = 0; k <= NH; ++k) {
+        for (size_t i = 0; i < ND; ++i) {
+            const size_t col = (k * Result::nxw) + (Result::nxw - ND) + i; // d, last in the window state
+            const size_t hi = Result::NIB + (k * ND) + i;
+            art.A_con(hi, col) = T{1};
+            art.A_con(hi + (ND * (NH + 1)), col) = T{-1};
+        }
+    }
+    mhe_box_bounds(art, art.limits);
 }
 
 /**
  * @brief The window QP of @p art on the window's model @p w: its weights, the arrival filter, the
- *        gradient maps, the factors a RecursiveArrival runs on, and the rows on the listed states.
+ *        gradient maps, the factors a RecursiveArrival runs on, and the rows on the listed states
+ *        and on d̂.
  */
 template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 [[nodiscard]] constexpr Result mhe_window(Result art, const MHEWindow<NXW, NUW, NY, T>& w) {
@@ -615,7 +668,7 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     art.process_factor = *Gamma;
     art.reading_factor = *Lr;
 
-    mhe_state_rows(art);
+    mhe_rows(art);
 
     if (!mat::cholesky(art.H)) {
         return set_status(art, DesignStatus::singular);
@@ -624,10 +677,10 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
 }
 
 /**
- * @brief design::mhe on the discrete @p model a filter design is on (the plant's own, or
- *        sampled_filter_model()'s, its delay states after the plant's), its noise inputs G and H
- *        given (noise_model), a measured disturbance's channel @p Bm on it: the checks, then the
- *        window (mhe_window_of, mhe_window).
+ * @brief design::mhe on the discrete @p model a filter design is on (mhe_filter_model(): the plant's
+ *        own, or sampled_filter_model()'s, its delay states after the plant's, then a disturbance
+ *        model's d), its noise inputs G and H given (noise_model), a measured disturbance's channel
+ *        @p Bm on it: the checks, then the window (mhe_window_of, mhe_window).
  *
  * @param feedthrough_free The plant has no feedthrough, D = 0 (a delayed model holds the plant's D
  *                         in its C on the input delay states)
@@ -643,9 +696,9 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
     bool                                      recursive
 ) {
     static_assert(Result::nh >= 1, "The estimation window must cover at least two states.");
-    static_assert(NXE == Result::nxe && NM == Result::nm && NU == Result::nu, "The model is the design's: the plant, then its delay states.");
+    static_assert(NXE == Result::nxe && NM == Result::nm && NU == Result::nu, "The model is the design's: the plant, its delay states, then d.");
     Result art{};
-    art.limits = set.limits;
+    art.limits.state = set.limits.state; // d̂ unbounded: the runtime's limit
     art.states = set.states;
     art.lower_ecr = set.lower_ecr;
     art.upper_ecr = set.upper_ecr;
@@ -673,24 +726,75 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
     return mhe_window(art, mhe_window_of<Result::nx, Result::nxd>(model, noise, *Bm));
 }
 
-/** @brief The result of design::mhe<NH> on a plant of NX states, NU inputs and NY outputs, with @p Opts. */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, typename... Opts>
+/**
+ * @brief Whether the runtime of design::mhe with @p Opts holds the input delay states: always but
+ *        when an InputDisturbance adds d to u on its way through them, which the window estimates.
+ */
+template<typename... Opts>
+inline constexpr bool mhe_holds_input_delay = !(instance_of<option_t<kind::Disturbance, NoDisturbance, Opts...>, InputDisturbance> && (input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>> > 0));
+
+/** @brief The result of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs and NW columns of G (0: none named), with @p Opts. */
+template<size_t NX, size_t NU, size_t NY, size_t NW, size_t NH, typename T, typename... Opts>
 using mhe_result_t = MHEResult<
     NX, NU, NY, NH, T, listed_by<kind::StateLimits, Opts...>, input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>>,
-    output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>, option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs>;
+    output_delay_states<PlantDelays<NoDelay, option_t<kind::OutputDelay, NoDelay, Opts...>>>, option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs,
+    disturbance_states_in<NX, NU, NY, NW, Opts...>, mhe_holds_input_delay<Opts...>>;
+
+/**
+ * @brief The discrete model design::mhe's window is on and its noise, those design::kalman's filter
+ *        is on with the same options: the plant's own (@p D plant, which mhe_on_model checks),
+ *        sampled_filter_model()'s at @p Ts, and with a disturbance model @p spec
+ *        disturbance_filter_model()'s on [x; d].
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, typename Delay>
+[[nodiscard]] constexpr auto mhe_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const KalmanNoise<NW, NV, T, ND>& noise, const Spec& spec, const Delay& delay) {
+    if constexpr (ND > 0) {
+        return disturbance_filter_model<D>(sys, Ts, noise, spec, delay);
+    } else if constexpr (D == Domain::plant) {
+        static_cast<void>(Ts);
+        static_cast<void>(spec);
+        static_cast<void>(delay);
+        return FilterModel<NX, NU, NY, T, NW, NV>{.sys = sys, .noise = noise};
+    } else {
+        static_cast<void>(spec);
+        return sampled_filter_model(sys, Ts, noise, delay);
+    }
+}
+
+/** @brief A measured disturbance's channel on the model before d (measured_channel), on the model with @p ND disturbance states after: none on d's rows, which it does not move. */
+template<size_t ND, size_t NXE, size_t NM, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NXE + ND, NM, T>> on_disturbance_model(const damp::optional<Matrix<NXE, NM, T>>& Bm) {
+    if (!Bm) {
+        return damp::nullopt;
+    }
+    Matrix<NXE + ND, NM, T> out{};
+    for (size_t r = 0; r < NXE; ++r) {
+        for (size_t c = 0; c < NM; ++c) {
+            out(r, c) = (*Bm)(r, c);
+        }
+    }
+    return out;
+}
 
 /** @brief design::mhe with its @p noise and its trailing options, in the plant's own domain (@p D plant) or at @p Ts. */
 template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr mhe_result_t<NX, NU, NY, NH, T, Opts...> mhe_with(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const plant_noise<NX, NY, T, NW, NV>&    noise,
+[[nodiscard]] constexpr mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe_with(
+    const StateSpace<NX, NU, NY, T, NW, NV>&         sys,
+    T                                                Ts,
+    const noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise,
     const Opts&... opts
 ) {
-    mhe_options::check<Opts...>();
-    using Result = mhe_result_t<NX, NU, NY, NH, T, Opts...>;
+    static_assert(
+        option_count<kind::KalmanNoise, Opts...> == 0,
+        "mhe takes its noise once, as the argument after the plant (and Ts): mhe<NH>(plant, Ts, {.process = ..., .measurement = ...}, opts...)."
+    );
+    if constexpr (option_count<kind::KalmanNoise, Opts...> == 0) {
+        mhe_options::check<Opts...>();
+    }
+    using Result = mhe_result_t<NX, NU, NY, NW, NH, T, Opts...>;
     using Measured = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>;
-    constexpr bool kModelFits = check_delays<D, Opts...>() && damp::is_same_v<Measured, MeasuredDisturbance<NX, Measured::inputs, T>>; // measured_of says why not
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, Opts...>()
+                             && damp::is_same_v<Measured, MeasuredDisturbance<NX, Measured::inputs, T>>; // measured_of says why not
     const auto     set = mhe_state_set<T>(opts...);
     const auto     budget = mhe_budget_of<Result>(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
@@ -706,15 +810,34 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         static_cast<void>(delay);
         static_cast<void>(no_feedthrough);
         return Result{}; // the message says why: nothing further
-    } else if constexpr (D == Domain::plant) {
-        const auto& model = noise_model(sys);
-        return mhe_on_model<Result>(model, noise, measured_channel<D>(sys, Ts, measured, delay), no_feedthrough, set, budget, kRecursive);
     } else {
-        const auto m = sampled_filter_model(noise_model(sys), Ts, noise, delay);
+        const auto m = mhe_filter_model<D>(noise_model(sys), Ts, noise, option<kind::Disturbance>(NoDisturbance{}, opts...), delay);
         if (m.status != DesignStatus::ok) {
-            return refused<Result>(m.status); // a discrete plant, a bad Ts, a non-finite entry, a delay discretize refuses or an overflow
+            return refused<Result>(m.status); // a bad plant or Ts, a non-finite entry, a delay discretize refuses, an overflow or an augment not detectable
         }
-        return mhe_on_model<Result>(m.sys, m.noise, measured_channel<D>(sys, Ts, measured, delay), no_feedthrough, set, budget, kRecursive);
+        const auto Bm = on_disturbance_model<Result::nd>(measured_channel<D>(sys, Ts, measured, delay));
+        return mhe_on_model<Result>(m.sys, m.noise, Bm, no_feedthrough, set, budget, kRecursive);
+    }
+}
+
+/**
+ * @brief The compile error of a design::mhe call whose argument after the plant (and Ts) is not the
+ *        noise the plant takes: a KalmanNoise of another size, or something else where the noise
+ *        goes (an option, or nothing), as design::kalman's (refuse_kalman_noise).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
+consteval void refuse_mhe_noise() {
+    if constexpr (OptionOf<Noise, kind::KalmanNoise>) {
+        static_assert(
+            damp::is_same_v<Noise, noise_for<NX, NU, NY, T, NW, NV, Opts...>>,
+            "The KalmanNoise is sized to the plant: .process NX x NX (or the columns of G when the plant names them), .measurement NY x NY, "
+            "and with a disturbance model .disturbance ND x ND (its states), in the plant's scalar. Bare braces take that size: mhe<NH>(plant, Ts, {.process = ..., .measurement = ...})."
+        );
+    } else {
+        static_assert(
+            OptionOf<Noise, kind::KalmanNoise>,
+            "mhe takes its noise as the argument after the plant (and Ts), sized from the plant: mhe<NH>(plant, Ts, {.process = ..., .measurement = ...}, opts...)."
+        );
     }
 }
 
@@ -739,46 +862,84 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
  * | … plus StateLimits{.states, .lower, .upper} | the same, the states it lists bounded at every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end) |
  * | … plus QPIterations{n} | the same, its QP capped at n iterations a tick |
  * | … plus MeasuredDisturbance{.Bd} | the same, d a known input after u: step(y, [u; d]) |
+ * | … plus a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) | the window on [x; d], d a random walk of noise.disturbance: offset-free, as design::kalman's filter on [x; d]; d̂ bounded at run time (MHELimits::disturbance) |
  * | … plus RecursiveArrival{} | the same, the arrival weight propagated each tick from P∞ or set_initial_state(x0, P0)'s P₀ |
  * | mhe<NH>(plant, Ts, noise, InputDelay<N>{θ}, OutputDelay<M>{θ}) | the same on the delayed model, its delay states carried (the sampled form) |
  *
- * The plant and the noise are positional, so braces size the noise from the plant:
- * `mhe<4>(tank, {.process = 1e-4, .measurement = 1e-3})`. The rest trails as options, at most
- * one of each kind, in any order: the limits on the states (none: no rows), the QP budget
- * (none: 10·(NZ + NI), the window QP's variables and rows), a measured disturbance, and the
- * arrival's recursion (none: P∞⁻¹, constant). A delay among this form's options does not compile:
- * a delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
+ * The plant and the noise are positional, so braces size the noise from the plant and the
+ * disturbance model: `mhe<4>(tank, {.process = 1e-4, .measurement = 1e-3})`. The rest trails as
+ * options, at most one of each kind, in any order: the limits on the states (none: no rows), the QP
+ * budget (none: 10·(NZ + NI), the window QP's variables and rows), a disturbance model, a measured
+ * disturbance, and the arrival's recursion (none: P∞⁻¹, constant). A delay among this form's
+ * options does not compile: a delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
+ *
+ * A disturbance model is design::kalman's, through the same checks and with the same messages, and
+ * the window is on the model design::kalman's filter is on (disturbance_filter_model): ND
+ * disturbance states after the plant's, @f$ d_{k+1} = d_k + w_k @f$ entering the state through B_d
+ * and the readings through C_d (InputDisturbance: B and D; OutputDisturbance: 0 and I;
+ * PlantDisturbance: G and H; CustomDisturbance: its own), [A, B_d; 0, I] read through [C, C_d],
+ * each window state holding [x; d]. The walk's covariance is @c noise.disturbance (per step here), so the window
+ * weights a move of d by its inverse, as it does the plant's process noise, and the arrival weight
+ * is the inverse of P∞ on [x; d]: unconstrained, the estimate is that filter's, d̂ included, and an
+ * offset the plant's model does not explain goes to d̂ rather than to x̂. The augment must be
+ * detectable, rank [A − I, B_d; C, C_d] = NX + ND (so ND ≤ NY, else it does not compile), and a
+ * @c noise.disturbance that is not positive definite is refused (bad_weights). A StateLimits lists
+ * the plant's states only, never d. The window carries rows on d̂ at every window state, hard and
+ * unbounded from the design, which MHE::set_limits() bounds (MHELimits::disturbance): the most of a
+ * load the estimate takes, as an OFLQG's or an OFMPC's, and the estimate of x the one that fits the
+ * readings with d̂ inside them.
  *
  * Status: invalid_sample_time if the plant is not discrete (a continuous one takes
  * mhe(plant, Ts, …)); bad_weights on a non-finite model, noise or measured-channel entry, a
- * feedthrough D ≠ 0, a zero covariance or a negative or non-finite ECR; invalid_parameter on a
- * StateLimits index past the plant's states or listed twice, an end NaN or ±Inf, lower > upper, or
- * a QPIterations{0}; design::kalman's status if the arrival filter fails; singular if P∞ or the
- * window Hessian is not positive definite.
+ * feedthrough D ≠ 0, a zero covariance or a negative or non-finite ECR; not_detectable on a
+ * disturbance augment that is not; invalid_parameter on a StateLimits index past the plant's states
+ * or listed twice, an end NaN or ±Inf, lower > upper, or a QPIterations{0}; design::kalman's status
+ * if the arrival filter fails; singular if P∞ or the window Hessian is not positive definite.
  *
  * Q is the trust in the model (smaller = dynamics enforced harder); R the trust in the
  * sensor — the same covariances a Kalman filter design uses, and a good design reuses exactly
  * those numbers.
  *
  * @see StateLimits, QPIterations, RecursiveArrival, damp::MHE, design::kalman
+ * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
+ *      2003), AIChE Journal 49(2)
+ * @see "Model Predictive Control: Theory, Computation, and Design" (Rawlings, Mayne & Diehl, 2017),
+ *      §1.5.2: the disturbance model and its estimator for offset-free control
  *
  * @tparam NH     Estimation horizon (window covers NH+1 states / measurements)
  * @param plant   Discrete-time plant (Ts > 0, D = 0); G and H carry the noise
- * @param noise   Process-noise covariance Q per step (NW × NW) and measurement-noise variance R
- *                of one reading (NV × NV), positive semidefinite
+ * @param noise   KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
+ *                options: process-noise covariance Q per step (NW × NW), measurement-noise variance
+ *                R of one reading (NV × NV), positive semidefinite, and with a disturbance model
+ *                the covariance of d's walk per step (ND × ND, positive definite)
  * @param opts    In any order: StateLimits{.states, .lower, .upper}, the limits on the states it
- *                lists (soft by default); QPIterations{n}, the per-tick QP budget;
- *                MeasuredDisturbance{.Bd}, a disturbance read each tick (B_d per step);
- *                RecursiveArrival{}, the arrival weight propagated each tick
+ *                lists (soft by default); QPIterations{n}, the per-tick QP budget; a disturbance
+ *                model, the window on [x; d]; MeasuredDisturbance{.Bd}, a disturbance read each tick
+ *                (B_d per step); RecursiveArrival{}, the arrival weight propagated each tick
  * @return MHEResult: deploy with `MHE estimator{res}`
  */
 template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NH, T, Opts...> mhe(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      plant,
-    const detail::plant_noise<NX, NY, T, NW, NV>& noise,
+[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(
+    const StateSpace<NX, NU, NY, T, NW, NV>&                 plant,
+    const detail::noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise,
     const Opts&... opts
 ) {
     return detail::mhe_with<detail::Domain::plant, NH>(plant, T{0}, noise, opts...);
+}
+
+/**
+ * @brief Refuses a design::mhe call whose argument after the plant is not the plant's noise: a
+ *        KalmanNoise of another size (one without the disturbance model's .disturbance, say), or
+ *        an option where the noise goes. Does not compile.
+ */
+template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
+    requires(!damp::is_arithmetic_v<Noise> && !damp::is_same_v<Noise, detail::noise_for<NX, NU, NY, T, NW, NV, Opts...>>)
+constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& noise, const Opts&... opts) {
+    detail::refuse_mhe_noise<NX, NU, NY, T, NW, NV, Noise, Opts...>();
+    static_cast<void>(plant);
+    static_cast<void>(noise);
+    (static_cast<void>(opts), ...);
+    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
 }
 
 /**
@@ -812,6 +973,15 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * - A measured disturbance (MeasuredDisturbance{.Bd}, B_d continuous) is ZOH'd with the plant,
  *   none on the input's delay states, on a late reading's what the plant moved under it until the
  *   reading was taken: a known input after u.
+ * - A disturbance model is design::kalman(plant, Ts, …)'s: B_d continuous (a CustomDisturbance's)
+ *   ZOH'd with the plant, @c noise.disturbance the density of d's walk, and the noise on [x; d] one
+ *   period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). On a late reading, d
+ *   reaches it as it was when the reading was taken. An InputDisturbance adds d to u, which the
+ *   model carries through the input's delay states, so with an InputDelay they hold u + d and are
+ *   not known: the window estimates them, after the plant's states (MHEResult::holds_input_delay
+ *   false), and as a late reading's shift they hold no noise of their own, so such a design does
+ *   not deploy in float. A load on the plant itself, CustomDisturbance{.Bd = plant.B} or
+ *   PlantDisturbance, leaves them held, the QP the size of the plant's.
  *
  * A StateLimits indexes the plant's states only, and bounds them at every window state: the
  * delay states are commands already sent or readings already taken, not states with physical
@@ -831,19 +1001,45 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * @tparam NH     Estimation horizon (window covers NH+1 states / measurements)
  * @param plant   Continuous-time plant (Ts = 0, D = 0); G and H carry the noise
  * @param Ts      Sample period [s]
- * @param noise   Process-noise density Q (NW × NW) and measurement-noise variance R of one
- *                reading (NV × NV), positive semidefinite
+ * @param noise   KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
+ *                options: process-noise density Q (NW × NW), measurement-noise variance R of one
+ *                reading (NV × NV), positive semidefinite, and with a disturbance model the
+ *                density of d's walk (ND × ND, positive definite)
  * @param opts    As the discrete form's (B_d continuous), and InputDelay<N>{θ}, OutputDelay<M>{θ}
  * @return MHEResult: deploy with `MHE estimator{res}`
  */
 template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NH, T, Opts...> mhe(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      plant,
-    damp::type_identity_t<T>                      Ts,
-    const detail::plant_noise<NX, NY, T, NW, NV>& noise,
+[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(
+    const StateSpace<NX, NU, NY, T, NW, NV>&                 plant,
+    damp::type_identity_t<T>                                 Ts,
+    const detail::noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise,
     const Opts&... opts
 ) {
     return detail::mhe_with<detail::Domain::sampled, NH>(plant, Ts, noise, opts...);
+}
+
+/**
+ * @brief Refuses a sampled design::mhe call whose argument after Ts is not the plant's noise: a
+ *        KalmanNoise of another size, or an option where the noise goes. Does not compile.
+ */
+template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
+    requires(!damp::is_same_v<Noise, detail::noise_for<NX, NU, NY, T, NW, NV, Opts...>>)
+constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Noise& noise, const Opts&... opts) {
+    detail::refuse_mhe_noise<NX, NU, NY, T, NW, NV, Noise, Opts...>();
+    static_cast<void>(plant);
+    static_cast<void>(Ts);
+    static_cast<void>(noise);
+    (static_cast<void>(opts), ...);
+    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
+}
+
+/** @brief Refuses design::mhe<NH>(plant, Ts) with no noise. Does not compile. */
+template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts) {
+    detail::refuse_mhe_noise<NX, NU, NY, T, NW, NV, NoDisturbance>(); // no noise where the noise goes
+    static_cast<void>(plant);
+    static_cast<void>(Ts);
+    return MHEResult<NX, NU, NY, NH, T>{};
 }
 
 } // namespace design
@@ -865,15 +1061,20 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * — early estimates simply assume the system was at rest at the first measurement. Seed
  * set_initial_state() beforehand when a better prior is available.
  *
- * state() is the estimate on the design's model, [x; v; late readings]: after update the window's
- * last state, after predict its prediction A x̂ + B u, as KalmanFilter's. A QP that gives no
- * estimate (last_status() neither Success nor MaxIterations: infeasible, degenerate, a reading that
- * is not finite) leaves the prediction standing, and the window moves on with it as its last state.
- * The delay states of an InputDelay are the inputs applied, which predict shifts in; a late
- * reading's are estimated in the window. The smoothed window states are available via
- * window_state() — index 0 is the oldest, NH the current estimate. limits() and set_limits() read
- * and move the bounds on the listed states at run time (design::MHELimits), and last_slack()
- * reports how far the last solve relaxed the soft ones.
+ * state() is the estimate on the design's model, [x; v; late readings; d]: after update the
+ * window's last state, after predict its prediction A x̂ + B u, as KalmanFilter's. A QP that gives
+ * no estimate (last_status() neither Success nor MaxIterations: infeasible, degenerate, a reading
+ * that is not finite) leaves the prediction standing, and the window moves on with it as its last
+ * state. The delay states of an InputDelay are the inputs applied, which predict shifts in (the
+ * window's to estimate when an InputDisturbance adds d to them); a late reading's are estimated in
+ * the window. The smoothed window states are available via window_state() — index 0 is the oldest,
+ * NH the current estimate. limits() and set_limits() read and move the bounds on the listed states
+ * and on d̂ at run time (design::MHELimits), and last_slack() reports how far the last solve
+ * relaxed the soft ones.
+ *
+ * With a disturbance model the window estimates d with x, and disturbance_estimate() reads d̂,
+ * the last ND entries of state(). The estimate is absolute, as KalmanFilter's on [x; d]: there is
+ * no target anchor, which a law holds (an OFLQG's or OFMPC's FixedGainObserver).
  *
  * The arrival step, the Kalman step on the sample leaving the window, refuses a departing input
  * that is not finite (the arrival holds) and a reading that is not finite (the prediction stands),
@@ -888,27 +1089,30 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * @tparam NID    Input delay states per input (InputDelay<NID>; 0: none)
  * @tparam NOD    Delay states per output of a late reading (OutputDelay<NOD>; 0: none)
  * @tparam NM     Measured-disturbance inputs after u (0: none)
+ * @tparam ND     Disturbance states of the design's disturbance model, last in the estimate (0: none)
+ * @tparam HoldsInputDelay The input delay states are held, not estimated (false: an InputDisturbance rides them)
  * @tparam Solver The QP solver (default: the warm-started active set of the design's QP)
  *
  * @see design::mhe, KalmanFilter for the unconstrained equivalent
  */
 template<
-    size_t NX, size_t NU, size_t NY, size_t NH, typename T = float, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0,
+    size_t NX, size_t NU, size_t NY, size_t NH, typename T = float, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0, size_t ND = 0,
+    bool HoldsInputDelay = true,
     typename Solver = design::WarmStartActiveSetSolver<
-        design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>::NZ, design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>::NI, T>>
+        design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HoldsInputDelay>::NZ, design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HoldsInputDelay>::NI, T>>
     requires damp::is_floating_point_v<T>
 class MHE {
 public:
-    using Result = design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>; ///< The design it runs
-    using Limits = design::MHELimits<NXC, T>;                               ///< What limits() returns and set_limits() takes
-    static constexpr size_t NV = Result::NV;                                ///< Window states
-    static constexpr size_t NZ = Result::NZ;                                ///< QP decision variables
-    static constexpr size_t NI = Result::NI;                                ///< QP constraint rows
-    static constexpr size_t NXE = Result::nxe;                              ///< The estimate's states: the plant, the input delay states, the late readings
-    static constexpr size_t NUT = Result::nut;                              ///< The input predict() and step() take, [u; d]
-    static constexpr size_t NXW = Result::nxw;                              ///< States the window estimates at each sample: the plant's, then the late readings'
-    static constexpr size_t NXD = Result::nxd;                              ///< Input delay states, which the estimator holds
-    static constexpr size_t NUW = Result::nuw;                              ///< Inputs the window reads, [u; d; v]
+    using Result = design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HoldsInputDelay>; ///< The design it runs
+    using Limits = design::MHELimits<NXC, T, ND>;                                                ///< What limits() returns and set_limits() takes
+    static constexpr size_t NV = Result::NV;                                                     ///< Window states
+    static constexpr size_t NZ = Result::NZ;                                                     ///< QP decision variables
+    static constexpr size_t NI = Result::NI;                                                     ///< QP constraint rows
+    static constexpr size_t NXE = Result::nxe;                                                   ///< The estimate's states: the plant, the input delay states, the late readings, d
+    static constexpr size_t NUT = Result::nut;                                                   ///< The input predict() and step() take, [u; d]
+    static constexpr size_t NXW = Result::nxw;                                                   ///< States the window estimates at each sample: the plant's, the input delay states when not held, the late readings', d
+    static constexpr size_t NXD = Result::nxd;                                                   ///< Input delay states, which the estimator holds
+    static constexpr size_t NUW = Result::nuw;                                                   ///< Inputs the window reads, [u; d; v]
 
     constexpr MHE() = default;
     /**
@@ -941,8 +1145,8 @@ public:
      *        after an event that moved the state by an amount @p P0 describes)
      *
      * P₀'s block on the window's states is taken as the design takes its noise, P₀ + δ I with
-     * δ = √ε·max diag(P₀), and factored; the input delay states are the inputs applied, known
-     * exactly, and their rows and columns are not read.
+     * δ = √ε·max diag(P₀), and factored; the input delay states the runtime holds are the inputs
+     * applied, known exactly, and their rows and columns are not read.
      *
      * @return false, and nothing changed, on a steady-state arrival (no RecursiveArrival: its weight
      *         is P∞⁻¹), on an estimator that is not valid(), or when that block is not positive
@@ -1021,7 +1225,7 @@ public:
                 z(NV - NXW + i) = prediction(i);
             }
         }
-        if constexpr (NXC > 0) {
+        if constexpr (NXC > 0 || ND > 0) {
             hold_hard_limits();
         }
         c_last_ = window_part_of_z(NH);
@@ -1042,8 +1246,17 @@ public:
         return x_hat_;
     }
 
-    /** @brief The estimate on the design's model, [x; v; late readings]: the window's last state after update, the prediction after predict. */
+    /** @brief The estimate on the design's model, [x; v; late readings; d]: the window's last state after update, the prediction after predict. */
     [[nodiscard]] constexpr const ColVec<NXE, T>& state() const { return x_hat_; }
+
+    /** @brief The disturbance estimate d̂, the last ND entries of state(); no entries without a disturbance model. */
+    [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
+        ColVec<ND, T> d{};
+        for (size_t i = 0; i < ND; ++i) {
+            d(i) = x_hat_(NXE - ND + i);
+        }
+        return d;
+    }
 
     /** @brief Smoothed window state k on the design's model (0 = oldest, NH = current) */
     [[nodiscard]] constexpr ColVec<NXE, T> window_state(size_t k) const {
@@ -1062,14 +1275,14 @@ public:
 
     /**
      * @brief Move the bounds on the listed states (design::MHELimits::state, in the order of the
-     *        design's StateLimits::states)
+     *        design's StateLimits::states) and on d̂ (MHELimits::disturbance, hard)
      *
      * The QP keeps its Hessian, constraint rows, scaling and softness; the bound vector takes the
      * new limits from the next step. Refused (false, limits unchanged) when an end is NaN or ±Inf
      * or a lower end is above its upper one.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.state.valid()) {
+        if (!lim.state.valid() || !lim.disturbance.valid()) {
             return false;
         }
         detail::mhe_box_bounds(art, lim);
@@ -1168,7 +1381,7 @@ private:
     /** @brief The window's state one period after the last estimate, held to the hard limits: A ĉ + B [u; d; v]. */
     [[nodiscard]] constexpr ColVec<NXW, T> predicted(const ColVec<NUW, T>& uw) const {
         ColVec<NXW, T> c = (art.A * c_last_) + (art.Ap_u * uw);
-        if constexpr (NXC > 0) {
+        if constexpr (NXC > 0 || ND > 0) {
             clamp_hard(c);
         }
         return c;
@@ -1320,7 +1533,7 @@ private:
         return f;
     }
 
-    /** @brief Hold the listed states of a window state @p c to their hard ends (ECR 0). */
+    /** @brief Hold the listed states of a window state @p c to their hard ends (ECR 0), and d to its bounds. */
     constexpr void clamp_hard(ColVec<NXW, T>& c) const {
         for (size_t j = 0; j < NXC; ++j) {
             T& x = c(art.states[j]);
@@ -1331,24 +1544,24 @@ private:
                 x = damp::min(x, art.limits.state.upper(j));
             }
         }
+        for (size_t i = 0; i < ND; ++i) {
+            T& d = c(NXW - ND + i);
+            d = damp::min(damp::max(d, art.limits.disturbance.lower(i)), art.limits.disturbance.upper(i));
+        }
     }
 
     /**
-     * @brief Project the window onto its hard ends (ECR 0), the part of the QP's feasible set a
-     *        slack cannot widen: a solution leaves it by rounding on an active bound (−1e-17 for a
-     *        bound of 0 when multiply-adds are fused), a dual iterate that ran out of iterations by
-     *        more. A soft end holds for some ε, so the estimate is left as the QP gave it.
+     * @brief Project the window onto its hard ends (ECR 0, and d̂'s bounds), the part of the QP's
+     *        feasible set a slack cannot widen: a solution leaves it by rounding on an active bound
+     *        (−1e-17 for a bound of 0 when multiply-adds are fused), a dual iterate that ran out of
+     *        iterations by more. A soft end holds for some ε, so the estimate is left as the QP gave it.
      */
     constexpr void hold_hard_limits() {
         for (size_t k = 0; k <= NH; ++k) {
-            for (size_t j = 0; j < NXC; ++j) {
-                T& x = z((k * NXW) + art.states[j]);
-                if (art.lower_ecr(j) == T{0}) {
-                    x = damp::max(x, art.limits.state.lower(j));
-                }
-                if (art.upper_ecr(j) == T{0}) {
-                    x = damp::min(x, art.limits.state.upper(j));
-                }
+            ColVec<NXW, T> c = window_part_of_z(k);
+            clamp_hard(c);
+            for (size_t i = 0; i < NXW; ++i) {
+                z((k * NXW) + i) = c(i);
             }
         }
     }
@@ -1374,8 +1587,8 @@ private:
 };
 
 /** @brief Deduce the runtime from its design: MHE estimator{res}; */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM>
-MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>&) -> MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM>;
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM, size_t ND, bool HID>
+MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>&) -> MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>;
 
 namespace detail {
 
@@ -1384,9 +1597,9 @@ template<typename R, typename T>
 struct mhe_runtime {};
 
 /** @brief design::mhe runs as MHE, its QP data in members (set_limits rewrites it). */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename U, size_t NXC, size_t NID, size_t NOD, size_t NM, typename T>
-struct mhe_runtime<design::MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM>, T> {
-    using type = MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM>; ///< The runtime
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename U, size_t NXC, size_t NID, size_t NOD, size_t NM, size_t ND, bool HID, typename T>
+struct mhe_runtime<design::MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM, ND, HID>, T> {
+    using type = MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>; ///< The runtime
 };
 
 /** @brief A design::mhe design. */

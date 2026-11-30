@@ -100,7 +100,7 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 
 | Option | `kalman` | `observer` | `mhe` |
 | --- | --- | --- | --- |
-| Disturbance model ⁵ | ✓ | ✓ | ⁹ |
+| Disturbance model ⁵ | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
 | `KalmanNoise` | pos | | pos |
 | `ObserverPoles` | | pos | |
@@ -109,8 +109,6 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 | `StateLimits` | | | ✓ |
 | `QPIterations` | | | ✓ |
 | `RecursiveArrival` | | | ✓ |
-
-9. Not yet: an offset-free MHE is [#170](https://github.com/Wetmelon/damp/issues/170).
 
 `place_observer`, `reduced_order_observer` and `eso` take no options. The first two are deleted by [#173](https://github.com/Wetmelon/damp/issues/173), and [#177](https://github.com/Wetmelon/damp/issues/177) merges `kalman` and `observer` into one call whose gain spec is positional.
 
@@ -933,9 +931,10 @@ constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = 
 constexpr auto res = design::mhe<8>(tank, {.process = Q, .measurement = R}, level, design::QPIterations{20});
 static constinit MHE estimator{res.as<float>()}; // x_hat = estimator.step(y, u_previous);
 constexpr auto pump_late = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
+constexpr auto leak = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{}); // offset-free
 ```
 
-Each tick solves a weighted least-squares problem over the last NH + 1 states, an arrival cost on the first, under the `StateLimits`; unconstrained, it agrees with the steady-state Kalman filter of the same model and noise.
+Each tick solves a weighted least-squares problem over the last NH + 1 states, an arrival cost on the first, under the `StateLimits`; unconstrained, it agrees with the steady-state Kalman filter of the same model, noise and options, a disturbance model's [x; d] included.
 
 #### Inputs
 
@@ -944,33 +943,34 @@ Each tick solves a weighted least-squares problem over the last NH + 1 states, a
 | `NH` | `size_t` template | Window steps: NH + 1 states and readings | ✓ | ≥ 1 (compile) |
 | `sys_d` / `plant` | `StateSpace<NX, NU, NY, T, NW, NV>` | G and H carry the noise (G = I, H = I when the plant names none) | ✓ | Not discrete (first form) or not continuous (second) → `invalid_sample_time`; entries not finite or D ≠ 0 → `bad_weights` |
 | `Ts` | `type_identity_t<T>` | [s] | `Ts` form | Finite > 0 → `invalid_sample_time`; Van Loan fails → `bad_weights` |
-| `noise` | `KalmanNoise`, sized from the plant (no `.disturbance`) | `process`: covariance per step (discrete) or PSD density (continuous); `measurement`: variance per reading | ✓ | Not finite → `bad_weights`; then the arrival filter's `kalman` status; P∞ or the window Hessian not positive definite → `singular` |
+| `noise` | `KalmanNoise`, sized from the plant and the disturbance model, as `kalman`'s | `process`: covariance per step (discrete) or PSD density (continuous); `measurement`: variance per reading; `disturbance` (with a disturbance model): d's random walk, in the plant's time domain | ✓ | Another size, or an option in its place: compile error (`kalman`'s message, `mhe<NH>(…)` named); not finite → `bad_weights`; then the arrival filter's `kalman` status; P∞ or the window Hessian not positive definite → `singular` |
 
 #### Options
 
-Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, `MeasuredDisturbance`, `RecursiveArrival`.
+Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, disturbance model, `MeasuredDisturbance`, `RecursiveArrival`.
 
 | Option | Effect | Refusals |
 | --- | --- | --- |
-| `StateLimits` | Box rows on the listed plant states at every window state, soft through one slack (ρ_ε = 1e5; ECR 0: hard, projected after the solve). `MHELimits::state` | An index past the plant's states (a delay state's included), repeated, or a box that is not one → `invalid_parameter`; ECR → `bad_weights` |
+| `StateLimits` | Box rows on the listed plant states at every window state, soft through one slack (ρ_ε = 1e5; ECR 0: hard, projected after the solve). `MHELimits::state` | An index past the plant's states (a delay state's or d's included), repeated, or a box that is not one → `invalid_parameter`; ECR → `bad_weights` |
 | `QPIterations{n}` | The QP budget; default 10·(NZ + NI), the window QP's variables and rows | 0 → `invalid_parameter` |
 | `InputDelay<N>{θ}` | The window on `kalman`'s delayed model; the runtime holds the N·NU delay states (the inputs applied) and the window reads them as inputs, so the QP stays the plant's size | `Ts` form (compile); θ → `invalid_parameter` |
 | `OutputDelay<M>{θ}` | The window estimates M delay states per output; `update(y)` takes the reading as it arrives. A delay of a whole sample or more leaves a direction without noise, and `as<float>()` refuses it (`singular`) | `Ts` form (compile); θ → `invalid_parameter` |
-| `MeasuredDisturbance{.Bd}` | d a known input after u: `predict([u; d])`, `step(y, [u; d])` | Bd NX × NM, plant scalar (compile); not finite → `bad_weights` |
+| Disturbance model ⁵ | `kalman`'s: the window on [x; d], d last, a random walk of `noise.disturbance`, so unconstrained the estimate is `kalman`'s filter on [x; d] with the same options. Hard rows on d̂ at every window state, unbounded until `set_limits` bounds them (`MHELimits::disturbance`, the runtime's alone, as an OFLQG's or OFMPC's). An `InputDisturbance` with an `InputDelay` rides u through the delay states, which the window then estimates (`MHEResult::holds_input_delay` false; no float deployment); `CustomDisturbance{.Bd = B}` keeps them held | `kalman`'s checks and messages (compile: a `CustomDisturbance` of other sizes or scalar, two models, ND > NY, `PlantDisturbance` with NV ≠ NW); augment not detectable → `not_detectable`; walk not positive definite or not finite → `bad_weights` |
+| `MeasuredDisturbance{.Bd}` | d a known input after u: `predict([u; d])`, `step(y, [u; d])`. Beside a disturbance model, d̂ estimates what it does not measure | Bd NX × NM, plant scalar (compile); not finite → `bad_weights` |
 | `RecursiveArrival{}` | The arrival covariance propagated each tick by a factored Kalman step, from P∞ or `set_initial_state(x0, P0)`; without it the weight stays P∞⁻¹ and H is constant | |
 
 #### Output
 
-`MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>`: the window QP (`H`, `A_con`, `b_bound`), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T> limits{Bounds<NXC> state}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
+`MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HoldsInputDelay>`: the window QP (`H`, `A_con`, `b_bound`: the state rows, d̂'s, then ε ≥ 0), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T, ND> limits{Bounds<NXC> state, Bounds<ND> disturbance}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
 
 #### Runtime
 
-`MHE<NX, NU, NY, NH, T = float, NXC, NID, NOD, NM, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
+`MHE<NX, NU, NY, NH, T = float, NXC, NID, NOD, NM, ND, HoldsInputDelay, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
 
 - Ticks: `predict(u)`, `[[nodiscard]] bool update(y)`, `step(y, u)` (predict then update), u being [u; d] with a measured disturbance. Low-latency order: update, control, write, predict.
-- Estimate: `state()` (the model's state [x; v; late readings]: after `update` the window's last state, after `predict` its prediction), `window_state(k)`, `state_estimate()`.
+- Estimate: `state()` (the model's state [x; v; late readings; d]: after `update` the window's last state, after `predict` its prediction), `window_state(k)`, `state_estimate()`, `disturbance_estimate()` (d̂, the last ND entries of `state()`; none without a disturbance model).
 - Prior: `set_initial_state(x0)`; `[[nodiscard]] bool set_initial_state(x0, P0)` (with a `RecursiveArrival` only).
-- Limits: `limits()`, `set_limits(lim)`.
+- Limits: `limits()`, `set_limits(lim)`: `MHELimits::state` and `::disturbance` (hard rows on d̂).
 - Diagnostics: `last_status()`, `last_iterations()`, `last_slack()`, `last_arrival_status()`, `arrival_covariance()`, `qp_solver()`, `valid()`, `reset()`.
 
 `Law<kRes, T>`: the `MHE` with members, from `Res.as<T>()`; `::Dense` names it.
@@ -1080,7 +1080,7 @@ No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adr
 
 ## Pending in v0.4
 
-This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`) and [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`). Changes queued for v0.4.0 that will change it:
+This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`) and [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), and [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free). Changes queued for v0.4.0 that will change it:
 
 - [#139](https://github.com/Wetmelon/damp/issues/139): `DareCost` becomes the MPC's default terminal cost.
 - [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.

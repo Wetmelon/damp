@@ -172,11 +172,12 @@ static_assert(requires(const KalmanFilter<2, 1, 1, double, 2, 1>& f) {
 static_assert(StateEstimator<FixedGainObserver<2, 1, 1, double>, 2, 1, 1, double>);    // fixed gain
 static_assert(StateEstimator<FixedGainObserver<3, 1, 1, double, 1>, 3, 1, 1, double>); // fixed gain, anchored
 static_assert(StateEstimator<MHE<1, 1, 1, 4, double>, 1, 1, 1, double>);
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);         // a StateLimits on one state
-static_assert(StateEstimator<ReducedOrderObserver<3, 1, double>, 3, 1, 1, double>); // reduced order
-static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                     // 1st-order plant, z = [ŷ, f̂]
-static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                     // 2nd-order plant, z = [ŷ, ẏ, f̂]
-struct ConstantVelocityModel {                                                      // ẋ = [v, 0]
+static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);             // a StateLimits on one state
+static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 0, 0, 0, 0, 1>, 2, 1, 1, double>); // offset-free: the estimate [x; d]
+static_assert(StateEstimator<ReducedOrderObserver<3, 1, double>, 3, 1, 1, double>);     // reduced order
+static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                         // 1st-order plant, z = [ŷ, f̂]
+static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                         // 2nd-order plant, z = [ŷ, ẏ, f̂]
+struct ConstantVelocityModel {                                                          // ẋ = [v, 0]
     [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 static_assert(!StateEstimator<ExtendedKalmanFilter<ConstantVelocityModel, double>, 2, 1, 1, double>); // update(h, y, R): no step
