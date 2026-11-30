@@ -272,6 +272,25 @@ double gap(M& measured, F& filtered, Control control, ColVec<1>& y_end) {
     return worst / scale;
 }
 
+/**
+ * The LQGI @p res in the scalar T, closed on the exact delayed model from rest at r = 0.3 with no
+ * noise, the loop and the law in one function as a SIL has them. @return [y; x̂₀] after 400 ticks
+ */
+template<typename T, typename R>
+ColVec<2> lqgi_run(const R& res) {
+    const auto model = delayed_model();
+    LQGI       law{res.template as<T>()};
+    ColVec<4>  z{};
+    for (int k = 0; k < 400; ++k) {
+        law.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
+        const ColVec<1, T> u = law.control(ColVec<1, T>{static_cast<T>(0.3)});
+        law.back_calculate(u);
+        law.predict();
+        z = ColVec<4>((model.A * z) + (model.B * ColVec<1>{static_cast<double>(u(0))}));
+    }
+    return ColVec<2>{ColVec<1>(model.C * z)(0), static_cast<double>(law.state_estimate()(0))};
+}
+
 } // namespace
 
 TEST_SUITE("Delayed laws with a filter") {
@@ -403,6 +422,21 @@ TEST_SUITE("Delayed laws with a filter") {
         ColVec<1> y{};
         CHECK(gap(measured, filtered, [](auto& law) { return law.control(ColVec{0.3}); }, y) <= 1e-9);
         CHECK(y(0) == doctest::Approx(0.3).epsilon(1e-6));
+    }
+
+    TEST_CASE("an LQGI with an InputDelay holds r, and its estimate the plant, in double and in float") {
+        // Built for x86-64-v3 as well (tests/build/test_v3.exe): at -O3 -ffast-math there GCC 14
+        // and 15 carried the filter's estimate twice, and the copy that did not form the innovation
+        // ran open loop, by the plant's 1.2 per tick (FixedGainObserver::update). GCC 15 diverged
+        // here and GCC 14 in the case above; in other loops GCC 15 held y while x̂ ran off.
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta}, kIntegral);
+        REQUIRE(lqgi.success);
+        const ColVec<2> d = lqgi_run<double>(lqgi);
+        CHECK(d(0) == doctest::Approx(0.3).epsilon(1e-9));
+        CHECK(d(1) == doctest::Approx(0.3).epsilon(1e-9));
+        const ColVec<2> f = lqgi_run<float>(lqgi);
+        CHECK(f(0) == doctest::Approx(0.3).epsilon(1e-5));
+        CHECK(f(1) == doctest::Approx(0.3).epsilon(1e-5));
     }
 
     TEST_CASE("OFLQG with an InputDelay holds r against a constant disturbance, through the delay or on the plant at once") {

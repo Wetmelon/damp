@@ -700,8 +700,24 @@ public:
     /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. */
     constexpr void update(const ColVec<NY, T>& y) { update(y, u_prev_); }
 
-    /** @brief Measurement update with an explicit feedthrough input (absolute units): x̂ ← x̂ + M (y − C x̂ − D u). */
+    /**
+     * @brief Measurement update with an explicit feedthrough input (absolute units): x̂ ← x̂ + M (y − C x̂ − D u).
+     *
+     * The innovation is formed from the estimate it corrects, one stored value of it
+     * (detail::one_copy). The filter is stable only as a whole: its error contracts as
+     * @f$ (I - M C) A @f$, while the prediction alone, @f$ A \hat x + B u @f$, is the plant's open
+     * loop. Under `-ffast-math` GCC 14 and 15 may carry x̂ through a loop of ticks twice, a SIMD
+     * copy @f$ \hat x_a @f$ and a scalar one @f$ \hat x_b @f$ summed in different orders, form the
+     * innovation from the first and add it to both:
+     * @f$ \hat x_b \leftarrow A \hat x_b + B u + M (y - C \hat x_a - D u) @f$. The copies' last-bit
+     * gap then grows as @f$ A^k @f$, and a law that reads @f$ \hat x_b @f$ steers by an estimate
+     * the readings no longer reach; on a plant with an unstable pole the loop diverges (an LQGI
+     * with an input delay at `-O3 -ffast-math -march=x86-64-v3`, the gap growing by the plant's
+     * 1.2 per tick). Storing x̂ once here makes both terms one value, so a gap the compiler opens
+     * lasts one tick.
+     */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
+        detail::one_copy(x_); // the innovation and the correction read the same x̂
         innov_ = reading_deviation(y) - ((sys_.C * x_) + (sys_.D * deviation(u)));
         x_ += M_ * innov_;
     }

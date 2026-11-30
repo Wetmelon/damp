@@ -253,8 +253,8 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
             const auto      xf = fused.step(y, u);
             manual.predict(u);
             manual.update(y, u);
-            CHECK(xf(0) == manual.state()(0));
-            CHECK(xf(1) == manual.state()(1));
+            CHECK(xf(0) == doctest::Approx(manual.state()(0)).epsilon(1e-15)); // two inlined copies: a few ulps, not bit for bit
+            CHECK(xf(1) == doctest::Approx(manual.state()(1)).epsilon(1e-15));
             CHECK(xf(0) == fused.state()(0));
         }
     }

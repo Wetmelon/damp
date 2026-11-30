@@ -169,6 +169,28 @@ constexpr U opaque_bits(U bits) {
     return bits;
 }
 
+/**
+ * @brief Make every later read of @p v see one value: the compiler stores it once here and reloads
+ * it, so it carries no second copy of @p v past this point.
+ *
+ * When GCC vectorizes a loop under `-ffast-math` it may keep a loop-carried vector twice, a SIMD
+ * copy and a scalar one for the reads it left scalar, each summed in its own order and with its own
+ * fused multiply-adds, so the two differ in their last bits. Their gap then evolves as the part of
+ * the recursion each copy runs on its own. For a filter's estimate that is the prediction: the
+ * correction, formed from one copy, is added to both, so the gap grows as the open-loop model does,
+ * and on an unstable model the copy that did not form the innovation leaves the readings behind
+ * (FixedGainObserver::update). The empty asm takes @p v in memory: the compiler stores one copy and
+ * every later use reloads it, so a gap lasts until the next pass. It costs a store and a load per
+ * entry where @p v was in registers, nothing where it is read from memory anyway. Constant
+ * evaluation is unaffected.
+ */
+template<typename V>
+constexpr void one_copy(V& v) {
+    if (!damp::is_constant_evaluated()) {
+        asm volatile("" : "+m"(v)); // no instruction: the compiler stores v before it and reloads it after
+    }
+}
+
 /** @brief |x|. */
 template<typename T>
 constexpr T abs(T x) {

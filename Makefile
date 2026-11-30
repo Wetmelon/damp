@@ -54,11 +54,19 @@ endif
 
 TUP := tup --quiet --no-environ-check
 
-# The three doctest runners: main suite, damp math backend, ETL backend.
+# The three doctest runners: main suite, damp math backend, ETL backend. Then the filtered LQ
+# suites built for x86-64-v3 (tests/Tupfile.lua: an x86-64 host only), where the CPU has AVX2 and FMA.
 define run_tests
 	@./tests/build/test_runner.exe
 	@./tests/damp_backend/build/test_damp_backend.exe
 	@./tests/etl_backend/build/test_etl_backend.exe
+	@if [ -f tests/build/test_v3.exe ]; then \
+		macros="$$(echo | $(GXX) -march=native -dM -E -x c++ - 2>/dev/null)"; \
+		case "$$macros" in \
+			*__AVX2__*__FMA__* | *__FMA__*__AVX2__*) ./tests/build/test_v3.exe ;; \
+			*) echo "test_v3: skipped (the CPU has no AVX2 and FMA)" ;; \
+		esac; \
+	fi
 endef
 
 # ---------------------------------------------------------------------------

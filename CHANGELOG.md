@@ -119,6 +119,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- A law through a `FixedGainObserver` (LQG, LQGI, OFLQG, an MPC with a filter) no longer diverges where g++ vectorizes its loop under `-ffast-math`: g++ 14 and 15 at `-march=x86-64-v3` carried the estimate twice, formed the innovation from one copy and corrected the other, which then ran open loop, so a delayed LQGI on an unstable plant ran away in double and in float. `update` now reads one stored estimate, and `make` also runs the filtered LQ suites built for x86-64-v3.
 - An `MHE` survives a reading or an input that is not finite: its arrival step refuses the sample as it leaves the window (`last_arrival_status()`), and a QP that gives no estimate leaves the prediction standing. Before, one NaN reading reached the arrival mean and every later solve failed.
 - `Bounds::as` keeps a NaN or ±Inf end one, so `valid()` refuses it after the conversion every design and `set_limits` make: before, +Inf read as unbounded, and under `-ffast-math` a NaN could too.
 - `Law<kRes, T>` of a failed `constexpr` MPC design on the measured state no longer compiles, as an LQ design's and a filtered MPC's do, and the error names the status; it compiled before, `valid()` false at run time, and only `constinit` refused it.
