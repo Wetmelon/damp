@@ -29,7 +29,7 @@ namespace damp {
  * @ingroup discrete_controllers
  * @brief The runtime of every LQ design, u = u* − K·(x̂ − x*) on the measured state or a filter's estimate: LQR, LQI, LQG, LQGI and OFLQG name its kinds
  *
- * Runs design::state_feedback, whichever options it took, with LQRWeights or Poles, and a gain K of
+ * Runs design::state_feedback, whichever options it took, with LQRWeights, Poles or a Gain, and a gain K of
  * its own: `StateFeedback law{res.as<float>()}` deduces the law from the result, and
  * `Law<kRes, float>` names it for a struct member. The options pick the kind, and each kind's name
  * is an alias of this type that takes only that kind's design, so `LQG law{res}` refuses an LQI's:

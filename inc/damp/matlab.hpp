@@ -1163,6 +1163,28 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, s
 }
 
 /**
+ * @brief Combine a Kalman filter design and a gain given as a bare matrix into an LQG controller
+ *
+ * MATLAB®'s own form, K from any source. The gain is checked as design::state_feedback checks a
+ * Gain{.K} (design::place's given_gain_on), on the filter's model at its Ts: refused with
+ * DesignStatus::invalid_parameter for an entry that is not finite and with not_stabilizable when
+ * A − B·K is not Schur stable, its eigenvalues the result's closed-loop poles e, S zero; a
+ * refused filter's status is the result's. The rest is lqgreg(kest, reg)'s, the law at the
+ * filter's Ts, unbounded.
+ *
+ * @note Compare with MATLAB®'s lqgreg(kest, k).
+ * @param kest The steady-state Kalman design (design::kalman, no options)
+ * @param K    The regulator's gain on the plant's states, discrete: u = −K·x̂
+ * @return The LQG design: deploy with `LQG law{res}`
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Matrix<NU, NX, T>& K) {
+    const auto                 given = design::detail::given_gain_on(kest.sys.A, kest.sys.B, K, kest.sys.Ts); // on the filter's model
+    const design::DesignStatus status = kest.success ? given.status : kest.status;                            // a refused filter has no model to check it on
+    return lqgreg(kest, design::LQRResult<NX, NU, T>{.K = K, .e = given.e, .status = status, .discrete = true});
+}
+
+/**
  * @brief Linear-Quadratic-Gaussian design with integral action for tracking
  *
  * Discrete plants only (@p sys.Ts > 0); a continuous @p sys is refused with

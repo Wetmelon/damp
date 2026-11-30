@@ -873,6 +873,47 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(matlab::lqgreg(design::kalman(blind, noise), design::state_feedback(blind, w)).status == design::DesignStatus::not_detectable);
     }
 
+    TEST_CASE("lqgreg(kest, K) takes MATLAB®'s bare gain, checked as design::state_feedback checks a Gain{.K}") {
+        constexpr StateSpace sys{
+            .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
+            .B = Matrix{{0.005}, {0.1}},
+            .C = Matrix{{1.0, 0.0}},
+            .G = Matrix<2, 2>::identity(),
+            .H = Matrix<1, 1>::identity(),
+            .Ts = 0.1,
+        };
+        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+
+        constexpr auto one = design::state_feedback(sys, w, noise);
+        constexpr auto kest = design::kalman(sys, noise);
+        constexpr auto bare = matlab::lqgreg(kest, one.K);
+        static_assert(std::is_same_v<decltype(one), decltype(bare)>);
+        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.observer.M == one.observer.M);
+        CHECK(bare.S.norm() == 0.0); // no Riccati equation
+        const auto given = design::state_feedback(sys, design::Gain{.K = one.K}, noise);
+        REQUIRE(given.success);
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK((bare.e[i] - given.e[i]).abs() <= 1e-14); // the same check on the same model
+        }
+        LQG    a{one};
+        LQG    b{bare};
+        double y = 1.0;
+        for (int k = 0; k < 200; ++k) {
+            const double u = a.step(ColVec{y})(0);
+            CHECK(b.step(ColVec{y})(0) == doctest::Approx(u).epsilon(1e-14));
+            y = (0.95 * y) + (0.01 * u);
+        }
+
+        //! Refused as a Gain is: a loop that is not Schur stable, an entry that is not finite.
+        CHECK(matlab::lqgreg(kest, Matrix{{-1.0, 0.0}}).status == design::DesignStatus::not_stabilizable);
+        CHECK(matlab::lqgreg(kest, Matrix{{runtime_nan(), 1.0}}).status == design::DesignStatus::invalid_parameter);
+        //! A refused filter has no model to check the gain on: its status is the result's.
+        auto blind = sys;
+        blind.C = Matrix{{0.0, 1.0}};
+        CHECK(matlab::lqgreg(design::kalman(blind, noise), one.K).status == design::DesignStatus::not_detectable);
+    }
+
     // Test compile-time design (consteval)
     TEST_CASE("design:: consteval functions compile") {
         // This test verifies that design:: functions can be evaluated at compile time
