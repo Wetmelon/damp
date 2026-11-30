@@ -185,8 +185,8 @@ TEST_SUITE("Design options by type") {
         static_assert(!TargetSet::unique<Noise, Noise>);
         //! The sampled target and kalman take the delay and the disturbance among their options, as every sampled design does.
         static_assert(TargetSet::known<InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<InputDelay<>, InputDelay<2>>);
-        using KalmanSet = design::detail::kalman_options;
-        static_assert(KalmanSet::known<design::InputDisturbance<>, InputDelay<>> && !KalmanSet::known<Noise>); // its noise is the argument after the plant, not an option
+        static_assert(design::detail::check_filter_options<design::InputDisturbance<>, InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
+        static_assert(design::detail::filter_options::known<design::InputDisturbance<>, InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
     }
 
     TEST_CASE("kalman's noise is the argument after the plant: bare braces take it, sized from the plant and the options") {
@@ -246,7 +246,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      plain = design::kalman(kPlantD, n);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanResult<2, 1, 1, double, 2, 1>>);
         REQUIRE(plain.success);
-        CHECK((design::kalman(mass_spring(), kTs, n).M - design::state_feedback(mass_spring(), kTs, {.Q = kQ, .R = kR}, n).kalman.M).norm() == 0.0);
+        CHECK((design::kalman(mass_spring(), kTs, n).M - design::state_feedback(mass_spring(), kTs, {.Q = kQ, .R = kR}, n).observer.M).norm() == 0.0);
 
         //! a whole sample on the discrete plant: x⁺ = A x + B v(k−1)
         check_delay_states_known<2>(discretize(kPlantD, kTs, InputDelay{kTs}).value(), kPlantD, n);
@@ -265,8 +265,8 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<3, 1, 1, double, 3, 1, 1>>);
-        CHECK(gap(filt.M, old.kalman.M) < 1e-12);
-        CHECK(gap(filt.sys.A, old.kalman.sys.A) == 0.0);
+        CHECK(gap(filt.M, old.observer.M) < 1e-12);
+        CHECK(gap(filt.sys.A, old.observer.sys.A) == 0.0);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
     }
@@ -286,7 +286,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<4, 1, 1, double, 3, 1, 1>>); // [x; v(k−1); d]
-        CHECK(gap(filt.M, old.kalman.M) < 1e-12);
+        CHECK(gap(filt.M, old.observer.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
         CHECK(std::abs(filt.M(2, 0)) < 1e-12 * filt.M.norm());                 // a command already sent: no gain on the delay state
@@ -302,7 +302,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto tg_c = design::steady_state_target(part, design::InputDisturbance{});
         REQUIRE(filt_c.success);
         REQUIRE(tg_c.success);
-        CHECK(gap(filt_c.M, old_c.kalman.M) < 1e-12);
+        CHECK(gap(filt_c.M, old_c.observer.M) < 1e-12);
         CHECK(gap(tg_c.target_d, old_c.target.target_d) < 1e-12);
         CHECK(gap(tg_c.target_r, old_c.target.target_r) < 1e-12);
         CHECK(gap(tg_c.target_r, Matrix{{1.0}, {0.0}, {4.0}, {4.0}}) < 1e-12);
@@ -360,7 +360,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      tg = design::steady_state_target(sys, dm);
         REQUIRE(filt.success);
         REQUIRE(tg.success);
-        CHECK(gap(filt.M, old.kalman.M) < 1e-12);
+        CHECK(gap(filt.M, old.observer.M) < 1e-12);
         CHECK(gap(tg.target_d, old.target.target_d) < 1e-12);
         CHECK(gap(tg.target_r, old.target.target_r) < 1e-12);
 
@@ -579,7 +579,7 @@ struct TextbookLaw {
 template<size_t NX, size_t NU, size_t NY, size_t NXK, size_t NW, size_t NV, size_t ND, size_t NZ>
 TextbookLaw<NXK, NU, NY, NW, NV, ND, NZ> textbook_law(const design::StateFeedbackResult<NX, NU, double, 0, NY, design::KalmanResult<NXK, NU, NY, double, NW, NV, ND>, NZ>& art) {
     static_assert(NXK == NX + ND, "The filter's model is the law's, then the disturbance.");
-    return TextbookLaw<NXK, NU, NY, NW, NV, ND, NZ>{art.kalman, art.target, art.K};
+    return TextbookLaw<NXK, NU, NY, NW, NV, ND, NZ>{art.observer, art.target, art.K};
 }
 
 /// The worst gap over a run, relative to the largest value seen.

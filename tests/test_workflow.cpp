@@ -90,7 +90,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         REQUIRE(loop.has_value());
         const auto cl = feedback(*loop, unity_positive<1>(sys.Ts));
         REQUIRE(cl.has_value());
-        const auto                      observer = mat::compute_eigenvalues(sys.A * (Matrix<2, 2>::identity() - (res.kalman.M * sys.C))).values;
+        const auto                      observer = mat::compute_eigenvalues(sys.A * (Matrix<2, 2>::identity() - (res.observer.M * sys.C))).values;
         damp::array<complex<double>, 4> expected{};
         for (size_t i = 0; i < 2; ++i) {
             expected[i] = res.e[i];
@@ -162,7 +162,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         REQUIRE(loop.has_value());
         const auto cl = feedback(*loop, unity_positive<2>(sys.Ts));
         REQUIRE(cl.has_value());
-        const auto                      observer = mat::compute_eigenvalues(sys.A * (Matrix<2, 2>::identity() - (res.kalman.M * sys.C))).values;
+        const auto                      observer = mat::compute_eigenvalues(sys.A * (Matrix<2, 2>::identity() - (res.observer.M * sys.C))).values;
         damp::array<complex<double>, 5> expected{};
         for (size_t i = 0; i < 3; ++i) {
             expected[i] = res.e[i];

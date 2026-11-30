@@ -44,6 +44,7 @@ struct Disturbance {};         ///< A disturbance model: InputDisturbance, Outpu
 struct MeasuredDisturbance {}; ///< MeasuredDisturbance: a disturbance read each tick
 struct KalmanNoise {};         ///< KalmanNoise: a Kalman filter's noise
 struct ObserverPoles {};       ///< ObserverPoles: a placed filter's poles
+struct ObserverGain {};        ///< ObserverGain: a filter's gain, given
 struct InputDelay {};          ///< InputDelay: the input arrives late
 struct OutputDelay {};         ///< OutputDelay: the reading arrives late
 struct Handover {};            ///< Handover: an LQ law's fade after track()

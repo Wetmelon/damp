@@ -40,8 +40,9 @@ u = law.step(r, y);                                                  // the tick
 | SISO laws (PID, PR, lead-lag, repetitive, SMC, STSMC, ADRC, ESC, Smith) | The design's structure (mode, resonators, sections, buffer, delay states), gains as members, `set_gains` within that structure | Same structure, gains constants of the type, no `set_gains` | The family's runtime, which any design of the same shape fits | `Law` is the runtime; `::Dense` names it; `::Constant` refused. Repetitive: no start-up `Law` |
 | LQ (`state_feedback`) | `StateFeedback` holding only the design's nonzeros (K, the integral maps, the target's maps, the demand terms) as members, each product skipping the exact zeros; `set_gains(K)` and `set_gains(res)` within that pattern | The same pattern, the values constants of the type, no `set_gains` | `StateFeedback` with dense members: any design of the same shape fits | `Law` is the runtime with members; `::Dense` names it; `::Constant` refused |
 | MPC | With a filter: the filter's nonzeros as members (retuned through `law.estimator`), the QP data in members. On the measured state: members | With a filter: the filter on constants, the QP data in members. On the measured state: the `Law` itself | `MPC` with members | members; `::Constant` refused |
-| Observers (`kalman`, `observer`, `place_observer`, `reduced_order_observer`), `eso`, the model inverses | The model's and the gain's nonzeros as members; `set_gains(res)` (and an observer's `set_gain(M)`) within that pattern | The same pattern, constants of the type | The runtime with dense members | members; `::Constant` refused |
-| `kalman`, `observer` | also `::Recursive`, the `KalmanFilter` of the same model and noise, on constants (it has nothing to set) | `::Recursive` the same | | `::Recursive` on members |
+| Observers (`observer`, `kalman`, any gain spec), `eso`, the model inverses | The model's and the gain's nonzeros as members; `set_gains(res)` (and an observer's `set_gain(M)`) within that pattern | The same pattern, constants of the type | The runtime with dense members | members; `::Constant` refused |
+| `observer` with a `KalmanNoise` (`kalman`) | also `::Recursive`, the `KalmanFilter` of the same model and noise, on constants (it has nothing to set) | `::Recursive` the same | | `::Recursive` on members |
+| `observer` with `ObserverPoles` or an `ObserverGain` | `::Recursive` names a type that does not compile where it is used, and says why: a gain placed or given has no noise to propagate | the same | | the same |
 | `mhe` | `MHE` with members | none yet (a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153)) | `MHE` | members |
 
 A `constexpr` design's `Law` holds the design's structure in its type, so assigning another design to it does not compile: a member that a redesign assigns is `Law<kRes, T>::Dense law{kRes.as<T>()};`. Every family's `Law` retunes within its structure with `set_gains` (`[[nodiscard]] bool`, false and nothing changed when refused). Every product skips the design's exact zeros in the source, so a zero gain costs no multiply under any compiler flags.
@@ -81,7 +82,8 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 | Disturbance model ⁵ | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
 | `KalmanNoise` | ✓ | ✓ ⁶ | ✓ |
-| `ObserverPoles` | ✓ | | ✓ |
+| `ObserverPoles` | ✓ | ✓ ⁶ | ✓ |
+| `ObserverGain` | ✓ | ✓ ⁶ | ✓ |
 | `InputDelay` ⁷ | ✓ | ✓ | ✓ |
 | `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
 | `Handover` | ✓ | | ⁸ |
@@ -91,26 +93,29 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 | `InvariantSet` | | | ✓ |
 | `QPIterations` | | | ✓ |
 
-5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise` or `ObserverPoles`).
+5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`).
 6. Accepted and ignored, so the same option pack fits a law and its target.
 7. On the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 8. Listed by `mpc` only to refuse it with its own message: an MPC hands over from the input `track()` holds.
 
 ### Estimators
 
-| Option | `kalman` | `observer` | `mhe` |
+| Option | `observer` | `kalman` ⁹ | `mhe` |
 | --- | --- | --- | --- |
 | Disturbance model ⁵ | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
-| `KalmanNoise` | pos | | pos |
-| `ObserverPoles` | | pos | |
+| `KalmanNoise` | pos | pos | pos |
+| `ObserverPoles` | pos | | |
+| `ObserverGain` | pos | | |
 | `InputDelay` ⁷ | ✓ | ✓ | ✓ |
 | `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
 | `StateLimits` | | | ✓ |
 | `QPIterations` | | | ✓ |
 | `RecursiveArrival` | | | ✓ |
 
-`place_observer`, `reduced_order_observer` and `eso` take no options. The first two are deleted by [#173](https://github.com/Wetmelon/damp/issues/173), and [#177](https://github.com/Wetmelon/damp/issues/177) merges `kalman` and `observer` into one call whose gain spec is positional.
+9. `observer` with a `KalmanNoise`, under its searchable name: `ObserverPoles` or an `ObserverGain` in its slot does not compile, and the message names `observer`.
+
+`eso` takes no options.
 
 The weights and rules are positional and never options (`kind::Weights`: `LQRWeights`, `Poles`; `kind::Rule`: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`). Among the options they are "given twice" and do not compile.
 
@@ -131,8 +136,9 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `CustomDisturbance<NX, NY, ND, NZ, T>` | same | `Matrix<NX, ND> Bd`, `Matrix<NY, ND> Cd` (left out: NY = 0, C_d = 0), `size_t outputs[NZ]` | Sizes and scalar the plant's (compile); not finite: `bad_weights`. B_d in the plant's time domain |
 | `NoDisturbance` | same | none | The default: the plain filter on x |
 | `MeasuredDisturbance<NX, NM, T>` | same | `Matrix<NX, NM> Bd` | NX rows, the plant's scalar (compile); not finite: `bad_weights`. B_d in the plant's time domain; it enters the plant, not delay states or readings |
-| `KalmanNoise<NW, NV, T, ND>` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) | `process` (I), `measurement` (I), `disturbance` (I) | `process`: covariance per step on a discrete plant, PSD density on a continuous one (Van Loan over Ts). `measurement`: variance per reading, no Ts scaling, either plant. `disturbance`: d's random walk, plant's time domain. As an option its sizes come from its fields (a scalar is 1 × 1), so with a disturbance model it must carry `.disturbance`; as `kalman`'s or `mhe`'s positional argument it is sized from the plant and options, and a field left out is the identity |
-| `ObserverPoles<N, T>` | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp) | `complex<T> poles[N]` | One per plant state and disturbance state (compile); conjugates adjacent. s-plane [rad/s] on the `Ts` form (mapped z = e^{sTs}), z-plane on a discrete plant. Not finite: `invalid_parameter` |
+| `KalmanNoise<NW, NV, T, ND>` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) | `process` (I), `measurement` (I), `disturbance` (I) | `process`: covariance per step on a discrete plant, PSD density on a continuous one (Van Loan over Ts). `measurement`: variance per reading, no Ts scaling, either plant. `disturbance`: d's random walk, plant's time domain. As an option its sizes come from its fields (a scalar is 1 × 1), so with a disturbance model it must carry `.disturbance`; as `observer`'s, `kalman`'s or `mhe`'s positional argument (designated braces) it is sized from the plant and options, and a field left out is the identity |
+| `ObserverPoles<N, T>` | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp) | `complex<T> poles[N]` | One per plant state and disturbance state (compile); conjugates adjacent. s-plane [rad/s] on the `Ts` form (mapped z = e^{sTs}), z-plane on a discrete plant. Not finite: `invalid_parameter`. As `observer`'s positional argument, plain braces `{p…}` |
+| `ObserverGain<NX, NY, T>` | same | `Matrix<NX, NY, T> M` | The innovation gain on the filter's model: one row per plant state, delay state and disturbance state, one column per reading (compile). Not finite: `invalid_parameter`; (I − M·C)·A not Schur stable on the model: `not_stabilizable`. Its sizes come from M (a scalar is 1 × 1) |
 | `InputDelay<N, S>` | [systems/discretization.hpp](../inc/damp/systems/discretization.hpp) | `S seconds` (0); `InputDelay{θ}` is N = 1 | 0 ≤ θ ≤ N·Ts, else `invalid_parameter`. `S` a scalar (every input) or `ColVec<NU>` (per input). N delay states per input |
 | `OutputDelay<N, S>` | same | `S seconds` (0) | 0 ≤ θ ≤ N·Ts. `S` a scalar or `ColVec<NY>` |
 | `Handover` | [controllers/state_feedback_types.hpp](../inc/damp/controllers/state_feedback_types.hpp) | `double fade_time` (0) | Finite and > 0, else `invalid_parameter` (so `Handover{}` is refused) |
@@ -592,7 +598,7 @@ constexpr auto oflqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}},
                                               KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
 ```
 
-The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`KalmanNoise` or `ObserverPoles`) an LQG; both an LQGI; a filter and a disturbance model option an OFLQG. A `MeasuredDisturbance` adds to any of them. With no `TrackedOutputs`, disturbance model option or `IntegralAction`, the law is a regulator and takes no r.
+The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`) an LQG; both an LQGI; a filter and a disturbance model option an OFLQG. A `MeasuredDisturbance` adds to any of them. With no `TrackedOutputs`, disturbance model option or `IntegralAction`, the law is a regulator and takes no r.
 
 #### Inputs
 
@@ -607,7 +613,7 @@ The discrete form on a continuous plant: a bare LQR or placed gain (no option th
 
 #### Options
 
-Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, disturbance model option, `MeasuredDisturbance`, `KalmanNoise`, `ObserverPoles`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `Handover`.
+Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, disturbance model option, `MeasuredDisturbance`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `Handover`.
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
@@ -616,17 +622,18 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | `DemandLimit{.state, .outer, .lower, .upper}` | Clamps what the gain's outer terms (plant states 0…NX−1, then integrators NX…NX+NI−1) ask of x_state, as a deviation from the reference point. A heuristic: nothing certifies the loop while it binds. `limits.demand` | M ≥ 1 | Bad state, index, repeat or box → `invalid_parameter` |
 | `IntegralAction{.Q, .outputs, .limits, .tracking_time}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range, repeated, or left out with NI < NY → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged` |
 | `TrackedOutputs{{i…}}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
-| Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `CustomDisturbance` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles); the target's statuses |
+| Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `CustomDisturbance` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles), error dynamics not stable → `not_stabilizable` (ObserverGain); the target's statuses |
 | `MeasuredDisturbance{.Bd}` | The target is the steady state under d; a filter takes d as a known input after u; the runtime takes d after r. The gain is unchanged | Bd NX × NM in the plant's scalar; a regulator with NY > NU needs a `TrackedOutputs` | Bd not finite → `bad_weights`; no unique steady state → `singular` |
 | `KalmanNoise` | The Kalman filter of the plant (G = I, H = I when the plant names none), on the same discretized model; an LQG | One filter | Noise not finite or not PSD → `bad_weights`; `not_detectable`; `not_converged`; innovation covariance singular → `singular` |
 | `ObserverPoles{p…}` | The filter placed, its error poles eig((I − MC)A); count NX + ND | One filter; the count | Not finite → `invalid_parameter`; `not_placeable`; `singular` |
+| `ObserverGain{.M}` | The filter's gain given, on the same model; its error poles in the filter's `e` | One filter; M one row per state of the filter's model, one column per reading | Not finite → `invalid_parameter`; (I − MC)A not Schur stable → `not_stabilizable` |
 | `InputDelay<N>{θ}` | Model with N delay states per input; the cost integrated exactly across the switch. A measured-state law holds the delay states (`update` takes the plant state); a filter carries them | `Ts` form only | θ out of range → `invalid_parameter`; a cross term N on a delayed input → `bad_weights`; `Poles` with N ≥ 2 on a multi-input plant → `not_placeable` |
 | `OutputDelay<M>{θ}` | The filter carries the late readings' delay states; the gain reads none of them | `Ts` form only; needs a filter | θ out of range → `invalid_parameter` |
 | `Handover{.fade_time}` | After `track()`, the first command is the tracked u, and the mismatch e = u − u_law decays by exp(−Ts/fade_time) per tick, within the input limits; integrators take e as a feedforward | | fade_time not finite > 0 → `invalid_parameter` |
 
 #### Output
 
-`StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
+`StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -634,7 +641,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | `S` | `Matrix<NK, NK, T>` | Riccati solution (zero for a placed gain) |
 | `e` | `array<complex<T>, NK>` | Closed-loop poles of the law's model |
 | `Ts` | `T` | [s]; 0 for a continuous gain |
-| `kalman` | `KalmanResult` or empty | The filter (with a `KalmanNoise` or `ObserverPoles`) |
+| `observer` | `ObserverResult` of the spec's kind, or empty | The filter (with a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`): `design::observer`'s result on the same model |
 | `integral` | `IntegralDesign{Ci, Ci_x, Ci_u, step, unwind}` or empty | With an `IntegralAction` |
 | `target` | `SteadyStateTargetResult` or empty | With `TrackedOutputs`, a disturbance model option or a `MeasuredDisturbance` |
 | `limits` | `StateFeedbackLimits<NX, NU, T, NI, ND, NDU>{input, input_rate, integral, demand, disturbance}` | The limits the law starts with; `disturbance` (on d̂) unbounded, the runtime's to set |
@@ -696,7 +703,7 @@ The steady state [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}�
 
 #### Options
 
-Accepted kinds: disturbance model option, `TrackedOutputs`, `MeasuredDisturbance`, `KalmanNoise` (ignored), `InputDelay`, `OutputDelay`. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
+Accepted kinds: disturbance model option, `TrackedOutputs`, `MeasuredDisturbance`, a filter spec (`KalmanNoise`, `ObserverPoles`, `ObserverGain`: ignored), `InputDelay`, `OutputDelay`. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
 
 #### Output
 
@@ -728,7 +735,7 @@ constexpr auto of = design::mpc<15, 5>(plant, {}, design::InputLimits{.lower = {
 static constinit OFMPC offset_free{of.as<float>()}; // each tick: u = offset_free.step(ColVec<1, float>{r}, ColVec<1, float>{y});
 ```
 
-One runtime, `MPC`: on the measured state, or through a filter (`KalmanNoise` or `ObserverPoles`); `OFMPC` names the offset-free one. With no `TrackedOutputs` or disturbance model option it is a regulator and takes no r.
+One runtime, `MPC`: on the measured state, or through a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`); `OFMPC` names the offset-free one. With no `TrackedOutputs` or disturbance model option it is a regulator and takes no r.
 
 #### Inputs
 
@@ -751,7 +758,7 @@ Without a terminal option, an input with no `Ru` that reaches no output within N
 
 #### Options
 
-Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`, disturbance model option, `MeasuredDisturbance`, `TrackedOutputs`, `OutputLimits`, `StateLimits`, `DareCost`/`InvariantSet`, `QPIterations`, `InputDelay`, `OutputDelay`. A `Handover` does not compile ("Handover is an LQ law's…").
+Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, disturbance model option, `MeasuredDisturbance`, `TrackedOutputs`, `OutputLimits`, `StateLimits`, `DareCost`/`InvariantSet`, `QPIterations`, `InputDelay`, `OutputDelay`. A `Handover` does not compile ("Handover is an LQ law's…").
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
@@ -762,7 +769,7 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 | `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status; closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
 | `InvariantSet<NT_max>{.target_margin}` | The DARE cost and the maximal positively invariant set of the terminal law (Gilbert–Tan, 32 steps), ≤ NT_max rows reserved; the target box tightened by the margin | NT_max ≥ 1; NC = NP; not with `StateLimits` | Margin outside (0, 1) → `invalid_parameter`; set not found, too many facets, empty → `not_converged` |
 | `QPIterations{n}` | The QP's iteration budget; default 10·(NC·NU + 1 + rows + 1) | | n = 0 → `invalid_parameter` |
-| `KalmanNoise` / `ObserverPoles` | A filter on the plant (G = I, H = I when it names none); the runtime takes y | One filter | The filter's statuses (as `kalman`, `observer`) |
+| `KalmanNoise` / `ObserverPoles` / `ObserverGain` | A filter on the plant (G = I, H = I when it names none); the runtime takes y | One filter; the poles' count, the gain's size | The filter's statuses (`observer`'s) |
 | Disturbance model option | ND estimated channels in the QP model; the target holds the option's `.outputs` at r; with it the design runs as `OFMPC` | Needs a filter; `CustomDisturbance` sizes; held outputs ≤ NU; not with `TrackedOutputs` | The target's statuses |
 | `MeasuredDisturbance{.Bd}` | The QP model and the target take d; held over the horizon | Bd NX × NM, plant scalar; a regulator with NY > NU needs `TrackedOutputs` | Bd not finite → `bad_weights` |
 | `TrackedOutputs{{i…}}` | The outputs r holds; the others are weighted toward the target's values | Not with a disturbance model option; held ≤ NU | Index → `bad_weights`; `singular` |
@@ -771,7 +778,7 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 
 #### Output
 
-`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `kalman` (the filter, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
+`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `observer` (the filter, `design::observer`'s result, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
 
 `design::suggest_mpc_horizon(sys, settle_time_constants = 4)` and `(settling_time, Ts)` give advisory NP and NC.
 
@@ -797,125 +804,101 @@ r is a `ColVec`, a scalar with one reference, or a `Preview` of NP of them; m is
 
 ## Estimators
 
-### `design::kalman`
+### `design::observer`
 
-[estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) · fixed-gain runtime [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp)
+[estimation/observer.hpp](../inc/damp/estimation/observer.hpp) · result and recursive filter [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) · fixed-gain runtime [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp)
 
 ```cpp
-design::kalman(plant, Ts, noise, opts...); // continuous plant, sampled at Ts
-design::kalman(sys_d, noise, opts...);     // discrete plant
+design::observer(plant, Ts, spec, opts...); // continuous plant, sampled at Ts
+design::observer(sys_d, spec, opts...);     // discrete plant
 ```
 
 ```cpp
-constexpr auto res_c = design::kalman(sys_c, Ts, {.process = Qc, .measurement = sigma2});
-constexpr auto res_d = design::kalman(sys, {.process = Qd, .measurement = sigma2, .disturbance = Qdd}, design::InputDisturbance{});
-constexpr auto camera = design::kalman(plant, 0.01, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
-static constinit FixedGainObserver obs{res_c};
-static constinit KalmanFilter filt{res_c};
+constexpr auto kf = design::observer(plant, 0.01, {.process = Qc, .measurement = sigma2});                        // the steady-state Kalman gain
+constexpr auto placed = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::InputDisturbance{});      // a gain placed at error poles
+constexpr auto given = design::observer(plant, 0.01, design::ObserverGain{.M = M});                            // a gain given, checked
+constexpr auto camera = design::observer(plant, 0.01, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
+static constinit Law<placed, float> obs;               // the FixedGainObserver on the design's nonzeros, any kind
+static constinit Law<kf, float>::Recursive recursive;  // the KalmanFilter, the Kalman kind only
 ```
+
+One call for every filter gain. The spec is positional, sized from the plant and the options, and picks the gain; the options, the model, the result's shape and the runtime are the same for all three. The filter is the current estimator, x̂[k|k] = x̂[k|k−1] + M·(y − C·x̂[k|k−1] − D·u), on the model the options build: the plant, its delay states, then the disturbance's.
 
 #### Inputs
 
 | Parameter | Type | Meaning, units | Required | Constraints → refusal |
 | --- | --- | --- | --- | --- |
 | `plant` / `sys_d` | `StateSpace<NX, NU, NY, T, NW, NV>` | G = I, H = I when the plant names none | ✓ | Wrong domain → `invalid_sample_time`; entries not finite → `bad_weights` |
-| `Ts` | `type_identity_t<T>` | [s] | `Ts` form | Finite > 0 → `invalid_sample_time` |
-| `noise` | `KalmanNoise`, sized from the plant and options | `process`: covariance per step (discrete) or PSD density (continuous, Van Loan); `measurement`: variance per reading; `disturbance`: d's walk | ✓ | Not symmetric, Q not PSD → `bad_weights`; a unit-circle mode the noise does not reach → `bad_weights`; `not_detectable`; `not_converged`; CPCᵀ + R singular → `singular`. The wrong size, a `KalmanNoise` among the options, or no noise does not compile |
+| `Ts` | `type_identity_t<T>` | [s] | `Ts` form | Finite > 0 → `invalid_sample_time`; `observer(plant, Ts)` with no spec does not compile |
+| `spec` | designated braces `{.process, .measurement[, .disturbance]}` or `KalmanNoise` | The steady-state Kalman gain: `process` covariance per step (discrete) or PSD density (continuous, Van Loan), `measurement` variance per reading, `disturbance` d's walk | one of the three | Not symmetric, Q not PSD → `bad_weights`; a unit-circle mode the noise does not reach → `bad_weights`; `not_detectable`; `not_converged`; CPCᵀ + R singular → `singular`. The wrong size does not compile |
+| | plain braces `{p…}` or `ObserverPoles<N, U>` | The error poles eig((I − MC)A): NX + ND of them, s-plane [rad/s] on the `Ts` form (z = e^{sTs}), z-plane on a discrete plant; the delay states take theirs at 0 | | Count NX + ND (compile); not finite → `invalid_parameter` (checked first); `not_placeable`; rank C < NY → `singular` |
+| | `ObserverGain<NXK, NY, U>{.M}` | The innovation gain given, on the filter's model | | M one row per state of the model, one column per reading (compile); not finite → `invalid_parameter`; (I − MC)A not Schur stable on the whole model → `not_stabilizable`; eigenvalues not converged → `not_converged` |
+
+Designated braces are a noise and plain braces a list of poles, on any plant: a plain list never reads as a noise, even where a KalmanNoise of 1 × 1 fields would take it. Anything else in the spec's slot does not compile, and says what the slot takes.
 
 #### Options
 
-Accepted kinds: `InputDelay`, `OutputDelay`, disturbance model option, `MeasuredDisturbance`.
+Accepted kinds: `InputDelay`, `OutputDelay`, disturbance model option, `MeasuredDisturbance`. A spec (`KalmanNoise`, `ObserverPoles`, `ObserverGain`) among the options does not compile: it is the argument after the plant.
 
 | Option | Effect | Refusals |
 | --- | --- | --- |
-| `InputDelay<N>{θ}` | The filter on the delayed model; the delay states take no noise | `Ts` form (compile); θ → `invalid_parameter` |
-| `OutputDelay<M>{θ}` | M delay states per output; each late reading's noise exact | `Ts` form (compile); θ → `invalid_parameter` |
-| Disturbance model option | A filter on [x; d]; Q = blkdiag(process, disturbance) (Van Loan on the `Ts` form) | ND ≤ NY (compile); rank [A − I, B_d; C, C_d] < NX + ND → `not_detectable` |
-| `MeasuredDisturbance{.Bd}` | d a known input after u: B = [B, B_d] | Bd not finite → `bad_weights` |
+| `InputDelay<N>{θ}` | The filter on the delayed model; the delay states take no noise; a Kalman or placed M has no rows on them | `Ts` form (compile); θ → `invalid_parameter` |
+| `OutputDelay<M>{θ}` | M delay states per output; each late reading's noise exact; placed, their poles at 0 | `Ts` form (compile); θ → `invalid_parameter`; placed with two or more delay states per reading on several readings → `not_placeable` |
+| Disturbance model option | A filter on [x; d]; Q = blkdiag(process, disturbance) (Van Loan on the `Ts` form) | ND ≤ NY (compile); a noise: rank [A − I, B_d; C, C_d] < NX + ND → `not_detectable`; poles: `not_placeable` |
+| `MeasuredDisturbance{.Bd}` | d a known input after u: B = [B, B_d]; the gain the same | Bd not finite → `bad_weights` |
 
 #### Output
 
-`KalmanResult<NX, NU, NY, T, NW, NV, ND>` (NX counts the delay and disturbance states, NU the measured disturbances): `StateSpace sys` (the filter's model), `Q`, `R`, `L` (predictor gain A·M), `M` (innovation gain), `P` (a priori P[k|k−1]), `success`, `status`; `operator bool`, `.as<U>()`.
+`ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>` (NX counts the delay and disturbance states, NU the measured disturbances), `Spec` the kind of the gain spec: `kind::KalmanNoise` (the alias `KalmanResult<NX, NU, NY, T, NW, NV, ND>`), `kind::ObserverPoles` or `kind::ObserverGain`.
+
+| Field | Type | Meaning | Kind |
+| --- | --- | --- | --- |
+| `sys` | `StateSpace` | The filter's model | every |
+| `L`, `M` | `Matrix<NX, NY, T>` | Predictor gain A·M, innovation gain | every |
+| `e` | `array<complex<T>, NX>` | Error poles eig((I − MC)A), z-plane | every |
+| `Q`, `R` | `Matrix` | The noise on the inputs of G and H, per step | Kalman (an empty slot otherwise) |
+| `P` | `Matrix<NX, NX, T>` | The a priori steady-state covariance P[k\|k−1] | Kalman (an empty slot otherwise) |
+| `success`, `status` | | Plus `operator bool`, `.as<U>()`, `is_stable()`, the constant `kKalman` | every |
 
 `design::discretize_process_noise(A, G, Qc, Ts)` gives the Van Loan Q_d alone.
 
 #### Runtime
 
-- `FixedGainObserver<NX, NU, NY, T = float, ND = 0, Store>`: the steady-state gain. `predict(u)`, `update(y)`, `update(y, u)`, `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `innovation()`, `model()`, `gain()`, `at_command()`; `anchor(x_t, u_t, …)` (ND > 0); `set_state`, `set_gain(M)`, `limit_disturbance(b)`, `reset()`, `reset(x0, d0)`, `valid()`.
-- `KalmanFilter<NX, NU, NY, T = float, NW, NV, Store>`: the recursive, square-root filter, P from the design's P∞. `predict(u)`, `[[nodiscard]] bool update(y)` (and with C, D, R per call, or a `PatternMatrix`), `step(y, u)`; `state()`, `covariance()`, `covariance_factor()`, `last_status()`, `set_state`, `reset()`, `reset(x0, P0)`, `valid()`. Also built from a model and a `KalmanNoise` directly.
+- `FixedGainObserver<NX, NU, NY, T = float, ND = 0, Store>`, any kind: `predict(u)`, `update(y)`, `update(y, u)`, `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `innovation()`, `model()`, `gain()`, `at_command()`, `last_status()` (a reading not finite, or an observer not `valid()`, refused: the estimate stays where predict left it); `anchor(x_t, u_t, …)` (ND > 0); `set_state`, `set_gain(M)`, `set_gains(res)` (a redesign of any kind of the same shape), `limit_disturbance(b)`, `reset()`, `reset(x0, d0)`, `valid()`.
+- `KalmanFilter<NX, NU, NY, T = float, NW, NV, ND = 0, Store>`, the Kalman kind: the recursive, square-root filter, P from the design's P∞. `predict(u)`, `[[nodiscard]] bool update(y)` (and with C, D, R per call, or a `PatternMatrix`), `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `covariance()`, `covariance_factor()`, `last_status()`, `set_state`, `reset()`, `reset(x0, P0)`, `valid()`. Also built from a model and a `KalmanNoise` directly.
 
-`Law<kRes, T>` of a `constexpr` design: `FixedGainObserver` holding the model's and the gain's nonzeros as members, retuned with `set_gains(res)` or `set_gain(M)` (bool, false and nothing changed outside the pattern); `::Constant` the same pattern as constants; `::Dense` with dense members; `::Recursive` the `KalmanFilter` on constants (default-constructible only, starting at x̂ = 0, P = P∞), the same under every spelling. `gain()` and `model()` return by value.
+`Law<kRes, T>` of a `constexpr` design, any kind: `FixedGainObserver` holding the model's and the gain's nonzeros as members, retuned with `set_gains(res)` or `set_gain(M)` (bool, false and nothing changed outside the pattern); `::Constant` the same pattern as constants; `::Dense` with dense members. `::Recursive` is the `KalmanFilter` on constants for the Kalman kind (default-constructible only, starting at x̂ = 0, P = P∞), the same under every spelling; for a placed or given gain it names a type that does not compile where it is used, and says why. `requires { typename Law<kRes, T>::Recursive; }` is true for every kind: test `decltype(kRes)::kKalman` instead. `gain()` and `model()` return by value.
 
-### `design::observer`
+#### An encoder read at a fraction of the tick rate
 
-[estimation/observer.hpp](../inc/damp/estimation/observer.hpp) · [estimation/detail/placed_filter.hpp](../inc/damp/estimation/detail/placed_filter.hpp)
+`predict()` runs every control tick and `update()` only when a reading arrives. The full-order filter on [θ, ω] (and a load, with an `InputDisturbance`) carries θ̂ += ω̂·Ts through each predict, so θ̂ moves with ω̂ every tick, and a reading corrects θ̂, ω̂ and the load together. Design the gain for the reading interval and run it on the tick's model:
 
 ```cpp
-design::observer(plant, Ts, poles, opts...); // s-plane poles [rad/s], mapped z = e^{sTs}
-design::observer(sys_d, poles, opts...);     // z-plane poles
+constexpr auto at_reading = design::observer(axis, N * Ts, {-40.0, -45.0, -50.0}, design::InputDisturbance{});           // the error poles, a reading every N ticks
+constexpr auto encoder = design::observer(axis, Ts, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{}); // that gain on the tick's model
+static constinit Law<encoder, float> enc;
+// each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
+```
+
+Between readings the model runs N ticks, A_Ts^N = A_{N·Ts}, so the error from reading to reading contracts as (I − M·C)·A_{N·Ts}, at the poles placed. A gain designed at Ts and updated every N ticks contracts as (I − M·C)·A_Ts^N instead, which is not where its poles were placed. With a reading every tick (N = 1) and two poles at −bw, the gain is ODrive's encoder PLL (kp ≈ 2·bw, ki ≈ bw²). When readings arrive at no fixed interval, the gain should depend on the time since the last one: take a `KalmanNoise` and run `Law<kRes, T>::Recursive`, the `KalmanFilter`, whose P grows on each predict-only tick and sizes the next update's gain to match.
+
+### `design::kalman`
+
+[estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp)
+
+```cpp
+design::kalman(plant, Ts, noise, opts...); // design::observer(plant, Ts, noise, opts...)
+design::kalman(sys_d, noise, opts...);     // design::observer(sys_d, noise, opts...)
 ```
 
 ```cpp
-constexpr auto res = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
-static constinit Law<res, float> obs;
+constexpr auto res_c = design::kalman(sys_c, Ts, {.process = Qc, .measurement = sigma2});
+constexpr auto res_d = design::kalman(sys, {.process = Qd, .measurement = sigma2, .disturbance = Qdd}, design::InputDisturbance{});
+static constinit FixedGainObserver obs{res_c};
+static constinit KalmanFilter filt{res_c};
 ```
 
-The filter `kalman` builds with the same options, its gain placed at error poles eig((I − MC)A).
-
-#### Inputs
-
-| Parameter | Type | Required | Constraints → refusal |
-| --- | --- | --- | --- |
-| `plant` / `sys_d` | `StateSpace` | ✓ | As `kalman` |
-| `Ts` | `type_identity_t<T>` | `Ts` form | Finite > 0 → `invalid_sample_time` |
-| `poles` | bare braces (a list of NX + ND poles in the plant's scalar) or `ObserverPoles<N, U>` | ✓ | Count NX + ND (compile; delay states take poles at 0); not finite → `invalid_parameter` (checked first); `not_placeable`; rank C < NY → `singular` |
-
-#### Options
-
-As `kalman`: `InputDelay`, `OutputDelay`, disturbance model option (ND ≤ NY; no detectability pre-test, an unobservable augment fails in placement), `MeasuredDisturbance`. A `KalmanNoise` or `ObserverPoles` among the options does not compile, each with its message.
-
-#### Output and runtime
-
-A `KalmanResult` with M and L placed and Q, R, P zero; the same `FixedGainObserver` and `Law` as `kalman`.
-
-### `design::place_observer`
-
-[estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp)
-
-```cpp
-design::place_observer(sys, poles);     // the plant's own domain (a continuous plant: a continuous gain, M = 0)
-design::place_observer(sys, poles, Ts); // continuous plant sampled at Ts, s-plane poles
-```
-
-```cpp
-constexpr auto result = design::place_observer(sys, {0.3, 0.4});
-static constinit FixedGainObserver observer{result.as<float>()};
-```
-
-| Parameter | Type | Constraints → refusal |
-| --- | --- | --- |
-| `sys` | `StateSpace<NX, NU, NY, T>` | NY ≤ NX (compile); no time domain → `invalid_sample_time`; entries not finite → `bad_weights` |
-| `poles` | `array<complex<T>, NX>` | A shorter brace list is zero-filled, not refused (an aggregate); not finite → `invalid_parameter`; rank C < NY → `singular`; `not_placeable` |
-| `Ts` | `T` (deduced, last) | `sample_plant`: `invalid_sample_time`, or `singular` when the discretization fails |
-
-No options. Output `PlaceObserverResult<NX, NU, NY, T, NW, NV>`: `sys`, `L`, `M` (zero on a continuous plant), `e`, `success`, `status`; `operator bool`, `.as<U>()`, `is_stable()`. Runtime `FixedGainObserver<NX, NU, NY, T>`; `Law` on constants, no `::Recursive`.
-
-### `design::reduced_order_observer`
-
-[estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp)
-
-```cpp
-design::reduced_order_observer(sys, poles);     // NX − 1 poles, the plant's domain
-design::reduced_order_observer(sys, poles, Ts); // continuous plant sampled at Ts
-```
-
-| Parameter | Type | Constraints → refusal |
-| --- | --- | --- |
-| `sys` | `StateSpace<NX, NU, 1, T>` | NX ≥ 2, NY = 1 (compile); no time domain → `invalid_sample_time`; entries not finite or D ≠ 0 → `bad_weights`; change of basis singular → `singular` |
-| `poles` | `array<complex<T>, NX − 1>` | A shorter brace list is zero-filled; not finite → `invalid_parameter`; A_ab = 0 → `singular`; `not_placeable` |
-| `Ts` | `T` (deduced, last) | As `place_observer` |
-
-No options. Output `ReducedOrderObserverResult<NX, NU, T>`: `F`, `L`, `Gy`, `Gu`, `Tinv`, `e`, `success`, `status`, `Ts`; `operator bool`, `.as<U>()`, `is_stable()`. Runtime `ReducedOrderObserver<NX, NU, T = float, Store>`: `step(y, u)`, `state()`, `internal_state()`, `set_internal_state(z)`, `reset()`, `valid()`; no predict/update split. `Law` the nonzeros as members with `set_gains(res)`, `::Constant` on constants, `::Dense` dense members.
+`design::observer` with a `KalmanNoise`, under the name people search for: the same design, inputs, options and `KalmanResult`. It takes only a noise: `ObserverPoles` or an `ObserverGain` in its slot does not compile, and the message names `design::observer`. `matlab::dlqe` and `matlab::kalmd` call it.
 
 ### `design::mhe`
 
@@ -994,7 +977,7 @@ static constinit ESO obs{res.as<float>()}; // z = obs.step(y, u_applied); f̂ = 
 | `gains.b0` | `T` | b₀ in y⁽ⁿ⁾ = f + b₀u (< 0 reverse-acting) | Finite → `invalid_parameter` |
 | `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time`; ω_o·Ts below eps, β overflow, Φ, Γ, L not finite → `invalid_parameter` |
 
-No plant, no options. Output `ESOResult<NX, T>`: `wo`, `b0`, `beta`, `Phi`, `Gamma`, `L`, `success`, `status`, `Ts`; `operator bool`, `.as<U>()`, `error_dynamics()`. Runtime `ESO<NX, T = float, Store>`: `predict(u)`, `predict()`, `update(y)`, `step(y, u)`, `back_calculate(u_sat, u_ff = 0)`; `state()`, `output()`, `disturbance()`, `last_command()`, `reset()`, `reset(z0)`, `valid()`, `set_gains(res)`. `Law` the nonzeros of Φ, Γ, L as members, `::Constant` on constants, `::Dense` dense members.
+No plant, no options. Output `ESOResult<NX, T>`: `wo`, `b0`, `beta`, `Phi`, `Gamma`, `L`, `success`, `status`, `Ts`; `operator bool`, `.as<U>()`, `error_dynamics()`. Runtime `ESO<NX, T = float, Store>`: `predict(u)`, `predict()`, `update(y)`, `step(y, u)`, `back_calculate(u_sat, u_ff = 0)`; `state()`, `output()`, `disturbance()`, `last_command()`, `last_status()` (a reading not finite, or an ESO not `valid()`, refused: the state stays where predict left it), `reset()`, `reset(z0)`, `valid()`, `set_gains(res)`. `Law` the nonzeros of Φ, Γ, L as members, `::Constant` on constants, `::Dense` dense members.
 
 ### Nonlinear filters (runtime only)
 
@@ -1074,18 +1057,16 @@ Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, 
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
 - `matlab::place(A, B, p)`, `acker(A, B, p)` → `design::place` (the bare gain).
 
-No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adrc`, `esc`, `smith_predictor`, `steady_state_target`, `mpc`, `observer`, `place_observer`, `reduced_order_observer`, `mhe` or `eso`.
+No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adrc`, `esc`, `smith_predictor`, `steady_state_target`, `mpc`, `observer`, `mhe` or `eso`.
 
 ---
 
 ## Pending in v0.4
 
-This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`) and [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), and [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free). Changes queued for v0.4.0 that will change it:
+This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), and [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted). Changes queued for v0.4.0 that will change it:
 
 - [#139](https://github.com/Wetmelon/damp/issues/139): `DareCost` becomes the MPC's default terminal cost.
 - [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.
-- [#177](https://github.com/Wetmelon/damp/issues/177): one filter design call, `design::observer(plant, [Ts,] gain spec, opts…)`, with `design::kalman` as its alias and one result template `ObserverResult<…, Spec>`; `::Recursive` only on the Kalman kind.
-- [#173](https://github.com/Wetmelon/damp/issues/173): `place_observer` and `reduced_order_observer` are deleted.
 - [#171](https://github.com/Wetmelon/damp/issues/171): `design::state_feedback` takes a given K, `Gain{.K}`.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.

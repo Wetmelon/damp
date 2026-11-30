@@ -283,7 +283,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         constexpr auto model = *discretize(heater_block(), kTs, InputDelay{kFrac});
         constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.process = 0.02, .measurement = 0.01});
         static_assert(res.success);
-        CHECK(damp::abs(res.kalman.M(1, 0)) <= 1e-12 * damp::abs(res.kalman.M(0, 0)));
+        CHECK(damp::abs(res.observer.M(1, 0)) <= 1e-12 * damp::abs(res.observer.M(0, 0)));
 
         for (const bool record : {true, false}) {
             CAPTURE(record);
@@ -360,17 +360,17 @@ TEST_SUITE("Input delay: a model of the plant") {
         const double g = b / a;
         const double xx = (q * e2 / (2.0 * a)) + (qd * g * g * ((e2 / (2.0 * a)) - (2.0 * e1 / a) + kTs));
         const double xd = qd * g * ((e1 / a) - kTs);
-        CHECK(res.kalman.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
-        CHECK(res.kalman.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.kalman.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
-        CHECK(res.kalman.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
-        CHECK(res.kalman.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
+        CHECK(res.observer.Q(0, 0) == doctest::Approx(xx).epsilon(1e-12));
+        CHECK(res.observer.Q(0, 1) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.observer.Q(1, 0) == doctest::Approx(xd).epsilon(1e-12));
+        CHECK(res.observer.Q(1, 1) == doctest::Approx(qd * kTs).epsilon(1e-12));
+        CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
         const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, {}, noise, design::InputDisturbance{});
         REQUIRE(ofmpc.success);
-        CHECK(max_diff(ofmpc.kalman.Q, res.kalman.Q) == 0.0);
-        CHECK(ofmpc.kalman.R(0, 0) == 0.01);
+        CHECK(max_diff(ofmpc.observer.Q, res.observer.Q) == 0.0);
+        CHECK(ofmpc.observer.R(0, 0) == 0.01);
     }
 }
 

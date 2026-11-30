@@ -8,21 +8,18 @@
 
 /**
  * @file placed_design.hpp
- * @brief The placed halves of a state-feedback design: the gain at Poles on the law's model
- *        (placed_law_design), and the filter of a design, the Kalman one of a KalmanNoise or the
- *        one placed at ObserverPoles (filter_design; the placed filter is
- *        estimation/detail/placed_filter.hpp's, design::observer's)
+ * @brief The placed half of a state-feedback design: the gain at Poles on the law's model
+ *        (placed_law_design). The filter of a design, from a KalmanNoise, ObserverPoles or an
+ *        ObserverGain, is design::observer's (estimation/observer.hpp: filter_design)
  */
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
-#include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp"
-#include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/state_space.hpp"
@@ -102,29 +99,6 @@ template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, 
     out.K = gain.K;
     out.e = gain.e;
     return set_status(out, gain.status);
-}
-
-/** @brief The filter spec among @p opts, for state_feedback and mpc alike: the KalmanNoise sized to the plant, or ObserverPoles (observer_spec_of). */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto filter_spec_of(const Opts&... opts) {
-    if constexpr (option_count<kind::ObserverPoles, Opts...> > 0) {
-        return observer_spec_of<T>(the<kind::ObserverPoles>(opts...));
-    } else {
-        return noise_of<NX, NU, NY, T, NW, NV>(opts...);
-    }
-}
-
-/**
- * @brief The filter of a design: the Kalman filter of a KalmanNoise (kalman_design), or the filter
- *        placed at ObserverPoles' PlacedPoles (placed_filter_design), the Kalman design's type.
- */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
-[[nodiscard]] constexpr auto filter_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Filter& filter, const Spec& spec, const Delay& delay) {
-    if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
-        return kalman_design<D>(sys, Ts, filter, spec, delay);
-    } else {
-        return placed_filter_design<D>(sys, Ts, filter, spec, delay);
-    }
 }
 
 } // namespace detail

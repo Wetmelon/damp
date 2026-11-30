@@ -1158,7 +1158,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, s
     }
     out = design::detail::with_limits(out, reg.limits, T{0}, design::detail::Unset{});
     out.Ts = kest.sys.Ts;
-    out.kalman = kest;
+    out.observer = kest;
     return ::damp::detail::set_status(out, out.success ? kest.status : out.status);
 }
 

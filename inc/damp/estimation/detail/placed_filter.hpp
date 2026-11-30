@@ -8,21 +8,25 @@
 
 /**
  * @file placed_filter.hpp
- * @brief The placed filter: the FixedGainObserver the Kalman design would run on the same model,
- *        its gain placed at a list of error poles (placed_filter_design), for design::observer and
- *        the filters design::state_feedback and design::mpc place at ObserverPoles
+ * @brief The filters design::observer designs beside the Kalman one, on the model the Kalman design
+ *        would run: the gain placed at a list of error poles (placed_filter_design) or given
+ *        (given_filter_design), for design::observer and the filters design::state_feedback and
+ *        design::mpc take as ObserverPoles or an ObserverGain
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp" // Domain, SampledModel, sampled_model and the delays
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
-#include "damp/design/poles.hpp" // detail::pole_scalar, detail::pole_list
+#include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
-#include "damp/estimation/fixed_gain_observer.hpp"
-#include "damp/estimation/kalman.hpp" // KalmanResult; the model's Domain, sampled_model and delays come with it
+#include "damp/estimation/kalman.hpp" // ObserverResult, finite_model
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/functions.hpp" // mat::one_norm (κ₁(A))
 #include "damp/matrix/matrix.hpp"
+#include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
@@ -49,6 +53,21 @@ consteval bool observer_pole_count() {
     return kPolesExpected == kPolesGiven;
 }
 
+/**
+ * @brief A filter's given gain is sized to its model: one row per state of the model the Kalman
+ *        design would run (the plant's, the delay states', the disturbance's), one column per
+ *        reading. A compile error otherwise, the sizes its template arguments.
+ */
+template<size_t kRowsExpected, size_t kColsExpected, size_t kRowsGiven, size_t kColsGiven>
+consteval bool observer_gain_size() {
+    static_assert(
+        kRowsExpected == kRowsGiven && kColsExpected == kColsGiven,
+        "ObserverGain::M is the innovation gain on the filter's model (the comparison: its rows and columns == the given M's): one row per plant state, "
+        "then per delay state of an InputDelay and an OutputDelay, then per state of the disturbance model; one column per reading."
+    );
+    return kRowsExpected == kRowsGiven && kColsExpected == kColsGiven;
+}
+
 /** @brief The listed poles mapped into the model's domain, z = e^{s·Ts} on a sampled one (@p D sampled), then 0 for the @p NZ states placed deadbeat. */
 template<size_t NZ, Domain D, size_t NP, typename T>
 [[nodiscard]] constexpr damp::array<damp::complex<T>, NP + NZ> with_deadbeat(const damp::array<damp::complex<T>, NP>& listed, T Ts) {
@@ -60,10 +79,150 @@ template<size_t NZ, Domain D, size_t NP, typename T>
     return out;
 }
 
+/** @brief A filter's gain placed on a discrete model: the predictor gain L, the innovation gain M with A M = L, the error poles eig((I − M C) A), and the status. */
+template<size_t NX, size_t NY, typename T>
+struct PlacedFilterGain {
+    Matrix<NX, NY, T>                 L{};                                 ///< Predictor gain: e[k+1] = (A − L C) e[k]
+    Matrix<NX, NY, T>                 M{};                                 ///< Innovation gain, A M = L: e[k|k] = (I − M C) A e[k−1|k−1]
+    damp::array<damp::complex<T>, NX> e{};                                 ///< Error poles eig((I − M C) A), computed from M
+    bool                              success{false};                      ///< status == DesignStatus::ok
+    DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the placement failed
+};
+
+/**
+ * @brief Whether A M = L may be solved for the current-form gain: A invertible with
+ *        κ₁(A) = ‖A‖₁ ‖A⁻¹‖₁ ≤ 1/√ε (see place_filter_gain).
+ */
+template<size_t NX, typename T>
+[[nodiscard]] constexpr bool solvable_for_innovation_gain(const Matrix<NX, NX, T>& A) {
+    const auto A_inv = mat::solve(A, Matrix<NX, NX, T>::identity());
+    if (!A_inv) {
+        return false;
+    }
+    const T kappa = mat::one_norm(A) * mat::one_norm(*A_inv);
+    return damp::isfinite(kappa) && kappa * damp::sqrt(eps<T>()) <= T{1};
+}
+
+/**
+ * @brief The current-form gain of the placed predictor gain @p out.L: A M = L, or, on a
+ *        numerically singular A, M placed on (A, C A) or else A⁺ L, with L = A M; e = eig((I − M C) A)
+ *        either way (see place_filter_gain).
+ */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> with_innovation_gain(
+    PlacedFilterGain<NX, NY, T>              out,
+    const Matrix<NX, NX, T>&                 A,
+    const Matrix<NY, NX, T>&                 C,
+    const damp::array<damp::complex<T>, NX>& poles
+) {
+    //! eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ), so Mᵀ is a state-feedback gain for (Aᵀ, (C A)ᵀ).
+    const Matrix<NX, NX, T>           At = A.transpose();
+    const Matrix<NX, NY, T>           CAt = Matrix<NY, NX, T>(C * A).transpose();
+    damp::optional<Matrix<NX, NY, T>> M{};
+    if (solvable_for_innovation_gain(A)) {
+        M = mat::solve(A, out.L); // (I − M C) A = A⁻¹ (A − L C) A: the placed poles
+    }
+    if (M) {
+        out.M = *M;
+    } else {
+        //! A numerically singular: place M directly, never dividing by A. A's (near) null space
+        //! is (nearly) unobservable through C A: those modes stay at (near) z = 0.
+        Matrix<NY, NX, T> Mt{};
+        DesignStatus      status = place_gain(At, CAt, poles, Mt);
+        if (status != DesignStatus::ok) {
+            //! That pair is rank-deficient by construction, and a repeated pole at 0 (two or more
+            //! delay states) reaches a rank test that reads roundoff. L places the poles, and an
+            //! M with A M = L has them too: eig((I − M C) A) = eig(A − L C). A⁺L is such an M only
+            //! where L lies in A's range, which a request on a pinned delay state's mode can leave.
+            if (const auto A_pinv = mat::pseudo_inverse(A)) {
+                const Matrix<NX, NY, T> M_L = *A_pinv * out.L;
+                const T                 tol = T{64} * static_cast<T>(NX) * eps<T>() * ((A.norm() * M_L.norm()) + out.L.norm());
+                const bool              solves = Matrix<NX, NY, T>((A * M_L) - out.L).norm() <= tol;
+                const Matrix<NY, NX, T> from_L = M_L.transpose();
+                if (solves && placement_matches(At, CAt, from_L, poles)) {
+                    Mt = from_L;
+                    status = DesignStatus::ok;
+                }
+            }
+        }
+        if (status != DesignStatus::ok) {
+            return refused<PlacedFilterGain<NX, NY, T>>(status); // a failed placement ships no gain
+        }
+        out.M = Mt.transpose();
+        out.L = A * out.M;
+    }
+    out.e = stability::closed_loop_poles(At, CAt, Matrix<NY, NX, T>(out.M.transpose())); // the runtime's error poles
+    return set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief The filter's gains placed on a discrete model (A, C): the predictor gain
+ *        L = place(Aᵀ, Cᵀ, p)ᵀ, and the innovation gain M the runtime runs in the current form
+ *
+ * The predictor error e[k+1] = (A − L C) e[k] is placed by the dual of state-feedback placement:
+ * eig(A − L C) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for (Aᵀ, Cᵀ), placed by the robust
+ * Kautsky–Nichols–Van Dooren routine (design::place's place_gain). Multi-output (NY ≤ NX) for
+ * free; the spectrum is assigned exactly and the eigenvector conditioning minimized. Complex
+ * poles come as adjacent conjugate pairs, and the spectrum must be non-defective.
+ *
+ * The current form runs M, A M = L: then (I − M C) A = A⁻¹ (A − L C) A, so the current-form error
+ * e[k|k] = (I − M C) A e[k−1|k−1] has the placed poles. The solve is taken only when
+ * κ₁(A) = ‖A‖₁ ‖A⁻¹‖₁ ≤ 1/√ε (A⁻¹ from mat::solve(A, I)): its error in M is about κ₁(A)·ε
+ * relative, amplified along the directions A nearly erases. Past that bound M keeps fewer than
+ * half its digits, and the error puts large components into x̂[k|k], which the next predict
+ * erases but u = −K x̂[k|k] reads. A singular or ill-conditioned A (a pure delay, a delay state, a
+ * mode much faster than the sample rate) takes the direct placement instead, which never divides
+ * by A: Mᵀ = place(Aᵀ, (C A)ᵀ, p), then L = A M. The modes in A's (near) null space are (nearly)
+ * unobservable through C A, and the status is the one that placement reports, unless M = A⁺ L has
+ * the requested poles: where that pair's rank deficit decides the placement (a pole at 0
+ * repeated, on two or more delay states), any M with A M = L has them.
+ *
+ * A mode the plant forgets within a sample (an eigenvalue λ of A near 0) has a current-form error
+ * pole near 0 for any bounded gain: request a pole near 0 for it. A slow pole requested for it
+ * either takes a gain of order 1/|λ| or, once the mode is numerically unobservable through C A, is
+ * refused with not_placeable. An exactly singular A pins those modes at z = 0.
+ *
+ * @c e holds the error poles the runtime has, eig((I − M C) A) computed from M. It equals
+ * eig(A − L C) whenever L = A M, and differs from @p poles by the rounding of the placement (and
+ * of the solve, about κ₁(A)·ε), which grows on a nearly defective spectrum or a nearly
+ * unobservable mode.
+ *
+ * @note Compare with MATLAB®'s L = place(A', C', p)' and the current estimator's Mx = A \ L.
+ * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
+ * @see "Robust pole assignment in linear state feedback" (Kautsky, Nichols & Van Dooren, 1985),
+ *      International Journal of Control 41(5)
+ *
+ * @return L, M and e; status bad_weights for an entry of A or C that is not finite,
+ *         invalid_parameter for a pole that is not finite, not_placeable for an unobservable mode
+ *         or a spectrum that cannot be placed (a pole repeated more than NY times, complex poles
+ *         not in adjacent conjugate pairs), singular for a rank-deficient C (or C A, on a
+ *         numerically singular A)
+ */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr PlacedFilterGain<NX, NY, T> place_filter_gain(const Matrix<NX, NX, T>& A, const Matrix<NY, NX, T>& C, const damp::array<damp::complex<T>, NX>& poles) {
+    static_assert(NY <= NX, "A filter cannot place more poles than states (NY <= NX).");
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(A, finite) || !mat::all_of(C, finite)) {
+        return refused<PlacedFilterGain<NX, NY, T>>(DesignStatus::bad_weights);
+    }
+    Matrix<NY, NX, T>  Lt{};
+    const DesignStatus status = place_gain(Matrix<NX, NX, T>(A.transpose()), Matrix<NX, NY, T>(C.transpose()), poles, Lt);
+    if (status != DesignStatus::ok) {
+        return refused<PlacedFilterGain<NX, NY, T>>(status);
+    }
+    PlacedFilterGain<NX, NY, T> out{};
+    out.L = Lt.transpose();
+    return with_innovation_gain(out, A, C, poles);
+}
+
 /** @brief The noise inputs of the filter's model as kalman_design gives them: the plant's or its states, then d's or none. */
 template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, size_t NW, typename Delay>
 inline constexpr size_t placed_noise_inputs = (ND > 0) ? ((D == Domain::plant) ? (NW + ND) : (NX + delay_states<Delay, NU, NY> + ND))
                                                        : ((D == Domain::plant) ? NW : ((output_delay_states<Delay> > 0) ? (NX + delay_states<Delay, NU, NY>) : NX));
+
+/** @brief The states of the filter's model a design on this plant with @p Delay and @p ND disturbance states is on: the plant's, the delay states', then d's. */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename Delay>
+inline constexpr size_t filter_states = NX + delay_states<Delay, NU, NY> + ND;
 
 /**
  * @brief The filter's model a design on @p sys with @p spec and @p delay estimates on, as
@@ -122,17 +281,17 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
  * in N periods. Their rows of A read no other state but d, which an InputDisturbance adds to u on
  * its way through them: v' = v − G_v·d with G_v = Σ_{j<N} Sʲ·A_vd (S the shift) removes it, so
  * in [c; v'] the error dynamics are block triangular, the core c = [x; late readings; d] on top
- * and the shift S, nilpotent, below. M places the core's (I − M_c·C_c)·A_c with
- * design::place_observer's machinery (place on (Aᵀ, Cᵀ), then A M = L, or the direct placement
- * on a singular A), and its rows on the delay states are G_v·M_d, the correction of d they carry.
- * A late reading's delay states (OutputDelay) are in the core, placed at 0 with the rest:
- * with several readings a pole is placed at most NY times, so two or more delay states per
- * reading are refused with not_placeable then.
+ * and the shift S, nilpotent, below. M places the core's (I − M_c·C_c)·A_c (place_filter_gain:
+ * place on (Aᵀ, Cᵀ), then A M = L, or the direct placement on a singular A), and its rows on the
+ * delay states are G_v·M_d, the correction of d they carry. The error poles are the core's, then
+ * the shift's zeros. A late reading's delay states (OutputDelay) are in the core, placed at 0
+ * with the rest: with several readings a pole is placed at most NY times, so two or more delay
+ * states per reading are refused with not_placeable then.
  *
- * @return The KalmanResult of the Kalman design on the same model, M and L = A·M placed, Q, R
- *         and P zero (no noise); status invalid_parameter for a pole that is not finite, the
- *         model's, then design::place_observer's (not_placeable for an unobservable mode,
- *         singular for a rank-deficient C)
+ * @return The ObserverResult of the placed kind on the Kalman design's model, M, L = A·M and the
+ *         error poles e; status invalid_parameter for a pole that is not finite, the model's,
+ *         then place_filter_gain's (not_placeable for an unobservable mode, singular for a
+ *         rank-deficient C)
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NP, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto placed_filter_design(
@@ -150,7 +309,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t NC = NXK - NVS; // the core the gain is placed on: the plant, the late readings, d
     static_assert(NP == NX + ND, "The poles listed are the plant's and the disturbance's.");
     const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay);
-    using Filter = KalmanResult<NXK, NU, NY, T, placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, NV, ND>;
+    using Filter = ObserverResult<NXK, NU, NY, T, placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, NV, ND, kind::ObserverPoles>;
     if (!finite_poles(placed.poles)) {
         return refused<Filter>(DesignStatus::invalid_parameter);
     }
@@ -178,14 +337,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             Gv = Gv + term; // Σ Sʲ·A_vc: S is nilpotent of order N
         }
     }
-    StateSpace<NC, NU, NY, T> core{.Ts = m.law.Ts};
+    Matrix<NC, NC, T> Ac{};
+    Matrix<NY, NC, T> Cc{};
     for (size_t r = 0; r < NC; ++r) {
         for (size_t c = 0; c < NC; ++c) {
             T a = A(full(r), full(c));
             for (size_t i = 0; i < NVS; ++i) {
                 a += A(full(r), NX + i) * Gv(i, c);
             }
-            core.A(r, c) = a;
+            Ac(r, c) = a;
         }
     }
     for (size_t y = 0; y < NY; ++y) {
@@ -194,10 +354,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             for (size_t i = 0; i < NVS; ++i) {
                 v += C(y, NX + i) * Gv(i, c);
             }
-            core.C(y, c) = v;
+            Cc(y, c) = v;
         }
     }
-    const auto placed_core = place_observer_on(core, with_deadbeat<NWS, D>(placed.poles, Ts));
+    const auto placed_core = place_filter_gain(Ac, Cc, with_deadbeat<NWS, D>(placed.poles, Ts));
     if (!placed_core.success) {
         return refused<Filter>(placed_core.status);
     }
@@ -212,6 +372,52 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         }
     }
     out.L = A * out.M;
+    for (size_t i = 0; i < NC; ++i) {
+        out.e[i] = placed_core.e[i]; // the core's, then the shift's NVS poles at 0
+    }
+    return set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief The filter of the innovation gain @p M on the model of @p sys with @p spec and @p delay:
+ *        the FixedGainObserver the Kalman design would run, its gain given, checked as a design
+ *        checks its own
+ *
+ * The model is the one the Kalman design and the placed filter are on (placed_filter_model): the
+ * plant, its delay states, then the disturbance's, and @p M one row per state of it. The gain is
+ * checked by design::place's given_gain_on on the dual, (Aᵀ, (C·A)ᵀ, Mᵀ): every entry finite, and
+ * the error dynamics of the current form, (I − M·C)·A, Schur stable on the whole model, the delay
+ * states and the disturbance's included. Their eigenvalues are the result's error poles.
+ *
+ * @return The ObserverResult of the given kind on that model, M, L = A·M and the error poles e;
+ *         status the model's, invalid_parameter for an entry of M that is not finite,
+ *         not_stabilizable for an error pole on or outside the unit circle, not_converged when
+ *         the eigenvalues do not converge
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXG, typename Spec, typename Delay = NoDelay>
+[[nodiscard]] constexpr auto given_filter_design(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        Ts,
+    const Matrix<NXG, NY, T>&                M,
+    const Spec&                              spec,
+    const Delay&                             delay = Delay{}
+) {
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
+    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    constexpr size_t NXK = filter_states<NX, NU, NY, ND, Delay>;
+    static_assert(NXG == NXK, "The given gain is sized to the filter's model.");
+    using Filter = ObserverResult<NXK, NU, NY, T, placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>, NV, ND, kind::ObserverGain>;
+    const auto m = placed_filter_model<D, ND>(sys, Ts, spec, delay);
+    if (m.status != DesignStatus::ok) {
+        return refused<Filter>(m.status);
+    }
+    const auto& A = m.law.A;
+    const auto  checked = given_gain_on(Matrix<NXK, NXK, T>(A.transpose()), Matrix<NXK, NY, T>(Matrix<NY, NXK, T>(m.law.C * A).transpose()), Matrix<NY, NXK, T>(M.transpose()), m.law.Ts);
+    if (!checked.success) {
+        return refused<Filter>(checked.status);
+    }
+    Filter out{.sys = m.law, .M = M, .e = checked.e};
+    out.L = A * M;
     return set_status(out, DesignStatus::ok);
 }
 

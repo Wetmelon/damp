@@ -54,6 +54,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/simulation/solver.hpp" // detail::step_count / grid_time
 #include "damp/systems/state_space.hpp"
 

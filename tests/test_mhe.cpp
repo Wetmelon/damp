@@ -85,8 +85,8 @@ inline constexpr auto kOffsetFreeLawRes = design::mhe<4>(
  * gap from it decays as the filter's slowest pole, a disturbance's when it has one: those runs
  * take more ticks.
  */
-template<typename Est, size_t NX, size_t NU, size_t NY, size_t NW, size_t NV>
-double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV>& kf, const ColVec<NX>& x0 = ColVec<NX>{}, size_t ticks = 160) {
+template<typename Est, size_t NX, size_t NU, size_t NY, size_t NW, size_t NV, size_t ND>
+double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, const ColVec<NX>& x0 = ColVec<NX>{}, size_t ticks = 160) {
     using S = Est::Result::scalar;
     const auto sys = kf.model();
     ColVec<NX> x_true = x0;

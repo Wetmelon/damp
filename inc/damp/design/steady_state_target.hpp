@@ -211,8 +211,8 @@ template<typename Spec, typename Held>
     }
 }
 
-/** @brief The options steady_state_target takes: the model features of the design (a KalmanNoise is ignored). */
-using target_options = option_set<kind::Disturbance, kind::TrackedOutputs, kind::MeasuredDisturbance, kind::KalmanNoise, kind::InputDelay, kind::OutputDelay>;
+/** @brief The options steady_state_target takes: the model features of the design (a filter spec, KalmanNoise, ObserverPoles or ObserverGain, is ignored). */
+using target_options = option_set<kind::Disturbance, kind::TrackedOutputs, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::InputDelay, kind::OutputDelay>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}·d]
@@ -484,8 +484,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @param sys   Discrete-time plant (Ts > 0)
  * @param opts  The model features of the design, in any order: a disturbance model or a
- *              TrackedOutputs, a MeasuredDisturbance (one of the three at least; a KalmanNoise is
- *              accepted and ignored)
+ *              TrackedOutputs, a MeasuredDisturbance (one of the three at least; a filter spec,
+ *              a KalmanNoise, ObserverPoles or an ObserverGain, is accepted and ignored)
  * @return SteadyStateTargetResult with the maps and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>

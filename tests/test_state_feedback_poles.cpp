@@ -66,6 +66,14 @@ constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}
 template<typename A, typename B>
 inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::remove_cvref_t<B>>;
 
+/// Two LQ designs that run on the same runtime: the same sizes, a filter of the same shape (of any kind).
+template<typename A, typename B>
+inline constexpr bool same_runtime = std::is_same_v<typename damp::detail::lq_runtime<std::remove_cvref_t<A>, double>::type, typename damp::detail::lq_runtime<std::remove_cvref_t<B>, double>::type>;
+
+/// Two MPC designs that run on the same runtime.
+template<typename A, typename B>
+inline constexpr bool same_mpc_runtime = std::is_same_v<typename damp::detail::mpc_runtime<std::remove_cvref_t<A>, double>::type, typename damp::detail::mpc_runtime<std::remove_cvref_t<B>, double>::type>;
+
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
 bool has_spectrum(const Matrix<N, N>& A, const std::array<Cplx, N>& want, double tol) {
@@ -250,30 +258,31 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     }
 
     TEST_CASE("ObserverPoles place the filter's error dynamics (I − MC)A, without a disturbance model and with one") {
-        //! LQG-shaped: the model is the plant's, M design::place_observer's.
+        //! LQG-shaped: the model is the plant's, M design::observer's.
         const auto lqg = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         REQUIRE(lqg.success);
         const auto lqg_kalman = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01});
-        static_assert(same_type<decltype(lqg), decltype(lqg_kalman)>); // the same filter type, so the same runtime
+        static_assert(same_runtime<decltype(lqg), decltype(lqg_kalman)>); // a filter of the same shape, so the same runtime
+        static_assert(same_type<decltype(lqg.observer.sys), decltype(lqg_kalman.observer.sys)>);
         const auto z = to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs);
-        CHECK(has_spectrum(error_dynamics(lqg.kalman), z, 1e-12));
-        const auto observer = design::place_observer(kCart, {-30.0, -35.0}, kTs);
+        CHECK(has_spectrum(error_dynamics(lqg.observer), z, 1e-12));
+        const auto observer = design::observer(kCart, kTs, {-30.0, -35.0});
         REQUIRE(observer.success);
-        CHECK((lqg.kalman.M - observer.M).norm() <= 1e-12 * observer.M.norm());
-        CHECK((lqg.kalman.L - (lqg.kalman.sys.A * lqg.kalman.M)).norm() <= 1e-15 * lqg.kalman.L.norm() + 1e-15);
-        CHECK((lqg.kalman.sys.A - lqg_kalman.kalman.sys.A).norm() == 0.0); // the Kalman design's model
-        CHECK((lqg.kalman.sys.G - lqg_kalman.kalman.sys.G).norm() == 0.0);
+        CHECK((lqg.observer.M - observer.M).norm() <= 1e-12 * observer.M.norm());
+        CHECK((lqg.observer.L - (lqg.observer.sys.A * lqg.observer.M)).norm() <= 1e-15 * lqg.observer.L.norm() + 1e-15);
+        CHECK((lqg.observer.sys.A - lqg_kalman.observer.sys.A).norm() == 0.0); // the Kalman design's model
+        CHECK((lqg.observer.sys.G - lqg_kalman.observer.sys.G).norm() == 0.0);
 
         //! OFLQG-shaped: the poles are the plant's and the disturbance's.
         static_assert(kPlacedObserver.success);
         const auto oflqg_kalman = design::state_feedback(
             kCart, kTs, design::Poles{-8.0, -12.0}, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{}
         );
-        static_assert(same_type<decltype(kPlacedObserver), decltype(oflqg_kalman)>);
-        CHECK((kPlacedObserver.kalman.sys.A - oflqg_kalman.kalman.sys.A).norm() == 0.0);
-        CHECK((kPlacedObserver.kalman.sys.G - oflqg_kalman.kalman.sys.G).norm() == 0.0);
+        static_assert(same_runtime<decltype(kPlacedObserver), decltype(oflqg_kalman)>);
+        CHECK((kPlacedObserver.observer.sys.A - oflqg_kalman.observer.sys.A).norm() == 0.0);
+        CHECK((kPlacedObserver.observer.sys.G - oflqg_kalman.observer.sys.G).norm() == 0.0);
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
-        CHECK(has_spectrum(error_dynamics(kPlacedObserver.kalman), zd, 1e-10));                  // M reaches 250: the placement's rounding
+        CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                // M reaches 250: the placement's rounding
         CHECK((kPlacedObserver.target.target_d - oflqg_kalman.target.target_d).norm() <= 1e-12); // the target is the model's
 
         //! A bias on the reading of a discrete plant: z-plane poles. (On the double integrator a bias and
@@ -281,7 +290,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         constexpr StateSpace lag{.A = Matrix{{0.9, 0.05}, {0.0, 0.8}}, .B = Matrix{{0.0}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = kTs};
         const auto           biased = design::state_feedback(lag, kWeights, design::ObserverPoles{0.6, 0.65, 0.7}, design::OutputDisturbance{});
         REQUIRE(biased.success);
-        CHECK(has_spectrum(error_dynamics(biased.kalman), {Cplx{0.6, 0.0}, Cplx{0.65, 0.0}, Cplx{0.7, 0.0}}, 1e-12));
+        CHECK(has_spectrum(error_dynamics(biased.observer), {Cplx{0.6, 0.0}, Cplx{0.65, 0.0}, Cplx{0.7, 0.0}}, 1e-12));
     }
 
     TEST_CASE("ObserverPoles with delays: the delay states' error poles at 0, the input's not corrected") {
@@ -289,18 +298,18 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! An InputDelay: its delay states hold the inputs sent, and M has no rows on them.
         const auto in = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, InputDelay<2>{0.015});
         REQUIRE(in.success);
-        static_assert(same_type<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}, InputDelay<2>{0.015}))>);
-        CHECK(characteristic_residual(error_dynamics(in.kalman), {zp[0], zp[1], Cplx{}, Cplx{}}) <= 1e-12);
-        CHECK(in.kalman.M(2, 0) == 0.0);
-        CHECK(in.kalman.M(3, 0) == 0.0);
+        static_assert(same_runtime<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}, InputDelay<2>{0.015}))>);
+        CHECK(characteristic_residual(error_dynamics(in.observer), {zp[0], zp[1], Cplx{}, Cplx{}}) <= 1e-12);
+        CHECK(in.observer.M(2, 0) == 0.0);
+        CHECK(in.observer.M(3, 0) == 0.0);
 
         //! With an InputDisturbance d rides through the delay states: they take d's correction.
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
         const auto of = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, InputDelay<2>{0.015});
         REQUIRE(of.success);
-        CHECK(characteristic_residual(error_dynamics(of.kalman), {zd[0], zd[1], zd[2], Cplx{}, Cplx{}}) <= 1e-12);
-        CHECK(of.kalman.M(2, 0) == doctest::Approx(of.kalman.M(4, 0)).epsilon(1e-12));
-        CHECK(of.kalman.M(3, 0) == doctest::Approx(of.kalman.M(4, 0)).epsilon(1e-12));
+        CHECK(characteristic_residual(error_dynamics(of.observer), {zd[0], zd[1], zd[2], Cplx{}, Cplx{}}) <= 1e-12);
+        CHECK(of.observer.M(2, 0) == doctest::Approx(of.observer.M(4, 0)).epsilon(1e-12));
+        CHECK(of.observer.M(3, 0) == doctest::Approx(of.observer.M(4, 0)).epsilon(1e-12));
 
         //! Two readings, three delay states per input: more poles at 0 than readings, which the core leaves out.
         const auto two = design::state_feedback(kTwoInput, kTs, design::LQRWeights<3, 2>{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()}, design::ObserverPoles{-20.0, -25.0, -30.0}, InputDelay<3>{0.025});
@@ -310,13 +319,13 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         for (size_t i = 0; i < 3; ++i) {
             want[i] = zt[i];
         }
-        CHECK(characteristic_residual(error_dynamics(two.kalman), want) <= 1e-12);
+        CHECK(characteristic_residual(error_dynamics(two.observer), want) <= 1e-12);
 
         //! A late reading: its delay state is placed at 0 with the rest.
         const auto late = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, OutputDelay{0.005});
         REQUIRE(late.success);
-        CHECK(characteristic_residual(error_dynamics(late.kalman), {zp[0], zp[1], Cplx{}}) <= 1e-12);
-        CHECK(has_spectrum(error_dynamics(late.kalman), {zp[0], zp[1], Cplx{}}, 1e-9));
+        CHECK(characteristic_residual(error_dynamics(late.observer), {zp[0], zp[1], Cplx{}}) <= 1e-12);
+        CHECK(has_spectrum(error_dynamics(late.observer), {zp[0], zp[1], Cplx{}}, 1e-9));
     }
 
     TEST_CASE("the mixed combinations: LQRWeights with ObserverPoles, Poles with a KalmanNoise") {
@@ -327,10 +336,10 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         REQUIRE(lq_kalman.success);
         REQUIRE(lq_placed.success);
         REQUIRE(placed_kalman.success);
-        CHECK((lq_placed.K - lq_kalman.K).norm() == 0.0);                   // the LQ gain either way
-        CHECK((placed_kalman.kalman.M - lq_kalman.kalman.M).norm() == 0.0); // the Kalman gain either way
+        CHECK((lq_placed.K - lq_kalman.K).norm() == 0.0);                       // the LQ gain either way
+        CHECK((placed_kalman.observer.M - lq_kalman.observer.M).norm() == 0.0); // the Kalman gain either way
         CHECK((placed_kalman.K - design::place(kCart, {-8.0, -12.0}, kTs).K).norm() <= 1e-12 * placed_kalman.K.norm());
-        static_assert(same_type<decltype(lq_placed), decltype(placed_kalman)>);
+        static_assert(same_runtime<decltype(lq_placed), decltype(placed_kalman)>);
 
         //! An LQGI: the poles cover the integrator, the filter is placed.
         const auto lqgi = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0, -4.0}, design::ObserverPoles{-30.0, -35.0}, design::IntegralAction{.Q = 1.0});
@@ -340,7 +349,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! A Handover, like every other option: the LQ design's type with it.
         const auto handed = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, design::Handover{.fade_time = 0.1});
         REQUIRE(handed.success);
-        static_assert(same_type<decltype(handed), decltype(design::state_feedback(kCart, kTs, kWeights, noise, design::Handover{.fade_time = 0.1}))>);
+        static_assert(same_runtime<decltype(handed), decltype(design::state_feedback(kCart, kTs, kWeights, noise, design::Handover{.fade_time = 0.1}))>);
         CHECK((handed.K - placed_kalman.K).norm() == 0.0);
     }
 
@@ -365,8 +374,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(sampled.success);
             static_assert(std::is_same_v<decltype(OFLQG{sampled}), OFLQG<1, 1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1>>>);
             //! The filter is the ESO: M on [y; d] is L on [y; f], d = f / b0.
-            CHECK(sampled.kalman.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
-            CHECK(sampled.kalman.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));
+            CHECK(sampled.observer.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
+            CHECK(sampled.observer.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));
             //! The gain is the ZOH-exact one, (1 − e^{−wc·Ts})/(b0·Ts); ADRC's is wc/b0.
             CHECK(sampled.K(0, 0) == doctest::Approx((1.0 - std::exp(-wc * Ts)) / (b0 * Ts)).epsilon(1e-12));
             CHECK(adrc_res.Kp / b0 == doctest::Approx(wc / b0).epsilon(1e-15));
@@ -404,9 +413,9 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc, -wc}, design::ObserverPoles{-wo, -wo, -wo}, design::InputDisturbance{});
             REQUIRE(sampled.success);
             for (size_t i = 0; i < 2; ++i) {
-                CHECK(sampled.kalman.M(i, 0) == doctest::Approx(adrc_res.L(i)).epsilon(1e-9));
+                CHECK(sampled.observer.M(i, 0) == doctest::Approx(adrc_res.L(i)).epsilon(1e-9));
             }
-            CHECK(sampled.kalman.M(2, 0) * b0 == doctest::Approx(adrc_res.L(2)).epsilon(1e-9));
+            CHECK(sampled.observer.M(2, 0) * b0 == doctest::Approx(adrc_res.L(2)).epsilon(1e-9));
 
             //! ADRC's discrete loop: eig(Φ − Γ·[wc², 2·wc]/b0) on the ZOH chain.
             const auto         chain_d = *discretize(chain, Ts);
@@ -456,7 +465,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         constexpr auto lq = design::state_feedback(kCartD, kWeights);
         constexpr auto lq_of = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{});
         static_assert(same_type<decltype(kPlacedDiscrete), decltype(lq)>);
-        static_assert(same_type<decltype(kPlacedObserver), decltype(lq_of)>);
+        static_assert(same_runtime<decltype(kPlacedObserver), decltype(lq_of)>);
         static_assert(std::is_same_v<Law<kPlacedObserver, float>::Dense, decltype(OFLQG{lq_of.as<float>()})>);
     }
 
@@ -466,21 +475,21 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         const auto regulator = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::DareCost{});
         REQUIRE(regulator.success);
         const auto lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
-        CHECK((regulator.kalman.M - lq_placed.kalman.M).norm() <= 1e-12 * lq_placed.kalman.M.norm());
+        CHECK((regulator.observer.M - lq_placed.observer.M).norm() <= 1e-12 * lq_placed.observer.M.norm());
 
         //! Offset-free: the filter on [x; d] at the plant's and the disturbance's poles, the OFLQG's. M
         //! reaches 250, so the placement's rounding is relative to its conditioning, not to eps.
         const auto of = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::DareCost{});
         REQUIRE(of.success);
         const auto oflqg = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
-        CHECK((of.kalman.M - oflqg.kalman.M).norm() <= 1e-10 * oflqg.kalman.M.norm());
-        CHECK((of.kalman.L - oflqg.kalman.L).norm() <= 1e-10 * oflqg.kalman.L.norm());
-        CHECK(has_spectrum(error_dynamics(of.kalman), to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs), 1e-10));
-        //! The Kalman design's type, so the same runtime.
+        CHECK((of.observer.M - oflqg.observer.M).norm() <= 1e-10 * oflqg.observer.M.norm());
+        CHECK((of.observer.L - oflqg.observer.L).norm() <= 1e-10 * oflqg.observer.L.norm());
+        CHECK(has_spectrum(error_dynamics(of.observer), to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs), 1e-10));
+        //! A filter of the Kalman design's shape, so the same runtime.
         const auto of_kalman = design::mpc<50, 10>(
             kCart, kTs, w, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{}, design::DareCost{}
         );
-        static_assert(same_type<decltype(of), decltype(of_kalman)>);
+        static_assert(same_mpc_runtime<decltype(of), decltype(of_kalman)>);
 
         //! In closed loop it holds r under a load at the input it is not told of, and estimates the load.
         OFMPC            law{of};

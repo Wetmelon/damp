@@ -851,7 +851,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         constexpr auto one = design::state_feedback(sys, w, bound, noise);
         constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
         static_assert(std::is_same_v<decltype(one), decltype(halves)>);
-        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.kalman.M == one.kalman.M);
+        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.observer.M == one.observer.M);
         static_assert(halves.limits.input.upper(0) == 2.0); // the regulator's limits
         LQG    a{one};
         LQG    b{halves};
