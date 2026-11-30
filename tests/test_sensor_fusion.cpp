@@ -30,6 +30,11 @@ concept BareReset = requires(F& f) { f.reset(); };
 template<typename F, typename X>
 concept StateOnlyReset = requires(F& f, const X& x) { f.reset(x); };
 
+/// The noise the ESKF tests run on: a gyro of 0.003 rad/s/√Hz, a bias walk of 1e-4 rad/s/√s, an accelerometer of 0.3 m/s² and a magnetometer of 3, 1σ per reading.
+constexpr design::AttitudeNoise<double> kTestNoise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0};
+constexpr auto                          kMarg = design::eskf_marg(kTestNoise);
+constexpr auto                          kImu = design::eskf_imu(kTestNoise);
+
 [[nodiscard]] double rotation_angle_between(const Quaternion<double>& a, const Quaternion<double>& b) {
     const double w = damp::abs((a.conjugate() * b).w());
     return 2.0 * std::acos(damp::min(1.0, w));
@@ -116,7 +121,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("ESKFOrientationFilter basic functionality") {
-        ESKFOrientationFilter<float, 6> filter;
+        ESKFOrientationFilter<float, 6> filter{kMarg};
 
         auto q_init = filter.orientation();
         CHECK(q_init.w() == doctest::Approx(1.0));
@@ -146,7 +151,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("ESKFOrientationFilter IMU (NY=3) levels tilt without mag") {
-        ESKFOrientationFilter<float, 3> filter;
+        ESKFOrientationFilter<float, 3> filter{kImu};
         filter.set_accel_gate(0.2f);
 
         const float tilt = 0.12f;
@@ -211,7 +216,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         ComplementaryFilter<float>      comp_filter{design::complementary({.tau = 0.19})};
         MadgwickFilter<float>           madgwick_filter{design::madgwick({.beta = 0.1})};
         MahonyFilter<float>             mahony_filter{design::mahony({.Kp = 0.5})};
-        ESKFOrientationFilter<float, 6> eskf_filter;
+        ESKFOrientationFilter<float, 6> eskf_filter{kMarg};
 
         // Every filter takes specific force (+z at rest in ENU).
         Vec3<float> accel_sf{0.0f, 0.0f, 9.81f};
@@ -231,7 +236,7 @@ TEST_SUITE("Sensor Fusion Filters") {
     }
 
     TEST_CASE("ESKF basic operation") {
-        ESKFOrientationFilter<float, 6> filter;
+        ESKFOrientationFilter<float, 6> filter{kMarg};
 
         Vec3<float> accel{0.0f, 0.0f, 9.81f};
         Vec3<float> gyro{0.0f, 0.0f, 0.0f};
@@ -358,7 +363,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         const Vec3<float> accel = q_true.conjugate().rotate(Vec3<float>{-g_nav[0], -g_nav[1], -g_nav[2]});
         const Vec3<float> mag = q_true.conjugate().rotate(m_nav);
 
-        ESKFOrientationFilter<float, 6> filter;
+        ESKFOrientationFilter<float, 6> filter{kMarg};
         for (int i = 0; i < 20000; ++i) {
             filter.step(accel, Vec3<float>{0.0f, 0.0f, 0.0f}, mag, 0.01f, g_nav, m_nav);
         }
@@ -555,11 +560,35 @@ TEST_SUITE("Sensor Fusion Filters") {
         for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
             CHECK(design::mahony({.Kp = 1.0, .Ki = bad}).status == design::DesignStatus::invalid_parameter);
         }
-        // A filter with no design is not valid until it is assigned one.
+        // A filter with no design is not valid until it is assigned one, the ESKF's as the others.
         CHECK_FALSE(ComplementaryFilter<double>{}.valid());
         CHECK_FALSE((ComplementaryFilter<double, double>{}.valid()));
         CHECK_FALSE(MadgwickFilter<double>{}.valid());
         CHECK_FALSE(MahonyFilter<double>{}.valid());
+        CHECK_FALSE((ESKFOrientationFilter<double, 6>{}.valid()));
+        CHECK_FALSE((ESKFOrientationFilter<double, 3>{}.valid()));
+    }
+
+    TEST_CASE("a default-constructed ESKFOrientationFilter changes nothing until it is assigned a design") {
+        ESKFOrientationFilter<double, 6> marg{};
+        ESKFOrientationFilter<double, 3> imu{};
+        const Vec3<double>               tilted{0.0, 9.81 * std::sin(0.3), 9.81 * std::cos(0.3)};
+        for (int k = 0; k < 10; ++k) {
+            marg.step(tilted, Vec3<double>{0.1, 0.0, 0.0}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+            imu.step(tilted, Vec3<double>{0.1, 0.0, 0.0}, 0.01);
+        }
+        CHECK(marg.orientation().w() == 1.0);
+        CHECK(imu.orientation().w() == 1.0);
+        CHECK(marg.gyro_bias().norm() == 0.0);
+
+        marg = kMarg;
+        imu = kImu;
+        REQUIRE(marg.valid());
+        REQUIRE(imu.valid());
+        marg.step(tilted, Vec3<double>{}, Vec3<double>{0.0, 1.0, 0.0}, 0.01);
+        imu.step(tilted, Vec3<double>{}, 0.01);
+        CHECK(rotation_angle_between(marg.orientation(), Quaternion<double>::identity()) > 0.0);
+        CHECK(rotation_angle_between(imu.orientation(), Quaternion<double>::identity()) > 0.0);
     }
 
     TEST_CASE("the orientation filters' designs: their numbers, in any scalar, and constinit runtimes") {

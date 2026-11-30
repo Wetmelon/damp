@@ -848,8 +848,9 @@ constexpr void eskf_tick_marg(
  *    @f$ \delta b_g @f$ into @f$ b_g @f$, reset the error state (Solà).
  *
  * Its surface is the error-state filter's: valid() is false when it was built from a failed
- * design (which does not compile where the filter is constant-evaluated), and an invalid filter's
- * step changes nothing; last_status() is what the last reading's update did (a reading the
+ * design (which does not compile where the filter is constant-evaluated) or default-constructed,
+ * with no design to run, as the other orientation filters are; an invalid filter's step changes
+ * nothing; last_status() is what the last reading's update did (a reading the
  * accelerometer gate skips is no update).
  *
  * @tparam T  Scalar (default float on target)
@@ -877,26 +878,8 @@ public:
     static constexpr size_t kNdx = 6;
     static constexpr size_t kNy = NY;
 
-    /**
-     * @brief Default MARG design (NY=6 only)
-     *
-     * Modest noise: a gyro of 0.003 rad/s/√Hz, a bias walk of 1e-4 rad/s/√s, an accelerometer of
-     * 0.3 m/s² and a magnetometer of 3 field units, 1σ per reading. Prefer constructing from
-     * design::eskf_marg when tuning for a real sensor.
-     */
-    constexpr ESKFOrientationFilter()
-        requires(NY == 6)
-        : ESKFOrientationFilter(design::eskf_marg(kDefaultNoise)) {}
-
-    /**
-     * @brief Default IMU design (NY=3 only)
-     *
-     * The MARG default's gyro and accelerometer. Prefer constructing from design::eskf_imu when
-     * tuning for a real sensor.
-     */
-    constexpr ESKFOrientationFilter()
-        requires(NY == 3)
-        : ESKFOrientationFilter(design::eskf_imu(kDefaultNoise)) {}
+    /** @brief A filter with no design to run: not valid() until it is assigned one, as the other orientation filters. */
+    constexpr ESKFOrientationFilter() = default;
 
     /**
      * @brief Construct from design payload
@@ -917,7 +900,7 @@ public:
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q_nom_; } ///< body→world
     [[nodiscard]] constexpr const Vec3<T>&       gyro_bias() const { return b_g_nom_; } ///< [rad/s]
-    /** @brief True when the filter runs: built from a successful design, with a covariance that is one. */
+    /** @brief True when the filter runs: built from a successful design (not default-constructed), with a covariance that is one. */
     [[nodiscard]] constexpr bool valid() const { return eskf_.valid(); }
     /** @brief What the last reading's update did: taken, or refused (S not positive definite). */
     [[nodiscard]] constexpr UpdateStatus                 last_status() const { return eskf_.last_status(); }
@@ -1017,9 +1000,6 @@ public:
     }
 
 private:
-    /** @brief The default design's noise (see the default constructors). */
-    static constexpr design::AttitudeNoise<T> kDefaultNoise{.gyro_density = static_cast<T>(0.003), .gyro_bias_walk = static_cast<T>(1e-4), .accel_std = static_cast<T>(0.3), .mag_std = T{3}};
-
     ErrorStateKalmanFilter<kNdx, T> eskf_{};
     Matrix<kNy, kNy, T>             R_{}; ///< Accel (and mag) measurement covariance
 
