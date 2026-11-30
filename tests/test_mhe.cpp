@@ -865,6 +865,7 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
         split.predict(ColVec<1>{u});
         const ColVec<4> predicted = (model->A * x_fused) + (model->B * ColVec<1>{u});
         CHECK(close(split.state(), predicted, (model->A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
+        CHECK(split.state_estimate() == split.state()); // no disturbance model: the whole state, the prediction after predict
 
         x_true = (model->A * x_true) + (model->B * ColVec<1>{u});
         u_prev = u;
@@ -1106,6 +1107,11 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
         CHECK(worst_gap(est, kf, load, kSettle) < band);
         CHECK(damp::abs(static_cast<double>(est.disturbance_estimate()(0)) - 0.4) < 0.05); // offset-free: d̂ finds the load
         CHECK(est.disturbance_estimate()(0) == est.state()(2));
+
+        //! state() is the whole model, [x; d]; state_estimate() its states without d, as FixedGainObserver's.
+        static_assert(damp::is_same_v<decltype(est.state_estimate()), ColVec<2, T>>);
+        CHECK(est.state_estimate()(0) == est.state()(0));
+        CHECK(est.state_estimate()(1) == est.state()(1));
     }
     {
         //! A RecursiveArrival from P∞ is the steady-state estimator, to rounding: the same filter.
@@ -1326,7 +1332,8 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
         split.predict(ColVec<1>{u});
         const ColVec<3> predicted = (model.A * x_fused) + (model.B * ColVec<1>{u});
         CHECK(close(split.state(), predicted, (model.A.norm() * x_fused.norm()) + damp::abs(u) + 1.0));
-        CHECK(split.disturbance_estimate()(0) == d_hat); // d's walk has no mean: the prediction holds d̂
+        CHECK(split.disturbance_estimate()(0) == d_hat);                                // d's walk has no mean: the prediction holds d̂
+        CHECK(split.state_estimate() == ColVec<2>{split.state()(0), split.state()(1)}); // the prediction's x, d left out
 
         x_true = (model.A * x_true) + (model.B * ColVec<1>{u});
         u_prev = u;

@@ -968,7 +968,7 @@ Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, dist
 `MHE<NX, NU, NY, NH, T = float, NXC, NID, NOD, NM, ND, HoldsInputDelay, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
 
 - Ticks: `predict(u)`, `[[nodiscard]] bool update(y)`, `step(y, u)` (predict then update), u being [u; d] with a measured disturbance. Low-latency order: update, control, write, predict.
-- Estimate: `state()` (the model's state [x; v; late readings; d]: after `update` the window's last state, after `predict` its prediction), `window_state(k)`, `state_estimate()`, `disturbance_estimate()` (d̂, the last ND entries of `state()`; none without a disturbance model).
+- Estimate: `state()` (the model's state [x; v; late readings; d]: after `update` the window's last state, after `predict` its prediction), `state_estimate()` (`state()` without d, [x; v; late readings], as `FixedGainObserver`'s), `disturbance_estimate()` (d̂, the last ND entries of `state()`; none without a disturbance model), `window_state(k)` (the smoothed window state k on the whole model).
 - Prior: `set_initial_state(x0)`; `[[nodiscard]] bool set_initial_state(x0, P0)` (with a `RecursiveArrival` only).
 - Limits: `limits()`, `set_limits(lim)`: `MHELimits::state` and `::disturbance` (hard rows on d̂).
 - Diagnostics: `last_status()`, `last_iterations()`, `last_slack()`, `last_arrival_status()`, `arrival_covariance()`, `qp_solver()`, `valid()`, `reset()`.

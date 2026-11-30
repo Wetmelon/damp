@@ -1072,9 +1072,10 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_id
  * and on d̂ at run time (design::MHELimits), and last_slack() reports how far the last solve
  * relaxed the soft ones.
  *
- * With a disturbance model the window estimates d with x, and disturbance_estimate() reads d̂,
- * the last ND entries of state(). The estimate is absolute, as KalmanFilter's on [x; d]: there is
- * no target anchor, which a law holds (an OFLQG's or OFMPC's FixedGainObserver).
+ * With a disturbance model the window estimates d with x: state() holds both, state_estimate()
+ * reads the model's states without d and disturbance_estimate() reads d̂, as on FixedGainObserver.
+ * The estimate is absolute, as KalmanFilter's on [x; d]: there is no target anchor, which a law
+ * holds (an OFLQG's or OFMPC's FixedGainObserver).
  *
  * The arrival step, the Kalman step on the sample leaving the window, refuses a departing input
  * that is not finite (the arrival holds) and a reading that is not finite (the prediction stands),
@@ -1249,7 +1250,22 @@ public:
     /** @brief The estimate on the design's model, [x; v; late readings; d]: the window's last state after update, the prediction after predict. */
     [[nodiscard]] constexpr const ColVec<NXE, T>& state() const { return x_hat_; }
 
-    /** @brief The disturbance estimate d̂, the last ND entries of state(); no entries without a disturbance model. */
+    /**
+     * @brief The estimate of the model's states without d, [x; v; late readings]: state()'s first
+     *        NXE − ND entries, the whole of it without a disturbance model, as
+     *        FixedGainObserver::state_estimate(); d̂ is disturbance_estimate()
+     *
+     * Like state(), the window's last state after update and the prediction after predict.
+     */
+    [[nodiscard]] constexpr ColVec<NXE - ND, T> state_estimate() const {
+        ColVec<NXE - ND, T> x{};
+        for (size_t i = 0; i < NXE - ND; ++i) {
+            x(i) = x_hat_(i);
+        }
+        return x;
+    }
+
+    /** @brief The disturbance estimate d̂, the last ND entries of state(), as FixedGainObserver::disturbance_estimate(); no entries without a disturbance model. */
     [[nodiscard]] constexpr ColVec<ND, T> disturbance_estimate() const {
         ColVec<ND, T> d{};
         for (size_t i = 0; i < ND; ++i) {
@@ -1269,9 +1285,6 @@ public:
         }
         return assemble(window_part_of_z(kk), v);
     }
-
-    /** @brief Current state estimate (last window state of the most recent update) */
-    [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const { return window_state(NH); }
 
     /**
      * @brief Move the bounds on the listed states (design::MHELimits::state, in the order of the
