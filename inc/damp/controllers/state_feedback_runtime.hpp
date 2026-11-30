@@ -59,10 +59,10 @@ namespace damp {
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
  * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time | always |
  * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K | always |
- * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain included | always but on a Law<kRes, T>::Constant |
+ * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T>::Constant |
  * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
  * | last_command(), applied() | the last command; the input the last predict used | the law keeps them: integrators, a filter or delay states |
- * | integral, tracking_time | the integrators; their back-calculation tracking time | NI > 0: LQI, LQGI |
+ * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
  * | estimator, state_estimate() | the FixedGainObserver with the design's fixed gain; x̂ | a filter: LQG, LQGI, OFLQG |
  * | target | the steady-state target | NZ > 0 (TrackedOutputs, OFLQG) or NM > 0 |
  * | disturbance_estimate() | d̂ | a disturbance model: OFLQG |

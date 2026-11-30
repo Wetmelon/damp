@@ -7,7 +7,7 @@
 
 /**
  * @file lqg.hpp
- * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a KalmanNoise, and LQGResult
+ * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and LQGResult
  *
  * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.process, .measurement}[, TrackedOutputs{{i, …}}][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGResult → LQG. With an InputDelay the filter carries the inputs still on their way.
@@ -39,7 +39,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * @ingroup discrete_controllers
  * @brief Linear-quadratic Gaussian law, LQR on the Kalman filter's estimate: the StateFeedback of a design with a filter and no integrators or disturbance model
  *
- * Runs design::state_feedback with a KalmanNoise. The estimator is a FixedGainObserver with design::kalman's fixed gain
+ * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain). The estimator is a FixedGainObserver with the filter's fixed gain (design::observer's)
  * (`estimator`). The tick is step(y), or update(y), control(), back_calculate, predict()
  * (predict moves the filter): the regulator. A design with
  * TrackedOutputs holds those outputs at r through its steady-state target: control(r),

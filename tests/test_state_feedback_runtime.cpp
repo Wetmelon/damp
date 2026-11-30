@@ -386,7 +386,7 @@ concept has_target = requires(L l) { l.target.target_d; };
 template<typename L>
 inline constexpr bool has_estimator = !std::is_empty_v<decltype(L{}.estimator)>;
 template<typename L>
-inline constexpr bool has_tracking_time = !std::is_empty_v<decltype(L{}.tracking_time)>;
+concept has_tracking_time = requires(const L l) { l.tracking_time(); };
 
 // The limits it reports: an empty box for each it does not have.
 template<typename L, size_t NI, size_t ND, size_t NDU>

@@ -103,7 +103,7 @@ struct HeldGains {
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and @ref set_limits: input, integral | unbounded |
  * | a limit on the command's move per period (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
- * | back-calculation for the integrators against a clamp | @ref tracking_time | 0: conditional integration |
+ * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and @ref set_limits: disturbance | unbounded |
  * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and @ref set_limits: demand | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | HO | false: the first step is the law's own command |
@@ -257,8 +257,10 @@ struct StateFeedbackCore {
     [[no_unique_address]] Target   target{};    ///< The steady-state target (NZ > 0, or NMD > 0: under the measured d)
     [[no_unique_address]] Integral integral{};  ///< The integrators (NI > 0)
 
-    [[no_unique_address]] TrackingTime tracking_time{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick)
+private:
+    [[no_unique_address]] TrackingTime tracking_time_{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
 
+public:
     constexpr StateFeedbackCore() = default;
 
     /** @brief From a gain on the law's state (no estimator): K = @p K_. */
@@ -299,7 +301,7 @@ struct StateFeedbackCore {
             if constexpr (NI > 0) {
                 integral.step = static_cast<T>(result.integral.step);
                 integral_lim_ = result.limits.integral.template as<T>();
-                tracking_time = static_cast<T>(result.tracking_time);
+                tracking_time_ = static_cast<T>(result.tracking_time);
             }
             if constexpr (NDU > 0) {
                 rate_lim_ = result.limits.input_rate.template as<T>();
@@ -308,9 +310,9 @@ struct StateFeedbackCore {
             if constexpr (!Store::constant) {
                 demand_lim_ = result.limits.demand.template as<T>();
             }
-            const bool boxes = u_lim_.valid() && held_bounds<NDU>(rate_lim_).valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>();
+            const bool boxes = u_lim_.valid() && held_bounds<NDU>(rate_lim_).valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
             if (!boxes && damp::is_constant_evaluated()) {
-                detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits were edited by hand
+                detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits or tracking time were edited by hand
             }
         }
     }
@@ -574,13 +576,24 @@ struct StateFeedbackCore {
     [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
 
     /**
+     * @brief [s] The integrators' back-calculation tracking time in force (NI > 0): the design's
+     *        IntegralAction::tracking_time, or the last redesign's set_gains(res). 0: conditional
+     *        integration; up to Ts: the whole excess each tick.
+     */
+    [[nodiscard]] constexpr T tracking_time() const
+        requires(NI > 0)
+    {
+        return tracking_time_;
+    }
+
+    /**
      * @brief Retune the gain: K ← @p K_new on [x; xi], the rest of the design kept
      *
      * For new weights on the same plant: the integrated outputs, the target's maps and the filter
      * are the plant's and the noise's, not K's, and stay. What is derived from K is recomputed:
      * with integrators, the back-calculation map (∂u/∂ξ)⁺, the pseudo-inverse of −K on them
-     * (detail::integrator_unwind). The integrators, the filter's estimate and the limits stay, so a
-     * new K moves the next command by the change in K at the state it meets.
+     * (detail::integrator_unwind). The integrators, the filter's estimate, the limits and the
+     * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
      *
      * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
      * valid() (a refused design: set_gains(result) installs a whole one), when the integrators'
@@ -614,14 +627,15 @@ struct StateFeedbackCore {
      * For a plant re-identified or a noise retuned at run time: the result of design::state_feedback
      * with the same options (the same kind and sizes). It installs K, the integrated outputs Ci and
      * their feedthrough Ci·D, the back-calculation map, the integrator step (the design's Ts), the
-     * target's maps, the handover's fade factor, and the filter's model and gain
-     * (FixedGainObserver::set_gains). The limits (set_limits), the tracking time and the law's memory
-     * (the integrators, the filter's estimate and its anchor, the input record) stay. The law runs
-     * at the result's Ts from then on.
+     * integrators' tracking time (IntegralAction::tracking_time), the target's maps, the handover's
+     * fade factor, and the filter's model and gain (FixedGainObserver::set_gains). The limits
+     * (set_limits) and the law's memory (the integrators, the filter's estimate and its anchor, the
+     * input record) stay. The law runs at the result's Ts from then on.
      *
      * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
-     * that is not finite, and on a `constexpr` design's Law<kRes, T> a matrix with a nonzero where
-     * the Law's design has an exact 0. A law that was not valid() is valid after one it takes.
+     * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
+     * design's Law<kRes, T> a matrix with a nonzero where the Law's design has an exact 0. A law
+     * that was not valid() is valid after one it takes.
      */
     template<typename U, typename Observer>
         requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
@@ -686,6 +700,16 @@ private:
     [[no_unique_address]] Fade           handover_{};        ///< The mismatch the command fades after a track (HO)
     bool                                 valid_{true};       ///< False when built from a design it refuses
 
+    /** @brief Whether a tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
+    [[nodiscard]] static constexpr bool tracking_time_usable(const TrackingTime& tt) {
+        if constexpr (NI > 0) {
+            return damp::finite_non_negative(tt);
+        } else {
+            static_cast<void>(tt);
+            return true;
+        }
+    }
+
     /** @brief A limit the law holds (N > 0), or the empty box of one it does not have: what limits() reports. */
     template<size_t N, typename Held>
     [[nodiscard]] static constexpr Bounds<N, T> held_bounds(const Held& held) {
@@ -742,6 +766,9 @@ private:
         if constexpr (HO) {
             ok = ok && damp::finite_positive(result.fade_time);
         }
+        if constexpr (NI > 0) {
+            ok = ok && damp::finite_non_negative(static_cast<T>(result.tracking_time)); // and in the runtime's scalar
+        }
         return ok;
     }
 
@@ -756,6 +783,7 @@ private:
             integral.Ci_u = CiuStore(result.integral.Ci_u.template as<T>());
             integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
             integral.step = static_cast<T>(result.integral.step);
+            tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
         }
         if constexpr (kTarget) {
             target = Target(result.target);
@@ -1000,8 +1028,8 @@ private:
             const T tol = T{4} * eps<T>() * (damp::abs(applied_.applied(j)) + damp::abs(u_req));
             excess(j) = (damp::abs(diff) > tol) ? diff : T{0};
         }
-        if (tracking_time > T{0}) {
-            const T share = damp::min(integral.step / tracking_time, T{1}); // the whole excess at most: past it, an overshoot
+        if (tracking_time_ > T{0}) {
+            const T share = damp::min(integral.step / tracking_time_, T{1}); // the whole excess at most: past it, an overshoot
             integral.xi = ColVec<NI, T>((integral.xi + (integral.step * e)) + (share * (integral.unwind * excess)));
         } else {
             for (size_t i = 0; i < NI; ++i) {

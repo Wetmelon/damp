@@ -564,7 +564,9 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     constexpr LQRWeights     lqi{.Q = diag(10.0, 1.0), .R = {1.0}};
     constexpr IntegralAction ia{.Q = 80.0, .tracking_time = 0.5};
     static_assert(damp::is_same_v<decltype(ia), const IntegralAction<double>> && ia.NI == 1 && ia.Q == 80.0);
-    static_assert(damp::is_same_v<decltype(ia.limits), Bounds<1>> && damp::is_same_v<decltype(ia.outputs), damp::array<size_t, 1>>);
+    static_assert(damp::is_same_v<decltype(ia.limits), Bounds<1>> && ia.listed == 0); // no list: every output
+    constexpr IntegralAction picked{.Q = 80.0, .outputs = {1}};
+    static_assert(damp::is_same_v<decltype(picked), const IntegralAction<double, double, 1>> && picked.outputs[0] == 1); // the list's length from its braces
     constexpr LQRWeights     lqi_two{.Q = diag(10.0, 1.0), .R = diag(1.0, 1.0)};
     constexpr IntegralAction ia_two{.Q = diag(80.0, 80.0), .limits = {.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}};
     static_assert(damp::is_same_v<decltype(lqi_two), const LQRWeights<2, 2>> && damp::is_same_v<decltype(ia_two), const IntegralAction<Matrix<2, 2>>> && ia_two.NI == 2);
