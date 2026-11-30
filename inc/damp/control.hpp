@@ -74,6 +74,7 @@
 #include "damp/design/qp.hpp"                  // IWYU pragma: export
 #include "damp/design/riccati.hpp"             // IWYU pragma: export
 #include "damp/design/stability.hpp"           // IWYU pragma: export
+#include "damp/design/state_limits.hpp"        // IWYU pragma: export
 #include "damp/design/status.hpp"              // IWYU pragma: export
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
 
@@ -110,6 +111,7 @@
 #include "damp/estimation/ins_mechanization.hpp"     // IWYU pragma: export
 #include "damp/estimation/kalman.hpp"                // IWYU pragma: export
 #include "damp/estimation/mhe.hpp"                   // IWYU pragma: export
+#include "damp/estimation/observer.hpp"              // IWYU pragma: export
 #include "damp/estimation/rls.hpp"                   // IWYU pragma: export
 #include "damp/estimation/sensor_fusion.hpp"         // IWYU pragma: export
 #include "damp/estimation/state_variable_filter.hpp" // IWYU pragma: export

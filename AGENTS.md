@@ -110,18 +110,19 @@ the repo root.
   plant (`InputDelay{θ}` is N = 1), and a late reading `OutputDelay<N>{θ}` the
   same way; a `ColVec` of seconds gives one delay per channel. A delay is a model
   of the plant, never a parameter of a law's tick. `state_feedback` (every LQ
-  law), `kalman`, `steady_state_target` and `mpc` take the continuous plant and
+  law), `kalman`, `observer` (the filter placed at its error poles, `kalman`'s
+  counterpart), `steady_state_target` and `mpc` take the continuous plant and
   the delay as a trailing option,
   `fn(plant, Ts, config, …, InputDelay<N>{θ})`, and design on that model, the
   cost and the noise discretized exactly; a measured-state law holds the delay
-  states (`update` takes the plant state), a filter carries them. `kalman`, and
-  a `state_feedback` or `mpc` with a `KalmanNoise`, take `OutputDelay<M>{θ}` the
-  same way: the filter carries the late readings' delay states, the gain and the
-  QP read none of them. Many samples of dead time is a slower sample or
-  `SmithPredictor`.
+  states (`update` takes the plant state), a filter carries them. `kalman` and
+  `observer`, and a `state_feedback` or `mpc` with a `KalmanNoise` (or
+  `ObserverPoles`), take `OutputDelay<M>{θ}` the same way: the filter carries
+  the late readings' delay states, the gain and the QP read none of them. Many
+  samples of dead time is a slower sample or `SmithPredictor`.
 - **Design calls:** what every call needs is positional (the plant, `Ts` for a
   continuous one, the weights: `state_feedback`'s `LQRWeights`, or `Poles{…}` for the
-  gain placed there), so braces size it from the plant; the rest is a
+  gain placed there, a filter design's noise, `kalman(plant, Ts, {.process, .measurement})` and `mhe`'s; `observer`'s error poles `{p, …}`), so braces size it from the plant; the rest is a
   trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
   `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance spec, `MeasuredDisturbance`, `Handover`, …),
@@ -183,14 +184,17 @@ the repo root.
   `set_limits(lim)`, which refuses one that is not a box (false, nothing
   changed): `StateFeedbackLimits` and `MPCLimits`, which start with `input` (then
   `input_rate`) and end with `disturbance`, and a design result holds the same
-  struct as `limits`. The other runtimes hold `u_lim` as a public member. The
+  struct as `limits`. The MHE does the same with `MHELimits`, its `state` the
+  bounds of the states its `StateLimits` lists. The other runtimes hold `u_lim`
+  as a public member. The
   tick returns a command inside its limits, and with nothing else set the law's
   memory holds against that clamp (conditional integration, an observer or
   internal model on the clamped command). A clamp after the law is reported with
   `back_calculate`, to the same effect. A move limit is an `InputRateLimits`
   (clamped on an LQ law, rows of an MPC's QP); state and output limits are
-  `design::mpc` (`OutputLimits`, `StateLimits`), `design::mhe` (`x_lim`) or an
-  `ActionGovernor` around any law. A new law with memory gets all of it.
+  `design::mpc` (`OutputLimits`, `StateLimits`), `design::mhe` (`StateLimits`,
+  soft or hard as the MPC's) or an `ActionGovernor` around any law. A new law
+  with memory gets all of it.
 - **Errors:** `optional` / `bool success` / `DesignStatus` / `valid()` /
   compile-time constraints. No exceptions, and no run-time faults anywhere: a
   refusal is a compile error only under constant evaluation; at run time it is
