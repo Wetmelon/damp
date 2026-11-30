@@ -775,52 +775,103 @@ struct Axis {
 } // namespace
 
 TEST_SUITE("PID Law") {
-    TEST_CASE("Law<kRes, float> deploys a constexpr design in the narrowest mode its gains need, its gains in flash") {
-        static_assert(std::is_same_v<Law<kPI, float>::Runtime, PIController<float>>);
-        static_assert(std::is_same_v<Law<kPID, float>::Runtime, PIDController<float>>);
-        static_assert(std::is_same_v<Law<kPD, float>::Runtime, PDController<float>>);
-        static_assert(std::is_same_v<Law<kP, float>::Runtime, PController<float>>);
+    TEST_CASE("Law<kRes, float> deploys a constexpr design in the narrowest mode its gains need, its gains members") {
+        //! The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, and the Law is
+        //! the runtime of that mode with its gains members. ::Runtime is the full PID, which any PID
+        //! design fits; a design made at start-up has no structure, so its Law is the full PID too.
+        static_assert(std::is_base_of_v<PIController<float>, Law<kPI, float>>);
+        static_assert(std::is_base_of_v<PIDController<float>, Law<kPID, float>>);
+        static_assert(std::is_base_of_v<PDController<float>, Law<kPD, float>>);
+        static_assert(std::is_base_of_v<PController<float>, Law<kP, float>>);
+        static_assert(std::is_same_v<Law<kPI, float>::Runtime, PIDController<float>>);
+        static_assert(std::is_same_v<Law<kP, float>::Runtime, PIDController<float>>);
+        static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Runtime, PIDController<float>>); // not constexpr: the full law
-        //! The gains are constants of the type: the Law stores none of them, so it is smaller than the
-        //! runtime of its mode, and it has no set_gains.
-        static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPID, float>) < sizeof(PIDController<float>));
-        static_assert(sizeof(Law<kP, float>) < sizeof(PController<float>));
-        static_assert(!Retunable<Law<kPI, float>>);
-        static_assert(Retunable<PIController<float>>);
+        static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>));
+        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Runtime)); // no derivative memory or gains
+        static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
         //! Law is constant_design_runs, which refuses it.
         static_assert(!detail::constant_design<kAtStart>);
         static_assert(!kFailed.success && kFailed.status == design::DesignStatus::invalid_sample_time);
         // static constinit Law<kFailed, float> refused; // ill-formed: design_refused::invalid_sample_time()
+        // axis.law = kPI.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
 
         static constinit Axis axis;
         PIController<float>   ref{kPI.as<float>()};
         for (int k = 0; k < 20; ++k) {
             const float u = axis.law.step(1.0f, 0.1f);
-            CHECK(u == doctest::Approx(ref.step(1.0f, 0.1f)).epsilon(1e-6)); // folded constants may round differently from loaded gains: a few ulps
+            const float v = ref.step(1.0f, 0.1f);
+            CHECK(u == doctest::Approx(v).epsilon(1e-6)); // two inlined copies of the tick: a few ulps
         }
-        CHECK(axis.law.gains().Kp == 2.0f);
         CHECK(axis.law.gains().Ki == 5.0f);
         CHECK(axis.law.sample_time() == 0.01f);
+        //! set_gains retunes it within its mode, and keeps the integral.
+        const float held = axis.law.integral();
+        auto        g = axis.law.gains();
+        g.Kp = 3.0f;
+        g.Ki = 4.0f;
+        REQUIRE(axis.law.set_gains(g));
+        CHECK(axis.law.gains().Kp == 3.0f);
+        CHECK(axis.law.integral() == held);
+        CHECK(axis.law.step(0.1f, 0.0f) == doctest::Approx((3.0f * 0.1f) + held + (4.0f * 0.01f * 0.1f)).epsilon(1e-6)); // inside the limits: the new gains at the next tick
+        //! A gain outside the structure is refused, nothing changed: a PI's Law has no derivative.
+        auto with_d = axis.law.gains();
+        with_d.Kd = 0.1f;
+        CHECK_FALSE(axis.law.set_gains(with_d));
+        CHECK(axis.law.gains().Kd == 0.0f);
+        CHECK(axis.law.gains().Kp == 3.0f);
         //! Its limits stay settable at run time.
         CHECK(axis.law.limits().input.upper(0) == 1.0f);
         auto lim = axis.law.limits();
         lim.input.upper(0) = 0.5f;
         CHECK(axis.law.set_limits(lim));
         CHECK(axis.law.step(10.0f, 0.0f) == 0.5f);
-        //! A law retuned at run time is the Runtime, built from the same design.
-        Law<kPI, float>::Runtime retuned{kPI.as<float>()};
-        auto                     g = retuned.gains();
-        g.Kp = 3.0f;
-        CHECK(retuned.set_gains(g));
-        g.Kd = 0.1f;
-        CHECK_FALSE(retuned.set_gains(g)); // a PI has no D term
-        //! The Law's state carries over to a Runtime.
-        const PIController<float> copied{axis.law};
-        CHECK(copied.integral() == axis.law.integral());
-        Law<kAtStart, float> held;
-        CHECK(held.valid());
-        CHECK(held.step(1.0f, 0.0f) == doctest::Approx(2.0f + 0.05f));
+        //! A retune that adds a term is the Runtime, the full PID: built from the Law, its state carried over.
+        Law<kPI, float>::Runtime full{axis.law};
+        CHECK(full.valid());
+        CHECK(full.integral() == axis.law.integral());
+        CHECK(full.limits().input.upper(0) == 0.5f);
+        CHECK(full.set_gains(with_d));
+        CHECK(full.gains().Kd == 0.1f);
+        Law<kAtStart, float> start_up;
+        CHECK(start_up.valid());
+        CHECK(start_up.step(1.0f, 0.0f) == doctest::Approx(2.0f + 0.05f));
+        CHECK(start_up.set_gains(with_d)); // the full PID: any structure
+    }
+
+    TEST_CASE("Law<kRes, float>::Constant: the same mode, its gains constants of the type, in flash") {
+        static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI, detail::ConstantPIDGains<kPI, float, PIDMode::PI>>, Law<kPI, float>::Constant>);
+        //! The gains are constants of the type: the Law stores none of them, so it is smaller than the
+        //! runtime of its mode, and it has no set_gains.
+        static_assert(sizeof(Law<kPI, float>::Constant) < sizeof(PIController<float>));
+        static_assert(sizeof(Law<kPID, float>::Constant) < sizeof(PIDController<float>));
+        static_assert(sizeof(Law<kP, float>::Constant) < sizeof(PController<float>));
+        static_assert(!Retunable<Law<kPI, float>::Constant>);
+        static_assert(Retunable<PIController<float>>);
+
+        static constinit Law<kPI, float>::Constant law;
+        PIController<float>                        ref{kPI.as<float>()};
+        for (int k = 0; k < 20; ++k) {
+            const float u = law.step(1.0f, 0.1f);
+            const float v = ref.step(1.0f, 0.1f);
+            CHECK(u == doctest::Approx(v).epsilon(1e-6)); // folded constants may round differently from loaded gains: a few ulps
+        }
+        CHECK(law.gains().Kp == 2.0f);
+        CHECK(law.gains().Ki == 5.0f);
+        CHECK(law.sample_time() == 0.01f);
+        //! Its limits stay settable at run time.
+        CHECK(law.limits().input.upper(0) == 1.0f);
+        auto lim = law.limits();
+        lim.input.upper(0) = 0.5f;
+        CHECK(law.set_limits(lim));
+        CHECK(law.step(10.0f, 0.0f) == 0.5f);
+        // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
+        //! Its state carries over to the default Law's runtime and to the full one.
+        const PIController<float> copied{law};
+        CHECK(copied.integral() == law.integral());
+        const Law<kPI, float>::Runtime full{law};
+        CHECK(full.integral() == law.integral());
+        CHECK(full.gains().Kp == 2.0f);
     }
 }

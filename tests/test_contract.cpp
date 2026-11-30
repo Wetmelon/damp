@@ -13,7 +13,13 @@
  * contract". What a law still lacks is listed under "Known gaps" as a static_assert that it lacks
  * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
  * stale, and a new law can't ship off the contract without saying so here.
+ *
+ * A `constexpr` design's Law<kRes, T>, its ::Constant and its ::Runtime are checked against each
+ * other: what each holds, which retunes, and that they run the same law.
  */
+
+#include <algorithm>
+#include <cmath>
 
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
@@ -27,6 +33,7 @@
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/matrix/matrix_traits.hpp"
 #include "doctest.h"
 
 using namespace damp;
@@ -102,11 +109,16 @@ static_assert(damp::constructible_from<ExtremumSeekingController<float>, design:
 static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithPredictorResult<float, 16>>);
 
 // ---------------------------------------------------------------------------------------------
-// A constexpr design's Law holds its gains as constants of the type: it is smaller than its
-// Runtime, which holds them as members, and where the Runtime retunes with set_gains the Law has
-// none. Every family's Law has gains to drop, so each is strictly smaller; the repetitive and Smith
-// runtimes have no set_gains to lose (a repetitive period is a buffer size; a Smith predictor
-// retunes through its primary, which on the Law is the PID's constant-gains runtime).
+// A constexpr design's Law has three spellings (#160). Law<kRes, T>, the default, takes its
+// structure from the design (PID's narrowest mode, the PR bank's resonators, the lead-lag sections,
+// the repetitive buffer, the Smith delay states and its primary's mode) and holds its gains as
+// members, so it retunes with set_gains where its Runtime does. ::Constant has the same structure
+// with its gains constants of the type, and no set_gains. ::Runtime is the family's runtime, which
+// any design of the same shape fits. RAM is ::Constant ≤ Law ≤ ::Runtime: every family's
+// ::Constant has gains to drop, so it is strictly smaller, and the default Law is smaller than
+// the Runtime where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
+// repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
+// predictor retunes through its primary).
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -114,6 +126,7 @@ namespace {
 inline constexpr double kPi = 3.14159265358979323846;
 
 inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02});
+inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
@@ -127,38 +140,132 @@ inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .
 template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
 
-/** @brief The Law of @p Res in float is smaller than its Runtime, and retunes only where its Runtime does not: none of it is held. */
+/** @brief The Law of @p Res in float holds no more than its Runtime, and its ::Constant strictly less than it: the gains it drops. */
 template<const auto& Res>
-inline constexpr bool gains_in_type = (sizeof(Law<Res, float>) < sizeof(typename Law<Res, float>::Runtime)) && !Retunable<Law<Res, float>>;
+inline constexpr bool ram_ordered = (sizeof(typename Law<Res, float>::Constant) < sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Runtime));
+
+/** @brief The Law of @p Res in float retunes where its Runtime does, and its ::Constant never does. */
+template<const auto& Res>
+inline constexpr bool retunes_as_its_runtime = (Retunable<Law<Res, float>> == Retunable<typename Law<Res, float>::Runtime>) && !Retunable<typename Law<Res, float>::Constant>;
+
+/** @brief The primary controller a Smith predictor @p S runs. */
+template<typename S>
+using primary_t = damp::remove_cvref_t<decltype(damp::declval<S&>().primary())>;
+
+/** @brief Each of the three spellings of @p Res's Law in float is a SisoLaw. */
+template<const auto& Res>
+inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Constant, float> && SisoLaw<typename Law<Res, float>::Runtime, float>;
 
 } // namespace
 
-static_assert(gains_in_type<kPid> && Retunable<Law<kPid, float>::Runtime>);
-static_assert(gains_in_type<kPr> && Retunable<Law<kPr, float>::Runtime>);
-static_assert(gains_in_type<kLeadLag> && Retunable<Law<kLeadLag, float>::Runtime>);
-static_assert(gains_in_type<kSmc> && Retunable<Law<kSmc, float>::Runtime>);
-static_assert(gains_in_type<kStsmc> && Retunable<Law<kStsmc, float>::Runtime>);
-static_assert(gains_in_type<kAdrc> && Retunable<Law<kAdrc, float>::Runtime>);
-static_assert(gains_in_type<kEsc> && Retunable<Law<kEsc, float>::Runtime>);
-static_assert(gains_in_type<kRepetitive> && !Retunable<Law<kRepetitive, float>::Runtime>);
-static_assert(gains_in_type<kSmith> && !Retunable<Law<kSmith, float>::Runtime>);
-static_assert(!Retunable<damp::remove_cvref_t<decltype(damp::declval<Law<kSmith, float>&>().primary())>>); // the primary's gains are the type's too
-static_assert(Retunable<damp::remove_cvref_t<decltype(damp::declval<Law<kSmith, float>::Runtime&>().primary())>>);
+static_assert(ram_ordered<kPid> && retunes_as_its_runtime<kPid> && Retunable<Law<kPid, float>>);
+static_assert(ram_ordered<kPiLoop> && retunes_as_its_runtime<kPiLoop> && Retunable<Law<kPiLoop, float>>);
+static_assert(ram_ordered<kPr> && retunes_as_its_runtime<kPr> && Retunable<Law<kPr, float>>);
+static_assert(ram_ordered<kLeadLag> && retunes_as_its_runtime<kLeadLag> && Retunable<Law<kLeadLag, float>>);
+static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law<kSmc, float>>);
+static_assert(ram_ordered<kStsmc> && retunes_as_its_runtime<kStsmc> && Retunable<Law<kStsmc, float>>);
+static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<Law<kAdrc, float>>);
+static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>>);
+static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>>);
+static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>>);
+static_assert(Retunable<primary_t<Law<kSmith, float>>> && Retunable<primary_t<Law<kSmith, float>::Runtime>>);
+static_assert(!Retunable<primary_t<Law<kSmith, float>::Constant>>); // the primary's gains are the type's too
 
-// The Law of a constexpr design is still on the contract the Runtime is on.
-static_assert(SisoLaw<Law<kPid, float>, float> && SisoLaw<Law<kPr, float>, float> && SisoLaw<Law<kLeadLag, float>, float>);
-static_assert(SisoLaw<Law<kSmc, float>, float> && SisoLaw<Law<kStsmc, float>, float> && SisoLaw<Law<kAdrc, float>, float>);
-static_assert(SisoLaw<Law<kSmith, float>, float>);
+// The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative.
+static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Runtime));
+static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Runtime));
+
+// All three spellings are on the contract the Runtime is on.
+static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
+static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
 static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
+static_assert(HoldsLimits<Law<kEsc, float>::Constant> && OptimizerTracking<Law<kEsc, float>::Constant, float> && ReportsCommand<Law<kEsc, float>::Constant, float>);
 static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float> && ReportsValidity<Law<kRepetitive, float>>);
+static_assert(ErrorTracking<Law<kRepetitive, float>::Constant, float> && ReportsCommand<Law<kRepetitive, float>::Constant, float>);
 
 // ---------------------------------------------------------------------------------------------
 // Known gaps: none. A runtime that misses part of the contract is listed here, as a
 // static_assert(!…) of what it lacks, until a PR closes it and moves the runtime up.
 // ---------------------------------------------------------------------------------------------
 
+namespace {
+
+/**
+ * @brief The largest difference over @p n ticks between the commands of @p Res's three spellings
+ *        in @p T: the default Law's and ::Constant's, each against ::Runtime's, relative to
+ *        1 + |its command|
+ *
+ * Each tick is evaluated into a local before it is compared: two inlined copies of one formula
+ * may round apart under -ffast-math and fused multiply-adds, and a constant folds where a member
+ * is loaded, so the three agree to a few ulps of the command, carried on by the law's memory,
+ * never bit for bit.
+ */
+template<const auto& Res, typename T, typename Tick>
+double worst_of_three(Tick tick, int n) {
+    typename Law<Res, T>::Constant constant;
+    Law<Res, T>                    law;
+    typename Law<Res, T>::Runtime  runtime{Res};
+    double                         worst = 0.0;
+    for (int k = 0; k < n; ++k) {
+        const T      uc = tick(constant, k);
+        const T      ul = tick(law, k);
+        const T      ur = tick(runtime, k);
+        const double scale = 1.0 + std::abs(static_cast<double>(ur));
+        worst = std::max({worst, std::abs(static_cast<double>(uc) - static_cast<double>(ur)) / scale, std::abs(static_cast<double>(ul) - static_cast<double>(ur)) / scale});
+    }
+    return worst;
+}
+
+/** @brief A reference that keeps every law inside its limits and away from a steady state. */
+template<typename T>
+T reference_at(int k) {
+    return static_cast<T>(0.5 * std::sin(0.05 * k));
+}
+
+/** @brief The reading paired with reference_at. */
+template<typename T>
+T reading_at(int k) {
+    return static_cast<T>((0.3 * std::sin(0.031 * k)) + 0.1);
+}
+
+} // namespace
+
 TEST_SUITE("Runtime contract") {
     TEST_CASE("every SISO runtime is checked against the contract at compile time") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
+    }
+
+    TEST_CASE_TEMPLATE("a constexpr design's Law, its ::Constant and its ::Runtime give the same commands over a run", T, float, double) {
+        const auto by_r_y = [](auto& l, int k) { return l.step(reference_at<T>(k), reading_at<T>(k)); };
+        const auto by_e = [](auto& l, int k) { return l.step(static_cast<T>(std::sin(2.0 * kPi * k / 200.0))); };
+        const auto seeking = [](auto& l, int) { // the ESC on its own objective, a peak at u = 0.6
+            const T u = l.input();
+            return l.step(-(u - static_cast<T>(0.6)) * (u - static_cast<T>(0.6)));
+        };
+        // A few ulps a tick, which a recursion near the unit circle (a resonance, a lag's slow pole,
+        // an integrator) carries on: PR's bank and the Smith predictor's PI drift furthest, up to about
+        // 2⁷ ulps of the command over the run, in float and in double, with fused multiply-adds or without.
+        const double tol = 1024.0 * static_cast<double>(eps<T>());
+        const int    n = 2000;
+        const double pid = worst_of_three<kPid, T>(by_r_y, n);
+        const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
+        const double pr = worst_of_three<kPr, T>(by_r_y, n);
+        const double lead_lag = worst_of_three<kLeadLag, T>(by_r_y, n);
+        const double repetitive = worst_of_three<kRepetitive, T>(by_e, n);
+        const double smc = worst_of_three<kSmc, T>(by_r_y, n);
+        const double stsmc = worst_of_three<kStsmc, T>(by_r_y, n);
+        const double adrc = worst_of_three<kAdrc, T>(by_r_y, n);
+        const double esc = worst_of_three<kEsc, T>(seeking, n);
+        const double smith = worst_of_three<kSmith, T>(by_r_y, n);
+        CHECK(pid <= tol);
+        CHECK(pi <= tol);
+        CHECK(pr <= tol);
+        CHECK(lead_lag <= tol);
+        CHECK(repetitive <= tol);
+        CHECK(smc <= tol);
+        CHECK(stsmc <= tol);
+        CHECK(adrc <= tol);
+        CHECK(esc <= tol);
+        CHECK(smith <= tol);
     }
 }

@@ -383,7 +383,7 @@ template<typename T = double, typename... Opts>
  * @tparam T     Scalar type (default: float)
  * @tparam NS    Sections in series (1: a lead or a lag; 2: design::lead_lag's)
  * @tparam Gains Where the sections live: void, the default, for members (detail::LeadLagGainSet, settable), or
- *               the constants of a `constexpr` design's Law (detail::ConstantLeadLagGains)
+ *               the constants of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantLeadLagGains)
  */
 template<typename T = float, size_t NS = 1, typename Gains = void>
 class LeadLagController {
@@ -418,7 +418,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live memory, in another scalar (or off a Law's constant sections, onto members). */
+    /** @brief The same law, with its live memory, in another scalar (or off a Law<kRes, T>::Constant's sections, onto members). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit LeadLagController(const LeadLagController<U, NS, G>& o) : u_lim_(o.u_lim_.template as<T>()), u_cmd_(static_cast<T>(o.u_cmd_)) {
@@ -523,7 +523,7 @@ public:
      *
      * Recomputes the Tustin coefficients at sample_time() and keeps each section's memory.
      * Refused (false, nothing changed) for a K that is not finite, a z or p that is not finite and
-     * positive, or a coefficient that overflows. A `constexpr` design's Law, whose sections are the
+     * positive, or a coefficient that overflows. A `constexpr` design's Law<kRes, T>::Constant, whose sections are the
      * type's, has none.
      */
     [[nodiscard]] constexpr bool set_gains(const damp::array<design::LeadLagGains<T>, NS>& g)
@@ -563,7 +563,7 @@ private:
 
     /**
      * @brief Store @p g at the period @p Ts when every section is in its domain, keeping each
-     *        section's memory; nothing changed otherwise. On a `constexpr` design's Law, whose
+     *        section's memory; nothing changed otherwise. On a `constexpr` design's Law<kRes, T>::Constant, whose
      *        sections are the type's, whether they are.
      */
     [[nodiscard]] constexpr bool take(const damp::array<design::LeadLagGains<T>, NS>& g, T Ts) {
@@ -582,7 +582,7 @@ private:
     }
 
     damp::array<detail::LeadLagStage<T>, NS> stages_{};     ///< Each section's memory, in series
-    [[no_unique_address]] GainSet            k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law
+    [[no_unique_address]] GainSet            k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
     Bounds<1, T>                             u_lim_{};      ///< The output's limits
     T                                        u_cmd_{T{0}};  ///< The output step() returned, or the one track() recorded
     bool                                     valid_{false}; ///< False when built from a design it refuses: step() returns 0
@@ -608,11 +608,16 @@ concept lead_lag_design = is_lead_lag_result<design_t<Res>>;
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a lead-lag design initialized at start-up: the LeadLagController it runs as, with the design's sections. A runtime of the same shape assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of a lead-lag design initialized at start-up: the LeadLagController it runs
+ *        as, with the design's sections. A runtime of the same shape assigned replaces it; its
+ *        ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::lead_lag_design<Res>
 struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections> {
     using Runtime = LeadLagController<T, detail::design_t<Res>::sections>; ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>;                         ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
     constexpr Law() : Runtime{Res} {}
@@ -621,32 +626,39 @@ struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections> {
 };
 
 /**
- * @brief Law<kRes, T> of a `constexpr` lead-lag design: the LeadLagController of its sections with
- *        their gains constants of the type (detail::ConstantLeadLagGains)
+ * @brief Law<kRes, T> of a `constexpr` lead-lag design: the LeadLagController of its sections,
+ *        their gains members, retuned with set_gains
  *
- * Each section's K, z, p, T_s and its Tustin coefficients b₀, b₁, a₁ are in flash and fold into
- * the tick; the sections' memory and the limits stay members, the limits settable at run time;
- * there is no set_gains. A law retuned at run time is `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
- * A failed design, or one whose sections its runtime refuses at T_s, does not compile wherever the
- * Law is declared.
+ * The structure is the design's, its section count; each section's K, z, p and its Tustin
+ * coefficients are members, and set_gains retunes them at run time, keeping each section's
+ * memory. The limits are members, settable at run time. A failed design, or one whose sections
+ * its runtime refuses at T_s, does not compile wherever the Law is declared. Nothing is assigned
+ * to it. Beside it:
+ * - `Law<kRes, T>::Constant`: the same sections with their gains constants of the type
+ *   (detail::ConstantLeadLagGains): K, z, p, T_s and b₀, b₁, a₁ in flash, folded into the tick;
+ *   no set_gains.
+ * - `Law<kRes, T>::Runtime`: LeadLagController of the design's sections, the same type as this
+ *   Law's base: a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::lead_lag_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>> {
-    using Runtime = LeadLagController<T, detail::design_t<Res>::sections>; ///< The runtime with members: the type of a member a redesign assigns
-    using Base = LeadLagController<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>>;
+struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections> {
+    static constexpr size_t NS = detail::design_t<Res>::sections;                                              ///< The sections in series
+    using Base = LeadLagController<T, NS>;                                                                     ///< The runtime of the design's sections, their gains members
+    using Constant = detail::ConstantLaw<Res, LeadLagController<T, NS, detail::ConstantLeadLagGains<Res, T>>>; ///< The same sections, their gains constants of the type
+    using Runtime = LeadLagController<T, NS>;                                                                  ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantLeadLagGains<Res, T>::ok, "Law<kRes, T>: a section of the lead-lag design is outside its domain, or a coefficient overflows at its Ts");
 
-    /** @brief The design's law: its sections the type's, its limits members. */
+    /** @brief The design's law: its sections the type's, their gains and the limits members. */
     constexpr Law() : Base{Res} {}
 
-    /** @brief There is nothing to replace: the sections are in the type. */
+    /** @brief Nothing replaces the design's law: new gains are a set_gains. */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr lead-lag design's: its sections are constants of the type, so there is nothing to replace. A member a redesign assigns, or a law retuned with set_gains, is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr lead-lag design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

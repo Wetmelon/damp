@@ -23,16 +23,23 @@ namespace damp {
  * A struct member's type cannot be deduced, so it is named by its design instead of its sizes.
  * kRes is a named result with static storage (namespace scope, or a `static` member or local).
  *
- * On a `constexpr` kRes the design's matrices are constants of the type: they take no RAM, and a
- * coefficient that is exactly 0 is no code, which removes the sparse work of a delay state, a
- * plant with an integrator or a measurement of a single state. The ticks and the numbers are the
- * runtime's own. Nothing can replace them, so a member a redesign assigns is
- * `Law<kRes, float>::Runtime law{kRes.as<float>()};`. The coefficients move from RAM to flash, as
- * constants in the code: where flash has wait states and no cache, keep the tick in RAM or tightly
- * coupled memory.
+ * A `constexpr` kRes's Law has three spellings, the same ticks on each:
+ * - `Law<kRes, T>`, the default: the structure is the design's (which terms exist, the sizes), and
+ *   the gains are members, which set_gains retunes at run time within that structure. A term the
+ *   design does not have costs no code and no storage. For deploying a fixed design.
+ * - `Law<kRes, T>::Constant`: the same structure with the gains constants of the type, in flash
+ *   and folded into the tick, no RAM for them and no set_gains. For frozen gains and the least RAM;
+ *   where flash has wait states and no cache, keep the tick in RAM or tightly coupled memory.
+ * - `Law<kRes, T>::Runtime`: the family's runtime class, which any design of the same shape fits:
+ *   a retune that changes the structure (a PI becoming a PID), a member a redesign assigns,
+ *   `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
  *
- * On a kRes initialized at start-up, from values measured or identified at init, the matrices are
- * members, and assigning a runtime of the same shape replaces them.
+ * Every SISO law takes these three today. The LQ laws, the observers, the ESO and MPC still run
+ * their `Law<kRes, T>` on constants, as below, until they move to the same three spellings.
+ *
+ * On a kRes initialized at start-up, from values measured or identified at init, there is no
+ * structure from the design: the Law is the full runtime, its `::Runtime` the same type, and a
+ * runtime of the same shape assigned replaces it. Its `::Constant` does not compile.
  *
  * @code
  * inline constexpr auto kRes = design::state_feedback(plant, {.Q = Q, .R = R}, design::KalmanNoise{.process = Qn, .measurement = Rn});
@@ -48,20 +55,23 @@ namespace damp {
  * oflqg.hpp include), and the observers
  * (estimation/fixed_gain_observer.hpp: FixedGainObserver, ReducedOrderObserver), design::eso (estimation/eso.hpp)
  * and the model inverses (design/model_inverse.hpp: StateFeedforward, OutputInverse), which all
- * run on constants when kRes is `constexpr`, MPC (controllers/mpc.hpp), whose QP data stays in
- * members and whose filter, when it has one, is on constants, and design::mhe's MHE
- * (estimation/mhe.hpp), whose QP data stays in members.
+ * run on constants when kRes is `constexpr`: their matrices take no RAM, and a coefficient that
+ * is exactly 0 is no code, which removes the sparse work of a delay state, a plant with an
+ * integrator or a measurement of a single state. Nothing replaces them, so a member a redesign
+ * assigns is `::Runtime`. MPC (controllers/mpc.hpp) keeps its QP data in members, and its filter,
+ * when it has one, is on constants; design::mhe's MHE (estimation/mhe.hpp) keeps its QP data in
+ * members.
  *
- * Every SISO law runs on its gains as constants of the type when kRes is `constexpr`, with its
- * limits members and no set_gains: PIDController (controllers/pid.hpp: design::pid, in the
- * narrowest mode its gains need), PRController (controllers/pr.hpp: design::pr, every
- * resonator's coefficients), LeadLagController (controllers/lead_lag.hpp: each section's Tustin
- * coefficients), RepetitiveController (controllers/repetitive.hpp: the period, gain, taps and
- * lead; its buffer the design's period), SMCController and STSMCController (controllers/smc.hpp,
- * controllers/stsmc.hpp), ADRCController (controllers/adrc.hpp: the PD gains, b₀ and the ESO's
- * maps), ExtremumSeekingController (controllers/esc.hpp: the dither's rotation, the filters'
- * coefficients and k·T_s) and SmithPredictor (controllers/smith_predictor.hpp: the model and the
- * delay, its primary the PID's constant-gains runtime).
+ * Each SISO law's structure, when kRes is `constexpr`: PIDController (controllers/pid.hpp:
+ * design::pid, the narrowest mode its gains need; `::Runtime` the full PID), PRController
+ * (controllers/pr.hpp: design::pr, the bank's resonators), LeadLagController
+ * (controllers/lead_lag.hpp: the sections), RepetitiveController (controllers/repetitive.hpp: its
+ * buffer the design's period, no set_gains), SMCController and STSMCController
+ * (controllers/smc.hpp, controllers/stsmc.hpp), ADRCController (controllers/adrc.hpp: the order,
+ * its ESO's maps members on the default and constants on `::Constant`), ExtremumSeekingController
+ * (controllers/esc.hpp) and SmithPredictor (controllers/smith_predictor.hpp: the delay states and
+ * its primary the PID's narrowest mode; `::Runtime` a full PID primary). On `::Constant` the
+ * gains, T_s and the coefficients the tick computes from them fold into it.
  * design::kalman's Law also names its recursive filter, `Law<kRes, float>::Recursive`: the KalmanFilter
  * of the same model and noise, on the same constants when kRes is `constexpr`.
  *

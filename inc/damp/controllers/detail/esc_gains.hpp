@@ -10,7 +10,7 @@
  * @file esc_gains.hpp
  * @brief What ExtremumSeekingController ticks on: its dither, adaptation gain and filter corners
  *        at the fixed sample period, with the rotation and the filter coefficients computed once
- *        when they are set, as members or as the constants of a `constexpr` design's Law
+ *        when they are set, as members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
  */
 
 #include "damp/backend.hpp"
@@ -30,7 +30,7 @@ template<typename T>
 /**
  * @brief An ExtremumSeekingController's gains, its fixed sample period and what it ticks on at
  *        it: the members an ExtremumSeekingController holds, or the constants of a `constexpr`
- *        design's Law (ConstantESCGains)
+ *        design's Law<kRes, T>::Constant (ConstantESCGains)
  */
 template<typename T>
 struct ESCGainSet {
@@ -101,9 +101,9 @@ template<typename T, typename Gains>
  * @brief A `constexpr` extremum-seeking design's gains as constants of the type: what an
  *        ExtremumSeekingController reads in place of its gain members, in the runtime's scalar
  *
- * Each member is static, so the Law stores none of them: the dither's rotation, the filters'
+ * Each member is static, so Law<kRes, T>::Constant stores none of them: the dither's rotation, the filters'
  * coefficients and ±k·T_s sit in flash and fold into the tick. A result whose gains are refused
- * has no set, which the Law's static_assert reports.
+ * has no set, which Law<kRes, T>'s static_assert reports.
  *
  * @tparam Res design::esc's or design::esc_mppt's result, `constexpr`
  * @tparam T   The runtime's scalar

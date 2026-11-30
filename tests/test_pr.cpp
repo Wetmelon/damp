@@ -758,17 +758,53 @@ TEST_SUITE("PR Controller: the runtime contract") {
 }
 
 TEST_SUITE("PR Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
+        //! The structure is the bank's size, which the runtime's type already carries: the Law is the
+        //! PRController of the design's resonators, and ::Runtime is that same runtime.
+        static_assert(std::is_base_of_v<PRController<float, 3>, Law<kGrid, float>>);
+        static_assert(std::is_same_v<Law<kGrid, float>::Runtime, PRController<float, 3>>);
+        static_assert(sizeof(Law<kGrid, float>) == sizeof(PRController<float, 3>));
+        static_assert(Retunable<Law<kGrid, float>> && Retuned<Law<kGrid, float>>);
+        // law = kGrid.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
+
+        static constinit Law<kGrid, float>      law;
+        static constinit PRController<float, 3> same{kGrid};
+        for (int k = 0; k < 500; ++k) {
+            const float e = static_cast<float>(std::sin(0.1 * k));
+            const auto  a = law.step(e);
+            const auto  b = same.step(e);
+            CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
+        }
+        //! set_frequency moves the bank whole; set_gains refuses a resonance at or above Nyquist, nothing changed.
+        REQUIRE(law.set_frequency(static_cast<float>(2.0 * std::numbers::pi * 60.0)));
+        CHECK(law.gains().w0 == static_cast<float>(2.0 * std::numbers::pi * 60.0));
+        CHECK(law.harmonics()[2] == 7);
+        auto g = law.gains();
+        g.w0 = static_cast<float>(2.0 * std::numbers::pi * 1000.0); // its 7th harmonic at 7 kHz, above Nyquist at 10 kHz / 2
+        CHECK_FALSE(law.set_gains(g));
+        CHECK(law.gains().w0 == static_cast<float>(2.0 * std::numbers::pi * 60.0));
+        g = law.gains();
+        g.Kp = 0.5f;
+        REQUIRE(law.set_gains(g));
+        CHECK(law.gains().Kp == 0.5f);
+        //! Its limits stay settable at run time.
+        auto lim = law.limits();
+        lim.input.upper(0) = 0.5f;
+        REQUIRE(law.set_limits(lim));
+        CHECK(law.step(10.0f) == 0.5f);
+    }
+
+    TEST_CASE("Law<kRes, T>::Constant of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
         static_assert(std::is_same_v<Law<kGrid, float>::Runtime, PRController<float, 3>>);
         //! Kp, the tracking time's share, T_s, the harmonics and each resonator's b̄₀, c₂ and κ are the
         //! type's: the Law stores only the resonators' memory, the limits and the last command, and it
         //! has no set_gains or set_frequency.
-        static_assert(sizeof(Law<kGrid, float>) < sizeof(PRController<float, 3>));
-        static_assert(!Retunable<Law<kGrid, float>> && !Retuned<Law<kGrid, float>>);
+        static_assert(sizeof(Law<kGrid, float>::Constant) < sizeof(PRController<float, 3>));
+        static_assert(!Retunable<Law<kGrid, float>::Constant> && !Retuned<Law<kGrid, float>::Constant>);
         static_assert(Retunable<PRController<float, 3>> && Retuned<PRController<float, 3>>);
 
-        static constinit Law<kGrid, float>      law;
-        static constinit PRController<float, 3> same{kGrid}; // the coefficients computed at compile time, as the Law's are
+        static constinit Law<kGrid, float>::Constant law;
+        static constinit PRController<float, 3>      same{kGrid}; // the coefficients computed at compile time, as the Law's are
         CHECK(law.valid());
         CHECK(law.harmonics()[2] == 7);
         CHECK(law.gains().Ki == 200.0f);
@@ -784,8 +820,8 @@ TEST_SUITE("PR Law") {
         lim.input.upper(0) = 0.5f;
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(10.0f) == 0.5f);
-        // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (Law::operator=)
-        //! The Law's state carries over to a Runtime, which retunes.
+        // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
+        //! Its state carries over to a Runtime, which retunes.
         Law<kGrid, float>::Runtime copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == law.resonant());

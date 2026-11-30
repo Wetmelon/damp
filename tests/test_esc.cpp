@@ -344,7 +344,7 @@ TEST_SUITE("esc") {
             ul = law.step(-(ul - 0.6) * (ul - 0.6));
             uh = held.step(-(uh - 0.6) * (uh - 0.6));
         }
-        CHECK(ul == doctest::Approx(uh).epsilon(1e-12)); // the gains folded into the Law's tick may round differently: a few ulps
+        CHECK(ul == doctest::Approx(uh).epsilon(1e-12)); // two inlined copies of the tick: a few ulps
         CHECK(law.limits().input.upper(0) == 0.8);
     }
 }
@@ -462,16 +462,44 @@ TEST_SUITE("esc: set_gains") {
 }
 
 TEST_SUITE("ESC Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: the rotation, the filters' coefficients and k·Ts constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
+        //! The Law is the ExtremumSeekingController with its gains members, and ::Runtime is that same runtime.
+        static_assert(std::is_base_of_v<ExtremumSeekingController<float>, Law<kSeek, float>>);
         static_assert(std::is_same_v<Law<kSeek, float>::Runtime, ExtremumSeekingController<float>>);
+        static_assert(sizeof(Law<kSeek, float>) == sizeof(ExtremumSeekingController<float>));
+        static_assert(Retunable<Law<kSeek, float>>);
+
+        static constinit Law<kSeek, float>                law;
+        static constinit ExtremumSeekingController<float> same{kSeek};
+        float                                             ul = law.input();
+        float                                             us = same.input();
+        for (int k = 0; k < 1000; ++k) {
+            ul = law.step(static_cast<float>(peaked(static_cast<double>(ul))));
+            us = same.step(static_cast<float>(peaked(static_cast<double>(us))));
+            CHECK(ul == doctest::Approx(us).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and û integrates it
+        }
+        //! set_gains takes a new dither and keeps the operating point; a negative amplitude is refused, nothing changed.
+        const float uhat = law.operating_point();
+        auto        g = law.gains();
+        g.dither_amplitude = 0.02f;
+        REQUIRE(law.set_gains(g));
+        CHECK(law.gains().dither_amplitude == 0.02f);
+        CHECK(law.operating_point() == uhat);
+        auto bad = g;
+        bad.dither_amplitude = -1.0f;
+        CHECK_FALSE(law.set_gains(bad));
+        CHECK(law.gains().dither_amplitude == 0.02f);
+    }
+
+    TEST_CASE("Law<kRes, T>::Constant of a constexpr extremum-seeking design: the rotation, the filters' coefficients and k·Ts constants of the type") {
         //! The dither's amplitude and rotation, the demodulation's, the filters' coefficients, ±k·T_s,
         //! û₀ and T_s are the type's: the Law stores only the operating point, the dither's phasor, the
         //! filters' memory and the limits, and it has no set_gains.
-        static_assert(sizeof(Law<kSeek, float>) < sizeof(ExtremumSeekingController<float>));
-        static_assert(!Retunable<Law<kSeek, float>>);
+        static_assert(sizeof(Law<kSeek, float>::Constant) < sizeof(ExtremumSeekingController<float>));
+        static_assert(!Retunable<Law<kSeek, float>::Constant>);
         static_assert(Retunable<ExtremumSeekingController<float>>);
 
-        static constinit Law<kSeek, float>                law;
+        static constinit Law<kSeek, float>::Constant      law;
         static constinit ExtremumSeekingController<float> same{kSeek}; // the rotation computed at compile time, as the Law's is
         CHECK(law.valid());
         CHECK(law.gains().gain == 60.0f);
@@ -479,8 +507,8 @@ TEST_SUITE("ESC Law") {
         float ul = law.input();
         float us = same.input();
         for (int k = 0; k < 4000; ++k) {
-            ul = law.step(static_cast<float>(peaked(ul)));
-            us = same.step(static_cast<float>(peaked(us)));
+            ul = law.step(static_cast<float>(peaked(static_cast<double>(ul))));
+            us = same.step(static_cast<float>(peaked(static_cast<double>(us))));
             CHECK(ul == doctest::Approx(us).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and û integrates it
         }
         //! Its limits stay settable at run time.
@@ -489,14 +517,14 @@ TEST_SUITE("ESC Law") {
         REQUIRE(law.set_limits(lim));
         CHECK(law.operating_point() <= 1.5f);
         CHECK(law.input() <= 1.5f);
-        // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (Law::operator=)
-        //! The Law's state carries over to a Runtime, which retunes.
+        // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
+        //! Its state carries over to a Runtime, which retunes.
         Law<kSeek, float>::Runtime copied{law};
         CHECK(copied.valid());
         CHECK(copied.operating_point() == law.operating_point());
         CHECK(copied.input() == law.input());
         for (int k = 0; k < 100; ++k) {
-            const float J = static_cast<float>(peaked(law.input()));
+            const float J = static_cast<float>(peaked(static_cast<double>(law.input())));
             const auto  a = copied.step(J);
             const auto  b = law.step(J);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on

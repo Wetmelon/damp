@@ -8,8 +8,9 @@
 
 /**
  * @file law_detail.hpp
- * @brief The parts the laws, their designs and estimators share: the applied-input record and
- *        the discrete model a design is on. Law<kRes, T> itself is controllers/law.hpp.
+ * @brief The parts the laws, their designs and estimators share: the applied-input record, the
+ *        discrete model a design is on, and the constant SISO Law. Law<kRes, T> itself is
+ *        controllers/law.hpp.
  */
 
 #include "damp/backend.hpp"
@@ -405,6 +406,40 @@ template<const auto& Res>
         return constant_design_runs(Res.success, Res.status);
     }
 }
+
+/**
+ * @brief Law<kRes, T>::Constant of a `constexpr` SISO design: @p Base, the family's runtime reading
+ *        its gains from constants of the type, built from @p Res, with nothing assigned to it
+ *
+ * @p Base takes its gains from the family's constant gain source (detail::ConstantPIDGains,
+ * ConstantPRGains, …): they take no RAM, sit in flash and fold into the tick, and its set_gains is
+ * absent because there is nothing to set. Its memory and its limits are members, the limits
+ * settable at run time. The design's checks are those of Law<kRes, T>, which naming
+ * `Law<kRes, T>::Constant` instantiates first, so a failed design does not compile.
+ */
+template<const auto& Res, typename Base>
+struct ConstantLaw : Base {
+    /** @brief The design's law: its gains the type's, its memory and limits members. */
+    constexpr ConstantLaw() : Base{Res} {}
+
+    /** @brief There is nothing to replace: the gains are in the type. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantLaw>)
+    constexpr ConstantLaw& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
+};
+
+/**
+ * @brief Law<kRes, T>::Constant of a design initialized at start-up: refused wherever it is used,
+ *        since gains computed when the program starts cannot be constants of a type
+ */
+template<const auto& Res>
+struct StartUpConstant {
+    static_assert(sizeof(design_t<Res>) == 0, "Law<kRes, T>::Constant: kRes is initialized at start-up, so its gains are not known when the program is built and cannot be constants of a type. Make kRes constexpr, or deploy it as Law<kRes, T>, whose gains are members.");
+};
 
 } // namespace detail
 
