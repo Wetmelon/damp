@@ -540,8 +540,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("DOB configs and the classical DOB refuse a non-finite entry", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            for (T estimation::DOBConfig<T>::* field : {&estimation::DOBConfig<T>::gain, &estimation::DOBConfig<T>::leak, &estimation::DOBConfig<T>::innovation_deadband, &estimation::DOBConfig<T>::max_disturbance_magnitude}) {
-                estimation::DOBConfig<T> cfg{};
+            for (T design::DOBConfig<T>::* field : {&design::DOBConfig<T>::gain, &design::DOBConfig<T>::leak, &design::DOBConfig<T>::innovation_deadband, &design::DOBConfig<T>::max_disturbance_magnitude}) {
+                design::DOBConfig<T> cfg{};
                 cfg.gain = static_cast<T>(0.5);
                 REQUIRE(cfg.valid());
                 cfg.*field = bad;
@@ -551,10 +551,10 @@ TEST_SUITE("NaN guards") {
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
             const damp::array<T, 2> Qd{T{1}, static_cast<T>(-0.9)};
-            REQUIRE(estimation::classical_dob(Bn, An, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
+            REQUIRE(design::classical_dob(Bn, An, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
             CHECK_FALSE(::damp::detail::schur_stable(damp::array<T, 3>{T{1}, bad, static_cast<T>(0.25)}));
         }
     }
@@ -598,8 +598,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("RLS, parameter-estimator and relay-autotune configs refuse a non-finite entry", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(estimation::RlsConfig<T>{.lambda = bad}.valid());
-            CHECK_FALSE(estimation::RlsConfig<T>{.p0 = bad}.valid());
+            CHECK_FALSE(design::RlsConfig<T>{.lambda = bad}.valid());
+            CHECK_FALSE(design::RlsConfig<T>{.p0 = bad}.valid());
 
             for (T design::FirstOrderPlantEstimatorConfig<T>::* field :
                  {&design::FirstOrderPlantEstimatorConfig<T>::Ts, &design::FirstOrderPlantEstimatorConfig<T>::forgetting,
@@ -630,7 +630,7 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE_TEMPLATE("RLS skips a reading whose regressor is NaN and keeps its estimate", T, float, double) {
-        estimation::RlsVector<1, T> rls(estimation::rls_vector(estimation::RlsConfig<T>{}));
+        RlsVector<1, T> rls(design::rls_vector(design::RlsConfig<T>{}));
         REQUIRE(rls.update(ColVec<1, T>{T{1}}, T{2}));
         const T theta = rls.state().theta[0];
         const T p = rls.state().covariance(0, 0);
@@ -641,8 +641,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("state-variable filter, PRBS and UKF weights refuse a non-finite parameter", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(estimation::state_variable_filter(bad, static_cast<T>(0.01)).success);
-            CHECK_FALSE(estimation::state_variable_filter(T{10}, bad).success);
+            CHECK_FALSE(design::state_variable_filter(bad, static_cast<T>(0.01)).success);
+            CHECK_FALSE(design::state_variable_filter(T{10}, bad).success);
 
             const design::PRBSConfig<T> cfg{.amplitude = T{1}, .lfsr_order = 5, .clock_period_s = static_cast<T>(0.1), .seed = 0x1u};
             auto                        prbs = design::prbs(cfg, static_cast<T>(0.1));
@@ -813,7 +813,7 @@ TEST_SUITE("NaN guards") {
             relay.setpoint = bad;
             CHECK_FALSE(relay.valid());
 
-            estimation::RlsConfig<T> rls{.projection_enabled = true};
+            design::RlsConfig<T> rls{.projection_enabled = true};
             REQUIRE(rls.valid());
             rls.theta_lim.upper[0] = bad;
             CHECK_FALSE(rls.valid());

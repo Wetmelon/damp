@@ -12,7 +12,8 @@
 #include "doctest.h"
 
 using namespace damp;
-using namespace damp::estimation;
+using damp::design::rls_vector;
+using damp::design::RlsConfig;
 
 TEST_SUITE("Recursive Least Squares") {
     TEST_CASE("Scalar RLS converges to the true parameter") {
@@ -165,11 +166,11 @@ TEST_SUITE("Recursive Least Squares") {
     TEST_CASE("RLS forgetting does not wind the covariance up without excitation") {
         // λ < 1 with no information divides P by λ every sample: unbounded growth
         // (inf in float after a few hundred samples, then NaN gains).
-        estimation::RlsConfig<float> cfg{};
+        RlsConfig<float> cfg{};
         cfg.lambda = 0.9f;
         cfg.p0 = 10.0f;
-        estimation::RlsVector<1, float> rls(rls_vector(cfg));
-        estimation::RlsVector<2, float> rlsv(rls_vector(RlsConfig<float, 2>{.lambda = cfg.lambda, .p0 = cfg.p0}));
+        RlsVector<1, float> rls(rls_vector(cfg));
+        RlsVector<2, float> rlsv(rls_vector(RlsConfig<float, 2>{.lambda = cfg.lambda, .p0 = cfg.p0}));
         for (int k = 0; k < 1000; ++k) {
             REQUIRE(rls.update(0.0f, 1.0f));
             REQUIRE(rlsv.update(ColVec{0.0f, 0.0f}, 1.0f));
@@ -185,19 +186,19 @@ TEST_SUITE("Recursive Least Squares") {
 
     TEST_CASE("RLS accepts a valid tiny forgetting factor") {
         // λ + φᵀPφ ≥ λ > 0 for any valid config; an absolute threshold rejected it.
-        estimation::RlsConfig<double> cfg{};
+        RlsConfig<double> cfg{};
         cfg.lambda = 1e-13;
         cfg.p0 = 1.0;
-        estimation::RlsVector<1, double> rls(rls_vector(cfg));
+        RlsVector<1, double> rls(rls_vector(cfg));
         CHECK(rls.update(0.0, 1.0));
     }
 
     TEST_CASE("RlsVector deploys with static constinit") {
         // The state is built in the member-initializer list: an assignment there compared the
         // constinit object's address with the design's, which g++ rejects as non-constant.
-        static constexpr auto                             design = rls_vector(RlsConfig<double, 2>{.lambda = 0.99, .p0 = 100.0});
-        static constinit estimation::RlsVector<2, double> r{design};
-        static constinit estimation::RlsVector<2, float>  rf{design};
+        static constexpr auto                 design = rls_vector(RlsConfig<double, 2>{.lambda = 0.99, .p0 = 100.0});
+        static constinit RlsVector<2, double> r{design};
+        static constinit RlsVector<2, float>  rf{design};
         CHECK(r.valid());
         CHECK(r.state().covariance(1, 1) == doctest::Approx(100.0));
         CHECK(rf.state().covariance(0, 0) == doctest::Approx(100.0f));

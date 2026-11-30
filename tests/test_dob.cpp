@@ -13,8 +13,8 @@
 #include "doctest.h"
 
 using namespace damp;
-using estimation::DOB;
-using estimation::DOBConfig;
+using design::DOBConfig;
+
 
 // The disturbance observer is a lightweight SISO estimator:
 //   innovation = y_measured − y_predicted
@@ -46,14 +46,16 @@ TEST_SUITE("Disturbance Observer") {
 
     TEST_CASE("synthesize reports steady-state gain and rejects bad config") {
         constexpr DOBConfig<double> good{0.2, 0.1, 0.0, 0.0, false};
-        constexpr auto              res = estimation::dob(good);
+        constexpr auto              res = design::dob(good);
         static_assert(res.success);
         // Constant-innovation steady state: d_hat_ss = gain/leak · innovation.
         CHECK(res.steady_state_gain == doctest::Approx(0.2 / 0.1));
 
         constexpr DOBConfig<double> bad{2.0}; // gain > 1
-        constexpr auto              res_bad = estimation::dob(bad);
+        constexpr auto              res_bad = design::dob(bad);
         static_assert(!res_bad.success);
+        static_assert(res_bad.status == design::DesignStatus::invalid_parameter);
+        CHECK_FALSE(DOB<double>{}.valid()); // default-constructed: no design to run
     }
 
     TEST_CASE("leaky integrator settles at (gain/leak)·innovation") {
@@ -63,7 +65,7 @@ TEST_SUITE("Disturbance Observer") {
         // the estimate converges to the innovation itself. (With leak = 0 it is a
         // pure integrator and would diverge on a constant innovation — that is
         // the intended physics, not a settling estimator.)
-        DOB<double> dob{estimation::dob(DOBConfig<double>{0.25, 0.25, 0.0, 0.0, false})};
+        DOB<double> dob{design::dob(DOBConfig<double>{0.25, 0.25, 0.0, 0.0, false})};
 
         const double d_true = 3.0;
         for (int k = 0; k < 500; ++k) {
@@ -76,7 +78,7 @@ TEST_SUITE("Disturbance Observer") {
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
         // gain = leak ⇒ unity-DC-gain leaky integrator settles d_hat at the
         // constant innovation (here 2.0).
-        DOB<double> dob{estimation::dob(DOBConfig<double>{0.5, 0.5, 0.0, 0.0, false})};
+        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.5, 0.0, 0.0, false})};
         for (int k = 0; k < 200; ++k) {
             REQUIRE(dob.update(0.0, 2.0)); // drive estimate toward +2
         }
@@ -85,7 +87,7 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("innovation deadband freezes the estimate for small errors") {
-        DOB<double> dob{estimation::dob(DOBConfig<double>{0.5, 0.0, 0.1, 0.0, false})};
+        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.1, 0.0, false})};
         // Innovation of 0.05 is below the 0.1 deadband → estimate stays put.
         for (int k = 0; k < 50; ++k) {
             REQUIRE(dob.update(0.0, 0.05));
@@ -98,7 +100,7 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("magnitude clamp bounds the estimate") {
-        DOB<double> dob{estimation::dob(DOBConfig<double>{0.5, 0.0, 0.0, 1.0, true})};
+        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.0, 1.0, true})};
         for (int k = 0; k < 200; ++k) {
             REQUIRE(dob.update(0.0, 100.0)); // would blow past the clamp
         }
@@ -107,7 +109,7 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("reset clears state") {
-        DOB<double> dob{estimation::dob(DOBConfig<double>{0.5, 0.0, 0.0, 0.0, false})};
+        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.0, 0.0, false})};
         REQUIRE(dob.update(0.0, 5.0));
         REQUIRE(dob.state().disturbance_hat != 0.0);
 
@@ -117,7 +119,7 @@ TEST_SUITE("Disturbance Observer") {
     }
 
     TEST_CASE("a failed design stays inert after reset") {
-        DOB<double> dob{estimation::dob(DOBConfig<double>{2.0})}; // gain > 1
+        DOB<double> dob{design::dob(DOBConfig<double>{2.0})}; // gain > 1
         CHECK_FALSE(dob.valid());
         CHECK_FALSE(dob.update(0.0, 1.0));
         dob.reset();
@@ -127,7 +129,7 @@ TEST_SUITE("Disturbance Observer") {
 
     TEST_CASE("constructing from a design result carries the config") {
         constexpr DOBConfig<double> cfg{0.3, 0.05, 0.0, 0.0, false};
-        const auto                  design = estimation::dob(cfg);
+        const auto                  design = design::dob(cfg);
         REQUIRE(design.success);
 
         DOB<double> dob{design};
@@ -138,7 +140,7 @@ TEST_SUITE("Disturbance Observer") {
 
     TEST_CASE("as<float>() converts the design result") {
         constexpr DOBConfig<double> cfg{0.2, 0.1, 0.01, 5.0, true};
-        const auto                  res = estimation::dob(cfg);
+        const auto                  res = design::dob(cfg);
         const auto                  rf = res.as<float>();
         CHECK(rf.success == res.success);
         CHECK(rf.config.gain == doctest::Approx(0.2));
@@ -150,8 +152,8 @@ TEST_SUITE("Disturbance Observer") {
 // Classical Pn^-1 * Q disturbance observer
 // ---------------------------------------------------------------------------
 
-using estimation::classical_dob;
-using estimation::ClassicalDOB;
+using design::classical_dob;
+
 
 namespace {
 // First-order discrete plant y[k] = alpha*y[k-1] + beta*(u[k] + d[k]).
@@ -322,10 +324,10 @@ TEST_SUITE("Classical DOB") {
         const damp::array<double, 2> An{1.0, -0.9};
         const damp::array<double, 1> Qn{0.15};
         const damp::array<double, 2> Qd{1.0, -0.85};
-        CHECK(estimation::classical_dob(damp::array<double, 1>{0.1}, An, Qn, Qd).success);
-        CHECK(estimation::classical_dob(damp::array<double, 1>{1e-13}, An, Qn, Qd).success);
+        CHECK(design::classical_dob(damp::array<double, 1>{0.1}, An, Qn, Qd).success);
+        CHECK(design::classical_dob(damp::array<double, 1>{1e-13}, An, Qn, Qd).success);
         // A true input delay (leading zero) is still rejected.
-        CHECK_FALSE(estimation::classical_dob(damp::array<double, 2>{0.0, 1e-13}, An, Qn, Qd).success);
+        CHECK_FALSE(design::classical_dob(damp::array<double, 2>{0.0, 1e-13}, An, Qn, Qd).success);
     }
 
     TEST_CASE("back_calculate: the estimate does not absorb what a clamp cut off") {

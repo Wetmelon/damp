@@ -127,7 +127,7 @@ public:
     constexpr FirstOrderPlantEstimator() = default;
 
     constexpr explicit FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorConfig<T>& config)
-        : rls_(estimation::rls_vector(estimation::RlsConfig<T, 2>{config.forgetting, config.initial_covariance})),
+        : rls_(design::rls_vector(design::RlsConfig<T, 2>{config.forgetting, config.initial_covariance})),
           Ts_(config.Ts),
           confidence_scale_(config.confidence_scale),
           config_valid_(config.valid()) {}
@@ -223,13 +223,13 @@ public:
     }
 
 private:
-    estimation::RlsVector<2, T> rls_{};
-    T                           Ts_{};
-    T                           confidence_scale_{static_cast<T>(1e-3)};
-    T                           u_prev_{};
-    T                           y_prev_{};
-    bool                        has_prev_{false};
-    bool                        config_valid_{false};
+    RlsVector<2, T> rls_{};
+    T               Ts_{};
+    T               confidence_scale_{static_cast<T>(1e-3)};
+    T               u_prev_{};
+    T               y_prev_{};
+    bool            has_prev_{false};
+    bool            config_valid_{false};
 };
 
 /**

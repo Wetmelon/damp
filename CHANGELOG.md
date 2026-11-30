@@ -11,6 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- The results of `design::dob`, `design::classical_dob`, `design::rls_vector` and `design::state_variable_filter` carry a `DesignStatus` beside `success`, which a runtime built from a failed `constexpr` design names in the compile error; `rls_vector` also refuses a θ₀ that is not finite.
 - `design::ESKFResult` carries a `DesignStatus`, and `ErrorStateKalmanFilter`, `ESKFOrientationFilter` and `InsNavigator` have `valid()` and `last_status()`: built from a failed design or a noise or P₀ that is not a covariance, they change nothing and refuse every update, and a failed `constexpr` design names its status in the compile error.
 - `valid()` and `reset()` on `ExtendedKalmanFilter` and `UnscentedKalmanFilter`, and `last_status()` on the UKF, as `KalmanFilter` has them: a filter whose `Ts`, density or P₀ cannot run holds its estimate and refuses every update, and does not compile where it is constant-evaluated.
 - `design::mhe<NH>(plant, Ts, noise, …)` designs a moving-horizon estimator from a continuous plant, reading the noise as `design::kalman(plant, Ts, …)` does: the process noise a density discretized exactly over the period, the measurement noise the variance of one reading.
@@ -47,6 +48,8 @@ and [known limitations](docs/known_limitations.md)).
 
 - Breaking: `ExtendedKalmanFilter` and `UnscentedKalmanFilter` are built from their model, `Ts` and a `KalmanNoise` whose `.process` is a density on ẋ, `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0, P0}`, as `design::kalman` reads it on a continuous plant; the filter integrates it over each step by the trapezoidal rule, so an old per-step Q is about `Q / Ts`. `ExtendedKalmanFilterConfig` and `UnscentedKalmanFilterConfig` are gone.
 - Breaking: `UnscentedKalmanFilter::predict` returns nothing, as the EKF's and `KalmanFilter`'s do; a covariance that no sigma points can be drawn from makes `valid()` false until `reset(x0, P0)`.
+- Breaking: `dob`, `classical_dob`, `rls_vector` and `state_variable_filter` are designs in `design::`, with their inputs (`design::DOBConfig`, `design::RlsConfig`), and their runtimes `DOB`, `ClassicalDOB`, `RlsVector` and `StateVariableFilter` are in `damp::`: the `damp::estimation` namespace is gone, and `Filtered` is `FilteredSignal`.
+- Breaking: a default-constructed `DOB` or `RlsVector` is not `valid()` and takes no update, as a default-constructed filter does not; it ran on default gains before.
 - Breaking: `design::eskf_imu(noise, Ts)`, `design::eskf_marg(noise, Ts)` and `design::ins_eskf(noise, Ts)` (was `ins_eskf_design`) take a named noise struct, `design::AttitudeNoise` or `design::InsNoise`, in place of six to eleven positional scalars, so a call says which number is which.
 - Breaking: the accelerometer's and the magnetometer's noise in `design::AttitudeNoise` is the standard deviation of one reading, as `KalmanNoise::measurement` is a reading's variance, not a density divided by `Ts`: an old density d gives the same R as `accel_std = d / √Ts`.
 - Breaking: `InsNavigator`'s run-time constructor takes an `ErrorStateKalmanFilterConfig{.Q, .P0}` and the position R, in place of P₀, Q and R positionally.
