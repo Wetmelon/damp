@@ -12,7 +12,8 @@
  *        that refuses anything else at compile time, and the box in the design's scalar
  *
  * design::smc, design::stsmc, design::adrc and design::esc take `InputLimits{.lower = {lo},
- * .upper = {hi}}` among their trailing options, as design::pid does, and nothing else.
+ * .upper = {hi}}` among their trailing options, as design::pid does, and nothing else: each lists
+ * it in its own option_set (smc_options, …), which check_siso_options checks.
  */
 
 #include "damp/design/input_limits.hpp"
@@ -22,15 +23,15 @@
 namespace damp::design::detail {
 
 /**
- * @brief The compile-time check of a one-input law's options: an InputLimits at most, with one
- *        entry at each end given
+ * @brief The compile-time check of a one-input law's options against the ones its design takes,
+ *        @p Options: of its kinds, one of each, and an InputLimits with one entry at each end
  *
  * An option of another kind, a second InputLimits or one on two inputs does not compile, each
  * with its message.
  */
-template<typename... Opts>
-consteval void check_siso_input_limits() {
-    option_set<kind::InputLimits>::check<Opts...>();
+template<typename Options, typename... Opts>
+consteval void check_siso_options() {
+    Options::template check<Opts...>();
     if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
         static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "This law has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }
@@ -40,7 +41,7 @@ consteval void check_siso_input_limits() {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<1, T> siso_input_limits_of(const Opts&... opts) {
     if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        if constexpr (option_t<kind::InputLimits, void, Opts...>::inputs == 1) { // more is refused by check_siso_input_limits
+        if constexpr (option_t<kind::InputLimits, void, Opts...>::inputs == 1) { // more is refused by check_siso_options
             return input_limits_of<1, T>(opts...);
         }
     }

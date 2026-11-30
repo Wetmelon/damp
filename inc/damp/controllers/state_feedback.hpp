@@ -104,7 +104,8 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
 
 /**
  * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles or an
- *        ObserverGain) makes it estimate the state. Weights among them are the weights given twice.
+ *        ObserverGain) makes it estimate the state. Weights among them are the weights given twice,
+ *        refused with their own message.
  */
 using state_feedback_options = option_set<
     kind::InputDelay,
@@ -119,8 +120,7 @@ using state_feedback_options = option_set<
     kind::InputLimits,
     kind::InputRateLimits,
     kind::DemandLimit,
-    kind::Handover,
-    kind::Weights>;
+    kind::Handover>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
 template<typename... Opts>
@@ -221,11 +221,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Opts&... opts
 ) {
     check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: one TrackedOutputs, none beside a disturbance model, at most NU held
-    state_feedback_options::check<Opts...>();
+    constexpr bool kWeightsTwice = (GainSpec<Opts> || ...);
     static_assert(
-        !(GainSpec<Opts> || ...),
+        !kWeightsTwice,
         "The weights given twice: LQRWeights{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] weights, opts...)."
     );
+    if constexpr (!kWeightsTwice) {
+        state_feedback_options::check<Opts...>(); // the rest, once the weights are refused with their own message
+    }
     check_one_filter<Opts...>();
     constexpr bool kFilter = (FilterSpec<Opts> || ...);
     constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;

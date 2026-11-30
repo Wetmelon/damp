@@ -42,6 +42,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"      // damp::sin/cos, damp::clamp, numbers
 #include "damp/toolbox/bounds.hpp" // Bounds
@@ -176,6 +177,9 @@ struct [[nodiscard]] ESCResult {
 
 namespace detail {
 using ::damp::detail::esc_gain_set;
+
+/** @brief The options design::esc and design::esc_mppt take. */
+using esc_options = option_set<kind::InputLimits>;
 } // namespace detail
 
 /**
@@ -205,7 +209,7 @@ using ::damp::detail::esc_gain_set;
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
-    detail::check_siso_input_limits<Opts...>();
+    detail::check_siso_options<detail::esc_options, Opts...>();
     const ESCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);

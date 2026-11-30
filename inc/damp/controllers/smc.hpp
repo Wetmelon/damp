@@ -15,6 +15,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -24,6 +25,9 @@ namespace damp {
 
 namespace design::detail {
 using ::damp::detail::smc_gain_set;
+
+/** @brief The options design::smc takes. */
+using smc_options = option_set<kind::InputLimits>;
 } // namespace design::detail
 
 namespace design {
@@ -143,7 +147,7 @@ struct [[nodiscard]] SMCResult {
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
-    detail::check_siso_input_limits<Opts...>();
+    detail::check_siso_options<detail::smc_options, Opts...>();
     const SMCLimits<T> limits{detail::siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_sample_time);

@@ -23,6 +23,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
@@ -216,6 +217,13 @@ struct [[nodiscard]] ADRCResult {
     }
 };
 
+namespace detail {
+
+/** @brief The options design::adrc takes. */
+using adrc_options = option_set<kind::InputLimits>;
+
+} // namespace detail
+
 /**
  * @brief Active Disturbance Rejection Control design, deployed at @p Ts
  *
@@ -257,7 +265,7 @@ struct [[nodiscard]] ADRCResult {
 template<size_t NX, typename T, typename... Opts>
 [[nodiscard]] constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
-    detail::check_siso_input_limits<Opts...>();
+    detail::check_siso_options<detail::adrc_options, Opts...>();
     const ADRCLimits<T> limits{detail::siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);

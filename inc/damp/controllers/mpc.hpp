@@ -1837,10 +1837,10 @@ template<typename Result>
     return out;
 }
 
-/** @brief The options design::mpc takes after the weights. */
+/** @brief The options design::mpc takes after the weights. A Handover is an LQ law's: check_mpc_options refuses it with its own message. */
 using mpc_options = option_set<
     kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
-    kind::StateLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Handover>; // a Handover only for its message
+    kind::StateLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -1852,11 +1852,14 @@ using mpc_options = option_set<
  */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename... Opts>
 constexpr void check_mpc_options() {
+    constexpr bool kHandover = option_count<kind::Handover, Opts...> > 0;
     static_assert(
-        option_count<kind::Handover, Opts...> == 0,
+        !kHandover,
         "Handover is an LQ law's: an offset added outside the QP would break its constraints. An MPC hands over from the input track() holds, the base of its first move."
     );
-    mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice
+    if constexpr (!kHandover) {
+        mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice
+    }
     check_one_filter<Opts...>();
     check_held_outputs<NU, NY, 0, Opts...>(); // the target's: none beside a disturbance model, at most NU held
     constexpr bool kSet = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;

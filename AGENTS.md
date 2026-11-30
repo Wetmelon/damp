@@ -37,8 +37,9 @@ tup --quiet tests # compile tests only
 
 **Final check: always run `make`.** Before reporting work as done, run plain
 `make` and confirm it exits 0. It is the only command that covers everything:
-formatting, the test runner, both backend runners, examples (built *and* run)
-and the embedded/freestanding/workbench/no-C++-headers contract checks.
+formatting, the test runner, both backend runners, examples (built *and* run),
+the embedded/freestanding/workbench/no-C++-headers contract checks and the
+option matrices of `docs/design_calls.md` against the headers.
 It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
@@ -179,6 +180,11 @@ the repo root.
   carry the options' sizes, and clang does not deduce one inside a template
   (llvm #114870). A new option is a new type in the pack, which names its kind,
   `using option_kind = design::kind::…;` (a new kind is a tag in `design/options.hpp`).
+  A new design adds no parameter list of its own: its design question is which shared
+  options it takes and what each means there, listed once in its header as
+  `using fn_options = option_set<kind::…>;`, the list its call checks and its refusal
+  names; `tests/test_option_table.cpp` pins it and `make` checks the matrices of
+  `docs/design_calls.md` against it (`make option-table` rewrites them).
 - **Ticks:** estimators `predict` / `update`; controllers `control`; `step` is
   predict then update then control (m_k in, u_k out). A SISO law (PID, PR,
   lead-lag, SMC, ADRC, …) has no split: `step(r, y)` is its whole tick, and

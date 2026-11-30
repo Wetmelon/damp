@@ -168,6 +168,9 @@ struct [[nodiscard]] SmithPredictorResult {
 
 namespace detail {
 
+/** @brief The options design::smith_predictor takes after its primary: its PID's, which it forwards to design::pid and its check. */
+using smith_predictor_options = pid_options;
+
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
 inline constexpr bool is_pid_gain_form = false;

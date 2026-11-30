@@ -294,8 +294,11 @@ struct AntiWindup {
 
 namespace detail {
 
-/** @brief The options design::pid takes. A rule or Poles among them is the rule given twice. */
-using pid_options = option_set<kind::InputLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::Rule, kind::Weights>;
+/**
+ * @brief The options design::pid takes. A rule or Poles among them is the rule given twice, and an
+ *        IntegralAction is an LQ design's: check_pid_options refuses each with its own message.
+ */
+using pid_options = option_set<kind::InputLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
 /** @brief A PID design's options as it reads them, in its scalar @p T: left out, their defaults. */
 template<typename T>
@@ -349,12 +352,15 @@ template<typename T, typename... Opts>
  */
 template<bool kGains, typename... Opts>
 consteval void check_pid_options() {
+    constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
     static_assert(
-        option_count<kind::IntegralAction, Opts...> == 0,
+        !kIntegral,
         "A PID's integral is its I term, in u's units: AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
     );
-    pid_options::check<Opts...>();
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::Weights>) || ...);
+    if constexpr (!kIntegral && !kRule) {
+        pid_options::check<Opts...>(); // the rest, once those are refused with their own messages
+    }
     if constexpr (kGains) {
         static_assert(
             !kRule,

@@ -796,11 +796,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief The options a filter design (design::observer, design::kalman) takes after its gain spec:
- *        a disturbance model, a MeasuredDisturbance, an InputDelay, an OutputDelay. The specs'
- *        kinds are listed only for check_filter_options' message.
+ * @brief The options design::observer takes after its gain spec: a disturbance model, a
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay. A gain spec among them is refused
+ *        with check_filter_options' own message.
  */
-using filter_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance>;
+
+/** @brief The options design::kalman takes after its noise: design::observer's, as it is design::observer with a KalmanNoise. */
+using kalman_options = observer_options;
 
 /** @brief How many filter gain specs (a KalmanNoise, ObserverPoles, an ObserverGain) are among @p Opts. */
 template<typename... Opts>
@@ -820,9 +823,9 @@ consteval bool check_filter_options() {
         "the spec a KalmanNoise {.process = ..., .measurement = ...}, ObserverPoles {p, ...} or an ObserverGain{.M = ...}; kalman(plant, [Ts,] {.process = ..., .measurement = ...}, opts...)."
     );
     if constexpr (kNoSpec) {
-        filter_options::check<Opts...>();
+        observer_options::check<Opts...>();
     }
-    return kNoSpec && filter_options::known<Opts...> && filter_options::unique<Opts...>;
+    return kNoSpec && observer_options::known<Opts...> && observer_options::unique<Opts...>;
 }
 
 /** @brief A filter design @p kf on @p sys with the measured disturbance @p measured as known inputs after u (with_measured_inputs); itself without one (NM = 0). */
