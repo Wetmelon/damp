@@ -628,7 +628,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 
 #### Output
 
-`StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
+`StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -648,7 +648,7 @@ Constants `kEstimated`, `kIntegral`, `kTarget`, `kHandover`.
 
 #### Runtime
 
-`StateFeedback<NX, NU, T = float, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>`, CTAD from any LQ result; `explicit StateFeedback(K)` for a bare gain on the measured state. Five aliases name the kinds, each refusing another kind's design by its fixed arguments and `requires`:
+`StateFeedback<NX, NU, T = float, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>`, CTAD from any LQ result; `explicit StateFeedback(K)` for a bare gain on the measured state. Five aliases name the kinds, each refusing another kind's design by its fixed arguments and `requires`:
 
 | Alias | Kind |
 | --- | --- |
@@ -777,13 +777,13 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 
 #### Output
 
-`MPCResult<Law, Estimator, Target, NRU, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `kalman` (the filter, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
+`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `kalman` (the filter, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
 
 `design::suggest_mpc_horizon(sys, settle_time_constants = 4)` and `(settling_time, Ts)` give advisory NP and NC.
 
 #### Runtime
 
-`MPC<NX, NU, NY, NP, NC, ND, T = float, Solver, NT_max, NXC, NYC, NRU, NH, NDU, Estimator>`, CTAD from the result (the solver sized to the design's rows). `OFMPC<…>` is the alias that requires a filter estimating a disturbance. The QP is solved by `WarmStartActiveSetSolver` (Goldfarb–Idnani), warm-started from the previous active set and the cached factor of H; a solve that does not finish applies its iterate when it is safe to, else holds the input, and the command is always clamped.
+`MPC<NX, NU, NY, NP, NC, ND, T = float, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>`, CTAD from the result (the solver sized to the design's rows). `OFMPC<…>` is the alias that requires a filter estimating a disturbance. The QP is solved by `WarmStartActiveSetSolver` (Goldfarb–Idnani), warm-started from the previous active set and the cached factor of H; a solve that does not finish applies its iterate when it is safe to, else holds the input, and the command is always clamped.
 
 | Shape | `control` | `step` | `track` |
 | --- | --- | --- | --- |
@@ -965,11 +965,11 @@ Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, `Mea
 
 #### Output
 
-`MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>`: the window QP (`H`, `A_con`, `b_bound`), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T> limits{Bounds<NXC> state}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
+`MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>`: the window QP (`H`, `A_con`, `b_bound`), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T> limits{Bounds<NXC> state}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
 
 #### Runtime
 
-`MHE<NX, NU, NY, NH, T = float, NXC, NRU, NRY, NM, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
+`MHE<NX, NU, NY, NH, T = float, NXC, NID, NOD, NM, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
 
 - Ticks: `predict(u)`, `[[nodiscard]] bool update(y)`, `step(y, u)` (predict then update), u being [u; d] with a measured disturbance. Low-latency order: update, control, write, predict.
 - Estimate: `state()` (the model's state [x; v; late readings]: after `update` the window's last state, after `predict` its prediction), `window_state(k)`, `state_estimate()`.
@@ -1092,6 +1092,6 @@ This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178
 - [#177](https://github.com/Wetmelon/damp/issues/177): one filter design call, `design::observer(plant, [Ts,] gain spec, opts…)`, with `design::kalman` as its alias and one result template `ObserverResult<…, Spec>`; `::Recursive` only on the Kalman kind.
 - [#173](https://github.com/Wetmelon/damp/issues/173): `place_observer` and `reduced_order_observer` are deleted.
 - [#171](https://github.com/Wetmelon/damp/issues/171): `design::state_feedback` takes a given K, `Gain{.K}`.
-- [#95](https://github.com/Wetmelon/damp/issues/95), [#106](https://github.com/Wetmelon/damp/issues/106): the delay-state template parameters are renamed, and `lqg_from_parts` is removed.
+- [#106](https://github.com/Wetmelon/damp/issues/106): `lqg_from_parts` is removed.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.

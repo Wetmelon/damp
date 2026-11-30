@@ -48,7 +48,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * and holds the integrators against the clamp. back_calculate(u_sat) before it reports a stage
  * that clamps after the law.
  *
- * A design with an InputDelay (NRU > 0) has its filter on [x; v(k−1); …; v(k−NRU)]: predict
+ * A design with an InputDelay (NID > 0) has its filter on [x; v(k−1); …; v(k−NID)]: predict
  * shifts the applied input into the delay states. x_ref is the plant's; the delay states' reference is
  * u_ref.
  *
@@ -76,13 +76,13 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam T     Scalar
  * @tparam Est   The filter: a FixedGainObserver on the law's model, with no disturbance states
  * @tparam Store Where the matrices live (detail::HeldGains: members)
- * @tparam NRU   Input delay states per input of the filter's model (0: none)
+ * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
     requires(NI > 0 && detail::runs_filter<Est> && !detail::estimates_disturbance<Est>)
-using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NRU, NM, NDU, HO>;
+using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO>;
 
 } // namespace damp

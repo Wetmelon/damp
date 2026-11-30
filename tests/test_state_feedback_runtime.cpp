@@ -151,8 +151,8 @@ template<size_t NI>
 concept forms_lqgi_with = requires { typename LQGI<2, 1, 1, NI, double, PlantFilter>; };
 
 /// The measured-disturbance inputs a StateFeedback takes (NM).
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NRU, size_t NM, size_t NDU, bool HO>
-constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>* /*law*/) {
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, bool HO>
+constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>* /*law*/) {
     return NM;
 }
 

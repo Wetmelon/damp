@@ -49,6 +49,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: the template parameters that count an `InputDelay`'s and an `OutputDelay`'s delay states are `NID` and `NOD`, after the options, in place of `NRU` and `NRY`, whose R said "registers" (`StateFeedbackResult`, the LQ runtimes, `MPCResult`, `MPC`, `MHEResult`, `MHE`); `MHEResult::nru` and `nry` are `nid` and `nod`.
 - Breaking: `Law<kRes, T>::Runtime` is `Law<kRes, T>::Dense`, which says what sets it apart now that the default `Law` is tunable too.
 - Breaking: `FixedGainObserver::set_gain(M)` returns whether it took M, refusing an entry that is not finite; `model()`, `gain()` and an LQ law's `getK()` return by value.
 - Breaking: `design::kalman` takes its noise as the argument after the plant (and `Ts`), sized from them, so bare braces take it, `design::kalman(plant, Ts, {.process = Qc, .measurement = 0.01})`, as `design::mhe` does; a `KalmanNoise` after another option no longer compiles.
@@ -85,7 +86,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::mhe` takes its state limits as a trailing `StateLimits{.states = {i, …}, .lower, .upper}`, as `design::mpc` does, and `MHEConstraints` is gone: the QP carries rows for the listed states alone, soft by default as the MPC's, so a hard bound is `StateLimits{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}}`. `MHE<NX, NU, NY, NH, T, NXC>` counts the bounded states before its solver, and `MHE est{res}` deduces it.
 - `StateLimits` moves from `controllers/mpc.hpp` to `design/state_limits.hpp`, which `mpc.hpp` and `mhe.hpp` export.
 - `design::mhe` takes its QP budget as a trailing `QPIterations{n}`, as `design::mpc` does, in place of `MHEConstraints::max_qp_iterations`, and `QPIterations{0}` is refused (`invalid_parameter`) where a 0 meant the default. `QPIterations` moves to `design/qp.hpp`, which `mpc.hpp` and `mhe.hpp` export.
-- An offset-free MPC with an `InputDelay` carries the delay states per input in its type, `OFMPC<…, NXC, NYC, NRU, NH>` as `MPC`'s, so its `x_ref` is on the plant's states as the LQ laws' is; `OFMPC law{res}` and `Law<kRes, T>` deduce it.
+- An offset-free MPC with an `InputDelay` carries the delay states per input in its type, `OFMPC<…, NXC, NYC, NID, NH>` as `MPC`'s, so its `x_ref` is on the plant's states as the LQ laws' is; `OFMPC law{res}` and `Law<kRes, T>` deduce it.
 - Each trailing design option names its kind, `using option_kind = design::kind::InputLimits;`, and `design::OptionOf<O, Kind>` tests it; every design refuses a kind given twice with that kind's hint (`One InputLimits bounds every input: …`), and `state_feedback` a `KalmanNoise` beside `ObserverPoles`.
 - Breaking: `MPCLimits` takes the bounded states before the bounded outputs, `MPCLimits<NU, NXC, NYC, T, ND, NDU>`, as `MPC` and `MPCArtifacts` do, and an MPC runtime is 16 bytes smaller in float: its QP data no longer repeats the terminal ingredient and the QP budget.
 - Breaking: `design::linearize(f, h, x_op, u_op)` and `matlab::linmod` read the outputs off what h returns, so `linearize<NX, NU, NY>(…)` becomes `linearize(…)`, or `linearize<NX, NU>(…)` for an operating point in braces.

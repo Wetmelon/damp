@@ -733,9 +733,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 }
 
 /**
- * @brief The plant state, then NRU input delay states, then NRY output delay states
+ * @brief The plant state, then NID input delay states, then NOD output delay states
  *
- * State [x; v(k−1); …; v(k−NRU); z(k−1) … ]: input delay state m holds every input sent m periods ago
+ * State [x; v(k−1); …; v(k−NID); z(k−1) … ]: input delay state m holds every input sent m periods ago
  * and loads from the one before it, the first from v(k). The plant moves by @p step, each input
  * read in the delay state its delay d_j + τ_j points at. Output delay state 1 loads the reading a time
  * s_i into the period, s_i = Ts − τ_i for a fraction of a sample and 0 for whole ones, C times
@@ -744,21 +744,21 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * The input delay states are commands already sent: no process noise. An output delay state carries the
  * noise of the reading it holds, C·∫₀^{s}e^{Aη}dη G, so a whole-sample one carries none.
  */
-template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateSpace<NX + (NRU * NU) + (NRY * NY), NU, NY, T, NW, NV> with_delay_states(
+template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr StateSpace<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> with_delay_states(
     const StateSpace<NX, NU, NY, T, NW, NV>&              plant, // the discrete plant: its C, D, H and Ts
     const PeriodResponse<NX, NU, NW, T>&                  step,  // over the whole period
     const damp::array<PeriodResponse<NX, NU, NW, T>, NY>& readings,
     const damp::array<DelaySplit<T>, NU>&                 inputs,
     const damp::array<DelaySplit<T>, NY>&                 outputs
 ) {
-    constexpr size_t                  NS = NX + (NRU * NU) + (NRY * NY);
+    constexpr size_t                  NS = NX + (NID * NU) + (NOD * NY);
     StateSpace<NS, NU, NY, T, NW, NV> out{};
     out.G = Matrix<NS, NW, T>{}; // not the square default identity: the delay states get only what is set below
     out.H = plant.H;
     out.Ts = plant.Ts;
     const auto input_delay_state = [](size_t m, size_t j) { return NX + ((m - 1) * NU) + j; };
-    const auto output_delay_state = [](size_t m, size_t i) { return NX + (NRU * NU) + ((m - 1) * NY) + i; };
+    const auto output_delay_state = [](size_t m, size_t i) { return NX + (NID * NU) + ((m - 1) * NY) + i; };
     const auto add_input = [&](size_t row, size_t j, size_t age, T c) { // c·v_j(k − age): v(k) itself, or its delay state
         if (age == 0) {
             out.B(row, j) += c;
@@ -780,15 +780,15 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
             }
         }
     }
-    if constexpr (NRU > 0) {
+    if constexpr (NID > 0) {
         for (size_t j = 0; j < NU; ++j) {
             out.B(input_delay_state(1, j), j) = T{1};
-            for (size_t m = 2; m <= NRU; ++m) {
+            for (size_t m = 2; m <= NID; ++m) {
                 out.A(input_delay_state(m, j), input_delay_state(m - 1, j)) = T{1};
             }
         }
     }
-    if constexpr (NRY > 0) {
+    if constexpr (NOD > 0) {
         for (size_t i = 0; i < NY; ++i) {
             const auto&  at = readings[i];
             const size_t row = output_delay_state(1, i);
@@ -819,7 +819,7 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
                 }
                 out.G(row, w) = v;
             }
-            for (size_t m = 2; m <= NRY; ++m) {
+            for (size_t m = 2; m <= NOD; ++m) {
                 out.A(output_delay_state(m, i), output_delay_state(m - 1, i)) = T{1};
             }
         }
@@ -846,22 +846,22 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
 }
 
 /**
- * @brief The plant discretized with NRU input delay states and NRY output delay states, from each
+ * @brief The plant discretized with NID input delay states and NOD output delay states, from each
  *        channel's delay split
  *
  * Whole samples take any method and a model already discrete at Ts. A fraction of a sample on any
  * channel needs the continuous plant and ZOH, and costs two exponentials per distinct switch time
  * besides the plant's own.
  */
-template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NRU * NU) + (NRY * NY), NU, NY, T, NW, NV> discretize_delayed(
+template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_delayed(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     const damp::array<DelaySplit<T>, NU>&    inputs,
     const damp::array<DelaySplit<T>, NY>&    outputs,
     DiscretizationMethod                     method
 ) {
-    using Result = DiscretizationResult<NX + (NRU * NU) + (NRY * NY), NU, NY, T, NW, NV>;
+    using Result = DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV>;
     using design::DesignStatus;
     using Response = PeriodResponse<NX, NU, NW, T>;
     bool fraction = false;
@@ -881,7 +881,7 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
             return refused<Result>(base.status);
         }
         const Response step{.at = sampling_time, .Phi = base->A, .fresh = base->B, .noise = base->G};
-        return discretized(with_delay_states<NRU, NRY>(*base, step, readings, inputs, outputs));
+        return discretized(with_delay_states<NID, NOD>(*base, step, readings, inputs, outputs));
     }
     if (!damp::isfinite(sys.Ts) || sys.Ts != T{0}) {
         return refused<Result>(DesignStatus::invalid_sample_time); // a fraction of a sample needs the continuous plant
@@ -918,12 +918,12 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
         }
         readings[i] = *r;
     }
-    return discretized(with_delay_states<NRU, NRY>(*full, *step, readings, inputs, outputs));
+    return discretized(with_delay_states<NID, NOD>(*full, *step, readings, inputs, outputs));
 }
 
 /** @brief discretize_delayed from the delays as InputDelay and OutputDelay hold them: invalid_parameter if one is refused. */
-template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename SI, typename SO>
-[[nodiscard]] constexpr DiscretizationResult<NX + (NRU * NU) + (NRY * NY), NU, NY, T, NW, NV> discretize_with_delays(
+template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename SI, typename SO>
+[[nodiscard]] constexpr DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV> discretize_with_delays(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
     const SI&                                input_seconds,
@@ -932,16 +932,16 @@ template<size_t NRU, size_t NRY, size_t NX, size_t NU, size_t NY, typename T, si
 ) {
     static_assert(channel_delays<SI, NU>, "InputDelay's seconds: a scalar for every input, or a ColVec<NU> with one per input");
     static_assert(channel_delays<SO, NY>, "OutputDelay's seconds: a scalar for every output, or a ColVec<NY> with one per output");
-    using Result = DiscretizationResult<NX + (NRU * NU) + (NRY * NY), NU, NY, T, NW, NV>;
+    using Result = DiscretizationResult<NX + (NID * NU) + (NOD * NY), NU, NY, T, NW, NV>;
     if (!damp::finite_positive(sampling_time)) {
         return refused<Result>(design::DesignStatus::invalid_sample_time);
     }
-    const auto inputs = channel_delay_splits<NU>(input_seconds, sampling_time, NRU);
-    const auto outputs = channel_delay_splits<NY>(output_seconds, sampling_time, NRY);
+    const auto inputs = channel_delay_splits<NU>(input_seconds, sampling_time, NID);
+    const auto outputs = channel_delay_splits<NY>(output_seconds, sampling_time, NOD);
     if (!inputs || !outputs) {
         return refused<Result>(design::DesignStatus::invalid_parameter);
     }
-    return discretize_delayed<NRU, NRY>(sys, sampling_time, *inputs, *outputs, method);
+    return discretize_delayed<NID, NOD>(sys, sampling_time, *inputs, *outputs, method);
 }
 
 } // namespace detail

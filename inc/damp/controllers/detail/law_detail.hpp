@@ -137,20 +137,20 @@ template<size_t N, size_t M, typename T>
 }
 
 /**
- * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NRU
+ * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID
  *        delay states per input, the input that holds the point. Shared by the LQ and MPC runtimes.
  */
-template<size_t NRU, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr ColVec<NX + (NRU * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
-    if constexpr (NRU == 0) {
+template<size_t NID, size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr ColVec<NX + (NID * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
+    if constexpr (NID == 0) {
         static_cast<void>(u_ref);
         return x_ref;
     } else {
-        ColVec<NX + (NRU * NU), T> out{};
+        ColVec<NX + (NID * NU), T> out{};
         for (size_t i = 0; i < NX; ++i) {
             out(i) = x_ref(i);
         }
-        for (size_t i = NX; i < NX + (NRU * NU); ++i) {
+        for (size_t i = NX; i < NX + (NID * NU); ++i) {
             out(i) = u_ref((i - NX) % NU);
         }
         return out;
@@ -235,7 +235,7 @@ struct PlantDelays {
 template<typename In, typename Out>
 inline constexpr size_t input_delay_states<PlantDelays<In, Out>> = input_delay_states<In>;
 
-/** @brief The delay states per output a late reading adds (NRY): none without an OutputDelay. */
+/** @brief The delay states per output a late reading adds (NOD): none without an OutputDelay. */
 template<typename Delay>
 inline constexpr size_t output_delay_states = 0;
 
@@ -243,7 +243,7 @@ inline constexpr size_t output_delay_states = 0;
 template<typename In, size_t N, typename S>
 inline constexpr size_t output_delay_states<PlantDelays<In, OutputDelay<N, S>>> = N;
 
-/** @brief The delay states a design's delay adds after the plant's NX: NRU per input, then NRY per output. */
+/** @brief The delay states a design's delay adds after the plant's NX: NID per input, then NOD per output. */
 template<typename Delay, size_t NU, size_t NY>
 inline constexpr size_t delay_states = (input_delay_states<Delay> * NU) + (output_delay_states<Delay> * NY);
 

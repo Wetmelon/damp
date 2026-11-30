@@ -238,7 +238,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Matrix<NY, ND, T>&                 Cd,
     const Delay&                             delay
 ) {
-    constexpr size_t                                                     NRY = output_delay_states<Delay>;
+    constexpr size_t                                                     NOD = output_delay_states<Delay>;
     DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T> out{.Cd = Cd, .Bd_c = Bd};
     const auto                                                           finite = [](T v) { return damp::isfinite(v); };
     if constexpr (ND == 0) {
@@ -253,7 +253,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(Ts);
         static_cast<void>(delay);
         out.Bd.template block<NX, ND>(0, 0) = Bd;
-    } else if constexpr (NRY == 0) {
+    } else if constexpr (NOD == 0) {
         static_cast<void>(delay);
         const auto d = ::damp::discretize(StateSpace<NX, ND, 1, T>{.A = sys.A, .B = Bd}, Ts);
         if (!d) {
@@ -267,7 +267,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         }
         constexpr size_t first = NX + (input_delay_states<Delay> * NU); // the late readings' delay states, after the input's
         out.Bd.template block<NX, ND>(0, 0) = d->B.template block<NX, ND>(0, 0);
-        out.Bd.template block<NRY * NY, ND>(first, 0) = d->B.template block<NRY * NY, ND>(NX, 0);
+        out.Bd.template block<NOD * NY, ND>(first, 0) = d->B.template block<NOD * NY, ND>(NX, 0);
         out.Cd = d->D;
     }
     return out;

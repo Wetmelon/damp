@@ -43,7 +43,7 @@ namespace damp {
  * into StateFeedbackLimits::disturbance (the runtime's alone; unbounded by default), in d's units:
  * the most of a load the law leans against, as the integrators' limits on LQI. limits() reads them and set_limits() moves them at run time.
  *
- * A design with an InputDelay (NRU > 0) has its filter on [x; v(k−1); …; v(k−NRU); d]: predict
+ * A design with an InputDelay (NID > 0) has its filter on [x; v(k−1); …; v(k−NID); d]: predict
  * shifts the applied input into the delay states. x_ref is the plant's; the delay states' reference is
  * u_ref.
  *
@@ -72,13 +72,13 @@ namespace damp {
  * @tparam T     Scalar
  * @tparam Est   The filter: a FixedGainObserver on [x; d]
  * @tparam Store Where the matrices live (detail::HeldGains: members)
- * @tparam NRU   Input delay states per input of the filter's model (0: none)
+ * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename Est, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
     requires(detail::estimates_disturbance<Est>)
-using OFLQG = StateFeedback<NX, NU, T, 0, NY, Est, NZ, Store, NRU, NM, NDU, HO>;
+using OFLQG = StateFeedback<NX, NU, T, 0, NY, Est, NZ, Store, NID, NM, NDU, HO>;
 
 } // namespace damp

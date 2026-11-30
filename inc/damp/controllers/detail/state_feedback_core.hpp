@@ -112,7 +112,7 @@ struct HeldGains {
  * | integral action on r − Ci·y | NI, NY | 0 |
  * | estimator (FixedGainObserver with design::kalman's gain, disturbance model) | Est | NoEstimator: the state is measured |
  * | steady-state target for r, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
- * | input delay states: the inputs applied over the last NRU periods, held by the law (a measured state) | NRU | 0 |
+ * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and @ref set_limits: input, integral | unbounded |
  * | a limit on the command's move per period (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
@@ -158,8 +158,8 @@ struct HeldGains {
  * saturation (an LQI's, for what its preload leaves). Without HO there is no storage and no
  * per-tick work for it.
  *
- * With input delay states (NRU > 0, a design on a plant whose input arrives late) the law's model is
- * [x; v(k−1); …; v(k−NRU)]. On a measured state update takes the plant state x, and the law holds
+ * With input delay states (NID > 0, a design on a plant whose input arrives late) the law's model is
+ * [x; v(k−1); …; v(k−NID)]. On a measured state update takes the plant state x, and the law holds
  * the inputs it applied: @ref predict shifts the input back_calculate recorded (else the last
  * command) into the first delay state, so it runs every tick, as step does. A filter carries them as
  * states of its model, shifted by its own predict. The reference point of a delay state is u*: an
@@ -221,16 +221,16 @@ struct HeldGains {
  * @tparam Est Estimator: FixedGainObserver (the fixed Kalman gain of design::kalman), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
  * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>: detail::MaskedGains) or as constants of the type (Law<kRes, T>::Constant: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
- * @tparam NRU Input delay states the law holds, NRU·NU states after the plant's (0: none)
+ * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
  * @tparam NDU  Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO   Whether the command fades the mismatch after a track (design::Handover; false: none)
  */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NRU = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NID = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false>
 struct StateFeedbackCore {
     using Traits = detail::estimator_traits<Est>;
     static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = NX + (NRU * NU);                ///< The law's model: the plant, then its input delay states
+    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its input delay states
     static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
     static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before the disturbance (the law's without one)
     static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
@@ -242,7 +242,7 @@ struct StateFeedbackCore {
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
     static constexpr bool kTarget = (NZ > 0) || (NMD > 0);               ///< A steady-state target: for r, or under a measured d
-    static constexpr bool kRecord = (NI > 0) || kEstimated || (NRU > 0); ///< The law keeps its command and the applied input
+    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0); ///< The law keeps its command and the applied input
     using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T>, detail::NoAppliedRecord>;
 
     using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
@@ -290,9 +290,9 @@ struct StateFeedbackCore {
      * limit that is not a box does not compile when constant-evaluated; at run time the first two
      * leave the law invalid.
      */
-    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Kalman, size_t NZR, size_t NRR, size_t NMR, size_t NDR, bool HOR>
-    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Kalman, NZR, NRR, NMR, NDR, HOR>& result) { // NOLINT
-        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NRR == NRU && NMR == NMD && NDR == NDU && HOR == HO
+    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Kalman, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR>
+    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Kalman, NZR, NIDR, NMR, NDR, HOR>& result) { // NOLINT
+        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO
                            && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>;
         static_assert(same, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
         if constexpr (same) {
@@ -368,7 +368,7 @@ struct StateFeedbackCore {
         } else if constexpr (kEstimated) {
             estimator.predict(applied_.applied);
         }
-        if constexpr (NRU > 0 && !kEstimated) {
+        if constexpr (NID > 0 && !kEstimated) {
             for (size_t i = NXL; i-- > NX + NU;) { // oldest first: each delay state takes the one before it
                 x_(i) = x_(i - NU);
             }
@@ -392,7 +392,7 @@ struct StateFeedbackCore {
             if constexpr (ND > 0) {
                 estimator.limit_disturbance(disturbance_lim_);
             }
-        } else if constexpr (NRU == 0) {
+        } else if constexpr (NID == 0) {
             x_ = m;
         } else {
             for (size_t i = 0; i < NX; ++i) {
@@ -412,7 +412,7 @@ struct StateFeedbackCore {
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NRU>(x_ref, u_ref);
+        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
             return anchored_law(r, ref, u_ref);
         } else if constexpr (NZ > 0) {
@@ -443,7 +443,7 @@ struct StateFeedbackCore {
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NRU>(x_ref, u_ref);
+        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
             target.anchor(estimator, r, detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
             const ColVec<NXL, T> z = detail::leading<NXL>(estimator.at_command());
@@ -638,7 +638,7 @@ struct StateFeedbackCore {
      */
     template<typename U, typename Kalman>
         requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>)
-    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NRU, NMD, NDU, HO>& result) {
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NID, NMD, NDU, HO>& result) {
         if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
             return false;
         }
@@ -671,7 +671,7 @@ struct StateFeedbackCore {
                 integral.y = ColVec<NY, T>{};
             }
         }
-        if constexpr (NRU > 0 && !kEstimated) {
+        if constexpr (NID > 0 && !kEstimated) {
             x_ = ColVec<NXL, T>{};
         }
         if constexpr (kEstimated && NMD > 0) {

@@ -1630,14 +1630,14 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  *                   measurement is the state
  * @tparam Target    SteadyStateTargetResult on the estimator's model (the law's without one), on
  *                   the outputs it holds
- * @tparam NRU       Delay states per input of a plant whose input arrives late (InputDelay), NRU·NU
+ * @tparam NID       Delay states per input of a plant whose input arrives late (InputDelay), NID·NU
  *                   states of the law's model after the plant's (0: none): the measured-state
  *                   runtime holds them, a filter carries them
  * @tparam NH        Outputs the target holds at r, as a TrackedOutputs or the disturbance spec lists
  *                   them, NY when it lists none (r then the QP's reference on each output); 0: a
  *                   regulator, which takes no r
  */
-template<typename Law, typename Estimator, typename Target, size_t NRU = 0, size_t NH = 0>
+template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0>
 struct [[nodiscard]] MPCResult {
     Law                             mpc{};                               ///< The Δu QP on the law's model
     [[no_unique_address]] Estimator kalman{};                            ///< The filter's design (nothing when the measurement is the state)
@@ -1653,7 +1653,7 @@ struct [[nodiscard]] MPCResult {
     [[nodiscard]] constexpr auto as() const {
         const auto         law = mpc.template as<U>();
         const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
-        return MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NRU, NH>{
+        return MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH>{
             law, kalman.template as<U>(), target.template as<U>(), st == DesignStatus::ok, st
         };
     }
@@ -2391,7 +2391,7 @@ struct NoMeasuredState {};
  *                   disturbance when there is one
  * @tparam NXC       States with bounds (the design's StateLimits; 0: none)
  * @tparam NYC       Outputs with bounds (the design's OutputLimits; 0: none)
- * @tparam NRU       Delay states per input of an InputDelay (0: none): the law holds them on a
+ * @tparam NID       Delay states per input of an InputDelay (0: none): the law holds them on a
  *                   measured state, the filter carries them
  * @tparam NH        Outputs the target holds at r, listed by a TrackedOutputs or the disturbance
  *                   spec; NY: every output, r the QP's reference on each; 0: a regulator, no r,
@@ -2404,7 +2404,7 @@ struct NoMeasuredState {};
  */
 template<
     size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0,
-    size_t NRU = 0, size_t NH = 0, size_t NDU = 0>
+    size_t NID = 0, size_t NH = 0, size_t NDU = 0>
     requires damp::is_floating_point_v<T>
 class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
@@ -2413,7 +2413,7 @@ public:
     static constexpr bool   estimated = Traits::estimated;                  ///< Whether a Kalman filter reconstructs the state
     static constexpr size_t NDE = Traits::disturbances;                     ///< Estimated disturbance states (0: not offset-free)
     static constexpr size_t NXM = NX;                                       ///< States of the prediction model
-    static constexpr size_t NXP = NX - (NRU * NU);                          ///< The plant's states: the model's before its delay states, a reference point x_ref's
+    static constexpr size_t NXP = NX - (NID * NU);                          ///< The plant's states: the model's before its delay states, a reference point x_ref's
     static constexpr size_t NYM = estimated ? Traits::outputs : NXP;        ///< Measured outputs (the plant's state without an estimator; the law holds its delay states)
     static constexpr size_t NXE = estimated ? (Traits::states - NDE) : NXM; ///< States of the estimator's model before the disturbance
     static_assert(damp::is_same_v<Estimator, NoEstimator> || estimated, "The estimator is a FixedGainObserver, or NoEstimator for the measured state.");
@@ -2433,7 +2433,7 @@ public:
     [[no_unique_address]] Estimator estimator{};
     /** @brief A design it is built from: the QP and the target, and @p Kalman, the estimator's design (NoEstimator without one). */
     template<typename Kalman>
-    using ResultWith = design::MPCResult<Artifacts, Kalman, TargetResult, NRU, NH>;
+    using ResultWith = design::MPCResult<Artifacts, Kalman, TargetResult, NID, NH>;
     static constexpr size_t NXA = Artifacts::NXA;
     static constexpr size_t NZ = Artifacts::NZ;
     static constexpr size_t NZ1 = Artifacts::NZ1;
@@ -2533,9 +2533,9 @@ public:
             estimator.predict(::damp::detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
         } else if constexpr (estimated) {
             estimator.predict(applied_.applied);
-        } else if constexpr (NRU > 0) {
-            //! The delay states [v(k−1); …; v(k−NRU)] move a period on: the input the plant just received is the newest.
-            for (size_t b = NRU - 1; b > 0; --b) {
+        } else if constexpr (NID > 0) {
+            //! The delay states [v(k−1); …; v(k−NID)] move a period on: the input the plant just received is the newest.
+            for (size_t b = NID - 1; b > 0; --b) {
                 for (size_t j = 0; j < NU; ++j) {
                     x_(NYM + (b * NU) + j) = x_(NYM + ((b - 1) * NU) + j);
                 }
@@ -2556,7 +2556,7 @@ public:
             if constexpr (NDE > 0) {
                 estimator.limit_disturbance(disturbance_lim_);
             }
-        } else if constexpr (NRU == 0) {
+        } else if constexpr (NID == 0) {
             x_ = y;
         } else {
             for (size_t i = 0; i < NYM; ++i) {
@@ -2623,7 +2623,7 @@ public:
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
-        const ColVec<NXM, T> ref = ::damp::detail::on_law_model<NRU>(x_ref, u_ref);
+        const ColVec<NXM, T> ref = ::damp::detail::on_law_model<NID>(x_ref, u_ref);
         const auto&          ahead = fed_preview(r.r, ref);
         hold_measured(d);
         if constexpr (NDE > 0 && ND > 0) {
@@ -2701,7 +2701,7 @@ public:
         update(y);
         hold_measured(d);
         if constexpr (NDE > 0) {
-            const auto ref = ::damp::detail::on_filter_model<NXE>(::damp::detail::on_law_model<NRU>(x_ref, u_ref));
+            const auto ref = ::damp::detail::on_filter_model<NXE>(::damp::detail::on_law_model<NID>(x_ref, u_ref));
             if constexpr (ND > 0) {
                 target_.anchor(estimator, r.r[0], ref, u_ref, d); // under [d̂; d]
             } else {
@@ -2721,7 +2721,7 @@ public:
         }
         if constexpr (estimated) {
             estimator.reset();
-        } else if constexpr (NRU > 0) {
+        } else if constexpr (NID > 0) {
             x_ = MeasuredState{}; // no input on its way, as the held input
         }
         last_status_ = design::QPStatus::Success;
@@ -3242,12 +3242,12 @@ template<
     size_t NT_max = 0,
     size_t NXC = 0,
     size_t NYC = 0,
-    size_t NRU = 0,
+    size_t NID = 0,
     size_t NH = NY,
     size_t NDU = 0,
     typename Estimator = NoEstimator>
-class MPC : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NRU, NH, NDU> {
-    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NRU, NH, NDU>;
+class MPC : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU> {
+    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>;
 
 public:
     using Reference = Core::Reference;       ///< r: held, or a Preview
@@ -3267,12 +3267,12 @@ public:
     /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. */
     template<typename Kalman>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Kalman>)
-    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NRU, NH>& result) : Core(result) {}
+    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NID, NH>& result) : Core(result) {}
 
     /** @brief From that design with a specific solver instance (for stateful solver policies). */
     template<typename Kalman>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Kalman>)
-    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NRU, NH>& result, const Solver& solver) : Core(result, solver) {}
+    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Kalman, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
 
     /** @brief The measurement update with @p m: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
@@ -3482,10 +3482,10 @@ public:
  * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v) with its default disturbance model.
  */
 template<
-    size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0, size_t NRU = 0,
+    size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0, size_t NID = 0,
     size_t NH = NY, size_t NDU = 0>
     requires(detail::mpc_estimator_traits<Estimator>::disturbances > 0)
-using OFMPC = MPC<NX, NU, NY, NP, NC, detail::mpc_estimator_traits<Estimator>::inputs - NU, T, Solver, NT_max, NXC, NYC, NRU, NH, NDU, Estimator>;
+using OFMPC = MPC<NX, NU, NY, NP, NC, detail::mpc_estimator_traits<Estimator>::inputs - NU, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>;
 
 namespace detail {
 
@@ -3514,8 +3514,8 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
  * (MPCArtifacts::nx, …): OFMPC, an alias, deduces through this guide, and a size it reads off a
  * member is one it cannot deduce.
  */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NRU, size_t NH>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NRU, NH>&) -> MPC<
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NID, size_t NH>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NID, NH>&) -> MPC<
     NXM,
     NU,
     NY,
@@ -3527,15 +3527,15 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
     NT,
     NXC,
     NYC,
-    NRU,
+    NID,
     NH,
     NDU,
     detail::runtime_estimator_t<Kalman, T>>;
 
 /** @brief MPC law{res, solver}: as MPC law{res}, with that solver. */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NRU, size_t NH, typename Solver>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NRU, NH>&, const Solver&)
-    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Kalman, NDQ, T>, T, Solver, NT, NXC, NYC, NRU, NH, NDU, detail::runtime_estimator_t<Kalman, T>>;
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Kalman, typename Target, size_t NID, size_t NH, typename Solver>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Kalman, Target, NID, NH>&, const Solver&)
+    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Kalman, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Kalman, T>>;
 
 namespace detail {
 
@@ -3544,8 +3544,8 @@ template<typename R, typename T>
 struct mpc_runtime {};
 
 /** @brief design::mpc runs as MPC: on the measured state, or with its filter, on dense members or on the design's nonzeros (members, or constants of the type). */
-template<typename Art, typename Kalman, typename Target, size_t NRU, size_t NH, typename T>
-struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NRU, NH>, T> {
+template<typename Art, typename Kalman, typename Target, size_t NID, size_t NH, typename T>
+struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NID, NH>, T> {
     /** @brief The design's MPC with the estimator @p Estimator. */
     template<typename Estimator>
     using with = MPC<
@@ -3560,7 +3560,7 @@ struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NRU, NH>, T> {
         Art::nt_max,
         Art::nxc,
         Art::nyc,
-        NRU,
+        NID,
         NH,
         Art::ndu,
         Estimator>;
