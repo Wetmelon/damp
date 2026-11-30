@@ -322,10 +322,10 @@ struct IntegralAction {
     static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
     static constexpr size_t listed = NL;                    ///< The outputs .outputs lists (0: none, every output)
 
-    TQ                                   Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{}; ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
-    damp::type_identity_t<T>             tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
-    size_t                               outputs[NL]{};   ///< The integrated outputs, in order, one per integrator (an array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where the specialization without it has them)
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    size_t                                                      outputs[NL]{};   ///< The integrated outputs, in order, one per integrator (an array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where the specialization without it has them)
 };
 
 /** @brief Integral action on every output, in order, one integrator each (NI = NY): no list. */
@@ -335,9 +335,9 @@ struct IntegralAction<TQ, T, 0> {
     static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
     static constexpr size_t listed = 0;                     ///< The outputs it lists: none, every output
 
-    TQ                                   Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
-    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{}; ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
-    damp::type_identity_t<T>             tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
 };
 
 /**
