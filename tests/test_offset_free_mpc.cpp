@@ -147,15 +147,14 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
         .Ts = Ts,
     };
     design::MPCWeights<2, 3> w{.Qy = diag(1.0, 0.0, 1.0)}; // the speed unweighted, as when the weights were on the listed outputs alone
-    w.Qy_terminal = w.Qy;
     w.Rdu = Matrix<2, 2>::identity() * 0.1;
     const design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
     const design::KalmanNoise    noise{.process = Matrix<4, 4>::identity() * 0.01, .measurement = Matrix<3, 3>::identity() * 0.001, .disturbance = Matrix<2, 2>::identity() * 0.01};
     const design::OutputLimits   second{.outputs = {2}, .upper = {0.4}};
     const design::OutputLimits   both{.outputs = {0, 2}, .lower = {-big, -big}, .upper = {big, 0.4}};
 
-    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{{0, 2}}, second);
-    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{{0, 2}});
+    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{{0, 2}}, second, design::TerminalWeight{}); // the plain cost y_lim's commands were recorded on
+    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{{0, 2}}, design::TerminalWeight{});
     REQUIRE(a.success);
     REQUIRE(b.success);
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == (2 * 8) + (2 * 12) && std::remove_cvref_t<decltype(b.mpc)>::NI == (2 * 8) + (2 * 12 * 2));
@@ -485,7 +484,6 @@ struct CompliantDrive {
 design::MPCWeights<1, 3> load_weights() {
     design::MPCWeights<1, 3> w{};
     w.Qy = diag(0.0, 0.0, 1.0e6);
-    w.Qy_terminal = diag(0.0, 0.0, 1.0); // that design's terminal weight, MPCWeights<1, 1>'s default
     w.Rdu = 1.0;
     return w;
 }
@@ -654,7 +652,6 @@ auto heater_design(double u_max, bool terminal_weight = true) {
     w.Qy = 1.0;
     w.Rdu = 10.0;
     if (terminal_weight) {
-        w.Qy_terminal = w.Qy;
     }
     design::InputLimits<1> c{.lower = {0.0}, .upper = {u_max}};
     const auto             art = design::mpc<30, NC>(kHeater, w, c, design::KalmanNoise{Matrix{{0.01}}, Matrix{{0.01}}, Matrix{{0.05}}}, design::InputDisturbance{});
@@ -797,11 +794,16 @@ TEST_SUITE("offset-free MPC error-state estimator") {
 }
 
 TEST_SUITE("offset-free MPC terminal") {
-    TEST_CASE("default design: no terminal rows") {
+    TEST_CASE("default design: the DARE terminal cost, no terminal rows") {
         const auto art = offset_free<8, 4>({});
         REQUIRE(art.success);
         CHECK(art.mpc.n_terminal == 0);
-        CHECK(art.mpc.terminal == design::detail::MPCTerminal::none);
+        CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
+        CHECK(mat::cholesky(art.mpc.P).has_value());
+        const auto plain = offset_free<8, 4>({}, {}, kUnitNoise, design::TerminalWeight{});
+        REQUIRE(plain.success);
+        CHECK(plain.mpc.terminal == design::detail::MPCTerminal::weight);
+        CHECK(plain.mpc.P(0, 0) == 0.0);
         static_assert(decltype(OFMPC{art})::NYM == 1); // the measurement is the reading y, not the state: a filter reconstructs x
         static_assert(decltype(OFMPC{art})::NDE == 1);
     }

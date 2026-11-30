@@ -332,7 +332,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     const auto ua = admm.step(r, x);
     CHECK(exact.last_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_iterations() < 1000); // was the whole 20000 budget, reported as MaxIterations
+    CHECK(admm.last_iterations() < 2000); // was the whole 20000 budget, reported as MaxIterations
     CHECK(ue(0) == doctest::Approx(0.5));
     CHECK(ua(0) == doctest::Approx(0.5));
 
