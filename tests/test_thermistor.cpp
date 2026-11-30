@@ -3,15 +3,16 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/toolbox/thermistor.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 
 // NTC thermistor linearization: the design:: coefficient fits (Beta model and
 // three-point Steinhart-Hart) plus the runtime Thermistor evaluation.
@@ -70,7 +71,7 @@ TEST_SUITE("Thermistor") {
         static_assert(!design::ThermistorResult<float>{}.success);
         static_assert(!design::ThermistorResult<float>{});
         static_assert(static_cast<bool>(design::thermistor_beta(10000.0f, 298.15f, 3950.0f)));
-        const double inf = std::numeric_limits<double>::infinity();
+        const double inf = runtime_inf();
         CHECK_FALSE(design::thermistor_beta(inf, 298.15, 3950.0).success);
         CHECK_FALSE(design::steinhart_hart<double>({32650.0, 273.15}, {inf, 298.15}, {3603.0, 323.15}).success);
     }

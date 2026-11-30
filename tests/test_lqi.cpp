@@ -24,8 +24,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 // Discrete double integrator at Ts = 0.1 s, position measured. NX=2, NU=1, NY=1.
@@ -466,7 +469,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         auto discrete = plant;
         discrete.Ts = 1e-3;
         CHECK(design::state_feedback(discrete, 1e-3, continuous_weights(), continuous_integral()).status == design::DesignStatus::invalid_sample_time);
-        for (const double bad : {0.0, -1e-3, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        for (const double bad : {0.0, -1e-3, runtime_nan(), runtime_inf()}) {
             const auto refused = design::state_feedback(plant, bad, continuous_weights(), continuous_integral());
             CHECK_FALSE(refused.success);
             CHECK(refused.status == design::DesignStatus::invalid_sample_time);

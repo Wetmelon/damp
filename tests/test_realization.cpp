@@ -17,8 +17,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 // A well-scaled 3-state model, then the same plant with states in wildly different units
@@ -121,7 +123,7 @@ TEST_SUITE("State balancing (prescale / ssbal)") {
         static_assert(same.exponent[0] == 0 && same.exponent[1] == 0 && same.sys.A == even.A);
 
         auto broken = make_badly_scaled();
-        broken.A(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        broken.A(0, 1) = runtime_nan();
         const auto untouched = balance_states(broken);
         CHECK(untouched.exponent[0] == 0);
         CHECK(untouched.exponent[2] == 0);

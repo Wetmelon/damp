@@ -10,7 +10,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/lqg.hpp"
@@ -33,8 +32,10 @@
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -616,7 +617,7 @@ TEST_SUITE("LQ limits") {
         CHECK(rated.control()(0) == 0.5);
         rated.update(ColVec{100.0, 0.0});
         CHECK(rated.control()(0) == 0.25);
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
             auto refused = rated.limits();
             refused.input_rate = bad;
@@ -626,7 +627,7 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("an LQ design refuses an InputRateLimits that is not a box (invalid_parameter) and ships no limits") {
-        const double                               nan = std::numeric_limits<double>::quiet_NaN();
+        const double                               nan = runtime_nan();
         constexpr design::InputRateLimits          inverted{.lower = {0.1}, .upper = {-0.1}};
         const design::KalmanNoise<2, 1, double, 1> walk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         const auto                                 refused = [](const auto& res) { return !res.success && res.status == design::DesignStatus::invalid_parameter; };
@@ -677,7 +678,7 @@ TEST_SUITE("LQ limits") {
     TEST_CASE("a refused design ships no limits") {
         //! The refused result kept the inverted box, and a runtime built from it at run time took
         //! it with K = 0: control() returned a limit, not 0.
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         const auto   lqr = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}});
         REQUIRE_FALSE(lqr.success);
         CHECK(lqr.limits.input.lower(0) == -damp::numeric_limits<double>::max());
@@ -807,7 +808,7 @@ TEST_SUITE("LQ limits") {
         auto ia = kIntegral;
         ia.tracking_time = -0.1;
         CHECK(design::state_feedback(plant(), kTs, kFree, kBound, ia).status == design::DesignStatus::invalid_parameter);
-        ia.tracking_time = std::numeric_limits<double>::quiet_NaN();
+        ia.tracking_time = runtime_nan();
         CHECK(design::state_feedback(plant(), kTs, kFree, kBound, ia).status == design::DesignStatus::invalid_parameter);
 
         //! An LQGI design dropped the integrators' limits when they moved out of the integral action: the filter's path did not copy it.

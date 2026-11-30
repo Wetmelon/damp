@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
@@ -15,8 +14,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -522,7 +523,7 @@ TEST_CASE("ADMM reports a NaN input as NonFinite and its warm start recovers on 
     //! call until reset().
     const QuadprogExample        qp;
     design::AdmmSolver<2, 3>     solver;
-    const ColVec<3>              b_nan{2.0, std::numeric_limits<double>::quiet_NaN(), 3.0};
+    const ColVec<3>              b_nan{2.0, runtime_nan(), 3.0};
     const design::QPResult<2, 3> bad = solver(qp.H, qp.f, qp.A, b_nan, 1000);
     CHECK(bad.status == design::QPStatus::NonFinite);
     CHECK_FALSE(bad.success);
@@ -576,7 +577,7 @@ TEST_CASE("float MIQP does not take a half-integer at 1.5e5 as integral") {
 TEST_CASE("MIQP refuses non-finite data") {
     //! A NaN relaxation reached floor_scalar's long long cast (undefined behavior).
     const Matrix<2, 2> H = Matrix<2, 2>::identity();
-    const ColVec<2>    f{std::numeric_limits<double>::quiet_NaN(), -1.0};
+    const ColVec<2>    f{runtime_nan(), -1.0};
     const Matrix       A{{1.0, 1.0}};
     const auto         mi = design::solve_miqp(H, f, A, ColVec{2.0}, damp::array<bool, 2>{true, true});
     CHECK(mi.status == design::QPStatus::NonFinite);

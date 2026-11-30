@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cmath>
-#include <limits>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -19,8 +18,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 /**
  * @brief Tests for Lead-Lag compensator (lead_lag.hpp)
@@ -377,8 +379,8 @@ TEST_SUITE("Lead-Lag Compensator") {
 
     TEST_CASE("Ts is refused unless finite and positive; NaN specs are refused") {
         // Ts = 0 was a continuous design, which the runtime refused (it used to emit the bare gain K).
-        const double nan = std::numeric_limits<double>::quiet_NaN();
-        for (const double Ts : {0.0, -1e-3, std::numeric_limits<double>::infinity(), nan}) {
+        const double nan = runtime_nan();
+        for (const double Ts : {0.0, -1e-3, runtime_inf(), nan}) {
             CAPTURE(Ts);
             const auto lead_r = design::lead({.phase_max = 0.5, .wc = 100.0}, Ts);
             CHECK(lead_r.status == design::DesignStatus::invalid_sample_time);

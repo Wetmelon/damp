@@ -3,10 +3,6 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-
-#include <bit>
-#include <cstdint>
-
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/composition.hpp"
@@ -17,8 +13,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -42,12 +40,6 @@ struct GainController {
         ++resets;
     }
 };
-
-/** @brief A NaN that reaches the guard at run time, from bits through a volatile (tests/test_nan_guards.cpp). */
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7FF8000000000000ULL;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
 
 } // namespace
 

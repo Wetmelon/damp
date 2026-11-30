@@ -7,7 +7,6 @@
 // test_oracle_lti.cpp.
 
 #include <cmath>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
@@ -20,8 +19,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -206,7 +207,7 @@ TEST_SUITE("Transmission zeros") {
 
     TEST_CASE("a non-finite entry is refused as bad_weights") {
         StateSpace<4, 2, 2> bad = kSquare;
-        bad.C(1, 2) = std::numeric_limits<double>::quiet_NaN();
+        bad.C(1, 2) = runtime_nan();
         const auto z = transmission_zeros(bad);
         CHECK_FALSE(z.success);
         CHECK(z.status == design::DesignStatus::bad_weights);

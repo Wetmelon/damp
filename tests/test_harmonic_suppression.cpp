@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pr.hpp"
@@ -22,8 +21,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 constexpr double pi = 3.14159265358979323846;
@@ -274,8 +276,8 @@ TEST_SUITE("harmonic_suppression") {
         CHECK_FALSE(bank.set_frequency(2.0 * pi * 800.0));
         CHECK(bank.gains().harmonic(bank.harmonics()[0]).w0 == doctest::Approx(2.0 * pi * 255.0));
 
-        const double inf = std::numeric_limits<double>::infinity();
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = runtime_inf();
+        const double nan = runtime_nan();
         const auto   bad_ki = design::pr({.Kp = 0.5, .Ki = inf, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}});
         CHECK_FALSE(bad_ki.success);
         CHECK(bad_ki.status == design::DesignStatus::invalid_parameter);

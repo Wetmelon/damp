@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -17,8 +16,10 @@
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::design;
 
 namespace {
@@ -403,7 +404,7 @@ TEST_SUITE("balanced reduction of a model with negligible Hankel singular values
         StateSpace sys{
             .A = Matrix{{-1.0, 0.0}, {0.0, -2.0}},
             .B = Matrix{{1.0}, {1.0}},
-            .C = Matrix<1, 2>{{1.0, std::numeric_limits<double>::quiet_NaN()}},
+            .C = Matrix<1, 2>{{1.0, runtime_nan()}},
         };
         CHECK(balanced_realization(sys).status == DesignStatus::bad_weights);
         CHECK(balanced_reduction<1>(sys).status == DesignStatus::bad_weights);

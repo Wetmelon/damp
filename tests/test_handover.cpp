@@ -9,8 +9,6 @@
 // MPC's held input u. A Handover fades the mismatch of a law with nothing to preload.
 
 #include <cmath>
-#include <cstdint>
-#include <cstring>
 #include <limits>
 #include <type_traits>
 
@@ -35,8 +33,11 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -89,15 +90,6 @@ ColVec<1> probe(const Law& law, const Args&... args) {
 /// Whether @p M has a track overload taking @p A...: a regulator's take no r, a tracking law's do.
 template<typename M, typename... A>
 concept tracks = requires(M m, const A&... a) { m.track(a...); };
-
-/// A NaN built from its bits at run time, past -ffinite-math-only.
-double quiet_nan() {
-    volatile std::uint64_t bits = 0x7ff8000000000000ULL;
-    const std::uint64_t    b = bits;
-    double                 out{};
-    std::memcpy(&out, &b, sizeof(out));
-    return out;
-}
 
 } // namespace
 
@@ -615,8 +607,8 @@ TEST_SUITE("Handover") {
     TEST_CASE("a Handover's fade time is finite and positive, else the design is refused") {
         CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = 0.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = -0.1}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = quiet_nan()}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = std::numeric_limits<double>::infinity()}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = runtime_nan()}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = runtime_inf()}).status == design::DesignStatus::invalid_parameter);
         const auto ok = design::state_feedback(plant(), kTs, kWeights, kHandover);
         CHECK(ok.success);
         CHECK(ok.fade_time == kFade);

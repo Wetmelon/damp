@@ -18,8 +18,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 // A mode stores only its own terms: the integral's and the derivative's members take no space where the tick does not compute them.
 static_assert(sizeof(PController<float>) < sizeof(PIController<float>) && sizeof(PController<float>) < sizeof(PDController<float>));
@@ -261,12 +264,12 @@ TEST_SUITE("PID tick") {
         pid.back_calculate(pid.last_command() - 0.5);
         CHECK(pid.integral() == integ);
 
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         const double u = pid.step(0.5, 0.0, nan);
-        CHECK(std::isfinite(u));
-        CHECK(std::isfinite(pid.integral()));
-        CHECK(std::isfinite(pid.derivative()));
-        CHECK(std::isfinite(pid.step(0.5, 0.0, 0.01)));
+        CHECK(damp::isfinite(u)); // by the bits: std::isfinite may fold to true under -ffinite-math-only
+        CHECK(damp::isfinite(pid.integral()));
+        CHECK(damp::isfinite(pid.derivative()));
+        CHECK(damp::isfinite(pid.step(0.5, 0.0, 0.01)));
     }
 
     TEST_CASE_TEMPLATE("step(r, y, dt) at dt = T_s matches step(r, y) to a few ulps over a run", T, float, double) {
@@ -715,7 +718,7 @@ TEST_SUITE("PID limits") {
     }
 
     TEST_CASE("a limit that is not a box is refused, as the LQ and MPC designs refuse it") {
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         const auto   g = design::PIDGains<double>{.Kp = 1.0, .Ki = 1.0};
         CHECK(deployed(g, kTs, {.input = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
         CHECK(deployed(g, kTs, {.input = {.lower = nan, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
@@ -730,8 +733,8 @@ TEST_SUITE("PID limits") {
         CHECK_FALSE(neg_tf.success);
         CHECK(neg_tf.status == design::DesignStatus::invalid_parameter);
         CHECK_FALSE(deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 2.0, .Kd = 0.1, .Tf = -Ts}, Ts).success);
-        const double nan = std::numeric_limits<double>::quiet_NaN();
-        const double inf = std::numeric_limits<double>::infinity();
+        const double nan = runtime_nan();
+        const double inf = runtime_inf();
         CHECK_FALSE(deployed(design::PIDGains<double>{.Kp = nan, .Ki = 2.0}, Ts).success);
         CHECK_FALSE(deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = inf}, Ts).success);
         CHECK_FALSE(deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 2.0, .Kd = 0.1, .Tf = nan}, Ts).success);

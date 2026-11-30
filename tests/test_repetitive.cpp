@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -16,8 +15,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 constexpr double pi = std::numbers::pi;
@@ -342,7 +344,7 @@ TEST_SUITE("repetitive FIR Q") {
         CHECK_FALSE(late.success);
         CHECK(late.status == design::DesignStatus::invalid_parameter);
 
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK(design::repetitive({.w0 = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::repetitive({.w0 = hz(50.0)}, nan).status == design::DesignStatus::invalid_sample_time);
         CHECK_FALSE(design::repetitive({.w0 = hz(50.0), .gain = nan}, 1e-3).success);
@@ -417,7 +419,7 @@ constexpr auto kBinomial = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain
 TEST_SUITE("repetitive: the runtime contract") {
     TEST_CASE("Ts is refused unless finite and positive; the period comes from Ts and ω₀") {
         // The design took the sample rate and the fundamental in Hz; it takes Ts and ω₀ [rad/s], as PR does.
-        for (const double Ts : {0.0, -1e-3, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        for (const double Ts : {0.0, -1e-3, runtime_inf(), runtime_nan()}) {
             CAPTURE(Ts);
             CHECK(design::repetitive({.w0 = hz(50.0)}, Ts).status == design::DesignStatus::invalid_sample_time);
             CHECK(design::repetitive_binomial<1>({.w0 = hz(50.0)}, Ts).status == design::DesignStatus::invalid_sample_time);

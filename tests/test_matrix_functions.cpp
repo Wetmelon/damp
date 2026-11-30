@@ -18,8 +18,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 /**
  * @brief Tests for matrix function implementations
@@ -488,9 +491,9 @@ TEST_SUITE("Matrix Functions") {
     }
 
     TEST_CASE("expm refuses a non-finite input instead of returning the identity") {
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         CHECK_FALSE(mat::expm(Matrix<2, 2>{{nan, 0.0}, {1.0, -1.0}}).has_value());
-        CHECK_FALSE(mat::expm(Matrix<2, 2>{{0.0, std::numeric_limits<double>::infinity()}, {0.0, 0.0}}).has_value());
+        CHECK_FALSE(mat::expm(Matrix<2, 2>{{0.0, runtime_inf()}, {0.0, 0.0}}).has_value());
         CHECK(mat::expm(Matrix{{0.0, 1.0}, {-1.0, 0.0}}).has_value());
     }
 
@@ -609,7 +612,7 @@ TEST_SUITE("Matrix Functions") {
 
     TEST_CASE("sin and cos return for an infinite entry or an overflowing row sum") {
         // The scaling loop halved an infinite norm forever.
-        const double       inf = std::numeric_limits<double>::infinity();
+        const double       inf = runtime_inf();
         const Matrix<2, 2> A{{inf, 0.0}, {0.0, 1.0}};
         static_cast<void>(mat::cos(A));
         static_cast<void>(mat::sin(A));
@@ -729,7 +732,7 @@ TEST_SUITE("Matrix Functions") {
     TEST_CASE_TEMPLATE("logm refuses a non-finite entry", T, float, double) {
         // A NaN norm passes the stop test ‖A_s − I‖∞ > 1/2 (the comparison is false), which skipped
         // the square roots; |NaN + 0i| is 0, so a complex NaN entry was not caught by its magnitude.
-        const T nan = std::numeric_limits<T>::quiet_NaN();
+        const T nan = runtime_nan<T>();
         CHECK_FALSE(mat::log(Matrix<2, 2, T>{{T(2), nan}, {T(0.1), T(3)}}).has_value());
         using C = damp::complex<T>;
         const Matrix<2, 2, C> Ac{{C{T(2), T(0)}, C{nan, T(0)}}, {C{T(0.1), T(0)}, C{T(3), T(0)}}};

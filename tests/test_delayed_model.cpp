@@ -44,8 +44,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 
 namespace {
 
@@ -188,7 +190,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         const auto       snapped = discretize(heater_block(), kTs, InputDelay{kTs * (1.0 + (4.0 * eps))});
         REQUIRE(snapped.has_value());
         CHECK(snapped->B(0, 0) == 0.0);
-        for (const double theta : {kTs * (1.0 + 1e-9), 1.5 * kTs, std::numeric_limits<double>::infinity(), 1e300}) {
+        for (const double theta : {kTs * (1.0 + 1e-9), 1.5 * kTs, runtime_inf(), 1e300}) {
             CAPTURE(theta);
             CHECK_FALSE(discretize(heater_block(), kTs, InputDelay{theta}).has_value());
         }

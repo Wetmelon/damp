@@ -4,7 +4,6 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
-#include <limits>
 #include <random>
 #include <type_traits>
 
@@ -16,8 +15,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 TEST_CASE("Matrix basic construction and access") {
     Matrix<2, 3, float> mat;
@@ -1227,7 +1228,7 @@ TEST_CASE("mat::all_of / mat::any_of test a predicate on every entry") {
 
     ColVec x{1.0f, 2.0f, 3.0f};
     CHECK(mat::all_of(x, [](float v) { return damp::isfinite(v); })); // a ColVec is a Matrix
-    x(1) = std::numeric_limits<float>::quiet_NaN();
+    x(1) = runtime_nan<float>();
     CHECK_FALSE(mat::all_of(x, [](float v) { return damp::isfinite(v); }));
     CHECK(mat::any_of(x, [](float v) { return !damp::isfinite(v); }));
 

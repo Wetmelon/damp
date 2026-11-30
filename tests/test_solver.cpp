@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -26,8 +25,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::sim;
 
 namespace {
@@ -411,7 +412,7 @@ TEST_CASE("Adaptive initial step uses Hairer/SciPy exponent 1/error_order") {
 TEST_CASE("Adaptive solver shrinks h after a non-finite error estimate") {
     // f is undefined (NaN) beyond x = 3: a too-large trial step must shrink, not grow.
     const auto f = [](double, const ColVec<1>& x) {
-        return ColVec<1>{x(0) >= 3.0 ? std::numeric_limits<double>::quiet_NaN() : x(0) * x(0)};
+        return ColVec<1>{x(0) >= 3.0 ? runtime_nan() : x(0) * x(0)};
     };
     const auto r = adaptive_solve<DP45>(f, ColVec{1.0}, {0.0, 0.6}, {.first_step = 0.6});
     CHECK(r.success);

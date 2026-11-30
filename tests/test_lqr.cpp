@@ -22,8 +22,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -540,7 +543,7 @@ TEST_SUITE("design::state_feedback dispatch table") {
     }
 
     TEST_CASE("Ts <= 0 or non-finite: refused") {
-        const double inf = std::numeric_limits<double>::infinity();
+        const double inf = runtime_inf();
         for (const double Ts : {0.0, -0.1, inf, -inf}) {
             const auto res = design::state_feedback(kDiPlant, Ts, kDiW);
             CHECK_FALSE(res.success);
@@ -555,7 +558,7 @@ TEST_SUITE("design::state_feedback dispatch table") {
 
     TEST_CASE("the sampled design takes discretize's status: a non-finite entry, an overflow") {
         auto bad_plant = kDiPlant;
-        bad_plant.A(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        bad_plant.A(0, 1) = runtime_nan();
         CHECK(design::state_feedback(bad_plant, 0.1, kDiW).status == design::DesignStatus::bad_weights);
         bad_plant.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}}; // e^(1000·Ts) past the range of double
         CHECK(design::state_feedback(bad_plant, 10.0, kDiW).status == design::DesignStatus::not_converged);

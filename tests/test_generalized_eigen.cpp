@@ -7,7 +7,6 @@
 // in test_oracle_spectral.cpp.
 
 #include <cmath>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/math/complex.hpp"
@@ -18,8 +17,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -88,7 +89,7 @@ TEST_SUITE("Generalized eigenvalues") {
 
     TEST_CASE("a non-finite entry is refused") {
         Matrix<2, 2> A = Matrix<2, 2>::identity();
-        A(0, 1) = std::numeric_limits<double>::quiet_NaN();
+        A(0, 1) = runtime_nan();
         CHECK_FALSE(mat::generalized_eigenvalues(A, Matrix<2, 2>::identity()).success);
     }
 

@@ -24,8 +24,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -401,7 +403,7 @@ TEST_SUITE("pole_placement") {
     TEST_CASE("a non-finite pole is refused") {
         const Matrix A = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {1.0, 2.0, 3.0, 4.0}};
         const Matrix B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}};
-        const auto   res = design::place(plant(A, B), {std::nan(""), -2.0, -3.0, -4.0});
+        const auto   res = design::place(plant(A, B), {runtime_nan(), -2.0, -3.0, -4.0});
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::invalid_parameter);
         CHECK(res.K(0, 0) == 0.0);

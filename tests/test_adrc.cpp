@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -21,8 +20,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -533,13 +535,13 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
 
     TEST_CASE("a negative or non-finite Ts is refused") {
         CHECK(design::adrc<1>({.wc = 10.0, .wo = 40.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::adrc<2>({.wc = 10.0, .wo = 40.0, .b0 = 1.0}, std::numeric_limits<double>::quiet_NaN()).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<2>({.wc = 10.0, .wo = 40.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::adrc<1>({.wc = -10.0, .wo = 40.0, .b0 = 1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("non-finite design knobs fail closed") {
-        CHECK_FALSE(design::adrc<1>({.wc = std::numeric_limits<double>::infinity(), .wo = 10.0, .b0 = 1.0}, 1e-3).success);
-        CHECK_FALSE(design::adrc<2>({.wc = 10.0, .wo = std::numeric_limits<double>::quiet_NaN(), .b0 = 1.0}, 1e-3).success);
+        CHECK_FALSE(design::adrc<1>({.wc = runtime_inf(), .wo = 10.0, .b0 = 1.0}, 1e-3).success);
+        CHECK_FALSE(design::adrc<2>({.wc = 10.0, .wo = runtime_nan(), .b0 = 1.0}, 1e-3).success);
         CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = -2.0}, 1e-3).success);
     }
 

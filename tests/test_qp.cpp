@@ -17,8 +17,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -733,7 +735,7 @@ TEST_CASE("solve_qp proves infeasibility once NV constraints are active, and rep
 
 TEST_CASE("solve_qp and the interior point refuse non-finite data instead of returning success") {
     //! A NaN f gave x = NaN with Success, and a NaN bᵢ dropped its row silently (x = [3, 3]).
-    const double       nan = std::numeric_limits<double>::quiet_NaN();
+    const double       nan = runtime_nan();
     const Matrix<2, 2> H = Matrix<2, 2>::identity();
     const ColVec       f{-3.0, -3.0};
     const Matrix       A{{1.0, 1.0}};

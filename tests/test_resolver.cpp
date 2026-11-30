@@ -14,8 +14,10 @@
 #include "damp/math/split_real.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 
 namespace {
 constexpr double two_pi = 2.0 * damp::numbers::pi_v<double>;
@@ -110,7 +112,7 @@ TEST_SUITE("SplitReal") {
 
     TEST_CASE("a non-finite step leaves the whole count alone (no UB cast)") {
         SplitReal<float> p{7, 0.0F};
-        p += std::numeric_limits<float>::infinity();
+        p += runtime_inf<float>();
         CHECK(p.whole == 7);
     }
 }

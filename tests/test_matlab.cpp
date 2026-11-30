@@ -8,7 +8,6 @@
 #include <complex>
 #include <cstddef>
 #include <cstdlib>
-#include <limits>
 #include <type_traits>
 #include <vector>
 
@@ -32,8 +31,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 TEST_SUITE("matlab") {
 
@@ -215,8 +216,8 @@ TEST_SUITE("matlab") {
         CHECK((*e)[0].real() == doctest::Approx(-1.0));
         CHECK((*e)[1].real() == doctest::Approx(-2.0));
         CHECK((*e)[0].imag() == doctest::Approx(0.0));
-        CHECK_FALSE(matlab::eig(Matrix<2, 2>{{std::numeric_limits<double>::quiet_NaN(), 0.0}, {0.0, 1.0}}).has_value());
-        CHECK_FALSE(matlab::pole(Matrix<2, 2>{{std::numeric_limits<double>::quiet_NaN(), 0.0}, {0.0, 1.0}}).has_value());
+        CHECK_FALSE(matlab::eig(Matrix<2, 2>{{runtime_nan(), 0.0}, {0.0, 1.0}}).has_value());
+        CHECK_FALSE(matlab::pole(Matrix<2, 2>{{runtime_nan(), 0.0}, {0.0, 1.0}}).has_value());
     }
 
     TEST_CASE("MATLAB® expm, sqrtm and logm aliases") {

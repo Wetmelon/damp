@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -13,8 +12,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using namespace damp::sim;
 
 // Exercises the fixed-step integrators in damp::sim, with emphasis on the
@@ -499,7 +500,7 @@ TEST_SUITE("integrator") {
         CHECK_FALSE(BackwardEuler<1>{}.evolve(A, B, x0, ColVec{0.0}, 0.1).success);
         CHECK_FALSE(Trapezoidal<1>{}.evolve(A, B, x0, ColVec{0.0}, 0.2).success);
         // A non-finite A: the exponential fails, success false (no NaN sentinel).
-        const Matrix<1, 1> A_nan{{std::numeric_limits<double>::quiet_NaN()}};
+        const Matrix<1, 1> A_nan{{runtime_nan()}};
         CHECK_FALSE(Exact<1>{}.evolve(A_nan, B, x0, ColVec{0.0}, 0.1).success);
     }
 }

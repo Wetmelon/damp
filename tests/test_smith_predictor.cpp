@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
@@ -27,8 +26,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -518,8 +520,8 @@ TEST_SUITE("Smith Predictor") {
         SmithPredictor<16, double> runtime(from_bad_tt);
         CHECK_FALSE(runtime.valid());
 
-        const double inf = std::numeric_limits<double>::infinity();
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = runtime_inf();
+        const double nan = runtime_nan();
         CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<16>{inf}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<16>{1e300}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = nan}, 0.1, InputDelay<16>{1.0}).status == design::DesignStatus::invalid_parameter);
