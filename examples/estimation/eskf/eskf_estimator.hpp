@@ -27,12 +27,12 @@ namespace damp::examples_eskf {
 // Nameplate / rates
 inline constexpr float dt = 0.01f;       // 100 Hz
 inline constexpr float kGyroNd = 0.003f; // rad/s/√Hz
-inline constexpr float kAccelNd = 0.03f; // m/s²/√Hz
-inline constexpr float kMagNd = 0.3f;    // mag noise density
-inline constexpr float kBgRw = 0.0001f;  // rad/s²/√Hz-class gyro bias RW
+inline constexpr float kAccelStd = 0.3f; // m/s², 1σ of one reading (a 0.03 m/s²/√Hz density over a 100 Hz bandwidth)
+inline constexpr float kMagStd = 3.0f;   // 1σ of one reading, in the magnetometer's units
+inline constexpr float kBgRw = 0.0001f;  // rad/s/√s gyro bias random walk
 
 // design::eskf_marg → constinit design payload (same DiD shape as LQR etc.)
-inline constexpr auto kDesign = design::eskf_marg(kGyroNd, kAccelNd, kMagNd, kBgRw, dt);
+inline constexpr auto kDesign = design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd}, dt);
 
 /**
  * @brief One estimation period: MARG step → orientation

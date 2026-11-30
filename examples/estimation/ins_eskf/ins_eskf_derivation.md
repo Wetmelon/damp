@@ -77,10 +77,11 @@ Free-run position error grows roughly as $`\tfrac12 |b_a|\,t^2`$ while the bias 
 ## Filter design (same as deploy)
 
 ```text
-design::ins_eskf_design(
-  /*gyro_nd*/ 0.003, /*accel_nd*/ 0.03,
-  /*bg_rw*/ 0.0001, /*ba_rw*/ 0.001,
-  dt, /*pos_std*/ 1.0)
+design::ins_eskf(
+  {.gyro_density = 0.003, .accel_density = 0.03,
+   .gyro_bias_walk = 0.0001, .accel_bias_walk = 0.001,
+   .position_std = 1.0},
+  dt)
 ```
 
 Full 15-state error dynamics, discrete $`Q`$ (per-axis integrated RW — not full

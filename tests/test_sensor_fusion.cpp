@@ -369,7 +369,7 @@ TEST_SUITE("Sensor Fusion Filters") {
 
     TEST_CASE("ESKFOrientationFilter uses the full accel R block") {
         // Correlated accel noise must reach the update, not just its diagonal.
-        auto d = design::eskf_imu(0.003, 0.03, 0.0001, 0.01);
+        auto d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3}, 0.01);
         REQUIRE(d.success);
         Matrix<3, 3> R_corr = d.R;
         R_corr(0, 1) = R_corr(1, 0) = 0.6 * d.R(0, 0);
@@ -445,7 +445,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         ComplementaryFilter<double>      comp(0.9);
         MahonyFilter<double>             mahony(4.0, 0.0);
         MadgwickFilter<double>           madgwick(0.2);
-        ESKFOrientationFilter<double, 6> eskf{design::eskf_marg(0.003, 0.03, 0.03, 0.0001, 0.01)};
+        ESKFOrientationFilter<double, 6> eskf{design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 0.0001, .accel_std = 0.3, .mag_std = 0.3}, 0.01)};
         for (int k = 0; k < 3000; ++k) {
             comp.step(f, w, 0.01);
             mahony.step(f, w, m, 0.01);
@@ -478,7 +478,7 @@ TEST_SUITE("Sensor Fusion Filters") {
         // No identity default: a bare reset() would discard the design's P₀ (1 (rad/s)² gyro-bias prior).
         static_assert(!BareReset<ESKFOrientationFilter<double, 3>>);
         static_assert(!StateOnlyReset<ESKFOrientationFilter<double, 3>, Quaternion<double>>);
-        const auto                       d = design::eskf_imu(0.003, 0.03, 1e-4, 0.01);
+        const auto                       d = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}, 0.01);
         ESKFOrientationFilter<double, 3> filt{d};
         filt.reset(Quaternion<double>::identity(), Vec3<double>{}, d.P0);
         CHECK(filt.covariance()(3, 3) == doctest::Approx(d.P0(3, 3)));

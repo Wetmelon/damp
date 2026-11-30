@@ -358,6 +358,11 @@ constexpr void eskf_tick_marg(
  * 4. Inject — @f$ q \leftarrow q \otimes \exp(\delta\theta) @f$, add
  *    @f$ \delta b_g @f$ into @f$ b_g @f$, reset the error state (Solà).
  *
+ * Its surface is the error-state filter's: valid() is false when it was built from a failed
+ * design (which does not compile where the filter is constant-evaluated), and an invalid filter's
+ * step changes nothing; last_status() is what the last reading's update did (a reading the
+ * accelerometer gate skips is no update).
+ *
  * @tparam T  Scalar (default float on target)
  * @tparam NY 3 = IMU (pitch/roll; yaw free), 6 = MARG (full attitude with mag)
  *
@@ -371,9 +376,9 @@ constexpr void eskf_tick_marg(
  *
  * Example (design-is-deploy):
  * @code
- * static constinit ESKFOrientationFilter<float, 6> filt =
- *     design::eskf_marg(0.003f, 0.03f, 0.3f, 0.0001f, 0.01f);
- * // In loop: filt.step(accel, gyro, mag, dt);
+ * constexpr auto kDesign = design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0}, kTs);
+ * static constinit ESKFOrientationFilter<float, 6> filt{kDesign.as<float>()};
+ * // In loop: filt.step(accel, gyro, mag, kTs);
  * @endcode
  */
 template<typename T = float, size_t NY = 6>
@@ -386,21 +391,23 @@ public:
     /**
      * @brief Default MARG design (NY=6 only)
      *
-     * Uses modest default noise densities and @c dt = 0.01. Prefer constructing
-     * from design::eskf_marg when tuning for a real sensor.
+     * Modest noise at Ts = 0.01 s: a gyro of 0.003 rad/s/√Hz, a bias walk of 1e-4 rad/s/√s, an
+     * accelerometer of 0.3 m/s² and a magnetometer of 3 field units, 1σ per reading. Prefer
+     * constructing from design::eskf_marg when tuning for a real sensor.
      */
     constexpr ESKFOrientationFilter()
         requires(NY == 6)
-        : ESKFOrientationFilter(design::eskf_marg(static_cast<T>(0.003), static_cast<T>(0.03), static_cast<T>(0.3), static_cast<T>(0.0001), static_cast<T>(0.01))) {}
+        : ESKFOrientationFilter(design::eskf_marg(kDefaultNoise, static_cast<T>(0.01))) {}
 
     /**
      * @brief Default IMU design (NY=3 only)
      *
-     * Prefer constructing from design::eskf_imu when tuning for a real sensor.
+     * The MARG default's gyro and accelerometer. Prefer constructing from design::eskf_imu when
+     * tuning for a real sensor.
      */
     constexpr ESKFOrientationFilter()
         requires(NY == 3)
-        : ESKFOrientationFilter(design::eskf_imu(static_cast<T>(0.003), static_cast<T>(0.03), static_cast<T>(0.0001), static_cast<T>(0.01))) {}
+        : ESKFOrientationFilter(design::eskf_imu(kDefaultNoise, static_cast<T>(0.01))) {}
 
     /**
      * @brief Construct from design payload
@@ -410,18 +417,21 @@ public:
      * static constinit ESKFOrientationFilter<float, 6> filt = design::eskf_marg(...);
      * @endcode
      *
+     * A failed design does not compile when constant-evaluated, the error naming its status; at
+     * run time valid() is false and step changes nothing.
+     *
      * @param design  @ref design::ESKFResult from design::eskf_imu or design::eskf_marg
      */
     template<typename U>
     constexpr ESKFOrientationFilter(const design::ESKFResult<kNdx, kNy, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-    }
+        : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
-    [[nodiscard]] constexpr const Quaternion<T>&         orientation() const { return q_nom_; } ///< body→world
-    [[nodiscard]] constexpr const Vec3<T>&               gyro_bias() const { return b_g_nom_; } ///< [rad/s]
+    [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q_nom_; } ///< body→world
+    [[nodiscard]] constexpr const Vec3<T>&       gyro_bias() const { return b_g_nom_; } ///< [rad/s]
+    /** @brief True when the filter runs: built from a successful design, with a covariance that is one. */
+    [[nodiscard]] constexpr bool valid() const { return eskf_.valid(); }
+    /** @brief What the last reading's update did: taken, or refused (S not positive definite). */
+    [[nodiscard]] constexpr UpdateStatus                 last_status() const { return eskf_.last_status(); }
     [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& covariance() const {
         return eskf_.covariance();
     } ///< error-state P
@@ -482,7 +492,9 @@ public:
     )
         requires(NY == 3)
     {
-        detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
+        if (valid()) {
+            detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
+        }
     }
 
     /**
@@ -509,10 +521,15 @@ public:
     )
         requires(NY == 6)
     {
-        detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
+        if (valid()) {
+            detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
+        }
     }
 
 private:
+    /** @brief The default design's noise (see the default constructors). */
+    static constexpr design::AttitudeNoise<T> kDefaultNoise{.gyro_density = static_cast<T>(0.003), .gyro_bias_walk = static_cast<T>(1e-4), .accel_std = static_cast<T>(0.3), .mag_std = T{3}};
+
     ErrorStateKalmanFilter<kNdx, T> eskf_{};
     Matrix<kNy, kNy, T>             R_{}; ///< Accel (and mag) measurement covariance
 

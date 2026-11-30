@@ -14,15 +14,15 @@ Canonical reference: Solà et al., *Quaternion kinematics for the error-state Ka
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `dt` | $`0.01`$ s | Sample period (100 Hz) |
 | $`\sigma_g`$ | `kGyroNd` | $`0.003`$ rad/s/√Hz | Gyro noise density |
-| $`\sigma_a`$ | `kAccelNd` | $`0.03`$ m/s²/√Hz | Accel noise density |
-| $`\sigma_m`$ | `kMagNd` | $`0.3`$ /√Hz | Mag noise density (same units as mag meas) |
+| $`\sigma_a`$ | `kAccelStd` | $`0.3`$ m/s² | Accel noise of one reading, 1σ (a $`0.03`$ m/s²/√Hz density over a 100 Hz noise bandwidth) |
+| $`\sigma_m`$ | `kMagStd` | $`3`$ | Mag noise of one reading, 1σ (same units as mag meas) |
 | $`\sigma_{bg}`$ | `kBgRw` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias random-walk density |
 | $`g`$ | default `g_nav` | $`9.81`$ m/s² | Gravity magnitude (ENU) |
 
 Call site:
 
 ```text
-design::eskf_marg(kGyroNd, kAccelNd, kMagNd, kBgRw, dt)
+design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd}, dt)
 ```
 
 Default initial 1-σ (not overridden in the sketch): attitude $`0.1`$ rad, gyro bias $`0.01`$ rad/s.
@@ -176,12 +176,12 @@ H_m = [m_{\mathrm{pred}}]_\times
 
 MARG stacks $`y = [a; m]`$ (6×1). Mag update is independent of the accel magnitude gate (default $`\gamma = 0`$: always update tilt).
 
-Measurement noise from continuous densities:
+Measurement noise: the variance of one reading, with no $`\Delta t`$ scaling. A reading's noise is set by the sensor's own filter, not by how often the firmware samples it: log the sensor at rest and take its standard deviation, or from a datasheet $`\sigma = \mathrm{ASD}\sqrt{B}`$ with $`B`$ the configured noise bandwidth.
 
 ```math
-R_a = \frac{\sigma_a^2}{\Delta t}\, I_3
+R_a = \sigma_a^2\, I_3
 ,\qquad
-R_m = \frac{\sigma_m^2}{\Delta t}\, I_3
+R_m = \sigma_m^2\, I_3
 ,\qquad
 R = \operatorname{diag}(R_a, R_m)
 ```
@@ -198,7 +198,7 @@ P_0(\delta b_{g,i},\delta b_{g,i}) = (0.01)^2
 
 ## Design → deploy
 
-1. `design::eskf_marg(σ_g, σ_a, σ_m, σ_bg, dt)` → `ESKFResult` with $`Q,R,P_0`$.
+1. `design::eskf_marg({.gyro_density = σ_g, .gyro_bias_walk = σ_bg, .accel_std = σ_a, .mag_std = σ_m}, dt)` → `ESKFResult` with $`Q,R,P_0`$ and its `status`.
 2. `static constinit ESKFOrientationFilter<float, 6> filt = kDesign.as<float>()`.
 3. Loop: `estimate_period(filt, accel, gyro, mag)` → `filt.orientation().to_euler<ZYX>()`.
 
