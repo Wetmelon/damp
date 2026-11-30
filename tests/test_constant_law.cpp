@@ -3,8 +3,9 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Law<kRes, T> of a constexpr design: the matrices constants of the type. It has to be the same law
-// as the runtime with members, tick for tick, on every family, with no term for an exact zero.
+// Law<kRes, T> of a constexpr design, on the design's nonzeros as members, and its ::Constant, on
+// them as constants of the type. Both have to be the same law as ::Dense, the runtime on dense
+// members, tick for tick, on every family, with no term for an exact zero.
 
 #include <algorithm>
 #include <cmath>
@@ -71,10 +72,10 @@ inline constexpr auto kLqgiDelayed = design::state_feedback(kDelayed, {.Q = kQ3,
 inline constexpr auto kOflqg = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
 inline constexpr auto kOflqgDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
 
-/// The same design on the runtime with members.
+/// The same design on the runtime with dense members.
 template<const auto& Res, typename T>
 [[nodiscard]] auto held() {
-    return typename Law<Res, T>::Runtime{Res.template as<T>()};
+    return typename Law<Res, T>::Dense{Res.template as<T>()};
 }
 
 /// A reading with some structure.
@@ -108,6 +109,13 @@ void check_same_commands(Held held, Fixed fixed, Tick tick) {
     CAPTURE(scale);
     CHECK(scale > 0.0);
     CHECK(worst <= tolerance<T>() * std::max(scale, 1.0));
+}
+
+/// The default Law and its ::Constant, each against ::Dense: check_same_commands for both.
+template<const auto& Res, typename T, typename Tick>
+void check_three(Tick tick) {
+    check_same_commands<T>(held<Res, T>(), Law<Res, T>{}, tick);
+    check_same_commands<T>(held<Res, T>(), typename Law<Res, T>::Constant{}, tick);
 }
 
 /// Update, control, clamp, back_calculate, predict, against the design's own runtime.
@@ -203,11 +211,17 @@ TEST_SUITE("Constant indices past the unroll limit") {
 }
 
 TEST_SUITE("Law of a constexpr design") {
-    TEST_CASE("no matrix takes room in the object; the same laws run as the design's runtimes") {
-        static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Runtime) / 2);
-        static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Runtime));
-        static_assert(sizeof(Law<kOflqgDelayed, float>) < sizeof(Law<kOflqgDelayed, float>::Runtime) / 2);
+    TEST_CASE("::Constant's matrices take no room in the object, the default Law's only the nonzeros; the same laws run as the design's runtimes") {
+        static_assert(sizeof(Law<kLqgDelayed, float>::Constant) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
+        static_assert(sizeof(Law<kLqr, float>::Constant) < sizeof(Law<kLqr, float>::Dense));
+        static_assert(sizeof(Law<kOflqgDelayed, float>::Constant) < sizeof(Law<kOflqgDelayed, float>::Dense) / 2);
         static_assert(std::is_empty_v<detail::ConstantObserver<kLqg, float, 2>::Model>);
+
+        // The default Law holds the nonzeros: the delay state's zeros of A, B, C, M and K cost no room.
+        static_assert(sizeof(Law<kLqgDelayed, float>::Constant) < sizeof(Law<kLqgDelayed, float>));
+        static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense));
+        static_assert(sizeof(Law<kOflqgDelayed, float>) < sizeof(Law<kOflqgDelayed, float>::Dense));
+        static_assert(sizeof(Law<kLqr, float>) <= sizeof(Law<kLqr, float>::Dense));
 
         // The delay state's row of A, and of M, is no code at all.
         using Observer = detail::ConstantObserver<kLqgDelayed, float, 3>;
@@ -221,9 +235,9 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(detail::constant_design<kLqg>);
         static const auto kAtInit = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
         static_assert(!detail::constant_design<kAtInit>);
-        static_assert(std::is_same_v<Law<kLqg, float>::Runtime, Law<kAtInit, float>::Runtime>);
-        static_assert(sizeof(Law<kAtInit, float>) == sizeof(Law<kAtInit, float>::Runtime));
-        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>) / 2);
+        static_assert(std::is_same_v<Law<kLqg, float>::Dense, Law<kAtInit, float>::Dense>);
+        static_assert(sizeof(Law<kAtInit, float>) == sizeof(Law<kAtInit, float>::Dense));
+        static_assert(sizeof(Law<kLqg, float>::Constant) < sizeof(Law<kAtInit, float>) / 2);
 
         Law<kAtInit, float> law;
         CHECK(law.K(0, 0) == static_cast<float>(kAtInit.K(0, 0)));
@@ -262,11 +276,11 @@ TEST_SUITE("Law of a constexpr design") {
 
     TEST_CASE("LQR: the same commands") {
         const auto tick = [](auto& law, int k) { return law.step(ColVec<2, double>{reading(k), second(k)})[0]; };
-        check_same_commands<double>(held<kLqr, double>(), Law<kLqr, double>{}, tick);
+        check_three<kLqr, double>(tick);
         const auto delayed = [](auto& law, int k) { return law.step(ColVec<3, double>{reading(k), second(k), reading(k - 1)})[0]; };
-        check_same_commands<double>(held<kLqrDelayed, double>(), Law<kLqrDelayed, double>{}, delayed);
+        check_three<kLqrDelayed, double>(delayed);
         const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<2, double>{reading(k), 0.1})[0]; };
-        check_same_commands<double>(held<kLqrTrack, double>(), Law<kLqrTrack, double>{}, tracked);
+        check_three<kLqrTrack, double>(tracked);
     }
 
     TEST_CASE("LQI: the same commands, the integrators held against a clamp") {
@@ -274,27 +288,27 @@ TEST_SUITE("Law of a constexpr design") {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<2, double>{reading(k), second(k)}, [&](L& l) { return l.control(ColVec<1, double>{second(k)}); });
         };
-        check_same_commands<double>(held<kLqi, double>(), Law<kLqi, double>{}, tick);
+        check_three<kLqi, double>(tick);
         const auto delayed = [](auto& law, int k) {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<3, double>{reading(k), second(k), reading(k - 1)}, [&](L& l) { return l.control(ColVec<1, double>{second(k)}); });
         };
-        check_same_commands<double>(held<kLqiDelayed, double>(), Law<kLqiDelayed, double>{}, delayed);
+        check_three<kLqiDelayed, double>(delayed);
     }
 
     TEST_CASE("LQG: the same commands, the filter on the input applied") {
         const auto whole = [](auto& law, int k) { return law.step(ColVec<1, double>{reading(k)})[0]; };
-        check_same_commands<double>(held<kLqg, double>(), Law<kLqg, double>{}, whole);
-        check_same_commands<double>(held<kLqgDelayed, double>(), Law<kLqgDelayed, double>{}, whole);
+        check_three<kLqg, double>(whole);
+        check_three<kLqgDelayed, double>(whole);
         const auto isr = [](auto& law, int k) {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<1, double>{reading(k)}, [](L& l) { return l.control(); });
         };
-        check_same_commands<double>(held<kLqgDelayed, double>(), Law<kLqgDelayed, double>{}, isr);
+        check_three<kLqgDelayed, double>(isr);
         const auto feedforward = [](auto& law, int k) { return law.step(ColVec<3, double>{second(k), 0.0, second(k - 1)}, ColVec{0.2}, ColVec<1, double>{reading(k)})[0]; };
-        check_same_commands<double>(held<kLqgDelayed, double>(), Law<kLqgDelayed, double>{}, feedforward);
+        check_three<kLqgDelayed, double>(feedforward);
         const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<1, double>{reading(k)})[0]; };
-        check_same_commands<double>(held<kLqgTrack, double>(), Law<kLqgTrack, double>{}, tracked);
+        check_three<kLqgTrack, double>(tracked);
     }
 
     TEST_CASE("LQGI: the same commands, the integrators held against a clamp") {
@@ -302,8 +316,8 @@ TEST_SUITE("Law of a constexpr design") {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<1, double>{reading(k)}, [&](L& l) { return l.control(ColVec<1, double>{second(k)}); });
         };
-        check_same_commands<double>(held<kLqgi, double>(), Law<kLqgi, double>{}, isr);
-        check_same_commands<double>(held<kLqgiDelayed, double>(), Law<kLqgiDelayed, double>{}, isr);
+        check_three<kLqgi, double>(isr);
+        check_three<kLqgiDelayed, double>(isr);
     }
 
     TEST_CASE("OFLQG: the same commands and disturbance estimate, the anchor moving and a reference point") {
@@ -311,12 +325,12 @@ TEST_SUITE("Law of a constexpr design") {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<1, double>{reading(k)}, [&](L& l) { return l.control(ColVec<1, double>{second(k)}); });
         };
-        check_same_commands<double>(held<kOflqg, double>(), Law<kOflqg, double>{}, isr);
-        check_same_commands<double>(held<kOflqgDelayed, double>(), Law<kOflqgDelayed, double>{}, isr);
+        check_three<kOflqg, double>(isr);
+        check_three<kOflqgDelayed, double>(isr);
         const auto point = [](auto& law, int k) {
             return law.step(ColVec<1, double>{second(k)}, ColVec<3, double>{0.1 * second(k), 0.0, 0.05}, ColVec{0.05}, ColVec<1, double>{reading(k)})[0];
         };
-        check_same_commands<double>(held<kOflqgDelayed, double>(), Law<kOflqgDelayed, double>{}, point);
+        check_three<kOflqgDelayed, double>(point);
 
         auto                       held = ::held<kOflqgDelayed, double>();
         Law<kOflqgDelayed, double> fixed;
@@ -332,7 +346,8 @@ TEST_SUITE("Law of a constexpr design") {
         static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
         static constexpr auto kPlaced = design::place_observer(kPlant, {0.9, 0.92});
         static constexpr auto kAnchored = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
-        static_assert(sizeof(Law<kKalman, float>) < sizeof(Law<kKalman, float>::Runtime) / 2);
+        static_assert(sizeof(Law<kKalman, float>::Constant) < sizeof(Law<kKalman, float>::Dense) / 2);
+        static_assert(sizeof(Law<kKalman, float>) < sizeof(Law<kKalman, float>::Dense));
 
         const auto run = [](auto held, auto fixed) {
             double worst = 0.0;
@@ -349,7 +364,9 @@ TEST_SUITE("Law of a constexpr design") {
             CHECK(worst < 1e-10);
         };
         run(FixedGainObserver{kKalman}, Law<kKalman, double>{});
+        run(FixedGainObserver{kKalman}, Law<kKalman, double>::Constant{});
         run(FixedGainObserver{kPlaced}, Law<kPlaced, double>{});
+        run(FixedGainObserver{kPlaced}, Law<kPlaced, double>::Constant{});
 
         // The anchor: the deviation shifts with it, the reference point's motion carried.
         FixedGainObserver      held{kAnchored};
@@ -378,6 +395,8 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("Law<kRes, T>::Recursive: the recursive filter on constants, the same estimate and covariance as KalmanFilter") {
+        static constexpr auto kNamed = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        static_assert(std::is_same_v<Law<kNamed, double>::Recursive, Law<kNamed, double>::Constant::Recursive>); // no set_gains: constants on both
         //! Run both on the same readings: a slowly moving input and a deterministic wobble on y.
         const auto gap = [](const auto& a, const auto& b) {
             using A = std::remove_cvref_t<decltype(a)>;
@@ -459,26 +478,29 @@ TEST_SUITE("Law of a constexpr design") {
 
     TEST_CASE("deployed in float: the same commands to float's precision") {
         const auto lqg = [](auto& law, int k) { return law.step(ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
-        check_same_commands<float>(held<kLqgDelayed, float>(), Law<kLqgDelayed, float>{}, lqg);
+        check_three<kLqgDelayed, float>(lqg);
         const auto oflqg = [](auto& law, int k) { return law.step(ColVec{0.2F}, ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
-        check_same_commands<float>(held<kOflqgDelayed, float>(), Law<kOflqgDelayed, float>{}, oflqg);
+        check_three<kOflqgDelayed, float>(oflqg);
     }
 }
 
 TEST_SUITE("The other runtimes on a constexpr design") {
-    TEST_CASE("ESO: the same estimate, and a chain of integrators' zeros and ones cost nothing") {
+    TEST_CASE("ESO: the same estimate, and a chain of integrators' zeros cost nothing (and its ones, on ::Constant)") {
         static constexpr auto kEso = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kEso.success);
-        static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Runtime));
+        static_assert(sizeof(Law<kEso, float>::Constant) < sizeof(Law<kEso, float>));
+        static_assert(sizeof(Law<kEso, float>) < sizeof(Law<kEso, float>::Dense));
         using Store = detail::ConstantEso<kEso, double>;
         static_assert(detail::nonzero_columns<Store::kPhi, 2>.n == 1); // f̂ is held: one unit entry
-        Law<kEso, double>::Runtime held{kEso};
-        Law<kEso, double>          fixed;
-        double                     worst = 0.0;
+        Law<kEso, double>::Dense    held{kEso};
+        Law<kEso, double>           fixed;
+        Law<kEso, double>::Constant folded;
+        double                      worst = 0.0;
         for (int k = 0; k < 2000; ++k) {
             const auto a = held.step(ColVec<1>{reading(k)}, ColVec<1>{second(k)});
             const auto b = fixed.step(ColVec<1>{reading(k)}, ColVec<1>{second(k)});
-            worst = std::max(worst, (a - b).norm());
+            const auto c = folded.step(ColVec<1>{reading(k)}, ColVec<1>{second(k)});
+            worst = std::max({worst, (a - b).norm(), (a - c).norm()});
         }
         CHECK(worst < 1e-9);
         CHECK(fixed.valid());
@@ -489,8 +511,8 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     TEST_CASE("ADRC: the same commands, its ESO on constants (Law<kRes, T>::Constant; Law<kRes, T> holds its maps as members)") {
         static constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 0.001);
         REQUIRE(kAdrc.success);
-        static_assert(sizeof(Law<kAdrc, float>::Constant) < sizeof(Law<kAdrc, float>::Runtime));
-        Law<kAdrc, double>::Runtime  held{kAdrc};
+        static_assert(sizeof(Law<kAdrc, float>::Constant) < sizeof(Law<kAdrc, float>::Dense));
+        Law<kAdrc, double>::Dense    held{kAdrc};
         Law<kAdrc, double>::Constant fixed;
         double                       worst = 0.0;
         for (int k = 0; k < 2000; ++k) {
@@ -503,15 +525,18 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     TEST_CASE("ReducedOrderObserver: the same estimate") {
         static constexpr auto kReduced = design::reduced_order_observer(kPlant, {0.5});
         REQUIRE(kReduced.success);
-        static_assert(sizeof(Law<kReduced, float>) < sizeof(Law<kReduced, float>::Runtime));
-        Law<kReduced, double>::Runtime held{kReduced};
-        Law<kReduced, double>          fixed;
-        double                         worst = 0.0;
+        static_assert(sizeof(Law<kReduced, float>::Constant) < sizeof(Law<kReduced, float>));
+        static_assert(sizeof(Law<kReduced, float>) < sizeof(Law<kReduced, float>::Dense));
+        Law<kReduced, double>::Dense    held{kReduced};
+        Law<kReduced, double>           fixed;
+        Law<kReduced, double>::Constant folded;
+        double                          worst = 0.0;
         for (int k = 0; k < 2000; ++k) {
             const ColVec<1> u{second(k)};
             const auto      a = held.step(reading(k), u);
             const auto      b = fixed.step(reading(k), u);
-            worst = std::max(worst, (a - b).norm());
+            const auto      c = folded.step(reading(k), u);
+            worst = std::max({worst, (a - b).norm(), (a - c).norm()});
         }
         CHECK(worst < 1e-10);
         CHECK(fixed.valid());
@@ -521,19 +546,19 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         static constexpr StateSpace kSquare{.A = {{0.9, 0.1}, {0.0, 0.8}}, .B = {{1.0, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}, {0.0, 1.0}}, .Ts = 0.01};
         static constexpr auto       kFeedforward = design::state_feedforward(kSquare);
         REQUIRE(kFeedforward.success);
-        static_assert(sizeof(Law<kFeedforward, float>) < sizeof(Law<kFeedforward, float>::Runtime));
-        Law<kFeedforward, double>::Runtime held_ff{kFeedforward};
-        Law<kFeedforward, double>          fixed_ff;
-        const ColVec                       x0{0.3, -0.2};
-        const ColVec                       x1{0.35, -0.1};
+        static_assert(sizeof(Law<kFeedforward, float>) < sizeof(Law<kFeedforward, float>::Dense));
+        Law<kFeedforward, double>::Dense held_ff{kFeedforward};
+        Law<kFeedforward, double>        fixed_ff;
+        const ColVec                     x0{0.3, -0.2};
+        const ColVec                     x1{0.35, -0.1};
         CHECK((held_ff.control(x0, x1) - fixed_ff.control(x0, x1)).norm() < 1e-12);
 
         static constexpr auto kInverse = design::output_inverse<3>(kSquare);
         REQUIRE(kInverse.success);
-        static_assert(sizeof(Law<kInverse, float>) < sizeof(Law<kInverse, float>::Runtime));
-        Law<kInverse, double>::Runtime held{kInverse};
-        Law<kInverse, double>          fixed;
-        double                         worst = 0.0;
+        static_assert(sizeof(Law<kInverse, float>) < sizeof(Law<kInverse, float>::Dense));
+        Law<kInverse, double>::Dense held{kInverse};
+        Law<kInverse, double>        fixed;
+        double                       worst = 0.0;
         for (int k = 0; k < 500; ++k) {
             damp::array<ColVec<2>, 3> y{};
             for (int l = 0; l < 3; ++l) {
@@ -547,17 +572,20 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(worst < 1e-10);
     }
 
-    TEST_CASE("OFMPC: the same commands, its filter on constants and its QP unchanged") {
+    TEST_CASE("OFMPC: the same commands, its filter on the design's nonzeros (members, or constants on ::Constant) and its QP unchanged") {
         static constexpr auto kOfmpc = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
         REQUIRE(kOfmpc.success);
-        static_assert(sizeof(Law<kOfmpc, float>) < sizeof(Law<kOfmpc, float>::Runtime));
-        Law<kOfmpc, double>::Runtime held{kOfmpc};
-        Law<kOfmpc, double>          fixed;
-        double                       worst = 0.0;
+        static_assert(sizeof(Law<kOfmpc, float>::Constant) < sizeof(Law<kOfmpc, float>));
+        static_assert(sizeof(Law<kOfmpc, float>) < sizeof(Law<kOfmpc, float>::Dense));
+        Law<kOfmpc, double>::Dense    held{kOfmpc};
+        Law<kOfmpc, double>           fixed;
+        Law<kOfmpc, double>::Constant folded;
+        double                        worst = 0.0;
         for (int k = 0; k < 800; ++k) {
             const auto a = held.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
             const auto b = fixed.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
-            worst = std::max(worst, std::abs(a - b));
+            const auto c = folded.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
+            worst = std::max({worst, std::abs(a - b), std::abs(a - c)});
         }
         CHECK(worst < 1e-9);
     }

@@ -530,13 +530,13 @@ concept stsmc_design = is_stsmc_result<design_t<Res>>;
 template<const auto& Res, typename T>
     requires detail::stsmc_design<Res>
 struct Law<Res, T> : STSMCController<T> {
-    using Runtime = STSMCController<T>;            ///< The runtime the design runs as
+    using Dense = STSMCController<T>;              ///< The runtime the design runs as
     using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -550,15 +550,15 @@ struct Law<Res, T> : STSMCController<T> {
  * Beside it:
  * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
  *   (detail::ConstantSTSMCGains): in flash, folded into the tick; no set_gains.
- * - `Law<kRes, T>::Runtime`: the STSMCController, the same type as this Law's base: a member a
- *   redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the STSMCController, the same type as this Law's base: a member a
+ *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::stsmc_design<Res> && detail::constant_design<Res>)
 struct Law<Res, T> : STSMCController<T> {
     using Base = STSMCController<T>;                                                                   ///< The runtime, its gains members
     using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>; ///< The same law, its gains constants of the type
-    using Runtime = STSMCController<T>;                                                                ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = STSMCController<T>;                                                                  ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
@@ -570,7 +570,7 @@ struct Law<Res, T> : STSMCController<T> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

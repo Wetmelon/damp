@@ -14,27 +14,41 @@
  * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
  * stale, and a new law can't ship off the contract without saying so here.
  *
- * A `constexpr` design's Law<kRes, T>, its ::Constant and its ::Runtime are checked against each
- * other: what each holds, which retunes, and that they run the same law.
+ * A `constexpr` design's Law<kRes, T>, its ::Constant and its ::Dense are checked against each
+ * other, for the SISO laws and for the matrix families (the LQ laws, the observers, the ESO and
+ * MPC): what each holds, which retunes, and that they run the same law.
  */
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
+#include "damp/controllers/lqg.hpp"
+#include "damp/controllers/lqgi.hpp"
+#include "damp/controllers/lqi.hpp"
+#include "damp/controllers/lqr.hpp"
+#include "damp/controllers/mpc.hpp"
+#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/smith_predictor.hpp"
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
+#include "damp/design/disturbance.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/estimation/eso.hpp"
+#include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/systems/discretization.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -112,11 +126,11 @@ static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithP
 // A constexpr design's Law has three spellings (#160). Law<kRes, T>, the default, takes its
 // structure from the design (PID's narrowest mode, the PR bank's resonators, the lead-lag sections,
 // the repetitive buffer, the Smith delay states and its primary's mode) and holds its gains as
-// members, so it retunes with set_gains where its Runtime does. ::Constant has the same structure
-// with its gains constants of the type, and no set_gains. ::Runtime is the family's runtime, which
-// any design of the same shape fits. RAM is ::Constant ≤ Law ≤ ::Runtime: every family's
+// members, so it retunes with set_gains where its ::Dense does. ::Constant has the same structure
+// with its gains constants of the type, and no set_gains. ::Dense is the family's runtime, which
+// any design of the same shape fits. RAM is ::Constant ≤ Law ≤ ::Dense: every family's
 // ::Constant has gains to drop, so it is strictly smaller, and the default Law is smaller than
-// the Runtime where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
+// the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
 // repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
 // predictor retunes through its primary).
 // ---------------------------------------------------------------------------------------------
@@ -140,13 +154,13 @@ inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .
 template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
 
-/** @brief The Law of @p Res in float holds no more than its Runtime, and its ::Constant strictly less than it: the gains it drops. */
+/** @brief The Law of @p Res in float holds no more than its ::Dense, and its ::Constant strictly less than it: the gains it drops. */
 template<const auto& Res>
-inline constexpr bool ram_ordered = (sizeof(typename Law<Res, float>::Constant) < sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Runtime));
+inline constexpr bool ram_ordered = (sizeof(typename Law<Res, float>::Constant) < sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Dense));
 
-/** @brief The Law of @p Res in float retunes where its Runtime does, and its ::Constant never does. */
+/** @brief The Law of @p Res in float retunes where its ::Dense does, and its ::Constant never does. */
 template<const auto& Res>
-inline constexpr bool retunes_as_its_runtime = (Retunable<Law<Res, float>> == Retunable<typename Law<Res, float>::Runtime>) && !Retunable<typename Law<Res, float>::Constant>;
+inline constexpr bool retunes_as_its_runtime = (Retunable<Law<Res, float>> == Retunable<typename Law<Res, float>::Dense>) && !Retunable<typename Law<Res, float>::Constant>;
 
 /** @brief The primary controller a Smith predictor @p S runs. */
 template<typename S>
@@ -154,7 +168,7 @@ using primary_t = damp::remove_cvref_t<decltype(damp::declval<S&>().primary())>;
 
 /** @brief Each of the three spellings of @p Res's Law in float is a SisoLaw. */
 template<const auto& Res>
-inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Constant, float> && SisoLaw<typename Law<Res, float>::Runtime, float>;
+inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Constant, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
 
 } // namespace
 
@@ -168,14 +182,14 @@ static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<L
 static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>>);
 static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>>);
 static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>>);
-static_assert(Retunable<primary_t<Law<kSmith, float>>> && Retunable<primary_t<Law<kSmith, float>::Runtime>>);
+static_assert(Retunable<primary_t<Law<kSmith, float>>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
 static_assert(!Retunable<primary_t<Law<kSmith, float>::Constant>>); // the primary's gains are the type's too
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative.
-static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Runtime));
-static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Runtime));
+static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Dense));
+static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Dense));
 
-// All three spellings are on the contract the Runtime is on.
+// All three spellings are on the contract the ::Dense is on.
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
 static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
@@ -192,7 +206,7 @@ namespace {
 
 /**
  * @brief The largest difference over @p n ticks between the commands of @p Res's three spellings
- *        in @p T: the default Law's and ::Constant's, each against ::Runtime's, relative to
+ *        in @p T: the default Law's and ::Constant's, each against ::Dense's, relative to
  *        1 + |its command|
  *
  * Each tick is evaluated into a local before it is compared: two inlined copies of one formula
@@ -204,7 +218,7 @@ template<const auto& Res, typename T, typename Tick>
 double worst_of_three(Tick tick, int n) {
     typename Law<Res, T>::Constant constant;
     Law<Res, T>                    law;
-    typename Law<Res, T>::Runtime  runtime{Res};
+    typename Law<Res, T>::Dense    runtime{Res};
     double                         worst = 0.0;
     for (int k = 0; k < n; ++k) {
         const T      uc = tick(constant, k);
@@ -235,7 +249,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
-    TEST_CASE_TEMPLATE("a constexpr design's Law, its ::Constant and its ::Runtime give the same commands over a run", T, float, double) {
+    TEST_CASE_TEMPLATE("a constexpr design's Law, its ::Constant and its ::Dense give the same commands over a run", T, float, double) {
         const auto by_r_y = [](auto& l, int k) { return l.step(reference_at<T>(k), reading_at<T>(k)); };
         const auto by_e = [](auto& l, int k) { return l.step(static_cast<T>(std::sin(2.0 * kPi * k / 200.0))); };
         const auto seeking = [](auto& l, int) { // the ESC on its own objective, a peak at u = 0.6
@@ -267,5 +281,275 @@ TEST_SUITE("Runtime contract") {
         CHECK(adrc <= tol);
         CHECK(esc <= tol);
         CHECK(smith <= tol);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The matrix families (#160): the LQ laws, the observers, the ESO and MPC. Law<kRes, T> holds the
+// nonzeros of the design's matrices as members, every product masked by its zeros
+// (detail::sparse_mul); ::Constant holds the same nonzeros as constants of the type; ::Dense holds
+// every entry. RAM is ::Constant ≤ Law ≤ ::Dense. The default Law and ::Dense retune (an LQ law's
+// set_gains(K) and set_gains(res), an observer's set_gain(M) and set_gains(res), an ESO's and a
+// reduced observer's set_gains(res), an MPC's filter through its estimator), ::Constant never, and
+// the default Law refuses a gain that needs a nonzero where the design has an exact 0.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+inline constexpr double kMts = 0.01;
+
+/** @brief A mass on a spring, measured by its position. */
+constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
+    StateSpace<2, 1, 1, double, 2, 1> s{};
+    s.A(0, 1) = 1.0;
+    s.A(1, 0) = -4.0;
+    s.A(1, 1) = -0.4;
+    s.B(1, 0) = 1.0;
+    s.C(0, 0) = 1.0;
+    return s;
+}
+
+/** @brief Two decoupled axes, each a double integrator: the issue's two-axis LQR, K = [[k00, k01, 0, 0], [0, 0, k12, k13]]. */
+constexpr StateSpace<4, 2, 4, double> two_axes() {
+    StateSpace<4, 2, 4, double> s{};
+    s.A(0, 1) = 1.0;
+    s.A(2, 3) = 1.0;
+    s.B(1, 0) = 1.0;
+    s.B(3, 1) = 2.0;
+    s.C = Matrix<4, 4, double>::identity();
+    return s;
+}
+
+inline constexpr auto   kSpring = *discretize(mass_spring(), kMts);
+inline constexpr auto   kSpringDelayed = *discretize(mass_spring(), kMts, InputDelay{kMts}); // [x; u(k−1)]: the delay state's zeros
+inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
+inline constexpr Matrix kQn{{1e-4, 0.0}, {0.0, 1e-2}};
+inline constexpr Matrix kQAxes{{100.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 2.0}};
+inline constexpr Matrix kRAxes{{0.1, 0.0}, {0.0, 0.2}};
+
+inline constexpr auto kLqrAxes = design::state_feedback(two_axes(), 0.001, {.Q = kQAxes, .R = kRAxes});
+inline constexpr auto kLqrSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
+inline constexpr auto kLqiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
+inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::IntegralAction{.Q = 1e2});
+inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+inline constexpr auto kPlacedSpring = design::place_observer(kSpring, {0.9, 0.92});
+inline constexpr auto kReducedSpring = design::reduced_order_observer(kSpring, {0.5});
+inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
+inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+
+/** @brief An LQ law that retunes its gain: it takes back the K it reports. */
+template<typename L>
+concept GainRetunable = requires(L& l) { l.set_gains(l.gains()); };
+
+/** @brief An observer that retunes its innovation gain: it takes back the M it reports. */
+template<typename L>
+concept FilterRetunable = requires(L& l) { l.set_gain(l.gain()); };
+
+/** @brief A runtime that installs a redesign of the same shape, @p R. */
+template<typename L, typename R>
+concept Redesignable = requires(L& l, const R& r) { l.set_gains(r); };
+
+/** @brief An MPC whose filter retunes through its estimator. */
+template<typename L>
+concept FilterOfRetunable = requires(L& l) { l.estimator.set_gain(l.estimator.gain()); };
+
+/** @brief The three spellings of @p Res's Law in float: ::Constant no larger than Law, Law no larger than ::Dense. */
+template<const auto& Res>
+inline constexpr bool ram_within = (sizeof(typename Law<Res, float>::Constant) <= sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Dense));
+
+/** @brief The design's result type, as set_gains(res) takes it. */
+template<const auto& Res>
+using result_t = damp::remove_cvref_t<decltype(Res)>;
+
+/** @brief An LQ design's Law: set_gains(K) and set_gains(res) on the default Law and ::Dense, neither on ::Constant. */
+template<const auto& Res>
+inline constexpr bool lq_retunes = GainRetunable<Law<Res, float>> && GainRetunable<typename Law<Res, float>::Dense> && !GainRetunable<typename Law<Res, float>::Constant>
+                                && Redesignable<Law<Res, float>, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
+                                && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+
+/** @brief An observer design's Law: set_gain(M) and set_gains(res) on the default Law and ::Dense, neither on ::Constant. */
+template<const auto& Res>
+inline constexpr bool observer_retunes = FilterRetunable<Law<Res, float>> && FilterRetunable<typename Law<Res, float>::Dense> && !FilterRetunable<typename Law<Res, float>::Constant>
+                                      && Redesignable<Law<Res, float>, result_t<Res>> && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+
+/** @brief A design whose Law installs a redesign with set_gains(res) (an ESO, a reduced observer), on the default Law and ::Dense, not on ::Constant. */
+template<const auto& Res>
+inline constexpr bool redesign_retunes = Redesignable<Law<Res, float>, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
+                                      && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+
+} // namespace
+
+static_assert(ram_within<kLqrAxes> && ram_within<kLqrSpring> && ram_within<kLqiSpring> && ram_within<kLqgSpring> && ram_within<kLqgiSpring> && ram_within<kOflqgSpring>);
+static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_within<kReducedSpring> && ram_within<kEsoChain> && ram_within<kOfmpcSpring>);
+static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kOflqgSpring>);
+static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring>);
+static_assert(redesign_retunes<kEsoChain> && redesign_retunes<kReducedSpring>);
+static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>::Constant>);
+
+// The issue's two-axis LQR: the default Law holds K's 4 nonzeros, ::Dense all 8, ::Constant none
+// (::Constant holds its demand limit as a constant too, the default Law as a member, as ::Dense).
+static_assert(sizeof(Law<kLqrAxes, float>::Dense) - sizeof(Law<kLqrAxes, float>) == 4 * sizeof(float));
+static_assert(sizeof(decltype(damp::declval<Law<kLqrAxes, float>&>().K)) == 4 * sizeof(float));
+static_assert(std::is_empty_v<decltype(damp::declval<Law<kLqrAxes, float>::Constant&>().K)>);
+// A delay state's zeros (its row of A and of M, B's and C's) take no room in the filter's store.
+static_assert(sizeof(Law<kLqgSpring, float>) < sizeof(Law<kLqgSpring, float>::Dense));
+static_assert(sizeof(Law<kKalmanSpring, float>) < sizeof(Law<kKalmanSpring, float>::Dense));
+static_assert(sizeof(Law<kEsoChain, float>) < sizeof(Law<kEsoChain, float>::Dense)); // the chain of integrators' zeros
+
+namespace {
+
+/**
+ * @brief The largest difference over @p n ticks between the outputs of @p Res's three spellings in
+ *        @p T: the default Law's and ::Constant's, each against ::Dense's, relative to 1 + |its
+ *        output|. @p tick maps a law and k to its output.
+ */
+template<const auto& Res, typename T, typename Tick>
+double worst_of_three_matrices(Tick tick, int n) {
+    typename Law<Res, T>::Constant constant;
+    Law<Res, T>                    law;
+    typename Law<Res, T>::Dense    dense{Res.template as<T>()};
+    double                         worst = 0.0;
+    for (int k = 0; k < n; ++k) {
+        const double uc = static_cast<double>(tick(constant, k));
+        const double ul = static_cast<double>(tick(law, k));
+        const double ud = static_cast<double>(tick(dense, k));
+        const double scale = 1.0 + std::abs(ud);
+        worst = std::max({worst, std::abs(uc - ud) / scale, std::abs(ul - ud) / scale});
+    }
+    return worst;
+}
+
+/** @brief A reading with some structure, inside every law's limits. */
+template<typename T>
+T matrix_reading(int k) {
+    return static_cast<T>((0.5 * std::sin(0.037 * k)) + (((k / 150) % 2 == 0) ? 0.3 : -0.2));
+}
+
+/** @brief A second signal: a reference, an input. */
+template<typename T>
+T matrix_second(int k) {
+    return static_cast<T>((0.2 * std::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
+}
+
+} // namespace
+
+TEST_SUITE("Runtime contract") {
+    TEST_CASE_TEMPLATE("the matrix families' Law, ::Constant and ::Dense give the same outputs over a run", T, float, double) {
+        using C1 = ColVec<1, T>;
+        const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
+        const auto lqr = [&](auto& l, int k) { return l.step(state_of(k))[0]; };
+        const auto lqi = [&](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k))[0]; };
+        const auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)})[0]; };
+        const auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)})[0]; };
+        const auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
+        const auto observe = [](auto& o, int k) {
+            o.predict(C1{matrix_second<T>(k)});
+            o.update(C1{matrix_reading<T>(k)});
+            return o.state()[0] + o.state()[1];
+        };
+        const auto reduced = [](auto& o, int k) { return o.step(matrix_reading<T>(k), C1{matrix_second<T>(k)})[1]; };
+        const auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
+        const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)})[0]; };
+        // A few ulps a tick, which the filters' and the integrators' memory carries on.
+        const double tol = 4096.0 * static_cast<double>(eps<T>());
+        CHECK(worst_of_three_matrices<kLqrAxes, T>(axes, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kLqrSpring, T>(lqr, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kLqiSpring, T>(lqi, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kLqgSpring, T>(lqg, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kLqgiSpring, T>(lqgi, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kOflqgSpring, T>(lqgi, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kKalmanSpring, T>(observe, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kPlacedSpring, T>(observe, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kReducedSpring, T>(reduced, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kEsoChain, T>(eso, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kOfmpcSpring, T>(mpc, 400) <= tol);
+    }
+
+    TEST_CASE("an LQ Law's set_gains keeps the design's zeros: a nonzero outside them, a NaN and an unfit redesign are refused") {
+        Law<kLqrAxes, float>      law;
+        const Matrix<2, 4, float> K = law.gains();
+        CHECK(K(0, 2) == 0.0F);
+        CHECK(law.set_gains(K * 1.5F)); // new weights on the decoupled axes keep the zeros
+        CHECK(static_cast<double>(law.gains()(0, 0)) == doctest::Approx(1.5 * static_cast<double>(K(0, 0))));
+        Matrix<2, 4, float> coupled = K;
+        coupled(0, 2) = 0.5F; // a coupling the design does not have
+        CHECK(!law.set_gains(coupled));
+        Matrix<2, 4, float> nan = K;
+        nan(1, 3) = damp::test::runtime_nan<float>();
+        CHECK(!law.set_gains(nan));
+        CHECK(static_cast<double>(law.gains()(0, 0)) == doctest::Approx(1.5 * static_cast<double>(K(0, 0)))); // nothing changed
+        CHECK(static_cast<double>(law.gains()(1, 3)) == doctest::Approx(1.5 * static_cast<double>(K(1, 3))));
+
+        // ::Dense takes the coupled gain: any structure fits.
+        Law<kLqrAxes, float>::Dense dense{kLqrAxes.as<float>()};
+        CHECK(dense.set_gains(coupled));
+        CHECK(!dense.set_gains(nan));
+
+        // A redesign of the same shape installs, its filter included; one with a nonzero off the mask is refused.
+        Law<kLqgiSpring, double> lqgi;
+        const auto               heavier = design::state_feedback(kSpringDelayed, {.Q = kQ3 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn * 4.0, .measurement = 1e-4}, design::IntegralAction{.Q = 1e3});
+        REQUIRE(heavier.success);
+        CHECK(lqgi.set_gains(heavier));
+        CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
+        CHECK(lqgi.estimator.gain()(0, 0) == doctest::Approx(heavier.kalman.M(0, 0)));
+        auto unfit = heavier;
+        unfit.kalman.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
+        CHECK(!lqgi.set_gains(unfit));
+        CHECK(lqgi.estimator.gain()(2, 0) == 0.0);
+        auto failed = heavier;
+        failed.success = false;
+        CHECK(!lqgi.set_gains(failed));
+
+        // The LQI's back-calculation map follows a new K.
+        Law<kLqiSpring, double> lqi;
+        const auto              K_lqi = lqi.gains();
+        CHECK(lqi.set_gains(K_lqi * 2.0));
+        CHECK(lqi.integral.unwind(0, 0) == doctest::Approx(kLqiSpring.integral.unwind(0, 0) / 2.0));
+    }
+
+    TEST_CASE("an observer's, an ESO's and a reduced observer's Law keep the design's zeros on a retune") {
+        Law<kKalmanSpring, float> kf;
+        Matrix<3, 1, float>       M = kf.gain();
+        CHECK(M(2, 0) == 0.0F); // the delay state's row
+        CHECK(kf.set_gain(M * 0.5F));
+        M(2, 0) = 0.25F;
+        CHECK(!kf.set_gain(M));
+        M(2, 0) = 0.0F;
+        M(0, 0) = damp::test::runtime_nan<float>();
+        CHECK(!kf.set_gain(M));
+        CHECK(static_cast<double>(kf.gain()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
+        CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn * 9.0, .measurement = 1e-4})));
+        CHECK(kf.valid());
+
+        Law<kEsoChain, float> eso;
+        CHECK(eso.set_gains(design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
+        CHECK(eso.valid());
+        auto unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        unfit.Phi(2, 0) = 1e-3;
+        CHECK(!eso.set_gains(unfit));
+        unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
+        unfit.L[0] = damp::test::runtime_nan<double>();
+        CHECK(!eso.set_gains(unfit));
+
+        Law<kReducedSpring, float> reduced;
+        CHECK(reduced.set_gains(design::reduced_order_observer(kSpring, {0.6})));
+        auto off = design::reduced_order_observer(kSpring, {0.6});
+        off.Tinv(0, 1) = 0.5; // C = [1 0]: the reconstruction reads y alone into x₀
+        CHECK(!reduced.set_gains(off));
+
+        // An MPC's filter retunes through its estimator, within the same zeros.
+        Law<kOfmpcSpring, float> mpc;
+        CHECK(mpc.estimator.set_gain(mpc.estimator.gain() * 0.5F));
+        auto   unfit_filter = kOfmpcSpring.kalman;
+        size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
+        for (size_t i = 0; i < 16; ++i) {
+            zero = (zero == 16 && unfit_filter.sys.A(i / 4, i % 4) == 0.0) ? i : zero;
+        }
+        REQUIRE(zero < 16);
+        unfit_filter.sys.A(zero / 4, zero % 4) = 0.5;
+        CHECK(!mpc.estimator.set_gains(unfit_filter));
+        CHECK(mpc.estimator.set_gains(kOfmpcSpring.kalman));
     }
 }

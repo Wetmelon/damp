@@ -704,8 +704,8 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the desi
     using Res = damp::remove_cvref_t<decltype(kLawRes)>;
     static_assert(Res::nx == 1 && Res::nu == 1 && Res::ny == 1 && Res::nh == 4 && Res::nxc == 1);
     static_assert(Res::NV == 5 && Res::NZ == 6 && Res::NIB == 10 && Res::NI == 11);
-    static_assert(damp::is_same_v<Law<kLawRes, float>::Runtime, MHE<1, 1, 1, 4, float, 1>>);
-    static_assert(damp::is_same_v<Law<kLawRes, double>::Runtime, MHE<1, 1, 1, 4, double, 1>>);
+    static_assert(damp::is_same_v<Law<kLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1>>);
+    static_assert(damp::is_same_v<Law<kLawRes, double>::Dense, MHE<1, 1, 1, 4, double, 1>>);
 
     static constinit MHE constant{kLawRes}; // a constexpr design runs constinit, sized by deduction
     Law<kLawRes, float>  law;
@@ -1053,7 +1053,7 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveA
     using Res = damp::remove_cvref_t<decltype(kDelayedLawRes)>;
     static_assert(Res::nxe == 2 && Res::nxw == 1 && Res::nxd == 1 && Res::nru == 1);
     static_assert(kDelayedLawRes.success && kDelayedLawRes.recursive_arrival);
-    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Runtime, MHE<1, 1, 1, 4, float, 1, 1>>);
+    static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1, 1>>);
 
     Law<kDelayedLawRes, float> law;
     MHE                        plain{kDelayedLawRes.as<float>()};

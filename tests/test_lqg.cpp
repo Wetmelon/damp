@@ -372,13 +372,13 @@ TEST_SUITE("LQG") {
             float           offset{0.0f};
         };
         static constinit Axis axis{};
-        static_assert(std::is_same_v<Law<res, float>::Runtime, decltype(LQG{res.as<float>()})>);
+        static_assert(std::is_same_v<Law<res, float>::Dense, decltype(LQG{res.as<float>()})>);
         const LQG deduced{res.as<float>()};
         CHECK(axis.law.K(0, 0) == deduced.K(0, 0));
         CHECK(axis.law.K(0, 1) == deduced.K(0, 1));
 
         // A redesign at run time replaces a member of the runtime's type: a constexpr design's Law has its matrices in the type.
-        Law<res, float>::Runtime replaceable{res.as<float>()};
+        Law<res, float>::Dense replaceable{res.as<float>()};
         replaceable = LQG{design::state_feedback(
                               make_plant(), {.Q = Matrix<2, 2>::identity() * 10.0, .R = 0.1},
                               design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}

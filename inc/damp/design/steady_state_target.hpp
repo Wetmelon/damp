@@ -544,11 +544,15 @@ struct SteadyStateTarget {
 
     constexpr SteadyStateTarget() = default;
 
-    /** @brief From design::steady_state_target (any scalar). A failed design does not compile when constant-evaluated. */
+    /**
+     * @brief From design::steady_state_target (any scalar), into the maps' stores: dense members,
+     *        or the nonzeros of a `constexpr` design's (a constant store is the type's and takes
+     *        none). A failed design does not compile when constant-evaluated.
+     */
     template<typename U>
-        requires(damp::is_same_v<TargetD, Matrix<NX + NU, ND, T>> && damp::is_same_v<TargetR, Matrix<NX + NU, NZ, T>>)
+        requires(damp::constructible_from<TargetD, Matrix<NX + NU, ND, T>> && damp::constructible_from<TargetR, Matrix<NX + NU, NZ, T>>)
     constexpr SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, U>& result) // NOLINT
-        : target_d(result.target_d.template as<T>()), target_r(result.target_r.template as<T>()) {
+        : target_d(TargetD(result.target_d.template as<T>())), target_r(TargetR(result.target_r.template as<T>())) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }

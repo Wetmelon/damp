@@ -583,13 +583,13 @@ concept adrc_design = requires { typename adrc_runtime<Res, T>::type; };
 template<const auto& Res, typename T>
     requires detail::adrc_design<Res, T>
 struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
-    using Runtime = detail::adrc_runtime<Res, T>::type; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;      ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = detail::adrc_runtime<Res, T>::type; ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>;    ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -603,15 +603,15 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
  * - `Law<kRes, T>::Constant`: the same law with its gains and its ESO's maps constants of the
  *   type (detail::ConstantADRCGains, detail::ConstantEso): in flash, folded into the tick, an
  *   exact 0 or 1 of a map no code; no set_gains.
- * - `Law<kRes, T>::Runtime`: the ADRCController of the design's order, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the ADRCController of the design's order, the same type as this
+ *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::adrc_design<Res, T> && detail::constant_design<Res>)
 struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
     using Base = detail::adrc_runtime<Res, T>::type;                                                ///< The runtime of the design's order, its gains and ESO maps members
     using Constant = detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>; ///< The same law, its gains and ESO maps constants of the type
-    using Runtime = detail::adrc_runtime<Res, T>::type;                                             ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = detail::adrc_runtime<Res, T>::type;                                               ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(Res.limits.input.valid(), "The design's limits are not a box: an end is not finite, or the lower one is above the upper one.");
@@ -624,7 +624,7 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr ADRC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr ADRC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

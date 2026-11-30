@@ -34,20 +34,7 @@ namespace damp {
 namespace design {
 namespace detail {
 
-/**
- * @brief (∂u/∂ξ)⁺: the pseudo-inverse of −K on the integrators, the last NI columns of @p K. A
- *        clamp's excess Δu moves ξ by its least-squares share, ∂u/∂ξ·Δξ ≈ Δu; empty when the SVD fails.
- */
-template<size_t NI, size_t NU, size_t NK, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> integrator_unwind(const Matrix<NU, NK, T>& K) {
-    Matrix<NU, NI, T> du_dxi{};
-    for (size_t i = 0; i < NU; ++i) {
-        for (size_t j = 0; j < NI; ++j) {
-            du_dxi(i, j) = -K(i, NK - NI + j);
-        }
-    }
-    return mat::pseudo_inverse(du_dxi);
-}
+using ::damp::detail::integrator_unwind;
 
 /** @brief The gain on the law's state. */
 template<typename Result, size_t NK, size_t NU, typename T>

@@ -1399,13 +1399,13 @@ concept mhe_design = requires { typename mhe_runtime<design_t<Res>, T>::type; };
 template<const auto& Res, typename T>
     requires detail::mhe_design<Res, T>
 struct Law<Res, T> : detail::mhe_runtime<detail::design_t<Res>, T>::type {
-    using Runtime = detail::mhe_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as
-    static_assert(detail::member_law_runs<Res>());                       // a failed constexpr design does not compile: the error names its status
+    using Dense = detail::mhe_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as
+    static_assert(detail::member_law_runs<Res>());                     // a failed constexpr design does not compile: the error names its status
 
     /** @brief The design's estimator. */
-    constexpr Law() : Runtime{Res.template as<T>()} {}
+    constexpr Law() : Dense{Res.template as<T>()} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 } // namespace damp

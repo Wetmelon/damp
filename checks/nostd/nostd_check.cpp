@@ -50,7 +50,8 @@ static constinit LQR              lqr{kLqr.as<float>()};
 static constinit ESO              eso{kEso.as<float>()};
 static constinit PIDController    pid{kPid.as<float>()};
 static constinit LQG              lqg{kLqg.as<float>()};
-static constinit Law<kLqr, float> lqr_on_constants; // the same law, its gains constants of the type
+static constinit Law<kLqr, float>::Constant lqr_on_constants; // the same law, its gains constants of the type
+static constinit Law<kLqg, float>           lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
 
 } // namespace
 
@@ -60,6 +61,8 @@ int main() {
     (void)eso.step(0.1F, u);
     const float v = pid.step(1.0F, 0.0F);
     const float w = lqg.step(ColVec<1, float>{0.1F})(0, 0);
-    const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)));
+    const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F})(0, 0);
+    const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
+                 && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
     return ok ? 0 : 1;
 }

@@ -91,7 +91,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gain and re
     const auto& x = sskf.step(ColVec{2.0}, ColVec{0.0});
     CHECK(x[0] != 0.0);
 
-    sskf.set_gain(Matrix{{0.0}}); // open-loop (no correction)
+    CHECK(sskf.set_gain(Matrix{{0.0}})); // open-loop (no correction)
     sskf.reset(ColVec{0.0});
     sskf.predict(ColVec{0.0});
     sskf.update(ColVec{5.0});

@@ -73,6 +73,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp"       // IWYU pragma: export
 #include "damp/design/pole_placement.hpp" // design::place (dual placement)
 #include "damp/design/stability.hpp"
@@ -80,8 +81,7 @@
 #include "damp/estimation/kalman.hpp" // design::KalmanResult, a gain the observer runs
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/const_matrix.hpp" // ConstantObserver
-#include "damp/matrix/functions.hpp"    // mat::one_norm (κ₁(A))
+#include "damp/matrix/functions.hpp" // mat::one_norm (κ₁(A))
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/state_space.hpp"
@@ -548,13 +548,25 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 namespace detail {
 
-/** @brief Where a FixedGainObserver keeps its model and gain: in the object, any value at run time. */
+/** @brief Where a FixedGainObserver keeps its model and gain: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
 template<size_t NX, size_t NU, size_t NY, typename T>
 struct HeldObserver {
     static constexpr bool constant = false;  ///< The matrices are members
     using Model = StateSpace<NX, NU, NY, T>; ///< A, B, C, D and Ts
     using Gain = Matrix<NX, NY, T>;          ///< M
 };
+
+/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs: none but the two below. */
+template<typename R, size_t NX, size_t NU, size_t NY, size_t ND>
+inline constexpr bool observer_result_for = false;
+
+/** @brief design::kalman's of its sizes: its disturbance states, or any on an absolute observer (ND = 0). */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV, size_t NDR>
+inline constexpr bool observer_result_for<design::KalmanResult<NX, NU, NY, U, NW, NV, NDR>, NX, NU, NY, ND> = (ND == 0 || NDR == ND);
+
+/** @brief design::place_observer's of its sizes, without a disturbance. */
+template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV>
+inline constexpr bool observer_result_for<design::PlaceObserverResult<NX, NU, NY, U, NW, NV>, NX, NU, NY, ND> = (ND == 0);
 
 } // namespace detail
 
@@ -584,8 +596,17 @@ struct HeldObserver {
  *
  * The model is [x; d]: x the law's model (NXE states) and d the ND disturbance states.
  *
- * @p Store says where the model and gain live: members by default, or constants of the type in the
- * Law of a `constexpr` design, where an entry that is exactly 0 costs nothing.
+ * @p Store says where the model and gain live: dense members by default; on a `constexpr`
+ * design's Law<kRes, T> the nonzeros of the design's A, B, C, D and M as members
+ * (detail::MaskedObserver), and on its Law<kRes, T>::Constant as constants of the type
+ * (detail::ConstantObserver). Every product with them is masked by the design's zeros
+ * (detail::sparse_mul), so an entry that is exactly 0 is no code under any floating-point flags: a
+ * chain of integrators, a block-diagonal plant, a delay state, a measurement of one state.
+ *
+ * The gain retunes with set_gain(M), and a redesign of the same shape installs with
+ * set_gains(res), its model and gain: each refused (false, nothing changed) for an entry that is
+ * not finite, and on a masked store for a nonzero where the design has an exact 0. The estimate and
+ * the anchor stay.
  *
  * - ND = 0: the observer on the absolute state, and the input the plant holds (for the feedthrough).
  * - ND > 0: the observer holds @f$ [\hat x - x_a;\; \hat d - d_a] @f$, deviations from an anchor
@@ -629,12 +650,10 @@ public:
      * constant-evaluated; at run time it installs M = 0 and valid() = false.
      */
     template<typename U, size_t NW, size_t NV>
-        requires(ND == 0 && !Store::constant)
+        requires(ND == 0)
     constexpr FixedGainObserver(const design::PlaceObserverResult<NX, NU, NY, U, NW, NV>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : sys_(plant_of(result.sys)), valid_(usable(result.success, result.status, result.sys.Ts)) {
-        if (valid_) {
-            M_ = result.M.template as<T>();
-        }
+        : valid_(usable(result.success, result.status, result.sys.Ts)) {
+        take(result.sys, result.M);
     }
 
     /**
@@ -645,13 +664,10 @@ public:
      * constant-evaluated; at run time it installs M = 0 and valid() = false.
      */
     template<typename U, size_t NW, size_t NV, size_t NDR>
-        requires(!Store::constant)
     constexpr FixedGainObserver(const design::KalmanResult<NX, NU, NY, U, NW, NV, NDR>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : sys_(plant_of(result.sys)), valid_(usable(result.success, result.status, result.sys.Ts)) {
+        : valid_(usable(result.success, result.status, result.sys.Ts)) {
         static_assert(ND == 0 || NDR == ND, "The anchor's disturbance states are the design's.");
-        if (valid_) {
-            M_ = result.M.template as<T>();
-        }
+        take(result.sys, result.M);
     }
 
     /**
@@ -664,18 +680,16 @@ public:
     template<size_t NW, size_t NV>
         requires(!Store::constant)
     constexpr FixedGainObserver(const StateSpace<NX, NU, NY, T, NW, NV>& model, const Matrix<NX, NY, T>& M, const ColVec<NX, T>& x0 = ColVec<NX, T>{})
-        : sys_(plant_of(model)), x_(x0), valid_(usable(true, design::DesignStatus::ok, model.Ts)) {
-        if (valid_) {
-            M_ = M;
-        }
+        : x_(x0), valid_(usable(true, design::DesignStatus::ok, model.Ts)) {
+        take(model, M);
     }
 
-    /** @brief The same observer in another scalar. */
-    template<typename U>
-        requires(!Store::constant)
-    constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND>& other) // NOLINT(google-explicit-constructor): a scalar conversion
-        : sys_(other.sys_.template as<T>()),
-          M_(other.M_.template as<T>()),
+    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Constant onto dense members. */
+    template<typename U, typename S>
+        requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T>>)
+    constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
+        : sys_(other.model().template as<T>()),
+          M_(other.gain().template as<T>()),
           x_(other.x_.template as<T>()),
           innov_(other.innov_.template as<T>()),
           u_prev_(other.u_prev_.template as<T>()),
@@ -742,11 +756,7 @@ public:
         anchor_.x = x_t;
         anchor_.u = u_t;
         anchor_.d = d_hat;
-        if constexpr (Store::constant) {
-            anchor_.drift = ColVec<NXE, T>((Store::law_A * x_ref) + (Store::law_B * u_ref) - x_ref);
-        } else {
-            anchor_.drift = ColVec<NXE, T>((sys_.A.template block<NXE, NXE>(0, 0) * x_ref) + (sys_.B.template block<NXE, NU>(0, 0) * u_ref) - x_ref);
-        }
+        anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
     }
 
     /** @brief The stored state [x; d] the command decided now acts on: a deviation from the anchor when ND > 0, the absolute state when ND = 0. */
@@ -795,17 +805,19 @@ public:
         return anchor_.d;
     }
 
-    /** @brief The observer's model (A, B, C, D and Ts). */
-    [[nodiscard]] constexpr const StateSpace<NX, NU, NY, T>& model() const {
+    /** @brief The observer's model (A, B, C, D and Ts), dense. */
+    [[nodiscard]] constexpr StateSpace<NX, NU, NY, T> model() const {
         if constexpr (Store::constant) {
             return Store::model;
-        } else {
+        } else if constexpr (damp::is_same_v<typename Store::Model, StateSpace<NX, NU, NY, T>>) {
             return sys_;
+        } else {
+            return sys_.dense();
         }
     }
 
-    /** @brief The innovation gain M (MATLAB®'s Mx); the predictor gain is A M. */
-    [[nodiscard]] constexpr const Matrix<NX, NY, T>& gain() const { return M_; }
+    /** @brief The innovation gain M (MATLAB®'s Mx), dense; the predictor gain is A M. */
+    [[nodiscard]] constexpr Matrix<NX, NY, T> gain() const { return detail::dense_of(M_); }
 
     /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0). */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
@@ -832,11 +844,48 @@ public:
         x_.template segment<ND>(NXE) = ColVec<ND, T>(lim.saturate(disturbance_estimate()) - anchor_.d);
     }
 
-    /** @brief Replace the innovation gain M. */
-    constexpr void set_gain(const Matrix<NX, NY, T>& M_new)
+    /**
+     * @brief Replace the innovation gain M: a new noise or new poles on the same model
+     *
+     * Refused (false, nothing changed) when an entry of @p M_new is not finite, and on a
+     * `constexpr` design's Law<kRes, T>, whose M holds the design's nonzeros only, when @p M_new
+     * needs a nonzero where the design's M is exactly 0 (a delay state's row: no reading reaches
+     * it). Law<kRes, T>::Constant has no set_gain.
+     */
+    [[nodiscard]] constexpr bool set_gain(const Matrix<NX, NY, T>& M_new)
         requires(!Store::constant)
     {
-        M_ = M_new;
+        if (!detail::store_admits<typename Store::Gain>(M_new)) {
+            return false;
+        }
+        M_ = typename Store::Gain(M_new);
+        return true;
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: the model and the innovation gain of
+     *        @p result, design::kalman's or design::place_observer's (any scalar)
+     *
+     * For a plant re-identified, or a noise retuned, at run time. The estimate, the anchor and the
+     * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
+     * that is not finite, and on a `constexpr` design's Law<kRes, T> a nonzero where its design has
+     * an exact 0. An observer that was not valid() is valid after one it takes.
+     */
+    template<typename R>
+        requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND>)
+    [[nodiscard]] constexpr bool set_gains(const R& result) {
+        if (!result.success || !damp::finite_positive(result.sys.Ts)) {
+            return false;
+        }
+        const StateSpace<NX, NU, NY, T> model = plant_of(result.sys);
+        const Matrix<NX, NY, T>         gain = result.M.template as<T>();
+        if (!model_admits(model) || !detail::store_admits<typename Store::Gain>(gain)) {
+            return false;
+        }
+        sys_ = model_store(model);
+        M_ = typename Store::Gain(gain);
+        valid_ = true;
+        return true;
     }
 
     /** @brief Forget the applied input; the estimate and its anchor are left in place. */
@@ -862,6 +911,58 @@ public:
 private:
     template<size_t, size_t, size_t, typename, size_t, typename>
     friend class FixedGainObserver;
+
+    /** @brief Whether every entry of @p model has a place in the model's store: finite, and on a masked store zero off its masks. */
+    [[nodiscard]] static constexpr bool model_admits(const StateSpace<NX, NU, NY, T>& model) {
+        using M = typename Store::Model;
+        return detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().A)>>(model.A)
+            && detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().B)>>(model.B)
+            && detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().C)>>(model.C)
+            && detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().D)>>(model.D);
+    }
+
+    /** @brief @p model in the model's store: itself, or its nonzeros on a masked store (which model_admits checks it fits). */
+    [[nodiscard]] static constexpr typename Store::Model model_store(const StateSpace<NX, NU, NY, T>& model)
+        requires(!Store::constant)
+    {
+        if constexpr (damp::is_same_v<typename Store::Model, StateSpace<NX, NU, NY, T>>) {
+            return model;
+        } else {
+            return typename Store::Model(model);
+        }
+    }
+
+    /**
+     * @brief A design's model and gain into the stores (nothing on a constant store, whose are the
+     *        type's): on dense members the model always and the gain when the design runs; on a
+     *        masked store both only when they fit its masks, which leaves the observer invalid
+     *        otherwise and does not compile when constant-evaluated
+     */
+    template<typename U, size_t NW, size_t NV>
+    constexpr void take(const StateSpace<NX, NU, NY, U, NW, NV>& sys, const Matrix<NX, NY, U>& M) {
+        if constexpr (!Store::constant) {
+            const StateSpace<NX, NU, NY, T> model = plant_of(sys);
+            const Matrix<NX, NY, T>         gain = M.template as<T>();
+            if constexpr (detail::is_masked_matrix<typename Store::Gain>) {
+                const bool fits = model_admits(model) && Store::Gain::fits(gain);
+                if (valid_ && !fits && damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a matrix the Law's store has no place for
+                }
+                valid_ = valid_ && fits;
+                if (fits) {
+                    sys_ = model_store(model);
+                }
+            } else {
+                sys_ = model_store(model); // moved in: a copy assignment's self-test compares addresses, which g++ cannot evaluate on a `constinit` observer under construction
+            }
+            if (valid_) {
+                M_ = typename Store::Gain(gain);
+            }
+        } else {
+            static_cast<void>(sys);
+            static_cast<void>(M);
+        }
+    }
 
     struct Anchor {
         ColVec<NXE, T> x{};     ///< x_a: the steady-state target the estimate is relative to
@@ -920,17 +1021,16 @@ private:
 namespace detail {
 
 /**
- * @brief An observer's matrices as constants of the type: the store of the FixedGainObserver in a
- *        `constexpr` design's Law.
+ * @brief An observer design's matrices in the runtime's scalar: what the stores of its
+ *        Law<kRes, T> and Law<kRes, T>::Constant take their structure from (their exact zeros) and,
+ *        for the constant one, their values
  *
  * @tparam Res A design with static storage, `constexpr`: an observer's (KalmanResult,
  *             PlaceObserverResult) or a law's, its `.kalman`
  * @tparam T   The runtime scalar
- * @tparam NXE The states before the disturbance
  */
-template<const auto& Res, typename T, size_t NXE>
-struct ConstantObserver {
-    static constexpr bool constant = true;               ///< The matrices are constants of the type
+template<const auto& Res, typename T>
+struct ObserverMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto filter = [] {
         if constexpr (requires { design.kalman; }) {
@@ -939,54 +1039,107 @@ struct ConstantObserver {
             return design;
         }
     }(); ///< The observer's half of it
-    static constexpr auto                kA = filter.sys.A;                         ///< A
-    static constexpr auto                kB = filter.sys.B;                         ///< B
-    static constexpr auto                kC = filter.sys.C;                         ///< C
-    static constexpr auto                kD = filter.sys.D;                         ///< D
-    static constexpr auto                kM = filter.M;                             ///< M
-    static constexpr size_t              NX = decltype(kA)::rows();                 ///< States
-    static constexpr size_t              NU = decltype(kB)::cols();                 ///< Inputs
-    static constexpr size_t              NY = decltype(kC)::rows();                 ///< Outputs
-    static constexpr Matrix<NXE, NXE, T> kLawA = kA.template block<NXE, NXE>(0, 0); ///< A on the law's model
-    static constexpr Matrix<NXE, NU, T>  kLawB = kB.template block<NXE, NU>(0, 0);  ///< B on the law's model
+    static constexpr auto   kA = filter.sys.A;         ///< A
+    static constexpr auto   kB = filter.sys.B;         ///< B
+    static constexpr auto   kC = filter.sys.C;         ///< C
+    static constexpr auto   kD = filter.sys.D;         ///< D
+    static constexpr auto   kM = filter.M;             ///< M
+    static constexpr size_t NX = decltype(kA)::rows(); ///< States
+    static constexpr size_t NU = decltype(kB)::cols(); ///< Inputs
+    static constexpr size_t NY = decltype(kC)::rows(); ///< Outputs
+    using Plant = StateSpace<NX, NU, NY, T>;           ///< The model as model() reports it
+};
+
+/**
+ * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>: the nonzeros of
+ *        the design's A, B, C, D and M as members, every product masked by the design's zeros
+ *
+ * A chain of integrators, a block-diagonal plant, a delay state's row of A and M (no reading
+ * reaches it), a measurement of a single state and a D = 0 are no code and no storage. set_gain and
+ * set_gains replace the values within that structure.
+ *
+ * @tparam NXE The states before the disturbance
+ */
+template<const auto& Res, typename T, size_t NXE>
+struct MaskedObserver : ObserverMatrices<Res, T> {
+    using Matrices = ObserverMatrices<Res, T>; ///< The design's matrices
+    static constexpr bool constant = false;    ///< The values are members
+
+    /** @brief A, B, C and D on the design's nonzeros, and Ts, by the names the observer reads them under. */
+    struct Model {
+        [[no_unique_address]] MaskedOf<Matrices::kA> A{};  ///< A
+        [[no_unique_address]] MaskedOf<Matrices::kB> B{};  ///< B
+        [[no_unique_address]] MaskedOf<Matrices::kC> C{};  ///< C
+        [[no_unique_address]] MaskedOf<Matrices::kD> D{};  ///< D
+        T                                            Ts{}; ///< [s] The sample time
+
+        constexpr Model() = default;
+
+        /** @brief From a dense model that fits the masks (FixedGainObserver checks it first). */
+        constexpr explicit Model(const typename Matrices::Plant& s) : A(s.A), B(s.B), C(s.C), D(s.D), Ts(s.Ts) {}
+
+        /** @brief The model, dense. */
+        [[nodiscard]] constexpr typename Matrices::Plant dense() const { return {.A = A.to_matrix(), .B = B.to_matrix(), .C = C.to_matrix(), .D = D.to_matrix(), .Ts = Ts}; }
+    };
+    using Gain = MaskedOf<Matrices::kM>; ///< M
+};
+
+/**
+ * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>::Constant: the
+ *        same structure, the nonzeros constants of the type
+ *
+ * @tparam NXE The states before the disturbance
+ */
+template<const auto& Res, typename T, size_t NXE>
+struct ConstantObserver : ObserverMatrices<Res, T> {
+    using Matrices = ObserverMatrices<Res, T>; ///< The design's matrices
+    static constexpr bool constant = true;     ///< The matrices are constants of the type
 
     /** @brief A, B, C and D, by the names the observer reads them under. */
     struct Model {
-        static constexpr ConstMatrix<kA> A{}; ///< A
-        static constexpr ConstMatrix<kB> B{}; ///< B
-        static constexpr ConstMatrix<kC> C{}; ///< C
-        static constexpr ConstMatrix<kD> D{}; ///< D
+        static constexpr ConstantMasked<Matrices::kA> A{}; ///< A
+        static constexpr ConstantMasked<Matrices::kB> B{}; ///< B
+        static constexpr ConstantMasked<Matrices::kC> C{}; ///< C
+        static constexpr ConstantMasked<Matrices::kD> D{}; ///< D
     };
-    using Gain = ConstMatrix<kM>; ///< M
+    using Gain = ConstantMasked<Matrices::kM>; ///< M
 
-    static constexpr ConstMatrix<kLawA> law_A{};                                                        ///< A on the law's model
-    static constexpr ConstMatrix<kLawB> law_B{};                                                        ///< B on the law's model
-    static constexpr StateSpace         model{.A = kA, .B = kB, .C = kC, .D = kD, .Ts = filter.sys.Ts}; ///< What model() reads
+    static constexpr typename Matrices::Plant model{.A = Matrices::kA, .B = Matrices::kB, .C = Matrices::kC, .D = Matrices::kD, .Ts = Matrices::filter.sys.Ts}; ///< What model() reads
 };
 
 /** @brief The runtime an observer design runs as: none for anything else. */
 template<const auto& Res, typename T, typename R = detail::design_t<Res>>
 struct observer_runtime {};
 
-/** @brief design::kalman: the observer and its disturbance. */
+/** @brief design::kalman: the observer and its disturbance, on dense members or on the design's nonzeros. */
 template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND>
 struct observer_runtime<Res, T, design::KalmanResult<NX, NU, NY, U, NW, NV, ND>> {
-    using type = FixedGainObserver<NX, NU, NY, T, ND>;                                            ///< With members
-    using on_constants = FixedGainObserver<NX, NU, NY, T, ND, ConstantObserver<Res, T, NX - ND>>; ///< On the design's constants
+    using type = FixedGainObserver<NX, NU, NY, T, ND>;                                            ///< On dense members
+    using masked = FixedGainObserver<NX, NU, NY, T, ND, MaskedObserver<Res, T, NX - ND>>;         ///< On the design's nonzeros, as members
+    using on_constants = FixedGainObserver<NX, NU, NY, T, ND, ConstantObserver<Res, T, NX - ND>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief design::place_observer: no disturbance. */
 template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV>
 struct observer_runtime<Res, T, design::PlaceObserverResult<NX, NU, NY, U, NW, NV>> {
-    using type = FixedGainObserver<NX, NU, NY, T>;                                          ///< With members
-    using on_constants = FixedGainObserver<NX, NU, NY, T, 0, ConstantObserver<Res, T, NX>>; ///< On the design's constants
+    using type = FixedGainObserver<NX, NU, NY, T>;                                          ///< On dense members
+    using masked = FixedGainObserver<NX, NU, NY, T, 0, MaskedObserver<Res, T, NX>>;         ///< On the design's nonzeros, as members
+    using on_constants = FixedGainObserver<NX, NU, NY, T, 0, ConstantObserver<Res, T, NX>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief The recursive filter a design also runs as, named Law<kRes, T>::Recursive: none but design::kalman's. */
 template<const auto& Res, typename T, bool OnConstants, typename R = detail::design_t<Res>>
 struct recursive_filter_of {};
 
-/** @brief design::kalman: the KalmanFilter of the same model and noise, on the design's constants when it is `constexpr`. */
+/**
+ * @brief design::kalman: the KalmanFilter of the same model and noise, on the design's constants
+ *        when it is `constexpr`
+ *
+ * The recursive filter has no set_gains (its gain comes from P every tick) and nothing that sets
+ * its model, so on a `constexpr` design its model and noise are constants of the type on
+ * Law<kRes, T> and Law<kRes, T>::Constant alike, the model's products masked by the design's
+ * zeros; its covariance is dense.
+ */
 template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND>
 struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY, U, NW, NV, ND>> {
     /** @brief The recursive filter of the same design: P propagates every tick, from the design's steady state on constants. */
@@ -997,45 +1150,65 @@ struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY,
 template<const auto& Res, typename T>
 concept observer_design = requires { typename observer_runtime<Res, T>::type; };
 
+/** @brief Law<kRes, T>::Constant of a `constexpr` observer design: the observer on the design's constants, and its recursive filter. */
+template<const auto& Res, typename T>
+struct ConstantObserverLaw : ConstantLaw<Res, typename observer_runtime<Res, T>::on_constants>, recursive_filter_of<Res, T, true> {
+    using ConstantLaw<Res, typename observer_runtime<Res, T>::on_constants>::operator=;
+};
+
 } // namespace detail
 
-/** @brief Law<kRes, T> of an observer design (design::kalman, design::place_observer) initialized at start-up: the FixedGainObserver it runs as, default-constructed from the design. A runtime of the same shape assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of an observer design (design::kalman, design::place_observer) initialized at
+ *        start-up: the FixedGainObserver it runs as on dense members, the same type as its ::Dense. A
+ *        runtime of the same shape assigned replaces it; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::observer_design<Res, T>
 struct Law<Res, T> : detail::observer_runtime<Res, T>::type, detail::recursive_filter_of<Res, T, false> {
-    using Runtime = detail::observer_runtime<Res, T>::type; ///< The runtime the design runs as
+    using Dense = detail::observer_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
+    using Constant = detail::StartUpConstant<Res>;        ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's observer. */
-    constexpr Law() : Runtime{Res.template as<T>()} {}
+    constexpr Law() : Dense{Res.template as<T>()} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
-/** @brief Law<kRes, T> of a `constexpr` observer design: the same FixedGainObserver on the design's matrices as constants of the type. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` observer design: the FixedGainObserver on the nonzeros of the
+ *        design's A, B, C, D and M, as members
+ *
+ * Every product is masked by the design's zeros, so a zero is no code and no storage under any
+ * floating-point flags. set_gain(M) and set_gains(res) retune it within that structure, refused
+ * (false, nothing changed) for a nonzero where the design has an exact 0 or an entry that is not
+ * finite. A failed or continuous design does not compile wherever the Law is declared.
+ *
+ * Nothing is assigned to it. Beside it, `Law<kRes, T>::Constant` holds the same nonzeros as
+ * constants of the type (no RAM for them, no set_gain), and `Law<kRes, T>::Dense` is the
+ * FixedGainObserver on dense members, which any design of the shape fits. On design::kalman,
+ * `Law<kRes, T>::Recursive` (and `::Constant::Recursive`) is the KalmanFilter of the same model and
+ * noise, on the design's constants.
+ */
 template<const auto& Res, typename T>
     requires(detail::observer_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::observer_runtime<Res, T>::on_constants, detail::recursive_filter_of<Res, T, true> {
-    using Runtime = detail::observer_runtime<Res, T>::type; ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::observer_runtime<Res, T>::masked, detail::recursive_filter_of<Res, T, true> {
+    using Base = detail::observer_runtime<Res, T>::masked; ///< The observer on the design's nonzeros, as members
+    using Constant = detail::ConstantObserverLaw<Res, T>;  ///< The same structure, the nonzeros constants of the type
+    using Dense = detail::observer_runtime<Res, T>::type;  ///< The observer on dense members: the type of a member a redesign assigns
 
-    /** @brief The design's observer. A failed or continuous design does not compile: the error names its status. */
-    constexpr Law() { static_assert(usable()); }
+    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.sys.Ts)); // a failed or continuous design does not compile: the error names its status
 
-    /** @brief There is nothing to replace: the design is in the type. */
+    /** @brief The design's observer. */
+    constexpr Law() : Base{Res} {}
+
+    /** @brief Nothing replaces the design's structure: new gains are a set_gain or a set_gains. */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr design's: its matrices are constants of the type, so there is nothing to replace. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr observer design's, on its nonzeros: retune it with set_gain(M) or set_gains(res), which keep its zeros. A member a redesign assigns, or one that needs a new nonzero, is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
-    }
-
-private:
-    [[nodiscard]] static consteval bool usable() {
-        const bool ok = Res.success && Res.sys.Ts > decltype(Res.sys.Ts){0};
-        if (!ok) {
-            detail::refuse_failed_design(Res.success ? design::DesignStatus::invalid_sample_time : Res.status);
-        }
-        return ok;
     }
 };
 
@@ -1052,21 +1225,39 @@ struct HeldReducedObserver {
     using Tinv = Matrix<NX, NX, T>;         ///< T⁻¹
 };
 
-/** @brief A reduced observer's maps as constants of the type. */
+/** @brief A `constexpr` reduced observer design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
 template<const auto& Res, typename T>
-struct ConstantReducedObserver {
-    static constexpr bool constant = true;               ///< The matrices are constants of the type
+struct ReducedObserverMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto kF = design.F;                 ///< F
     static constexpr auto kL = design.L;                 ///< L
     static constexpr auto kGy = design.Gy;               ///< G_y
     static constexpr auto kGu = design.Gu;               ///< G_u
     static constexpr auto kTinv = design.Tinv;           ///< T⁻¹
-    using F = ConstMatrix<kF>;                           ///< F
-    using L = ConstMatrix<kL>;                           ///< L
-    using Gy = ConstMatrix<kGy>;                         ///< G_y
-    using Gu = ConstMatrix<kGu>;                         ///< G_u
-    using Tinv = ConstMatrix<kTinv>;                     ///< T⁻¹
+};
+
+/** @brief A reduced observer's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
+template<const auto& Res, typename T>
+struct MaskedReducedObserver : ReducedObserverMatrices<Res, T> {
+    using Matrices = ReducedObserverMatrices<Res, T>; ///< The design's maps
+    static constexpr bool constant = false;           ///< The values are members
+    using F = MaskedOf<Matrices::kF>;                 ///< F
+    using L = MaskedOf<Matrices::kL>;                 ///< L
+    using Gy = MaskedOf<Matrices::kGy>;               ///< G_y
+    using Gu = MaskedOf<Matrices::kGu>;               ///< G_u
+    using Tinv = MaskedOf<Matrices::kTinv>;           ///< T⁻¹
+};
+
+/** @brief A reduced observer's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
+template<const auto& Res, typename T>
+struct ConstantReducedObserver : ReducedObserverMatrices<Res, T> {
+    using Matrices = ReducedObserverMatrices<Res, T>; ///< The design's maps
+    static constexpr bool constant = true;            ///< The matrices are constants of the type
+    using F = ConstantMasked<Matrices::kF>;           ///< F
+    using L = ConstantMasked<Matrices::kL>;           ///< L
+    using Gy = ConstantMasked<Matrices::kGy>;         ///< G_y
+    using Gu = ConstantMasked<Matrices::kGu>;         ///< G_u
+    using Tinv = ConstantMasked<Matrices::kTinv>;     ///< T⁻¹
 };
 
 } // namespace detail
@@ -1096,22 +1287,46 @@ public:
      *
      * A failed or continuous design is ill-formed under constant evaluation, as for FixedGainObserver.
      * At run time it leaves the observer inert (zero matrices, a zero estimate) and valid() false,
-     * instead of stepping a continuous F as if it were a discrete transition.
+     * instead of stepping a continuous F as if it were a discrete transition. On a `constexpr`
+     * design's Law<kRes, T> the maps hold the design's nonzeros; on its ::Constant they are the
+     * type's, and nothing is taken.
      */
     template<typename U>
-        requires(!Store::constant)
     constexpr ReducedOrderObserver(const design::ReducedOrderObserverResult<NX, NU, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(result.success && damp::finite_positive(result.Ts)) {
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed or continuous design does not compile
         }
-        if (valid_) {
-            F_ = result.F.template as<T>();
-            L_ = result.L.template as<T>();
-            Gy_ = result.Gy.template as<T>();
-            Gu_ = result.Gu.template as<T>();
-            Tinv_ = result.Tinv.template as<T>();
+        if constexpr (!Store::constant) {
+            if (valid_ && !admits(result)) {
+                valid_ = false;
+                if (damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a map the Law's store has no place for
+                }
+            }
+            if (valid_) {
+                install(result);
+            }
         }
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: every map of @p result (any scalar)
+     *
+     * The internal state, the estimate and the held reading stay. Refused (false, nothing changed)
+     * for a failed or continuous design, an entry that is not finite, and on a `constexpr`
+     * design's Law<kRes, T> a nonzero where its design has an exact 0. Law<kRes, T>::Constant has no
+     * set_gains.
+     */
+    template<typename U>
+        requires(!Store::constant)
+    [[nodiscard]] constexpr bool set_gains(const design::ReducedOrderObserverResult<NX, NU, U>& result) {
+        if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
+            return false;
+        }
+        install(result);
+        valid_ = true;
+        return true;
     }
 
     /**
@@ -1173,6 +1388,27 @@ public:
     constexpr void set_internal_state(size_t i, T value) { z_[i] = value; }
 
 private:
+    /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
+    template<typename U>
+    [[nodiscard]] static constexpr bool admits(const design::ReducedOrderObserverResult<NX, NU, U>& result) {
+        return detail::store_admits<typename Store::F>(result.F.template as<T>()) && detail::store_admits<typename Store::L>(result.L.template as<T>())
+            && detail::store_admits<typename Store::Gy>(result.Gy.template as<T>()) && detail::store_admits<typename Store::Gu>(result.Gu.template as<T>())
+            && detail::store_admits<typename Store::Tinv>(result.Tinv.template as<T>());
+    }
+
+    /** @brief @p result's maps into the stores, which admits() has checked they fit. */
+    template<typename U>
+    constexpr void install(const design::ReducedOrderObserverResult<NX, NU, U>& result)
+        requires(!Store::constant)
+    {
+        using FMap = typename Store::F; // never Store::F( : Arduino defines F() as a macro
+        F_ = FMap(result.F.template as<T>());
+        L_ = typename Store::L(result.L.template as<T>());
+        Gy_ = typename Store::Gy(result.Gy.template as<T>());
+        Gu_ = typename Store::Gu(result.Gu.template as<T>());
+        Tinv_ = typename Store::Tinv(result.Tinv.template as<T>());
+    }
+
     [[no_unique_address]] typename Store::F    F_{};
     [[no_unique_address]] typename Store::L    L_{};
     [[no_unique_address]] typename Store::Gy   Gy_{};
@@ -1210,11 +1446,12 @@ namespace detail {
 template<const auto& Res, typename T, typename R = detail::design_t<Res>>
 struct reduced_observer_runtime {};
 
-/** @brief design::reduced_order_observer: with members, or on its constants. */
+/** @brief design::reduced_order_observer: on dense members, or on the design's nonzeros. */
 template<const auto& Res, typename T, size_t NX, size_t NU, typename U>
 struct reduced_observer_runtime<Res, T, design::ReducedOrderObserverResult<NX, NU, U>> {
-    using type = ReducedOrderObserver<NX, NU, T>;                                          ///< With members
-    using on_constants = ReducedOrderObserver<NX, NU, T, ConstantReducedObserver<Res, T>>; ///< On the design's constants
+    using type = ReducedOrderObserver<NX, NU, T>;                                          ///< On dense members
+    using masked = ReducedOrderObserver<NX, NU, T, MaskedReducedObserver<Res, T>>;         ///< On the design's nonzeros, as members
+    using on_constants = ReducedOrderObserver<NX, NU, T, ConstantReducedObserver<Res, T>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief A reduced-observer design. */
@@ -1223,25 +1460,51 @@ concept reduced_observer_design = requires { typename reduced_observer_runtime<R
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a design::reduced_order_observer initialized at start-up: the ReducedOrderObserver it runs as. A runtime of the same shape assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of a design::reduced_order_observer initialized at start-up: the
+ *        ReducedOrderObserver it runs as on dense members, the same type as its ::Dense. A runtime
+ *        of the same shape assigned replaces it; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::reduced_observer_design<Res, T>
 struct Law<Res, T> : detail::reduced_observer_runtime<Res, T>::type {
-    using Runtime = detail::reduced_observer_runtime<Res, T>::type; ///< The runtime the design runs as
+    using Dense = detail::reduced_observer_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
+    using Constant = detail::StartUpConstant<Res>;                ///< Refused where it is used: maps made at start-up are not constants of a type
 
     /** @brief The design's observer. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
-/** @brief Law<kRes, T> of a `constexpr` design::reduced_order_observer: the same observer on the design's matrices as constants of the type. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` design::reduced_order_observer: the observer on the nonzeros
+ *        of the design's maps, as members, which set_gains replaces within that structure
+ *
+ * `Law<kRes, T>::Constant` holds the same nonzeros as constants of the type; `Law<kRes, T>::Dense`
+ * is the observer on dense members. A failed or continuous design does not compile wherever the
+ * Law is declared, and nothing is assigned to it.
+ */
 template<const auto& Res, typename T>
     requires(detail::reduced_observer_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::reduced_observer_runtime<Res, T>::on_constants {
-    using Runtime = detail::reduced_observer_runtime<Res, T>::type; ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::reduced_observer_runtime<Res, T>::masked {
+    using Base = detail::reduced_observer_runtime<Res, T>::masked;                                              ///< The observer on the design's nonzeros, as members
+    using Constant = detail::ConstantLaw<Res, typename detail::reduced_observer_runtime<Res, T>::on_constants>; ///< The same structure, the nonzeros constants of the type
+    using Dense = detail::reduced_observer_runtime<Res, T>::type;                                               ///< The observer on dense members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+
+    /** @brief The design's observer. */
+    constexpr Law() : Base{Res} {}
+
+    /** @brief Nothing replaces the design's structure: new maps are a set_gains. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
+    constexpr Law& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr reduced observer design's, on its nonzeros: retune it with set_gains(res), which keeps its zeros. A member a redesign assigns, or one that needs a new nonzero, is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
 } // namespace damp

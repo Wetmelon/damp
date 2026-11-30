@@ -3543,7 +3543,7 @@ namespace detail {
 template<typename R, typename T>
 struct mpc_runtime {};
 
-/** @brief design::mpc runs as MPC: on the measured state, or with its filter, on members or on the design's constants. */
+/** @brief design::mpc runs as MPC: on the measured state, or with its filter, on dense members or on the design's nonzeros (members, or constants of the type). */
 template<typename Art, typename Kalman, typename Target, size_t NRU, size_t NH, typename T>
 struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NRU, NH>, T> {
     /** @brief The design's MPC with the estimator @p Estimator. */
@@ -3564,45 +3564,97 @@ struct mpc_runtime<design::MPCResult<Art, Kalman, Target, NRU, NH>, T> {
         NH,
         Art::ndu,
         Estimator>;
-    using type = with<runtime_estimator_t<Kalman, T>>;                      ///< MPC, its filter's matrices members
-    static constexpr bool filtered = !damp::is_same_v<Kalman, NoEstimator>; ///< Whether it has a filter, which can run on the design's constants
+    using type = with<runtime_estimator_t<Kalman, T>>;                      ///< MPC, its filter's matrices dense members
+    static constexpr bool filtered = !damp::is_same_v<Kalman, NoEstimator>; ///< Whether it has a filter, which can run on the design's nonzeros
     template<const auto& Res>
-    using on_constants = with<typename observer_runtime<Res, T, Kalman>::on_constants>; ///< MPC with its filter on the design's constants
+    using masked = with<typename observer_runtime<Res, T, Kalman>::masked>; ///< MPC with its filter on the design's nonzeros, as members
+    template<const auto& Res>
+    using on_constants = with<typename observer_runtime<Res, T, Kalman>::on_constants>; ///< MPC with its filter on the design's nonzeros, as constants of the type
+};
+
+/**
+ * @brief Law<kRes, T>::Constant of a `constexpr` MPC design with a filter: the MPC with its filter on
+ *        the design's nonzeros as constants of the type, its QP data members, and nothing assigned
+ *        to it
+ */
+template<const auto& Res, typename Base, typename T>
+struct ConstantMPCLaw : Base {
+    /** @brief The design's law. */
+    constexpr ConstantMPCLaw() : Base{Res.template as<T>()} {}
+
+    /** @brief There is nothing to replace: the filter is in the type. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantMPCLaw>)
+    constexpr ConstantMPCLaw& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant of an MPC: its filter's matrices are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them through its estimator; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
 /** @brief An MPC design. */
 template<const auto& Res, typename T>
 concept mpc_design = requires { typename mpc_runtime<detail::design_t<Res>, T>::type; };
 
-/** @brief An MPC design with a filter, which can run on the design's constants. */
+/** @brief An MPC design with a filter, which can run on the design's nonzeros. */
 template<const auto& Res, typename T>
 concept filtered_mpc_design = mpc_design<Res, T> && mpc_runtime<detail::design_t<Res>, T>::filtered;
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a `constexpr` MPC design with a filter: the same law, its filter on the design's matrices as constants of the type. The QP's data stays in members: set_limits rewrites it. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` MPC design with a filter: the MPC with its filter on the
+ *        nonzeros of the design's model and gain, as members
+ *
+ * The QP's data is dense, and stays in members: set_limits rewrites it. The filter's products are
+ * masked by the design's zeros (detail::sparse_mul), and its gain and model retune through
+ * `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.kalman)`, within that structure. A
+ * failed design does not compile wherever the Law is declared, and nothing is assigned to it. Beside
+ * it, `Law<kRes, T>::Constant` holds the filter's nonzeros as constants of the type, and
+ * `Law<kRes, T>::Dense` is the MPC with its filter on dense members, which any design of the shape
+ * fits.
+ */
 template<const auto& Res, typename T>
     requires(detail::filtered_mpc_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res> {
-    using Base = detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>; ///< The runtime on constants
-    using Runtime = detail::mpc_runtime<detail::design_t<Res>, T>::type;                    ///< The runtime with members: the type of a member a redesign assigns
-    static_assert(detail::constant_design_runs(Res.success, Res.status));                   // a failed design does not compile: the error names its status
+struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res> {
+    using Base = detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res>;                                                    ///< The MPC, its filter on the design's nonzeros as members
+    using Constant = detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T>; ///< The same, the filter's nonzeros constants of the type
+    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                                                   ///< The MPC, its filter on dense members: the type of a member a redesign assigns
+    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                                // a failed design does not compile: the error names its status
 
     /** @brief The design's law. */
     constexpr Law() : Base{Res.template as<T>()} {}
+
+    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gain or set_gains. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
+    constexpr Law& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr MPC design's, its filter on its nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.kalman). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
-/** @brief Law<kRes, T> of an MPC design: its MPC, default-constructed from the design. A failed `constexpr` design does not compile, as with a filter. */
+/**
+ * @brief Law<kRes, T> of an MPC design on the measured state, or of one initialized at start-up:
+ *        its MPC on members, the same type as its ::Dense, which a runtime of the same shape
+ *        assigned replaces. A failed `constexpr` design does not compile, as with a filter.
+ *
+ * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
+ * that set_limits rewrites, so its ::Constant is this Law. A design initialized at start-up has no
+ * ::Constant.
+ */
 template<const auto& Res, typename T>
     requires detail::mpc_design<Res, T>
 struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::type {
-    using Runtime = detail::mpc_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as
-    static_assert(detail::member_law_runs<Res>());                       // a failed constexpr design does not compile: the error names its status
+    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                     ///< The runtime the design runs as: members
+    using Constant = damp::conditional_t<detail::constant_design<Res>, Law, detail::StartUpConstant<Res>>; ///< This Law on the measured state; refused for a design made at start-up
+    static_assert(detail::member_law_runs<Res>());                                                         // a failed constexpr design does not compile: the error names its status
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res.template as<T>()} {}
+    constexpr Law() : Dense{Res.template as<T>()} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 } // namespace damp

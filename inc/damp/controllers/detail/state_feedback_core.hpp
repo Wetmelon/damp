@@ -19,6 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -35,18 +36,18 @@ namespace detail {
  *        command held for the next predict, and with an estimator the measurement held from the
  *        last update (NYH = NY; 0: none). Their limits are the law's (StateFeedbackLimits::integral).
  */
-template<size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>>
+template<size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>, typename UnwindMatrix = Matrix<NI, NU, T>>
 struct IntegralAction {
     using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, OffSlot::held_y>;
 
-    ColVec<NI, T>                   xi{};     ///< Integral of the tracking error
-    [[no_unique_address]] CiMatrix  Ci{};     ///< Integrated outputs: e = r − Ci·(measurement)
-    [[no_unique_address]] CiuMatrix Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input
-    T                               step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
-    ColVec<NI, T>                   e{};      ///< Error held from control for the next predict, before the input's feedthrough
-    [[no_unique_address]] HeldY     y{};      ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                   asked{};  ///< The law's last command before its limits: what the applied input is compared with
-    Matrix<NI, NU, T>               unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess
+    ColVec<NI, T>                      xi{};     ///< Integral of the tracking error
+    [[no_unique_address]] CiMatrix     Ci{};     ///< Integrated outputs: e = r − Ci·(measurement)
+    [[no_unique_address]] CiuMatrix    Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input
+    T                                  step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
+    ColVec<NI, T>                      e{};      ///< Error held from control for the next predict, before the input's feedthrough
+    [[no_unique_address]] HeldY        y{};      ///< Measurement from the last update (with an estimator)
+    ColVec<NU, T>                      asked{};  ///< The law's last command before its limits: what the applied input is compared with
+    [[no_unique_address]] UnwindMatrix unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>::Constant)
 };
 
 /**
@@ -76,7 +77,11 @@ template<typename R>
     }
 }
 
-/** @brief Where a state-feedback law keeps its matrices: in the object, any value at run time. */
+/**
+ * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
+ *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
+ *        its products are the full mask's (detail::full_mask).
+ */
 struct HeldGains {
     static constexpr bool constant = false; ///< The matrices are members
 
@@ -86,6 +91,8 @@ struct HeldGains {
     using Ci = Matrix<R, C, T>; ///< The integrated outputs
     template<size_t R, size_t C, typename T>
     using Ci_u = Matrix<R, C, T>; ///< Their feedthrough
+    template<size_t R, size_t C, typename T>
+    using Unwind = Matrix<R, C, T>; ///< What back-calculation moves the integrators by
     template<size_t R, size_t C, typename T>
     using TargetD = Matrix<R, C, T>; ///< The target per unit d̂
     template<size_t R, size_t C, typename T>
@@ -213,7 +220,7 @@ struct HeldGains {
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
  * @tparam Est Estimator: FixedGainObserver (the fixed Kalman gain of design::kalman), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
- * @tparam Store Where the matrices live: HeldGains (members), or constants of the type (Law of a `constexpr` design)
+ * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>: detail::MaskedGains) or as constants of the type (Law<kRes, T>::Constant: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NRU Input delay states the law holds, NRU·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
  * @tparam NDU  Inputs with a move limit (an InputRateLimits: NU; 0: none)
@@ -238,11 +245,14 @@ struct StateFeedbackCore {
     static constexpr bool kRecord = (NI > 0) || kEstimated || (NRU > 0); ///< The law keeps its command and the applied input
     using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T>, detail::NoAppliedRecord>;
 
-    using Target = detail::maybe<
-        kTarget,
-        SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, typename Store::template TargetD<NXE + NU, ND + NMD, T>, typename Store::template TargetR<NXE + NU, NZ, T>>,
-        detail::OffSlot::target>;
-    using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, typename Store::template Ci<NI, NM, T>, typename Store::template Ci_u<NI, NU, T>>, detail::OffSlot::integral>;
+    using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
+    using CiStore = Store::template Ci<NI, NM, T>;                       ///< The integrated outputs' store
+    using CiuStore = Store::template Ci_u<NI, NU, T>;                    ///< Their feedthrough's store
+    using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
+    using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
+    using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
+    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore>, detail::OffSlot::target>;
+    using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
     using DisturbanceLim = detail::maybe<(ND > 0), Bounds<ND, T>, detail::OffSlot::disturbance_lim>;
     using IntegralLim = detail::maybe<(NI > 0), Bounds<NI, T>, detail::OffSlot::integral_lim>;
@@ -254,7 +264,7 @@ struct StateFeedbackCore {
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>; ///< What limits() returns and set_limits() takes
 
-    [[no_unique_address]] Store::template K<NU, NXL + NI, T> K{}; ///< Gain on [x; xi]
+    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]
 
     [[no_unique_address]] Est      estimator{}; ///< The filter (none for a measured state)
     [[no_unique_address]] Target   target{};    ///< The steady-state target (NZ > 0, or NMD > 0: under the measured d)
@@ -266,39 +276,41 @@ struct StateFeedbackCore {
 
     /** @brief From a gain on the law's state (no estimator): K = @p K_. */
     constexpr explicit StateFeedbackCore(const Matrix<NU, NXL + NI, T>& K_)
-        requires(!kEstimated && !Store::constant)
+        requires(!kEstimated && damp::is_same_v<Store, HeldGains>)
         : K(K_) {}
 
     /**
      * @brief From an LQ design (any scalar): the gain, and the filter, integrators and target the
-     *        result carries.
+     *        result carries, into the law's stores.
      *
-     * A failed or continuous result (Ts = 0) does not compile when constant-evaluated; at run
-     * time either leaves the law invalid.
+     * On members (HeldGains, or a `constexpr` design's Law<kRes, T>, whose stores hold the nonzeros
+     * of its design's matrices) every matrix is taken. On a Law<kRes, T>::Constant the matrices are
+     * the type's, and only the limits and the integrator step are taken: it is built from its own
+     * design. A failed or continuous result (Ts = 0), a matrix a masked store has no place for, or a
+     * limit that is not a box does not compile when constant-evaluated; at run time the first two
+     * leave the law invalid.
      */
     template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Kalman, size_t NZR, size_t NRR, size_t NMR, size_t NDR, bool HOR>
-        requires(!Store::constant)
     constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Kalman, NZR, NRR, NMR, NDR, HOR>& result) { // NOLINT
         constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NRR == NRU && NMR == NMD && NDR == NDU && HOR == HO
-                           && damp::is_same_v<Est, detail::runtime_estimator_t<Kalman, T>>;
+                           && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>;
         static_assert(same, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
         if constexpr (same) {
             valid_ = usable(result, damp::finite_positive(result.Ts));
-            if (valid_) {
-                K = result.K.template as<T>();
+            if constexpr (!Store::constant) {
+                valid_ = valid_ && admits(result);
+                if (!valid_ && result.success && damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a matrix the law's store has no place for
+                }
+                if (valid_) {
+                    install(result);
+                }
             }
             if constexpr (kEstimated) {
                 estimator = Est(result.kalman);
             }
-            if constexpr (NI > 0 && kEstimated) {
-                integral.Ci = result.integral.Ci.template as<T>(); // on the measurement y
-            } else if constexpr (NI > 0) {
-                integral.Ci = result.integral.Ci_x.template as<T>(); // on the measured state: Ci·C
-            }
             if constexpr (NI > 0) {
-                integral.Ci_u = result.integral.Ci_u.template as<T>();
                 integral.step = static_cast<T>(result.integral.step);
-                integral.unwind = result.integral.unwind.template as<T>();
                 integral_lim_ = result.limits.integral.template as<T>();
                 tracking_time = static_cast<T>(result.tracking_time);
             }
@@ -306,14 +318,12 @@ struct StateFeedbackCore {
                 rate_lim_ = result.limits.input_rate.template as<T>();
             }
             u_lim_ = result.limits.input.template as<T>();
-            demand_lim_ = result.limits.demand.template as<T>();
-            if constexpr (kTarget) {
-                target = Target(result.target);
+            if constexpr (!Store::constant) {
+                demand_lim_ = result.limits.demand.template as<T>();
             }
-            if constexpr (HO) {
-                if (valid_) {
-                    handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // a design that succeeded: fade_time > 0
-                }
+            const bool boxes = u_lim_.valid() && held_bounds<NDU>(rate_lim_).valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>();
+            if (!boxes && damp::is_constant_evaluated()) {
+                detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits were edited by hand
             }
         }
     }
@@ -570,8 +580,77 @@ struct StateFeedbackCore {
         return estimator.disturbance_estimate();
     }
 
-    /** @brief The gain K on [x; xi]. */
-    [[nodiscard]] constexpr const Matrix<NU, NXL + NI, T>& getK() const { return K; }
+    /** @brief The gain K on [x; xi], dense: gains(). */
+    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> getK() const { return detail::dense_of(K); }
+
+    /** @brief The gain in force, K on [x; xi], dense: the design's, or the last set_gains. */
+    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
+
+    /**
+     * @brief Retune the gain: K ← @p K_new on [x; xi], the rest of the design kept
+     *
+     * For new weights on the same plant: the integrated outputs, the target's maps and the filter
+     * are the plant's and the noise's, not K's, and stay. What is derived from K is recomputed:
+     * with integrators, the back-calculation map (∂u/∂ξ)⁺, the pseudo-inverse of −K on them
+     * (detail::integrator_unwind). The integrators, the filter's estimate and the limits stay, so a
+     * new K moves the next command by the change in K at the state it meets.
+     *
+     * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
+     * valid() (a refused design: set_gains(result) installs a whole one), when the integrators'
+     * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
+     * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
+     * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
+     * holds for any weights on that model; one the weights happened to produce may not, and a K
+     * without it needs Law<kRes, T>::Dense. Law<kRes, T>::Constant has no set_gains.
+     */
+    [[nodiscard]] constexpr bool set_gains(const Matrix<NU, NXL + NI, T>& K_new)
+        requires(!Store::constant)
+    {
+        if (!valid_ || !detail::store_admits<KStore>(K_new)) {
+            return false;
+        }
+        if constexpr (NI > 0) {
+            const auto unwind = detail::integrator_unwind<NI>(K_new);
+            if (!unwind || !detail::store_admits<UnwindStore>(*unwind)) {
+                return false;
+            }
+            integral.unwind = UnwindStore(*unwind);
+        }
+        K = KStore(K_new);
+        return true;
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: every matrix the tick multiplies by, from
+     *        @p result (any scalar)
+     *
+     * For a plant re-identified or a noise retuned at run time: the result of design::state_feedback
+     * with the same options (the same kind and sizes). It installs K, the integrated outputs Ci and
+     * their feedthrough Ci·D, the back-calculation map, the integrator step (the design's Ts), the
+     * target's maps, the handover's fade factor, and the filter's model and gain
+     * (FixedGainObserver::set_gains). The limits (set_limits), the tracking time and the law's memory
+     * (the integrators, the filter's estimate and its anchor, the input record) stay. The law runs
+     * at the result's Ts from then on.
+     *
+     * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
+     * that is not finite, and on a `constexpr` design's Law<kRes, T> a matrix with a nonzero where
+     * the Law's design has an exact 0. A law that was not valid() is valid after one it takes.
+     */
+    template<typename U, typename Kalman>
+        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Kalman, T>>)
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NRU, NMD, NDU, HO>& result) {
+        if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
+            return false;
+        }
+        if constexpr (kEstimated) {
+            if (!estimator.set_gains(result.kalman)) {
+                return false; // all or none: nothing of the law's is installed yet
+            }
+        }
+        install(result);
+        valid_ = true;
+        return true;
+    }
 
     /** @brief False when built from a design it refuses (failed, or continuous): control returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -647,6 +726,55 @@ private:
             return ColVec<NZ, T>{};
         } else {
             return r;
+        }
+    }
+
+    /** @brief The integrated outputs of @p result in the law's scalar: on the measurement y with a filter, on the measured state (Ci·C) without. */
+    template<typename R>
+    [[nodiscard]] static constexpr Matrix<NI, NM, T> integrated_outputs(const R& result)
+        requires(NI > 0)
+    {
+        if constexpr (kEstimated) {
+            return result.integral.Ci.template as<T>();
+        } else {
+            return result.integral.Ci_x.template as<T>();
+        }
+    }
+
+    /** @brief Whether every matrix of @p result has a place in the law's stores: finite, and on a masked store zero off its mask. */
+    template<typename R>
+    [[nodiscard]] static constexpr bool admits(const R& result) {
+        bool ok = detail::store_admits<KStore>(result.K.template as<T>());
+        if constexpr (NI > 0) {
+            ok = ok && detail::store_admits<CiStore>(integrated_outputs(result)) && detail::store_admits<CiuStore>(result.integral.Ci_u.template as<T>())
+              && detail::store_admits<UnwindStore>(result.integral.unwind.template as<T>()) && damp::finite_positive(static_cast<T>(result.integral.step));
+        }
+        if constexpr (kTarget) {
+            ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_r.template as<T>());
+        }
+        if constexpr (HO) {
+            ok = ok && damp::finite_positive(result.fade_time);
+        }
+        return ok;
+    }
+
+    /** @brief @p result's matrices into the law's stores, which admits() has checked they fit. */
+    template<typename R>
+    constexpr void install(const R& result)
+        requires(!Store::constant)
+    {
+        K = KStore(result.K.template as<T>());
+        if constexpr (NI > 0) {
+            integral.Ci = CiStore(integrated_outputs(result));
+            integral.Ci_u = CiuStore(result.integral.Ci_u.template as<T>());
+            integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
+            integral.step = static_cast<T>(result.integral.step);
+        }
+        if constexpr (kTarget) {
+            target = Target(result.target);
+        }
+        if constexpr (HO) {
+            handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // admits(): fade_time > 0
         }
     }
 

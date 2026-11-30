@@ -760,9 +760,9 @@ TEST_SUITE("PR Controller: the runtime contract") {
 TEST_SUITE("PR Law") {
     TEST_CASE("Law<kRes, T> of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
         //! The structure is the bank's size, which the runtime's type already carries: the Law is the
-        //! PRController of the design's resonators, and ::Runtime is that same runtime.
+        //! PRController of the design's resonators, and ::Dense is that same runtime.
         static_assert(std::is_base_of_v<PRController<float, 3>, Law<kGrid, float>>);
-        static_assert(std::is_same_v<Law<kGrid, float>::Runtime, PRController<float, 3>>);
+        static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
         static_assert(sizeof(Law<kGrid, float>) == sizeof(PRController<float, 3>));
         static_assert(Retunable<Law<kGrid, float>> && Retuned<Law<kGrid, float>>);
         // law = kGrid.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
@@ -795,7 +795,7 @@ TEST_SUITE("PR Law") {
     }
 
     TEST_CASE("Law<kRes, T>::Constant of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
-        static_assert(std::is_same_v<Law<kGrid, float>::Runtime, PRController<float, 3>>);
+        static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
         //! Kp, the tracking time's share, T_s, the harmonics and each resonator's b̄₀, c₂ and κ are the
         //! type's: the Law stores only the resonators' memory, the limits and the last command, and it
         //! has no set_gains or set_frequency.
@@ -821,8 +821,8 @@ TEST_SUITE("PR Law") {
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(10.0f) == 0.5f);
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kGrid, float>::Runtime copied{law};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == law.resonant());
         CHECK(copied.limits().input.upper(0) == 0.5f);

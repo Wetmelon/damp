@@ -990,13 +990,13 @@ template<typename U>
 template<const auto& Res, typename T>
     requires detail::pid_design<Res>
 struct Law<Res, T> : PIDController<T> {
-    using Runtime = PIDController<T>;              ///< The runtime the design runs as: the full PID
+    using Dense = PIDController<T>;                ///< The runtime the design runs as: the full PID
     using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 namespace detail {
@@ -1044,8 +1044,8 @@ struct ConstantPIDGains {
  * spellings sit beside it:
  * - `Law<kRes, T>::Constant`: the same mode with the gains constants of the type (detail::ConstantPIDGains),
  *   in flash and folded into the tick, no RAM for them and no set_gains: frozen gains, the least RAM.
- * - `Law<kRes, T>::Runtime`: the full PIDController, which any PID design fits: a retune that adds
- *   a term (a PI becoming a PID), a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the full PIDController, which any PID design fits: a retune that adds
+ *   a term (a PI becoming a PID), a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  *   It is built from this Law too, its state carried over.
  */
 template<const auto& Res, typename T>
@@ -1054,7 +1054,7 @@ struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
     static constexpr PIDMode kMode = detail::narrowest_pid_mode(Res.gains);                                      ///< The terms the tick computes
     using Base = PIDController<T, kMode>;                                                                        ///< The runtime of the design's mode, its gains members
     using Constant = detail::ConstantLaw<Res, PIDController<T, kMode, detail::ConstantPIDGains<Res, T, kMode>>>; ///< The same mode, its gains constants of the type
-    using Runtime = PIDController<T>;                                                                            ///< The full PID, which any PID design fits
+    using Dense = PIDController<T>;                                                                              ///< The full PID, which any PID design fits
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPIDGains<Res, T, kMode>::ok, "Law<kRes, T>: a gain of the PID design is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
@@ -1066,7 +1066,7 @@ struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode its gains need: retune it with set_gains, which keeps that mode. A member a redesign assigns, or one that adds a term (a PI becoming a PID), is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode its gains need: retune it with set_gains, which keeps that mode. A member a redesign assigns, or one that adds a term (a PI becoming a PID), is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

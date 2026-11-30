@@ -309,7 +309,7 @@ TEST_SUITE("design::observer: the placed filter") {
         static_assert(kObserved.success);
         FixedGainObserver obs{kObserved};
         static_assert(std::is_same_v<decltype(obs), FixedGainObserver<3, 1, 1, double, 1>>);
-        static_assert(std::is_same_v<Law<kObserved, float>::Runtime, FixedGainObserver<3, 1, 1, float, 1>>);
+        static_assert(std::is_same_v<Law<kObserved, float>::Dense, FixedGainObserver<3, 1, 1, float, 1>>);
 
         //! A load at the input the observer is not told of, the command taking most of it back so the state stays near 0.
         static constinit Law<kObserved, float> law;

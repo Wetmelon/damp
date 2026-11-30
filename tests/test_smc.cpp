@@ -216,7 +216,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         static constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
         Law<kSmc, float>      law;
         SMCController<float>  held{kSmc};
-        static_assert(std::is_base_of_v<SMCController<float>, Law<kSmc, float>> && std::is_same_v<Law<kSmc, float>::Runtime, SMCController<float>>);
+        static_assert(std::is_base_of_v<SMCController<float>, Law<kSmc, float>> && std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
         static_assert(sizeof(Law<kSmc, float>) == sizeof(SMCController<float>));
         CHECK(law.step(1.0f, 0.0f) == doctest::Approx(held.step(1.0f, 0.0f)).epsilon(1e-6));
         auto g = law.gains();
@@ -237,7 +237,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         lim.input.upper(0) = 1.0f;
         REQUIRE(fixed.set_limits(lim));
         CHECK(fixed.step(1.0f, 0.0f) == 1.0f);
-        Law<kSmc, float>::Runtime retunable{kSmc.as<float>()};
+        Law<kSmc, float>::Dense retunable{kSmc.as<float>()};
         CHECK(retunable.set_gains(retunable.gains()));
     }
 }

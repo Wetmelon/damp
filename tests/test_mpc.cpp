@@ -970,8 +970,8 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     static_assert(estimates_state<Filtered> && !estimates_disturbance<Filtered>);
     static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<2, 1, 1, double>>);
     static_assert(std::is_same_v<decltype(law.limits().disturbance), Bounds<0>>);
-    static_assert(std::is_same_v<Law<kRes, double>::Runtime, Filtered>);
-    static_assert(sizeof(Law<kRes, float>) < sizeof(Law<kRes, float>::Runtime)); // the filter's matrices are constants of the type
+    static_assert(std::is_same_v<Law<kRes, double>::Dense, Filtered>);
+    static_assert(sizeof(Law<kRes, float>) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
 
     Law<kRes, double> fixed;
     ColVec            x{0.4, 0.0};
@@ -999,7 +999,7 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
     static_assert(Regulator::NYM == 1 && Regulator::NDE == 0 && estimates_state<Regulator>);
     static_assert(controls_with<Regulator> && steps_with<Regulator, V1> && tracks_with<Regulator, V1, V1>); // control(), step(y), track(u, y)
     static_assert(!controls_with<Regulator, V1> && !steps_with<Regulator, V1, V1>);                         // no r
-    static_assert(std::is_same_v<Law<kRes, double>::Runtime, Regulator>);
+    static_assert(std::is_same_v<Law<kRes, double>::Dense, Regulator>);
 
     Law<kRes, double> fixed;
     ColVec            x{0.4, 0.0};
@@ -1089,8 +1089,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kOfCapped}) == 4688);
         CHECK(sizeof(Law<kMpc, float>) == 1360);
         CHECK(sizeof(Law<kCapped, float>) == 2840);
-        CHECK(sizeof(Law<kOf, float>) == 1504);
-        CHECK(sizeof(Law<kOfCapped, float>) == 2328);
+        CHECK(sizeof(Law<kOf, float>::Constant) == 1504);
+        CHECK(sizeof(Law<kOfCapped, float>::Constant) == 2328);
 
         CHECK(sizeof(MPC{kFree.as<float>()}) == 1064);
         CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2544);
@@ -1102,8 +1102,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4040);
         CHECK(sizeof(Law<kFree, float>) == 1064);
         CHECK(sizeof(Law<kFreeCapped, float>) == 2544);
-        CHECK(sizeof(Law<kFreeOf, float>) == 1176);
-        CHECK(sizeof(Law<kFreeOfCapped, float>) == 2000);
+        CHECK(sizeof(Law<kFreeOf, float>::Constant) == 1176);
+        CHECK(sizeof(Law<kFreeOfCapped, float>::Constant) == 2000);
     }
     static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
 }
@@ -1199,7 +1199,7 @@ TEST_CASE("Law<kRes, float> of a constexpr MPC with an InputRateLimits is the ru
     static constinit Law<kRated, float> at_start{};
     Law<kRated, float>                  law{};
     MPC                                 held{kRated.as<float>()};
-    static_assert(std::is_same_v<Law<kRated, float>::Runtime, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
+    static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
     CHECK(at_start.limits().input_rate.upper(0) == 0.1f);
     ColVec<2, float> x{};
     float            prev = 0.0f;

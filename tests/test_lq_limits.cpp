@@ -657,7 +657,7 @@ TEST_SUITE("LQ limits") {
     TEST_CASE("a constexpr design's Law with an InputRateLimits is the runtime's law, and set_limits moves its move limit") {
         static constexpr auto             kRes = design::state_feedback(plant(), kTs, kFree, kBound, kRate, kIntegral);
         static constinit Law<kRes, float> at_start{};
-        Law<kRes, float>                  constant{};
+        Law<kRes, float>::Constant        constant{};
         LQI                               held{kRes.as<float>()};
         CHECK(at_start.limits().input_rate.upper(0) == static_cast<float>(kStep));
         for (int k = 0; k < 50; ++k) {
@@ -897,7 +897,7 @@ TEST_SUITE("LQ limits") {
         static constexpr auto        kRes = design::state_feedback(kMass, kTs, kFree, kBound, kSpeed, design::IntegralAction{.Q = 80.0});
         static_assert(kRes.success);
         static constinit Law<kRes, float> at_start{}; // set_limits in the constructor, constant-evaluated
-        Law<kRes, float>                  constant{};
+        Law<kRes, float>::Constant        constant{};
         LQI                               held{kRes.as<float>()};
         CHECK(at_start.limits().input.upper(0) == static_cast<float>(kLimit));
         CHECK(at_start.limits().integral.upper(0) == damp::numeric_limits<float>::max());
@@ -949,11 +949,11 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQG{kLqg}) == 240);
             CHECK(sizeof(LQGI{kLqgi}) == 336);
             CHECK(sizeof(OFLQG{kOflqg}) == 424);
-            CHECK(sizeof(Law<kLqr, float>) == 20);
-            CHECK(sizeof(Law<kLqi, float>) == 68);
-            CHECK(sizeof(Law<kLqg, float>) == 44);
-            CHECK(sizeof(Law<kLqgi, float>) == 80);
-            CHECK(sizeof(Law<kOflqg, float>) == 80);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 20);
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 64); // 68 and 80 when the back-calculation map was a member: ::Constant folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 44);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80);
         }
     }
 
@@ -980,11 +980,11 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQG{kLqg}) == 240 + 16);
             CHECK(sizeof(LQGI{kLqgi}) == 336 + 16);
             CHECK(sizeof(OFLQG{kOflqg}) == 424 + 16);
-            CHECK(sizeof(Law<kLqr, float>) == 20 + 12);
-            CHECK(sizeof(Law<kLqi, float>) == 68 + 8);
-            CHECK(sizeof(Law<kLqg, float>) == 44 + 8);
-            CHECK(sizeof(Law<kLqgi, float>) == 80 + 8);
-            CHECK(sizeof(Law<kOflqg, float>) == 80 + 8);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 12);
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 8); // the unwind map folded, as above
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 8);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 8);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 8);
         }
     }
 
