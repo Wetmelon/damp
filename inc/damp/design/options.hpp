@@ -57,6 +57,7 @@ struct DerivativeFilter {};    ///< DerivativeFilter: a PID's derivative filter
 struct SetpointWeights {};     ///< SetpointWeights: a PID's setpoint weights
 struct AntiWindup {};          ///< AntiWindup: a PID's tracking time and integral clamp
 struct Harmonics {};           ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
+struct ArrivalCost {};         ///< RecursiveArrival: an MHE's arrival weight propagated each tick
 
 } // namespace kind
 

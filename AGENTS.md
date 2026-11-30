@@ -111,12 +111,13 @@ the repo root.
   same way; a `ColVec` of seconds gives one delay per channel. A delay is a model
   of the plant, never a parameter of a law's tick. `state_feedback` (every LQ
   law), `kalman`, `observer` (the filter placed at its error poles, `kalman`'s
-  counterpart), `steady_state_target` and `mpc` take the continuous plant and
+  counterpart), `mhe`, `steady_state_target` and `mpc` take the continuous plant and
   the delay as a trailing option,
   `fn(plant, Ts, config, …, InputDelay<N>{θ})`, and design on that model, the
   cost and the noise discretized exactly; a measured-state law holds the delay
-  states (`update` takes the plant state), a filter carries them. `kalman` and
-  `observer`, and a `state_feedback` or `mpc` with a `KalmanNoise` (or
+  states (`update` takes the plant state), a filter carries them (an `MHE`
+  holds them and its window reads them as inputs). `kalman`, `observer` and
+  `mhe`, and a `state_feedback` or `mpc` with a `KalmanNoise` (or
   `ObserverPoles`), take `OutputDelay<M>{θ}` the same way: the filter carries
   the late readings' delay states, the gain and the QP read none of them. Many
   samples of dead time is a slower sample or `SmithPredictor`.

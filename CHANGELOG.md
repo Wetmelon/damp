@@ -13,6 +13,9 @@ and [known limitations](docs/known_limitations.md)).
 
 - `design::mhe<NH>(plant, Ts, noise, …)` designs a moving-horizon estimator from a continuous plant, reading the noise as `design::kalman(plant, Ts, …)` does: the process noise a density discretized exactly over the period, the measurement noise the variance of one reading.
 - `MHE` reads and moves its state limits at run time with `limits()` and `set_limits(lim)` (`design::MHELimits`, which the result holds as `limits`), reports the slack its soft limits took with `last_slack()`, and `Law<kRes, T>` names it for a `design::mhe` result.
+- `design::mhe(plant, Ts, noise, …)` takes `InputDelay<N>{θ}` and `OutputDelay<M>{θ}`, and either form a `MeasuredDisturbance{.Bd}`, as `design::kalman` does: the window is on the same delayed model and `MHE::state()` carries its delay states, the input's held by the runtime and read as inputs so the QP stays the plant's size. A `StateLimits` lists plant states only.
+- `MHE` splits its tick into `predict(u)` and `update(y)`, as `KalmanFilter` does, for the low-latency order (update → control → write → predict); `step(y, u)` is the two, and `state()` after `predict` is the prediction.
+- `design::RecursiveArrival{}` propagates an MHE's arrival covariance each tick by a factored Kalman step, from P∞ or from `set_initial_state(x0, P0)`, so an uncertain prior gives way to the readings at once; without it the weight stays P∞⁻¹ and the tick costs what it did.
 - `design::observer(plant, [Ts,] {p, …}, opts...)` places a filter's error poles on the model `design::kalman` builds with the same options (a disturbance spec, a measured d, delays), the poles sized from the plant so bare braces take them, and returns the Kalman design's result, which `FixedGainObserver` and `Law<kRes, T>` deploy unchanged. A placed filter with an `OutputDelay` and a disturbance spec, in `state_feedback` and `mpc` too, is now on that model, d reaching each late reading as it was when taken.
 - `KalmanFilter::valid()`: false for a filter built at run time from a failed design, or from a model whose Ts is not finite and positive or whose noise or P₀ does not factor; such a filter holds its estimate and refuses every update.
 - `SisoLaw` in `concepts.hpp` states the SISO runtime contract (limits behind `limits()`/`set_limits()`, `track(u, r, y)`, `last_command()`, `valid()`), and `tests/test_contract.cpp` checks every SISO runtime against it, each gap a law still has listed until a PR closes it.
@@ -116,6 +119,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- An `MHE` survives a reading or an input that is not finite: its arrival step refuses the sample as it leaves the window (`last_arrival_status()`), and a QP that gives no estimate leaves the prediction standing. Before, one NaN reading reached the arrival mean and every later solve failed.
 - `Bounds::as` keeps a NaN or ±Inf end one, so `valid()` refuses it after the conversion every design and `set_limits` make: before, +Inf read as unbounded, and under `-ffast-math` a NaN could too.
 - `Law<kRes, T>` of a failed `constexpr` MPC design on the measured state no longer compiles, as an LQ design's and a filtered MPC's do, and the error names the status; it compiled before, `valid()` false at run time, and only `constinit` refused it.
 - A `DemandLimit` whose box has an infinite or NaN end is refused (`invalid_parameter`), by the design and by `set_limits()`: its conversion to the law's scalar read an infinite end as unbounded before the box was tested.

@@ -1064,6 +1064,21 @@ public:
         hint_count_ = 0;
     }
 
+    /**
+     * @brief Refactor H in place, for a caller whose H changed between calls and who knows its
+     *        structure (an MHE's propagated arrival weight, detail::mhe_factor): @p factor(L) writes
+     *        the Cholesky factor of the new H into the cache, every entry (H = L Lᵀ, L lower
+     *        triangular), and returns whether H factored. The warm start stays: A is unchanged.
+     *
+     * @return What @p factor returned. On false the cache is dropped, and the next call factors H
+     *         itself.
+     */
+    template<typename Factor>
+    constexpr bool refactor(Factor&& factor) {
+        factored_ = damp::forward<Factor>(factor)(L_);
+        return factored_;
+    }
+
 private:
     Matrix<NV, NV, T>         L_{};    // cached chol(H)
     damp::array<size_t, KMAX> hint_{}; // previous solve's active set
