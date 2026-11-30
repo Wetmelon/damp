@@ -369,8 +369,8 @@ struct ErrorStateKalmanFilter {
         : P(config.P0),
           Q(config.Q),
           q_is_diagonal(is_diagonal(config.Q)),
-          noise_valid_(covariance_runs(config.Q)),
-          covariance_valid_(covariance_runs(config.P0)) {}
+          noise_valid_(detail::runnable_covariance(config.Q)),
+          covariance_valid_(detail::runnable_covariance(config.P0)) {}
 
     /** @brief The same filter in another scalar, its validity and last status with it. */
     template<typename U>
@@ -395,8 +395,8 @@ struct ErrorStateKalmanFilter {
         : P(result.P0.template as<T>()),
           Q(result.Q.template as<T>()),
           q_is_diagonal(is_diagonal(Q)),
-          noise_valid_(design_runs(result.success, result.status) && covariance_runs(Q)),
-          covariance_valid_(covariance_runs(P)) {}
+          noise_valid_(design_runs(result.success, result.status) && detail::runnable_covariance(Q)),
+          covariance_valid_(detail::runnable_covariance(P)) {}
 
     /**
      * @brief Propagate the error mean and covariance over one step (the nominal state is
@@ -596,7 +596,7 @@ struct ErrorStateKalmanFilter {
     constexpr void reset(const ColVec<NDX, T>& dx0, const Matrix<NDX, NDX, T>& P0) {
         delta_x = dx0;
         P = P0;
-        covariance_valid_ = covariance_runs(P0);
+        covariance_valid_ = detail::runnable_covariance(P0);
         last_status_ = UpdateStatus::ok;
     }
 
@@ -621,15 +621,6 @@ private:
             }
         }
         return true;
-    }
-
-    /** @brief Whether @p M is a covariance the filter runs on: positive semidefinite and finite; otherwise it does not compile when constant-evaluated. */
-    [[nodiscard]] static constexpr bool covariance_runs(const Matrix<NDX, NDX, T>& M) {
-        const bool ok = ::damp::detail::factorable_covariance(M);
-        if (!ok && damp::is_constant_evaluated()) {
-            ::damp::detail::refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a Q or P₀ that is not a covariance does not compile
-        }
-        return ok;
     }
 
     /** @brief Whether a design succeeded; a failed one does not compile when constant-evaluated, the error naming @p status. */

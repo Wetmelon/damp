@@ -39,7 +39,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/estimation/ekf.hpp"
+#include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -169,7 +169,7 @@ struct UnscentedKalmanFilter {
           Ts_(damp::finite_positive(Ts) ? Ts : T{0}),
           p_(unscented),
           model_valid_(detail::continuous_filter_usable(Ts, noise.process)),
-          covariance_valid_(starts_from(P0)) {
+          covariance_valid_(detail::runnable_covariance(P0)) {
         if (model_valid_) {
             Q_half_ = noise.process * (Ts * T{0.5});
         }
@@ -301,7 +301,7 @@ struct UnscentedKalmanFilter {
     constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
         x_ = x0;
         P_ = P0;
-        covariance_valid_ = starts_from(P0);
+        covariance_valid_ = detail::runnable_covariance(P0);
         reset();
     }
 
@@ -314,14 +314,6 @@ private:
         Matrix<NX, NY, T> Pxy{};    ///< Σ Wc_i (X_i − x)(Y_i − ŷ)ᵀ
     };
 
-    /** @brief Whether a filter starts from @p P0: positive semidefinite and finite; otherwise it does not compile when constant-evaluated. */
-    [[nodiscard]] static constexpr bool starts_from(const Matrix<NX, NX, T>& P0) {
-        const bool factors = detail::factorable_covariance(P0);
-        if (!factors && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a P₀ that is not a covariance does not compile
-        }
-        return factors;
-    }
 
     /** @brief Keep an update's outcome for last_status(), and pass it on. */
     constexpr bool record(bool taken) {
@@ -381,52 +373,12 @@ private:
         }
     }
 
-    /**
-     * @brief L Lᵀ = S for a symmetric positive-semidefinite S.
-     *
-     * The Cholesky recursion, with a pivot within roundoff of zero (mat::cholesky's floor, either
-     * sign) zeroing its column: a direction P does not spread in gets no sigma-point spread. An
-     * entry below a zeroed pivot must then be within the bound |Sᵢⱼ|² ≤ Sᵢᵢ Sⱼⱼ of a
-     * semidefinite matrix. nullopt on a clearly negative pivot, a violated bound or a non-finite
-     * entry.
-     */
-    [[nodiscard]] static constexpr damp::optional<Matrix<NX, NX, T>> semidefinite_factor(const Matrix<NX, NX, T>& S) {
-        Matrix<NX, NX, T>  L{};
-        damp::array<T, NX> floor{};
-        for (size_t j = 0; j < NX; ++j) {
-            T pivot = S(j, j);
-            T mag = damp::abs(S(j, j));
-            for (size_t k = 0; k < j; ++k) {
-                pivot -= L(j, k) * L(j, k);
-                mag += L(j, k) * L(j, k);
-            }
-            floor[j] = T{16} * static_cast<T>(j + 1) * eps<T>() * mag;
-            if (!damp::isfinite(pivot) || pivot < -floor[j]) {
-                return damp::nullopt;
-            }
-            L(j, j) = (pivot > floor[j]) ? damp::sqrt(pivot) : T{0};
-            for (size_t i = j + 1; i < NX; ++i) {
-                T sum = S(i, j);
-                for (size_t k = 0; k < j; ++k) {
-                    sum -= L(i, k) * L(j, k);
-                }
-                if (L(j, j) > T{0}) {
-                    L(i, j) = sum / L(j, j);
-                } else if (sum * sum > T{4} * floor[j] * damp::abs(S(i, i))) {
-                    return damp::nullopt; // not semidefinite
-                }
-            }
-        }
-        return L;
-    }
-
     /** @brief Draw the 2n+1 sigma points from (x, @p P); nullopt if P is not positive semidefinite. */
     [[nodiscard]] constexpr damp::optional<damp::array<ColVec<NX, T>, NSP>> sigma_points(const Matrix<NX, NX, T>& P) const {
-        const auto L_opt = semidefinite_factor(P * (static_cast<T>(NX) + lambda));
-        if (!L_opt) {
-            return damp::nullopt;
+        Matrix<NX, NX, T> L{};
+        if (!detail::semidefinite_factor(Matrix<NX, NX, T>(P * (static_cast<T>(NX) + lambda)), L)) {
+            return damp::nullopt; // not a covariance (a pivot within roundoff of zero gives its direction no spread)
         }
-        const Matrix<NX, NX, T> L = L_opt.value();
 
         damp::array<ColVec<NX, T>, NSP> sig{};
         sig[0] = x_;

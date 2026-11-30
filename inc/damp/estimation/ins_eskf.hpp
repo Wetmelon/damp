@@ -667,7 +667,7 @@ public:
           R_pos_(design.R.template as<T>()),
           frame_(frame),
           g_(g),
-          position_noise_valid_(position_noise_runs(R_pos_)) {
+          position_noise_valid_(detail::runnable_covariance(R_pos_)) {
         x_.q = Quaternion<T>::identity();
     }
 
@@ -693,7 +693,7 @@ public:
           R_pos_(R_position),
           frame_(frame),
           g_(g),
-          position_noise_valid_(position_noise_runs(R_position)) {
+          position_noise_valid_(detail::runnable_covariance(R_position)) {
         x_.q = Quaternion<T>::identity();
     }
 
@@ -826,15 +826,6 @@ private:
     NavFrame                                frame_{NavFrame::NED};
     T                                       g_{kStandardGravity<T>};
     bool                                    position_noise_valid_{true}; ///< R_pos_ is a covariance
-
-    /** @brief Whether a position R is a covariance; otherwise it does not compile when constant-evaluated. */
-    [[nodiscard]] static constexpr bool position_noise_runs(const Matrix<kInsMeasDim, kInsMeasDim, T>& R) {
-        const bool ok = detail::factorable_covariance(R);
-        if (!ok && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: an R that is not a covariance does not compile
-        }
-        return ok;
-    }
 };
 
 /** @brief Deduce the navigator from its design, keeping the result's scalar. */

@@ -23,53 +23,13 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
 
 namespace damp {
-
-namespace detail {
-
-/**
- * @brief Γ with Γ Γᵀ = (Ts/2)·Q_c, lower triangular: the factor of half a step's process noise,
- *        which the time update of a filter on a continuous model adds before and after the transition
- *
- * Zero when Q_c does not factor (refused under constant evaluation) or Ts is not finite and
- * positive: the filter is then not valid and never reads it.
- */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr Matrix<NX, NX, T> half_step_noise_factor(const Matrix<NX, NX, T>& Qc, T Ts) {
-    if (!damp::finite_positive(Ts)) {
-        return {};
-    }
-    return process_noise_factor(Matrix<NX, NX, T>::identity(), Qc) * damp::sqrt(Ts * T{0.5});
-}
-
-/** @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular S and Γ: [S, Γ] triangularized in place. */
-template<size_t NX, typename T>
-constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {
-    Matrix<NX, NX, T> E{Gamma}; // the reflections overwrite it
-    triangularize<true>(S, E);
-}
-
-/**
- * @brief Whether a filter on a continuous model runs: a Ts finite and positive and a process-noise
- *        density that factors. Otherwise it does not compile when constant-evaluated, the error
- *        naming invalid_sample_time or bad_weights.
- */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr bool continuous_filter_usable(T Ts, const Matrix<NX, NX, T>& Qc) {
-    const bool sampled = damp::finite_positive(Ts);
-    const bool factors = factorable_covariance(Qc);
-    if (!(sampled && factors) && damp::is_constant_evaluated()) {
-        refuse_failed_design(sampled ? design::DesignStatus::bad_weights : design::DesignStatus::invalid_sample_time);
-    }
-    return sampled && factors;
-}
-
-} // namespace detail
 
 /**
  * @brief Extended Kalman filter: continuous nonlinear dynamics, sampled measurements
