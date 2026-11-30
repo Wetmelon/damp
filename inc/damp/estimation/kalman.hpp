@@ -22,7 +22,7 @@
  * // continuous plant: process-noise density (Van Loan'd), the same per-reading variance
  * constexpr auto res_c = design::kalman(sys_c, Ts, {.process = Qc, .measurement = sigma2});
  * // a filter on [x; d]: noise.disturbance is the random walk of d
- * // (the disturbance spec sets the count, so the noise is a plain braced list)
+ * // (the disturbance model sets the count, so the noise is a plain braced list)
  * constexpr auto res_d = design::kalman(sys, {.process = Qd, .measurement = sigma2, .disturbance = Qdd}, design::InputDisturbance{});
  * static constinit FixedGainObserver obs{res};     // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
  * static constinit KalmanFilter filt{res};  // the recursive filter, P∞ its initial P
@@ -700,7 +700,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The options kalman takes after its noise: a disturbance spec, a MeasuredDisturbance, an InputDelay, an OutputDelay. */
+/** @brief The options kalman takes after its noise: a disturbance model, a MeasuredDisturbance, an InputDelay, an OutputDelay. */
 using kalman_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance>;
 
 /** @brief A filter design @p kf on @p sys with the measured disturbance @p measured as known inputs after u (with_measured_inputs); itself without one (NM = 0). */
@@ -715,7 +715,7 @@ template<Domain D, size_t NXK, size_t NU, size_t NY, typename T, size_t NWK, siz
     return with_measured_inputs(kf, measured_channel<D>(sys, Ts, measured, delay));
 }
 
-/** @brief The disturbance states of the disturbance spec among @p Opts (0 without one). */
+/** @brief The disturbance states of the disturbance model among @p Opts (0 without one). */
 template<size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
 inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind::Disturbance, NoDisturbance, Opts...>, NU, NY, noise_inputs<NX, NW>>;
 
@@ -731,7 +731,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     static_assert(
         sized,
         "The KalmanNoise is sized to the plant: .process NX x NX (or the columns of G when the plant names them), .measurement NY x NY, "
-        "and with a disturbance spec .disturbance ND x ND (its states), in the plant's scalar."
+        "and with a disturbance model .disturbance ND x ND (its states), in the plant's scalar."
     );
     if constexpr (sized) {
         return option<kind::KalmanNoise>(noise_for<NX, NU, NY, T, NW, NV, Opts...>{}, opts...);
@@ -752,7 +752,7 @@ consteval void refuse_kalman_noise() {
         static_assert(
             damp::is_same_v<Noise, noise_for<NX, NU, NY, T, NW, NV, Opts...>>,
             "The KalmanNoise is sized to the plant: .process NX x NX (or the columns of G when the plant names them), .measurement NY x NY, "
-            "and with a disturbance spec .disturbance ND x ND (its states), in the plant's scalar. Bare braces take that size: kalman(plant, Ts, {.process = ..., .measurement = ...})."
+            "and with a disturbance model .disturbance ND x ND (its states), in the plant's scalar. Bare braces take that size: kalman(plant, Ts, {.process = ..., .measurement = ...})."
         );
     } else {
         static_assert(
@@ -827,13 +827,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * unexcited (GQGᵀ does not reach it, e.g. a constant bias with no noise on it) has no
  * stabilizing filter and is refused with DesignStatus::bad_weights.
  *
- * @p opts trail in any order: a disturbance spec puts the filter on [x; d], ND integrating
+ * @p opts trail in any order: a disturbance model puts the filter on [x; d], ND integrating
  * disturbances after the plant state; without one it is the plain filter on x. A
  * MeasuredDisturbance{.Bd} adds known inputs after u, B on the model [B, B_d] and D [D, 0], the
- * gain unchanged (see kalman(sys, Ts, opts…)). The spec says
+ * gain unchanged (see kalman(sys, Ts, opts…)). The disturbance model says
  * where d enters: InputDisturbance (B_d = B, C_d = D), OutputDisturbance (a bias on each reading,
- * B_d = 0, C_d = I), PlantDisturbance (the plant's G and H) or DisturbanceModel (explicit B_d and
- * C_d). The process noise enters through G as without one, and @c noise.disturbance is the random
+ * B_d = 0, C_d = I), PlantDisturbance (the plant's G and H) or CustomDisturbance (B_d and C_d given). The process noise enters through G as without one, and @c noise.disturbance is the random
  * walk of d (G on [x; d] is [G 0; 0 I]). The augment must be detectable, rank [A − I, B_d; C, C_d]
  * = NX + ND (so ND ≤ NY), or the design is refused with DesignStatus::not_detectable; a
  * @c noise.disturbance that is not positive definite is refused with DesignStatus::bad_weights.
@@ -857,9 +856,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @param noise  KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *               options, so bare braces take it: per-step process covariance (NW × NW, positive
  *               semidefinite), per-reading measurement variance (NV × NV, positive definite) and,
- *               with a disturbance spec, the random walk of d (positive definite)
- * @param opts   A disturbance spec and a MeasuredDisturbance, each or none
- * @return KalmanResult, on [x; d] with a disturbance spec: the gains L and M, error covariance P and status
+ *               with a disturbance model, the random walk of d (positive definite)
+ * @param opts   A disturbance model and a MeasuredDisturbance, each or none
+ * @return KalmanResult, on [x; d] with a disturbance model: the gains L and M, error covariance P and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::noise_for<NX, NU, NY, T, NW, NV, Opts...>& noise, const Opts&... opts) {
@@ -910,7 +909,7 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  * @param sys    Continuous plant (sys.Ts = 0; uses A, B, C, D, G, H)
  * @param Ts     Sampling time of the filter [s]
  * @p opts trail in any order, at most one of each kind:
- * - A disturbance spec, as for kalman(sys, noise, opts…). The process noise on [x; d] is one
+ * - A disturbance model, as for kalman(sys, noise, opts…). The process noise on [x; d] is one
  *   period of ẋ = Ax + Bu + B_d d + Gw, ḋ = w_d with the densities @c noise.process on w and
  *   @c noise.disturbance on w_d (Van Loan, cross terms included: the walk of d moves x within
  *   the period), so G on [x; d] is I.
@@ -918,16 +917,16 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  *   is [B, B_d] (B_d continuous, ZOH'd with the plant; none on the input's delay states; on a late
  *   reading's what the plant moved under it until the reading was taken) and D is [D, 0]; the
  *   noise and so M, L and P are the design's without it, d being no noise. Predict with [u; d],
- *   the d the plant held over the period. Beside a disturbance spec the readings no longer carry
+ *   the d the plant held over the period. Beside a disturbance model the readings no longer carry
  *   the part of a load d accounts for, so d̂ estimates only the rest.
  * - InputDelay<N>{θ}: the filter is on the model discretize(sys, Ts, delay), the plant then the
  *   delay states v(k−1) … v(k−N) of the inputs still on their way. The process noise acts on
  *   the plant, not through the delay: Q_d is the plant's over the period (Van Loan) and the delay
  *   states take none, so G on the model is [I; 0]. The filter carries them exactly: predict
  *   shifts the applied input in, their covariance is zero and no reading moves them. A
- *   disturbance enters where its spec says on that model: an InputDisturbance adds to u, so it
+ *   disturbance enters where its model says on that model: an InputDisturbance adds to u, so it
  *   reaches the plant through the delay states; a load on the plant itself, which acts at once,
- *   is DisturbanceModel{.Bd = sys.B, .Cd = sys.D} or PlantDisturbance. A delay discretize
+ *   is CustomDisturbance{.Bd = sys.B, .Cd = sys.D} or PlantDisturbance. A delay discretize
  *   refuses (negative, not finite or longer than N samples) is refused with its status.
  * - OutputDelay<M>{θ}: each reading arrives θ late, one θ for every output or a ColVec of one
  *   per output. The filter is on discretize(sys, Ts, [InputDelay,] OutputDelay): the plant, the
@@ -937,7 +936,7 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  *   period holds the noise up to then, C·Q(s)·Cᵀ, and shares e^{A(Ts−s)}·Q(s)·Cᵀ with the state
  *   at the period's end (Van Loan, exact; a reading taken at a sample holds none), so G on the
  *   model is I. The measurement noise is on the reading as it arrives. An InputDisturbance adds
- *   to u, which the model carries into the late readings; another spec's d is a state of the
+ *   to u, which the model carries into the late readings; another disturbance model's d is a state of the
  *   plant held over the period, so each reading holds d as it was when taken: what the plant moved
  *   under it until then and C_d·d, and in the noise its walk up to then. The model is the delayed
  *   discretization of [A, B_d; 0, 0] read through [C, C_d], d last.
@@ -949,9 +948,9 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  * @param noise  KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *               options, so bare braces take it: process-noise density on the NW inputs of G
  *               (positive semidefinite), per-reading measurement variance on the NV inputs of H
- *               (positive definite, no Ts scaling) and, with a disturbance spec, the density of
+ *               (positive definite, no Ts scaling) and, with a disturbance model, the density of
  *               d's random walk
- * @param opts   A disturbance spec, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
+ * @param opts   A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return KalmanResult on the discretized plant, its delay states and d (G = I, or [I; 0] with an InputDelay alone), with L, M, P and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>

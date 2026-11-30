@@ -126,7 +126,7 @@ the repo root.
   gain placed there, a filter design's noise, `kalman(plant, Ts, {.process, .measurement})` and `mhe`'s; `observer`'s error poles `{p, …}`), so braces size it from the plant; the rest is a
   trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
-  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance spec, `MeasuredDisturbance`, `Handover`, …),
+  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
   option, not a weight: the limits on u and on Δu are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries
@@ -136,7 +136,7 @@ the repo root.
   `QPIterations`, and an operating
   point is the runtime's (`set_input_target`; Ru is measured from the target's input otherwise).
   Both families hold r through one target, `steady_state_target`'s: on the outputs a disturbance
-  spec's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given
+  model's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given
   lists none, at most one per input; with neither the law is a regulator and takes no r, an MPC
   as an LQR. An MPC's QP weighs and bounds every plant output, the others toward the target's values. A
   delay is an option of every sampled design (`InputDelay<N>{θ}` with the
@@ -146,9 +146,9 @@ the repo root.
   names name what the options produce, each an alias of it that refuses another
   kind's design: LQR, LQI with an `IntegralAction`, LQG with a `KalmanNoise` (or
   `ObserverPoles`, the filter placed), LQGI with both, OFLQG with a filter and a
-  disturbance spec, its weights `LQRWeights` or `Poles` for any of them, the same result and runtime; `mpc` runs as one
+  disturbance model, its weights `LQRWeights` or `Poles` for any of them, the same result and runtime; `mpc` runs as one
   runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`), and `OFMPC` names the
-  offset-free one, with a noise and a disturbance spec (an alias: `OFMPC law{res}` refuses a design without a
+  offset-free one, with a noise and a disturbance model (an alias: `OFMPC law{res}` refuses a design without a
   disturbance); a `MeasuredDisturbance` adds to any of them, the target under d and a filter's known
   input after u. `pid(model, Ts, rule, opts...)` is the PID's one call, its runtime `PIDController`: the
   model an `FOPDT`, a relay test's `Ultimate` or a continuous `StateSpace` / `TransferFunction`, the rule
@@ -163,7 +163,7 @@ the repo root.
   sizes from its fields. A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a
   `Bounds`' are (vectors written flat, `{-0.5}` for one channel; a `DemandLimit`'s scalars); a box inside an option
   that is not a limit is `.limits` (`IntegralAction`, `AntiWindup`). A list of indices is a C array (`DemandLimit::outer`,
-  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, the disturbance specs' `outputs`), so its length
+  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, the disturbance models' `outputs`), so its length
   is deduced from bare braces, which no class member's is, and so are `InputLimits`' and `InputRateLimits`' ends,
   one entry per input (an end left out starts at the other end's unbounded value, `detail::end_left_out`); the type with none
   listed (NZ = 0) is a specialization without the array. Two overloads per design, `fn(sys, …, opts...)` and
@@ -262,7 +262,7 @@ A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every fami
   only. A public header exports (`// IWYU pragma: export`) what its users name to
   call and deploy it: `Law` (`controllers/law.hpp`, through the header that
   specializes it), its configs and results, and the option types only its designs
-  take (`KalmanNoise`, the disturbance specs). Vocabulary types (`Matrix`,
+  take (`KalmanNoise`, the disturbance models). Vocabulary types (`Matrix`,
   `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with
   `control.hpp`, the front door, which exports every public header,
   `backend.hpp` and `math/math.hpp`. A part of an umbrella (`matrix/core.hpp`, …) says

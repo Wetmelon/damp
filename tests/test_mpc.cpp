@@ -959,7 +959,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
 }
 
 TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs, and Law runs it on constants") {
-    //! design::mpc with a KalmanNoise and no disturbance spec: the filter reconstructs the state
+    //! design::mpc with a KalmanNoise and no disturbance model: the filter reconstructs the state
     //! from the position alone and the QP is posed about the target of r. The plant starts away
     //! from the filter's estimate, so the filter has to find it, and then the loop settles on r.
     static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4}, design::TrackedOutputs{});
@@ -988,7 +988,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     CHECK(worst < 1e-9);
 }
 
-TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance spec is a regulator: step(y)") {
+TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance model is a regulator: step(y)") {
     //! The noise alone: the regulator of the measured state, through the filter. It takes no r,
     //! brings an unknown state to rest at 0, and its Law on constants gives the same commands.
     static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4});

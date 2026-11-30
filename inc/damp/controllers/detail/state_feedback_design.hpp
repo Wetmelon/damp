@@ -172,7 +172,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 
 /**
  * @brief The target of an LQ law with a measured disturbance, on the model of @p sys with @p delay:
- *        under [d̂; d] holding at r the outputs its spec or TrackedOutputs lists (@p Held), else
+ *        under [d̂; d] holding at r the outputs its disturbance model or TrackedOutputs lists (@p Held), else
  *        the steady state under d that holds at 0 the integrated outputs @p Ci (an LQI's, NI > 0,
  *        whose integrators then hold r) or every output (a regulator), with no map of r. Either
  *        holds at most NU outputs (check_held_outputs): a regulator on a plant with more outputs
@@ -273,7 +273,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay. NoDisturbance is the
- *        absent offset-free spec and track. The result's type is worked out first and filled once.
+ *        absent disturbance model and track. The result's type is worked out first and filled once.
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's
  */
 template<

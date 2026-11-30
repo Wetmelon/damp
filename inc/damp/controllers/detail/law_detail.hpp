@@ -285,14 +285,14 @@ consteval bool check_delays() {
 
 /**
  * @brief The compile-time check of what a filter estimates or carries, the same in every design:
- *        a disturbance spec and an OutputDelay among @p Opts only with a filter (@p Filtered).
+ *        a disturbance model and an OutputDelay among @p Opts only with a filter (@p Filtered).
  * @return They are
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
     constexpr bool spec = Filtered || option_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
-    static_assert(spec, "A disturbance spec is estimated by the law's filter: give a KalmanNoise among the options (or ObserverPoles, on an LQ law).");
+    static_assert(spec, "A disturbance model is estimated by the law's filter: give a KalmanNoise among the options (or ObserverPoles, on an LQ law).");
     static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it, a KalmanNoise (or ObserverPoles, on an LQ law).");
     return spec && late;
 }

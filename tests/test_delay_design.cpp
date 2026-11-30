@@ -555,7 +555,7 @@ TEST_SUITE("Design on the delayed model") {
         w.Qy = 1e3;
         w.Rdu = 1e-8;
         const design::KalmanNoise noise{Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, Matrix{{1e-6}}, Matrix{{1e-2}}};
-        const auto                naive = design::mpc<40, 10>(kUndelayedG, w, noise, design::DisturbanceModel{.Bd = kUndelayedG.B});
+        const auto                naive = design::mpc<40, 10>(kUndelayedG, w, noise, design::CustomDisturbance{.Bd = kUndelayedG.B});
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware) {
             REQUIRE(aware.success);
@@ -579,7 +579,7 @@ TEST_SUITE("Design on the delayed model") {
             CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
         };
         SUBCASE("a load on the plant states, not delayed (B_d zero on the delay state)") {
-            run(design::mpc<40, 10>(kDelayedG, w, noise, design::DisturbanceModel{.Bd = kLoadOnPlant}));
+            run(design::mpc<40, 10>(kDelayedG, w, noise, design::CustomDisturbance{.Bd = kLoadOnPlant}));
         }
         SUBCASE("an input disturbance, delayed with the command through the delay state") {
             run(design::mpc<40, 10>(kDelayedG, w, noise, design::InputDisturbance{}));
@@ -741,8 +741,8 @@ TEST_SUITE("Design on the delayed model") {
         // fast enough that the delay destabilizes it.
         const Matrix              R{{1e-7}};
         const design::KalmanNoise noise{Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, Matrix{{1e-6}}, Matrix{{1e-2}}};
-        const auto                aware = design::state_feedback(kDelayedG, {.Q = position_weight(1e4), .R = R}, noise, design::DisturbanceModel{.Bd = kLoadOnPlant});
-        const auto                naive = design::state_feedback(kUndelayedG, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::DisturbanceModel{.Bd = kUndelayedG.B});
+        const auto                aware = design::state_feedback(kDelayedG, {.Q = position_weight(1e4), .R = R}, noise, design::CustomDisturbance{.Bd = kLoadOnPlant});
+        const auto                naive = design::state_feedback(kUndelayedG, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::CustomDisturbance{.Bd = kUndelayedG.B});
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
@@ -1084,15 +1084,15 @@ TEST_SUITE("Design on the delayed model") {
         // d is a state of no dynamics, [A, B_d; 0, 0] read through [C, C_d], discretized with the
         // delays as the plant is: the reading taken s into a period holds what the plant moved
         // under d until then and what C_d read of it. An OutputDisturbance is B_d = 0, C_d = 1.
-        const OutputDelay<2>           late{1.4 * kTs};
-        const InputDelay<1>            in{0.4 * kTs};
-        const design::DisturbanceModel dm{.Bd = kForce, .Cd = kBias};
-        const auto                     held = held_disturbance(kForce, kBias);
-        const auto                     offset = held_disturbance(Matrix<2, 1>{}, Matrix{{1.0}});
-        const auto                     a = design::kalman(mass_spring(), kTs, kHeldNoise, dm, late);
-        const auto                     b = design::kalman(mass_spring(), kTs, kHeldNoise, dm, in, late);
-        const auto                     c = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, late);
-        const auto                     e = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, in, late);
+        const OutputDelay<2>            late{1.4 * kTs};
+        const InputDelay<1>             in{0.4 * kTs};
+        const design::CustomDisturbance dm{.Bd = kForce, .Cd = kBias};
+        const auto                      held = held_disturbance(kForce, kBias);
+        const auto                      offset = held_disturbance(Matrix<2, 1>{}, Matrix{{1.0}});
+        const auto                      a = design::kalman(mass_spring(), kTs, kHeldNoise, dm, late);
+        const auto                      b = design::kalman(mass_spring(), kTs, kHeldNoise, dm, in, late);
+        const auto                      c = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, late);
+        const auto                      e = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, in, late);
         REQUIRE(a.success);
         REQUIRE(b.success);
         REQUIRE(c.success);
@@ -1151,7 +1151,7 @@ TEST_SUITE("Design on the delayed model") {
         // plant moved under the new one until then, and d̂ stays at d. Not told, d̂ settles at d
         // and the output at r.
         const OutputDelay<2> late{1.4 * kTs};
-        const auto           of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, design::DisturbanceModel{.Bd = kForce, .Cd = kBias}, late);
+        const auto           of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, design::CustomDisturbance{.Bd = kForce, .Cd = kBias}, late);
         REQUIRE(of.success);
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {

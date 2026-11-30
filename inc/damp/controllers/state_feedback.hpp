@@ -23,7 +23,7 @@
  * | KalmanNoise | none | LQG: LQR on a Kalman filter's estimate (lqg) |
  * | KalmanNoise | IntegralAction | LQGI (lqgtrack) |
  * | KalmanNoise | TrackedOutputs | LQG holding the outputs at r |
- * | KalmanNoise | a disturbance spec | OFLQG: a filter on [x; d] and the target under d̂ |
+ * | KalmanNoise | a disturbance model | OFLQG: a filter on [x; d] and the target under d̂ |
  * | either | MeasuredDisturbance{Bd}, beside any of these | the same law, its target under the d it reads each tick |
  *
  * With Ts, InputDelay<N>{θ} among the options designs any of these on the plant whose input
@@ -206,7 +206,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Gain&                              weights,
     const Opts&... opts
 ) {
-    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: one TrackedOutputs, none beside a disturbance spec, at most NU held
+    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: one TrackedOutputs, none beside a disturbance model, at most NU held
     state_feedback_options::check<Opts...>();
     static_assert(
         !(GainSpec<Opts> || ...),
@@ -220,7 +220,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
     constexpr bool kDisturbance = option_count<kind::Disturbance, Opts...> > 0;
     constexpr bool kTracked = option_count<kind::TrackedOutputs, Opts...> > 0;
-    static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance spec, not both.");
+    static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
     static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && !(kIntegral && (kDisturbance || kTracked));
@@ -280,9 +280,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay
  *   states take theirs at 0. Mixed with either weights: LQRWeights with ObserverPoles, Poles with
  *   a KalmanNoise.
- * - A disturbance spec, with a KalmanNoise: runs as OFLQG, the filter on [x; d] and the target under
+ * - A disturbance model, with a KalmanNoise: runs as OFLQG, the filter on [x; d] and the target under
  *   d̂. It says where d enters: InputDisturbance (B_d = B), OutputDisturbance (a bias on each
- *   reading), PlantDisturbance (the plant's own G and H) or DisturbanceModel (explicit, with the
+ *   reading), PlantDisturbance (the plant's own G and H) or CustomDisturbance (B_d and C_d given, with the
  *   outputs held offset-free); the noise's .disturbance is the random walk of d (ND × ND). The filter's model is
  *   @f[
  *     x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad y_k = C x_k + C_d d_k + D u_k ,
@@ -296,9 +296,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   @f]
  *   so the law is @f$ u = u_t - K(\hat x - x_t) @f$ with the plain gain. The augment must be
  *   detectable (ND ≤ NY), else DesignStatus::not_detectable; a target needs a unique steady state
- *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a spec that lists
+ *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a disturbance model that lists
  *   none, on a plant with more outputs than inputs) does not compile. An IntegralAction and a
- *   disturbance spec are two offset-free choices, refused together.
+ *   disturbance model are two offset-free choices, refused together.
  * - MeasuredDisturbance{.Bd}: a disturbance the law reads each tick, entering the plant's state
  *   through B_d (continuous with Ts, ZOH'd with the plant: d held over the period). The gain is the
  *   same; the target is the steady state under d, so the law is u = u_t(r, d) − K·(x − x_t(r, d)),
@@ -310,7 +310,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   target's: a regulator on a plant with more outputs than inputs does not compile under a
  *   MeasuredDisturbance, and lists the ones it holds, TrackedOutputs{{i, …}} with r = 0. A filter
  *   takes d as a known input after u, its model's B [B, B_d] and its noise unchanged, and with a
- *   disturbance spec the target is under [d̂; d], so d̂ estimates only what d does not account for.
+ *   disturbance model the target is under [d̂; d], so d̂ estimates only what d does not account for.
  *   The runtime takes d after the reference and its feedforward: control(r, d), step(r, d, m),
  *   control(r, x_ref, u_ref, d), step(r, x_ref, u_ref, d, m). With an InputDelay d enters the
  *   plant, not the delay states.
@@ -323,7 +323,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   arrives θ late. The weights and the noise are the plant's, as without the delay; the cost is
  *   discretized exactly on the delayed model; a law on the measured state holds the inputs still on
  *   their way, a filter carries them. An InputDisturbance adds to u, so it reaches the plant through
- *   the delay states; a load on the plant itself, which acts at once, is DisturbanceModel{.Bd =
+ *   the delay states; a load on the plant itself, which acts at once, is CustomDisturbance{.Bd =
  *   sys.B, .Cd = sys.D}.
  * - OutputDelay<M>{θ}, on the sampled form with a KalmanNoise (LQG, LQGI, OFLQG): the readings
  *   arrive θ late. The filter is design::kalman(plant, Ts, noise, …, OutputDelay<M>{θ})'s, which
@@ -381,7 +381,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * continuous one with no option that samples it); a wrong count does not compile. The options
  * are the LQ design's and mean the same: the target, the limits, the integrators (their .Q, a cost,
  * is not read: it sizes them), a filter (a KalmanNoise, or ObserverPoles for a placed one), a
- * disturbance spec, a MeasuredDisturbance. The result is the LQ design's type, S zero, and runs
+ * disturbance model, a MeasuredDisturbance. The result is the LQ design's type, S zero, and runs
  * on the same runtime.
  *
  * Refused with DesignStatus::invalid_parameter for a pole that is not finite, not_placeable for a

@@ -29,7 +29,7 @@
  *     + \rho_\varepsilon\, \varepsilon^2,
  * @f]
  * on every output of the plant. The reference r is on the outputs the steady-state target holds
- * (every output, or those a TrackedOutputs or a disturbance spec lists): @f$ y_{r,k} @f$ is r_k
+ * (every output, or those a TrackedOutputs or a disturbance model lists): @f$ y_{r,k} @f$ is r_k
  * itself when the target holds every output, else the target's output for r_k, the listed outputs
  * at r_k and the others where that steady state puts them. @f$ u_{t,k} @f$ is the target's input
  * for r_k, the steady input that holds it, so Ru leaves no offset; an input target set at run time
@@ -114,7 +114,7 @@
  *
  * Feedthrough is not supported: the outputs the QP weighs or bounds must have @f$ D = 0 @f$
  * (synthesis fails otherwise). Offset-free tracking under plant/model mismatch or unmeasured
- * disturbances needs a disturbance model and an estimator (design::mpc with a KalmanNoise and a disturbance spec); the velocity form alone rejects only what its integral action sees
+ * disturbances needs a disturbance model and an estimator (design::mpc with a KalmanNoise and a disturbance model); the velocity form alone rejects only what its integral action sees
  * through the measured state.
  *
  * Unbounded constraint entries use the `numeric_limits` sentinels
@@ -271,7 +271,7 @@ struct MPCWeights {
  *
  * lower and upper bound the NYC outputs listed in outputs over the whole prediction horizon, and
  * the QP carries rows for those alone. The indices are the plant's outputs, the rows of C the QP
- * predicts and Qy weights, as a TrackedOutputs' and a disturbance spec's are.
+ * predicts and Qy weights, as a TrackedOutputs' and a disturbance model's are.
  * `OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}}` bounds outputs 1
  * and 2 and leaves the others free; outputs is an array, so the limits take NYC from its list, and
  * an end left out is unbounded. Each listed output's scale factor is its range (max − min where
@@ -1633,7 +1633,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  * @tparam NID       Delay states per input of a plant whose input arrives late (InputDelay), NID·NU
  *                   states of the law's model after the plant's (0: none): the measured-state
  *                   runtime holds them, a filter carries them
- * @tparam NH        Outputs the target holds at r, as a TrackedOutputs or the disturbance spec lists
+ * @tparam NH        Outputs the target holds at r, as a TrackedOutputs or the disturbance model lists
  *                   them, NY when it lists none (r then the QP's reference on each output); 0: a
  *                   regulator, which takes no r
  */
@@ -1684,7 +1684,7 @@ constexpr void check_mpc_options() {
         option_count<kind::KalmanNoise, Opts...> + option_count<kind::ObserverPoles, Opts...> <= 1,
         "One filter: a KalmanNoise for the Kalman gain, or ObserverPoles for a placed one, not both."
     );
-    check_held_outputs<NU, NY, 0, Opts...>(); // the target's: none beside a disturbance spec, at most NU held
+    check_held_outputs<NU, NY, 0, Opts...>(); // the target's: none beside a disturbance model, at most NU held
     constexpr bool kSet = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;
     static_assert(
         !kSet || NC == NP,
@@ -1809,7 +1809,7 @@ template<
  * @brief The MPC through an estimator: the filter of @p filter (a KalmanNoise, design::kalman's
  *        with the same options, or ObserverPoles' PlacedPoles, design::state_feedback's placed
  *        one: filter_design), the QP on the law's model and every output with the disturbance
- *        channel, and the target of design::steady_state_target: under the disturbance spec,
+ *        channel, and the target of design::steady_state_target: under the disturbance model,
  *        holding the outputs it lists, else on the outputs a TrackedOutputs @p held lists, else a
  *        regulator's. A @p measured disturbance (NM > 0) is the filter's known input after u, and
  *        the QP's and the target's channels after the estimated ones: [d̂; d], so d̂ estimates
@@ -1859,7 +1859,7 @@ template<
         const Matrix<NXL, NM, T> Bm_law = Bm->template block<NXL, NM>(0, 0); // the law's model: before the late readings' delay states
         out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, constraints, terminal, budget, cost);
     }
-    //! On the filter's model: under d̂ with a disturbance spec, and d; a late reading's delay states hold the steady output
+    //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = held_target<D>(sys, Ts, aim, delay, *Bm);
     return set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights));
 }
@@ -1928,7 +1928,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * | … plus InputRateLimits{.lower, .upper} | the same, with hard limits on Δu: the QP's 2·NC·NU rows on Δu, none without it |
  * | … plus OutputLimits{.outputs, .lower, .upper} | the same, with limits on the outputs it lists |
  * | … plus StateLimits{.states, .lower, .upper} | the same, with limits on states it does not track |
- * | … plus TrackedOutputs{{i, …}}, without a disturbance spec | the same, r on the outputs it lists, held through the target (TrackedOutputs{}: every output) |
+ * | … plus TrackedOutputs{{i, …}}, without a disturbance model | the same, r on the outputs it lists, held through the target (TrackedOutputs{}: every output) |
  * | … plus DareCost{} or InvariantSet<NT_max>{.target_margin} | the same, with a terminal cost, or that cost and a terminal set in room for NT_max rows |
  * | … plus QPIterations{n} | the same, its QP capped at n iterations a tick |
  *
@@ -1946,26 +1946,26 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * The target. The runtime poses the QP about the steady state (x_t, u_t) of the reference, the
  * target of design::steady_state_target with the design's options, as the LQ laws do. It holds at
- * r the outputs a TrackedOutputs lists, or with a disturbance spec those its outputs lists, under
+ * r the outputs a TrackedOutputs lists, or with a disturbance model those its .outputs list, under
  * the estimated disturbance, every output when the one given lists none, and under a measured
  * disturbance on the measured state. r is on those outputs, in their order: TrackedOutputs{{0}}
  * on a plant with four outputs takes a scalar r, and a list of every output is in the plant's
  * order (another is refused, DesignStatus::bad_weights: with every output held the runtime reads
- * r as the QP's reference on each). With neither a TrackedOutputs nor a spec the design is a
+ * r as the QP's reference on each). With neither a TrackedOutputs nor a disturbance model the design is a
  * regulator, as an LQR is: no r, the QP posed about x = 0, u = 0, or under a MeasuredDisturbance
  * about the steady state that holds every output at 0; the runtime stores no map of r and takes
  * control(), step(x), control(d), step(d, x). With NZ = NU held outputs the steady state is
  * unique or the design is refused (DesignStatus::singular), and with fewer the minimum-norm
  * steady state that holds every r (refused when none does). More held outputs than inputs does
  * not compile, as no steady state holds them all: a plant with more outputs than inputs lists the
- * ones r holds, at most NU, in a TrackedOutputs or the spec's .outputs. The QP's reference on each
+ * ones r holds, at most NU, in a TrackedOutputs or the disturbance model's .outputs. The QP's reference on each
  * output at each step is r itself when the target holds every output, else that steady state's
  * output for r at that step, so an output r does not list settles where the target puts it,
  * the lean at which gravity balances a load. Ru weighs the input's deviation from the target's
  * (set_input_target replaces it), so it leaves no offset. An equilibrium leaves the QP the
  * absolute one; the terminal cost and set are on the deviation from it. A TrackedOutputs index
  * past the plant's outputs or listed twice is refused (DesignStatus::bad_weights), as a disturbance
- * spec's is, and a TrackedOutputs with a disturbance spec does not compile: the spec's outputs are
+ * model's is, and a TrackedOutputs with a disturbance model does not compile: the model's outputs are
  * the ones it holds.
  *
  * Input delay. On the sampled form, mpc<NP, NC>(plant, Ts, weights, …, InputDelay<N>{θ})
@@ -1992,24 +1992,24 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * ## Offset-free control
  *
- * design::mpc with a KalmanNoise and a disturbance spec is the offset-free MPC of Muske and
+ * design::mpc with a KalmanNoise and a disturbance model is the offset-free MPC of Muske and
  * Badgwell and of Pannocchia and Rawlings. The plant model is augmented with ND integrating
  * disturbances,
  * @f[
  *   x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad
  *   y_k = C x_k + C_d d_k + D u_k ,
  * @f]
- * where the spec chooses where d enters: InputDisturbance (@f$ B_d = B,\ C_d = D @f$, one per
+ * where the disturbance model chooses where d enters: InputDisturbance (@f$ B_d = B,\ C_d = D @f$, one per
  * input: a load or an actuator bias, the usual choice, detectable on an integrating plant),
  * OutputDisturbance (@f$ B_d = 0,\ C_d = I @f$, a bias on each reading, MATLAB®'s default),
- * PlantDisturbance (@f$ B_d = G,\ C_d = H @f$) or an explicit DisturbanceModel{.Bd, .Cd} (a
+ * PlantDisturbance (@f$ B_d = G,\ C_d = H @f$) or a CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a
  * force on a load that an accelerometer also feels).
  *
  * The Kalman filter estimates @f$ [\hat x;\, \hat d] @f$ from the readings (design::kalman with
  * the same options; @c noise.disturbance is the random walk of d, how fast the estimate may
  * move against the measurement noise). The estimate rides the QP's disturbance channels
  * @f$ B_d @f$ and @f$ C_d @f$, so the predictions and the output limits carry it. Each
- * tick the steady-state target holds the outputs the spec lists, @f$ z = C_z x + C_{d,z} \hat d @f$,
+ * tick the steady-state target holds the outputs the disturbance model lists, @f$ z = C_z x + C_{d,z} \hat d @f$,
  * at r under the estimate,
  * @f[
  *   \begin{bmatrix} A-I & B \\ C_z & 0 \end{bmatrix}
@@ -2022,16 +2022,16 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * the readings match the model with @f$ \hat d @f$ and z = r whatever the true disturbance or
  * model error: no offset under constant disturbances and plant/model mismatch.
  *
- * A MeasuredDisturbance beside the spec is the filter's known input after u, its model's B
+ * A MeasuredDisturbance beside the disturbance model is the filter's known input after u, its model's B
  * [B, B_m] (design::kalman with it), and the QP's and the target's channels after the estimated
  * ones, [d̂; d]: the target holds z at r under both, the QP holds d over the horizon, and since
  * the readings no longer carry the part of a load d accounts for, d̂ estimates only the rest. The
  * runtime takes d after the reference and its feedforward, step(r, d, y), and the next predict
  * moves the filter with it.
  *
- * The spec's @c outputs lists the rows of the measured outputs held offset-free, z (all of them
+ * The disturbance model's @c outputs lists the rows of the measured outputs held offset-free, z (all of them
  * when it lists none), as in the OFLQG; r is on z, while the weights and an OutputLimits are on
- * every output, so DisturbanceModel{.Bd = …, .outputs = {0}} on a plant with four readings
+ * every output, so CustomDisturbance{.Bd = …, .outputs = {0}} on a plant with four readings
  * weighs all four and holds the first at a scalar r, the others at the target's. Offset-free
  * tracking of every listed output needs NZ ≤ NU and a steady state that reaches any r;
  * with NZ = NU the target is unique or the design is refused (DesignStatus::singular), and more
@@ -2071,15 +2071,15 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *                 hard limits on u and on Δu;
  *                 MeasuredDisturbance<NX, NM>{.Bd}, a disturbance input measured each tick
  *                 (control(r, d)); a KalmanNoise, the MPC then on a Kalman filter's estimate from the
- *                 measured outputs C and D (update(y)), offset-free with a disturbance spec (OFMPC: the
+ *                 measured outputs C and D (update(y)), offset-free with a disturbance model (OFMPC: the
  *                 filter on [x; d], the QP posed about the steady-state target under d̂, which holds
- *                 the rows the spec lists, all of them without a list), with a MeasuredDisturbance
+ *                 the rows the disturbance model lists, all of them without a list), with a MeasuredDisturbance
  *                 too its filter's input after u and the target under [d̂; d]; or ObserverPoles{…} in
  *                 place of the KalmanNoise, the same filter on the same model with its error poles
  *                 placed there, as design::state_feedback places an LQG's, one per plant state and per
  *                 disturbance state (a delay state's at 0); TrackedOutputs{{i, …}}
- *                 without a disturbance spec, the outputs r holds through the target (TrackedOutputs{}:
- *                 every output; neither it nor a spec: a regulator, no r);
+ *                 without a disturbance model, the outputs r holds through the target (TrackedOutputs{}:
+ *                 every output; neither it nor a disturbance model: a regulator, no r);
  *                 OutputLimits{.outputs, .lower, .upper}, limits on the outputs it lists;
  *                 StateLimits{.states, .lower, .upper}, limits on states the QP does not track; DareCost{} or
  *                 InvariantSet<NT_max>{.target_margin}, a terminal ingredient; and QPIterations{n}, the QP's budget
@@ -2394,7 +2394,7 @@ struct NoMeasuredState {};
  * @tparam NID       Delay states per input of an InputDelay (0: none): the law holds them on a
  *                   measured state, the filter carries them
  * @tparam NH        Outputs the target holds at r, listed by a TrackedOutputs or the disturbance
- *                   spec; NY: every output, r the QP's reference on each; 0: a regulator, no r,
+ *                   model; NY: every output, r the QP's reference on each; 0: a regulator, no r,
  *                   the QP about the steady state under d (x = 0, u = 0 without one), with no
  *                   map of r stored
  * @tparam NDU       Inputs with move limits (the design's InputRateLimits: NU; 0: none, no Δu rows)
@@ -2471,7 +2471,7 @@ public:
      * @brief The reference over the prediction horizon: one value held, or a preview
      *
      * On the outputs the target holds, in their order: every output, or those a TrackedOutputs or
-     * the disturbance spec lists. Built implicitly from a ColVec<NREF> (held over the NP steps),
+     * the disturbance model lists. Built implicitly from a ColVec<NREF> (held over the NP steps),
      * from one value per output in braces (`control({0.3, 0.0})`), from the scalar of a single
      * one, or from a Preview (the
      * reference at each of steps 1 … NP), so every tick takes any of them. From a continuous plant
@@ -3190,9 +3190,9 @@ private:
  *   InputDelay holds the delay states itself.
  * - With a KalmanNoise, m is the plant's outputs y, and the public member estimator, a
  *   FixedGainObserver with design::kalman's fixed gain, reconstructs the state state_estimate()
- *   reads. Without a disturbance spec the QP is posed about the target of the reference, as on
+ *   reads. Without a disturbance model the QP is posed about the target of the reference, as on
  *   the measured state.
- * - With a KalmanNoise and a disturbance spec (OFMPC), the filter is on [x; d], holding
+ * - With a KalmanNoise and a disturbance model (OFMPC), the filter is on [x; d], holding
  *   deviations from the steady-state target under d̂, and the law is offset-free. update() clamps
  *   d̂ into MPCLimits::disturbance (the runtime's alone; unbounded by default), in d's units, as
  *   OFLQG's: limits() reads it and set_limits() moves it at run time, with the QP's limits.
@@ -3204,10 +3204,10 @@ private:
  * trajectory (x_ref, u_ref) adds to the target, as on the LQ laws: control(r, x_ref, u_ref) and
  * step(r, x_ref, u_ref, m), or control(r, x_ref, u_ref, d) and step(r, x_ref, u_ref, d, m), the
  * reference and its feedforward first, then what was measured. A design with neither a
- * TrackedOutputs nor a disturbance spec is a regulator (NH = 0), as LQR and LQG are, on the
+ * TrackedOutputs nor a disturbance model is a regulator (NH = 0), as LQR and LQG are, on the
  * measured state or through a filter: it takes no r, control() and step(m), control(d) and
  * step(d, m) about the steady state under d, and the feedforward forms without r; it stores no map
- * of r. A disturbance spec holds the outputs it lists at r, every output when it lists none, so an
+ * of r. A disturbance model holds the outputs it lists at r, every output when it lists none, so an
  * offset-free MPC always takes r.
  *
  * What a design does not have is not there to call: the d forms need a measured disturbance,
@@ -3257,10 +3257,10 @@ public:
 
     static constexpr size_t NYM = Core::NYM; ///< The measurement m: the plant's state on the measured state, its outputs through a filter
     static constexpr size_t NM = ND;         ///< Measured-disturbance inputs (0: none); through a filter, its inputs after u
-    static constexpr size_t NDE = Core::NDE; ///< Disturbance states the filter estimates (0: the measured state, or no disturbance spec)
+    static constexpr size_t NDE = Core::NDE; ///< Disturbance states the filter estimates (0: the measured state, or no disturbance model)
     static constexpr size_t NZ1 = Core::NZ1; ///< QP decision size (moves + slack)
     static constexpr size_t NI1 = Core::NI1; ///< QP constraint rows
-    static_assert(NDE == 0 || NH > 0, "An MPC whose filter estimates a disturbance holds the outputs its spec lists at r, every output when it lists none: it takes r.");
+    static_assert(NDE == 0 || NH > 0, "An MPC whose filter estimates a disturbance holds the outputs its disturbance model lists at r, every output when it lists none: it takes r.");
 
     constexpr MPC() = default;
 
@@ -3470,7 +3470,7 @@ public:
 /**
  * @ingroup discrete_controllers
  * @brief Offset-free constrained linear MPC: the MPC whose filter estimates a disturbance
- *        (design::mpc with a KalmanNoise and a disturbance spec)
+ *        (design::mpc with a KalmanNoise and a disturbance model)
  *
  * The filter is on [x; d] and the QP about the steady-state target under d̂ (see MPC). `OFMPC
  * law{res}` deduces through the alias the type `MPC law{res}` does, and refuses a design whose
@@ -3507,7 +3507,7 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
 
 /**
  * @brief MPC law{res}: every size of design::mpc's result, its scalar and its filter: on the
- *        measured state, or through its filter's FixedGainObserver (OFMPC with a disturbance spec);
+ *        measured state, or through its filter's FixedGainObserver (OFMPC with a disturbance model);
  *        with a MeasuredDisturbance the QP and the target have NDQ = ND̂ + ND disturbance channels.
  *
  * The guide names the artifacts' sizes as its own parameters, where mpc_runtime reads them

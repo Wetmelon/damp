@@ -74,9 +74,9 @@ using LqiLaw = LQI<2, 1, 1, double, 1>;                                         
 using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                              // design::state_feedback with a KalmanNoise
 using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                      // design::state_feedback with a KalmanNoise, one tracked output
 using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                         // design::state_feedback with a KalmanNoise and an IntegralAction
-using OflqgLaw = OFLQG<2, 1, 1, 1, double, LoadFilter>;                                                        // design::state_feedback with a KalmanNoise and a disturbance spec, one controlled output
+using OflqgLaw = OFLQG<2, 1, 1, 1, double, LoadFilter>;                                                        // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
 using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                                 // design::mpc with TrackedOutputs{}: NH defaults to every output
-using OfmpcLaw = OFMPC<2, 1, 1, 10, 4, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance spec
+using OfmpcLaw = OFMPC<2, 1, 1, 10, 4, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);   // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);   // m = x

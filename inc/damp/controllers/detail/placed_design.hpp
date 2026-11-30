@@ -40,7 +40,7 @@ consteval bool controller_pole_count() {
     static_assert(
         kPolesExpected == kPolesGiven,
         "Poles lists one pole per plant state and per integrator of an IntegralAction (the comparison: that count == the poles listed). "
-        "An InputDelay's delay states take theirs at 0, and a disturbance spec's states none."
+        "An InputDelay's delay states take theirs at 0, and a disturbance model's states none."
     );
     return kPolesExpected == kPolesGiven;
 }

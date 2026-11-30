@@ -41,7 +41,7 @@ namespace damp {
  * | IntegralAction | LQI | x | the integrated outputs |
  * | KalmanNoise or ObserverPoles | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
  * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
- * | a filter and a disturbance spec | OFLQG | y | the controlled outputs, held through the target under d̂ |
+ * | a filter and a disturbance model | OFLQG | y | the controlled outputs, held through the target under d̂ |
  *
  * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), InputLimits,
  * InputRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the

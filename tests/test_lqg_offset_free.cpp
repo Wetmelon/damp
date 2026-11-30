@@ -65,7 +65,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto refused = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::DisturbanceModel{.Bd = continuous.B});
+        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::CustomDisturbance{.Bd = continuous.B});
         CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
         //! The sample-time form takes the continuous plant only: a discrete one would be discretized twice.
@@ -131,7 +131,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         sys.B = disc->B.template block<4, 1>(0, 0);
         sys.Ts = Ts;
 
-        design::DisturbanceModel<4, 3, 1, 1> model{.outputs = {1}}; // hold the load position, output 1
+        design::CustomDisturbance<4, 3, 1, 1> model{.outputs = {1}}; // hold the load position, output 1
         model.Bd = disc->B.template block<4, 1>(0, 1);
         model.Cd(2, 0) = 1.0 / m;
 
@@ -210,7 +210,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
             design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.05}}, Matrix{{1.0}}},
-            design::DisturbanceModel{.Bd = sys.B} // the load at the input; the sensor reads the command alone
+            design::CustomDisturbance{.Bd = sys.B} // the load at the input; the sensor reads the command alone
         );
         REQUIRE(result.success);
 

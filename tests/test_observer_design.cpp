@@ -147,7 +147,7 @@ constexpr auto kObserved = design::observer(kCart, kTs, {-30.0, -35.0, -40.0}, d
 
 TEST_SUITE("design::observer: the placed filter") {
     TEST_CASE("it is state_feedback's placed filter, and without options place_observer's gain, in the Kalman design's type") {
-        //! With a disturbance spec: the filter of state_feedback with ObserverPoles, the same model and type.
+        //! With a disturbance model: the filter of state_feedback with ObserverPoles, the same model and type.
         const auto res = design::observer(kCart, kTs, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
         REQUIRE(res.success);
         const auto law = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
@@ -364,6 +364,6 @@ TEST_SUITE("design::observer: the placed filter") {
         //!   design::observer(kCart, kTs, {-30.0, -35.0}, design::ObserverPoles{...});       // the poles are the argument, not an option
         //!   design::observer(kCartD, {0.6, 0.65}, OutputDelay{0.005});                     // a delay is sampled with the plant
         //!   design::observer(kCart, kTs, {-30.0, -35.0}, design::IntegralAction{.Q = 1.0}); // an option of a type this design does not take
-        //!   design::observer(kCart, kTs, {-30.0, -35.0, -40.0}, design::DisturbanceModel{...}); // not on the plant's states and outputs
+        //!   design::observer(kCart, kTs, {-30.0, -35.0, -40.0}, design::CustomDisturbance{...}); // not on the plant's states and outputs
     }
 }

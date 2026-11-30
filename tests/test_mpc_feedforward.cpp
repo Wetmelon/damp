@@ -257,7 +257,7 @@ TEST_SUITE("MPC feedforward") {
         //! point as the LQ laws leave them, the anchor's motion carrying the reading of x_ref.
         constexpr StateSpace<2, 1, 2, double, 2, 2> noisy{.A = kLagsC.A, .B = kLagsC.B, .C = kLagsC.C};
         const design::KalmanNoise                   noise{.process = diag(1e-3, 1e-3), .measurement = diag(1e-6, 1e-6), .disturbance = Matrix{{1e-1}}};
-        const design::DisturbanceModel              load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}};
+        const design::CustomDisturbance             load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}};
         const InputDelay                            in{0.4 * kTs};
         const OutputDelay<2>                        out{1.4 * kTs};
         const auto                                  art = design::mpc<20, 5>(noisy, kTs, both_weighed(), kMoveLim, noise, load, in, out);

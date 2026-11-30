@@ -7,7 +7,7 @@
 
 /**
  * @file oflqg.hpp
- * @brief The offset-free linear-quadratic Gaussian law: OFLQG, the StateFeedback of design::state_feedback with a KalmanNoise and a disturbance spec
+ * @brief The offset-free linear-quadratic Gaussian law: OFLQG, the StateFeedback of design::state_feedback with a KalmanNoise and a disturbance model
  *
  * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.process, .measurement, .disturbance}, disturbance[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → StateFeedbackResult → OFLQG. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is update(y),
@@ -31,7 +31,7 @@ namespace damp {
  * @ingroup discrete_controllers
  * @brief Offset-free linear-quadratic Gaussian law, a Kalman filter on [x; d] and the steady-state target: the StateFeedback of a design with a disturbance model
  *
- * Runs design::state_feedback with a KalmanNoise and a disturbance spec. The estimator is a FixedGainObserver on [x; d] with design::kalman's fixed
+ * Runs design::state_feedback with a KalmanNoise and a disturbance model. The estimator is a FixedGainObserver on [x; d] with design::kalman's fixed
  * gain, holding deviations from the target (`estimator`). The target holds the controlled outputs
  * at r under the disturbance estimate d̂, taken about the reference point (x*, u*). The tick is
  * step(r, y), or update(y), control(r), back_calculate, predict() (predict moves the filter),
