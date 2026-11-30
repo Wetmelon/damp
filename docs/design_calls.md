@@ -673,10 +673,6 @@ m is the plant state (with its input-delay states) on a measured-state law, y th
 - Gains: `gains()`; `[[nodiscard]] bool set_gains(K)` (recomputes the integrators' unwind map from K) and `set_gains(res)` (a redesign of the same shape, its filter included); false, nothing changed, for a failed design, a non-finite entry, an unwind map that cannot be formed, or on the default `Law` a nonzero where the design has an exact 0. `::Constant` has no `set_gains`.
 - `Law<kRes, T>` of a `constexpr` design: K, the integral maps, the target's maps and the demand terms hold only their nonzeros; `::Constant` holds them as constants; `::Dense` is this `StateFeedback` with dense members.
 
-#### Also
-
-- `design::lqg_from_parts(kest, reg)` ([controllers/lqg.hpp](../inc/damp/controllers/lqg.hpp)): an LQG result from a `KalmanResult` and a discrete `StateFeedbackResult` or `LQRResult`. `invalid_sample_time` when `reg` is not discrete or its `Ts` is not the filter's; `invalid_parameter` for limits that are not boxes; copies only `limits.input` and `limits.demand`.
-
 ### `design::steady_state_target`
 
 [design/steady_state_target.hpp](../inc/damp/design/steady_state_target.hpp)
@@ -1072,7 +1068,7 @@ Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, 
 - `matlab::lqry(A, B, C, D, Qy, R)` → `design::continuous_lqr` on CᵀQyC; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
 - `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::detail::designed` (the LQI core, not `design::state_feedback`).
 - `matlab::lqg(sys, Q, R, Qn, Rn, N)` → `design::state_feedback(sys, {Q, R, N}, design::KalmanNoise{Qn, Rn})`.
-- `matlab::lqgreg(kest, reg)` → `design::lqg_from_parts`.
+- `matlab::lqgreg(kest, reg)` → `design::state_feedback`'s own steps (`design::detail::with_gain`, `with_limits`) with the filter `kest`: the result of `design::state_feedback(plant, weights, KalmanNoise{…})`; `invalid_sample_time` for a continuous `reg` or one whose `Ts` is not the filter's.
 - `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::detail::designed` with a filter.
 - `matlab::dlqe(A, G, C, Q, R)` → `design::kalman(sys_d, KalmanNoise{Q, R})`.
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
@@ -1091,6 +1087,5 @@ This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178
 - [#177](https://github.com/Wetmelon/damp/issues/177): one filter design call, `design::observer(plant, [Ts,] gain spec, opts…)`, with `design::kalman` as its alias and one result template `ObserverResult<…, Spec>`; `::Recursive` only on the Kalman kind.
 - [#173](https://github.com/Wetmelon/damp/issues/173): `place_observer` and `reduced_order_observer` are deleted.
 - [#171](https://github.com/Wetmelon/damp/issues/171): `design::state_feedback` takes a given K, `Gain{.K}`.
-- [#106](https://github.com/Wetmelon/damp/issues/106): `lqg_from_parts` is removed.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.

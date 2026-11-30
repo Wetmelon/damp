@@ -65,19 +65,6 @@ struct HandoverFade {
 };
 
 /**
- * @brief A gain design is discrete: its @c discrete flag (an LQRResult, which lqgreg combines
- *        with a filter), else a sample time Ts > 0 (StateFeedbackResult).
- */
-template<typename R>
-[[nodiscard]] constexpr bool discrete_gain(const R& r) {
-    if constexpr (requires { r.discrete; }) {
-        return r.discrete;
-    } else {
-        return r.Ts != decltype(r.Ts){0};
-    }
-}
-
-/**
  * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
  *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
  *        its products are the full mask's (detail::full_mask).
