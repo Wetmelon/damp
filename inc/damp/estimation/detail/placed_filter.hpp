@@ -36,7 +36,8 @@ namespace detail {
 /** @brief The poles of a placed gain or filter, in the plant's scalar: the gain's or the filter's, and the design adds 0 for the delay states. */
 template<size_t N, typename T>
 struct PlacedPoles {
-    damp::array<damp::complex<T>, N> poles{}; ///< The poles listed, in the time domain of the plant
+    static constexpr size_t          listed = N; ///< The poles it lists
+    damp::array<damp::complex<T>, N> poles{};    ///< The poles listed, in the time domain of the plant
 };
 
 /**

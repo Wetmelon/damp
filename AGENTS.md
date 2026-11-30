@@ -123,8 +123,8 @@ the repo root.
   the late readings' delay states, the gain and the QP read none of them. Many
   samples of dead time is a slower sample or `SmithPredictor`.
 - **Design calls:** what every call needs is positional (the plant, `Ts` for a
-  continuous one, the weights: `state_feedback`'s `LQRWeights`, or `Poles{…}` for the
-  gain placed there, a filter design's gain spec, `observer(plant, Ts, spec)`: designated braces
+  continuous one, the weights: `state_feedback`'s `LQRWeights`, `Poles{…}` for the
+  gain placed there or `Gain{.K}` for one given, a filter design's gain spec, `observer(plant, Ts, spec)`: designated braces
   `{.process, .measurement}` a noise (the Kalman gain; `kalman(plant, Ts, noise)` is the same call, and `mhe` takes
   the noise too), plain braces `{p, …}` the error poles, `ObserverGain{.M}` a gain given), so braces size it from the
   plant; the result is one template, `ObserverResult<…, Spec>`, the spec's kind in its type (`KalmanResult` the
@@ -152,7 +152,7 @@ the repo root.
   names name what the options produce, each an alias of it that refuses another
   kind's design: LQR, LQI with an `IntegralAction`, LQG with a `KalmanNoise` (or
   `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given), LQGI with both, OFLQG with a filter and a
-  disturbance model, its weights `LQRWeights` or `Poles` for any of them, the same result and runtime; `mpc` runs as one
+  disturbance model, its weights `LQRWeights`, `Poles` or `Gain` for any of them, the same result and runtime; `mpc` runs as one
   runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`, `ObserverGain`), and `OFMPC` names the
   offset-free one, with a noise and a disturbance model (an alias: `OFMPC law{res}` refuses a design without a
   disturbance); a `MeasuredDisturbance` adds to any of them, the target under d and a filter's known

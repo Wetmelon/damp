@@ -12,6 +12,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Added
 
 - `design::ObserverGain{.M}` runs a filter gain you hold: `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)`, or an option of `design::state_feedback` and `design::mpc` in place of a `KalmanNoise`, refused unless it is finite and its error dynamics are stable on the model.
+- `design::state_feedback(plant, [Ts,] design::Gain{.K = K}, opts…)` runs a law gain you hold with every option of the LQ design, sized from the plant like `Poles` and refused unless it is finite and closes a stable loop on the law's model, delay states and integrators included; `matlab::lqgreg(kest, K)` takes a bare K the same way.
 - A filter design's result carries its error poles `e` and `is_stable()`, whatever its gain spec: eig((I − M·C)·A), the current form's.
 - `FixedGainObserver` and `ESO` say what their last update did with `last_status()`, as `KalmanFilter` does, and refuse a reading that is not finite, the estimate left where predict left it.
 - `KalmanFilter` on a design with a disturbance model reports `state_estimate()` and `disturbance_estimate()`, as `FixedGainObserver` does.

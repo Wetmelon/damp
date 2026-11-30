@@ -7,8 +7,8 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRWeights, IntegralAction;
- *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles in estimation/observer.hpp)
+ * @brief The types of an LQ design: what it is given (LQRWeights, Gain, IntegralAction;
+ *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
  *        design/input_limits.hpp)
@@ -168,7 +168,58 @@ struct LQRWeights {
     Matrix<NX, NU, T> N{};             ///< Cross term between x and u (default zero)
 };
 
-/** @brief The spec of a law's gain: LQRWeights for the LQ gain, or Poles for a placed one. The weights are an argument, never an option. */
+/**
+ * @struct Gain
+ * @brief The law's gain K, given: design::state_feedback's weights' slot, in place of LQRWeights
+ *        or Poles
+ *
+ * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
+ * u = −K·[x; v; ξ] about the target, and builds everything else from the plant and the options as
+ * the LQ weights would: the target, the filter, the integrators and their anti-windup map (from
+ * K), the limits, the delays and a disturbance model. The result and its runtime are the LQ
+ * design's types, S zero.
+ *
+ * @c K is one row per input and one column per state of the law's model: the plant's states, then
+ * the N·NU delay states of an InputDelay<N> ([v(k−1); …; v(k−N)], the commands still on their
+ * way), then the integrators of an IntegralAction. Those are the columns of the LQ design's K
+ * (StateFeedbackResult::state_gain(), delay_gain(), integral_gain()) and of set_gains(K). A
+ * disturbance model's states and an OutputDelay's take none. Another size does not compile.
+ *
+ * @c K is the gain in the law's time domain: on the sampled form, state_feedback(plant, Ts, Gain,
+ * …), the sampled law's gain at Ts, on the ZOH model; on a discrete plant, its gain; on a
+ * continuous plant without Ts, the continuous gain (analysis, as the LQ design's CARE). The design
+ * checks it as design::observer checks an ObserverGain: an entry that is not finite is refused
+ * with invalid_parameter, and a closed loop A − B·K on the law's model (the delay states and the
+ * integrators included) that is not Schur stable (Hurwitz for the continuous gain) with
+ * not_stabilizable. Its eigenvalues are the result's closed-loop poles @c e.
+ *
+ * A gain tuned by hand, carried over from another tool or designed elsewhere (an H∞ or a
+ * loop-shaping design) deploys this way with the runtime, the Law and the options of the others.
+ * The size and the scalar are deduced from @c K: a Matrix gives its own, a scalar is 1 × 1.
+ *
+ * @tparam NU The inputs: the rows of K
+ * @tparam NK The law's states: the columns of K
+ * @tparam T  The scalar (the plant's, or converted to it)
+ */
+template<size_t NU, size_t NK, typename T = double>
+struct Gain {
+    using option_kind = kind::Weights;   ///< Its kind of design option
+    static constexpr size_t inputs = NU; ///< The rows of K: the inputs
+    static constexpr size_t states = NK; ///< The columns of K: the states of the law's model
+    static_assert(damp::is_floating_point_v<T>, "A Gain's K is a Matrix of floating-point entries, or one floating-point number.");
+
+    Matrix<NU, NK, T> K{}; ///< The law's gain: u = −K·[x; v; ξ]
+};
+
+/** @brief Gain{.K = K}: the size and the scalar from K. */
+template<size_t NU, size_t NK, typename T>
+Gain(Matrix<NU, NK, T>) -> Gain<NU, NK, T>;
+/** @brief Gain{.K = k}: one input, one state. */
+template<typename T>
+    requires damp::is_floating_point_v<T>
+Gain(T) -> Gain<1, 1, T>;
+
+/** @brief The spec of a law's gain: LQRWeights for the LQ gain, Poles for a placed one, a Gain for one given. The weights are an argument, never an option. */
 template<typename W>
 concept GainSpec = OptionOf<W, kind::Weights>;
 
@@ -321,7 +372,7 @@ struct IntegralDesign {
  *
  * | Member | What it is | Present |
  * | --- | --- | --- |
- * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles), the closed-loop poles | always |
+ * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles or given as a Gain), the closed-loop poles | always |
  * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NID > 0) and on ξ (NI > 0) | always, and as noted |
  * | success, status, Ts | ok or why not; the law's sample time | always |
  * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (ND > 0, unbounded: the runtime's) | always, default unbounded, the demand limit off |
@@ -369,7 +420,7 @@ struct [[nodiscard]] StateFeedbackResult {
     using FadeTime = ::damp::detail::maybe<HO, T, ::damp::detail::OffSlot::design_fade_time>;
 
     Matrix<NU, NK, T>                           K{};                                 ///< Optimal gain: u = −K·[x; xi]
-    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution (positive semidefinite; zero for a gain placed at Poles)
+    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution (positive semidefinite; zero for a gain placed at Poles or given as a Gain)
     damp::array<damp::complex<T>, NK>           e{};                                 ///< Closed-loop poles of the law's model
     bool                                        success{false};                      ///< status == DesignStatus::ok
     DesignStatus                                status{DesignStatus::not_converged}; ///< ok, or the first failure: the gain's, the limits', the filter's, the target's

@@ -12,7 +12,7 @@ static constinit Law<kRes, float> law;                               // Runtime,
 u = law.step(r, y);                                                  // the tick
 ```
 
-- **Positional:** what every call needs. The plant or model, `Ts` for a continuous one, and the weights or the rule (`LQRWeights`, `MPCWeights`, `Poles`, a PID rule, a spec struct, a filter's noise or poles). `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
+- **Positional:** what every call needs. The plant or model, `Ts` for a continuous one, and the weights or the rule (`LQRWeights`, `MPCWeights`, `Poles`, `Gain`, a PID rule, a spec struct, a filter's noise, poles or gain). `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - **Trailing options:** everything else. Each option type names its kind (`using option_kind = design::kind::…;`, the tags are in [design/options.hpp](../inc/damp/design/options.hpp)). They are recognized by type, at most one of each kind, in any order. An option of a kind the call does not list, a kind given twice, or a bare number does not compile, each with its own message.
 - **Refusals:** a compile-time `static_assert` where the types decide (sizes, kinds, combinations). Otherwise a `DesignStatus` in the result, with `success == (status == DesignStatus::ok)` and `explicit operator bool()`. Most designs return a refused result default-built (gains zero, `Ts` 0); some keep what they computed, but no runtime runs a refused result. A runtime built from a failed result does not compile when constant-evaluated (`constinit`, `constexpr`), and at run time reports `valid() == false` and sends 0 (an MPC holds its input). Nothing traps at run time.
 - **Scalar:** a result is in its design's scalar (`double` by default); `.as<U>()` converts it, and every runtime constructor converts a result in another scalar.
@@ -74,6 +74,10 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 
 | Option | `state_feedback` | `steady_state_target` | `mpc` |
 | --- | --- | --- | --- |
+| `LQRWeights` | pos | | |
+| `Poles` | pos | | |
+| `Gain` | pos | | |
+| `MPCWeights` | | | pos |
 | `InputLimits` | ✓ | | ✓ |
 | `InputRateLimits` | ✓ | | ✓ |
 | `DemandLimit` | ✓ | | |
@@ -118,7 +122,7 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 
 `eso` takes no options.
 
-The weights and rules are positional and never options (`kind::Weights`: `LQRWeights`, `Poles`; `kind::Rule`: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`). Among the options they are "given twice" and do not compile.
+The weights and rules are positional and never options (`kind::Weights`: `LQRWeights`, `Poles`, `Gain`; `kind::Rule`: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`). Among `state_feedback`'s options they are "given twice" and do not compile; `pid` says the same of a rule, and the other calls refuse them as a type they do not take.
 
 ## Shared options
 
@@ -588,6 +592,8 @@ design::state_feedback(plant, Ts, weights, opts...); // continuous plant, sample
 design::state_feedback(sys_d, weights, opts...);     // discrete plant
 design::state_feedback(plant, Ts, Poles{p...}, opts...); // the gain placed, s-plane poles mapped z = e^{sTs}
 design::state_feedback(sys_d, Poles{p...}, opts...);     // the gain placed, z-plane poles
+design::state_feedback(plant, Ts, Gain{.K = K}, opts...); // the gain given: the sampled law's K at Ts, checked on the ZOH model
+design::state_feedback(sys_d, Gain{.K = K}, opts...);     // the gain given: the discrete law's K
 ```
 
 ```cpp
@@ -608,10 +614,11 @@ The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`Kalma
 | --- | --- | --- | --- | --- |
 | `plant` / `sys_d` | `StateSpace<NX, NU, NY, T, NW, NV>` | `Ts` form: continuous (`Ts == 0`). Discrete form: `sys.Ts` > 0 | ✓ | Wrong domain → `invalid_sample_time`; an entry of A, B, C, D, G, H not finite → `bad_weights`; a discretization overflow → `not_converged` |
 | `Ts` | `type_identity_t<T>` | [s] Sample period | `Ts` form | Finite > 0 → `invalid_sample_time` (`{}` in this slot is 0) |
-| `weights` | `LQRWeights<NX, NU, T>{Q, R, N}` | Plant cost: Q on x (NX × NX, PSD), R on u (NU × NU, PD), N the x–u cross term (0). On the `Ts` form a continuous cost, discretized by Van Loan | ✓ (or `Poles`) | Not deduced: bare braces are sized from the plant (`.R = {0.5}` or `.R = 0.5` for one input). R not PD, Q or the joint cost not PSD, an unweighted boundary mode → `bad_weights`; (A, B) not stabilizable → `not_stabilizable`; DARE fails → `not_converged`; R + BᵀSB not PD → `singular` |
+| `weights` | `LQRWeights<NX, NU, T>{Q, R, N}` | Plant cost: Q on x (NX × NX, PSD), R on u (NU × NU, PD), N the x–u cross term (0). On the `Ts` form a continuous cost, discretized by Van Loan | ✓ (or `Poles`, `Gain`) | Not deduced: bare braces are sized from the plant (`.R = {0.5}` or `.R = 0.5` for one input). R not PD, Q or the joint cost not PSD, an unweighted boundary mode → `bad_weights`; (A, B) not stabilizable → `not_stabilizable`; DARE fails → `not_converged`; R + BᵀSB not PD → `singular` |
 | | `Poles<N, U>{p…}` | Closed-loop poles, conjugates adjacent; N = NX + NI (delay states not counted, compile) | | Not finite → `invalid_parameter`; `not_placeable`; rank-deficient B → `singular`. `IntegralAction::Q` is not read (it still sizes NI); S = 0 |
+| | `Gain<NU, NK, U>{.K}` | The law's gain, u = −K·[x; v; ξ], in the law's domain (on the `Ts` form the sampled law's K at Ts). K is NU × NK, NK = NX + N·NU (an `InputDelay<N>`'s delay states) + NI, the columns of the LQ design's K and of `set_gains(K)`; a disturbance model's and an `OutputDelay`'s states take none (compile). Its size and scalar come from K (a scalar is 1 × 1) | | Not finite → `invalid_parameter`; A − B·K on the law's model (delay states and integrators included) not Schur stable, or not Hurwitz for the continuous gain → `not_stabilizable` (its poles in `e`). `IntegralAction::Q` is not read (it still sizes NI); the anti-windup map is formed from K; S = 0 |
 
-The discrete form on a continuous plant: a bare LQR or placed gain (no option that samples) returns the continuous gain (CARE), `Ts = 0` and `success`, which no runtime runs (`invalid_sample_time` when built); any other option gives `invalid_sample_time`. Status order: the gain, the limits, the filter, the target; the first failure wins.
+The discrete form on a continuous plant: a bare LQR, placed or given gain (no option that samples) returns the continuous gain (CARE; the placement's; the given one checked Hurwitz), `Ts = 0` and `success`, which no runtime runs (`invalid_sample_time` when built); any other option gives `invalid_sample_time`. Status order: the gain, the limits, the filter, the target; the first failure wins.
 
 #### Options
 
@@ -640,7 +647,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `K` | `Matrix<NU, NK, T>` | u = −K·[x; ξ], NK = NX + N·NU (delay states) + NI |
-| `S` | `Matrix<NK, NK, T>` | Riccati solution (zero for a placed gain) |
+| `S` | `Matrix<NK, NK, T>` | Riccati solution (zero for a placed or given gain) |
 | `e` | `array<complex<T>, NK>` | Closed-loop poles of the law's model |
 | `Ts` | `T` | [s]; 0 for a continuous gain |
 | `observer` | `ObserverResult` of the spec's kind, or empty | The filter (with a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`): `design::observer`'s result on the same model |
@@ -1054,6 +1061,7 @@ Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, 
 - `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::detail::designed` (the LQI core, not `design::state_feedback`).
 - `matlab::lqg(sys, Q, R, Qn, Rn, N)` → `design::state_feedback(sys, {Q, R, N}, design::KalmanNoise{Qn, Rn})`.
 - `matlab::lqgreg(kest, reg)` → `design::state_feedback`'s own steps (`design::detail::with_gain`, `with_limits`) with the filter `kest`: the result of `design::state_feedback(plant, weights, KalmanNoise{…})`; `invalid_sample_time` for a continuous `reg` or one whose `Ts` is not the filter's.
+- `matlab::lqgreg(kest, K)`, MATLAB®'s bare gain → `design::detail::given_gain_on` on the filter's model (the check `Gain{.K}` takes: `invalid_parameter`, `not_stabilizable`), then `lqgreg(kest, reg)`.
 - `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::detail::designed` with a filter.
 - `matlab::dlqe(A, G, C, Q, R)` → `design::kalman(sys_d, KalmanNoise{Q, R})`.
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
@@ -1065,9 +1073,8 @@ No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adr
 
 ## Pending in v0.4
 
-This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted), and [#139](https://github.com/Wetmelon/damp/issues/139) (`design::mpc`'s DARE terminal cost by default, `TerminalWeight` for the plain cost, the unconstrained loop certified). Changes queued for v0.4.0 that will change it:
+This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted), [#171](https://github.com/Wetmelon/damp/issues/171) (`Gain{.K}`, a given gain in `state_feedback`'s weights slot), and [#139](https://github.com/Wetmelon/damp/issues/139) (`design::mpc`'s DARE terminal cost by default, `TerminalWeight` for the plain cost, the unconstrained loop certified). Changes queued for v0.4.0 that will change it:
 
 - [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.
-- [#171](https://github.com/Wetmelon/damp/issues/171): `design::state_feedback` takes a given K, `Gain{.K}`.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.
