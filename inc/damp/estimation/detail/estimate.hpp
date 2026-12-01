@@ -33,12 +33,36 @@ namespace damp::detail {
  * The empty asm takes @p xhat in memory and emits no instruction: the compiler stores one value of
  * x̂ before it and every read after it reloads that value, so a gap opened in a prediction lasts
  * until the next update. It names x̂ alone (no `"memory"` clobber): the cost is a store and a load
- * per entry where x̂ was in registers. Constant evaluation is unaffected.
+ * per entry where x̂ was in registers. Constant evaluation is unaffected. The callable captures
+ * its readings by value: one it holds by reference, a reading built at the call, g++ keeps in a
+ * stack slot across the asm (Cortex-M4, g++ 14: a store and an 8-byte frame per tick). So
+ * captured, an ESO<2> tick on a global object costs three reloads and a KalmanFilter's none.
  *
- * A filter that corrects its estimate with an innovation runs its measurement update through this
- * (FixedGainObserver::update), and nowhere else forms an innovation from x̂.
+ * A runtime that corrects its estimate with an innovation it forms from that estimate runs the
+ * innovation and the correction through this, and nowhere else forms an innovation from x̂. Where
+ * the update hands x̂ to a shared step (sqrt_measurement_update()), the call goes inside too. Where
+ * the estimate is held in parts, x̂ is the part the innovation reads. The users:
  *
- * @param xhat The filter's stored estimate
+ * | Runtime | x̂ |
+ * | ------- | -- |
+ * | FixedGainObserver::update (LQG, LQGI, OFLQG, an MPC through a filter) | x̂ |
+ * | KalmanFilter, every update (Law<kRes, T>::Recursive) | x̂ |
+ * | ExtendedKalmanFilter::update, UnscentedKalmanFilter::update | x̂ |
+ * | ESO::update (ADRCController) | ẑ |
+ * | MHE's arrival step with a RecursiveArrival | the arrival prior x̄ |
+ * | ErrorStateKalmanFilter::update_innovation | δx |
+ * | ESKFOrientationFilter (eskf_apply_field) | the nominal q |
+ * | ins_update_position, _velocity, _heading, _orientation (InsNavigator) | the nominal InsState |
+ * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
+ * | SinglePhasePLL, ThreePhasePLL, DsogiPll | θ̂ |
+ * | EncoderTracker::update, RobustExactDifferentiator::update | the position estimate, z₀ |
+ * | RLS::update (FirstOrderPlantEstimator) | θ |
+ *
+ * An update that reads x̂ once needs none, since every copy then follows the closed loop: the scalar
+ * ComplementaryFilter's blend α (x̂ + ẋ dt) + (1 − α) y, and MHE's steady-state arrival step, whose
+ * A (I − M C) x̄ is precomputed. Neither does a DOB, whose innovation its caller forms.
+ *
+ * @param xhat The filter's stored estimate, or the part of it the innovation reads
  * @param correct Callable taking x̂ by reference: forms the innovation from it and adds the correction
  * @return What @p correct returns
  */

@@ -50,7 +50,7 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Termination status of a QP solve
+ * @brief Termination status of a QP solve, or Refused for a tick a runtime could not solve on
  */
 enum class QPStatus : uint8_t {
     Success,             ///< KKT point found: primal feasible, dual feasible, complementary
@@ -60,6 +60,7 @@ enum class QPStatus : uint8_t {
     NotPositiveDefinite, ///< H failed its Cholesky factorization
     Unbounded,           ///< (ADMM) The objective decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0
     NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ and the objective zero)
+    Refused,             ///< No solve: a tick handed to an MHE or MPC that is not valid() (no solver returns it)
 };
 
 /**

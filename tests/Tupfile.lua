@@ -40,9 +40,11 @@ objs += tup.foreach_rule(fmt_sources, '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' '.
 -- Link with g++
 tup.rule(objs, CXX..' '..TEST_CXXFLAGS..' '..TEST_LDFLAGS..' -static %f -o %o', 'build/test_runner.exe')
 
--- The suites of the filtered LQ laws again, built for x86-64-v3 at the same -O3 -ffast-math: with
--- AVX2 g++ vectorizes a law's loop, and it fuses multiply-adds as a Cortex-M4F/M7 does. There it
--- once carried a filter's estimate twice (FixedGainObserver::update). On an x86-64 host only; make
+-- The suites of the filters and the filtered LQ laws again, built for x86-64-v3 at the same -O3
+-- -ffast-math: with AVX2 g++ vectorizes a law's loop, and it fuses multiply-adds as a Cortex-M4F/M7
+-- does. There it once carried a filter's estimate twice (FixedGainObserver::update). Every runtime
+-- that corrects an estimate with its innovation now runs on detail::correct_estimate
+-- (estimation/detail/estimate.hpp), and each one's suite is here. On an x86-64 host only; make
 -- runs the runner where the CPU has AVX2 and FMA. Not marked for compile_commands.json, which holds
 -- each file's command once. MinGW g++ stores 32-byte AVX values with aligned moves on a stack
 -- Windows aligns to 16 bytes (GCC PR 54412), which faults when ASLR misaligns it: the assembler
@@ -53,7 +55,12 @@ if tup.getconfig('TUP_ARCH') == 'x86_64' then
     if (plat == 'win32' or plat == 'win64') and not string.find(CXX, 'clang', 1, true) then
         v3_flags = v3_flags..' -Wa,-muse-unaligned-vector-move'
     end
-    local v3_sources = {'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp'}
+    local v3_sources = {
+        'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp',
+        'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp',
+        'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
+        'test_pll.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
+    }
     local v3_objs = tup.foreach_rule(v3_sources, CXX..' -c %f '..TEST_CXXFLAGS..' '..v3_flags..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/v3/%B.o')
     v3_objs += 'build/objs/test_runner.o'
     tup.rule(v3_objs, CXX..' '..TEST_CXXFLAGS..' '..TEST_LDFLAGS..' -static %f -o %o', 'build/test_v3.exe')

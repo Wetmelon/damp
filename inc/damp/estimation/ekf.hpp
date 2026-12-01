@@ -24,6 +24,7 @@
 #include "damp/concepts.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -230,14 +231,16 @@ struct ExtendedKalmanFilter {
         if (!valid()) {
             return record(false);
         }
-        const ColVec<NY, T> nu = y - h(x_, u_);
-        const auto          noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
-        if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {
-            return record(detail::sqrt_measurement_update(S_, x_, nu, h.jacobian(x_, u_), noise));
-        } else {
-            const Matrix<NY, NX, T> C = detail::measurement_state_jacobian<NX, NU, NY, T>(h, x_, u_, detail::default_jacobian_step<T>());
-            return record(detail::sqrt_measurement_update(S_, x_, nu, C, noise));
-        }
+        const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
+        return record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
+            const ColVec<NY, T> nu = y - h(xhat, u_);
+            if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {
+                return detail::sqrt_measurement_update(S_, xhat, nu, h.jacobian(xhat, u_), noise);
+            } else {
+                const Matrix<NY, NX, T> C = detail::measurement_state_jacobian<NX, NU, NY, T>(h, xhat, u_, detail::default_jacobian_step<T>());
+                return detail::sqrt_measurement_update(S_, xhat, nu, C, noise);
+            }
+        }));
     }
 
     /** @brief The state estimate x̂. */

@@ -31,6 +31,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
@@ -366,14 +367,15 @@ public:
         const T       roll = damp::atan2(a_norm[1], a_norm[2]);
         const T       pitch = damp::atan2(-a_norm[0], damp::hypot(a_norm[1], a_norm[2]));
 
-        // Keep the gyro-integrated yaw: the accelerometer carries no heading.
-        const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q).yaw();
-        const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
-
         const T weight = seeded ? (T{1} - detail::complementary_alpha(tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
         seeded = true;
         last_status_ = UpdateStatus::ok;
-        q = Quaternion<T>::slerp(q, q_accel, weight).normalized();
+        detail::correct_estimate(q, [pitch, roll, weight](Quaternion<T>& qhat) {
+            // Keep the gyro-integrated yaw: the accelerometer carries no heading.
+            const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(qhat).yaw();
+            const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
+            qhat = Quaternion<T>::slerp(qhat, q_accel, weight).normalized();
+        });
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -566,21 +568,23 @@ public:
         const Vec3<T> a_norm = detail::usable_direction(accel);
         const Vec3<T> m_norm = detail::usable_direction(mag);
         last_status_ = detail::field_readings_status(a_norm, m_norm);
-        const Vec3<T> e = detail::attitude_field_error(q, a_norm, m_norm);
+        detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
+            const Vec3<T> e = detail::attitude_field_error(qhat, a_norm, m_norm);
 
-        // q̇_gyro = ½ q ⊗ ω
-        const Quaternion<T> q_dot_gyro = static_cast<T>(0.5) * q * Quaternion<T>{T{0}, gyro[0], gyro[1], gyro[2]};
+            // q̇_gyro = ½ q ⊗ ω
+            const Quaternion<T> q_dot_gyro = static_cast<T>(0.5) * qhat * Quaternion<T>{T{0}, gyro[0], gyro[1], gyro[2]};
 
-        // Gradient-descent correction: ½ q ⊗ [0, e], normalized so the step size
-        // is fixed at β regardless of error magnitude (the Madgwick characteristic).
-        Quaternion<T> grad = static_cast<T>(0.5) * q * Quaternion<T>{T{0}, e[0], e[1], e[2]};
-        const T       grad_norm = grad.norm();
-        if (grad_norm > T{0}) {
-            grad = grad / grad_norm;
-        }
+            // Gradient-descent correction: ½ q ⊗ [0, e], normalized so the step size
+            // is fixed at β regardless of error magnitude (the Madgwick characteristic).
+            Quaternion<T> grad = static_cast<T>(0.5) * qhat * Quaternion<T>{T{0}, e[0], e[1], e[2]};
+            const T       grad_norm = grad.norm();
+            if (grad_norm > T{0}) {
+                grad = grad / grad_norm;
+            }
 
-        const Quaternion<T> q_dot = Quaternion<T>(q_dot_gyro + beta * grad);
-        q = (q + q_dot * dt).normalized();
+            const Quaternion<T> q_dot = Quaternion<T>(q_dot_gyro + beta * grad);
+            qhat = (qhat + q_dot * dt).normalized();
+        });
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -652,10 +656,12 @@ public:
         const Vec3<T> a_norm = detail::usable_direction(accel);
         const Vec3<T> m_norm = detail::usable_direction(mag);
         last_status_ = detail::field_readings_status(a_norm, m_norm);
-        const Vec3<T> error = detail::attitude_field_error(q, a_norm, m_norm);
-        integral_error += error * dt;
-        const Vec3<T> omega = gyro + Kp * error + Ki * integral_error;
-        q = q.integrate_body_rates(omega, dt);
+        detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
+            const Vec3<T> error = detail::attitude_field_error(qhat, a_norm, m_norm);
+            integral_error += error * dt;
+            const Vec3<T> omega = gyro + Kp * error + Ki * integral_error;
+            qhat = qhat.integrate_body_rates(omega, dt);
+        });
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -739,26 +745,32 @@ template<typename T>
     return true;
 }
 
+/**
+ * @brief One field reading's update and its injection, on one stored q (detail::correct_estimate):
+ *        the residual of @p meas against the reference @p ref_nav seen in the body, R(q)ᵀ r_n,
+ *        with H = [R(q)ᵀ r_n]×. The accelerometer's reference is −g_n, the magnetometer's m_n.
+ */
 template<typename T>
-constexpr void eskf_apply_accel(
+constexpr void eskf_apply_field(
     ErrorStateKalmanFilter<6, T>& eskf,
     Quaternion<T>&                q_nom,
     Vec3<T>&                      b_g_nom,
-    const Vec3<T>&                accel_meas,
-    const Vec3<T>&                g_nav,
-    const Matrix<3, 3, T>&        R_a
+    const Vec3<T>&                meas,
+    const Vec3<T>&                ref_nav,
+    const Matrix<3, 3, T>&        R
 ) {
-    const Vec3<T> a_pred = q_nom.conjugate().rotate(Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]});
-    ColVec<3, T>  innov{};
-    innov[0] = accel_meas[0] - a_pred[0];
-    innov[1] = accel_meas[1] - a_pred[1];
-    innov[2] = accel_meas[2] - a_pred[2];
-    PatternMatrix<kAttitudeVectorPattern, T> H{};
-    H.template set_block<0, 0>(skew_sym(a_pred));
-    if (!eskf.update_innovation(innov, H, R_a)) {
-        return;
-    }
-    eskf_attitude_inject(eskf, q_nom, b_g_nom);
+    correct_estimate(q_nom, [&eskf, &b_g_nom, meas, ref_nav, &R](Quaternion<T>& q) {
+        const Vec3<T> pred = q.conjugate().rotate(ref_nav);
+        ColVec<3, T>  innov{};
+        innov[0] = meas[0] - pred[0];
+        innov[1] = meas[1] - pred[1];
+        innov[2] = meas[2] - pred[2];
+        PatternMatrix<kAttitudeVectorPattern, T> H{};
+        H.template set_block<0, 0>(skew_sym(pred));
+        if (eskf.update_innovation(innov, H, R)) {
+            eskf_attitude_inject(eskf, q, b_g_nom);
+        }
+    });
 }
 
 /** @brief Gyro predict + gated specific-force (IMU, NY=3). Used only by ESKFOrientationFilter. */
@@ -778,7 +790,7 @@ constexpr void eskf_tick_imu(
     if (!eskf_accel_gate_ok(accel_meas, g_nav, accel_gate)) {
         return;
     }
-    eskf_apply_accel(eskf, q_nom, b_g_nom, accel_meas, g_nav, R);
+    eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, R);
 }
 
 /** @brief Gyro predict + gated accel + independent mag (MARG, NY=6). Used only by ESKFOrientationFilter. */
@@ -799,20 +811,9 @@ constexpr void eskf_tick_marg(
     eskf_attitude_predict(eskf, q_nom, b_g_nom, gyro_meas, dt);
 
     if (eskf_accel_gate_ok(accel_meas, g_nav, accel_gate)) {
-        eskf_apply_accel(eskf, q_nom, b_g_nom, accel_meas, g_nav, Matrix<3, 3, T>(R.template block<3, 3>(0, 0)));
+        eskf_apply_field(eskf, q_nom, b_g_nom, accel_meas, Vec3<T>{-g_nav[0], -g_nav[1], -g_nav[2]}, Matrix<3, 3, T>(R.template block<3, 3>(0, 0)));
     }
-
-    const Vec3<T> m_pred = q_nom.conjugate().rotate(m_nav);
-    ColVec<3, T>  innov_m{};
-    innov_m[0] = mag_meas[0] - m_pred[0];
-    innov_m[1] = mag_meas[1] - m_pred[1];
-    innov_m[2] = mag_meas[2] - m_pred[2];
-    PatternMatrix<kAttitudeVectorPattern, T> Hm{};
-    Hm.template set_block<0, 0>(skew_sym(m_pred));
-    const Matrix<3, 3, T> R_m = R.template block<3, 3>(3, 3);
-    if (eskf.update_innovation(innov_m, Hm, R_m)) {
-        eskf_attitude_inject(eskf, q_nom, b_g_nom);
-    }
+    eskf_apply_field(eskf, q_nom, b_g_nom, mag_meas, m_nav, Matrix<3, 3, T>(R.template block<3, 3>(3, 3)));
 }
 
 } // namespace detail

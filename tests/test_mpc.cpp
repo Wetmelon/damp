@@ -1088,6 +1088,7 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
     Law<kStartUp, double> law;
     CHECK_FALSE(law.valid());
     CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0})(0) == 0.0);
+    CHECK(law.last_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
 }
 
 TEST_CASE("Law<kRes, T> of an OFMPC on the design's constants takes set_limits as OFMPC does") {

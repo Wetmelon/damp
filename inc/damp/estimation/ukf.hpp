@@ -42,6 +42,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
@@ -246,7 +247,7 @@ struct UnscentedKalmanFilter {
         Matrix<NX, NX, T> drawn = S_;
         detail::sqrt_add_noise(drawn, Gamma_); // P + Q_c·Ts/2: the half carried through the step
         const auto step = [&](const ColVec<NX, T>& x) { return detail::rk4_step<NX, NU, T>(model_, x, u, Ts_); };
-        const auto images = spread<NX>(step, drawn);
+        const auto images = spread<NX>(step, x_, drawn);
         if (!images) {
             covariance_valid_ = false; // f is not finite at a sigma point: nothing to carry
             return;
@@ -297,22 +298,24 @@ struct UnscentedKalmanFilter {
         if (!noise.valid) {
             return record(false); // R is not a covariance
         }
-        const auto images = spread<NY>([&](const ColVec<NX, T>& x) { return h(x, u_); }, S_);
-        if (!images) {
-            return record(false); // h is not finite at a sigma point
-        }
-        Matrix<NY, NY, T>     L = noise.L;
-        Matrix<NY, NX + 1, T> E{}; // [E, √w·m]
-        for (size_t i = 0; i < NY; ++i) {
-            for (size_t j = 0; j < NX; ++j) {
-                E(i, j) = images->second(i, j);
+        return record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
+            const auto images = spread<NY>([this, &h](const ColVec<NX, T>& x) { return h(x, u_); }, xhat, S_);
+            if (!images) {
+                return false; // h is not finite at a sigma point
             }
-        }
-        if (!center_term(L, E, images->offset)) {
-            return record(false); // Pyy is not a covariance: the transform's weights give none
-        }
-        const ColVec<NY, T> nu = y - (images->center + images->offset);
-        return record(detail::sqrt_measurement_update_on_factor(S_, x_, nu, images->first, L, [&](size_t m) { return images->reach[m]; }));
+            Matrix<NY, NY, T>     L = noise.L;
+            Matrix<NY, NX + 1, T> E{}; // [E, √w·m]
+            for (size_t i = 0; i < NY; ++i) {
+                for (size_t j = 0; j < NX; ++j) {
+                    E(i, j) = images->second(i, j);
+                }
+            }
+            if (!center_term(L, E, images->offset)) {
+                return false; // Pyy is not a covariance: the transform's weights give none
+            }
+            const ColVec<NY, T> nu = y - (images->center + images->offset);
+            return detail::sqrt_measurement_update_on_factor(S_, xhat, nu, images->first, L, [&](size_t m) { return images->reach[m]; });
+        }));
     }
 
     /** @brief The state estimate x̂. */
@@ -386,13 +389,13 @@ private:
     }
 
     /**
-     * @brief The images of the 2n+1 sigma points about x̂ with factor @p S through @p image, as
-     *        differences; nullopt if one is not finite
+     * @brief The images of the 2n+1 sigma points about @p xhat with factor @p S through @p image,
+     *        as differences; nullopt if one is not finite
      */
     template<size_t N, typename Image>
-    [[nodiscard]] constexpr damp::optional<Images<N>> spread(const Image& image, const Matrix<NX, NX, T>& S) const {
+    [[nodiscard]] constexpr damp::optional<Images<N>> spread(const Image& image, const ColVec<NX, T>& xhat, const Matrix<NX, NX, T>& S) const {
         Images<N> out{};
-        out.center = image(x_);
+        out.center = image(xhat);
         const T      half = T{1} / (T{2} * gamma_);
         ColVec<N, T> sum{};
         for (size_t j = 0; j < NX; ++j) {
@@ -400,8 +403,8 @@ private:
             for (size_t i = 0; i < NX; ++i) {
                 along[i] = gamma_ * S(i, j);
             }
-            const ColVec<N, T> plus = image(ColVec<NX, T>(x_ + along));
-            const ColVec<N, T> minus = image(ColVec<NX, T>(x_ - along));
+            const ColVec<N, T> plus = image(ColVec<NX, T>(xhat + along));
+            const ColVec<N, T> minus = image(ColVec<NX, T>(xhat - along));
             for (size_t r = 0; r < N; ++r) {
                 out.first(r, j) = (plus[r] - minus[r]) * half;
                 const T e = ((plus[r] + minus[r]) - (T{2} * out.center[r])) * half;

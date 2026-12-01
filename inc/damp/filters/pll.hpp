@@ -12,6 +12,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
@@ -104,21 +105,26 @@ struct SinglePhasePLL {
         // (90° lag). Treat (v′, qv′) as a stationary αβ vector and Park it onto the
         // current estimate: v_q = A·sin(θ − θ̂) is the phase detector (SOGI-PLL).
         const auto [in_phase, quadrature] = mstogi(input, frequency_estimate, damp::numbers::sqrt2_v<T>, Ts);
-        const T phase_error = detail::normalized_phase_error(park_transform(AlphaBeta<T>{in_phase, quadrature}, phase_estimate));
+        const AlphaBeta<T> v{in_phase, quadrature};
 
-        // Optional leaky integrator: bleed any parked offset toward zero (skip on a
-        // non-positive Ts, which would bleed with the wrong sign).
-        if (integrator_leak != T{0} && Ts > T{0}) {
-            loop_filter.set_integral(loop_filter.integral() - (integrator_leak * loop_filter.integral() * Ts));
-        }
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, v, Ts](T& theta) {
+            const T phase_error = detail::normalized_phase_error(park_transform(v, theta));
 
-        // PI loop filter (with anti-windup) on the phase error → frequency offset.
-        // r = phase_error, y = 0 ⇒ output = Kp·phase_error + Ki·∫phase_error.
-        frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
+            // Optional leaky integrator: bleed any parked offset toward zero (skip on a
+            // non-positive Ts, which would bleed with the wrong sign).
+            if (integrator_leak != T{0} && Ts > T{0}) {
+                loop_filter.set_integral(loop_filter.integral() - (integrator_leak * loop_filter.integral() * Ts));
+            }
 
-        // Wrapping integrator: integrate frequency [Hz] to phase [rad] in [0, 2π).
-        const T pi = damp::numbers::pi_v<T>;
-        phase_estimate = damp::wrap_two_pi(phase_estimate + (T{2} * pi * frequency_estimate * Ts));
+            // PI loop filter (with anti-windup) on the phase error → frequency offset.
+            // r = phase_error, y = 0 ⇒ output = Kp·phase_error + Ki·∫phase_error.
+            frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
+
+            // Wrapping integrator: integrate frequency [Hz] to phase [rad] in [0, 2π).
+            const T pi = damp::numbers::pi_v<T>;
+            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
+        });
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -189,15 +195,18 @@ struct ThreePhasePLL {
      * @param Ts  [s] Sample time
      */
     constexpr void step(const damp::ColVec<3, T>& abc, const T Ts) {
-        // q-axis projection on the current phase estimate, over |v|, is the phase error.
-        const T phase_error = detail::normalized_phase_error(clarke_park_transform(abc, phase_estimate));
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, abc, Ts](T& theta) {
+            // q-axis projection on the current phase estimate, over |v|, is the phase error.
+            const T phase_error = detail::normalized_phase_error(clarke_park_transform(abc, theta));
 
-        // PI loop filter (with anti-windup) → frequency estimate [Hz].
-        frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
+            // PI loop filter (with anti-windup) → frequency estimate [Hz].
+            frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
 
-        // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
-        const T pi = damp::numbers::pi_v<T>;
-        phase_estimate = damp::wrap_two_pi(phase_estimate + (T{2} * pi * frequency_estimate * Ts));
+            // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
+            const T pi = damp::numbers::pi_v<T>;
+            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
+        });
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -339,17 +348,20 @@ public:
         positive_ab_ = positive_sequence_ab(v, qv);
         negative_ab_ = negative_sequence_ab(v, qv);
 
-        // SRF-PLL: q-axis projection of the positive sequence is the phase error
-        // (v_q = |v⁺|·sin(φ − θ̂) → 0 at lock, with v_d → +|v⁺|).
-        positive_dq_ = park_transform(positive_ab_, phase_estimate);
-        const T phase_error = detail::normalized_phase_error(positive_dq_);
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, Ts](T& theta) {
+            // SRF-PLL: q-axis projection of the positive sequence is the phase error
+            // (v_q = |v⁺|·sin(φ − θ̂) → 0 at lock, with v_d → +|v⁺|).
+            positive_dq_ = park_transform(positive_ab_, theta);
+            const T phase_error = detail::normalized_phase_error(positive_dq_);
 
-        // PI loop filter (with anti-windup) → frequency estimate [Hz].
-        frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
+            // PI loop filter (with anti-windup) → frequency estimate [Hz].
+            frequency_estimate = nominal_frequency + loop_filter.step(phase_error, T{0}, Ts);
 
-        // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
-        const T pi = damp::numbers::pi_v<T>;
-        phase_estimate = damp::wrap_two_pi(phase_estimate + (T{2} * pi * frequency_estimate * Ts));
+            // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
+            const T pi = damp::numbers::pi_v<T>;
+            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
+        });
     }
 
     /** @brief Estimated frequency [Hz]. */

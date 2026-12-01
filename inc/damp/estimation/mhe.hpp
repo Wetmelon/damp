@@ -109,6 +109,7 @@
 #include "damp/design/qp.hpp"           // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // IWYU pragma: export
 #include "damp/math/math.hpp"
@@ -1118,7 +1119,7 @@ public:
     constexpr MHE() = default;
     /**
      * @brief From design::mhe. A failed design does not compile when constant-evaluated; at run
-     *        time valid() is false and step() holds the last estimate, skipping the QP.
+     *        time valid() is false and step() holds the last estimate, skipping the QP (last_status() Refused).
      */
     constexpr MHE(const Result& result) // NOLINT(google-explicit-constructor): assign-from-design
         : art(result), Ma_(result.M_a), S_(result.arrival_factor), valid_(result.success) {
@@ -1198,9 +1199,11 @@ public:
      * @return true when the QP gave the estimate (Success, or MaxIterations: the minimizer on the
      *         last active set, held to the hard limits); false when it gave none, the prediction
      *         then standing (last_status() says why), or the estimator is not valid()
+     *         (last_status() Refused, nothing else changed)
      */
     [[nodiscard]] constexpr bool update(const ColVec<NY, T>& y) {
         if (!valid_) {
+            last_status_ = design::QPStatus::Refused; // no design to run: changes nothing
             return false;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);
@@ -1327,7 +1330,7 @@ public:
         }
     }
 
-    /** @brief The status of the last QP solve. */
+    /** @brief The status of the last QP solve, or Refused for a reading handed to an estimator that is not valid(). */
     [[nodiscard]] constexpr design::QPStatus last_status() const { return last_status_; }
     /** @brief The iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
@@ -1450,7 +1453,9 @@ private:
             return;
         }
         const detail::ReadingNoiseFactor<NY, T> noise{art.reading_factor, true};
-        bool                                    taken = reading && detail::sqrt_measurement_update(S_, x_bar, ColVec<NY, T>(y0 - (art.C * x_bar)), art.C, noise);
+        bool                                    taken = reading && detail::correct_estimate(x_bar, [this, &y0, &noise](ColVec<NXW, T>& xb) {
+            return detail::sqrt_measurement_update(S_, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, noise);
+        });
         x_bar = (art.A * x_bar) + (art.Ap_u * u0);
         detail::sqrt_time_update<true>(S_, art.A, art.process_factor);
         taken = weigh_arrival(S_) && taken;

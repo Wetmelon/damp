@@ -15,6 +15,7 @@
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
+#include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/zpk.hpp"
 
@@ -108,7 +109,46 @@ damp::array<double, N + 1> repeated_root_poly(double lambda) {
 
 } // namespace
 
+namespace {
+
+/**
+ * ADRC in the scalar T on the unstable ÿ = 25 y + u, its exact ZOH model, from rest at r = 0.3:
+ * the loop and the law in one function as a SIL has them. @return [y; ẑ₀] after 2000 ticks
+ */
+template<typename T>
+ColVec<2> unstable_adrc_run() {
+    constexpr double    Ts = 0.005;
+    StateSpace<2, 1, 1> p{};
+    p.A(0, 1) = 1.0;
+    p.A(1, 0) = 25.0;
+    p.B(1, 0) = 1.0;
+    p.C(0, 0) = 1.0;
+    const auto           d = discretize(p, Ts).value();
+    ADRCController<2, T> law{design::adrc<2>({.wc = 20.0, .wo = 100.0, .b0 = 1.0}, Ts).template as<T>()};
+    ColVec<2>            z{};
+    for (int k = 0; k < 2000; ++k) {
+        const T u = law.step(static_cast<T>(0.3), static_cast<T>(ColVec<1>(d.C * z)(0)));
+        z = ColVec<2>((d.A * z) + (d.B * ColVec<1>{static_cast<double>(u)}));
+    }
+    return ColVec<2>{ColVec<1>(d.C * z)(0), static_cast<double>(law.observer()(0))};
+}
+
+} // namespace
+
 TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
+    TEST_CASE("an unstable plant holds r, and the ESO's estimate y, in double and in float") {
+        // Built for x86-64-v3 as well (tests/build/test_v3.exe): ESO::update runs through
+        // detail::correct_estimate, so a copy of ẑ the compiler keeps cannot miss the correction and
+        // follow the plant's open loop. It did not break here without that barrier (g++ 14 and 15,
+        // x86-64-v3): a tripwire, not a reproduction.
+        const ColVec<2> d = unstable_adrc_run<double>();
+        CHECK(d(0) == doctest::Approx(0.3).epsilon(1e-9));
+        CHECK(d(1) == doctest::Approx(0.3).epsilon(1e-9));
+        const ColVec<2> f = unstable_adrc_run<float>();
+        CHECK(f(0) == doctest::Approx(0.3).epsilon(1e-5));
+        CHECK(f(1) == doctest::Approx(0.3).epsilon(1e-5));
+    }
+
     TEST_CASE("1st-order ADRC gain computation") {
         constexpr size_t NX = 1;
 

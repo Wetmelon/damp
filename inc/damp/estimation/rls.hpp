@@ -38,6 +38,7 @@
 #include "damp/design/input_limits.hpp" // box_of
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -400,17 +401,22 @@ public:
         if (!damp::finite_positive(detail::real_part(denom))) {
             return record(false);
         }
-        const T predicted = dot(phi, state_.theta);
-        const T residual = y - predicted;
-        if (!detail::finite_scalar(residual)) {
-            return record(false); // a reading that is not finite
+        const bool finite = detail::correct_estimate(state_.theta, [this, &phi, &p_phi, y, denom](ColVec<NP, T>& theta) { // the residual and the step read one stored θ
+            const T predicted = dot(phi, theta);
+            const T residual = y - predicted;
+            if (!detail::finite_scalar(residual)) {
+                return false; // a reading that is not finite
+            }
+            state_.gain = p_phi / denom;
+            state_.predicted_output = predicted;
+            state_.residual = residual;
+            theta += state_.gain * residual;
+            theta = projected(theta);
+            return true;
+        });
+        if (!finite) {
+            return record(false);
         }
-
-        state_.gain = p_phi / denom;
-        state_.predicted_output = predicted;
-        state_.residual = residual;
-        state_.theta += state_.gain * residual;
-        state_.theta = projected(state_.theta);
 
         const auto phi_h = phi.conjugate_transpose();
         const auto one_over_lambda = T{1} / static_cast<T>(lambda_);

@@ -42,6 +42,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
@@ -1377,11 +1378,11 @@ struct KalmanFilter {
         if (!valid()) {
             return record(false);
         }
-        const ColVec<NY, T> nu = y - ((sys.C * x) + (sys.D * u_prev_));
+        const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(y - ((sys.C * xhat) + (sys.D * u_prev_))); };
         if constexpr (Store::constant) {
-            return record(detail::sqrt_measurement_update(S_, x, nu, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
+            return record(on_estimate(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
         } else {
-            return record(detail::sqrt_measurement_update(S_, x, nu, sys.C, Lr_));
+            return record(on_estimate(innovation, sys.C, Lr_));
         }
     }
 
@@ -1395,7 +1396,7 @@ struct KalmanFilter {
      */
     template<size_t NY2>
     [[nodiscard]] constexpr bool update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        return correct(ColVec<NY2, T>(y - (C * x)), C, R);
+        return correct([&C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * xhat)); }, C, R);
     }
 
     /**
@@ -1415,7 +1416,7 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        return correct(ColVec<NY2, T>(y - ((C * x) + (D * u_prev_))), C, R);
+        return correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * xhat) + (D * u_prev_))); }, C, R);
     }
 
     /**
@@ -1429,7 +1430,7 @@ struct KalmanFilter {
      */
     template<const auto& Pattern, size_t NY2>
     [[nodiscard]] constexpr bool update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        return correct(ColVec<NY2, T>(y - (C * x)), C, R);
+        return correct([&C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * xhat)); }, C, R);
     }
 
     /** @brief Measurement update with a linear reading y = C x + D u + v, C on its pattern: update(y, C, R) with the held input's feedthrough. */
@@ -1440,7 +1441,7 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        return correct(ColVec<NY2, T>(y - ((C * x) + (D * u_prev_))), C, R);
+        return correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * xhat) + (D * u_prev_))); }, C, R);
     }
 
     /**
@@ -1605,13 +1606,23 @@ private:
         S_ = S.template as<T>();
     }
 
-    /** @brief The update with innovation ν, output matrix C (dense or on its pattern) and reading covariance R, factored here. */
-    template<size_t NYS, typename CMatrix>
-    [[nodiscard]] constexpr bool correct(const ColVec<NYS, T>& nu, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
+    /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here. */
+    template<typename Innovation, typename CMatrix, size_t NYS>
+    [[nodiscard]] constexpr bool correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
         if (!valid()) {
             return record(false);
         }
-        return record(detail::sqrt_measurement_update(S_, x, nu, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
+        return record(on_estimate(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
+    }
+
+    /**
+     * @brief Carlson's update (detail::sqrt_measurement_update) with the innovation
+     *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
+     *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
+     */
+    template<typename Innovation, typename CMatrix, size_t NYS>
+    [[nodiscard]] constexpr bool on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise) {
+        return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) { return detail::sqrt_measurement_update(S_, xhat, innovation(xhat), C, noise); });
     }
 
     /** @brief Keep an update's outcome for last_status(), and pass it on. */

@@ -28,6 +28,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/joseph.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/geometry.hpp"
@@ -495,8 +496,7 @@ struct ErrorStateKalmanFilter {
         const Matrix<NDX, NY, T> K = K_opt.value().transpose();
         // Stack on any correction not yet injected. A single update after
         // reset_error_state (δx = 0) matches δx = K (y − h).
-        const ColVec<NY, T> innov_bar = innovation - (H * delta_x);
-        delta_x = delta_x + (K * innov_bar);
+        correct(innovation, H, K);
         // Joseph form: P = (I − KH) P (I − KH)ᵀ + K R Kᵀ (exact P symmetry)
         const Matrix<NDX, NDX, T> I_KH = Matrix<NDX, NDX, T>::identity() - (K * H);
         P = quadratic_form(I_KH, P) + quadratic_form(K, R);
@@ -532,8 +532,7 @@ struct ErrorStateKalmanFilter {
         if (!::damp::detail::joseph_update(P, H, R, K)) {
             return record(false);
         }
-        const ColVec<NY, T> innov_bar = innovation - (H * delta_x);
-        delta_x = delta_x + (K * innov_bar);
+        correct(innovation, H, K);
         return record(true);
     }
 
@@ -617,6 +616,18 @@ private:
     constexpr bool record(bool taken) {
         last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
         return taken;
+    }
+
+    /**
+     * @brief δx ← δx + K (ν − H δx), on one stored δx (detail::correct_estimate): both forms of
+     *        update_innovation correct through here
+     */
+    template<size_t NY, typename HMatrix>
+    constexpr void correct(const ColVec<NY, T>& innovation, const HMatrix& H, const Matrix<NDX, NY, T>& K) {
+        detail::correct_estimate(delta_x, [innovation, &H, &K](ColVec<NDX, T>& dx) {
+            const ColVec<NY, T> innov_bar = innovation - (H * dx);
+            dx = dx + (K * innov_bar);
+        });
     }
 
     /** @brief Whether every entry of an innovation is finite: a NaN or ±Inf reading is refused, not taken into δx. */

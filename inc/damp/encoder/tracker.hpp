@@ -10,6 +10,7 @@
  * @brief Encoder position (exact) and speed (smoothed) from absolute counts
  */
 
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/matrix/colvec.hpp"
 
@@ -99,11 +100,13 @@ public:
         since_ += dt;
     }
 
-    /** @brief Take an absolute reading [counts]; @p dt [s] since the previous reading. */
+    /** @brief Take an absolute reading [counts]; @p dt [s] since the previous reading. The residual and the correction read one stored estimate (detail::correct_estimate). */
     constexpr void update(const SplitReal<T>& pos_meas, T dt) {
-        const T delta = pos_meas - est_;
-        est_ += kp_ * delta * dt;
-        omega_ += ki_ * delta * dt;
+        detail::correct_estimate(est_, [this, pos_meas, dt](SplitReal<T>& est) {
+            const T delta = pos_meas - est;
+            est += kp_ * delta * dt;
+            omega_ += ki_ * delta * dt;
+        });
         meas_ = pos_meas;
         since_ = T{0};
     }
