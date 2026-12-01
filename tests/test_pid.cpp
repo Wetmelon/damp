@@ -758,11 +758,23 @@ inline constexpr auto kPID = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd
 inline constexpr auto kPD = deployed(design::PIDGains{.Kp = 2.0, .Ki = 0.0, .Kd = 0.1}, 0.01);
 inline constexpr auto kP = deployed(design::PIDGains{.Kp = 2.0, .Ki = 0.0, .Kd = 0.0}, 0.01);
 inline constexpr auto kFailed = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, -1.0);
+// A PID with an unfiltered derivative, b = c = 1 and T_t = 0, its output limited: the asm prototype's.
+inline constexpr auto kUnfiltered = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+// An I-PD (b = c = 0) with a filter and a tracking time.
+inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4, .limits = {.lower = -2.0, .upper = 2.0}}, design::InputLimits{.lower = {-1.5}, .upper = {1.5}});
+// An I law: K_p = 0.
+inline constexpr auto kIonly = design::pid(design::Parallel{.Kp = 0.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
 const auto            kAtStart = deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.0}, 0.01); // initialized at start-up
 
 /** @brief A law whose gains set_gains changes at run time. */
 template<typename L>
 concept Retunable = requires(L& l, const design::PIDGains<float>& g) { l.set_gains(g); };
+
+/** @brief The mode of the PIDController a law runs as, whatever its gains' storage. */
+template<typename T, PIDMode M, typename G>
+constexpr PIDMode mode_of(const PIDController<T, M, G>*) {
+    return M;
+}
 
 struct Axis {
     Law<kPI, float> law; // a struct member's type, named by its design
@@ -775,15 +787,16 @@ TEST_SUITE("PID Law") {
         //! The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, and the Law is
         //! the runtime of that mode with its gains members. ::Dense is the full PID, which any PID
         //! design fits; a design made at start-up has no structure, so its Law is the full PID too.
-        static_assert(std::is_base_of_v<PIController<float>, Law<kPI, float>>);
-        static_assert(std::is_base_of_v<PIDController<float>, Law<kPID, float>>);
-        static_assert(std::is_base_of_v<PDController<float>, Law<kPD, float>>);
-        static_assert(std::is_base_of_v<PController<float>, Law<kP, float>>);
+        static_assert(mode_of(static_cast<Law<kPI, float>*>(nullptr)) == PIDMode::PI);
+        static_assert(mode_of(static_cast<Law<kPID, float>*>(nullptr)) == PIDMode::PID);
+        static_assert(mode_of(static_cast<Law<kPD, float>*>(nullptr)) == PIDMode::PD);
+        static_assert(mode_of(static_cast<Law<kP, float>*>(nullptr)) == PIDMode::P);
         static_assert(std::is_same_v<Law<kPI, float>::Dense, PIDController<float>>);
         static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
-        static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>));
+        //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member.
+        static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>) - (3 * sizeof(float)));
         static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
         static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
@@ -869,5 +882,115 @@ TEST_SUITE("PID Law") {
         const Law<kPI, float>::Dense full{law};
         CHECK(full.integral() == law.integral());
         CHECK(full.gains().Kp == 2.0f);
+    }
+
+    TEST_CASE("Law<kRes, T> holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
+        //! The drop in RAM is the gains the structure leaves out, in float: kUnfiltered's b, c, T_f,
+        //! T_f's pole, T_t and 1/T_t; kIpd's b and c; kIonly's K_p, b, T_t and 1/T_t. ::Constant
+        //! drops every gain, the six kUnfiltered holds.
+        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Dense) - (6 * sizeof(float)));
+        static_assert(sizeof(Law<kUnfiltered, float>::Constant) == sizeof(Law<kUnfiltered, float>) - (6 * sizeof(float)));
+        static_assert(sizeof(Law<kIpd, float>) == sizeof(Law<kIpd, float>::Dense) - (2 * sizeof(float)));
+        static_assert(sizeof(Law<kIonly, float>) == sizeof(PIController<float>) - (4 * sizeof(float)));
+        static_assert(Retunable<Law<kUnfiltered, float>> && Retunable<Law<kIpd, float>> && Retunable<Law<kIonly, float>>);
+    }
+
+    TEST_CASE_TEMPLATE("Law<kRes, T>'s set_gains works within its structure and refuses a gain that leaves it, nothing changed; ::Dense takes any", T, float, double) {
+        const auto refused = [](auto& law, const design::PIDGains<T>& g) {
+            const auto held = law.gains();
+            const bool taken = law.set_gains(g);
+            const auto now = law.gains();
+            const bool same = now.Kp == held.Kp && now.Ki == held.Ki && now.Kd == held.Kd && now.Tf == held.Tf && now.b == held.b && now.c == held.c
+                           && now.tracking_time == held.tracking_time;
+            return !taken && same;
+        };
+        //! An unfiltered PID at b = c = 1 and T_t = 0: K_p, Kᵢ and K_d retune; a filter, a weight or a tracking time is refused.
+        Law<kUnfiltered, T> raw;
+        auto                g = raw.gains();
+        CHECK(g.Tf == T{0});
+        CHECK(g.b == T{1});
+        CHECK(g.c == T{1});
+        CHECK(g.tracking_time == T{0});
+        g.Kp = T{3};
+        g.Ki = T{20};
+        g.Kd = static_cast<T>(0.02);
+        REQUIRE(raw.set_gains(g));
+        CHECK(raw.gains().Kp == T{3});
+        CHECK(raw.gains().Kd == static_cast<T>(0.02));
+        for (const auto& out : {design::PIDGains<T>{.Kp = T{3}, .Ki = T{20}, .Kd = static_cast<T>(0.02), .Tf = static_cast<T>(0.01)}, design::PIDGains<T>{.Kp = T{3}, .Ki = T{20}, .Kd = static_cast<T>(0.02), .b = static_cast<T>(0.5)}, design::PIDGains<T>{.Kp = T{3}, .Ki = T{20}, .Kd = static_cast<T>(0.02), .c = T{0}}, design::PIDGains<T>{.Kp = T{3}, .Ki = T{20}, .Kd = static_cast<T>(0.02), .tracking_time = static_cast<T>(0.1)}}) {
+            CHECK(refused(raw, out));
+        }
+        //! The ::Dense, every term held, takes each of them; built from the Law, its state carried over.
+        typename Law<kUnfiltered, T>::Dense full{raw};
+        CHECK(full.set_gains(design::PIDGains<T>{.Kp = T{3}, .Ki = T{20}, .Kd = static_cast<T>(0.02), .tracking_time = T{1}, .b = static_cast<T>(0.5), .c = T{0}, .Tf = static_cast<T>(0.01)}));
+        CHECK(full.gains().Tf == static_cast<T>(0.01));
+
+        //! An I-PD with a filter and a tracking time: b and c stay 0, T_f and T_t retune, to 0 too.
+        Law<kIpd, T> ipd;
+        auto         h = ipd.gains();
+        CHECK(h.b == T{0});
+        CHECK(h.c == T{0});
+        h.Tf = static_cast<T>(0.05);
+        h.tracking_time = T{0};
+        REQUIRE(ipd.set_gains(h));
+        CHECK(ipd.gains().Tf == static_cast<T>(0.05));
+        CHECK(ipd.gains().tracking_time == T{0});
+        auto weighted = h;
+        weighted.b = T{1};
+        CHECK(refused(ipd, weighted));
+
+        //! An I law: K_p stays 0.
+        Law<kIonly, T> integral_only;
+        auto           k = integral_only.gains();
+        CHECK(k.Kp == T{0});
+        k.Ki = T{7};
+        REQUIRE(integral_only.set_gains(k));
+        k.Kp = T{1};
+        CHECK(refused(integral_only, k));
+        CHECK(integral_only.gains().Ki == T{7});
+    }
+
+    TEST_CASE_TEMPLATE("Law<kRes, T> on a structure, its ::Constant and its ::Dense give the same commands through step, step(r, y, dt) and track", T, float, double) {
+        //! The structure drops terms whose value is a 0 or a 1, so the three agree to a few ulps of the
+        //! command, carried on by the integral; the reference steps so the derivative and the clamps act.
+        const auto run = [](auto& law, int k) {
+            const T r = (k % 50 < 25) ? T{1} : static_cast<T>(-0.5);
+            const T y = static_cast<T>(0.3 * damp::sin(0.07 * k));
+            if (k % 40 == 39) {
+                law.track(static_cast<T>(0.2), r, y);
+                return law.last_command();
+            }
+            return (k % 3 == 0) ? law.step(r, y, static_cast<T>(0.0013)) : law.step(r, y);
+        };
+        const auto worst_of = [&](auto& law, auto& constant, auto& dense) {
+            double worst = 0.0;
+            for (int k = 0; k < 400; ++k) {
+                const T      a = run(law, k);
+                const T      b = run(constant, k);
+                const T      c = run(dense, k);
+                const double scale = 1.0 + damp::abs(static_cast<double>(c));
+                worst = damp::max(worst, damp::max(damp::abs(static_cast<double>(a) - static_cast<double>(c)) / scale, damp::abs(static_cast<double>(b) - static_cast<double>(c)) / scale));
+            }
+            return worst;
+        };
+        const double tol = 1024.0 * static_cast<double>(eps<T>());
+        {
+            Law<kUnfiltered, T>                    law;
+            typename Law<kUnfiltered, T>::Constant constant;
+            typename Law<kUnfiltered, T>::Dense    dense{kUnfiltered};
+            CHECK(worst_of(law, constant, dense) <= tol);
+        }
+        {
+            Law<kIpd, T>                    law;
+            typename Law<kIpd, T>::Constant constant;
+            typename Law<kIpd, T>::Dense    dense{kIpd};
+            CHECK(worst_of(law, constant, dense) <= tol);
+        }
+        {
+            Law<kIonly, T>                    law;
+            typename Law<kIonly, T>::Constant constant;
+            typename Law<kIonly, T>::Dense    dense{kIonly};
+            CHECK(worst_of(law, constant, dense) <= tol);
+        }
     }
 }

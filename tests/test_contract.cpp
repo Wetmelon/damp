@@ -159,6 +159,8 @@ namespace {
 inline constexpr double kPi = 3.14159265358979323846;
 
 inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02});
+inline constexpr auto kPidRaw = design::pid(design::Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});                                                                  // T_f = 0, b = c = 1, T_t = 0: no member
+inline constexpr auto kIpd = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02}, design::SetpointWeights{.b = 0.0, .c = 0.0}, design::AntiWindup{.tracking_time = 0.4}); // b = c = 0: no member
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
 inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
@@ -193,6 +195,8 @@ inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoL
 } // namespace
 
 static_assert(ram_ordered<kPid> && retunes_as_its_runtime<kPid> && Retunable<Law<kPid, float>>);
+static_assert(ram_ordered<kPidRaw> && retunes_as_its_runtime<kPidRaw> && Retunable<Law<kPidRaw, float>>);
+static_assert(ram_ordered<kIpd> && retunes_as_its_runtime<kIpd> && Retunable<Law<kIpd, float>>);
 static_assert(ram_ordered<kPiLoop> && retunes_as_its_runtime<kPiLoop> && Retunable<Law<kPiLoop, float>>);
 static_assert(ram_ordered<kPiSlewed> && retunes_as_its_runtime<kPiSlewed> && Retunable<Law<kPiSlewed, float>>);
 static_assert(ram_ordered<kPr> && retunes_as_its_runtime<kPr> && Retunable<Law<kPr, float>>);
@@ -206,11 +210,15 @@ static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunabl
 static_assert(Retunable<primary_t<Law<kSmith, float>>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
 static_assert(!Retunable<primary_t<Law<kSmith, float>::Constant>>); // the primary's gains are the type's too
 
-// The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative.
+// The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
+// and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
+static_assert(sizeof(Law<kPidRaw, float>) < sizeof(Law<kPidRaw, float>::Dense));
+static_assert(sizeof(Law<kIpd, float>) < sizeof(Law<kIpd, float>::Dense));
 static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Dense));
 static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Dense));
 
 // All three spellings are on the contract the ::Dense is on.
+static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
 static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
@@ -286,6 +294,8 @@ TEST_SUITE("Runtime contract") {
         const double adrc_tol = 16.0 * tol;
         const int    n = 2000;
         const double pid = worst_of_three<kPid, T>(by_r_y, n);
+        const double pid_raw = worst_of_three<kPidRaw, T>(by_r_y, n);
+        const double ipd = worst_of_three<kIpd, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
         const double slewed = worst_of_three<kPiSlewed, T>(by_r_y, n); // its move limit binds on the reference's swings
         const double pr = worst_of_three<kPr, T>(by_r_y, n);
@@ -297,6 +307,8 @@ TEST_SUITE("Runtime contract") {
         const double esc = worst_of_three<kEsc, T>(seeking, n);
         const double smith = worst_of_three<kSmith, T>(by_r_y, n);
         CHECK(pid <= tol);
+        CHECK(pid_raw <= tol);
+        CHECK(ipd <= tol);
         CHECK(pi <= tol);
         CHECK(slewed <= tol);
         CHECK(pr <= tol);

@@ -878,11 +878,11 @@ TEST_SUITE("PR Controller: the runtime contract") {
 
 TEST_SUITE("PR Law") {
     TEST_CASE("Law<kRes, T> of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
-        //! The structure is the bank's size, which the runtime's type already carries: the Law is the
-        //! PRController of the design's resonators, and ::Dense is that same runtime.
-        static_assert(std::is_base_of_v<PRController<float, 3>, Law<kGrid, float>>);
+        //! The structure is the bank's size, which the runtime's type already carries, and its tracking
+        //! time: kGrid has none, so its Law holds no T_t and no unwind share. ::Dense is the runtime of
+        //! that bank, every gain held.
         static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
-        static_assert(sizeof(Law<kGrid, float>) == sizeof(PRController<float, 3>));
+        static_assert(sizeof(Law<kGrid, float>) == sizeof(PRController<float, 3>) - (2 * sizeof(float)));
         static_assert(Retunable<Law<kGrid, float>> && Retuned<Law<kGrid, float>>);
         // law = kGrid.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
 
@@ -906,6 +906,13 @@ TEST_SUITE("PR Law") {
         g.Kp = 0.5f;
         REQUIRE(law.set_gains(g));
         CHECK(law.gains().Kp == 0.5f);
+        //! A tracking time leaves its structure: refused, nothing changed; the ::Dense takes it.
+        auto unwound = g;
+        unwound.tracking_time = 2e-3f;
+        CHECK_FALSE(law.set_gains(unwound));
+        CHECK(law.gains().tracking_time == 0.0f);
+        Law<kGrid, float>::Dense full{kGrid.as<float>()};
+        CHECK(full.set_gains(unwound));
         //! Its limits stay settable at run time.
         auto lim = law.limits();
         lim.input.upper(0) = 0.5f;

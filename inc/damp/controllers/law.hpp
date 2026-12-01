@@ -86,14 +86,17 @@ namespace damp {
  * - design::mhe's MHE (estimation/mhe.hpp): its QP data in members, its Law the runtime.
  *
  * Each SISO law's structure, when kRes is `constexpr`: PIDController (controllers/pid.hpp:
- * design::pid, the narrowest mode its gains need; `::Dense` the full PID), PRController
+ * design::pid, the narrowest mode its gains need and the terms they hold: K_p, b, c, T_f and T_t
+ * at an exact 0 or 1 are no member and no code; `::Dense` the full PID), PRController
  * (controllers/pr.hpp: design::pr, the bank's resonators), LeadLagController
  * (controllers/lead_lag.hpp: the sections), RepetitiveController (controllers/repetitive.hpp: its
  * buffer the design's period, no set_gains), SMCController and STSMCController
  * (controllers/smc.hpp, controllers/stsmc.hpp), ADRCController (controllers/adrc.hpp: the order,
  * its ESO's maps members on the default and constants on `::Constant`), ExtremumSeekingController
  * (controllers/esc.hpp) and SmithPredictor (controllers/smith_predictor.hpp: the delay states and
- * its primary the PID's narrowest mode; `::Dense` a full PID primary). On `::Constant` the
+ * its primary the PID's narrowest mode and terms; `::Dense` a full PID primary); the SMC's
+ * boundary layer, the STSMC's k_lin and φ and the PR's tracking time likewise, where the design
+ * leaves them at 0. On `::Constant` the
  * gains, T_s and the coefficients the tick computes from them fold into it.
  *
  * @tparam Res The design result

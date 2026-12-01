@@ -362,11 +362,25 @@ class ADRCController {
     /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>::Constant. */
     [[nodiscard]] static constexpr GainSet gains_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (kHeld) {
-            return GainSet{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Kd = result.Kd, .Ts = result.Ts};
+            GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Ts = result.Ts};
+            if constexpr (NX == 2) {
+                set.Kd = result.Kd;
+            }
+            return set;
         } else {
             static_cast<void>(result);
             return GainSet{};
         }
+    }
+
+    /** @brief The gains of @p o, another law's gain set (members, or a ::Constant's constants), in this scalar. */
+    template<typename G>
+    [[nodiscard]] static constexpr GainSet gains_from(const G& o) {
+        GainSet set{.wc = static_cast<T>(o.wc), .wo = static_cast<T>(o.wo), .b0 = static_cast<T>(o.b0), .Kp = static_cast<T>(o.Kp), .Ts = static_cast<T>(o.Ts)};
+        if constexpr (NX == 2) {
+            set.Kd = static_cast<T>(o.Kd);
+        }
+        return set;
     }
 
 public:
@@ -402,12 +416,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ADRCController(const ADRCController<NX, U, G>& other)
-        : k_{.wc = static_cast<T>(other.k_.wc),
-             .wo = static_cast<T>(other.k_.wo),
-             .b0 = static_cast<T>(other.k_.b0),
-             .Kp = static_cast<T>(other.k_.Kp),
-             .Kd = static_cast<T>(other.k_.Kd),
-             .Ts = static_cast<T>(other.k_.Ts)},
+        : k_(gains_from(other.k_)),
           cmd_(other.cmd_, static_cast<T>(other.k_.Ts)),
           eso_(other.eso_),
           valid_(other.valid_) {}
@@ -447,8 +456,11 @@ public:
         const auto& z = eso_.step(y); // current estimator on the last applied command
 
         // --- Control law: PD on the estimated state, minus the disturbance.
-        const T u0 = (k_.Kp * (r - z[0])) - (k_.Kd * z[1]); // Kd == 0 for NX == 1
-        const T u = cmd_.emit((u0 - z[NX]) / k_.b0);        // cancel f̂ = z_{NX+1}; the move's box, then the input's
+        T u0 = k_.Kp * (r - z[0]);
+        if constexpr (NX == 2) {
+            u0 = u0 - (k_.Kd * z[1]); // a first-order law has no K_d: z[1] is its f̂
+        }
+        const T u = cmd_.emit((u0 - z[NX]) / k_.b0); // cancel f̂ = z_{NX+1}; the move's box, then the input's
 
         eso_.back_calculate(u);
         return u;

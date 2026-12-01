@@ -603,7 +603,7 @@ TEST_SUITE("Smith Predictor") {
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
         static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>    law;
-        static_assert(std::is_base_of_v<SmithPredictor<12, float>, Law<kSmith, float>>);                           // SIMC's PI, the default primary
+        static_assert(std::is_base_of_v<detail::smith_runtime<kSmith, float>::of_mode, Law<kSmith, float>>);       // SIMC's PI, on the structure its gains need
         static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>); // a full PID primary
         SmithPredictor<12, float> held{kSmith};
         for (int k = 0; k < 30; ++k) {
@@ -627,12 +627,14 @@ TEST_SUITE("Smith Law") {
     TEST_CASE("Law<kRes, T> of a constexpr Smith design: its delay states and its PID's mode, the model and the gains members") {
         using Smith = Law<kLate, float>;
         //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
-        //! Law runs it. ::Dense takes a full PID primary, which any Smith design of 12 states fits.
-        static_assert(std::is_base_of_v<SmithPredictor<12, float, PIController<float>>, Smith>);
+        //! Law runs it (b = 1 and T_t = 0 no member). ::Dense takes a full PID primary, which any
+        //! Smith design of 12 states fits.
+        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::pid_runtime<kLate.pid, float>::members>, Smith>);
         static_assert(std::is_same_v<Smith::Dense, SmithPredictor<12, float, PIDController<float>>>);
         static_assert(sizeof(Smith) < sizeof(Smith::Dense)); // no derivative memory or gains
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
-        static_assert(std::is_same_v<Primary, PIController<float>> && Retunable<Primary>);
+        static_assert(std::is_same_v<Primary, detail::pid_runtime<kLate.pid, float>::members> && Retunable<Primary>);
+        static_assert(sizeof(Primary) < sizeof(PIController<float>));
 
         static constinit Smith                     law;
         static constinit SmithPredictor<12, float> same{kLate};

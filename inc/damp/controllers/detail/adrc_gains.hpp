@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
 
@@ -28,12 +29,12 @@ struct ADRCGainSet {
     static constexpr bool constant = false; ///< Members of the runtime, settable
     using Eso = HeldEso<NX, T>;             ///< The ESO's maps: members
 
-    T wc{T{0}}; ///< [rad/s] Controller bandwidth ω_c
-    T wo{T{0}}; ///< [rad/s] Observer bandwidth ω_o
-    T b0{T{0}}; ///< Plant gain b₀, which the tick divides by
-    T Kp{T{0}}; ///< Proportional gain (ω_c or ω_c²)
-    T Kd{T{0}}; ///< Derivative gain (0 or 2ω_c)
-    T Ts{T{0}}; ///< [s] The tick's period, which set_gains designs at
+    T                                                                   wc{T{0}}; ///< [rad/s] Controller bandwidth ω_c
+    T                                                                   wo{T{0}}; ///< [rad/s] Observer bandwidth ω_o
+    T                                                                   b0{T{0}}; ///< Plant gain b₀, which the tick divides by
+    T                                                                   Kp{T{0}}; ///< Proportional gain (ω_c or ω_c²)
+    [[no_unique_address]] maybe<(NX == 2), T, OffSlot::adrc_derivative> Kd{};     ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
+    T                                                                   Ts{T{0}}; ///< [s] The tick's period, which set_gains designs at
 };
 
 /**
