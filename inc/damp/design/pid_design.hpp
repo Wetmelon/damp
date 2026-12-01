@@ -26,8 +26,9 @@
  * | Poles{p…} | first-order StateSpace / TransferFunction | the s-plane poles of the law sampled at Ts, exact: two for a PI, three for a PID |
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
- * rule does not: InputLimits{.lower, .upper} (the command), DerivativeFilter{.Tf},
- * SetpointWeights{.b, .c} and AntiWindup{.tracking_time, .limits}. A rule that cannot use a model,
+ * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its
+ * move per tick), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
+ * .limits}. A rule that cannot use a model,
  * an option twice or of another design, and a rule among the options do not compile.
  *
  * @code
@@ -299,12 +300,12 @@ namespace detail {
  * @brief The options design::pid takes. A rule or Poles among them is the rule given twice, and an
  *        IntegralAction is an LQ design's: check_pid_options refuses each with its own message.
  */
-using pid_options = option_set<kind::InputLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
+using pid_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
 /** @brief A PID design's options as it reads them, in its scalar @p T: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
-    PIDLimits<T> limits{};        ///< InputLimits and AntiWindup::limits
+    PIDLimits<T> limits{};        ///< InputLimits, InputRateLimits and AntiWindup::limits
     T            Tf{T{0}};        ///< DerivativeFilter::Tf
     bool         filtered{false}; ///< A DerivativeFilter is given
     T            b{T{1}};         ///< SetpointWeights::b
@@ -315,7 +316,7 @@ struct PIDOptions {
     /** @brief Every number in its domain: Tf and the tracking time finite and ≥ 0, the weights finite, the limits boxes. */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_non_negative(Tf) && damp::isfinite(b) && damp::isfinite(c) && damp::finite_non_negative(tracking_time)
-            && limits.input.valid() && limits.integral.valid();
+            && limits.input.valid() && limits.input_rate.valid() && limits.integral.valid();
     }
 };
 
@@ -323,7 +324,8 @@ struct PIDOptions {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr PIDOptions<T> pid_options_of(const Opts&... opts) {
     PIDOptions<T> o{};
-    o.limits.input = siso_input_limits_of<T>(opts...); // unbounded without one
+    o.limits.input = siso_input_limits_of<T>(opts...);           // unbounded without one
+    o.limits.input_rate = siso_input_rate_limits_of<T>(opts...); // unbounded without one
     if constexpr (option_count<kind::DerivativeFilter, Opts...> > 0) {
         o.Tf = static_cast<T>(the<kind::DerivativeFilter>(opts...).Tf);
         o.filtered = true;
@@ -661,7 +663,7 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * @param model The plant K·e^{−Ls}/(τs + 1)
  * @param Ts    [s] The law's sample period
  * @param rule  SIMC{.tau_c, .mode} or AMIGO{}
- * @param opts  InputLimits, DerivativeFilter (SIMC), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (SIMC), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename Rule, typename... Opts>
@@ -690,7 +692,7 @@ template<typename T, typename Rule, typename... Opts>
  * @param model The ultimate point (and the static gain for AMIGO)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.phase_margin, .mode} or AMIGO{}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename Rule, typename... Opts>
@@ -716,7 +718,7 @@ template<typename T, typename Rule, typename... Opts>
  * @param plant The continuous plant (one input, one output)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Rule, typename... Opts>
@@ -750,7 +752,7 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  * @param plant The continuous plant num(s)/den(s)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
@@ -773,7 +775,7 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pid(Kp, Ki, Kd, Tf), Ts) (matlab::pid, matlab::c2d).
  * @param gains The gains
  * @param Ts    [s] The law's sample period
- * @param opts  InputLimits, DerivativeFilter, SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename... Opts>
@@ -802,7 +804,7 @@ template<typename T, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pidstd(Kp, Ti, Td), Ts) (matlab::pidstd, matlab::c2d).
  * @param gains The gains
  * @param Ts    [s] The law's sample period
- * @param opts  InputLimits, DerivativeFilter, SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename... Opts>

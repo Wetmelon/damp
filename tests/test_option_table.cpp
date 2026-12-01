@@ -14,7 +14,8 @@
  * which tools/option_table.py prints from the same lists (make checks they agree).
  *
  * A kind a design refuses with a message of its own (pid's rule or IntegralAction, the LQ
- * weights, an MPC's Handover, a filter's gain spec among the options) is not on its list.
+ * weights, an MPC's Handover, an ESC's InputRateLimits, a filter's gain spec among the options) is
+ * not on its list.
  */
 
 #include <type_traits>
@@ -60,14 +61,14 @@ inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (Set::templ
 // SISO laws
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::pid_options, kind::InputLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
-static_assert(takes_exactly<detail::pr_options, kind::InputLimits, kind::Harmonics>);
-static_assert(takes_exactly<detail::lead_lag_options, kind::InputLimits>); // lead, lag, lead_lag, lead_lag_direct
-static_assert(takes_exactly<detail::repetitive_options>);                  // repetitive, repetitive_binomial: an add-on, clamped with its law
-static_assert(takes_exactly<detail::smc_options, kind::InputLimits>);
-static_assert(takes_exactly<detail::stsmc_options, kind::InputLimits>);
-static_assert(takes_exactly<detail::adrc_options, kind::InputLimits>);
-static_assert(takes_exactly<detail::esc_options, kind::InputLimits>);                // esc, esc_mppt
+static_assert(takes_exactly<detail::pid_options, kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
+static_assert(takes_exactly<detail::pr_options, kind::InputLimits, kind::InputRateLimits, kind::Harmonics>);
+static_assert(takes_exactly<detail::lead_lag_options, kind::InputLimits, kind::InputRateLimits>); // lead, lag, lead_lag, lead_lag_direct
+static_assert(takes_exactly<detail::repetitive_options>);                                         // repetitive, repetitive_binomial: an add-on, clamped with its law
+static_assert(takes_exactly<detail::smc_options, kind::InputLimits, kind::InputRateLimits>);
+static_assert(takes_exactly<detail::stsmc_options, kind::InputLimits, kind::InputRateLimits>);
+static_assert(takes_exactly<detail::adrc_options, kind::InputLimits, kind::InputRateLimits>);
+static_assert(takes_exactly<detail::esc_options, kind::InputLimits>);                // esc, esc_mppt: an InputRateLimits is refused with its own message (the dither)
 static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>); // forwarded to its primary's design::pid
 
 // ---------------------------------------------------------------------------------------------

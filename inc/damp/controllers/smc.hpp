@@ -11,6 +11,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
@@ -27,7 +28,7 @@ namespace design::detail {
 using ::damp::detail::smc_gain_set;
 
 /** @brief The options design::smc takes. */
-using smc_options = option_set<kind::InputLimits>;
+using smc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
 } // namespace design::detail
 
 namespace design {
@@ -59,19 +60,21 @@ struct SMCGains {
 
 /**
  * @struct SMCLimits
- * @brief The limits of an SMC law: on its command
+ * @brief The limits of an SMC law: on its command and on the command's move
  *
- * Unbounded by default. design::smc sets them from an InputLimits among its options, and the law
- * reads and changes them at run time with SMCController::limits and set_limits.
+ * Unbounded by default. design::smc sets them from an InputLimits and an InputRateLimits among its
+ * options, and the law reads and changes them at run time with SMCController::limits and
+ * set_limits.
  */
 template<typename T = double>
 struct SMCLimits {
-    Bounds<1, T> input{}; ///< The command u [lower, upper]
+    Bounds<1, T> input{};      ///< The command u [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SMCLimits<U> as() const {
-        return SMCLimits<U>{input.template as<U>()};
+        return SMCLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
     }
 };
 
@@ -137,22 +140,22 @@ struct [[nodiscard]] SMCResult {
  *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
  * invalid_parameter for λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a
- * coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits that is not a box. An option
- * other than one InputLimits on one input does not compile.
+ * coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits or InputRateLimits that is not a
+ * box. An option other than those two, each once on one input, does not compile.
  *
  * @param gains λ, k, b₀, φ
  * @param Ts    [s] The law's sample period (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}
+ * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (the move per tick)
  * @return The design: the gains, the limits and Ts, for SMCController or Law
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::smc_options, Opts...>();
-    const SMCLimits<T> limits{detail::siso_input_limits_of<T>(opts...)};
+    const SMCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.input.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
+    if (!limits.input.valid() || !limits.input_rate.valid() || !detail::smc_gain_set(gains.lambda, gains.k, gains.b0, gains.phi, Ts)) {
         return detail::refused<SMCResult<T>>(DesignStatus::invalid_parameter);
     }
     SMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -214,15 +217,17 @@ template<typename T, typename... Opts>
  * | --- | --- |
  * | step(r, y) | one tick at the design's T_s |
  * | track(u, r, y) | in place of step while another source drives the plant |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: a no-op, nothing winds up |
+ * | back_calculate(u_sat, u_ff) | a clamp after the law: nothing winds up; the next move is from u_sat − u_ff |
  * | gains(), set_gains(g) | λ, k, b₀, φ in force (design::SMCGains); change them at run time |
- * | limits(), set_limits(lim) | the command's limits (design::SMCLimits); change them at run time |
+ * | limits(), set_limits(lim) | the command's and its move's limits (design::SMCLimits); change them at run time |
  * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear the rate's memory |
  *
- * The command is clamped into limits().input. The law keeps only the last error, for the
- * backward difference ė, so a clamp after it winds nothing up (back_calculate is a no-op), and
- * there is nothing to preload: track(u, r, y) keeps the last error current, so the step after it
- * at this r and y has ė = 0, no derivative kick, and records u as the command applied.
+ * The command's move from the last one is clamped into limits().input_rate, then the command into
+ * limits().input. The law keeps only the last error, for the backward difference ė, so a clamp
+ * winds nothing up: back_calculate records only the input applied, u_sat − u_ff, the base of the
+ * next move. There is nothing to preload: track(u, r, y) keeps the last error current, so the step
+ * after it at this r and y has ė = 0, no derivative kick, and records u as the command applied,
+ * the base of the first move. A move limit turns the relay's jumps between ±k/b₀ into ramps.
  *
  * @note `ė` is estimated by backward difference `(e − e_prev)/Ts`, so a noisy `y`
  *       feeds noise straight into the surface — filter the measurement (or its
@@ -273,14 +278,14 @@ public:
      * controller invalid (valid() false, output 0).
      */
     constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : u_lim_(result.limits.input) {
+        : cmd_(result.limits.input, result.limits.input_rate) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && result.limits.input.valid() && take(result.gains, result.Ts);
+        valid_ = result.success && cmd_.valid() && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -290,15 +295,14 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit SMCController(const SMCController<U, G>& other)
-        : u_lim_(other.u_lim_.template as<T>()),
+        : cmd_(other.cmd_),
           e_prev_(static_cast<T>(other.e_prev_)),
-          u_cmd_(static_cast<T>(other.u_cmd_)),
           first_(other.first_) {
         valid_ = other.valid_ && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
     }
 
     /**
-     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, clamped into limits().input
+     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().input_rate, then into limits().input
      *
      * The rate is the backward difference `ė = (e − e_prev)/Ts` over the design's Ts, zero on the
      * first tick (no derivative kick); the boundary layer φ > 0 softens the relay to sat(s/φ)
@@ -316,40 +320,37 @@ public:
         const T s = (k_.lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
         const T relay = (k_.inv_phi == T{0}) ? static_cast<T>(damp::sgn(s)) : damp::clamp(s * k_.inv_phi, T{-1}, T{1});
-        u_cmd_ = u_lim_.saturate(k_.relay * relay);
-        return u_cmd_;
+        return cmd_.emit(k_.relay * relay);
     }
 
     /**
      * @brief In place of step(@p r, @p y) while another source drives the plant, @p u the input applied
      *
      * The relay has no memory to preload: the last error is kept current, so the step after it at
-     * this r and y has ė = 0 and no derivative kick, and @p u is recorded as the command applied.
+     * this r and y has ė = 0 and no derivative kick, and @p u is recorded as the command applied,
+     * the base of the first move.
      */
     constexpr void track(T u, T r, T y) {
         if (!valid_) {
             return;
         }
         static_cast<void>(rate(r - y));
-        u_cmd_ = u;
+        cmd_.hand_over(u);
     }
 
-    /** @brief A clamp downstream: the law keeps only the last error, which no clamp winds up, so nothing to take back. */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        static_cast<void>(u_sat);
-        static_cast<void>(u_ff);
-    }
+    /** @brief A clamp downstream: the law keeps only the last error, which no clamp winds up; the next move is from u_sat − u_ff, the law's share of what went out. */
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { cmd_.applied(u_sat, u_ff); }
 
     /** @brief The command the last step() returned, or the input the last track() recorded. */
-    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
     /** @brief False when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clear the rate's memory and the last command; keeps the gains and the limits. */
+    /** @brief Clear the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */
     constexpr void reset() {
         e_prev_ = T{0};
-        u_cmd_ = T{0};
+        cmd_.reset();
         first_ = true;
     }
 
@@ -370,16 +371,10 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {u_lim_}; }
+    [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or the lower end is above the upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) {
-        if (!lim.input.valid()) {
-            return false;
-        }
-        u_lim_ = lim.input;
-        return true;
-    }
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
+    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -409,9 +404,8 @@ private:
     }
 
     [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    Bounds<1, T>                  u_lim_{};      ///< The command's limits
+    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, the command the last step() returned or track() recorded, and the next move's base
     T                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
-    T                             u_cmd_{};      ///< The command the last step() returned, or the input track() recorded
     bool                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)
     bool                          valid_{false}; ///< From the design's success flag; gates step()
 };

@@ -178,8 +178,34 @@ struct [[nodiscard]] ESCResult {
 namespace detail {
 using ::damp::detail::esc_gain_set;
 
-/** @brief The options design::esc and design::esc_mppt take. */
+/**
+ * @brief The options design::esc and design::esc_mppt take. An InputRateLimits is refused with its
+ *        own message (check_esc_options): the input is an operating point plus a dither.
+ */
 using esc_options = option_set<kind::InputLimits>;
+
+/**
+ * @brief The compile-time check of an extremum-seeking design's options: an InputRateLimits refused
+ *        with its own message, then the rest against esc_options
+ *
+ * The input applied is û + a·sin φ, which moves by up to a·ω·T_s a tick for the dither alone. A
+ * move limit on it would clip the dither, and with it the ripple the gradient is demodulated from,
+ * or never bind; the seek's own pace is the gain k (k·T_s per unit gradient a tick), and its range
+ * ESCLimits::operating_point.
+ */
+template<typename... Opts>
+consteval void check_esc_options() {
+    constexpr bool kRate = option_count<kind::InputRateLimits, Opts...> > 0;
+    static_assert(
+        !kRate,
+        "An extremum-seeking law's input is its operating point plus a dither, which a move limit would clip, and with it the ripple the "
+        "gradient is read from: it takes no InputRateLimits. Its gain k sets how fast the operating point seeks, and "
+        "limits().operating_point its range."
+    );
+    if constexpr (!kRate) {
+        check_siso_options<esc_options, Opts...>(); // the rest, once a move limit is refused with its own message
+    }
+}
 } // namespace detail
 
 /**
@@ -205,11 +231,12 @@ using esc_options = option_set<kind::InputLimits>;
  * @return ESCResult; refused with invalid_sample_time for a Ts that is not finite and positive,
  *         and with invalid_parameter for a spec entry outside its domain, an InputLimits that is
  *         not a box (an end not finite, or lower above upper) or a dither faster than Ts allows.
- *         An option other than one InputLimits on one input does not compile.
+ *         An option other than one InputLimits on one input does not compile, an InputRateLimits
+ *         with its own message: a move limit would clip the dither the gradient is read from.
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
-    detail::check_siso_options<detail::esc_options, Opts...>();
+    detail::check_esc_options<Opts...>();
     const ESCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);

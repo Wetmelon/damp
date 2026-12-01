@@ -11,6 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- The SISO laws take an `InputRateLimits` (all but the ESC, whose dither it would clip): each tick's move from the input applied last tick is clamped before the command, the law's memory holds against it, and `limits().input_rate` moves it at run time, as on an LQ law.
 - `MPCResult::limits` holds the limits the law starts with, as every other design result does; limits edited there before deploying rewrite the QP's bounds as `set_limits` would.
 - `Law<kRes, T>` of a repetitive design made at start-up runs on the buffer its call names, `design::repetitive<MaxPeriod>(spec, Ts)`, which refuses a period past it.
 - `design::ObserverGain{.M}` runs a filter gain you hold: `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)`, or an option of `design::state_feedback` and `design::mpc` in place of a `KalmanNoise`, refused unless it is finite and its error dynamics are stable on the model.

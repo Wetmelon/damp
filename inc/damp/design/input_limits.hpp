@@ -8,13 +8,14 @@
 /**
  * @file input_limits.hpp
  * @brief InputLimits and InputRateLimits, the limits on a law's command and on its move, trailing
- *        options of design::state_feedback and design::mpc (InputLimits of every SISO design too);
- *        and StateFeedbackLimits, the limits an LQ law takes at run time
+ *        options of design::state_feedback, design::mpc and the SISO designs (InputLimits of
+ *        design::esc too); and StateFeedbackLimits, the limits an LQ law takes at run time
  *
- * Both design families read them the same way, input_limits_of<NU, T>(opts...) and
+ * Both matrix design families read them the same way, input_limits_of<NU, T>(opts...) and
  * input_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
- * scalar, unbounded without one. What each does with it is the design's (InputLimits,
- * InputRateLimits).
+ * scalar, unbounded without one; the SISO designs read their one input's with
+ * siso_input_limits_of and siso_input_rate_limits_of (design/detail/siso_input_limits.hpp). What
+ * each does with it is the design's (InputLimits, InputRateLimits).
  */
 
 #include "damp/backend.hpp"
@@ -67,7 +68,7 @@ struct InputLimits {
 /**
  * @struct InputRateLimits
  * @brief The limits on a law's move Δu = u_k − u_{k−1} per period, per input: among
- *        design::state_feedback's and design::mpc's options
+ *        design::state_feedback's, design::mpc's and the SISO designs' options
  *
  * In the input's units per period, as MATLAB®'s RateMin/RateMax are (a SlewLimiter's rates are
  * per second): `InputRateLimits{.lower = {-0.2}, .upper = {0.2}}` moves one input at most 0.2 a
@@ -77,12 +78,19 @@ struct InputLimits {
  * | --- | --- |
  * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | a clamp on the command's move: each tick the command is clamped into u_prev + [lower, upper] and the InputLimits, u_prev the law's share of the input applied last tick (back_calculate's u_sat − u_ff, else the last command); the law's memory holds against that clamp as against the InputLimits' |
  * | design::mpc (MPC, OFMPC) | hard rows on Δu over the control horizon, so the plan is one a slew-limited actuator can make, and a clamp on the applied move |
+ * | design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input) | the same clamp as an LQ law's, per tick (step(r, y, dt) too), u_prev the law's last command, back_calculate's u_sat − u_ff or track's u (detail::SisoCommand); the memory holds against it as against the InputLimits' (the integral, resonators, last section, ESO or integral state; the Smith predictor's primary, its models on the clamped command) |
  *
- * Only a design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an LQ law
- * the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
+ * design::esc refuses it: the extremum-seeking input is an operating point plus a dither, which a
+ * move limit would clip, and with it the ripple the gradient is demodulated from. design::repetitive
+ * takes no options, as an add-on clamped with the law it adds to.
+ *
+ * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
+ * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
  * MPCWeights::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
- * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate). Either design refuses an
- * end that is NaN or ±Inf, or a lower end above its upper one, with
+ * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate). A SISO law holds its move
+ * limit always, unbounded without one, as it does its InputLimits: two comparisons a tick, and
+ * the box and u_prev in RAM (PIDLimits::input_rate, PRLimits::input_rate, …). Every design refuses
+ * an end that is NaN or ±Inf, or a lower end above its upper one, with
  * DesignStatus::invalid_parameter.
  *
  * Where u_prev sits outside the InputLimits (after a limit change), the two boxes do not meet and

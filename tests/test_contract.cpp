@@ -7,7 +7,8 @@
  * @file test_contract.cpp
  * @brief The SISO runtime contract (#142), checked for every runtime at compile time
  *
- * Every SISO law holds its limits behind limits()/set_limits(), hands over with track(u, r, y),
+ * Every SISO law holds its limits behind limits()/set_limits(), a move limit among them,
+ * hands over with track(u, r, y),
  * reports its command with last_command() and whether it runs with valid(), and is built from its
  * design's result (concepts.hpp: SisoLaw). A law on the whole contract is listed under "Full
  * contract". What a law still lacks is listed under "Known gaps" as a static_assert that it lacks
@@ -76,6 +77,12 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
+/** @brief A law whose limits carry a move limit, limits().input_rate, per tick (an InputRateLimits among its design's options). */
+template<typename C, typename T>
+concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
+    { c.limits().input_rate } -> damp::convertible_to<Bounds<1, T>>;
+};
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -96,12 +103,19 @@ static_assert(SisoLaw<SmithPredictor<16, float>, float>);
 static_assert(SisoLaw<SmithPredictor<16, float, SMCController<float>>, float>);
 static_assert(SisoLaw<SwitchedPI, float>);
 
+// Each holds a move limit beside its input limit (#193), as the LQ laws and MPC do.
+static_assert(HoldsMoveLimit<PIDController<float>, float> && HoldsMoveLimit<PController<float>, float> && HoldsMoveLimit<PRController<double, 3>, double>);
+static_assert(HoldsMoveLimit<LeadLagController<float, 2>, float> && HoldsMoveLimit<SMCController<float>, float> && HoldsMoveLimit<STSMCController<float>, float>);
+static_assert(HoldsMoveLimit<ADRCController<2, float>, float> && HoldsMoveLimit<SmithPredictor<16, float>, float> && HoldsMoveLimit<SwitchedPI, float>);
+static_assert(HoldsMoveLimit<CascadePI, float>); // the inner law's
+
 // Cascade: not a SisoController (step(r, y_outer, y_inner)); its contract is limits() (the inner law's), track(u, r, y_outer, y_inner), last_command() and valid().
 static_assert(HoldsLimits<CascadePI> && CascadeTracking<CascadePI, float> && ReportsCommand<CascadePI, float> && ReportsValidity<CascadePI>);
 
 // ExtremumSeekingController: an optimizer (step(J, valid)), not a SisoController; its contract is limits(), track(u), last_command() and valid().
 static_assert(HoldsLimits<ESC> && OptimizerTracking<ESC, float> && ReportsCommand<ESC, float> && ReportsValidity<ESC>);
 static_assert(!SisoController<ESC, float>);
+static_assert(!HoldsMoveLimit<ESC, float>); // its input is û plus a dither, which a move limit would clip: design::esc refuses an InputRateLimits
 static_assert(SisoLaw<PRController<float>, float> && ErrorTracking<PRController<float>, float>);
 static_assert(SisoLaw<PRController<double, 3>, double>); // a bank, design::Harmonics
 static_assert(SisoLaw<LeadLagController<float>, float> && ErrorTracking<LeadLagController<float>, float>);
@@ -146,6 +160,7 @@ inline constexpr double kPi = 3.14159265358979323846;
 
 inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02});
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-0.02}, .upper = {0.02}});
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);
@@ -179,6 +194,7 @@ inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoL
 
 static_assert(ram_ordered<kPid> && retunes_as_its_runtime<kPid> && Retunable<Law<kPid, float>>);
 static_assert(ram_ordered<kPiLoop> && retunes_as_its_runtime<kPiLoop> && Retunable<Law<kPiLoop, float>>);
+static_assert(ram_ordered<kPiSlewed> && retunes_as_its_runtime<kPiSlewed> && Retunable<Law<kPiSlewed, float>>);
 static_assert(ram_ordered<kPr> && retunes_as_its_runtime<kPr> && Retunable<Law<kPr, float>>);
 static_assert(ram_ordered<kLeadLag> && retunes_as_its_runtime<kLeadLag> && Retunable<Law<kLeadLag, float>>);
 static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law<kSmc, float>>);
@@ -195,7 +211,7 @@ static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Dense));
 static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Dense));
 
 // All three spellings are on the contract the ::Dense is on.
-static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
+static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
 static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
 static_assert(HoldsLimits<Law<kEsc, float>::Constant> && OptimizerTracking<Law<kEsc, float>::Constant, float> && ReportsCommand<Law<kEsc, float>::Constant, float>);
@@ -271,6 +287,7 @@ TEST_SUITE("Runtime contract") {
         const int    n = 2000;
         const double pid = worst_of_three<kPid, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
+        const double slewed = worst_of_three<kPiSlewed, T>(by_r_y, n); // its move limit binds on the reference's swings
         const double pr = worst_of_three<kPr, T>(by_r_y, n);
         const double lead_lag = worst_of_three<kLeadLag, T>(by_r_y, n);
         const double repetitive = worst_of_three<kRepetitive, T>(by_e, n);
@@ -281,6 +298,7 @@ TEST_SUITE("Runtime contract") {
         const double smith = worst_of_three<kSmith, T>(by_r_y, n);
         CHECK(pid <= tol);
         CHECK(pi <= tol);
+        CHECK(slewed <= tol);
         CHECK(pr <= tol);
         CHECK(lead_lag <= tol);
         CHECK(repetitive <= tol);

@@ -204,8 +204,9 @@ the repo root.
   `limits()` and sets them with `set_limits(lim)`, which refuses one that is not a
   box (false, nothing changed). The struct starts with `input`, and a design result
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
-  `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `integral`, on the
-  I term in u's units, from `AntiWindup`), and one per SISO family. The MHE reads and
+  `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
+  on the I term in u's units, from `AntiWindup`), and one per SISO family (`input`,
+  `input_rate`; ESC's `input`, `operating_point`). The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
   its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
   its `disturbance` those of d̂, hard rows of the window. Laws with gains a user retunes take them with `gains()` /
@@ -214,8 +215,11 @@ the repo root.
   tick returns a command inside its limits, and with nothing else set the law's
   memory holds against that clamp (conditional integration, an observer or
   internal model on the clamped command). A clamp after the law is reported with
-  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`
-  (clamped on an LQ law, rows of an MPC's QP); state and output limits are
+  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, per
+  tick: rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
+  dither it would clip) a clamp of the move from the input applied last tick, before
+  the command's, which the memory holds against as against the command's (a SISO
+  law's is `detail::SisoCommand`, which `back_calculate` and `track` move); state and output limits are
   `design::mpc` (`OutputLimits`, `StateLimits`), `design::mhe` (`StateLimits`,
   soft or hard as the MPC's) or an `ActionGovernor` around any law. A new law
   with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime

@@ -39,13 +39,16 @@ namespace damp {
  *     u_outer = outer.step(r, y_outer)
  *     u       = inner.step(u_outer, y_inner)
  *
- * While the inner law's command is clamped, at its own output limit or by a clamp reported with
- * back_calculate, the inner loop cannot follow its reference, and the outer law is told its
- * command was held at the last one the inner loop could follow, the outer command of the last
- * tick that went out uncut: back_calculate of it. Its memory holds as against a clamp of its own
- * (an outer PI's integral gives back what each tick added past it), where it ran on for as long
- * as the inner loop could not follow and overshot when it could. The inner law's output limit is
- * its limits().input; an inner law without limits() tells only through back_calculate.
+ * While the inner law's command is clamped, at its own output limit, on its move limit or by a
+ * clamp reported with back_calculate, the inner loop cannot follow its reference, and the outer
+ * law is told its command was held at the last one the inner loop could follow, the outer command
+ * of the last tick that went out uncut: back_calculate of it. Its memory holds as against a clamp
+ * of its own (an outer PI's integral gives back what each tick added past it), where it ran on for
+ * as long as the inner loop could not follow and overshot when it could. The inner law's output
+ * limit is its limits().input, and its move limit its limits().input_rate, a move from the input
+ * applied last tick (the last command, u_sat − u_ff after a back_calculate, the u of a track)
+ * that reaches either end, to a few ulps; an inner law without limits() tells only through
+ * back_calculate.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -96,13 +99,20 @@ public:
         if (!cut_) {
             r_held_ = r_inner_; // the last tick went out uncut: the inner loop could follow its reference
         }
+        const T from = applied_; // the inner law's move is from the input applied last tick
         r_inner_ = outer_.step(r, y_outer);
         u_cmd_ = inner_.step(r_inner_, y_inner);
+        applied_ = u_cmd_;
         cut_ = false;
         if constexpr (requires { inner_.limits().input.lower(0); }) {
             const auto lim = inner_.limits().input;
             if (!(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
                 hold_outer(); // the inner command is on its limit
+            }
+        }
+        if constexpr (requires { inner_.limits().input_rate.lower(0); }) {
+            if (!cut_ && on_move_limit(inner_.limits().input_rate, from)) {
+                hold_outer(); // the inner command's move is on its limit
             }
         }
         return u_cmd_;
@@ -123,6 +133,7 @@ public:
         r_held_ = y_inner;
         r_inner_ = y_inner;
         u_cmd_ = u;
+        applied_ = u;
         cut_ = false;
     }
 
@@ -131,10 +142,11 @@ public:
      *        clamped its command, and the feedforward @p u_ff added to it before that clamp
      *
      * The inner law takes it; when the clamp cut the command off, the outer law holds as
-     * against the inner law's own limit.
+     * against the inner law's own limit. The inner law's next move is from u_sat − u_ff.
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         inner_.back_calculate(u_sat, u_ff);
+        applied_ = u_sat - u_ff;
         const T asked = u_cmd_ + u_ff;
         if (!cut_ && damp::abs(u_sat - asked) > T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked))) {
             hold_outer();
@@ -164,6 +176,7 @@ public:
         r_held_ = T{0};
         r_inner_ = T{0};
         u_cmd_ = T{0};
+        applied_ = T{0};
         cut_ = false;
     }
 
@@ -182,6 +195,13 @@ private:
         outer_.back_calculate(r_held_, T{0});
     }
 
+    /** @brief Whether this tick's command moved from @p from to an end of the move limit @p rate, to a few ulps: an unbounded end, ±max(), is never reached. */
+    [[nodiscard]] constexpr bool on_move_limit(const Bounds<1, T>& rate, T from) const {
+        const T move = u_cmd_ - from;
+        const T tol = T{4} * eps<T>() * (damp::abs(u_cmd_) + damp::abs(from));
+        return move >= rate.upper(0) - tol || move <= rate.lower(0) + tol;
+    }
+
     /** @brief Whether @p law runs: its valid(), or true for a law without one. */
     template<typename L>
     [[nodiscard]] static constexpr bool runs(const L& law) {
@@ -198,6 +218,7 @@ private:
     T     r_held_{T{0}};  ///< The outer command of the last tick that went out uncut: where a clamp of the inner command holds it
     T     r_inner_{T{0}}; ///< The outer command of the last tick: the inner law's reference
     T     u_cmd_{T{0}};   ///< The command the last step() returned, or the input track() recorded
+    T     applied_{T{0}}; ///< The input applied last tick, as the inner law records it: the base of its next move
     bool  cut_{false};    ///< The last tick's inner command was cut off
 };
 
@@ -217,18 +238,20 @@ enum class SwitchMode : uint8_t {
 };
 
 /**
- * @brief The limits of a SwitchedController: on the command, which every law it holds drives
+ * @brief The limits of a SwitchedController: on the command, which every law it holds drives, and
+ *        on its move
  *
  * SwitchedController::limits reads the active law's; set_limits sets them on every law.
  */
 template<typename T = float>
 struct SwitchedLimits {
-    Bounds<1, T> input{}; ///< The command u [lower, upper]
+    Bounds<1, T> input{};      ///< The command u [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SwitchedLimits<U> as() const {
-        return SwitchedLimits<U>{input.template as<U>()};
+        return SwitchedLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
     }
 };
 
@@ -250,13 +273,15 @@ struct SwitchedLimits {
  * | step(r, y) | one tick of the active law |
  * | track(u, r, y) | in place of step while another source drives the plant: the active law tracks u |
  * | back_calculate(u_sat, u_ff) | a clamp after the switch: to the active law |
- * | limits(), set_limits(lim) | the command's limits (SwitchedLimits): the active law's; set on every law |
+ * | limits(), set_limits(lim) | the command's and its move's limits (SwitchedLimits): the active law's; set on every law |
  * | inject(u), last_command(), valid(), reset() | an external command in Experiment mode; the last command; whether every law runs; reset all three |
  *
- * The three laws drive one actuator, so the switch's limit is the one on its command:
- * limits().input reads the active law's limits().input, and set_limits(lim) sets lim.input on
- * every law that holds limits, each law's other limits (a PID's integral) its own. A law's own
- * limits are still set on it directly, normal().set_limits(…).
+ * The three laws drive one actuator, so the switch's limits are the ones on its command and its
+ * move: limits() reads the active law's limits().input and limits().input_rate, and
+ * set_limits(lim) sets lim.input and lim.input_rate on every law that holds them, each law's other
+ * limits (a PID's integral) its own. A law's own limits are still set on it directly,
+ * normal().set_limits(…). A law switched in tracks the last applied input, so its first move is
+ * from it.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: bumpless transfer by tracking
  *
@@ -349,31 +374,38 @@ public:
     /** @brief The command the last step() returned, the one inject() set, or the input track() recorded. */
     [[nodiscard]] constexpr T last_command() const { return last_u_; }
 
-    /** @brief The command's limits: the active law's limits().input (unbounded for a law without limits()). */
+    /** @brief The command's limits and its move's: the active law's limits().input and limits().input_rate (unbounded for a law without them). */
     [[nodiscard]] constexpr SwitchedLimits<T> limits() const {
         SwitchedLimits<T> out{};
         on_active([&](const auto& law) {
             if constexpr (requires { law.limits().input; }) {
                 out.input = law.limits().input;
             }
+            if constexpr (requires { law.limits().input_rate; }) {
+                out.input_rate = law.limits().input_rate;
+            }
         });
         return out;
     }
 
     /**
-     * @brief Set the command's limits on every law that holds limits, each law's other limits kept
+     * @brief Set the command's limits and its move's on every law that holds them, each law's
+     *        other limits kept
      *
-     * Refused (false, nothing changed) when an end is NaN or ±Inf, or the lower end is above the
+     * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its
      * upper one.
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
-        if (!lim.input.valid()) {
+        if (!lim.input.valid() || !lim.input_rate.valid()) {
             return false;
         }
         const auto apply = [&](auto& law) {
             if constexpr (requires { law.limits().input; law.set_limits(law.limits()); }) {
                 auto own = law.limits();
                 own.input = lim.input;
+                if constexpr (requires { own.input_rate = lim.input_rate; }) {
+                    own.input_rate = lim.input_rate;
+                }
                 static_cast<void>(law.set_limits(own)); // its other limits are its own, already boxes
             }
         };
