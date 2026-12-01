@@ -87,7 +87,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/detail/siso_input_limits.hpp"
-#include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -222,16 +221,27 @@ struct [[nodiscard]] RelayTestResult {
     }
 };
 
-namespace detail {
+} // namespace design
 
-/** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
-using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
+namespace detail {
 
 /** @brief Whether both relay levels u_bias + d⁺ and u_bias − d⁻ lie in @p box: a clipped level is not the d that Kᵤ = 4d/(πa) uses. */
 template<typename T>
-[[nodiscard]] constexpr bool relay_levels_fit(const RelayTestSpec<T>& relay, T bias, const Bounds<1, T>& box) {
+[[nodiscard]] constexpr bool relay_levels_fit(const design::RelayTestSpec<T>& relay, T bias, const Bounds<1, T>& box) {
     return box.valid() && box.lower(0) <= bias - relay.d_neg() && bias + relay.d_pos() <= box.upper(0);
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The relay's levels under the designs' own detail: design::relay_test checks them against its box as the autotuner's set_limits does. */
+namespace detail {
+
+using ::damp::detail::relay_levels_fit;
+
+/** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
+using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
 
 } // namespace detail
 
@@ -454,7 +464,7 @@ public:
      *         level is the d that Kᵤ = 4d/(πa) uses)
      */
     [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
-        if (!design::detail::relay_levels_fit(relay_, bias_, lim.input)) {
+        if (!detail::relay_levels_fit(relay_, bias_, lim.input)) {
             return false;
         }
         limits_ = lim;

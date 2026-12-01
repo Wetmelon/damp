@@ -47,6 +47,35 @@
 
 namespace damp {
 
+namespace detail {
+
+/**
+ * @brief The bounds of a QP's rows in scalar U, entry by entry as Bounds::as converts an end
+ *        (bound_as): an unbounded sentinel, or a finite entry past a narrower U's range, becomes
+ *        U's sentinel instead of a cast that overflows, and a NaN or ±Inf entry stays one, for the
+ *        solve to refuse (QPStatus::NonFinite).
+ */
+template<typename U, size_t N, typename T>
+[[nodiscard]] constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
+    ColVec<N, U> out{};
+    for (size_t i = 0; i < N; ++i) {
+        out(i) = bound_as<U>(v(i));
+    }
+    return out;
+}
+
+/** @brief Divide a bound by a scale factor, leaving unbounded sentinels untouched. */
+template<typename T>
+[[nodiscard]] constexpr T scaled_bound(T bound, T scale) {
+    constexpr T thresh = damp::numeric_limits<T>::max() / T{4};
+    if (bound >= thresh || bound <= -thresh) {
+        return bound;
+    }
+    return bound / scale;
+}
+
+} // namespace detail
+
 namespace design {
 
 /**
@@ -124,7 +153,14 @@ struct QPIterations {
     size_t budget{0};                       ///< Active-set iterations per tick, ≥ 1
 };
 
+/**
+ * @brief The QP's bound rows under the designs' own detail: design::mpc and design::mhe write
+ *        them as their runtimes' set_limits do, and convert them as ActionGovernor::as does.
+ */
 namespace detail {
+
+using ::damp::detail::convert_bounds;
+using ::damp::detail::scaled_bound;
 
 /** @brief A ColVec with every entry set to value (bound-vector construction helper) */
 template<size_t N, typename T>
@@ -155,23 +191,6 @@ template<size_t NV, typename T>
     return all_finite(H) ? QPStatus::NotPositiveDefinite : QPStatus::NonFinite;
 }
 
-using ::damp::detail::bound_as;
-
-/**
- * @brief The bounds of a QP's rows in scalar U, entry by entry as Bounds::as converts an end
- *        (bound_as): an unbounded sentinel, or a finite entry past a narrower U's range, becomes
- *        U's sentinel instead of a cast that overflows, and a NaN or ±Inf entry stays one, for the
- *        solve to refuse (QPStatus::NonFinite).
- */
-template<typename U, size_t N, typename T>
-[[nodiscard]] constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
-    ColVec<N, U> out{};
-    for (size_t i = 0; i < N; ++i) {
-        out(i) = bound_as<U>(v(i));
-    }
-    return out;
-}
-
 /** @brief Scale factor from a constraint range: (max − min) when both finite, else 1 (design::mpc's and design::mhe's QP scaling). */
 template<typename T>
 [[nodiscard]] constexpr T scale_from_range(T lo, T hi) {
@@ -181,16 +200,6 @@ template<typename T>
     }
     const T span = hi - lo;
     return (span > T{0}) ? span : T{1};
-}
-
-/** @brief Divide a bound by a scale factor, leaving unbounded sentinels untouched. */
-template<typename T>
-[[nodiscard]] constexpr T scaled_bound(T bound, T scale) {
-    constexpr T thresh = damp::numeric_limits<T>::max() / T{4};
-    if (bound >= thresh || bound <= -thresh) {
-        return bound;
-    }
-    return bound / scale;
 }
 
 /**

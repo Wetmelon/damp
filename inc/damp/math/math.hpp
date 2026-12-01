@@ -681,4 +681,11 @@ template<typename T>
 
 } // namespace detail
 
+/** @brief A first-order lag's step under the designs' own detail: design::pid and design::dob take it, as the DOB's set_gains does. */
+namespace design::detail {
+
+using ::damp::detail::one_minus_exp_neg_over_x;
+
+} // namespace design::detail
+
 } // namespace damp

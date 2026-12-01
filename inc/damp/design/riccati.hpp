@@ -1366,57 +1366,6 @@ template<size_t NX, size_t NU, typename T>
     return sol;
 }
 
-/**
- * @brief ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ (Van Loan), by scaling and squaring on the pair (e^{Fh}, W(h)).
- *
- * The integral of a cost (F = Ā, S = Q̄) or of process noise (F = Aᵀ, S = G Q_c Gᵀ) over one
- * period. A single exponential of @f$ [-F^\top\; S;\, 0\; F]\,T_s @f$ gives
- * @f$ W = M_{22}^\top M_{12} @f$, but a fast stable mode makes @f$ e^{-F^\top T_s} @f$ grow
- * like @f$ e^{|\lambda| T_s} @f$, so @f$ M_{12} @f$ is that large and the product carries an
- * absolute error of @f$ \varepsilon\, e^{|\lambda| T_s} \|S\| @f$ (from |λ|·Ts ≈ 35 in
- * double, 15 in float). The block is taken instead at @f$ h = T_s/2^s @f$ with
- * @f$ \|F\|_F h \le 1/2 @f$, where nothing cancels, and doubled s times:
- * @f$ W(2h) = W(h) + e^{F^\top h} W(h) e^{F h} @f$, @f$ e^{2Fh} = (e^{Fh})^2 @f$.
- *
- * @return W (symmetric), or damp::nullopt on a non-finite entry or result
- * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), §3
- */
-template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> van_loan_integral(const Matrix<N, N, T>& F, const Matrix<N, N, T>& S, T Ts) {
-    T a = F.norm() * damp::abs(Ts);
-    if (!damp::isfinite(a)) {
-        return damp::nullopt;
-    }
-    //! a is finite, so it reaches ½ within max_exponent + 1 halvings.
-    constexpr int max_halvings = damp::numeric_limits<T>::max_exponent + 1;
-    int           s = 0;
-    T             h = Ts;
-    while (a > T{0.5} && s < max_halvings) {
-        a *= T{0.5};
-        h *= T{0.5};
-        ++s;
-    }
-    Matrix<2 * N, 2 * N, T> Z{};
-    Z.template block<N, N>(0, 0) = F.t() * (-h);
-    Z.template block<N, N>(0, N) = S * h;
-    Z.template block<N, N>(N, N) = F * h;
-    const auto E = mat::expm(Z);
-    if (!E) {
-        return damp::nullopt;
-    }
-    Matrix<N, N, T> Phi = E->template block<N, N>(N, N);
-    Matrix<N, N, T> W = Phi.t() * E->template block<N, N>(0, N);
-    for (int k = 0; k < s; ++k) {
-        W = W + ((Phi.t() * W) * Phi);
-        Phi = Phi * Phi;
-    }
-    W = (W + W.t()) * T{0.5};
-    if (!mat::all_of(W, [](T v) { return damp::isfinite(v); })) {
-        return damp::nullopt; // an unstable mode overflowed over the period
-    }
-    return W;
-}
-
 } // namespace detail
 
 /**
@@ -1471,6 +1420,73 @@ template<size_t NX, size_t NU, typename T = double>
 }
 
 namespace design {
+
+/**
+ * @brief The Riccati solvers, their checks and the ordered Schur form under the designs' own
+ *        detail: the LQ, Kalman and MPC designs and the model inverse call them as dare() and
+ *        care() do. The Van Loan integral below is the designs' alone.
+ */
+namespace detail {
+
+using ::damp::detail::is_psd;
+using ::damp::detail::reorder_schur;
+using ::damp::detail::riccati_failure;
+using ::damp::detail::schur_subdiagonal;
+using ::damp::detail::solve_care;
+using ::damp::detail::solve_dare;
+
+/**
+ * @brief ∫₀^Ts e^{Fᵀτ} S e^{Fτ} dτ (Van Loan), by scaling and squaring on the pair (e^{Fh}, W(h)).
+ *
+ * The integral of a cost (F = Ā, S = Q̄) or of process noise (F = Aᵀ, S = G Q_c Gᵀ) over one
+ * period. A single exponential of @f$ [-F^\top\; S;\, 0\; F]\,T_s @f$ gives
+ * @f$ W = M_{22}^\top M_{12} @f$, but a fast stable mode makes @f$ e^{-F^\top T_s} @f$ grow
+ * like @f$ e^{|\lambda| T_s} @f$, so @f$ M_{12} @f$ is that large and the product carries an
+ * absolute error of @f$ \varepsilon\, e^{|\lambda| T_s} \|S\| @f$ (from |λ|·Ts ≈ 35 in
+ * double, 15 in float). The block is taken instead at @f$ h = T_s/2^s @f$ with
+ * @f$ \|F\|_F h \le 1/2 @f$, where nothing cancels, and doubled s times:
+ * @f$ W(2h) = W(h) + e^{F^\top h} W(h) e^{F h} @f$, @f$ e^{2Fh} = (e^{Fh})^2 @f$.
+ *
+ * @return W (symmetric), or damp::nullopt on a non-finite entry or result
+ * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), §3
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> van_loan_integral(const Matrix<N, N, T>& F, const Matrix<N, N, T>& S, T Ts) {
+    T a = F.norm() * damp::abs(Ts);
+    if (!damp::isfinite(a)) {
+        return damp::nullopt;
+    }
+    //! a is finite, so it reaches ½ within max_exponent + 1 halvings.
+    constexpr int max_halvings = damp::numeric_limits<T>::max_exponent + 1;
+    int           s = 0;
+    T             h = Ts;
+    while (a > T{0.5} && s < max_halvings) {
+        a *= T{0.5};
+        h *= T{0.5};
+        ++s;
+    }
+    Matrix<2 * N, 2 * N, T> Z{};
+    Z.template block<N, N>(0, 0) = F.t() * (-h);
+    Z.template block<N, N>(0, N) = S * h;
+    Z.template block<N, N>(N, N) = F * h;
+    const auto E = mat::expm(Z);
+    if (!E) {
+        return damp::nullopt;
+    }
+    Matrix<N, N, T> Phi = E->template block<N, N>(N, N);
+    Matrix<N, N, T> W = Phi.t() * E->template block<N, N>(0, N);
+    for (int k = 0; k < s; ++k) {
+        W = W + ((Phi.t() * W) * Phi);
+        Phi = Phi * Phi;
+    }
+    W = (W + W.t()) * T{0.5};
+    if (!mat::all_of(W, [](T v) { return damp::isfinite(v); })) {
+        return damp::nullopt; // an unstable mode overflowed over the period
+    }
+    return W;
+}
+
+} // namespace detail
 
 /**
  * @struct LQRResult
@@ -1614,7 +1630,7 @@ template<size_t NX, size_t NU, typename T = double>
     Qbar.template block<NU, NU>(NX, NX) = R;
 
     //! Q̄_d = ∫₀^Ts e^{Āᵀτ} Q̄ e^{Āτ} dτ, symmetric
-    const auto W = ::damp::detail::van_loan_integral(Abar, Qbar, Ts);
+    const auto W = detail::van_loan_integral(Abar, Qbar, Ts);
     if (!W) {
         return damp::nullopt;
     }
@@ -1700,7 +1716,7 @@ template<size_t NX, size_t NU, typename T = double>
     if (!mat::cholesky(R).has_value()) {
         return set_status(out, DesignStatus::bad_weights); // R not positive definite, as continuous_lqr
     }
-    const auto sol = damp::detail::solve_dare(A, B, Q, R, N, DareMethod::Auto);
+    const auto sol = solve_dare(A, B, Q, R, N, DareMethod::Auto);
     if (sol.status != DesignStatus::ok) {
         return set_status(out, sol.status);
     }
@@ -1756,7 +1772,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
     LQRResult<NX, NU, T> out{};
-    const auto           sol = damp::detail::solve_care(A, B, Q, R, N);
+    const auto           sol = solve_care(A, B, Q, R, N);
     if (sol.status != DesignStatus::ok) {
         return set_status(out, sol.status);
     }

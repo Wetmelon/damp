@@ -124,7 +124,15 @@ template<size_t NI, size_t NU, size_t NK, typename T>
 
 namespace design {
 
+/**
+ * @brief The filter's traits and the integrators' unwind under the designs' own detail: a design
+ *        sizes its result by the filter its law runs, and forms the unwind its law's set_gains does.
+ */
 namespace detail {
+
+using ::damp::detail::estimator_traits;
+using ::damp::detail::integrator_unwind;
+using ::damp::detail::runtime_estimator_t;
 
 /**
  * @brief Integral action as a design reads it: integrators on r − Ci·y, Ci an NI × NY matrix, with
@@ -428,7 +436,7 @@ struct IntegralDesign {
  */
 template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
 struct [[nodiscard]] StateFeedbackResult {
-    using Filter = ::damp::detail::estimator_traits<::damp::detail::runtime_estimator_t<Observer, T>>;
+    using Filter = detail::estimator_traits<detail::runtime_estimator_t<Observer, T>>;
     static constexpr bool   kEstimated = Filter::present;         ///< A filter estimates the state
     static constexpr bool   kIntegral = NI > 0;                   ///< The law has integral action
     static constexpr bool   kTarget = (NZ > 0) || (NM > 0);       ///< The law has a steady-state target: held outputs, or a measured disturbance
@@ -437,10 +445,10 @@ struct [[nodiscard]] StateFeedbackResult {
     static constexpr size_t NK = NXL + NI;                        ///< The gain's state: the law's model and the integrators
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
-    using Integral = ::damp::detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, ::damp::detail::OffSlot::design_integral>;
-    using Target = ::damp::detail::maybe<kTarget, SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T>, ::damp::detail::OffSlot::design_target>;
-    using TrackingTime = ::damp::detail::maybe<(NI > 0), T, ::damp::detail::OffSlot::design_tracking_time>;
-    using FadeTime = ::damp::detail::maybe<HO, T, ::damp::detail::OffSlot::design_fade_time>;
+    using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::OffSlot::design_integral>;
+    using Target = detail::maybe<kTarget, SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T>, detail::OffSlot::design_target>;
+    using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::design_tracking_time>;
+    using FadeTime = detail::maybe<HO, T, detail::OffSlot::design_fade_time>;
 
     Matrix<NU, NK, T>                           K{};                                 ///< Optimal gain: u = −K·[x; xi]
     Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution (positive semidefinite; zero for a gain placed at Poles or given as a Gain)

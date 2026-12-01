@@ -309,7 +309,7 @@ template<typename T>
         return {damp::complex<T>{re * unit, im * unit}, damp::complex<T>{re * unit, -im * unit}};
     }
     const T r = q_negative ? (damp::sqrt(abs_p - root_q) * damp::sqrt(abs_p + root_q))
-                           : damp::detail::scaled_norm2<T>(2, [&](size_t k) { return (k == 0) ? abs_p : root_q; });
+                           : detail::scaled_norm2<T>(2, [&](size_t k) { return (k == 0) ? abs_p : root_q; });
     const T mu_far = p + damp::copysign(r, p);
     T       mu_near = T{0}; // −q/μ_far; μ_far is zero only when p and q both are
     if (mu_far != T{0}) {
@@ -450,7 +450,7 @@ constexpr int scale_to_unit_max(Matrix<N, N, T>& M, size_t n) {
             m_max = damp::max(m_max, damp::abs(M(i, j)));
         }
     }
-    const int e = damp::detail::binary_exponent(m_max);
+    const int e = detail::binary_exponent(m_max);
     if (e != 0) {
         for (size_t i = 0; i < n; ++i) {
             for (size_t j = 0; j < n; ++j) {

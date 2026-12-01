@@ -139,7 +139,7 @@ template<typename T>
  * include whatever diagonal the caller leaves: balance_block clears it, as Parlett
  * and Reinsch do, and so does the Hamiltonian balance, as Benner's symplectic recipe
  * and SciPy's CARE do. Row and column norms are scaled
- * (damp::detail::scaled_norm2), so entries anywhere in the finite range balance:
+ * (detail::scaled_norm2), so entries anywhere in the finite range balance:
  * a plain sum of squares overflows past √max and flushes small rows to zero.
  *
  * Only the indices in [@p lo, @p hi] are scaled, and their norms count only that block, as after
@@ -172,8 +172,8 @@ template<size_t M, typename T>
                 ra = damp::max(ra, damp::abs(A(i, j)));
                 ca = damp::max(ca, damp::abs(A(j, i)));
             }
-            const T    c = damp::detail::scaled_norm2<T>(width, [&](size_t k) { return damp::abs(A(lo + k, i)); });
-            const T    r = damp::detail::scaled_norm2<T>(width, [&](size_t k) { return damp::abs(A(i, lo + k)); });
+            const T    c = detail::scaled_norm2<T>(width, [&](size_t k) { return damp::abs(A(lo + k, i)); });
+            const T    r = detail::scaled_norm2<T>(width, [&](size_t k) { return damp::abs(A(i, lo + k)); });
             const auto step = gebal_step(c, r, ca, ra);
             if (!step.apply) {
                 continue;
@@ -242,7 +242,7 @@ template<size_t M, typename T>
     }
     const size_t width = hi - lo + 1;
     const auto   block_norm = [&] {
-        return damp::detail::scaled_norm2<T>(width * width, [&](size_t k) { return mag(lo + (k / width), lo + (k % width)); });
+        return detail::scaled_norm2<T>(width * width, [&](size_t k) { return mag(lo + (k / width), lo + (k % width)); });
     };
     const T           before = block_norm();
     damp::array<T, M> diag{};
@@ -1178,7 +1178,7 @@ template<size_t N, typename T = double>
             for (size_t j = 0; j < N; ++j) {
                 result.schur_vectors(j, i) = detail::scale_by_pow2(rs.Z(j, i), rs.e[j]);
             }
-            const T nrm = damp::detail::scaled_norm2<T>(N, [&](size_t j) { return damp::abs(result.schur_vectors(j, i)); });
+            const T nrm = detail::scaled_norm2<T>(N, [&](size_t j) { return damp::abs(result.schur_vectors(j, i)); });
             const T inv = (nrm > T{0}) ? (T{1} / nrm) : T{1};
             for (size_t j = 0; j < N; ++j) {
                 result.schur_vectors(j, i) *= inv;

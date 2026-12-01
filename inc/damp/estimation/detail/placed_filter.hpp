@@ -233,19 +233,17 @@ inline constexpr size_t filter_states = NX + delay_states<Delay, NU, NY> + ND;
  */
 template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto placed_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay) {
-    constexpr size_t                      NXE = NX + delay_states<Delay, NU, NY>;
-    constexpr size_t                      NXK = NXE + ND;
+    constexpr size_t                      NXK = NX + delay_states<Delay, NU, NY> + ND;
     constexpr size_t                      NWK = placed_noise_inputs<D, ND, NX, NU, NY, NW, Delay>;
     SampledModel<NXK, NU, NY, T, NWK, NV> out{};
-    const auto                            m = sampled_model(sys, Ts, D, delay);
-    out.status = m.status;
-    if (m.status != DesignStatus::ok) {
-        return out;
-    }
-    const T h = (D == Domain::plant) ? sys.Ts : Ts;
     if constexpr (ND == 0) {
         static_cast<void>(spec);
-        out.law = StateSpace<NXK, NU, NY, T, NWK, NV>{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = h};
+        const auto m = sampled_model(sys, Ts, D, delay);
+        out.status = m.status;
+        if (m.status != DesignStatus::ok) {
+            return out;
+        }
+        out.law = StateSpace<NXK, NU, NY, T, NWK, NV>{.A = m.law.A, .B = m.law.B, .C = m.law.C, .D = m.law.D, .H = sys.H, .Ts = (D == Domain::plant) ? sys.Ts : Ts};
         if constexpr (D == Domain::plant) {
             out.law.G = m.law.G;
         } else {
@@ -255,19 +253,9 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
             }
         }
     } else {
-        const auto given = disturbance_channels(spec, sys, m.law, Ts);
-        const auto ch = on_late_readings(spec, given, sys, Ts, delay); // kalman_design's channels
-        if (!finite_channels(given) || !finite_channels(ch)) {
-            out.status = DesignStatus::bad_weights; // a CustomDisturbance's B_d or C_d not finite, as kalman_design refuses it
-            return out;
-        }
-        out.law = disturbance_augment<NWK>(m.law, ch.Bd, ch.Cd, h);
-        if constexpr (D == Domain::plant) {
-            out.law.G.template block<NXE, NW>(0, 0) = m.law.G;
-            out.law.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
-        } else {
-            out.law.G = Matrix<NXK, NXK, T>::identity();
-        }
+        const auto am = augmented_filter_model<D>(sys, Ts, spec, delay); // the model kalman_design adds its noise to
+        out.status = am.status;
+        out.law = am.law;
     }
     return out;
 }

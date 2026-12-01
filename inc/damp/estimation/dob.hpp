@@ -29,6 +29,7 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
@@ -131,13 +132,9 @@ struct [[nodiscard]] DOBResult {
     }
 };
 
+} // namespace design
+
 namespace detail {
-
-/** @brief The options design::dob takes: the box it clamps d̂ into and its innovation deadband. */
-using dob_options = option_set<kind::DisturbanceLimits, kind::InnovationDeadband>;
-
-/** @brief The options design::classical_dob takes: the box it clamps d̂ into. */
-using classical_dob_options = option_set<kind::DisturbanceLimits>;
 
 /** @brief The leak time left unbounded: max()/4 and above, as Bounds reads an end, or 0. */
 template<typename T>
@@ -151,22 +148,37 @@ template<typename T>
  *        finite and positive or a leak time that is negative or not finite
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<damp::pair<T, T>> dob_rates(const DOBSpec<T>& spec, T Ts) {
+[[nodiscard]] constexpr damp::optional<damp::pair<T, T>> dob_rates(const design::DOBSpec<T>& spec, T Ts) {
     if (!damp::finite_positive(spec.bandwidth) || !damp::finite_non_negative(spec.leak_time) || !damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
     const T x = spec.bandwidth * Ts;
-    const T gain = x * ::damp::detail::one_minus_exp_neg_over_x(x);
+    const T gain = x * one_minus_exp_neg_over_x(x);
     T       leak{0};
     if (!no_leak(spec.leak_time)) {
         const T y = Ts / spec.leak_time;
-        leak = y * ::damp::detail::one_minus_exp_neg_over_x(y);
+        leak = y * one_minus_exp_neg_over_x(y);
     }
     if (!damp::isfinite(gain) || !damp::isfinite(leak)) {
         return damp::nullopt;
     }
     return damp::pair<T, T>{gain, leak};
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The DOB's per-sample rates under the designs' own detail: design::dob forms them as the observer's set_gains does. */
+namespace detail {
+
+using ::damp::detail::dob_rates;
+
+/** @brief The options design::dob takes: the box it clamps d̂ into and its innovation deadband. */
+using dob_options = option_set<kind::DisturbanceLimits, kind::InnovationDeadband>;
+
+/** @brief The options design::classical_dob takes: the box it clamps d̂ into. */
+using classical_dob_options = option_set<kind::DisturbanceLimits>;
 
 /** @brief The box of the DisturbanceLimits among @p opts on one disturbance, in T (none: unbounded). */
 template<typename T, typename... Opts>
@@ -249,8 +261,6 @@ struct ClassicalDobSpec {
 
 namespace detail {
 
-using ::damp::detail::schur_stable;
-
 /** @brief Whether every coefficient of @p p is finite (both parts of a complex one). */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool finite_coefficients(const damp::array<T, N>& p) {
@@ -277,18 +287,6 @@ template<size_t N, typename T>
         scale = damp::max(scale, damp::abs(p[i]));
     }
     return !(damp::abs(p[0]) > static_cast<scalar_type_t<T>>(N) * eps<T>() * scale);
-}
-
-/** @brief Polynomial (z^-1) convolution = digital-filter series multiplication. */
-template<size_t Na, size_t Nb, typename T>
-[[nodiscard]] constexpr damp::array<T, Na + Nb - 1> poly_conv(const damp::array<T, Na>& a, const damp::array<T, Nb>& b) {
-    damp::array<T, Na + Nb - 1> r{};
-    for (size_t i = 0; i < Na; ++i) {
-        for (size_t j = 0; j < Nb; ++j) {
-            r[i + j] += a[i] * b[j];
-        }
-    }
-    return r;
 }
 
 /**
@@ -406,8 +404,8 @@ template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
         return refused<Result>(DesignStatus::not_stabilizable); // Fy or Fu unstable
     }
     Result result{
-        .fy_num = poly_conv(Qn, An), // Q·Pn^-1 numerator
-        .fy_den = poly_conv(Qd, Bn), // Q·Pn^-1 denominator
+        .fy_num = convolve_poly(Qn, An), // Q·Pn^-1 numerator
+        .fy_den = convolve_poly(Qd, Bn), // Q·Pn^-1 denominator
         .fu_num = Qn,
         .fu_den = Qd,
     };
@@ -456,7 +454,7 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
         An[i] = tf.den[i];
     }
     const T x = spec.q_bandwidth * m.law.Ts;
-    const T step = x * ::damp::detail::one_minus_exp_neg_over_x(x); // 1 − p, without the cancellation at a slow Q
+    const T step = x * one_minus_exp_neg_over_x(x); // 1 − p, without the cancellation at a slow Q
     T       gain{1};
     for (size_t n = 0; n < NQ; ++n) {
         gain *= step;
@@ -662,7 +660,7 @@ public:
      *         would refuse
      */
     [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& g) {
-        const auto rates = design::detail::dob_rates(g, Ts_);
+        const auto rates = detail::dob_rates(g, Ts_);
         if (!valid_ || !rates) {
             return false;
         }

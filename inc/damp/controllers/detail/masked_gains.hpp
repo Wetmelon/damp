@@ -300,7 +300,7 @@ struct MaskedMatrix {
                     }
                 }
                 if (m(r, c) != T{0} && damp::is_constant_evaluated()) {
-                    ::damp::detail::refuse_initializer_overflow(); // an entry the mask has no place for
+                    detail::refuse_initializer_overflow(); // an entry the mask has no place for
                 }
             }
         }

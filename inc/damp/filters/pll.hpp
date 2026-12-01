@@ -79,10 +79,9 @@ struct [[nodiscard]] PLLResult {
     }
 };
 
-namespace detail {
+} // namespace design
 
-/** @brief The options design::pll takes: an InputLimits on the loop filter's output, the frequency offset Δf [Hz] about nominal. */
-using pll_options = option_set<kind::InputLimits>;
+namespace detail {
 
 /**
  * @brief The loop filter's gains of @p spec: Kp = 2ζω_n/(2π), Kᵢ = ω_n²/(2π) per unit phase error,
@@ -90,7 +89,7 @@ using pll_options = option_set<kind::InputLimits>;
  *        ω_n or ζ that is not finite and positive
  */
 template<typename T>
-[[nodiscard]] constexpr damp::optional<PIDGains<T>> pll_loop_gains(const PLLSpec<T>& spec) {
+[[nodiscard]] constexpr damp::optional<design::PIDGains<T>> pll_loop_gains(const design::PLLSpec<T>& spec) {
     if (!damp::finite_positive(spec.bandwidth) || !damp::finite_positive(spec.damping)) {
         return damp::nullopt;
     }
@@ -100,8 +99,20 @@ template<typename T>
     if (!damp::finite_positive(Kp) || !damp::finite_positive(Ki)) {
         return damp::nullopt;
     }
-    return PIDGains<T>{.Kp = Kp, .Ki = Ki, .tracking_time = Kp / Ki};
+    return design::PIDGains<T>{.Kp = Kp, .Ki = Ki, .tracking_time = Kp / Ki};
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The loop filter's gains under the designs' own detail: design::pll forms them as the PLL's set_gains does. */
+namespace detail {
+
+using ::damp::detail::pll_loop_gains;
+
+/** @brief The options design::pll takes: an InputLimits on the loop filter's output, the frequency offset Δf [Hz] about nominal. */
+using pll_options = option_set<kind::InputLimits>;
 
 } // namespace detail
 
@@ -213,7 +224,7 @@ struct PllLoop {
      *         would refuse
      */
     [[nodiscard]] constexpr bool set_gains(const design::PLLSpec<T>& spec) {
-        const auto g = design::detail::pll_loop_gains(spec);
+        const auto g = pll_loop_gains(spec);
         if (!valid_ || !g || !loop_filter.set_gains(*g)) {
             return false;
         }

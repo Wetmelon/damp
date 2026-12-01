@@ -1142,8 +1142,6 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NU, NX, T>& K, T Ts) {
-    using ::damp::detail::balanced_norm;
-    using ::damp::detail::on_boundary_band;
     PlaceResult<NX, NU, T> out{.K = K, .Ts = Ts};
     const auto             finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(A, finite) || !mat::all_of(B, finite) || !mat::all_of(K, finite) || !damp::finite_non_negative(Ts)) {

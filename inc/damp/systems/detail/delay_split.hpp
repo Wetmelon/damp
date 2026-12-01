@@ -73,9 +73,15 @@ template<typename T>
 
 } // namespace damp::detail
 
-/** @brief The designs that count samples (design::repetitive, design::impulse) name the rounding as `detail::nearest_samples`. */
+/**
+ * @brief The designs name the split as the runtimes do, `detail::split_delay` (design::smith_predictor
+ *        and the delayed laws), and the rounding as `detail::nearest_samples` (design::repetitive,
+ *        design::impulse)
+ */
 namespace damp::design::detail {
 
+using ::damp::detail::DelaySplit;
 using ::damp::detail::nearest_samples;
+using ::damp::detail::split_delay;
 
 } // namespace damp::design::detail

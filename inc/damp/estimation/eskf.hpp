@@ -528,8 +528,8 @@ struct ErrorStateKalmanFilter {
         if (!valid() || !finite(innovation)) {
             return record(false);
         }
-        Matrix<NDX, NY, T> K{::damp::detail::unfilled};
-        if (!::damp::detail::joseph_update(P, H, R, K)) {
+        Matrix<NDX, NY, T> K{detail::unfilled};
+        if (!detail::joseph_update(P, H, R, K)) {
             return record(false);
         }
         correct(innovation, H, K);

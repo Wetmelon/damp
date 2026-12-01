@@ -188,3 +188,11 @@ struct ConstantSTSMCGains {
 };
 
 } // namespace damp::detail
+
+/** @brief The gain sets under the designs' own detail: design::smc and design::stsmc check their gains as the runtimes' set_gains do. */
+namespace damp::design::detail {
+
+using ::damp::detail::smc_gain_set;
+using ::damp::detail::stsmc_gain_set;
+
+} // namespace damp::design::detail

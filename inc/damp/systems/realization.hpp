@@ -88,8 +88,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         for (size_t j = 0; j < NX; ++j) {
             mag(i, j) = damp::abs(sys.A(i, j));
         }
-        mag(i, NX) = damp::detail::scaled_norm2<T>(NU, [&](size_t j) { return damp::abs(sys.B(i, j)); });
-        mag(NX, i) = damp::detail::scaled_norm2<T>(NY, [&](size_t k) { return damp::abs(sys.C(k, i)); });
+        mag(i, NX) = detail::scaled_norm2<T>(NU, [&](size_t j) { return damp::abs(sys.B(i, j)); });
+        mag(NX, i) = detail::scaled_norm2<T>(NY, [&](size_t k) { return damp::abs(sys.C(k, i)); });
     }
     damp::array<int, NX + 1>            e{};
     StateScaling<NX, NU, NY, T, NW, NV> out{.sys = sys};
@@ -714,7 +714,7 @@ constexpr size_t controllable_staircase(StateSpace<NX, NU, NY, T, NW, NV>& m, Ma
             size_t       best = width;
             T            best_norm{0};
             for (size_t c = 0; c < width; ++c) {
-                const T nc = used[c] ? T{0} : damp::detail::scaled_norm2<T>(NX - s, [&](size_t k) { return damp::abs(src(s + k, c)); });
+                const T nc = used[c] ? T{0} : detail::scaled_norm2<T>(NX - s, [&](size_t k) { return damp::abs(src(s + k, c)); });
                 if (nc > best_norm) {
                     best_norm = nc;
                     best = c;

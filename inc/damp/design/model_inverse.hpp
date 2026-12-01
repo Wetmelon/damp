@@ -442,7 +442,7 @@ template<size_t NX, typename T>
             out.nearest_outside = modulus;
         }
     }
-    out.stable = ::damp::detail::reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
+    out.stable = reorder_schur(out.T_form, out.Z, [](const damp::complex<T>& lambda) { return lambda.abs() < T{1}; });
     if (out.stable == inside) {
         out.status = DesignStatus::ok;
     }
@@ -461,7 +461,7 @@ template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr bool trailing_solve(const Matrix<NX, NX, T>& Tf, size_t first, T shift, Matrix<NX, NU, T>& X) {
     size_t end = NX; // rows [end, NX) are solved
     while (end > first) {
-        const bool   pair = (end - first >= 2) && ::damp::detail::schur_subdiagonal(Tf, end - 2);
+        const bool   pair = (end - first >= 2) && schur_subdiagonal(Tf, end - 2);
         const size_t top = pair ? end - 2 : end - 1;
         for (size_t c = 0; c < NU; ++c) {
             for (size_t i = top; i < end; ++i) {

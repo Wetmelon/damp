@@ -181,3 +181,11 @@ struct ConstantLeadLagGains {
 };
 
 } // namespace damp::detail
+
+/** @brief A section's checks and coefficients under the designs' own detail: design::lead_lag reads them as the runtime's set_gains does. */
+namespace damp::design::detail {
+
+using ::damp::detail::lead_lag_coefficients;
+using ::damp::detail::lead_lag_section_ok;
+
+} // namespace damp::design::detail

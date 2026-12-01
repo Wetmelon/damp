@@ -15,6 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
+#include "damp/controllers/law.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -179,3 +180,10 @@ struct ConstantESCGains {
 };
 
 } // namespace damp::detail
+
+/** @brief The gain set under the designs' own detail: design::esc checks its gains with it as the runtime's set_gains does. */
+namespace damp::design::detail {
+
+using ::damp::detail::esc_gain_set;
+
+} // namespace damp::design::detail

@@ -182,7 +182,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const auto                                 disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     StateFeedbackLimits<NX, NU, T, NI, 0, NDU> limits{
         .input = input_limits_of<NU, T>(opts...),
-        .demand = demand_terms_of<::damp::detail::DemandTerms<NX + NI, T>>(opts...), // its outer terms may be the integrators
+        .demand = demand_terms_of<DemandTerms<NX + NI, T>>(opts...), // its outer terms may be the integrators
     };
     if constexpr (NDU > 0) {
         limits.input_rate = input_rate_limits_of<NU, T>(opts...);

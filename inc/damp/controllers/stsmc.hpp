@@ -27,7 +27,6 @@
 namespace damp {
 
 namespace design::detail {
-using ::damp::detail::stsmc_gain_set;
 
 /** @brief The options design::stsmc takes. */
 using stsmc_options = option_set<kind::InputLimits, kind::InputRateLimits>;

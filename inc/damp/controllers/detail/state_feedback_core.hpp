@@ -106,7 +106,7 @@ struct HeldGains {
     template<size_t R, size_t C, typename T>
     using TargetR = Matrix<R, C, T>; ///< The target per unit r
     template<size_t N, typename T>
-    using Demand = ::damp::detail::DemandTerms<N, T>; ///< The limit on what the outer terms ask of a state
+    using Demand = detail::DemandTerms<N, T>; ///< The limit on what the outer terms ask of a state
 };
 
 /**
@@ -827,7 +827,7 @@ private:
     }
 
     /** @brief The demand limit as limits() reports it: the member, or a `constexpr` design's constant. */
-    [[nodiscard]] constexpr ::damp::detail::DemandTerms<NX + NI, T> held_demand() const {
+    [[nodiscard]] constexpr detail::DemandTerms<NX + NI, T> held_demand() const {
         if constexpr (Demand::constant) {
             return demand_lim_.terms();
         } else {

@@ -173,11 +173,11 @@ struct DisturbanceLimits {
  */
 template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0>
 struct StateFeedbackLimits {
-    Bounds<NU, T>                           input{};       ///< Limits on the command (InputLimits)
-    Bounds<NDU, T>                          input_rate{};  ///< Limits on the command's rate, per second (InputRateLimits; NDU > 0)
-    Bounds<NI, T>                           integral{};    ///< Limits on the integrators ξ (IntegralAction::limits; NI > 0)
-    ::damp::detail::DemandTerms<NX + NI, T> demand{};      ///< A limit on what the outer terms ask of one state (a DemandLimit; default off)
-    Bounds<ND, T>                           disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (DisturbanceLimits; ND > 0)
+    Bounds<NU, T>                   input{};       ///< Limits on the command (InputLimits)
+    Bounds<NDU, T>                  input_rate{};  ///< Limits on the command's rate, per second (InputRateLimits; NDU > 0)
+    Bounds<NI, T>                   integral{};    ///< Limits on the integrators ξ (IntegralAction::limits; NI > 0)
+    detail::DemandTerms<NX + NI, T> demand{};      ///< A limit on what the outer terms ask of one state (a DemandLimit; default off)
+    Bounds<ND, T>                   disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (DisturbanceLimits; ND > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>

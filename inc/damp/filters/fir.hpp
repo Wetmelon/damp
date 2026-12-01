@@ -600,7 +600,7 @@ public:
             out.b[i] = b_[i];
         }
         out.n_taps = n_taps_;
-        return ::damp::detail::set_status(out, design::DesignStatus::ok);
+        return detail::set_status(out, design::DesignStatus::ok);
     }
 
 private:

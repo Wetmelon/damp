@@ -37,6 +37,8 @@
 
 namespace damp {
 
+namespace design {
+
 namespace detail {
 
 /** @brief The outputs y = h(x, u) a Measurement returns at x ∈ ℝᴺˣ, u ∈ ℝᴺᵘ in T: the rows of its column, 1 for a scalar. */
@@ -51,8 +53,6 @@ consteval size_t measurement_outputs() {
 }
 
 } // namespace detail
-
-namespace design {
 
 /**
  * @brief Result of nonlinear operating-point linearization
@@ -132,28 +132,28 @@ struct [[nodiscard]] LinearizationResult {
  *         for a non-finite @p epsilon and DesignStatus::bad_weights when the operating point, the
  *         output there or a Jacobian entry is not finite
  */
-template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = ::damp::detail::measurement_outputs<H, NX, NU, T>()>
+template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = detail::measurement_outputs<H, NX, NU, T>()>
     requires Dynamics<F, NX, NU, T> && Measurement<H, NX, NU, NY, T>
 [[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T> linearize(
     const F&             dynamics,
     const H&             output,
     const ColVec<NX, T>& x_op,
     const ColVec<NU, T>& u_op,
-    T                    epsilon = ::damp::detail::default_jacobian_step<T>()
+    T                    epsilon = detail::default_jacobian_step<T>()
 ) {
     using Result = LinearizationResult<NX, NU, NY, T>;
     if (!damp::isfinite(epsilon)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     if (epsilon <= T{0}) {
-        epsilon = ::damp::detail::default_jacobian_step<T>();
+        epsilon = detail::default_jacobian_step<T>();
     }
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(x_op, finite) || !mat::all_of(u_op, finite)) {
         return detail::refused<Result>(DesignStatus::bad_weights);
     }
-    const DynamicsJacobian<NX, NU, T>        fj = ::damp::detail::dynamics_jacobian<NX, NU, T>(dynamics, x_op, u_op, epsilon);
-    const MeasurementJacobian<NX, NU, NY, T> hj = ::damp::detail::measurement_jacobian<NX, NU, NY, T>(output, x_op, u_op, epsilon);
+    const DynamicsJacobian<NX, NU, T>        fj = detail::dynamics_jacobian<NX, NU, T>(dynamics, x_op, u_op, epsilon);
+    const MeasurementJacobian<NX, NU, NY, T> hj = detail::measurement_jacobian<NX, NU, NY, T>(output, x_op, u_op, epsilon);
     Result                                   out{
         .A = fj.A,
         .B = fj.B,
@@ -180,7 +180,7 @@ template<size_t NX, size_t NU, typename T = double, typename F>
     const F&             dynamics,
     const ColVec<NX, T>& x_op,
     const ColVec<NU, T>& u_op,
-    T                    epsilon = ::damp::detail::default_jacobian_step<T>()
+    T                    epsilon = detail::default_jacobian_step<T>()
 ) {
     const auto output = [](const ColVec<NX, T>& x, const ColVec<NU, T>& /*u*/) -> ColVec<NX, T> {
         return x;

@@ -623,7 +623,7 @@ namespace detail {
  * Entries of @p v below k are left as they were (the reflector acts on rows k…N−1 only).
  *
  * v is normalized to v[k] = 1 (LAPACK xLARFG), so |v[i]| ≤ 1 and β = 1 + |X(k, k)|/‖X(k…, k)‖
- * lies in [1, 2]. The norm is scaled (damp::detail::scaled_norm2) and no entry is squared, so
+ * lies in [1, 2]. The norm is scaled (detail::scaled_norm2) and no entry is squared, so
  * columns anywhere in the finite range reflect: a plain sum of squares overflows past √max
  * (1.8e19 in float) and flushes below √min.
  *
@@ -635,7 +635,7 @@ namespace detail {
 template<typename T, size_t N, size_t M>
 [[nodiscard]] constexpr scalar_type_t<T> householder_vector(const Matrix<N, M, T>& X, size_t k, damp::array<T, N>& v) {
     using real_t = scalar_type_t<T>;
-    const real_t nrm = damp::detail::scaled_norm2<real_t>(N - k, [&](size_t i) { return real_t{damp::abs(X(k + i, k))}; });
+    const real_t nrm = detail::scaled_norm2<real_t>(N - k, [&](size_t i) { return real_t{damp::abs(X(k + i, k))}; });
     if (!(nrm > real_t{0})) {
         return real_t{0};
     }
@@ -769,7 +769,7 @@ template<typename T, size_t N, size_t M>
 
     // Rank loss, relative to each column of A.
     for (size_t j = 0; j < K; ++j) {
-        const real_t col = damp::detail::scaled_norm2<real_t>(N, [&](size_t i) { return real_t{damp::abs(A(i, j))}; });
+        const real_t col = detail::scaled_norm2<real_t>(N, [&](size_t i) { return real_t{damp::abs(A(i, j))}; });
         if (!(damp::abs(result.R(j, j)) > rel_tol * col)) {
             result.R(j, j) = T{0};
         }

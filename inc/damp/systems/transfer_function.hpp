@@ -40,6 +40,10 @@ constexpr void accumulate_poly(damp::array<T, Nres>& dst, const damp::array<T, N
     }
 }
 
+/**
+ * @brief The product of two polynomials, coefficient by coefficient (their convolution): in s or z
+ *        highest power first, or in z⁻¹ a digital filter's series
+ */
 template<size_t Na, size_t Nb, typename T>
 [[nodiscard]] constexpr damp::array<T, Na + Nb - 1> convolve_poly(const damp::array<T, Na>& a, const damp::array<T, Nb>& b) {
     damp::array<T, Na + Nb - 1> result{};
@@ -92,6 +96,18 @@ template<size_t N, typename T>
 }
 
 } // namespace detail
+
+/**
+ * @brief The polynomial helpers under the designs' own detail: a design multiplies polynomials as
+ *        the transfer functions do (design::dob's Q·Pn⁻¹), and tests a denominator's stability
+ *        (design::dob, design::lowpass).
+ */
+namespace design::detail {
+
+using ::damp::detail::convolve_poly;
+using ::damp::detail::schur_stable;
+
+} // namespace design::detail
 
 template<typename TNum, typename TDen>
 using transfer_function_scalar_t = damp::conditional_t<

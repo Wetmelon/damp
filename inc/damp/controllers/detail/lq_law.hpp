@@ -178,7 +178,7 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t, size_t, typename>
     using TargetR = MaskedOf<Matrices::kTargetR>; ///< The target per unit r
     template<size_t N, typename U>
-    using Demand = damp::conditional_t<Matrices::kDemand.state == ::damp::detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, ::damp::detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
+    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
 };
 
 /**

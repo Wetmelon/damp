@@ -135,7 +135,7 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
     }
     eso.B(NX - 1, 0) = r.b0;
     eso.C(0, 0) = T{1};
-    const auto d_opt = ::damp::detail::discretize_zoh_impl(eso, r.Ts); // exact: A is nilpotent
+    const auto d_opt = discretize_zoh_impl(eso, r.Ts); // exact: A is nilpotent
     if (!d_opt) {
         set_status(r, DesignStatus::invalid_parameter); // b0 and Ts are checked finite first
         return;

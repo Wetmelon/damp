@@ -350,8 +350,8 @@ constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD
     for (size_t k = 0; k <= NH; ++k) {
         for (size_t j = 0; j < NXC; ++j) {
             const T s = art.scale_x(j);
-            art.b_bound((k * NXC) + j) = design::detail::scaled_bound(lim.state.upper(j), s);
-            art.b_bound(lower_rows + (k * NXC) + j) = design::detail::scaled_bound(-lim.state.lower(j), s);
+            art.b_bound((k * NXC) + j) = scaled_bound(lim.state.upper(j), s);
+            art.b_bound(lower_rows + (k * NXC) + j) = scaled_bound(-lim.state.lower(j), s);
         }
         for (size_t i = 0; i < ND; ++i) {
             art.b_bound(d_rows + (k * ND) + i) = lim.disturbance.upper(i);

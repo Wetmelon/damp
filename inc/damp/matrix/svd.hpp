@@ -77,7 +77,7 @@ template<size_t M, size_t N, typename T>
  * ends orthogonal to working precision and becomes its own left vector.
  *
  * Nothing is squared. Each column is held as a unit vector times its norm (a scaled norm,
- * damp::detail::scaled_norm2), the cosine is the inner product of the unit vectors, and the
+ * detail::scaled_norm2), the cosine is the inner product of the unit vectors, and the
  * Jacobi angle comes from the norm ratio ρ = min/max and the cosine c: @f$ |\zeta| = (1-\rho^2)/(2\rho|c|) @f$,
  * with @f$ t = 1/(|\zeta| + \sqrt{\zeta^2+1}) @f$ for |ζ| ≤ 1 and
  * @f$ t = u/(1 + \sqrt{1+u^2}) @f$, @f$ u = 1/|\zeta| @f$, beyond. A Gram sum ‖a‖² flushes
@@ -115,9 +115,9 @@ template<size_t P, size_t Q, typename T>
     // W = A/2^e, scaled exactly: no reciprocal of amax, which flushes or overflows near the ends.
     int e = 0;
     if (amax > real_t{0} && amax < real_t{1}) {
-        e = damp::detail::binary_exponent(amax); // largest entry of W in [1, 2)
+        e = detail::binary_exponent(amax); // largest entry of W in [1, 2)
     } else if (amax > big) {
-        e = damp::detail::binary_exponent(amax) - damp::detail::binary_exponent(big) + 1; // below big
+        e = detail::binary_exponent(amax) - detail::binary_exponent(big) + 1; // below big
     }
     const auto pow2 = [](T x, int k) {
         if constexpr (damp::is_floating_point_v<T>) {
@@ -141,7 +141,7 @@ template<size_t P, size_t Q, typename T>
     // could hoist out of the sum as one overflowing or flushing product.
     damp::array<real_t, Q> d{};
     const auto             renormalize = [&](size_t j, real_t scale) {
-        const real_t n = damp::detail::scaled_norm2<real_t>(P, [&](size_t i) { return damp::abs(W(i, j)); });
+        const real_t n = detail::scaled_norm2<real_t>(P, [&](size_t i) { return damp::abs(W(i, j)); });
         const real_t dj = scale * n;
         if (!(n > real_t{0}) || dj < tiny) {
             for (size_t i = 0; i < P; ++i) {
