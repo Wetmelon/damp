@@ -382,6 +382,17 @@ TEST_SUITE("design::pll") {
         CHECK_FALSE(ThreePhasePLL<double>{}.valid());
     }
 
+    TEST_CASE_TEMPLATE("a loop filter design::pid refuses is design::pll's refusal, an empty result as every refusal", T, float, double) {
+        constexpr auto res = design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}});
+        static_assert(res.status == design::DesignStatus::invalid_parameter);
+        static_assert(!res.success);
+        static_assert(res.nominal_frequency == T{0} && res.Ts == T{0} && res.gains.bandwidth == T{0});
+        static_assert(res.loop_filter.gains.Kp == T{0} && res.loop_filter.gains.Ki == T{0});
+        ThreePhasePLL<T> pll{design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}})};
+        CHECK_FALSE(pll.valid());
+        CHECK(pll.nominal_frequency() == T{0});
+    }
+
     TEST_CASE_TEMPLATE("set_gains retunes the phase loop with the integral kept, all or none", T, float, double) {
         ThreePhasePLL<T> pll{loop_at(T{50})};
         for (int k = 0; k < 100; ++k) {
