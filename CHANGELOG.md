@@ -158,6 +158,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- A DPWM mode no longer reports `is_clipped` in its linear range where multiply-adds fuse (x86-64-v3, Cortex-M4F/M7): the duty it puts on a rail lands an ulp past it there, and a duty now counts as clipped only past a rail by more than its roundoff.
 - `design::esc` refuses a dither faster than its Ts allows with an empty result, as every refusal; it returned the gains filled in.
 - `KalmanFilter kf{plant, noise}` on a plant that names no G or H reads it as the designs do, noise on every state and reading; it deduced a filter with no noise at all.
 - `ExtremumSeekingController::back_calculate` compares the input applied with the command `step()` returned or `track()` recorded; it recomputed `input()`, which differs after `track(u)`.

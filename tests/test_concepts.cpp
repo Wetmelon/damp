@@ -38,8 +38,10 @@
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 // ============================================================================
 // Conformance: every runtime pinned to its taxonomy role. API drift on any of
@@ -254,8 +256,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
             const auto      xf = fused.step(y, u);
             manual.predict(u);
             manual.update(y, u);
-            CHECK(xf(0) == manual.state()(0));
-            CHECK(xf(1) == manual.state()(1));
+            CHECK(within_ulps(xf, manual.state(), 64.0, 1.0)); // step and predict then update: two inlined copies, to rounding
             CHECK(xf(0) == fused.state()(0));
         }
     }

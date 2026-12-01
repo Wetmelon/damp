@@ -141,7 +141,7 @@ TEST_SUITE("harmonic_suppression") {
         REQUIRE(d.success);
         PRController<float, 2> sup(d);
         const float            u = sup.step(1.0f);
-        CHECK(std::isfinite(u));
+        CHECK(damp::isfinite(u));
     }
 
     TEST_CASE("a float bank retuned to a 1 Hz fundamental at 20 kHz stays on the double bank") {

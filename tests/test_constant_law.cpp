@@ -258,9 +258,9 @@ TEST_SUITE("Law of a constexpr design") {
         static constinit Law<kLqgDelayed, float>   lqg;
         static constinit Law<kLqr, float>          lqr;
         static constinit Law<kOflqgDelayed, float> oflqg;
-        CHECK(std::isfinite(lqg.step(ColVec{0.5F})[0]));
-        CHECK(std::isfinite(lqr.step(ColVec{0.5F, 0.0F})[0]));
-        CHECK(std::isfinite(oflqg.step(ColVec{0.5F}, ColVec{0.1F})[0]));
+        CHECK(damp::isfinite(lqg.step(ColVec{0.5F})[0]));
+        CHECK(damp::isfinite(lqr.step(ColVec{0.5F, 0.0F})[0]));
+        CHECK(damp::isfinite(oflqg.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
     TEST_CASE("what a law exposes reads the design's numbers") {
@@ -505,7 +505,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(worst < 1e-9);
         CHECK(fixed.valid());
         static constinit Law<kEso, float> deployed;
-        CHECK(std::isfinite(deployed.step(ColVec{0.5F}, ColVec{0.1F})[0]));
+        CHECK(damp::isfinite(deployed.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
     TEST_CASE("ADRC: the same commands, its ESO on constants (Law<kRes, T>::Constant; Law<kRes, T> holds its maps as members)") {

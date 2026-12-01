@@ -332,7 +332,7 @@ must be finite refuses +Inf too; unbounded is `numeric_limits::max()`. A test of
 a guard builds its NaN from bits at run time (through a volatile), as
 `tests/test_nan_guards.cpp` does.
 
-The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands. Check a change with `-march=x86-64-v3` on the host.
+The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
 ### Safety profile
 

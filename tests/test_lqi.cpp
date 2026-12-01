@@ -25,10 +25,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 // Discrete double integrator at Ts = 0.1 s, position measured. NX=2, NU=1, NY=1.
@@ -309,7 +311,7 @@ TEST_CASE("LQI weights: the cross term N reaches the augmented DARE") {
     const auto got = design::state_feedback(sys, {.Q = Qx, .R = R, .N = N}, design::IntegralAction{.Q = Qi});
     REQUIRE(by_hand.success);
     REQUIRE(got.success);
-    CHECK((got.K - by_hand.K).norm() == 0.0);
+    CHECK(within_ulps(got.K, by_hand.K, 64.0));                                                                      // two instantiations of one design: to rounding
     CHECK((got.K - design::state_feedback(sys, {.Q = Qx, .R = R}, design::IntegralAction{.Q = Qi}).K).norm() > 0.0); // N is not dropped
 }
 

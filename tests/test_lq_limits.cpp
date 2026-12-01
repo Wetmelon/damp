@@ -33,10 +33,12 @@
 #include "damp/toolbox/bounds.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -256,8 +258,8 @@ TEST_SUITE("LQ limits") {
 
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.input.upper(0) == kLimit);
-        CHECK(lqg_bound.K == design::state_feedback(plant(), kTs, kFree, kBound).K);
-        CHECK(lqg_bound.observer.M == design::kalman(plant(), kTs, kNoise).M);
+        CHECK(within_ulps(lqg_bound.K, design::state_feedback(plant(), kTs, kFree, kBound).K, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(lqg_bound.observer.M, design::kalman(plant(), kTs, kNoise).M, 64.0));
     }
 
     TEST_CASE_TEMPLATE("the integral action's limits clamp the integral state, and move at run time", T, float, double) {
@@ -402,7 +404,7 @@ TEST_SUITE("LQ limits") {
         bounded.reset();
         off.update(ColVec<2, T>{T{-3}, T{0}});
         bounded.update(ColVec<2, T>{T{-3}, T{0}});
-        CHECK(bounded.control(r) == off.control(r));
+        CHECK(within_ulps(bounded.control(r), off.control(r), T{8}, T{1})); // two inlined copies of the tick: to rounding
     }
 
     TEST_CASE("a DemandLimit among the options: a constexpr design's Law holds it in no storage, and a bad one is refused") {
@@ -418,7 +420,7 @@ TEST_SUITE("LQ limits") {
         CHECK(constant.limits().demand.same(held.limits().demand)); // limits() reports the constant
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
-            CHECK(constant.step(ColVec{1.0f}, x) == held.step(ColVec{1.0f}, x));
+            CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
 
         CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 2, .outer = {0}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // not a plant state
@@ -651,7 +653,7 @@ TEST_SUITE("LQ limits") {
         for (const ColVec<2>& x : {ColVec{3.0, -1.0}, ColVec{0.01, 0.0}}) {
             spelled.update(x);
             alone.update(x);
-            CHECK(spelled.control() == alone.control());
+            CHECK(within_ulps(spelled.control(), alone.control(), 64.0, 1.0)); // two instantiations of one design: to rounding
         }
     }
 
@@ -663,7 +665,7 @@ TEST_SUITE("LQ limits") {
         CHECK(at_start.limits().input_rate.upper(0) == static_cast<float>(kStep));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
-            CHECK(constant.step(ColVec{1.0f}, x) == held.step(ColVec{1.0f}, x));
+            CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
         auto lim = constant.limits();
         lim.input_rate = {.lower = -0.01f, .upper = 0.01f};
@@ -672,7 +674,7 @@ TEST_SUITE("LQ limits") {
         for (int k = 0; k < 50; ++k) {
             const ColVec           x{-4.0f, 0.0f};
             const ColVec<1, float> u = constant.step(ColVec{1.0f}, x);
-            CHECK(u == held.step(ColVec{1.0f}, x));
+            CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f));
         }
     }
 
@@ -935,7 +937,7 @@ TEST_SUITE("LQ limits") {
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             const ColVec<1, float> u = constant.step(ColVec{1.0f}, x);
-            CHECK(u == held.step(ColVec{1.0f}, x));
+            CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f));
             CHECK(damp::abs(u(0)) <= 0.5f);
         }
 

@@ -36,10 +36,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -270,7 +272,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         REQUIRE(observer.success);
         CHECK((lqg.observer.M - observer.M).norm() <= 1e-12 * observer.M.norm());
         CHECK((lqg.observer.L - (lqg.observer.sys.A * lqg.observer.M)).norm() <= 1e-15 * lqg.observer.L.norm() + 1e-15);
-        CHECK((lqg.observer.sys.A - lqg_kalman.observer.sys.A).norm() == 0.0); // the Kalman design's model
+        CHECK(within_ulps(lqg.observer.sys.A, lqg_kalman.observer.sys.A, 64.0)); // the Kalman design's model, to the rounding of two discretizations
         CHECK((lqg.observer.sys.G - lqg_kalman.observer.sys.G).norm() == 0.0);
 
         //! OFLQG-shaped: the poles are the plant's and the disturbance's.
@@ -279,7 +281,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             kCart, kTs, design::Poles{-8.0, -12.0}, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{}
         );
         static_assert(same_runtime<decltype(kPlacedObserver), decltype(oflqg_kalman)>);
-        CHECK((kPlacedObserver.observer.sys.A - oflqg_kalman.observer.sys.A).norm() == 0.0);
+        CHECK(within_ulps(kPlacedObserver.observer.sys.A, oflqg_kalman.observer.sys.A, 64.0)); // constant-evaluated, and at run time: to rounding
         CHECK((kPlacedObserver.observer.sys.G - oflqg_kalman.observer.sys.G).norm() == 0.0);
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
         CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                // M reaches 250: the placement's rounding
@@ -336,8 +338,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         REQUIRE(lq_kalman.success);
         REQUIRE(lq_placed.success);
         REQUIRE(placed_kalman.success);
-        CHECK((lq_placed.K - lq_kalman.K).norm() == 0.0);                       // the LQ gain either way
-        CHECK((placed_kalman.observer.M - lq_kalman.observer.M).norm() == 0.0); // the Kalman gain either way
+        CHECK(within_ulps(lq_placed.K, lq_kalman.K, 64.0));                       // the LQ gain either way, to the rounding of two instantiations
+        CHECK(within_ulps(placed_kalman.observer.M, lq_kalman.observer.M, 64.0)); // the Kalman gain either way
         CHECK((placed_kalman.K - design::place(kCart, {-8.0, -12.0}, kTs).K).norm() <= 1e-12 * placed_kalman.K.norm());
         static_assert(same_runtime<decltype(lq_placed), decltype(placed_kalman)>);
 
@@ -350,7 +352,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         const auto handed = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, design::Handover{.fade_time = 0.1});
         REQUIRE(handed.success);
         static_assert(same_runtime<decltype(handed), decltype(design::state_feedback(kCart, kTs, kWeights, noise, design::Handover{.fade_time = 0.1}))>);
-        CHECK((handed.K - placed_kalman.K).norm() == 0.0);
+        CHECK(within_ulps(handed.K, placed_kalman.K, 64.0));
     }
 
     TEST_CASE("ADRC is an OFLQG of the chain of integrators: its ESO is ObserverPoles at −wo, its PD gain not ZOH-placed") {

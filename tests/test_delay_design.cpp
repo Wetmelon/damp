@@ -41,8 +41,10 @@
 #include "damp/systems/state_space.hpp"
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -389,7 +391,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto   naive = design::state_feedback(kUndelayed, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R});
         const auto   aware = design::state_feedback(kDelayed, {.Q = position_weight(1e4), .R = R});
         REQUIRE(naive.success);
-        CHECK((naive.K - design::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K).norm() == 0.0); // the bare gain's
+        CHECK(within_ulps(naive.K, design::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K, 64.0)); // the bare gain's, to the rounding of two instantiations
         REQUIRE(aware.success);
         CHECK(aware.is_stable());
 
@@ -679,8 +681,8 @@ TEST_SUITE("Design on the delayed model") {
         const design::KalmanNoise      noise{Matrix{{1e-2, 0.0}, {0.0, 1.0}}, Matrix{{1e-6}}, Matrix{{1.0}}};
         const auto                     aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{}, InputDelay{kTs});
         REQUIRE(aware.success);
-        CHECK(aware.observer.M == design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M);
-        CHECK(aware.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d);
+        CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(aware.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
         OFMPC         ca{aware};
         Truth<3>      a{kTrue1};
         const ColVec  r{0.2};
@@ -706,10 +708,8 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(both.success);
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{}, in, out);
-        for (size_t i = 0; i < 6; ++i) {
-            CHECK(both.observer.M(i, 0) == kf.M(i, 0));
-        }
-        CHECK(both.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d);
+        CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(both.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
         OFMPC         cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
         const ColVec  r{0.2};
@@ -940,7 +940,7 @@ TEST_SUITE("Design on the delayed model") {
         static constexpr auto                              res = design::state_feedback(model, {.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.process = 0.05, .measurement = 0.001});
         static_assert(res.success);
         static constinit LQG law{res.as<float>()};
-        CHECK(std::isfinite(law.step(ColVec{1.0F})[0]));
+        CHECK(damp::isfinite(law.step(ColVec{1.0F})[0]));
     }
 
     TEST_CASE("a disturbance in G is discretized with the plant and kept off the delay state") {
@@ -948,12 +948,9 @@ TEST_SUITE("Design on the delayed model") {
         plant.G = Matrix{{0.0, 0.0}, {0.0, 1.0}}; // a force on the mass, the second column
         const auto plain = discretize(plant, kTs).value();
         const auto delayed = discretize(plant, kTs, InputDelay{0.4 * kTs}).value();
-        for (size_t i = 0; i < 3; ++i) {
-            for (size_t j = 0; j < 2; ++j) {
-                CHECK(delayed.G(i, j) == ((i < 2) ? plain.G(i, j) : 0.0)); // not delayed with the command
-            }
-        }
-        CHECK(std::abs(plain.G(0, 1) - plain.B(0, 0)) < 1e-15); // the same ZOH as the input
+        CHECK(within_ulps(Matrix<2, 2>(delayed.G.block<2, 2>(0, 0)), plain.G, 64.0)); // the plant's ZOH, to the rounding of two discretizations
+        CHECK(Matrix<1, 2>(delayed.G.block<1, 2>(2, 0)).norm() == 0.0);               // not delayed with the command
+        CHECK(std::abs(plain.G(0, 1) - plain.B(0, 0)) < 1e-15);                       // the same ZOH as the input
         CHECK(std::abs(plain.G(1, 1) - plain.B(1, 0)) < 1e-15);
     }
 

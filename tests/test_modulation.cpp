@@ -165,9 +165,9 @@ TEST_SUITE("Transforms & Modulation") {
             CHECK(svm.duties[1] == doctest::Approx(0.5f));
             CHECK(svm.duties[2] == doctest::Approx(0.5f));
             CHECK(svm.is_clipped);
-            CHECK(std::isfinite(svm.duties[0]));
-            CHECK(std::isfinite(svm.duties[1]));
-            CHECK(std::isfinite(svm.duties[2]));
+            CHECK(damp::isfinite(svm.duties[0]));
+            CHECK(damp::isfinite(svm.duties[1]));
+            CHECK(damp::isfinite(svm.duties[2]));
         }
     }
 

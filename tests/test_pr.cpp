@@ -332,7 +332,7 @@ TEST_SUITE("PR Controller") {
             pr.back_calculate(std::clamp(u, -0.1, 0.1));
             peak = std::max(peak, std::abs(pr.resonant()));
         }
-        CHECK(std::isfinite(peak));
+        CHECK(damp::isfinite(peak));
         CHECK(peak < 1.0);
     }
 

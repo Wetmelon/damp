@@ -27,9 +27,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -605,7 +607,7 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     static_assert(std::remove_cvref_t<decltype(design::mpc<12, 4>(two_axes, w, limits, positions).mpc)>::NI == 2 * 8);
     CHECK(B::NI == 112); // the output rows of every output
     for (size_t i = 0; i < 4; ++i) {
-        CHECK(a.mpc.scale_y(i) == b.mpc.scale_y(i));
+        CHECK(within_ulps(a.mpc.scale_y(i), b.mpc.scale_y(i))); // two instantiations of one design: to rounding
     }
     CHECK(a.mpc.scale_y(1) == doctest::Approx(0.6)); // a listed output with both sides finite: its range
     for (size_t i = 0; i < A::NZ1; ++i) {
@@ -613,13 +615,14 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
             CHECK(a.mpc.H(i, j) == doctest::Approx(b.mpc.H(i, j)).epsilon(1e-14));
         }
     }
-    //! The rows are those of the listed outputs, step by step, in the order listed.
+    //! The rows are those of the listed outputs, step by step, in the order listed, to the rounding of two instantiations.
+    const double con_scale = a.mpc.A_con.norm();
     for (size_t kb = 0; kb < 12; ++kb) {
         for (size_t j = 0; j < 2; ++j) {
             for (size_t c = 0; c < A::NZ1; ++c) {
-                CHECK(a.mpc.A_con((2 * 8) + (kb * 2) + j, c) == b.mpc.A_con((2 * 8) + (kb * 4) + 1 + j, c));
+                CHECK(within_ulps(a.mpc.A_con((2 * 8) + (kb * 2) + j, c), b.mpc.A_con((2 * 8) + (kb * 4) + 1 + j, c), 64.0, con_scale));
             }
-            CHECK(a.mpc.b_bound((2 * 8) + (kb * 2) + j) == b.mpc.b_bound((2 * 8) + (kb * 4) + 1 + j));
+            CHECK(within_ulps(a.mpc.b_bound((2 * 8) + (kb * 2) + j), b.mpc.b_bound((2 * 8) + (kb * 4) + 1 + j), 64.0));
         }
     }
 
@@ -999,7 +1002,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     MPC          plain{art};
     const ColVec r{1.0};
     const ColVec x{0.0, 0.0};
-    CHECK(loop.mpc.step(r, x)(0) == plain.step(r, x)(0));
+    CHECK(within_ulps(loop.mpc.step(r, x)(0), plain.step(r, x)(0), 8.0, 1.0));                   // two laws, one formula: to rounding
     static_assert(!estimates_state<decltype(plain)> && !estimates_disturbance<decltype(plain)>); // no filter: the state is measured
     static_assert(std::is_same_v<decltype(plain.estimator), NoEstimator> && std::is_empty_v<NoEstimator>);
 
@@ -1009,7 +1012,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     Law<capped, double>                   capped_law{};
     MPC                                   capped_plain{capped};
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
-    CHECK(capped_law.step(r, x)(0) == capped_plain.step(r, x)(0));
+    CHECK(within_ulps(capped_law.step(r, x)(0), capped_plain.step(r, x)(0), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, cap);
     Law<of, double>                                    of_law{};
@@ -1265,7 +1268,7 @@ TEST_CASE("Law<kRes, float> of a constexpr MPC with an InputRateLimits is the ru
     float            prev = 0.0f;
     for (int k = 0; k < 40; ++k) {
         const auto u = law.step(ColVec{1.0f}, x);
-        CHECK(u == held.step(ColVec{1.0f}, x));
+        CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, carried over the run
         CHECK(damp::abs(u(0) - prev) <= 0.1f + 1e-6f);
         prev = u(0);
         x = ColVec<2, float>{plant_step(x.as<double>(), static_cast<double>(u(0))).as<float>()};

@@ -19,8 +19,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 // LQG = LQR (state feedback) + Kalman filter (state estimation), tied together
 // by the separation principle. design::state_feedback() was previously only covered
@@ -221,8 +223,8 @@ TEST_SUITE("LQG") {
         const auto lqg = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, noise);
         CHECK(lqg.success);
         CHECK(lqg.status == design::DesignStatus::ok);
-        CHECK(lqg.K == lqr.K);
-        CHECK(lqg.observer.M == kf.M);
+        CHECK(within_ulps(lqg.K, lqr.K, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(lqg.observer.M, kf.M, 64.0));
         CHECK(lqg.Ts == kf.sys.Ts);
     }
 

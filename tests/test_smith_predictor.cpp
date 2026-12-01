@@ -28,10 +28,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -396,7 +398,7 @@ TEST_SUITE("Smith Predictor") {
         SmithPredictor             exact(d_eq);
         CHECK(roomy.valid());
         for (int k = 0; k < 50; ++k) {
-            CHECK(roomy.step(1.0, 0.0) == exact.step(1.0, 0.0));
+            CHECK(within_ulps(roomy.step(1.0, 0.0), exact.step(1.0, 0.0), 64.0, 1.0)); // two instantiations of the tick: to rounding, which the PI integrates
         }
     }
 
@@ -462,7 +464,7 @@ TEST_SUITE("Smith Predictor") {
         REQUIRE(sp.success);
         SmithPredictor<8, double, PIDController<double>> smith(sp);
         REQUIRE(smith.valid());
-        CHECK(std::isfinite(smith.step(1.0, 0.0)));
+        CHECK(damp::isfinite(smith.step(1.0, 0.0)));
     }
 
     TEST_CASE("as<float> converting ctor preserves model coeffs") {

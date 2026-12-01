@@ -21,8 +21,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 constexpr double pi = std::numbers::pi_v<double>;
@@ -456,7 +458,7 @@ TEST_SUITE("Runtime Filters") {
         static constinit LowPass<2, float> designed{design::lowpass<2>(10.0f, 0.001f)};
         for (int k = 0; k < 50; ++k) {
             const float x = (k % 7 == 0) ? 1.0f : -0.25f;
-            CHECK(shorthand(x) == designed(x));
+            CHECK(within_ulps(shorthand(x), designed(x), 64.0f, 1.0f)); // two inlined copies of the tick: to rounding, which the filter carries
         }
         LowPass<1, double> refused{50.0, 0.01}; // fc above Nyquist (50 Hz at 100 Hz): inert at run time
         CHECK(refused(1.0) == 0.0);

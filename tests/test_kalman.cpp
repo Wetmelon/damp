@@ -65,7 +65,7 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     const ColVec y{1.0};
     const ColVec u{0.0};
     const auto&  x = kf.step(y, u);
-    CHECK(std::isfinite(x[0]));
+    CHECK(damp::isfinite(x[0]));
     // After a measurement of 1 from a near-zero seed, estimate moves toward y
     CHECK(x[0] > 0.0);
     CHECK(x[0] < 1.5);

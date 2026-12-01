@@ -22,8 +22,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -61,7 +63,7 @@ damp::array<ColVec<1>, NP> held_preview(double r) {
 } // namespace
 
 TEST_SUITE("MPC reference preview") {
-    TEST_CASE("a held preview is the single-reference tick, exactly") {
+    TEST_CASE("a held preview is the single-reference tick, to rounding") {
         const auto                      art = plain_design();
         MPC<1, 1, 1, NP, NC, 0, double> a{art};
         MPC<1, 1, 1, NP, NC, 0, double> b{art};
@@ -71,7 +73,7 @@ TEST_SUITE("MPC reference preview") {
             const double r = setpoint_at(k);
             const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa})[0];
             const double ub = b.step(held_preview(r), ColVec<1>{xb})[0];
-            CHECK(ua == ub);
+            CHECK(within_ulps(ua, ub, 64.0, r)); // two paths to one tick: to the rounding of its terms, which the loop carries
             xa = kModel->A(0, 0) * xa + kModel->B(0, 0) * ua;
             xb = kModel->A(0, 0) * xb + kModel->B(0, 0) * ub;
         }
@@ -178,8 +180,8 @@ TEST_SUITE("MPC reference preview") {
         const double u_one = one.control(ColVec{60.0})[0];
         const double u_same = same.control(ColVec{60.0})[0];
         const double u_ramp = ramp.control(ColVec{60.0})[0];
-        CHECK(u_one == u_same);
-        CHECK(u_ramp != u_one); // the later targets reach the first move through the shared Δu
+        CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
+        CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
         // The map itself: move i's column collects 2·Ru from every move j ≥ i.
         for (std::size_t i = 0; i < NC; ++i) {
             for (std::size_t j = 0; j < NC; ++j) {

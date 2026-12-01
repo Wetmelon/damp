@@ -199,7 +199,7 @@ TEST_SUITE("stsmc") {
         const auto             art = design::stsmc({.disturbance_bound = 2.0}, 1e-3);
         STSMCController<float> c(art.as<float>());
         const float            u = c.step_sliding(1.0f);
-        CHECK(std::isfinite(u));
+        CHECK(damp::isfinite(u));
         CHECK(u < 0.0f); // s > 0 -> u pushes negative
     }
 

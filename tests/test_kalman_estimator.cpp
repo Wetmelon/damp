@@ -42,8 +42,10 @@
 #include "damp/systems/state_space.hpp"
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -195,7 +197,7 @@ TEST_SUITE("Design options by type") {
         const auto braced = design::kalman(mass_spring(), kTs, {.process = Matrix<2, 2>::identity(), .measurement = 0.01});
         static_assert(std::is_same_v<decltype(spelled), decltype(braced)>);
         REQUIRE(braced.success);
-        CHECK((spelled.M - braced.M).norm() == 0.0);
+        CHECK(within_ulps(spelled.M, braced.M, 64.0)); // two calls of one design: to rounding
         //! A disturbance model sizes .disturbance, and a delay the model; the discrete form the same way.
         const auto offset_free = design::kalman(mass_spring(), kTs, {.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{});
         CHECK(offset_free.success);
@@ -247,7 +249,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      plain = design::kalman(kPlantD, n);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanResult<2, 1, 1, double, 2, 1>>);
         REQUIRE(plain.success);
-        CHECK((design::kalman(mass_spring(), kTs, n).M - design::state_feedback(mass_spring(), kTs, {.Q = kQ, .R = kR}, n).observer.M).norm() == 0.0);
+        CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, {.Q = kQ, .R = kR}, n).observer.M, 64.0)); // two instantiations of one design: to rounding
 
         //! a whole sample on the discrete plant: x⁺ = A x + B v(k−1)
         check_delay_states_known<2>(discretize(kPlantD, kTs, InputDelay{kTs}).value(), kPlantD, n);
@@ -319,7 +321,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(design::steady_state_target(plant_d(), bad).status == design::DesignStatus::bad_weights);
         CHECK(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).success);
         //! C_d left out (NY 0) is C_d zero on the plant's outputs: the same target.
-        CHECK(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d == design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d);
+        CHECK(within_ulps(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d, design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d, 64.0));
     }
 
     TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with bad_weights by every filter design, as by the target") {
@@ -411,7 +413,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const auto braced = design::kalman(kPlantD, design::KalmanNoise{.process = kQp, .measurement = kRn, .disturbance = kQd}, design::InputDisturbance{});
         const auto typed = design::kalman(kPlantD, design::KalmanNoise{.process = kQp, .measurement = kRn, .disturbance = kQd}, design::InputDisturbance{});
         REQUIRE(braced.success);
-        CHECK((braced.M - typed.M).norm() == 0.0);
+        CHECK(within_ulps(braced.M, typed.M, 64.0)); // two calls of one design: to rounding
     }
 
     TEST_CASE("no options: the plain filter, with the input it holds") {

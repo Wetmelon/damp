@@ -34,10 +34,12 @@
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -612,7 +614,7 @@ TEST_SUITE("Handover") {
         const auto ok = design::state_feedback(plant(), kTs, kWeights, kHandover);
         CHECK(ok.success);
         CHECK(ok.fade_time == kFade);
-        CHECK(ok.K == design::state_feedback(plant(), kTs, kWeights).K); // the gain is the same
+        CHECK(within_ulps(ok.K, design::state_feedback(plant(), kTs, kWeights).K, 64.0)); // the gain is the same, to the rounding of two instantiations
         CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = 0.0}, InputDelay<1>{0.005}).status == design::DesignStatus::invalid_parameter);
     }
 }
