@@ -137,6 +137,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Fixed
 
 - A reading that is not finite is refused, the estimate and the covariance left as they were, by `KalmanFilter`, the EKF and the UKF (as their `last_status()` documented) and by the ESKF's `update_innovation`, where a NaN entered the estimate: a MARG `ESKFOrientationFilter` turned its quaternion to NaN on a NaN magnetometer reading.
+- `ESKFOrientationFilter` and `InsNavigator` report `last_status()` refused for a reading handed to them while not `valid()`, as every other estimator does, where they kept the last update's status.
 - An `ExtendedKalmanFilter` or `UnscentedKalmanFilter` whose model is not finite where a predict evaluates it leaves its estimate and factor as they were and is not `valid()` until `reset(x0, P0)`, where the EKF wrote NaN into both.
 - `Bounds::as` keeps a NaN or ±Inf end one, so `valid()` refuses it after the conversion every design and `set_limits` make: before, +Inf read as unbounded, and under `-ffast-math` a NaN could too.
 - `Law<kRes, T>` of a failed `constexpr` MPC design on the measured state no longer compiles, as an LQ design's and a filtered MPC's do, and the error names the status; it compiled before, `valid()` false at run time, and only `constinit` refused it.

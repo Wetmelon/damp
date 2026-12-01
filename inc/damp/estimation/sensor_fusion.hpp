@@ -850,7 +850,8 @@ constexpr void eskf_tick_marg(
  * Its surface is the error-state filter's: valid() is false when it was built from a failed
  * design (which does not compile where the filter is constant-evaluated) or default-constructed,
  * with no design to run, as the other orientation filters are; an invalid filter's step changes
- * nothing; last_status() is what the last reading's update did (a reading the
+ * nothing, and last_status() is refused for it, as for any estimator handed a reading it cannot
+ * run on. Otherwise last_status() is what the last reading's update did (a reading the
  * accelerometer gate skips is no update).
  *
  * @tparam T  Scalar (default float on target)
@@ -902,8 +903,8 @@ public:
     [[nodiscard]] constexpr const Vec3<T>&       gyro_bias() const { return b_g_nom_; } ///< [rad/s]
     /** @brief True when the filter runs: built from a successful design (not default-constructed), with a covariance that is one. */
     [[nodiscard]] constexpr bool valid() const { return eskf_.valid(); }
-    /** @brief What the last reading's update did: taken, or refused (S not positive definite). */
-    [[nodiscard]] constexpr UpdateStatus                 last_status() const { return eskf_.last_status(); }
+    /** @brief What the last step did with its readings: taken, or refused (a filter that is not valid(), S not positive definite, a reading that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus                 last_status() const { return last_status_; }
     [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& covariance() const {
         return eskf_.covariance();
     } ///< error-state P
@@ -930,20 +931,24 @@ public:
      */
     constexpr void set_accel_gate(T gate) { accel_gate_ = gate; }
 
-    /** @brief Replace the error covariance; the error state is kept. */
-    constexpr void set_covariance(const Matrix<kNdx, kNdx, T>& P) { eskf_.reset(eskf_.error_state(), P); }
+    /** @brief Replace the error covariance; the error state is kept and the last status forgotten. */
+    constexpr void set_covariance(const Matrix<kNdx, kNdx, T>& P) {
+        eskf_.reset(eskf_.error_state(), P);
+        last_status_ = UpdateStatus::ok;
+    }
     /** @brief Replace the accel (and mag) measurement covariance. */
     constexpr void set_measurement_noise(const Matrix<kNy, kNy, T>& R) { R_ = R; }
 
     /**
      * @brief Re-initialize nominal orientation, gyro bias, and error covariance
      *
-     * Clears the ESKF error state. Q_c, R and the accel gate are kept.
+     * Clears the ESKF error state and forgets the last status. Q_c, R and the accel gate are kept.
      */
     constexpr void reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<kNdx, kNdx, T>& P0) {
         q_nom_ = q0.normalized();
         b_g_nom_ = b_g0;
         eskf_.reset(ColVec<kNdx, T>{}, P0);
+        last_status_ = UpdateStatus::ok;
     }
 
     /**
@@ -965,9 +970,12 @@ public:
     )
         requires(NY == 3)
     {
-        if (valid()) {
-            detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
+            return;
         }
+        detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
+        last_status_ = eskf_.last_status();
     }
 
     /**
@@ -994,9 +1002,12 @@ public:
     )
         requires(NY == 6)
     {
-        if (valid()) {
-            detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
+            return;
         }
+        detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
+        last_status_ = eskf_.last_status();
     }
 
 private:
@@ -1006,6 +1017,7 @@ private:
     Quaternion<T> q_nom_{Quaternion<T>::identity()};
     Vec3<T>       b_g_nom_{};
     T             accel_gate_{T{0}};
+    UpdateStatus  last_status_{UpdateStatus::ok}; ///< What the last step did: refused when not valid(), else the error filter's last update
 };
 
 template<typename T>

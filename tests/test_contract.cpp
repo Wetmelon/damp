@@ -415,6 +415,73 @@ TEST_SUITE("Runtime contract") {
         CHECK(running_ukf.last_status() == UpdateStatus::ok);
     }
 
+    TEST_CASE("an estimator handed a reading while not valid() reports refused, never the status it had") {
+        //! ESKFOrientationFilter and InsNavigator skipped the update and kept the last one's status.
+        const float       nan = damp::test::runtime_nan<float>();
+        const Vec3<float> level{0.0F, 0.0F, 9.81F};
+        const Vec3<float> north{0.0F, 1.0F, 0.0F};
+
+        // Default-constructed: no design to run.
+        ESKFOrientationFilter<float, 6> marg{};
+        ESKFOrientationFilter<float, 3> imu{};
+        Navigator                       nav{};
+        marg.step(level, Vec3<float>{}, north, 0.01F);
+        imu.step(level, Vec3<float>{}, 0.01F);
+        CHECK_FALSE(nav.update_position(Vec3<float>{}));
+        CHECK(marg.last_status() == UpdateStatus::refused);
+        CHECK(imu.last_status() == UpdateStatus::refused);
+        CHECK(nav.last_status() == UpdateStatus::refused);
+
+        // Running with an update taken, then made invalid: the next reading is refused, not a stale ok.
+        constexpr design::AttitudeNoise<double> noise{.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0};
+        ESKFOrientationFilter<float, 6>         running{design::eskf_marg(noise)};
+        running.step(level, Vec3<float>{}, north, 0.01F);
+        REQUIRE(running.last_status() == UpdateStatus::ok);
+        running.set_covariance(Matrix<6, 6, float>::identity() * nan);
+        REQUIRE_FALSE(running.valid());
+        running.step(level, Vec3<float>{}, north, 0.01F);
+        CHECK(running.last_status() == UpdateStatus::refused);
+
+        const auto ins = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
+        Navigator  aided{ins, NavFrame::ENU};
+        REQUIRE(aided.update_position(Vec3<float>{}));
+        REQUIRE(aided.last_status() == UpdateStatus::ok);
+        InsState<float> x0{};
+        x0.q = Quaternion<float>::identity();
+        aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan);
+        REQUIRE_FALSE(aided.valid());
+        CHECK_FALSE(aided.update_velocity(Vec3<float>{}, Matrix<3, 3, float>::identity()));
+        CHECK(aided.last_status() == UpdateStatus::refused);
+
+        // A navigator whose error filter runs but whose position R is not a covariance.
+        Navigator bad_r{ErrorStateKalmanFilterConfig<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
+        REQUIRE(bad_r.filter().valid());
+        REQUIRE_FALSE(bad_r.valid());
+        CHECK_FALSE(bad_r.update_position(Vec3<float>{}));
+        CHECK(bad_r.last_status() == UpdateStatus::refused);
+
+        // The rest of the estimators #181 and #194 put on the contract, default-constructed.
+        ComplementaryFilter<float>        comp{};
+        ComplementaryFilter<float, float> scalar{};
+        MadgwickFilter<float>             madgwick{};
+        MahonyFilter<float>               mahony{};
+        ClassicalDOB<1, 2, 1, 2, float>   cdob{};
+        StateVariableFilter<2, float>     svf{};
+        DOB<float>                        dob{};
+        RlsVector<2, float>               rls{};
+        comp.step(level, Vec3<float>{}, 0.01F);
+        scalar.step(1.0F, 0.0F, 0.01F);
+        madgwick.step(level, Vec3<float>{}, north, 0.01F);
+        mahony.step(level, Vec3<float>{}, north, 0.01F);
+        (void)cdob.step(1.0F, 0.5F);
+        svf.step(ColVec<2, float>{1.0F, 1.0F});
+        CHECK_FALSE(dob.update(0.0F, 1.0F));
+        CHECK_FALSE(rls.update(ColVec<2, float>{1.0F, 1.0F}, 1.0F));
+        for (const UpdateStatus status : {comp.last_status(), scalar.last_status(), madgwick.last_status(), mahony.last_status(), cdob.last_status(), svf.last_status(), dob.last_status(), rls.last_status()}) {
+            CHECK(status == UpdateStatus::refused);
+        }
+    }
+
     TEST_CASE_TEMPLATE("ClassicalDOB, StateVariableFilter and DOB refuse a reading that is not finite, and say so", T, float, double) {
         const T nan = damp::test::runtime_nan<T>();
         const T inf = damp::test::runtime_inf<T>();
