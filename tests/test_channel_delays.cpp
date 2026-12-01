@@ -27,9 +27,12 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -292,8 +295,8 @@ TEST_SUITE("Delay per channel and on the measurement") {
         using design::DesignStatus;
         const auto discrete = *discretize(two_by_two(), kTs);
         CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{-0.01}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{std::nan("")}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{HUGE_VAL}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{runtime_nan()}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{runtime_inf()}).status == DesignStatus::invalid_parameter);
         CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs + 1e-6}).status == DesignStatus::invalid_parameter);
         CHECK(discretize(two_by_two(), kTs, OutputDelay<2, ColVec<2>>{{0.0, 0.5}}).status == DesignStatus::invalid_parameter);
         CHECK(discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{0.05, -1e-3}}).status == DesignStatus::invalid_parameter);

@@ -241,8 +241,10 @@ template<size_t NT_max, size_t NX, typename T>
  * @tparam K_max  Maximum propagation steps (default 32)
  * @param A   Discrete dynamics (should be Schur; not checked here)
  * @param G0  Initial facet normals G₀
- * @param h0  Initial facet offsets h₀
- * @return G, h, n_rows; success only when the iteration closed and the set is non-empty
+ * @param h0  Initial facet offsets h₀ (≥ unbounded_bound()/4 for a row without one)
+ * @return G, h, n_rows; success only when the iteration closed and the set is non-empty;
+ *         bad_weights, the set empty, for a NaN or ±Inf in A, G₀ or h₀ (tested by its bits:
+ *         under -ffinite-math-only the sentinel test may read a NaN hᵢ as unbounded)
  */
 template<size_t NT_max, size_t K_max = 32, size_t NX, size_t NG, typename T>
 [[nodiscard]] constexpr InvariantSetResult<NT_max, NX, NG, T, K_max>
@@ -250,6 +252,9 @@ maximal_invariant_set(const Matrix<NX, NX, T>& A, const Matrix<NG, NX, T>& G0, c
     using Result = InvariantSetResult<NT_max, NX, NG, T, K_max>;
     Result out{};
     detail::set_unbounded_offsets(out.h);
+    if (!detail::all_finite(A) || !detail::all_finite(G0) || !detail::all_finite(h0)) {
+        return detail::set_status(out, DesignStatus::bad_weights);
+    }
 
     T g_scale{0}; // the largest live row of G₀ (‖·‖₁): a zero row is zero relative to it
     for (size_t i = 0; i < NG; ++i) {

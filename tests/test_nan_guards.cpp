@@ -7,8 +7,8 @@
 // under -ffast-math too. -ffinite-math-only lets the compiler assume no NaN or Inf, so it may
 // answer any comparison on one either way: g++ -O3 folds !(x > 0) into x <= 0 and a NaN passes.
 // Each guard here tests finiteness by the bit pattern (damp::isfinite) before it compares. The
-// values arrive at run time, from bits through a volatile, as a sensor's or a config file's would:
-// a NaN or Inf constant could be folded at compile time.
+// values arrive at run time, from bits through a volatile (nonfinite.hpp), as a sensor's or a
+// config file's would: a NaN or Inf constant could be folded at compile time.
 
 #include <bit>
 #include <cstddef>
@@ -87,35 +87,14 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using design::DesignStatus;
 
 namespace {
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-template<typename T>
-T runtime_nan() {
-    if constexpr (sizeof(T) == 4) {
-        volatile std::uint32_t bits = 0x7fc00000u;
-        return std::bit_cast<float>(static_cast<std::uint32_t>(bits));
-    } else {
-        volatile std::uint64_t bits = 0x7ff8000000000000ull;
-        return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-    }
-}
-
-/// +Inf from its bits, read through a volatile.
-template<typename T>
-T runtime_inf() {
-    if constexpr (sizeof(T) == 4) {
-        volatile std::uint32_t bits = 0x7f800000u;
-        return std::bit_cast<float>(static_cast<std::uint32_t>(bits));
-    } else {
-        volatile std::uint64_t bits = 0x7ff0000000000000ull;
-        return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-    }
-}
 
 /// The values a finite parameter refuses: NaN and +Inf (index 0 and 1).
 template<typename T>
@@ -789,9 +768,24 @@ TEST_SUITE("NaN guards") {
             CHECK(sim::quantize(static_cast<T>(0.3), bad, T{-1}, T{1}) == static_cast<T>(0.3));
             CHECK(sim::detail::step_count(T{0}, T{1}, bad) == 0);
             const auto zoh = sim::CachedZoh<1, 1, T>::from(sys.A, sys.B, bad);
+            CHECK_FALSE(zoh.success);
             CHECK(zoh.Ad(0, 0) == T{1}); // identity: the state holds
             CHECK(zoh.Bd(0, 0) == T{0});
+
+            //! A plant the exponential refuses gave NaN maps from a quiet_NaN() constant, which clang
+            //! makes poison under -ffinite-math-only. Now the maps hold the state and success says why.
+            const StateSpace<1, 1, 1, T> nan_plant{.A = {{bad}}, .B = {{T{1}}}, .C = {{T{1}}}};
+            const auto                   failed = sim::CachedZoh<1, 1, T>::from(nan_plant, static_cast<T>(0.1));
+            CHECK_FALSE(failed.success);
+            CHECK(failed.Ad(0, 0) == T{1});
+            CHECK(failed.Bd(0, 0) == T{0});
+            const auto run = sim::simulate_cached_zoh(nan_plant, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, static_cast<T>(0.1), 10);
+            CHECK_FALSE(run.success);
+            CHECK(run.t.size() == 1);
+            CHECK_FALSE(sim::simulate_cached_zoh(sys, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, {T{0}, T{1}}, bad).success);
+            CHECK_FALSE(sim::simulate_cached_zoh_multirate(nan_plant, ColVec<1, T>{T{1}}, {ColVec<1, T>{T{1}}}, static_cast<T>(0.1), 2).success);
         }
+        CHECK(sim::CachedZoh<1, 1, T>::from(StateSpace<1, 1, 1, T>{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}}, static_cast<T>(0.1)).success);
         CHECK(analysis::arange(T{0}, T{1}, static_cast<T>(0.25)).size() == 4);
         CHECK(sim::detail::step_count(T{0}, T{1}, static_cast<T>(0.25)) == 4);
     }

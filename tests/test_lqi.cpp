@@ -368,7 +368,7 @@ template<size_t N>
 double pole_mismatch(const damp::array<std::complex<double>, N>& a, const damp::array<std::complex<double>, N>& b) {
     double worst = 0.0;
     for (const auto& sa : a) {
-        double nearest = std::numeric_limits<double>::infinity();
+        double nearest = std::numeric_limits<double>::max();
         for (const auto& sb : b) {
             nearest = std::min(nearest, std::abs(sa - sb) / std::abs(sa));
         }

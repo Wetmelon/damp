@@ -32,9 +32,12 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -120,18 +123,6 @@ bool same_bits(const Matrix<R, C, T>& a, const Matrix<R, C, T>& b) {
         }
     }
     return true;
-}
-
-/// A quiet NaN and +Inf made at run time: a constant can be folded away under -ffast-math.
-template<typename T>
-T runtime_nan() {
-    volatile T zero = T{0};
-    return zero / zero;
-}
-template<typename T>
-T runtime_inf() {
-    volatile T zero = T{0};
-    return T{1} / zero;
 }
 
 /**
