@@ -26,8 +26,9 @@
  * | Poles{p…} | first-order StateSpace / TransferFunction | the s-plane poles of the law sampled at Ts, exact: two for a PI, three for a PID |
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
- * rule does not: InputLimits{.lower, .upper} (the command), DerivativeFilter{.Tf},
- * SetpointWeights{.b, .c} and AntiWindup{.tracking_time, .limits}. A rule that cannot use a model,
+ * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its
+ * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
+ * .limits}. A rule that cannot use a model,
  * an option twice or of another design, and a rule among the options do not compile.
  *
  * @code
@@ -43,8 +44,10 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/pid.hpp" // IWYU pragma: export
+#include "damp/controllers/pid.hpp"    // IWYU pragma: export
+#include "damp/design/anti_windup.hpp" // IWYU pragma: export
 #include "damp/design/detail/pid_rules.hpp"
+#include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
@@ -53,7 +56,6 @@
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
-#include "damp/toolbox/bounds.hpp"
 
 // Arduino.h defines PI as a macro, which would rewrite PIDMode::PI: set aside for this header.
 #pragma push_macro("PI")
@@ -258,49 +260,19 @@ struct SetpointWeights {
     damp::type_identity_t<T> c{T{1}};          ///< Derivative setpoint weight (1: on the error, 0: on the measurement)
 };
 
-/**
- * @struct AntiWindup
- * @brief How the integral meets a clamp: the tracking time, and the integral term's own limits, among design::pid's options
- *
- * Without it, as with a tracking time of 0, the integral holds where integrating would push a
- * clamped command further (conditional integration): it keeps what it carries, which is why that
- * is the default, as on the LQ laws (IntegralAction). A tracking time T_t > 0 unwinds it by
- * back-calculation instead, min(T_s/T_t, 1) of the clamp's excess each tick. `.limits` clamps the
- * integral term I itself.
- *
- * Not IntegralAction, which an LQ design takes: its `.limits` bound ξ ≈ ∫e dt, which a gain row
- * turns into u, while a PID holds its integral as the I term, already in u's units, so a clamp on
- * it is in u's units too (PIDLimits::integral). A tracking time below 0 or not finite, or limits
- * that are not a box, are refused with DesignStatus::invalid_parameter.
- *
- * The same T_t governs the law's own clamp and a clamp after it, reported with back_calculate(u_sat,
- * u_ff), and holding suits both: a clamp is a clamp wherever it sits. An input from another source
- * (an operator, another law) is not a clamp; that is what track(u, r, y) is for.
- *
- * @note Compare with MATLAB®'s PID Controller block, whose back-calculation coefficient Kb (its own
- *       saturation) and tracking coefficient Kt (the TR input, which back_calculate takes here) are
- *       both ≈ 1/T_t. Damp has one T_t for the two, and its 0 is the block's clamping method.
- *
- * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
- *      integration
- * @tparam T The scalar (converted to the design's)
- */
-template<typename T = double>
-struct AntiWindup {
-    using option_kind = kind::AntiWindup;                ///< Its kind of design option
-    T                                   tracking_time{}; ///< [s] Back-calculation tracking time T_t (0: conditional integration)
-    damp::type_identity_t<Bounds<1, T>> limits{};        ///< The integral term I's limits, in u's units (default unbounded)
-};
-
 namespace detail {
 
-/** @brief The options design::pid takes. A rule or Poles among them is the rule given twice. */
-using pid_options = option_set<kind::InputLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup, kind::Rule, kind::Weights>;
+/**
+ * @brief The options design::pid takes. A rule or Poles among them is the rule given twice, and an
+ *        IntegralAction is an LQ design's: check_pid_options and check_siso_options refuse each with
+ *        its own message.
+ */
+using pid_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
 /** @brief A PID design's options as it reads them, in its scalar @p T: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
-    PIDLimits<T> limits{};        ///< InputLimits and AntiWindup::limits
+    PIDLimits<T> limits{};        ///< InputLimits, InputRateLimits and AntiWindup::limits
     T            Tf{T{0}};        ///< DerivativeFilter::Tf
     bool         filtered{false}; ///< A DerivativeFilter is given
     T            b{T{1}};         ///< SetpointWeights::b
@@ -311,7 +283,7 @@ struct PIDOptions {
     /** @brief Every number in its domain: Tf and the tracking time finite and ≥ 0, the weights finite, the limits boxes. */
     [[nodiscard]] constexpr bool valid() const {
         return damp::finite_non_negative(Tf) && damp::isfinite(b) && damp::isfinite(c) && damp::finite_non_negative(tracking_time)
-            && limits.input.valid() && limits.integral.valid();
+            && limits.input.valid() && limits.input_rate.valid() && limits.integral.valid();
     }
 };
 
@@ -319,11 +291,8 @@ struct PIDOptions {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr PIDOptions<T> pid_options_of(const Opts&... opts) {
     PIDOptions<T> o{};
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        if constexpr (option_t<kind::InputLimits, void, Opts...>::inputs == 1) { // more is refused at compile time
-            o.limits.input = input_limits_of<1, T>(opts...);
-        }
-    }
+    o.limits.input = siso_input_limits_of<T>(opts...);           // unbounded without one
+    o.limits.input_rate = siso_input_rate_limits_of<T>(opts...); // unbounded without one
     if constexpr (option_count<kind::DerivativeFilter, Opts...> > 0) {
         o.Tf = static_cast<T>(the<kind::DerivativeFilter>(opts...).Tf);
         o.filtered = true;
@@ -334,27 +303,24 @@ template<typename T, typename... Opts>
         o.c = static_cast<T>(w.c);
         o.weighted = true;
     }
-    if constexpr (option_count<kind::AntiWindup, Opts...> > 0) {
-        const auto aw = the<kind::AntiWindup>(opts...);
-        o.tracking_time = static_cast<T>(aw.tracking_time);
-        o.limits.integral = aw.limits.template as<T>();
-    }
+    const AntiWindup<T> aw = anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
+    o.tracking_time = aw.tracking_time;
+    o.limits.integral = aw.limits;
     (static_cast<void>(opts), ...);
     return o;
 }
 
 /**
- * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, and
- *        no rule among them (@p kGains: the call took gains, Parallel or Standard, which take none)
+ * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, no
+ *        IntegralAction (check_siso_options names AntiWindup in its place), and no rule among them
+ *        (@p kGains: the call took gains, Parallel or Standard, which take none)
  */
 template<bool kGains, typename... Opts>
 consteval void check_pid_options() {
-    static_assert(
-        option_count<kind::IntegralAction, Opts...> == 0,
-        "A PID's integral is its I term, in u's units: AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
-    );
-    pid_options::check<Opts...>();
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::Weights>) || ...);
+    if constexpr (!kRule) {
+        check_siso_options<pid_options, Opts...>(); // the rest, once a rule is refused with its own message
+    }
     if constexpr (kGains) {
         static_assert(
             !kRule,
@@ -365,9 +331,6 @@ consteval void check_pid_options() {
             !kRule,
             "The rule given twice: SIMC{...}, AMIGO{}, LoopShape{...}, PolePlacement{...} or Poles{...} is the one argument after the model and Ts, pid(model, Ts, rule, opts...)."
         );
-    }
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "A PID has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }
 }
 
@@ -661,7 +624,7 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * @param model The plant K·e^{−Ls}/(τs + 1)
  * @param Ts    [s] The law's sample period
  * @param rule  SIMC{.tau_c, .mode} or AMIGO{}
- * @param opts  InputLimits, DerivativeFilter (SIMC), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (SIMC), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename Rule, typename... Opts>
@@ -690,7 +653,7 @@ template<typename T, typename Rule, typename... Opts>
  * @param model The ultimate point (and the static gain for AMIGO)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.phase_margin, .mode} or AMIGO{}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename Rule, typename... Opts>
@@ -716,7 +679,7 @@ template<typename T, typename Rule, typename... Opts>
  * @param plant The continuous plant (one input, one output)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Rule, typename... Opts>
@@ -750,7 +713,7 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  * @param plant The continuous plant num(s)/den(s)
  * @param Ts    [s] The law's sample period
  * @param rule  LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}
- * @param opts  InputLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter (LoopShape), SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
@@ -773,7 +736,7 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pid(Kp, Ki, Kd, Tf), Ts) (matlab::pid, matlab::c2d).
  * @param gains The gains
  * @param Ts    [s] The law's sample period
- * @param opts  InputLimits, DerivativeFilter, SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename... Opts>
@@ -802,7 +765,7 @@ template<typename T, typename... Opts>
  * @note Compare with MATLAB®'s c2d(pidstd(Kp, Ti, Td), Ts) (matlab::pidstd, matlab::c2d).
  * @param gains The gains
  * @param Ts    [s] The law's sample period
- * @param opts  InputLimits, DerivativeFilter, SetpointWeights, AntiWindup
+ * @param opts  InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup
  * @return The design: the gains, the limits and Ts, for PIDController or Law
  */
 template<typename T, typename... Opts>

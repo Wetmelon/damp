@@ -14,9 +14,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 TEST_SUITE("Sliding Mode Control (SMC)") {
     TEST_CASE("SMC InputLimits clamps the relay; limits that are not a box are refused") {
@@ -117,6 +119,12 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(continuous.step(1.0, 0.0) == doctest::Approx(0.0)); // no sampled rate: hold
         CHECK_FALSE(design::smc({.lambda = runtime_nan(), .k = 5.0, .b0 = 1.0}, 0.01).success);
 
+        //! A reverse-acting plant, b0 < 0, is taken as design::adrc takes one: the relay turns around.
+        const auto reverse = design::smc({.lambda = 10.0, .k = 5.0, .b0 = -2.0}, 0.01);
+        REQUIRE(reverse.success);
+        SMCController<double> flipped{reverse};
+        CHECK(flipped.step(1.0, 0.0) == doctest::Approx(-2.5)); // s > 0: u = k/b0 < 0, so b0·u = −k
+        CHECK_FALSE(design::smc({.lambda = 10.0, .k = 5.0, .b0 = runtime_nan()}, 0.01).success);
         SMCController<double> bad(design::smc({.lambda = 10.0, .k = 5.0, .b0 = 0.0}, 0.01)); // b0 = 0 -> invalid
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 0.0) == doctest::Approx(0.0)); // no k/b0 divide-by-zero
@@ -216,7 +224,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         static constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
         Law<kSmc, float>      law;
         SMCController<float>  held{kSmc};
-        static_assert(std::is_base_of_v<SMCController<float>, Law<kSmc, float>> && std::is_same_v<Law<kSmc, float>::Runtime, SMCController<float>>);
+        static_assert(std::is_base_of_v<SMCController<float>, Law<kSmc, float>> && std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
         static_assert(sizeof(Law<kSmc, float>) == sizeof(SMCController<float>));
         CHECK(law.step(1.0f, 0.0f) == doctest::Approx(held.step(1.0f, 0.0f)).epsilon(1e-6));
         auto g = law.gains();
@@ -230,14 +238,14 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         Law<kSmc, float>::Constant fixed;
         SMCController<float>       ref{kSmc};
         static_assert(sizeof(Law<kSmc, float>::Constant) < sizeof(SMCController<float>));
-        CHECK(fixed.step(1.0f, 0.0f) == ref.step(1.0f, 0.0f));
+        CHECK(within_ulps(fixed.step(1.0f, 0.0f), ref.step(1.0f, 0.0f), 8.0f, 1.0f)); // two laws, one formula: to rounding
         CHECK(fixed.step(1.0f, 0.0f) == 2.0f);
         CHECK(fixed.gains().k == 5.0f);
         auto lim = fixed.limits();
         lim.input.upper(0) = 1.0f;
         REQUIRE(fixed.set_limits(lim));
         CHECK(fixed.step(1.0f, 0.0f) == 1.0f);
-        Law<kSmc, float>::Runtime retunable{kSmc.as<float>()};
+        Law<kSmc, float>::Dense retunable{kSmc.as<float>()};
         CHECK(retunable.set_gains(retunable.gains()));
     }
 }

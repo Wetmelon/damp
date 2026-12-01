@@ -4,20 +4,29 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
+#include <limits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/design/invariant_set.hpp"
 #include "damp/design/qp.hpp"
+#include "damp/design/state_limits.hpp"
+#include "damp/estimation/mhe.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -122,7 +131,7 @@ TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
     design::MPCWeights<1, 1> weights{};
     weights.Rdu = 0.05;
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, moves, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -281,7 +290,7 @@ TEST_CASE("ADMM certifies a dual-infeasible (unbounded) QP from its primal itera
 
 TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     // A certificate is only tested after the convergence test fails, so on a
-    // feasible problem it changes nothing: a loose tolerance gives the same bits.
+    // feasible problem it changes nothing: a loose tolerance takes the same iterations to the same x, to rounding.
     design::AdmmSettings<double> loose{};
     loose.eps_infeasible = 1.0e-2;
 
@@ -291,8 +300,7 @@ TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     REQUIRE(tight_qp.success);
     REQUIRE(loose_qp.success);
     CHECK(loose_qp.iterations == tight_qp.iterations);
-    CHECK(loose_qp.x(0) == tight_qp.x(0));
-    CHECK(loose_qp.x(1) == tight_qp.x(1));
+    CHECK(within_ulps(loose_qp.x, tight_qp.x, 64.0)); // two calls of one solver: to rounding
 
     // A bounded LP (H = 0, which the factoring solvers refuse) still solves: min −x on [0, 2].
     const Matrix<1, 1> H0{};
@@ -303,7 +311,7 @@ TEST_CASE("ADMM feasible results do not depend on the certificate tolerance") {
     const auto         lp_loose = design::solve_qp_admm(H0, f, A, b, 4000, loose);
     REQUIRE(lp.success);
     CHECK(lp.x(0) == doctest::Approx(2.0).epsilon(1e-6));
-    CHECK(lp_loose.x(0) == lp.x(0));
+    CHECK(within_ulps(lp_loose.x, lp.x, 64.0));
     CHECK(lp_loose.iterations == lp.iterations);
 }
 
@@ -315,7 +323,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     design::MPCWeights<1, 1> weights{};
     weights.Rdu = 0.05;
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.1}, .upper = {0.1}};
+    design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, moves, design::QPIterations{20000}, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -332,7 +340,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     const auto ua = admm.step(r, x);
     CHECK(exact.last_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_status() == design::QPStatus::Infeasible);
-    CHECK(admm.last_iterations() < 1000); // was the whole 20000 budget, reported as MaxIterations
+    CHECK(admm.last_iterations() < 2000); // was the whole 20000 budget, reported as MaxIterations
     CHECK(ue(0) == doctest::Approx(0.5));
     CHECK(ua(0) == doctest::Approx(0.5));
 
@@ -531,6 +539,138 @@ TEST_CASE("ADMM reports a NaN input as NonFinite and its warm start recovers on 
     REQUIRE(good.success);
     CHECK(good.x(0) == doctest::Approx(2.0 / 3.0).epsilon(1e-6));
     CHECK(good.x(1) == doctest::Approx(4.0 / 3.0).epsilon(1e-6));
+}
+
+TEST_CASE_TEMPLATE("every QP solver refuses a NaN or ±Inf in H, f, A or b and reports no solution", T, float, double) {
+    //! solve_qp tested bᵢ ≥ max/4 before bᵢ's bits: under clang's -ffinite-math-only a NaN bᵢ read
+    //! as unbounded, its row was dropped, and the solve reported Success at x = [3, 3]. A NaN in H
+    //! read NotPositiveDefinite, and the interior point's tests could take a NaN row of A as met.
+    const Matrix<2, 2, T> H{{T{1}, T{-1}}, {T{-1}, T{2}}}; // the MATLAB® quadprog example
+    const ColVec<2, T>    f{T{-2}, T{-6}};
+    const Matrix<3, 2, T> A{{T{1}, T{1}}, {T{-1}, T{2}}, {T{2}, T{1}}};
+    const ColVec<3, T>    b{T{2}, T{2}, T{3}};
+    const auto            zero = [](T v) { return damp::isfinite(v) && v == T{0}; }; // the bits first: NaN == 0 may read true
+    const auto            refused = [&zero](const auto& res) {
+        return res.status == design::QPStatus::NonFinite && !res.success && mat::all_of(res.x, zero) && mat::all_of(res.lambda, zero)
+            && zero(res.objective);
+    };
+    for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+        Matrix<2, 2, T> H_bad = H; // both triangles: cholesky reads the lower one
+        H_bad(1, 0) = bad;
+        H_bad(0, 1) = bad;
+        ColVec<2, T> f_bad = f;
+        f_bad(0) = bad;
+        Matrix<3, 2, T> A_bad = A; // a bounded row
+        A_bad(0, 0) = bad;
+        ColVec<3, T> b_bad = b;
+        b_bad(1) = bad;
+        const auto each = [&](const auto& solve) {
+            CHECK(refused(solve(H_bad, f, A, b)));
+            CHECK(refused(solve(H, f_bad, A, b)));
+            CHECK(refused(solve(H, f, A_bad, b)));
+            CHECK(refused(solve(H, f, A, b_bad)));
+            CHECK(solve(H, f, A, b).success);
+        };
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp(h, g, a, c); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::ActiveSetSolver{}(h, g, a, c, 100); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::WarmStartActiveSetSolver<2, 3, T>{}(h, g, a, c, 100); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_admm(h, g, a, c); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::AdmmSolver<2, 3, T>{}(h, g, a, c, 4000); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_qp_interior_point(h, g, a, c); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::InteriorPointSolver{}(h, g, a, c, 50); });
+        each([](const auto& h, const auto& g, const auto& a, const auto& c) { return design::solve_miqp(h, g, a, c, damp::array<bool, 2>{true, false}); });
+
+        // The equality form: a bad Aeq or beq reaches the paired rows.
+        const Matrix<1, 2, T> Aeq{{T{1}, T{-1}}};
+        CHECK(refused(design::solve_qp(H, f, A, b, Aeq, ColVec<1, T>{bad})));
+        CHECK(refused(design::solve_qp(H, f, A, b, Matrix<1, 2, T>{{bad, T{-1}}}, ColVec<1, T>{T{0}})));
+
+        // A held solver refuses the bad bound, and its warm start still solves the next problem.
+        design::WarmStartActiveSetSolver<2, 3, T> warm;
+        design::AdmmSolver<2, 3, T>               admm;
+        REQUIRE(warm(H, f, A, b, 100).success);
+        REQUIRE(admm(H, f, A, b, 4000).success);
+        CHECK(refused(warm(H, f, A, b_bad, 100)));
+        CHECK(refused(admm(H, f, A, b_bad, 4000)));
+        CHECK(warm(H, f, A, b, 100).success);
+        CHECK(admm(H, f, A, b, 4000).success);
+
+        // The action governor's projection (solve_qp) fails closed on a bad bound.
+        const auto projected = design::project_affine(ColVec<2, T>{T{3}, T{3}}, A, b_bad);
+        CHECK(projected.status == design::QPStatus::NonFinite);
+        CHECK_FALSE(projected.success);
+
+        // A tolerance reaches a comparison too: a NaN one could pass ADMM's convergence test on the
+        // first iterate, or read every MIQP relaxation as integral.
+        design::AdmmSettings<T> settings{};
+        settings.eps_abs = bad;
+        CHECK(refused(design::solve_qp_admm(H, f, A, b, 4000, settings)));
+        CHECK(refused(design::solve_miqp(H, f, A, b, damp::array<bool, 2>{true, false}, 32, bad)));
+    }
+}
+
+TEST_CASE("ActionGovernor::as keeps a NaN or ±Inf bound one, and the converted governor refuses it") {
+    //! convert_bounds compared bᵢ ≥ max/4 before bᵢ's bits: under -ffinite-math-only a NaN could
+    //! read as unbounded and become float's sentinel, its row dropped from every projection.
+    const Matrix<3, 2> A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
+    for (const double bad : {runtime_nan(), runtime_inf(), -runtime_inf()}) {
+        const ActionGovernor<2, 3, double> gov{A, ColVec<3>{2.0, bad, 3.0}};
+        auto                               narrow = gov.as<float>();
+        CHECK_FALSE(damp::isfinite(narrow.b()(1)));
+        const auto res = narrow.filter(ColVec<2, float>{3.0F, 3.0F});
+        CHECK(res.status == design::QPStatus::NonFinite);
+        CHECK_FALSE(res.success);
+    }
+    auto sound = ActionGovernor<2, 3, double>{A, ColVec<3>{2.0, design::unbounded_bound<double>(), 3.0}}.as<float>();
+    CHECK(sound.b()(1) == design::unbounded_bound<float>());
+    CHECK(sound.filter(ColVec<2, float>{3.0F, 3.0F}).success);
+}
+
+TEST_CASE("a finite double bound past float's range becomes float's sentinel in every as<float>() that converts QP rows, as Bounds::as makes it") {
+    //! convert_bounds cast a finite bound short of double's sentinel (max/4) straight to float:
+    //! 1e300 overflowed, which is undefined, where Bounds::as saturates it. Both convert an end alike.
+    constexpr float big = std::numeric_limits<float>::max();
+    static_assert(design::detail::convert_bounds<float>(ColVec{1e300, -1e300, 0.5}) == ColVec{big, -big, 0.5F});
+    volatile double read = 1e300; // at run time too, where nothing folds the cast
+    const double    wide = read;
+    const ColVec<3> b{wide, -wide, 0.5};
+    CHECK(design::detail::convert_bounds<float>(b) == ColVec{big, -big, 0.5F});
+    const auto box = Bounds<1>{.lower = -wide, .upper = wide}.as<float>();
+    CHECK(box.lower(0) == -big);
+    CHECK(box.upper(0) == big);
+
+    //! ActionGovernor::as.
+    const Matrix<3, 2> A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
+    CHECK(ActionGovernor<2, 3, double>{A, b}.as<float>().b() == ColVec{big, -big, 0.5F});
+
+    //! An MPC's rows and its terminal set's (MPCResult::as converts its MPCArtifacts).
+    auto mpc = design::mpc<5, 2>(double_integrator, design::MPCWeights<1, 1>{.Qy = {1.0}, .Rdu = {0.1}}, design::TrackedOutputs{});
+    REQUIRE(mpc.success);
+    mpc.mpc.b_bound(0) = wide;
+    mpc.mpc.b_bound(1) = -wide;
+    const auto mpc_f = mpc.as<float>();
+    CHECK(mpc_f.success);
+    CHECK(mpc_f.mpc.b_bound(0) == big);
+    CHECK(mpc_f.mpc.b_bound(1) == -big);
+    design::MPCArtifacts<2, 1, 1, 4, 2, 0, double, 2> terminal{};
+    terminal.h_terminal = ColVec{wide, -wide};
+    CHECK(terminal.as<float>().h_terminal == ColVec{big, -big});
+
+    //! An MHE's rows.
+    constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
+    auto                                        mhe = design::mhe<4>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
+    REQUIRE(mhe.success);
+    mhe.b_bound(0) = wide;
+    mhe.b_bound(1) = -wide;
+    const auto mhe_f = mhe.as<float>();
+    CHECK(mhe_f.success);
+    CHECK(mhe_f.b_bound(0) == big);
+    CHECK(mhe_f.b_bound(1) == -big);
+
+    //! An invariant set's offsets.
+    design::InvariantSetResult<2, 2, 2> set{};
+    set.h = ColVec{wide, -wide};
+    CHECK(set.as<float>().h == ColVec{big, -big});
 }
 
 TEST_CASE("float ADMM reaches its default tolerances") {

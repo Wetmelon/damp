@@ -25,10 +25,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 // Discrete double integrator at Ts = 0.1 s, position measured. NX=2, NU=1, NY=1.
@@ -309,7 +311,7 @@ TEST_CASE("LQI weights: the cross term N reaches the augmented DARE") {
     const auto got = design::state_feedback(sys, {.Q = Qx, .R = R, .N = N}, design::IntegralAction{.Q = Qi});
     REQUIRE(by_hand.success);
     REQUIRE(got.success);
-    CHECK((got.K - by_hand.K).norm() == 0.0);
+    CHECK(within_ulps(got.K, by_hand.K, 64.0));                                                                      // two instantiations of one design: to rounding
     CHECK((got.K - design::state_feedback(sys, {.Q = Qx, .R = R}, design::IntegralAction{.Q = Qi}).K).norm() > 0.0); // N is not dropped
 }
 
@@ -366,7 +368,7 @@ template<size_t N>
 double pole_mismatch(const damp::array<std::complex<double>, N>& a, const damp::array<std::complex<double>, N>& b) {
     double worst = 0.0;
     for (const auto& sa : a) {
-        double nearest = std::numeric_limits<double>::infinity();
+        double nearest = std::numeric_limits<double>::max();
         for (const auto& sb : b) {
             nearest = std::min(nearest, std::abs(sa - sb) / std::abs(sa));
         }
@@ -532,7 +534,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
     }
 }
 
-TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance specs and IntegralAction take their sizes from the fields they set") {
+TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
     using design::LQRWeights;
     //! One input unless a field says otherwise; a single weight is braced.
@@ -553,10 +555,10 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     static_assert(damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
     static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{}), design::OutputDisturbance<0>>);
     static_assert(damp::is_same_v<decltype(design::PlantDisturbance{{1}}), design::PlantDisturbance<1>>);
-    constexpr design::DisturbanceModel load{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}, .outputs = {0}};
-    static_assert(damp::is_same_v<decltype(load), const design::DisturbanceModel<2, 1, 1, 1>> && load.outputs[0] == 0);
-    static_assert(damp::is_same_v<decltype(design::DisturbanceModel{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}}), design::DisturbanceModel<2, 1, 1>>);
-    static_assert(damp::is_same_v<decltype(design::DisturbanceModel{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {0}}), design::DisturbanceModel<2, 0, 1, 1>>); // C_d left out
+    constexpr design::CustomDisturbance load{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}, .outputs = {0}};
+    static_assert(damp::is_same_v<decltype(load), const design::CustomDisturbance<2, 1, 1, 1>> && load.outputs[0] == 0);
+    static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}}), design::CustomDisturbance<2, 1, 1>>);
+    static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {0}}), design::CustomDisturbance<2, 0, 1, 1>>); // C_d left out
     constexpr LQRWeights positional{diag(1.0, 0.1), Matrix<1, 1>{0.5}};
     static_assert(damp::is_same_v<decltype(positional), const LQRWeights<2, 1>>);
 
@@ -564,7 +566,9 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     constexpr LQRWeights     lqi{.Q = diag(10.0, 1.0), .R = {1.0}};
     constexpr IntegralAction ia{.Q = 80.0, .tracking_time = 0.5};
     static_assert(damp::is_same_v<decltype(ia), const IntegralAction<double>> && ia.NI == 1 && ia.Q == 80.0);
-    static_assert(damp::is_same_v<decltype(ia.limits), Bounds<1>> && damp::is_same_v<decltype(ia.outputs), damp::array<size_t, 1>>);
+    static_assert(damp::is_same_v<decltype(ia.limits), Bounds<1>> && ia.listed == 0); // no list: every output
+    constexpr IntegralAction picked{.Q = 80.0, .outputs = {1}};
+    static_assert(damp::is_same_v<decltype(picked), const IntegralAction<double, double, 1>> && picked.outputs[0] == 1); // the list's length from its braces
     constexpr LQRWeights     lqi_two{.Q = diag(10.0, 1.0), .R = diag(1.0, 1.0)};
     constexpr IntegralAction ia_two{.Q = diag(80.0, 80.0), .limits = {.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}};
     static_assert(damp::is_same_v<decltype(lqi_two), const LQRWeights<2, 2>> && damp::is_same_v<decltype(ia_two), const IntegralAction<Matrix<2, 2>>> && ia_two.NI == 2);

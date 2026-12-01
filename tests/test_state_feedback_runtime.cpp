@@ -56,7 +56,7 @@ constexpr design::LQRWeights<2, 1>             kW{.Q = Matrix{{10.0, 0.0}, {0.0,
 constexpr design::KalmanNoise<2, 1>            kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
 constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
 constexpr design::IntegralAction               kInt{.Q = 80.0};
-constexpr design::InputRateLimits              kRate{.lower = {-0.002}, .upper = {0.002}};
+constexpr design::InputRateLimits              kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
 constexpr design::Handover                     kFade{.fade_time = 0.1};
 constexpr Matrix                               kLoad{{0.0}, {1.0}};
 
@@ -151,8 +151,8 @@ template<size_t NI>
 concept forms_lqgi_with = requires { typename LQGI<2, 1, 1, NI, double, PlantFilter>; };
 
 /// The measured-disturbance inputs a StateFeedback takes (NM).
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NRU, size_t NM, size_t NDU, bool HO>
-constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>* /*law*/) {
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, bool HO>
+constexpr size_t measured_of(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>* /*law*/) {
     return NM;
 }
 
@@ -281,12 +281,13 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants in float.
+/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float.
 template<const auto& kRes>
 void sizes_are(size_t held, size_t held_float, size_t law_float) {
     CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
     CHECK(sizeof(decltype(StateFeedback{kRes.template as<float>()})) == held_float);
-    CHECK(sizeof(Law<kRes, float>) == law_float);
+    CHECK(sizeof(typename Law<kRes, float>::Constant) == law_float);
+    CHECK(sizeof(Law<kRes, float>) <= sizeof(typename Law<kRes, float>::Dense)); // the default Law: the nonzeros as members
 }
 
 } // namespace
@@ -350,22 +351,23 @@ static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator> && !forms_lqgi
 static_assert(forms_oflqg<LoadFilter> && !forms_oflqg<PlantFilter> && !forms_oflqg<NoEstimator>);
 static_assert(forms_lqi<1> && !forms_lqi<0> && forms_lqgi_with<1> && !forms_lqgi_with<0>);
 
-// Law<kRes, T> runs the same type: its Runtime is the deduced law, each kind's name.
-static_assert(std::is_same_v<Law<kLqr, float>::Runtime, LQR<2, 1, float>>);
-static_assert(std::is_same_v<Law<kLqrTrack, double>::Runtime, decltype(LQR{kLqrTrack})>);
-static_assert(std::is_same_v<Law<kLqrDelayed, double>::Runtime, decltype(LQR{kLqrDelayed})>);
-static_assert(std::is_same_v<Law<kLqrMeasured, double>::Runtime, decltype(LQR{kLqrMeasured})>);
-static_assert(std::is_same_v<Law<kLqrFaded, double>::Runtime, decltype(LQR{kLqrFaded})>);
-static_assert(std::is_same_v<Law<kLqi, double>::Runtime, decltype(LQI{kLqi})>);
-static_assert(std::is_same_v<Law<kLqiRate, double>::Runtime, decltype(LQI{kLqiRate})>);
-static_assert(std::is_same_v<Law<kLqg, double>::Runtime, decltype(LQG{kLqg})>);
-static_assert(std::is_same_v<Law<kLqgLate, double>::Runtime, decltype(LQG{kLqgLate})>);
-static_assert(std::is_same_v<Law<kLqgPlaced, double>::Runtime, decltype(LQG{kLqgPlaced})>);
-static_assert(std::is_same_v<Law<kLqgi, double>::Runtime, decltype(LQGI{kLqgi})>);
-static_assert(std::is_same_v<Law<kLqgiMeasured, double>::Runtime, decltype(LQGI{kLqgiMeasured})>);
-static_assert(std::is_same_v<Law<kOflqg, double>::Runtime, decltype(OFLQG{kOflqg})>);
-static_assert(std::is_same_v<Law<kOflqgDelayed, double>::Runtime, decltype(OFLQG{kOflqgDelayed})>);
-static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>>); // on the design's constants
+// Law<kRes, T> runs the same type: its ::Dense is the deduced law, each kind's name.
+static_assert(std::is_same_v<Law<kLqr, float>::Dense, LQR<2, 1, float>>);
+static_assert(std::is_same_v<Law<kLqrTrack, double>::Dense, decltype(LQR{kLqrTrack})>);
+static_assert(std::is_same_v<Law<kLqrDelayed, double>::Dense, decltype(LQR{kLqrDelayed})>);
+static_assert(std::is_same_v<Law<kLqrMeasured, double>::Dense, decltype(LQR{kLqrMeasured})>);
+static_assert(std::is_same_v<Law<kLqrFaded, double>::Dense, decltype(LQR{kLqrFaded})>);
+static_assert(std::is_same_v<Law<kLqi, double>::Dense, decltype(LQI{kLqi})>);
+static_assert(std::is_same_v<Law<kLqiRate, double>::Dense, decltype(LQI{kLqiRate})>);
+static_assert(std::is_same_v<Law<kLqg, double>::Dense, decltype(LQG{kLqg})>);
+static_assert(std::is_same_v<Law<kLqgLate, double>::Dense, decltype(LQG{kLqgLate})>);
+static_assert(std::is_same_v<Law<kLqgPlaced, double>::Dense, decltype(LQG{kLqgPlaced})>);
+static_assert(std::is_same_v<Law<kLqgi, double>::Dense, decltype(LQGI{kLqgi})>);
+static_assert(std::is_same_v<Law<kLqgiMeasured, double>::Dense, decltype(LQGI{kLqgiMeasured})>);
+static_assert(std::is_same_v<Law<kOflqg, double>::Dense, decltype(OFLQG{kOflqg})>);
+static_assert(std::is_same_v<Law<kOflqgDelayed, double>::Dense, decltype(OFLQG{kOflqgDelayed})>);
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::MaskedGains<kLqr, float>>, Law<kLqr, float>>);             // on the design's nonzeros, as members
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>::Constant>); // on the design's constants
 
 // What the law has follows from its design: a data member it does not carry is an empty type, a function does not compile.
 template<typename L>
@@ -384,7 +386,7 @@ concept has_target = requires(L l) { l.target.target_d; };
 template<typename L>
 inline constexpr bool has_estimator = !std::is_empty_v<decltype(L{}.estimator)>;
 template<typename L>
-inline constexpr bool has_tracking_time = !std::is_empty_v<decltype(L{}.tracking_time)>;
+concept has_tracking_time = requires(const L l) { l.tracking_time(); };
 
 // The limits it reports: an empty box for each it does not have.
 template<typename L, size_t NI, size_t ND, size_t NDU>
@@ -435,39 +437,43 @@ static_assert(controls_with<OflqgMeasured, V1, V1> && controls_with<OflqgMeasure
 TEST_SUITE("StateFeedback") {
     TEST_CASE("each LQ law is the size it was as one of five structs") {
         //! Recorded on x86-64 on the base this was built on, where LQR, LQI, LQG, LQGI and OFLQG were
-        //! five structs over the same core: the type is the core's, so nothing is added.
+        //! five structs over the same core: the type is the core's, so nothing is added. A law with
+        //! an InputRateLimits holds the period its rate moves over (#198): one scalar more, where
+        //! the padding has no room for it.
         if constexpr (sizeof(void*) == 8) {
             sizes_are<kLqr>(88, 48, 20);
             sizes_are<kLqrTrack>(120, 64, 20);
             sizes_are<kLqrDelayed>(136, 80, 40);
             sizes_are<kLqrMeasured>(120, 64, 20);
             sizes_are<kLqrTrackMeasured>(136, 72, 20);
-            sizes_are<kLqrRate>(112, 64, 32);
+            sizes_are<kLqrRate>(120, 64, 36);
             sizes_are<kLqrFaded>(104, 56, 24);
             sizes_are<kLqrPlaced>(88, 48, 20);
-            sizes_are<kLqi>(216, 112, 68);
-            sizes_are<kLqiDelayed>(240, 128, 72);
-            sizes_are<kLqiMeasured>(248, 128, 68);
-            sizes_are<kLqiRate>(232, 120, 76);
-            sizes_are<kLqiFaded>(232, 120, 72);
+            // An LQI's ::Constant is one float less than its constant Law was: it folds the 1×1 unwind map.
+            sizes_are<kLqi>(216, 112, 64);
+            sizes_are<kLqiDelayed>(240, 128, 68);
+            sizes_are<kLqiMeasured>(248, 128, 64);
+            sizes_are<kLqiRate>(240, 128, 76);
+            sizes_are<kLqiFaded>(232, 120, 68);
             sizes_are<kLqg>(240, 128, 44);
             sizes_are<kLqgTrack>(272, 144, 44);
             sizes_are<kLqgDelayed>(320, 168, 48);
             sizes_are<kLqgLate>(312, 168, 48);
             sizes_are<kLqgMeasured>(320, 168, 56);
-            sizes_are<kLqgRate>(256, 136, 52);
+            sizes_are<kLqgRate>(264, 144, 56);
             sizes_are<kLqgFaded>(264, 136, 52);
             sizes_are<kLqgPlaced>(240, 128, 44);
-            sizes_are<kLqgi>(336, 176, 80);
-            sizes_are<kLqgiDelayed>(416, 216, 84);
-            sizes_are<kLqgiMeasured>(416, 216, 92);
-            sizes_are<kLqgiRate>(352, 184, 88);
-            sizes_are<kLqgiFaded>(360, 184, 88);
+            // An LQGI's too: the 1×1 unwind map folded.
+            sizes_are<kLqgi>(336, 176, 76);
+            sizes_are<kLqgiDelayed>(416, 216, 80);
+            sizes_are<kLqgiMeasured>(416, 216, 88);
+            sizes_are<kLqgiRate>(360, 192, 88);
+            sizes_are<kLqgiFaded>(360, 184, 84);
             sizes_are<kOflqg>(424, 224, 80);
             sizes_are<kOflqgDelayed>(552, 288, 92);
             sizes_are<kOflqgLate>(544, 280, 92);
             sizes_are<kOflqgMeasured>(512, 264, 96);
-            sizes_are<kOflqgRate>(440, 232, 88);
+            sizes_are<kOflqgRate>(448, 232, 92);
             sizes_are<kOflqgFaded>(448, 232, 88);
         }
     }

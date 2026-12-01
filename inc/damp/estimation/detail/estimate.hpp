@@ -1,0 +1,53 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+// IWYU pragma: private: a public header that exports it provides its names
+
+/**
+ * @file estimate.hpp
+ * @brief correct_estimate: the one path a filter's measurement update takes, so that its
+ *        innovation and its correction read one stored estimate
+ */
+
+#include "damp/backend.hpp"
+
+namespace damp::detail {
+
+/**
+ * @brief Run a filter's measurement update, @p correct(x̂), on the one stored value of @p xhat:
+ *        the innovation it forms and the correction it adds read the same x̂.
+ *
+ * A filter is stable only as a whole. Its error contracts through the correction, as
+ * @f$ (I - M C) A @f$ for a fixed gain M; the prediction alone, @f$ A \hat x + B u @f$, is the
+ * model's open loop. Under `-ffast-math` the compiler may carry x̂ through an inlined loop of
+ * ticks twice, a SIMD copy @f$ \hat x_a @f$ and a scalar one @f$ \hat x_b @f$ for the reads it left
+ * scalar, each summed in its own order, form the innovation from one and add the correction to
+ * both: @f$ \hat x_b \leftarrow A \hat x_b + B u + M (y - C \hat x_a - D u) @f$. The readings then
+ * never reach the copies' last-bit gap, which grows as @f$ A^k @f$; a law reading
+ * @f$ \hat x_b @f$ on a plant with an unstable pole diverges (g++ 14 and 15, an LQGI with an input
+ * delay at `-O3 -ffast-math -march=x86-64-v3`, the gap growing by the plant's 1.2 per tick).
+ *
+ * The empty asm takes @p xhat in memory and emits no instruction: the compiler stores one value of
+ * x̂ before it and every read after it reloads that value, so a gap opened in a prediction lasts
+ * until the next update. It names x̂ alone (no `"memory"` clobber): the cost is a store and a load
+ * per entry where x̂ was in registers. Constant evaluation is unaffected.
+ *
+ * A filter that corrects its estimate with an innovation runs its measurement update through this
+ * (FixedGainObserver::update), and nowhere else forms an innovation from x̂.
+ *
+ * @param xhat The filter's stored estimate
+ * @param correct Callable taking x̂ by reference: forms the innovation from it and adds the correction
+ * @return What @p correct returns
+ */
+template<typename V, typename Correct>
+constexpr decltype(auto) correct_estimate(V& xhat, const Correct& correct) {
+    if (!damp::is_constant_evaluated()) {
+        asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
+    }
+    return correct(xhat);
+}
+
+} // namespace damp::detail

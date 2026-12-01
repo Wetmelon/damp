@@ -9,7 +9,7 @@
 /**
  * @file law_detail.hpp
  * @brief The parts the laws, their designs and estimators share: the applied-input record, the
- *        discrete model a design is on, and the constant SISO Law. Law<kRes, T> itself is
+ *        discrete model a design is on, and the constant Law. Law<kRes, T> itself is
  *        controllers/law.hpp.
  */
 
@@ -100,6 +100,9 @@ enum class OffSlot : uint8_t {
     pid_derivative,       ///< PIDController's derivative term (a P or a PI)
     pid_integral_gains,   ///< PIDGainSet's integral gains (a P or a PD)
     pid_derivative_gains, ///< PIDGainSet's derivative gains (a P or a PI)
+    filter_process_noise, ///< ObserverResult::Q (a gain placed or given: no noise)
+    filter_reading_noise, ///< ObserverResult::R (a gain placed or given: no noise)
+    filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
 };
 
 /**
@@ -137,20 +140,20 @@ template<size_t N, size_t M, typename T>
 }
 
 /**
- * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NRU
+ * @brief A reference point (@p x_ref, @p u_ref) on a law's model: x*, then u* in each of its NID
  *        delay states per input, the input that holds the point. Shared by the LQ and MPC runtimes.
  */
-template<size_t NRU, size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr ColVec<NX + (NRU * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
-    if constexpr (NRU == 0) {
+template<size_t NID, size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr ColVec<NX + (NID * NU), T> on_law_model(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
+    if constexpr (NID == 0) {
         static_cast<void>(u_ref);
         return x_ref;
     } else {
-        ColVec<NX + (NRU * NU), T> out{};
+        ColVec<NX + (NID * NU), T> out{};
         for (size_t i = 0; i < NX; ++i) {
             out(i) = x_ref(i);
         }
-        for (size_t i = NX; i < NX + (NRU * NU); ++i) {
+        for (size_t i = NX; i < NX + (NID * NU); ++i) {
             out(i) = u_ref((i - NX) % NU);
         }
         return out;
@@ -235,7 +238,7 @@ struct PlantDelays {
 template<typename In, typename Out>
 inline constexpr size_t input_delay_states<PlantDelays<In, Out>> = input_delay_states<In>;
 
-/** @brief The delay states per output a late reading adds (NRY): none without an OutputDelay. */
+/** @brief The delay states per output a late reading adds (NOD): none without an OutputDelay. */
 template<typename Delay>
 inline constexpr size_t output_delay_states = 0;
 
@@ -243,7 +246,7 @@ inline constexpr size_t output_delay_states = 0;
 template<typename In, size_t N, typename S>
 inline constexpr size_t output_delay_states<PlantDelays<In, OutputDelay<N, S>>> = N;
 
-/** @brief The delay states a design's delay adds after the plant's NX: NRU per input, then NRY per output. */
+/** @brief The delay states a design's delay adds after the plant's NX: NID per input, then NOD per output. */
 template<typename Delay, size_t NU, size_t NY>
 inline constexpr size_t delay_states = (input_delay_states<Delay> * NU) + (output_delay_states<Delay> * NY);
 
@@ -285,15 +288,15 @@ consteval bool check_delays() {
 
 /**
  * @brief The compile-time check of what a filter estimates or carries, the same in every design:
- *        a disturbance spec and an OutputDelay among @p Opts only with a filter (@p Filtered).
+ *        a disturbance model and an OutputDelay among @p Opts only with a filter (@p Filtered).
  * @return They are
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
     constexpr bool spec = Filtered || option_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
-    static_assert(spec, "A disturbance spec is estimated by the law's filter: give a KalmanNoise among the options (or ObserverPoles, on an LQ law).");
-    static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it, a KalmanNoise (or ObserverPoles, on an LQ law).");
+    static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
+    static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
     return spec && late;
 }
 
@@ -408,14 +411,16 @@ template<const auto& Res>
 }
 
 /**
- * @brief Law<kRes, T>::Constant of a `constexpr` SISO design: @p Base, the family's runtime reading
- *        its gains from constants of the type, built from @p Res, with nothing assigned to it
+ * @brief Law<kRes, T>::Constant of a `constexpr` design: @p Base, the family's runtime reading its
+ *        gains from constants of the type, built from @p Res, with nothing assigned to it
  *
  * @p Base takes its gains from the family's constant gain source (detail::ConstantPIDGains,
- * ConstantPRGains, …): they take no RAM, sit in flash and fold into the tick, and its set_gains is
- * absent because there is nothing to set. Its memory and its limits are members, the limits
- * settable at run time. The design's checks are those of Law<kRes, T>, which naming
- * `Law<kRes, T>::Constant` instantiates first, so a failed design does not compile.
+ * ConstantPRGains, …, and for the matrix families the design's nonzeros as constants,
+ * detail::ConstantGains, ConstantObserver, ConstantEso: detail::ConstantMasked): they take no RAM,
+ * sit in flash and fold into the tick, and its set_gains is absent because there is nothing to set.
+ * Its memory and its limits are members, the limits settable at run time. The design's checks are
+ * those of Law<kRes, T>, which naming `Law<kRes, T>::Constant` instantiates first, so a failed
+ * design does not compile.
  */
 template<const auto& Res, typename Base>
 struct ConstantLaw : Base {
@@ -426,7 +431,7 @@ struct ConstantLaw : Base {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantLaw>)
     constexpr ConstantLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

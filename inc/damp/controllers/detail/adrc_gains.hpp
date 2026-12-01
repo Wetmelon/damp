@@ -61,7 +61,7 @@ struct ConstantADRCGains {
     static constexpr T    Kd = design.Kd;                ///< Derivative gain
     static constexpr T    Ts = design.Ts;                ///< [s] The tick's period
 
-    static constexpr bool ok = damp::finite_positive(b0) && damp::isfinite(Kp) && damp::isfinite(Kd); ///< The tick can divide by b₀ in the runtime's scalar
+    static constexpr bool ok = damp::finite_positive(damp::abs(b0)) && damp::isfinite(Kp) && damp::isfinite(Kd); ///< The tick can divide by b₀ (either sign) in the runtime's scalar
 };
 
 } // namespace damp::detail

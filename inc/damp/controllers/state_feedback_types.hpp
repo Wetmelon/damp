@@ -7,8 +7,8 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRWeights, IntegralAction;
- *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles in estimation/observer.hpp)
+ * @brief The types of an LQ design: what it is given (LQRWeights, Gain, IntegralAction;
+ *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
  *        design/input_limits.hpp)
@@ -26,7 +26,6 @@
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
-#include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
@@ -35,13 +34,6 @@
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
-namespace design {
-
-/** @brief The filter half of an estimated design (defined in kalman.hpp). */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
-struct KalmanResult;
-
-} // namespace design
 
 /**
  * @brief The estimator of a law that measures its state: none, an empty type, so a
@@ -80,20 +72,53 @@ struct estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND_, Store>> {
 };
 
 /** @brief The runtime of a design's filter half: none for a measured state. */
-template<typename Kalman, typename T>
+template<typename Filter, typename T>
 struct runtime_estimator {
     using type = NoEstimator; ///< NoEstimator
 };
 
-/** @brief A KalmanResult runs as the FixedGainObserver of its sizes (its fixed gain M), in the runtime's scalar @p T. */
-template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename T>
-struct runtime_estimator<design::KalmanResult<NXK, NU, NY, U, NW, NV, ND>, T> {
+/** @brief An ObserverResult, any kind, runs as the FixedGainObserver of its sizes (its fixed gain M), in the runtime's scalar @p T. */
+template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, typename T>
+struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec>, T> {
     using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer and the disturbance
 };
 
-/** @brief The runtime of a design's filter half (@p Kalman: KalmanResult or NoEstimator), in the scalar @p T. */
-template<typename Kalman, typename T>
-using runtime_estimator_t = runtime_estimator<Kalman, T>::type;
+/** @brief The runtime of a design's filter half (@p Filter: an ObserverResult or NoEstimator), in the scalar @p T. */
+template<typename Filter, typename T>
+using runtime_estimator_t = runtime_estimator<Filter, T>::type;
+
+/** @brief The estimator @p E with its matrices as members: itself, or a FixedGainObserver on any store as the one of its sizes that holds them. */
+template<typename E>
+struct held_estimator {
+    using type = E; ///< NoEstimator
+};
+
+/** @brief A FixedGainObserver on any store: the one of its sizes on members. */
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
+struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
+    using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer of these sizes, on members
+};
+
+/** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */
+template<typename E>
+using held_estimator_t = held_estimator<E>::type;
+
+/**
+ * @brief (∂u/∂ξ)⁺: the pseudo-inverse of −K on the integrators, the last NI columns of @p K. A
+ *        clamp's excess Δu moves ξ by its least-squares share, ∂u/∂ξ·Δξ ≈ Δu; empty when the SVD
+ *        fails. design::state_feedback forms it for its result, and an LQ law's set_gains(K) for
+ *        the K it takes.
+ */
+template<size_t NI, size_t NU, size_t NK, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> integrator_unwind(const Matrix<NU, NK, T>& K) {
+    Matrix<NU, NI, T> du_dxi{};
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NI; ++j) {
+            du_dxi(i, j) = -K(i, NK - NI + j);
+        }
+    }
+    return mat::pseudo_inverse(du_dxi);
+}
 
 } // namespace detail
 
@@ -143,13 +168,64 @@ struct LQRWeights {
     Matrix<NX, NU, T> N{};             ///< Cross term between x and u (default zero)
 };
 
-/** @brief The spec of a law's gain: LQRWeights for the LQ gain, or Poles for a placed one. The weights are an argument, never an option. */
+/**
+ * @struct Gain
+ * @brief The law's gain K, given: design::state_feedback's weights' slot, in place of LQRWeights
+ *        or Poles
+ *
+ * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
+ * u = −K·[x; v; ξ] about the target, and builds everything else from the plant and the options as
+ * the LQ weights would: the target, the filter, the integrators and their anti-windup map (from
+ * K), the limits, the delays and a disturbance model. The result and its runtime are the LQ
+ * design's types, S zero.
+ *
+ * @c K is one row per input and one column per state of the law's model: the plant's states, then
+ * the N·NU delay states of an InputDelay<N> ([v(k−1); …; v(k−N)], the commands still on their
+ * way), then the integrators of an IntegralAction. Those are the columns of the LQ design's K
+ * (StateFeedbackResult::state_gain(), delay_gain(), integral_gain()) and of set_gains(K). A
+ * disturbance model's states and an OutputDelay's take none. Another size does not compile.
+ *
+ * @c K is the gain in the law's time domain: on the sampled form, state_feedback(plant, Ts, Gain,
+ * …), the sampled law's gain at Ts, on the ZOH model; on a discrete plant, its gain; on a
+ * continuous plant without Ts, the continuous gain (analysis, as the LQ design's CARE). The design
+ * checks it as design::observer checks an ObserverGain: an entry that is not finite is refused
+ * with invalid_parameter, and a closed loop A − B·K on the law's model (the delay states and the
+ * integrators included) that is not Schur stable (Hurwitz for the continuous gain) with
+ * not_stabilizable. Its eigenvalues are the result's closed-loop poles @c e.
+ *
+ * A gain tuned by hand, carried over from another tool or designed elsewhere (an H∞ or a
+ * loop-shaping design) deploys this way with the runtime, the Law and the options of the others.
+ * The size and the scalar are deduced from @c K: a Matrix gives its own, a scalar is 1 × 1.
+ *
+ * @tparam NU The inputs: the rows of K
+ * @tparam NK The law's states: the columns of K
+ * @tparam T  The scalar (the plant's, or converted to it)
+ */
+template<size_t NU, size_t NK, typename T = double>
+struct Gain {
+    using option_kind = kind::Weights;   ///< Its kind of design option
+    static constexpr size_t inputs = NU; ///< The rows of K: the inputs
+    static constexpr size_t states = NK; ///< The columns of K: the states of the law's model
+    static_assert(damp::is_floating_point_v<T>, "A Gain's K is a Matrix of floating-point entries, or one floating-point number.");
+
+    Matrix<NU, NK, T> K{}; ///< The law's gain: u = −K·[x; v; ξ]
+};
+
+/** @brief Gain{.K = K}: the size and the scalar from K. */
+template<size_t NU, size_t NK, typename T>
+Gain(Matrix<NU, NK, T>) -> Gain<NU, NK, T>;
+/** @brief Gain{.K = k}: one input, one state. */
+template<typename T>
+    requires damp::is_floating_point_v<T>
+Gain(T) -> Gain<1, 1, T>;
+
+/** @brief The spec of a law's gain: LQRWeights for the LQ gain, Poles for a placed one, a Gain for one given. The weights are an argument, never an option. */
 template<typename W>
 concept GainSpec = OptionOf<W, kind::Weights>;
 
-/** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, or ObserverPoles for a placed one. */
+/** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, an ObserverGain for one given. */
 template<typename F>
-concept FilterSpec = OptionOf<F, kind::KalmanNoise> || OptionOf<F, kind::ObserverPoles>;
+concept FilterSpec = OptionOf<F, kind::KalmanNoise> || OptionOf<F, kind::ObserverPoles> || OptionOf<F, kind::ObserverGain>;
 
 namespace detail {
 
@@ -170,33 +246,39 @@ template<typename Terms, typename... Opts>
 
 /**
  * @brief Integral action: integrators on r − y, with the cost and the limits that go with them.
- *        Among a design's trailing options it makes the law an LQI (an LQGI with a KalmanNoise).
+ *        Among a design's trailing options it makes the law an LQI (an LQGI with a filter).
  *
  * The cost on the integrators is the action's own, so the design's LQRWeights are the same with
  * or without it: `state_feedback(plant, Ts, {.Q = Q, .R = {1.0}}, IntegralAction{.Q = 80.0})`.
  * `.Q`'s type is its value's: a floating-point scalar for one integrator, an NI × NI Matrix for
  * NI; the fields it sizes take braces.
  *
+ * `.outputs` is an array, so its length is deduced from bare braces, as TrackedOutputs' is:
+ * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1, and NL, the count listed, is part
+ * of the type. Left out (NL = 0, a specialization without the array), every output is integrated,
+ * in order, one integrator each: that needs NI = NY, and a Q of another size with no list does not
+ * compile, nor does a list whose length is not Q's NI.
+ *
  * Inside a template, clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
  * constant (llvm/llvm-project#114870): `IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and
  * the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
- * `IntegralAction<Matrix<2, 2>>{…}`. The other options deduced from their fields share it
- * (docs/known_limitations.md).
+ * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too,
+ * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. The other options deduced from
+ * their fields share it (docs/known_limitations.md).
  *
  * | Field | What it is | Size | Left out |
  * | --- | --- | --- | --- |
  * | Q | the cost on the discrete integral state ξ ≈ ∫(r − y) dt | NI × NI, positive definite | required |
- * | outputs | the integrated outputs y = C·x + D·u, in that order (r follows it) | NI | every output (NI = NY) |
  * | limits | limits on ξ, per integrator, a Bounds | NI | unbounded |
  * | tracking_time | the integrators' back-calculation tracking time T_t [s] | ≥ 0 | 0: conditional integration |
+ * | outputs | the integrated outputs y = C·x + D·u, in that order (r follows it), last | NL = NI | every output (needs NI = NY) |
  *
  * Q is the cost on the Euler-integrated error ξ ≈ ∫e dt, not a block of a generic augmented Q.
  * LQRWeights' Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
  * on both the continuous and discrete routes. The stacked DARE cost is block-diagonal in the two:
  * x–ξ cross terms are not a public weight. The closed loop still couples x and ξ, so raising Q
  * speeds the integral and moves the regulator poles too. A Q that is not positive definite is
- * refused with DesignStatus::bad_weights, and so are outputs out of range, listed twice, or left
- * out with fewer integrators than outputs.
+ * refused with DesignStatus::bad_weights, and so are outputs out of range or listed twice.
  *
  * The law holds its integrators against the clamp of the InputLimits (and of an InputRateLimits),
  * with no back_calculate. limits is on ξ itself, in the units of ∫e dt (the error's times seconds):
@@ -223,22 +305,39 @@ template<typename Terms, typename... Opts>
  * go, and it takes back each excursion of noise that reaches the clamp, from that side only: an LQI
  * at 96% of its limit with noise on its reading settles with an offset about 13 times holding's,
  * and a slow integrator gives back for seconds what a short clamp took from it. Holding keeps what
- * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a member of
- * the result and of the runtime, `law.tracking_time`, set at run time; one that is negative or not
- * finite is refused.
+ * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a
+ * member of the result, and the runtime reads it with `law.tracking_time()` and takes a new one with
+ * the redesign set_gains(res) installs; one that is negative or not finite is refused, by the design
+ * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
+ * @tparam TQ The type of Q: a floating-point scalar for one integrator, a square Matrix for NI
+ * @tparam T  The scalar of the limits and the tracking time
+ * @tparam NL The outputs .outputs lists: NI, or 0 for none (every output, NI = NY)
  */
-template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>>
+template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0>
 struct IntegralAction {
     using option_kind = kind::IntegralAction;               ///< Its kind of design option
     static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
+    static constexpr size_t listed = NL;                    ///< The outputs .outputs lists (0: none, every output)
 
-    TQ                                             Q{};                                  ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
-    damp::type_identity_t<damp::array<size_t, NI>> outputs = detail::every_output<NI>(); ///< The integrated outputs, in order (left out: every one)
-    damp::type_identity_t<Bounds<NI, T>>           limits{};                             ///< Limits on ξ, per integrator (default unbounded)
-    damp::type_identity_t<T>                       tracking_time{};                      ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    size_t                                                      outputs[NL]{};   ///< The integrated outputs, in order, one per integrator (an array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where the specialization without it has them)
+};
+
+/** @brief Integral action on every output, in order, one integrator each (NI = NY): no list. */
+template<typename TQ, typename T>
+struct IntegralAction<TQ, T, 0> {
+    using option_kind = kind::IntegralAction;               ///< Its kind of design option
+    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
+    static constexpr size_t listed = 0;                     ///< The outputs it lists: none, every output
+
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
 };
 
 /**
@@ -296,11 +395,11 @@ struct IntegralDesign {
  *
  * | Member | What it is | Present |
  * | --- | --- | --- |
- * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles), the closed-loop poles | always |
- * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NRU > 0) and on ξ (NI > 0) | always, and as noted |
+ * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles or given as a Gain), the closed-loop poles | always |
+ * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NID > 0) and on ξ (NI > 0) | always, and as noted |
  * | success, status, Ts | ok or why not; the law's sample time | always |
  * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (ND > 0, unbounded: the runtime's) | always, default unbounded, the demand limit off |
- * | kalman | the Kalman filter (design::kalman's result), or the filter placed at ObserverPoles in its shape | lqg, lqgi, oflqg |
+ * | observer | the filter (design::observer's result: the Kalman one of a KalmanNoise, the one placed at ObserverPoles or given an ObserverGain) | lqg, lqgi, oflqg |
  * | integral | the integrated outputs Ci, Ci·C, Ci·D and the step | NI > 0 |
  * | tracking_time | the integrators' back-calculation tracking time (IntegralAction::tracking_time) | NI > 0, default 0 |
  * | target | the steady-state target (design::steady_state_target's result) | oflqg; lqr and lqg with TrackedOutputs (NZ > 0); any law with a MeasuredDisturbance (NM > 0) |
@@ -312,29 +411,29 @@ struct IntegralDesign {
  * it has no target_r. The filter takes d as a known input after u: its model's B is [B, B_d].
  *
  * A design on a plant whose input arrives late (an InputDelay) is on the law's model
- * [x; v(k−1); …; v(k−NRU)]: K, S, e, the integrated outputs, the filter's model and the target
+ * [x; v(k−1); …; v(k−NID)]: K, S, e, the integrated outputs, the filter's model and the target
  * cover the delay states. A measured-state runtime holds them, a filter carries them.
  *
  * @tparam NX     Plant states
  * @tparam NI     Integrators (0: none)
  * @tparam NY     Measured outputs (NX for a law without integrators or estimator)
- * @tparam Kalman The filter's design: KalmanResult, or NoEstimator for a measured state
+ * @tparam Observer The filter's design: an ObserverResult of any kind, or NoEstimator for a measured state
  * @tparam NZ     Controlled outputs of the target (0: none)
- * @tparam NRU    Delay states per input, the commands still on their way: NRU·NU states after the plant's (0: none)
+ * @tparam NID    Delay states per input, the commands still on their way: NID·NU states after the plant's (0: none)
  * @tparam NM     Measured-disturbance inputs (MeasuredDisturbance; 0: none)
  * @tparam NDU    Inputs with a move limit: NU with an InputRateLimits (0: none)
  * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Kalman = NoEstimator, size_t NZ = 0, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
 struct [[nodiscard]] StateFeedbackResult {
-    using Filter = ::damp::detail::estimator_traits<::damp::detail::runtime_estimator_t<Kalman, T>>;
-    static constexpr bool   kEstimated = Filter::present;         ///< A Kalman filter estimates the state
+    using Filter = ::damp::detail::estimator_traits<::damp::detail::runtime_estimator_t<Observer, T>>;
+    static constexpr bool   kEstimated = Filter::present;         ///< A filter estimates the state
     static constexpr bool   kIntegral = NI > 0;                   ///< The law has integral action
     static constexpr bool   kTarget = (NZ > 0) || (NM > 0);       ///< The law has a steady-state target: held outputs, or a measured disturbance
     static constexpr bool   kHandover = HO;                       ///< The law fades the mismatch after a track (Handover)
-    static constexpr size_t NXL = NX + (NRU * NU);                ///< The law's model: the plant, then its delay states
+    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its delay states
     static constexpr size_t NK = NXL + NI;                        ///< The gain's state: the law's model and the integrators
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
@@ -344,12 +443,12 @@ struct [[nodiscard]] StateFeedbackResult {
     using FadeTime = ::damp::detail::maybe<HO, T, ::damp::detail::OffSlot::design_fade_time>;
 
     Matrix<NU, NK, T>                           K{};                                 ///< Optimal gain: u = −K·[x; xi]
-    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution (positive semidefinite; zero for a gain placed at Poles)
+    Matrix<NK, NK, T>                           S{};                                 ///< Riccati solution (positive semidefinite; zero for a gain placed at Poles or given as a Gain)
     damp::array<damp::complex<T>, NK>           e{};                                 ///< Closed-loop poles of the law's model
     bool                                        success{false};                      ///< status == DesignStatus::ok
     DesignStatus                                status{DesignStatus::not_converged}; ///< ok, or the first failure: the gain's, the limits', the filter's, the target's
     T                                           Ts{0};                               ///< Sample time of the law: 0 continuous (e in the s-plane), > 0 discrete
-    [[no_unique_address]] Kalman                kalman{};                            ///< The Kalman filter (state_feedback with a KalmanNoise: LQG, LQGI, OFLQG)
+    [[no_unique_address]] Observer              observer{};                          ///< The filter (state_feedback with a KalmanNoise, ObserverPoles or an ObserverGain: LQG, LQGI, OFLQG)
     [[no_unique_address]] Integral              integral{};                          ///< The integral action (NI > 0)
     [[no_unique_address]] Target                target{};                            ///< The steady-state target (NZ > 0, or NM > 0: under the measured disturbance)
     StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits() (default unbounded, the demand limit off)
@@ -363,13 +462,13 @@ struct [[nodiscard]] StateFeedbackResult {
     [[nodiscard]] constexpr Matrix<NU, NX, T> state_gain() const { return K.template block<NU, NX>(0, 0).to_matrix(); }
 
     /**
-     * @brief K's columns on the delay states v(k−1) … v(k−NRU) of a plant whose input arrives late
-     *        (an InputDelay): the commands sent that have not reached it yet (NU × NRU·NU; NRU > 0).
+     * @brief K's columns on the delay states v(k−1) … v(k−NID) of a plant whose input arrives late
+     *        (an InputDelay): the commands sent that have not reached it yet (NU × NID·NU; NID > 0).
      */
-    [[nodiscard]] constexpr Matrix<NU, NRU * NU, T> delay_gain() const
-        requires(NRU > 0)
+    [[nodiscard]] constexpr Matrix<NU, NID * NU, T> delay_gain() const
+        requires(NID > 0)
     {
-        return K.template block<NU, NRU * NU>(0, NX).to_matrix();
+        return K.template block<NU, NID * NU>(0, NX).to_matrix();
     }
 
     /** @brief K's columns on the integrators ξ (NU × NI; NI > 0). */
@@ -382,8 +481,8 @@ struct [[nodiscard]] StateFeedbackResult {
     /** @brief The same design in the scalar @p U: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Kalman::template as_t<U>, NZ, NRU, NM, NDU, HO>;
-        Out out{K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), kalman.template as<U>()};
+        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO>;
+        Out out{K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), observer.template as<U>()};
         if constexpr (NI > 0) {
             out.integral = integral.template as<U>();
             out.tracking_time = static_cast<U>(tracking_time);
@@ -428,13 +527,14 @@ struct [[nodiscard]] StateFeedbackResult {
      * | Kalman filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [r; y] | u |
      *
      * With input delay states, x is the law's model [x; v(k−1); …], the state of the delayed plant the
-     * loop closes on.
+     * loop closes on. With late readings (an OutputDelay) x̂ is the filter's model, their delay states
+     * after the law's: the filter carries them and the gain reads none of them, as the runtime's.
      *
      * With integrators, @f$ u = -K_x x - K_i \xi @f$ reads the current ξ, then
      * @f$ \xi \leftarrow \xi + h(r - C_i (C x + D u)) @f$ (h = integral.step), the measurement
      * less the feedthrough of the input it was taken under standing in for C x with a filter. With a filter it is the
      * current estimator: predict with the last command, the measurement update with the
-     * innovation gain M (KalmanResult::M), then the law,
+     * innovation gain M (ObserverResult::M), then the law,
      * @f[
      *   A_c = (I-MC)(A-BK) + MDK,\quad B_c = M,\quad C_c = -K A_c,\quad D_c = -KM.
      * @f]
@@ -480,16 +580,21 @@ private:
         return {.A = Ac, .B = Matrix<NI, NI + NXL, T>(Bc - (hCiD * Dc)), .C = Cc, .D = Dc, .Ts = Ts};
     }
 
-    /** @brief The gain on the filter's state: K, and with a disturbance model −(T_u + K T_x) on d̂, the target's at r = 0 folded in. */
-    [[nodiscard]] constexpr Matrix<NU, NXL + ND, T> filter_gain() const {
-        if constexpr (ND == 0) {
+    /**
+     * @brief The gain on the filter's state [x̂; ŵ; d̂]: K on the law's model, none on the late readings'
+     *        delay states ŵ, and with a disturbance model −(T_u + K T_x) on d̂, the target's at r = 0 folded in.
+     */
+    [[nodiscard]] constexpr Matrix<NU, NXF + ND, T> filter_gain() const {
+        if constexpr (NXF == NXL && ND == 0) {
             return K;
         } else {
-            Matrix<NU, NXL + ND, T> Ks{};
+            Matrix<NU, NXF + ND, T> Ks{};
             Ks.template block<NU, NXL>(0, 0) = K;
-            const Matrix<NXL, ND, T> Tx = target.target_d.template block<NXL, ND>(0, 0);
-            const Matrix<NU, ND, T>  Tu = target.target_d.template block<NU, ND>(NXL, 0);
-            Ks.template block<NU, ND>(0, NXL) = -(Tu + (K * Tx));
+            if constexpr (ND > 0) {
+                const Matrix<NXL, ND, T> Tx = target.target_d.template block<NXL, ND>(0, 0);
+                const Matrix<NU, ND, T>  Tu = target.target_d.template block<NU, ND>(NXF, 0);
+                Ks.template block<NU, ND>(0, NXF) = -(Tu + (K * Tx));
+            }
             return Ks;
         }
     }
@@ -497,74 +602,82 @@ private:
     /** @brief The filter's model on the plant's inputs: itself, or without the measured disturbance's columns of B and D after them (NM > 0). */
     [[nodiscard]] constexpr decltype(auto) commanded_model() const {
         if constexpr (NM == 0) {
-            return (kalman.sys);
+            return (observer.sys);
         } else {
-            constexpr size_t NF = NXL + ND;
+            constexpr size_t NF = NXF + ND;
             return StateSpace<NF, NU, NY, T>{
-                .A = kalman.sys.A,
-                .B = kalman.sys.B.template block<NF, NU>(0, 0).to_matrix(),
-                .C = kalman.sys.C,
-                .D = kalman.sys.D.template block<NY, NU>(0, 0).to_matrix(),
-                .Ts = kalman.sys.Ts,
+                .A = observer.sys.A,
+                .B = observer.sys.B.template block<NF, NU>(0, 0).to_matrix(),
+                .C = observer.sys.C,
+                .D = observer.sys.D.template block<NY, NU>(0, 0).to_matrix(),
+                .Ts = observer.sys.Ts,
             };
         }
     }
 
-    /** @brief The current-estimator law: the filter's estimate x̂(k−1|k−1) is the state ([x̂; d̂] with a disturbance model). */
-    [[nodiscard]] constexpr StateSpace<NXL + ND, NY, NU, T> estimator_ss() const {
-        constexpr size_t NF = NXL + ND;
+    /**
+     * @brief The current-estimator law: the filter's estimate x̂(k−1|k−1) is the state, on the filter's
+     *        model (the late readings' delay states after the law's, then d̂ with a disturbance model).
+     */
+    [[nodiscard]] constexpr StateSpace<NXF + ND, NY, NU, T> estimator_ss() const {
+        constexpr size_t NF = NXF + ND;
         const auto&      sys = commanded_model();
         const auto       Kf = filter_gain();
-        const auto       ImMC = Matrix<NF, NF, T>::identity() - (kalman.M * sys.C);
-        const auto       Ac = (ImMC * (sys.A - (sys.B * Kf))) + ((kalman.M * sys.D) * Kf);
-        return {.A = Ac, .B = kalman.M, .C = -(Kf * Ac), .D = -(Kf * kalman.M), .Ts = Ts};
+        const auto       ImMC = Matrix<NF, NF, T>::identity() - (observer.M * sys.C);
+        const auto       Ac = (ImMC * (sys.A - (sys.B * Kf))) + ((observer.M * sys.D) * Kf);
+        return {.A = Ac, .B = observer.M, .C = -(Kf * Ac), .D = -(Kf * observer.M), .Ts = Ts};
     }
 
-    /** @brief The current-estimator law with integrators: the state is [x̂(k|k−1); ξ; u_prev], the inputs [r; y] (to_ss()). */
-    [[nodiscard]] constexpr StateSpace<NXL + NI + NU, NI + NY, NU, T> integral_estimator_ss() const {
-        constexpr size_t         NS = NXL + NI + NU;
-        const auto&              sys = commanded_model();
-        const auto&              M = kalman.M;
-        const Matrix<NU, NXL, T> Kx = K.template block<NU, NXL>(0, 0);
-        const Matrix<NU, NI, T>  Ki = K.template block<NU, NI>(0, NXL);
-        const auto               ImMC = Matrix<NXL, NXL, T>::identity() - (M * sys.C);
-        const auto               MD = M * sys.D;
-        const auto               KxImMC = Kx * ImMC;
-        const auto               AmBKx = sys.A - (sys.B * Kx);
-        const auto               KxM = Kx * M;
-        const T                  h = integral.step;
+    /**
+     * @brief The current-estimator law with integrators: the state is [x̂(k|k−1); ξ; u_prev], x̂ on the
+     *        filter's model (the late readings' delay states after the law's, none of them read by
+     *        the gain), the inputs [r; y] (to_ss()).
+     */
+    [[nodiscard]] constexpr StateSpace<NXF + NI + NU, NI + NY, NU, T> integral_estimator_ss() const {
+        constexpr size_t        NS = NXF + NI + NU;
+        const auto&             sys = commanded_model();
+        const auto&             M = observer.M;
+        Matrix<NU, NXF, T>      Kx{};
+        const Matrix<NU, NI, T> Ki = K.template block<NU, NI>(0, NXL);
+        Kx.template block<NU, NXL>(0, 0) = K.template block<NU, NXL>(0, 0);
+        const auto ImMC = Matrix<NXF, NXF, T>::identity() - (M * sys.C);
+        const auto MD = M * sys.D;
+        const auto KxImMC = Kx * ImMC;
+        const auto AmBKx = sys.A - (sys.B * Kx);
+        const auto KxM = Kx * M;
+        const T    h = integral.step;
 
         Matrix<NS, NS, T> Ac{};
-        Ac.template block<NXL, NXL>(0, 0) = AmBKx * ImMC;
-        Ac.template block<NXL, NI>(0, NXL) = -(sys.B * Ki);
-        Ac.template block<NXL, NU>(0, NXL + NI) = -(AmBKx * MD);
-        Ac.template block<NI, NI>(NXL, NXL) = Matrix<NI, NI, T>::identity();
-        Ac.template block<NU, NXL>(NXL + NI, 0) = -KxImMC;
-        Ac.template block<NU, NI>(NXL + NI, NXL) = -Ki;
-        Ac.template block<NU, NU>(NXL + NI, NXL + NI) = Kx * MD;
+        Ac.template block<NXF, NXF>(0, 0) = AmBKx * ImMC;
+        Ac.template block<NXF, NI>(0, NXF) = -(sys.B * Ki);
+        Ac.template block<NXF, NU>(0, NXF + NI) = -(AmBKx * MD);
+        Ac.template block<NI, NI>(NXF, NXF) = Matrix<NI, NI, T>::identity();
+        Ac.template block<NU, NXF>(NXF + NI, 0) = -KxImMC;
+        Ac.template block<NU, NI>(NXF + NI, NXF) = -Ki;
+        Ac.template block<NU, NU>(NXF + NI, NXF + NI) = Kx * MD;
         Matrix<NS, NI + NY, T> Bc{};
-        Bc.template block<NI, NI>(NXL, 0) = Matrix<NI, NI, T>::identity() * h;
-        Bc.template block<NXL, NY>(0, NI) = AmBKx * M;
-        Bc.template block<NI, NY>(NXL, NI) = -integral.Ci * h;
-        Bc.template block<NU, NY>(NXL + NI, NI) = -KxM;
+        Bc.template block<NI, NI>(NXF, 0) = Matrix<NI, NI, T>::identity() * h;
+        Bc.template block<NXF, NY>(0, NI) = AmBKx * M;
+        Bc.template block<NI, NY>(NXF, NI) = -integral.Ci * h;
+        Bc.template block<NU, NY>(NXF + NI, NI) = -KxM;
         Matrix<NU, NS, T> Cc{};
-        Cc.template block<NU, NXL>(0, 0) = -KxImMC;
-        Cc.template block<NU, NI>(0, NXL) = -Ki;
-        Cc.template block<NU, NU>(0, NXL + NI) = Kx * MD;
+        Cc.template block<NU, NXF>(0, 0) = -KxImMC;
+        Cc.template block<NU, NI>(0, NXF) = -Ki;
+        Cc.template block<NU, NU>(0, NXF + NI) = Kx * MD;
         Matrix<NU, NI + NY, T> Dc{};
         Dc.template block<NU, NY>(0, NI) = -KxM;
         //! ξ ← ξ + h·(r − Ci·y + Ci·D·u_prev − Ci·D·u): the measurement less the feedthrough of the
         //! input it was taken under, then the feedthrough of the input the law applies, u = C_c s + D_c [r; y].
         const Matrix<NI, NU, T> hCiD = integral.Ci_u * h;
-        Ac.template block<NI, NU>(NXL, NXL + NI) = hCiD;
+        Ac.template block<NI, NU>(NXF, NXF + NI) = hCiD;
         const Matrix<NI, NS, T>      fed_a = hCiD * Cc;
         const Matrix<NI, NI + NY, T> fed_b = hCiD * Dc;
         for (size_t i = 0; i < NI; ++i) {
             for (size_t j = 0; j < NS; ++j) {
-                Ac(NXL + i, j) -= fed_a(i, j);
+                Ac(NXF + i, j) -= fed_a(i, j);
             }
             for (size_t j = 0; j < NI + NY; ++j) {
-                Bc(NXL + i, j) -= fed_b(i, j);
+                Bc(NXF + i, j) -= fed_b(i, j);
             }
         }
         return {.A = Ac, .B = Bc, .C = Cc, .D = Dc, .Ts = Ts};
@@ -580,8 +693,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>> : damp::true_type {};
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
+struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

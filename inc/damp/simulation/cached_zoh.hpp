@@ -34,7 +34,6 @@
  */
 
 #include <cstddef>
-#include <limits>
 #include <vector>
 
 #include "damp/backend.hpp"
@@ -61,9 +60,10 @@ namespace damp::sim {
  */
 template<size_t NX, size_t NU, typename T = double>
 struct CachedZoh {
-    Matrix<NX, NX, T> Ad{};    ///< Discrete A: e^{A h}
-    Matrix<NX, NU, T> Bd{};    ///< Discrete B: ∫₀ʰ e^{A τ} B dτ
-    T                 h{T{0}}; ///< [s] Step size the maps were built for
+    Matrix<NX, NX, T> Ad{};           ///< Discrete A: e^{A h}
+    Matrix<NX, NU, T> Bd{};           ///< Discrete B: ∫₀ʰ e^{A τ} B dτ
+    T                 h{T{0}};        ///< [s] Step size the maps were built for
+    bool              success{false}; ///< The maps were built: a finite, positive step and an exponential that succeeded. false: Ad = I, Bd = 0, and step() holds the state
 
     /**
      * @brief Build Ad, Bd from continuous A, B and step @p step
@@ -72,15 +72,17 @@ struct CachedZoh {
      * @param B     Continuous input matrix (NX × NU)
      * @param step  [s] ZOH sample period (must be > 0)
      *
-     * A non-finite entry (the exponential fails) gives NaN maps, so the failure shows in the
-     * simulated trajectory.
+     * A step that is not finite and positive, or an exponential that fails (a NaN or ±Inf entry),
+     * gives success = false and maps that hold the state (Ad = I, Bd = 0); the simulate functions
+     * here report it through their result's success. No NaN marks the failure: a quiet_NaN()
+     * fill is poison under clang's -ffinite-math-only.
      */
     [[nodiscard]] static CachedZoh from(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, T step) {
         CachedZoh z{};
         z.h = step;
+        z.Ad = Matrix<NX, NX, T>::identity();
+        z.Bd = Matrix<NX, NU, T>::zeros();
         if (!damp::finite_positive(step)) {
-            z.Ad = Matrix<NX, NX, T>::identity();
-            z.Bd = Matrix<NX, NU, T>::zeros();
             return z;
         }
 
@@ -90,12 +92,11 @@ struct CachedZoh {
         M.template block<NX, NU>(0, NX) = B;
         const auto expM = mat::expm(Matrix<NX + NU, NX + NU, T>(M * step));
         if (!expM) {
-            z.Ad.fill(std::numeric_limits<T>::quiet_NaN());
-            z.Bd.fill(std::numeric_limits<T>::quiet_NaN());
             return z;
         }
         z.Ad = expM->template block<NX, NX>(0, 0);
         z.Bd = expM->template block<NX, NU>(0, NX);
+        z.success = true;
         return z;
     }
 
@@ -138,6 +139,23 @@ struct CachedZoh {
     }
 };
 
+namespace detail {
+
+/** @brief The result of a run that could not step: the sample at @p t0 alone, success false. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] SimulationResult<NX, NU, NY, T>
+initial_sample_only(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const ColVec<NX, T>& x0, const ColVec<NU, T>& u, T t0) {
+    SimulationResult<NX, NU, NY, T> sim;
+    sim.t.push_back(t0);
+    sim.x.push_back(x0);
+    sim.y.push_back(sys.C * x0 + sys.D * u);
+    sim.u.push_back(u);
+    sim.success = false;
+    return sim;
+}
+
+} // namespace detail
+
 /**
  * @brief Simulate a continuous LTI plant with fixed ZOH step and held input
  *
@@ -151,7 +169,9 @@ struct CachedZoh {
  * @param h       [s] Sample / plot period
  * @param n_steps Number of discrete steps
  * @param t0      [s] Start time for the time vector (default 0)
- * @return SimulationResult with t, x, y, u histories
+ * @return SimulationResult with t, x, y, u histories; only the initial sample, with success
+ *         false, when the maps fail (CachedZoh::success: a step not finite and positive, or a
+ *         plant whose exponential fails)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
@@ -162,7 +182,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     size_t                                   n_steps,
     T                                        t0 = T{0}
 ) {
-    const auto                      zoh = CachedZoh<NX, NU, T>::from(sys, h);
+    const auto zoh = CachedZoh<NX, NU, T>::from(sys, h);
+    if (!zoh.success) {
+        return detail::initial_sample_only(sys, x0, u, t0);
+    }
     SimulationResult<NX, NU, NY, T> sim;
     sim.t.reserve(n_steps + 1);
     sim.x.reserve(n_steps + 1);
@@ -195,6 +218,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param u      Held input
  * @param t_span {t0, tf}
  * @param h      [s] Sample period
+ * @return As the n_steps overload; only the initial sample, with success false, for a period or
+ *         a span that is not finite and positive
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh(
@@ -206,12 +231,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 ) {
     const T span = t_span.second - t_span.first;
     if (!damp::finite_positive(h) || !damp::finite_positive(span)) {
-        SimulationResult<NX, NU, NY, T> sim;
-        sim.t.push_back(t_span.first);
-        sim.x.push_back(x0);
-        sim.y.push_back(sys.C * x0 + sys.D * u);
-        sim.u.push_back(u);
-        return sim;
+        return detail::initial_sample_only(sys, x0, u, t_span.first);
     }
     const T      n_real = span / h;
     const size_t n_steps = static_cast<size_t>(damp::floor(n_real + (T{64} * eps<T>() * n_real))); // whole steps that fit
@@ -231,6 +251,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @param h_fine   [s] Fine sample period (the ZOH map is built for it here)
  * @param n_fine   Fine steps per control hold ( ≥ 1 )
  * @param t0       [s] Start time
+ * @return SimulationResult with every fine sample; only the initial sample, with success false,
+ *         when the maps fail (CachedZoh::success)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] SimulationResult<NX, NU, NY, T> simulate_cached_zoh_multirate(
@@ -244,7 +266,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     if (n_fine == 0) {
         n_fine = 1;
     }
-    const auto                      zoh = CachedZoh<NX, NU, T>::from(sys, h_fine);
+    const ColVec<NU, T> u0 = u_ctrl.empty() ? ColVec<NU, T>{} : u_ctrl.front();
+    const auto          zoh = CachedZoh<NX, NU, T>::from(sys, h_fine);
+    if (!zoh.success) {
+        return detail::initial_sample_only(sys, x0, u0, t0);
+    }
     const size_t                    n_total = u_ctrl.size() * n_fine;
     SimulationResult<NX, NU, NY, T> sim;
     sim.t.reserve(n_total + 1);
@@ -254,7 +280,6 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
     ColVec<NX, T> x = x0;
     size_t        k_fine = 0;
-    ColVec<NU, T> u0 = u_ctrl.empty() ? ColVec<NU, T>{} : u_ctrl.front();
     sim.t.push_back(t0);
     sim.x.push_back(x);
     sim.y.push_back(sys.C * x + sys.D * u0);

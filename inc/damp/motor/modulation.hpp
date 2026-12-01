@@ -100,7 +100,7 @@ enum class PwmScheme : uint8_t {
 template<typename T = float>
 struct SvmDuties {
     ColVec<3, T> duties = {};        ///< [pu] half-bridge duties {a, b, c}, each in [0, 1]
-    bool         is_clipped = false; ///< true if any duty was clamped (over-modulation)
+    bool         is_clipped = false; ///< true if any duty was past a rail by more than its roundoff and clamped (over-modulation)
 };
 
 /**
@@ -366,7 +366,10 @@ duties_from_phase_voltages(const ColVec<3, T>& v_phase, T v_0, T v_dc) {
     for (size_t i = 0; i < 3; ++i) {
         const T raw = static_cast<T>(0.5) + ((v_phase[i] + v_0) * inv_vdc);
         const T sat = damp::clamp(raw, T{0}, T{1});
-        result.is_clipped = result.is_clipped || (sat != raw);
+        //! A duty a DPWM mode puts on a rail is 0 or 1 exactly, but formed it may land an ulp past
+        //! it (fused multiply-adds): a clip is a duty past a rail by more than that roundoff.
+        const T roundoff = T{4} * eps<T>() * (T{1} + damp::abs(raw));
+        result.is_clipped = result.is_clipped || !damp::isfinite(raw) || (raw < -roundoff) || (raw > T{1} + roundoff);
         result.duties[i] = sat;
     }
     return result;

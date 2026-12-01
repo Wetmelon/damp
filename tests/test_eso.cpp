@@ -318,6 +318,9 @@ TEST_SUITE("Extended State Observer (ESO)") {
         CHECK(design::eso<1>({.wo = 10.0, .b0 = runtime_nan()}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::eso<2>({.wo = 10.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::eso<1>({.wo = 10.0, .b0 = 1.0}, runtime_nan()).status == design::DesignStatus::invalid_sample_time);
+        //! Ts first, as design::adrc and every other design check it: both bad was invalid_parameter here, invalid_sample_time there.
+        CHECK(design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::adrc<1>({.wc = 1.0, .wo = 0.0, .b0 = 1.0}, -1e-3).status == design::eso<1>({.wo = 0.0, .b0 = 1.0}, -1e-3).status);
         CHECK_FALSE(design::eso<1>({.wo = runtime_inf(), .b0 = 1.0}, 1e-3).success);
 
         ESO<1, double> bad{design::eso<1>({.wo = 0.0, .b0 = 1.0}, 1e-3)};

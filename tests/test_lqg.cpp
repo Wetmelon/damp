@@ -19,14 +19,16 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 // LQG = LQR (state feedback) + Kalman filter (state estimation), tied together
 // by the separation principle. design::state_feedback() was previously only covered
 // indirectly via test_design/test_api; this exercises the full Tier 2 → Tier 3
 // path including the runtime LQG controller built straight from the result
-// (which feeds the Kalman filter from result.kalman.sys — the constructor
+// (which feeds the Kalman filter from result.observer.sys — the constructor
 // dogfooded by lqg.hpp).
 //
 // @see "Optimal Control" (Anderson & Moore, 1990), §8 (separation principle).
@@ -56,13 +58,13 @@ TEST_SUITE("LQG") {
 
         constexpr auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf});
         static_assert(result.success, "LQG design must converge at compile time");
-        static_assert(result.kalman.success);
+        static_assert(result.observer.success);
 
         // LQR closed loop A − BK must be inside the unit circle.
         CHECK(result.is_stable());
         // Kalman error covariance is positive on the diagonal.
-        CHECK(result.kalman.P(0, 0) > 0.0);
-        CHECK(result.kalman.P(1, 1) > 0.0);
+        CHECK(result.observer.P(0, 0) > 0.0);
+        CHECK(result.observer.P(1, 1) > 0.0);
     }
 
     TEST_CASE("runtime LQG regulates output-feedback plant to zero") {
@@ -78,7 +80,7 @@ TEST_SUITE("LQG") {
         const auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf});
         REQUIRE(result.success);
 
-        // Built straight from the result — exercises kf(result.kalman).
+        // Built straight from the result — exercises kf(result.observer).
         auto controller = LQG{result};
 
         ColVec x{1.0, 0.0}; // start displaced by 1 m
@@ -207,23 +209,23 @@ TEST_SUITE("LQG") {
         const auto rf = result.as<float>();
         CHECK(rf.success);
         CHECK(rf.K(0, 0) == doctest::Approx(static_cast<float>(result.K(0, 0))));
-        CHECK(rf.kalman.M(0, 0) == doctest::Approx(static_cast<float>(result.kalman.M(0, 0))));
+        CHECK(rf.observer.M(0, 0) == doctest::Approx(static_cast<float>(result.observer.M(0, 0))));
     }
 
-    TEST_CASE("lqgreg combines independent Kalman and LQR designs") {
-        const auto sys = make_plant();
-        const auto kf = design::kalman(sys, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1});
-        const auto lqr = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
+    TEST_CASE("an LQG design is its halves: the regulator's gain and design::kalman's filter") {
+        const auto                sys = make_plant();
+        const design::KalmanNoise noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        const auto                kf = design::kalman(sys, noise);
+        const auto                lqr = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
         REQUIRE(kf.success);
         REQUIRE(lqr.success);
 
-        const auto combined = design::lqg_from_parts(kf, lqr);
-        CHECK(combined.success);
-        CHECK(combined.status == design::DesignStatus::ok);
-        // The combined result reuses the inputs verbatim.
-        CHECK(combined.K(0, 0) == lqr.K(0, 0));
-        CHECK(combined.kalman.M(0, 0) == kf.M(0, 0));
-        CHECK(combined.Ts == kf.sys.Ts);
+        const auto lqg = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, noise);
+        CHECK(lqg.success);
+        CHECK(lqg.status == design::DesignStatus::ok);
+        CHECK(within_ulps(lqg.K, lqr.K, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(lqg.observer.M, kf.M, 64.0));
+        CHECK(lqg.Ts == kf.sys.Ts);
     }
 
     TEST_CASE("LQG uses designed steady-state L (not time-varying P)") {
@@ -236,15 +238,15 @@ TEST_SUITE("LQG") {
 
         auto controller = LQG{result};
         // Fixed gain matches design (the law's FixedGainObserver holds M).
-        CHECK(controller.estimator.gain()(0, 0) == doctest::Approx(result.kalman.M(0, 0)));
-        CHECK(controller.estimator.gain()(1, 0) == doctest::Approx(result.kalman.M(1, 0)));
+        CHECK(controller.estimator.gain()(0, 0) == doctest::Approx(result.observer.M(0, 0)));
+        CHECK(controller.estimator.gain()(1, 0) == doctest::Approx(result.observer.M(1, 0)));
 
         // One update applies that L: x̂⁺ = x̂ + L (y − C x̂) from zero state.
         const ColVec y{1.0};
         controller.update(y);
         const ColVec<2> xhat = controller.estimator.state();
-        CHECK(xhat[0] == doctest::Approx(result.kalman.M(0, 0) * 1.0));
-        CHECK(xhat[1] == doctest::Approx(result.kalman.M(1, 0) * 1.0));
+        CHECK(xhat[0] == doctest::Approx(result.observer.M(0, 0) * 1.0));
+        CHECK(xhat[1] == doctest::Approx(result.observer.M(1, 0) * 1.0));
     }
 
     TEST_CASE("LQGResult::to_ss matches step and regulates") {
@@ -258,7 +260,7 @@ TEST_SUITE("LQG") {
         REQUIRE(result.success);
 
         const auto ss = result.to_ss();
-        const auto direct = -(result.K * result.kalman.M);
+        const auto direct = -(result.K * result.observer.M);
         CHECK(ss.D(0, 0) == doctest::Approx(direct(0, 0)));
         CHECK(ss.Ts == doctest::Approx(sys.Ts));
 
@@ -302,11 +304,11 @@ TEST_SUITE("LQG") {
             {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}
         );
         static_assert(result.success);
-        static_assert(result.kalman.success);
+        static_assert(result.observer.success);
         CHECK(result.K(0, 0) != 0.0);
         CHECK(result.K(0, 1) != 0.0);
-        CHECK(result.kalman.M(0, 0) != 0.0);
-        CHECK(result.kalman.M(1, 0) != 0.0);
+        CHECK(result.observer.M(0, 0) != 0.0);
+        CHECK(result.observer.M(1, 0) != 0.0);
     }
 
     TEST_CASE("LQGResult::as<U>() conversion") {
@@ -327,7 +329,7 @@ TEST_SUITE("LQG") {
         static_assert(lqg_f.success);
         CHECK(lqg_f.success);
         CHECK(lqg_f.K(0, 0) != 0.0f);
-        CHECK(lqg_f.kalman.M(0, 0) != 0.0f);
+        CHECK(lqg_f.observer.M(0, 0) != 0.0f);
     }
 
     TEST_CASE("LQG deduces sizes and scalar from its design") {
@@ -372,13 +374,13 @@ TEST_SUITE("LQG") {
             float           offset{0.0f};
         };
         static constinit Axis axis{};
-        static_assert(std::is_same_v<Law<res, float>::Runtime, decltype(LQG{res.as<float>()})>);
+        static_assert(std::is_same_v<Law<res, float>::Dense, decltype(LQG{res.as<float>()})>);
         const LQG deduced{res.as<float>()};
         CHECK(axis.law.K(0, 0) == deduced.K(0, 0));
         CHECK(axis.law.K(0, 1) == deduced.K(0, 1));
 
         // A redesign at run time replaces a member of the runtime's type: a constexpr design's Law has its matrices in the type.
-        Law<res, float>::Runtime replaceable{res.as<float>()};
+        Law<res, float>::Dense replaceable{res.as<float>()};
         replaceable = LQG{design::state_feedback(
                               make_plant(), {.Q = Matrix<2, 2>::identity() * 10.0, .R = 0.1},
                               design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
@@ -395,7 +397,7 @@ TEST_SUITE("LQG status") {
         const auto refused = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-        CHECK(refused.kalman.status == design::DesignStatus::invalid_sample_time);
+        CHECK(refused.observer.status == design::DesignStatus::invalid_sample_time);
 
         //! Measuring velocity only leaves the position (a mode at z = 1) undetectable.
         auto blind = make_plant();
@@ -404,7 +406,6 @@ TEST_SUITE("LQG status") {
         CHECK_FALSE(undetectable.is_stable()); // a failed design reports no stable closed loop, even when its gain half succeeded
         CHECK_FALSE(undetectable.success);
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
-        CHECK(design::lqg_from_parts(undetectable.kalman, design::state_feedback(blind, {.Q = Matrix<2, 2>::identity(), .R = 1.0})).status == design::DesignStatus::not_detectable);
 
         constexpr auto ok = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
         static_assert(ok.success && ok.status == design::DesignStatus::ok && ok.Ts == 0.1);
@@ -424,14 +425,14 @@ TEST_SUITE("LQG status") {
         constexpr double                    Ts = 0.05;
 
         static constexpr auto res = design::state_feedback(continuous, Ts, w, noise);
-        static_assert(res.success && res.Ts == Ts && res.kalman.sys.Ts == Ts);
+        static_assert(res.success && res.Ts == Ts && res.observer.sys.Ts == Ts);
 
         //! Each half is its own sampled-data design.
         constexpr auto lqr_d = design::state_feedback(continuous, Ts, w);
         constexpr auto kf_d = design::kalman(continuous, Ts, noise);
-        static_assert(res.kalman.R == noise.measurement); // per-reading variance, no R/Ts
+        static_assert(res.observer.R == noise.measurement); // per-reading variance, no R/Ts
         static_assert(res.K == lqr_d.K);
-        static_assert(res.kalman.M == kf_d.M);
+        static_assert(res.observer.M == kf_d.M);
         CHECK(res.is_stable());
 
         //! It deploys (float, constant-initialized), and regulates the discretized plant.
@@ -441,7 +442,7 @@ TEST_SUITE("LQG status") {
         ColVec x{1.0, 0.0};
         for (int k = 0; k < 400; ++k) {
             const ColVec<1> u = law.step(ColVec<1>{x[0]});
-            x = res.kalman.sys.A * x + res.kalman.sys.B * u;
+            x = res.observer.sys.A * x + res.observer.sys.B * u;
         }
         CHECK(damp::abs(x[0]) < 1e-3);
         CHECK(damp::abs(x[1]) < 1e-3);
@@ -453,35 +454,5 @@ TEST_SUITE("LQG status") {
         CHECK(twice.status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(continuous, 0.0, w, noise).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(continuous, -Ts, w, noise).status == design::DesignStatus::invalid_sample_time);
-    }
-
-    TEST_CASE("lqg_from_parts refuses a continuous LQR or a Ts mismatch") {
-        const auto sys = make_plant();
-        const auto kf = design::kalman(sys, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1});
-        const auto lqr_d = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 1.0});
-        REQUIRE(kf.success);
-        REQUIRE(lqr_d.success);
-
-        const auto ok = design::lqg_from_parts(kf, lqr_d);
-        CHECK(ok.success);
-        CHECK(ok.status == design::DesignStatus::ok);
-
-        constexpr StateSpace continuous{
-            .A = Matrix{{0.0, 1.0}, {0.0, 0.0}},
-            .B = Matrix{{0.0}, {1.0}},
-            .C = Matrix{{1.0, 0.0}},
-        };
-        const auto lqr_c = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0});
-        REQUIRE(lqr_c.success); // CARE can succeed; LQG still cannot take it
-        CHECK(lqr_c.Ts == 0.0);
-        const auto refused_c = design::lqg_from_parts(kf, lqr_c);
-        CHECK_FALSE(refused_c.success);
-        CHECK(refused_c.status == design::DesignStatus::invalid_sample_time);
-
-        auto lqr_mis = lqr_d;
-        lqr_mis.Ts = sys.Ts * 2.0;
-        const auto refused_m = design::lqg_from_parts(kf, lqr_mis);
-        CHECK_FALSE(refused_m.success);
-        CHECK(refused_m.status == design::DesignStatus::invalid_sample_time);
     }
 }

@@ -23,10 +23,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -70,7 +72,7 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
         Matrix{{1.0, 0.1}, {0.0, 1.0}}, Matrix{{0.0}, {0.1}},
         Matrix{{1.0, 0.0}, {0.0, 1.0}}, Matrix{{1.0}}
     );
-    CHECK((res.K - gain.K).norm() == 0.0);
+    CHECK(within_ulps(res.K, gain.K, 64.0));                                             // two instantiations of one design: to rounding
     static_assert(!std::is_constructible_v<LQR<2, 1, double>, design::LQRResult<2, 1>>); // no runtime takes the bare gain
 
     auto ctrl = LQR{res}; // from the design

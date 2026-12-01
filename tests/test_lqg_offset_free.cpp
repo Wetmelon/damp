@@ -46,10 +46,10 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         constexpr auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{Matrix{{0.01, 0.0}, {0.0, 0.01}}, Matrix{{0.1}}, Matrix{{1.0}}}, design::InputDisturbance{});
         static_assert(result.success);
         static_assert(result.status == design::DesignStatus::ok);
-        static_assert(result.Ts == 0.1 && result.kalman.sys.Ts == 0.1); // the plant's, both halves
+        static_assert(result.Ts == 0.1 && result.observer.sys.Ts == 0.1); // the plant's, both halves
         CHECK(result.success);
         CHECK(result.K(0, 0) != 0.0);
-        CHECK(result.kalman.M(0, 0) != 0.0);
+        CHECK(result.observer.M(0, 0) != 0.0);
         CHECK(result.as<float>().status == design::DesignStatus::ok);
 
         //! A velocity held at r: [A−I, B; C, D] is singular (the first column is zero), so there is no unique target.
@@ -65,7 +65,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto refused = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::DisturbanceModel{.Bd = continuous.B});
+        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::CustomDisturbance{.Bd = continuous.B});
         CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
         //! The sample-time form takes the continuous plant only: a discrete one would be discretized twice.
@@ -131,7 +131,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         sys.B = disc->B.template block<4, 1>(0, 0);
         sys.Ts = Ts;
 
-        design::DisturbanceModel<4, 3, 1, 1> model{.outputs = {1}}; // hold the load position, output 1
+        design::CustomDisturbance<4, 3, 1, 1> model{.outputs = {1}}; // hold the load position, output 1
         model.Bd = disc->B.template block<4, 1>(0, 1);
         model.Cd(2, 0) = 1.0 / m;
 
@@ -210,7 +210,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
             design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.05}}, Matrix{{1.0}}},
-            design::DisturbanceModel{.Bd = sys.B} // the load at the input; the sensor reads the command alone
+            design::CustomDisturbance{.Bd = sys.B} // the load at the input; the sensor reads the command alone
         );
         REQUIRE(result.success);
 
@@ -273,15 +273,15 @@ TEST_CASE("lqg, lqgi and oflqg read a plant with no noise inputs as noise on eve
     constexpr auto by_full = design::state_feedback(full, lq, noise_d, design::InputDisturbance{});
     static_assert(by_bare.success);
     CHECK(by_bare.K == by_full.K);
-    CHECK(by_bare.kalman.M == by_full.kalman.M);
+    CHECK(by_bare.observer.M == by_full.observer.M);
 
     constexpr auto lqg_bare = design::state_feedback(bare, lq, noise);
     constexpr auto lqg_full = design::state_feedback(full, lq, noise);
     constexpr auto lqgi_bare = design::state_feedback(bare, lq, noise, integral);
     constexpr auto lqgi_full = design::state_feedback(full, lq, noise, integral);
     static_assert(lqg_bare.success && lqgi_bare.success);
-    CHECK(lqg_bare.kalman.M == lqg_full.kalman.M);
-    CHECK(lqgi_bare.kalman.M == lqgi_full.kalman.M);
+    CHECK(lqg_bare.observer.M == lqg_full.observer.M);
+    CHECK(lqgi_bare.observer.M == lqgi_full.observer.M);
 
     //! From the continuous plant with a delay, the noise braced at the call.
     constexpr StateSpace plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};

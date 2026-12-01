@@ -29,7 +29,7 @@ namespace damp {
  * @ingroup discrete_controllers
  * @brief The runtime of every LQ design, u = u* − K·(x̂ − x*) on the measured state or a filter's estimate: LQR, LQI, LQG, LQGI and OFLQG name its kinds
  *
- * Runs design::state_feedback, whichever options it took, with LQRWeights or Poles, and a gain K of
+ * Runs design::state_feedback, whichever options it took, with LQRWeights, Poles or a Gain, and a gain K of
  * its own: `StateFeedback law{res.as<float>()}` deduces the law from the result, and
  * `Law<kRes, float>` names it for a struct member. The options pick the kind, and each kind's name
  * is an alias of this type that takes only that kind's design, so `LQG law{res}` refuses an LQI's:
@@ -41,7 +41,7 @@ namespace damp {
  * | IntegralAction | LQI | x | the integrated outputs |
  * | KalmanNoise or ObserverPoles | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
  * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
- * | a filter and a disturbance spec | OFLQG | y | the controlled outputs, held through the target under d̂ |
+ * | a filter and a disturbance model | OFLQG | y | the controlled outputs, held through the target under d̂ |
  *
  * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), InputLimits,
  * InputRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the
@@ -59,9 +59,10 @@ namespace damp {
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
  * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time | always |
  * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K | always |
- * | K | the gain on [x; ξ] | always |
+ * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T>::Constant |
+ * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
  * | last_command(), applied() | the last command; the input the last predict used | the law keeps them: integrators, a filter or delay states |
- * | integral, tracking_time | the integrators; their back-calculation tracking time | NI > 0: LQI, LQGI |
+ * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
  * | estimator, state_estimate() | the FixedGainObserver with the design's fixed gain; x̂ | a filter: LQG, LQGI, OFLQG |
  * | target | the steady-state target | NZ > 0 (TrackedOutputs, OFLQG) or NM > 0 |
  * | disturbance_estimate() | d̂ | a disturbance model: OFLQG |
@@ -91,7 +92,7 @@ namespace damp {
  * taken about (x*, u*). With a measured disturbance the target is the steady state under the d
  * the tick takes too, and a filter takes d as a known input after u.
  *
- * A design with an InputDelay (NRU > 0) runs on [x; v(k−1); …; v(k−NRU)]. On the measured state
+ * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID)]. On the measured state
  * update takes the plant state, and the law holds the delay states: predict shifts the input
  * back_calculate recorded (else the last command) into them, so it runs every tick. A filter carries
  * them as states of its model, shifted by its own predict. x_ref is the plant's; the delay states'
@@ -121,26 +122,29 @@ namespace damp {
  * @tparam NY    Measured outputs (NX for a law without integrators or a filter)
  * @tparam Est   The filter: a FixedGainObserver, or NoEstimator for a measured state
  * @tparam NZ    Controlled outputs of the steady-state target: the size of r without integrators (0: none)
- * @tparam Store Where the matrices live: detail::HeldGains (members), or constants of the type (the Law of a `constexpr` design)
- * @tparam NRU   Input delay states per input of the law's model, NRU·NU after the plant's (0: none)
+ * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>) or constants of the type (Law<kRes, T>::Constant)
+ * @tparam NID   Input delay states per input of the law's model, NID·NU after the plant's (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
-struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO> {
-    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>; ///< The shared implementation
+template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO> {
+    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< The shared implementation
 
     constexpr StateFeedback() = default;
 
     /** @brief From a gain K on the measured state. */
     constexpr explicit StateFeedback(const Matrix<NU, NX, T>& K_)
-        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NRU == 0 && NM == 0 && !HO && !Store::constant)
+        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
         : Core(K_) {}
 
-    /** @brief From design::state_feedback, any options and any scalar: the gain, and the filter, integrators, target and limits the result carries. */
+    /**
+     * @brief From design::state_feedback, any options and any scalar: the gain, and the filter,
+     *        integrators, target and limits the result carries. On a `constexpr` design's
+     *        Law<kRes, T>::Constant store the matrices are the type's: it takes the limits only.
+     */
     template<detail::state_feedback_result R>
-        requires(!Store::constant)
     constexpr StateFeedback(const R& result) : Core(result) {} // NOLINT
 
     using Core::estimator;
@@ -330,20 +334,22 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     using Core::applied;
     using Core::back_calculate;
     using Core::disturbance_estimate;
+    using Core::gains;
     using Core::getK;
     using Core::last_command;
     using Core::limits;
     using Core::predict;
     using Core::reset;
+    using Core::set_gains;
     using Core::set_limits;
     using Core::state_estimate;
     using Core::valid;
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Kalman, T>, NZ, detail::HeldGains, NRU, NM, NDU, HO>;
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
+StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO>&)
+    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Observer, T>, NZ, detail::HeldGains, NID, NM, NDU, HO>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -359,12 +365,12 @@ concept runs_filter = estimator_traits<Est>::present;
 template<typename Est>
 concept estimates_disturbance = estimator_traits<Est>::ND > 0;
 
-/** @brief Every LQ design runs as StateFeedback: with members, or on the design's constants. */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO, typename T>
-struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>, T> {
-    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Kalman, T>, NZ, HeldGains, NRU, NM, NDU, HO>; ///< StateFeedback
+/** @brief Every LQ design runs as StateFeedback: on dense members, or on a store of the design's nonzeros. */
+template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, typename T>
+struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NM, NDU, HO>, T> {
+    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Observer, T>, NZ, HeldGains, NID, NM, NDU, HO>; ///< StateFeedback on dense members
     template<typename Est, typename Store>
-    using on_constants = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>; ///< StateFeedback on the design's constants
+    using on_store = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< StateFeedback with the filter @p Est on the store @p Store
 };
 
 } // namespace detail

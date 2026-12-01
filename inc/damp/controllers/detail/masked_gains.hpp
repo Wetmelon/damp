@@ -1,0 +1,443 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+// IWYU pragma: private
+
+/**
+ * @file masked_gains.hpp
+ * @brief The masked product a law's tick multiplies its matrices by: a compile-time mask of the
+ *        entries a store holds, sparse_mul folded over its set bits, and the stores on it, the
+ *        values members or constants of the type
+ *
+ * A `constexpr` design's Law takes its structure from the design: the entries of each matrix
+ * that are not exactly 0 (nonzero_mask). Every product with such a matrix is sparse_mul over that
+ * mask, which is expanded at compile time into a sum of the held entries' terms and nothing else.
+ * Three stores share it:
+ *
+ * | Store | Mask | Values |
+ * | --- | --- | --- |
+ * | `Law<kRes, T>::Dense` | every entry (a dense Matrix, whose product is the full mask's) | members: every entry |
+ * | `Law<kRes, T>` | nonzero_mask of the design's matrix | members: the held entries only (MaskedMatrix) |
+ * | `Law<kRes, T>::Constant` | the same | constants of the type, read as literals (ConstantMasked) |
+ *
+ * An entry off the mask is never written into the code. 0·x is NaN for an infinite x and the sum
+ * of −0 and +0 is +0, so a compiler may drop a term of a zero coefficient only under
+ * -ffinite-math-only and -fno-signed-zeros; a term that is not in the source needs no flag. A
+ * multiply by an exact 1 of a constant store needs none either: x·1 = x under IEEE rules, NaN
+ * and −0 included.
+ */
+
+#include "damp/backend.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/colvec.hpp"
+#include "damp/matrix/core.hpp"
+
+namespace damp {
+namespace detail {
+
+/**
+ * @brief Which entries of an R × C matrix a gain store holds: one flag per entry, by row
+ *
+ * A mask is a promise about structure. An entry it leaves out is exactly 0, so the masked
+ * product has no term for it and a store on it holds no number for it. A zero that comes from the
+ * model (decoupled axes, a chain of integrators, a delay state) stays a zero on any redesign on
+ * that model; a zero a weight happened to produce may not, and a store on the mask refuses a gain
+ * that needs it.
+ */
+template<size_t R, size_t C>
+struct GainMask {
+    damp::array<bool, ((R * C) > 0) ? (R * C) : 1> set{}; ///< By row: whether entry (r, c) is held
+
+    /** @brief Rows. */
+    [[nodiscard]] static constexpr size_t rows() { return R; }
+
+    /** @brief Columns. */
+    [[nodiscard]] static constexpr size_t cols() { return C; }
+
+    /** @brief Whether entry (@p r, @p c) is held. */
+    [[nodiscard]] constexpr bool operator()(size_t r, size_t c) const { return set[(r * C) + c]; }
+
+    /** @brief How many entries are held. */
+    [[nodiscard]] constexpr size_t count() const {
+        size_t n = 0;
+        for (size_t i = 0; i < R * C; ++i) {
+            n += set[i] ? size_t{1} : size_t{0};
+        }
+        return n;
+    }
+
+    /** @brief Every entry held: a dense matrix's mask. */
+    [[nodiscard]] static constexpr GainMask full() {
+        GainMask m{};
+        for (size_t i = 0; i < R * C; ++i) {
+            m.set[i] = true;
+        }
+        return m;
+    }
+};
+
+/**
+ * @brief The entries of @p M that are not exactly 0: the structure a `constexpr` design's Law
+ *        takes from that matrix. A −0 is 0; an entry of 1e-20 is held like any other.
+ *
+ * @tparam M A Matrix with static storage, usable in constant expressions
+ */
+template<const auto& M>
+inline constexpr auto nonzero_mask = [] {
+    using Stored = damp::remove_cvref_t<decltype(M)>;
+    using Value = typename Stored::value_type;
+    GainMask<Stored::rows(), Stored::cols()> mask{};
+    for (size_t r = 0; r < Stored::rows(); ++r) {
+        for (size_t c = 0; c < Stored::cols(); ++c) {
+            mask.set[(r * Stored::cols()) + c] = M(r, c) != Value{0};
+        }
+    }
+    return mask;
+}();
+
+/** @brief Every entry of an R × C matrix held: the dense product as a masked one. */
+template<size_t R, size_t C>
+inline constexpr GainMask<R, C> full_mask = GainMask<R, C>::full();
+
+/** @brief How many entries @p Mask holds: the values a store on it keeps. */
+template<const auto& Mask>
+inline constexpr size_t mask_count = Mask.count();
+
+/**
+ * @brief The index map of @p Mask: its held entries numbered by row, then by column, the order a
+ *        store keeps their values in
+ *
+ * Row r's slots are row_begin[r] … row_begin[r + 1] − 1, in column order; col[k] is the column of
+ * slot k; slot[r·C + c] is the slot of entry (r, c), or the count for an entry it does not hold.
+ */
+template<const auto& Mask>
+inline constexpr auto mask_layout = [] {
+    using MaskType = damp::remove_cvref_t<decltype(Mask)>;
+    constexpr size_t NR = MaskType::rows();
+    constexpr size_t NC = MaskType::cols();
+    constexpr size_t N = Mask.count();
+    struct Layout {
+        damp::array<size_t, NR + 1>                          row_begin{};
+        damp::array<size_t, (N > 0) ? N : 1>                 col{};
+        damp::array<size_t, ((NR * NC) > 0) ? (NR * NC) : 1> slot{};
+    };
+    Layout out{};
+    size_t k = 0;
+    for (size_t r = 0; r < NR; ++r) {
+        out.row_begin[r] = k;
+        for (size_t c = 0; c < NC; ++c) {
+            if (Mask(r, c)) {
+                out.col[k] = c;
+                out.slot[(r * NC) + c] = k;
+                ++k;
+            } else {
+                out.slot[(r * NC) + c] = N;
+            }
+        }
+    }
+    out.row_begin[NR] = k;
+    return out;
+}();
+
+/** @brief The held entries of row @p R of @p Mask in its first @p NCol columns: a prefix of the row's slots, which are in column order. */
+template<const auto& Mask, size_t R, size_t NCol>
+inline constexpr size_t mask_row_leading = [] {
+    size_t n = 0;
+    for (size_t k = mask_layout<Mask>.row_begin[R]; k < mask_layout<Mask>.row_begin[R + 1]; ++k) {
+        n += (mask_layout<Mask>.col[k] < NCol) ? size_t{1} : size_t{0};
+    }
+    return n;
+}();
+
+/**
+ * @brief A store's values held as members: one number per entry its mask holds, by row, and no
+ *        storage at all for a mask that holds none
+ */
+template<const auto& Mask, typename T, size_t N = mask_count<Mask>>
+struct MaskValues {
+    static constexpr bool constant = false; ///< The values are members: a set_gains replaces them
+    damp::array<T, N>     values{};         ///< The held entries, by row, then by column
+};
+
+/** @brief No entry held: nothing to store (an all-zero matrix, a feedthrough D = 0). */
+template<const auto& Mask, typename T>
+struct MaskValues<Mask, T, 0> {
+    static constexpr bool constant = false; ///< The values are members, of which there are none
+};
+
+/**
+ * @brief A store's values as constants of the type: @p V's entries, which the product reads as
+ *        literals. No storage, and nothing to set.
+ *
+ * @tparam V An array with static storage, usable in constant expressions: the held entries, by row
+ */
+template<const auto& V>
+struct ConstantMaskValues {
+    static constexpr bool        constant = true; ///< The values are the type's
+    static constexpr const auto& all = V;         ///< Every held entry, for a read at a run-time index
+
+    /** @brief Held entry @p K, a constant expression. */
+    template<size_t K>
+    static constexpr auto entry = V[K];
+};
+
+/** @brief Held entry @p K of a store's values: a constant expression on a constant store, a member's load otherwise. */
+template<size_t K, typename Values>
+[[nodiscard, gnu::always_inline]] constexpr auto mask_value_at(const Values& v) {
+    if constexpr (Values::constant) {
+        static_cast<void>(v);
+        return Values::template entry<K>;
+    } else {
+        return v.values[K];
+    }
+}
+
+/**
+ * @brief Row @p R of the masked matrix whose held values are @p v, times @p x, over its first
+ *        @p NCol columns: the sum of the held entries' terms in column order, with no term for any
+ *        other entry and no initial zero. A row that holds none is 0, whatever @p x holds.
+ */
+template<const auto& Mask, size_t R, size_t NCol, typename Values, size_t N, typename T>
+[[nodiscard, gnu::always_inline]] constexpr T masked_row_times(const Values& v, const ColVec<N, T>& x) {
+    constexpr size_t begin = mask_layout<Mask>.row_begin[R];
+    return [&]<size_t... I>(damp::index_sequence<I...>) __attribute__((always_inline)) -> T {
+        if constexpr (sizeof...(I) == 0) {
+            static_cast<void>(v);
+            static_cast<void>(x);
+            return T{0};
+        } else {
+            return (... + (mask_value_at<begin + I>(v) * x[mask_layout<Mask>.col[begin + I]]));
+        }
+    }(damp::make_index_sequence<mask_row_leading<Mask, R, NCol>>{});
+}
+
+/**
+ * @brief The masked product: the matrix on @p Mask, its held entries' values @p v, times @p x
+ *
+ * Each row is the sum of its held entries' terms, expanded at compile time over the mask's set
+ * bits, so an entry the mask leaves out is no code: no load, no multiply, no add, under any
+ * floating-point flags. A row that holds none is exactly 0, even where @p x has an ∞ or a NaN in
+ * the columns it does not hold. Each store has a constant index, so a small result stays in
+ * registers.
+ *
+ * @tparam Mask The mask, with static storage (nonzero_mask, full_mask)
+ * @param v The held entries' values, by row: a MaskValues (members) or a ConstantMaskValues
+ * @param x The vector, one entry per column
+ */
+template<const auto& Mask, typename Values, size_t N, typename T>
+[[nodiscard, gnu::always_inline]] constexpr ColVec<damp::remove_cvref_t<decltype(Mask)>::rows(), T> sparse_mul(const Values& v, const ColVec<N, T>& x) {
+    using MaskType = damp::remove_cvref_t<decltype(Mask)>;
+    static_assert(N == MaskType::cols(), "The masked product takes a vector with one entry per column.");
+    ColVec<MaskType::rows(), T> out{};
+    [&]<size_t... R>(damp::index_sequence<R...>) __attribute__((always_inline)) {
+        ((out[R] = masked_row_times<Mask, R, N>(v, x)), ...);
+    }(damp::make_index_sequence<MaskType::rows()>{});
+    return out;
+}
+
+/**
+ * @brief The masked product of the leading @p NRow × @p NCol block: sparse_mul over the held
+ *        entries in the first @p NRow rows and @p NCol columns only (an observer's model on the
+ *        law's states, without the disturbance's)
+ */
+template<size_t NRow, size_t NCol, const auto& Mask, typename Values, typename T>
+[[nodiscard, gnu::always_inline]] constexpr ColVec<NRow, T> sparse_mul_leading(const Values& v, const ColVec<NCol, T>& x) {
+    using MaskType = damp::remove_cvref_t<decltype(Mask)>;
+    static_assert(NRow <= MaskType::rows() && NCol <= MaskType::cols(), "The leading block is inside the matrix.");
+    ColVec<NRow, T> out{};
+    [&]<size_t... R>(damp::index_sequence<R...>) __attribute__((always_inline)) {
+        ((out[R] = masked_row_times<Mask, R, NCol>(v, x)), ...);
+    }(damp::make_index_sequence<NRow>{});
+    return out;
+}
+
+/**
+ * @brief A matrix on a compile-time mask: the values of the entries it holds, and nothing for the
+ *        others, which are exactly 0
+ *
+ * The store of a `constexpr` design's Law: Law<kRes, T> holds the values as members (the default
+ * @p Values, MaskValues), which a set_gains replaces with any matrix that fits(); Law<kRes, T>::Constant
+ * holds them as constants of the type (ConstantMaskValues, ConstantMasked). Its product with a
+ * vector is sparse_mul over the mask. There is deliberately no `value_type`, so the dense
+ * `operator*` for MatrixLike operands cannot pick this up: a product is the masked one or it does
+ * not compile.
+ *
+ * @tparam Mask   The mask (GainMask), with static storage
+ * @tparam T      Scalar
+ * @tparam Values Where the held values live: MaskValues (members) or ConstantMaskValues
+ */
+template<const auto& Mask, typename T, typename Values = MaskValues<Mask, T>>
+struct MaskedMatrix {
+    using MaskType = damp::remove_cvref_t<decltype(Mask)>; ///< The mask's type
+    using Scalar = T;                                      ///< The scalar
+
+    static constexpr size_t NR = MaskType::rows();       ///< Rows
+    static constexpr size_t NC = MaskType::cols();       ///< Columns
+    static constexpr size_t NV = mask_count<Mask>;       ///< Held entries: the values stored
+    static constexpr bool   constant = Values::constant; ///< The values are constants of the type
+
+    [[no_unique_address]] Values values{}; ///< The held entries' values, by row, then by column
+
+    constexpr MaskedMatrix() = default;
+
+    /**
+     * @brief From @p m: its held entries. An entry of @p m off the mask has no place: one that is
+     *        not 0 does not compile when constant-evaluated, and is left out at run time (check
+     *        fits() first, as set_gains does).
+     */
+    constexpr explicit MaskedMatrix(const Matrix<NR, NC, T>& m)
+        requires(!Values::constant)
+    {
+        for (size_t r = 0; r < NR; ++r) {
+            for (size_t c = 0; c < NC; ++c) {
+                if constexpr (NV > 0) {
+                    if (Mask(r, c)) {
+                        values.values[mask_layout<Mask>.slot[(r * NC) + c]] = m(r, c);
+                        continue;
+                    }
+                }
+                if (m(r, c) != T{0} && damp::is_constant_evaluated()) {
+                    ::damp::detail::refuse_initializer_overflow(); // an entry the mask has no place for
+                }
+            }
+        }
+    }
+
+    /** @brief Rows. */
+    [[nodiscard]] static constexpr size_t rows() { return NR; }
+
+    /** @brief Columns. */
+    [[nodiscard]] static constexpr size_t cols() { return NC; }
+
+    /** @brief Whether entry (@p r, @p c) is held: off the mask it is exactly 0. */
+    [[nodiscard]] static constexpr bool held(size_t r, size_t c) { return Mask(r, c); }
+
+    /**
+     * @brief Whether @p m can be stored here: every entry finite (damp::isfinite, on the bits) and
+     *        every entry off the mask exactly 0
+     */
+    [[nodiscard]] static constexpr bool fits(const Matrix<NR, NC, T>& m) {
+        for (size_t r = 0; r < NR; ++r) {
+            for (size_t c = 0; c < NC; ++c) {
+                if (!damp::isfinite(m(r, c)) || (!Mask(r, c) && m(r, c) != T{0})) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** @brief One entry: its value, or 0 off the mask. */
+    [[nodiscard]] constexpr T operator()(size_t r, size_t c) const {
+        if constexpr (NV == 0) {
+            static_cast<void>(r);
+            static_cast<void>(c);
+            return T{0};
+        } else {
+            if (!Mask(r, c)) {
+                return T{0};
+            }
+            const size_t k = mask_layout<Mask>.slot[(r * NC) + c];
+            if constexpr (Values::constant) {
+                return Values::all[k];
+            } else {
+                return values.values[k];
+            }
+        }
+    }
+
+    /** @brief The whole matrix, dense: zeros off the mask. */
+    [[nodiscard]] constexpr Matrix<NR, NC, T> to_matrix() const {
+        Matrix<NR, NC, T> m{};
+        for (size_t r = 0; r < NR; ++r) {
+            for (size_t c = 0; c < NC; ++c) {
+                m(r, c) = (*this)(r, c);
+            }
+        }
+        return m;
+    }
+
+    /** @brief The masked product: the held entries' terms and nothing else (sparse_mul). */
+    [[nodiscard, gnu::always_inline]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return sparse_mul<Mask>(values, x); }
+
+    /** @brief The leading @p R × @p C block times @p x, over its held entries (sparse_mul_leading). */
+    template<size_t R, size_t C>
+    [[nodiscard, gnu::always_inline]] constexpr ColVec<R, T> leading_times(const ColVec<C, T>& x) const {
+        return sparse_mul_leading<R, C, Mask>(values, x);
+    }
+};
+
+/** @brief The held entries of @p M, by row, then by column: the values of its constant store. */
+template<const auto& M>
+inline constexpr auto nonzero_values = [] {
+    using Stored = damp::remove_cvref_t<decltype(M)>;
+    using Value = typename Stored::value_type;
+    constexpr size_t                    N = mask_count<nonzero_mask<M>>;
+    damp::array<Value, (N > 0) ? N : 1> out{};
+    size_t                              k = 0;
+    for (size_t r = 0; r < Stored::rows(); ++r) {
+        for (size_t c = 0; c < Stored::cols(); ++c) {
+            if (M(r, c) != Value{0}) {
+                out[k] = M(r, c);
+                ++k;
+            }
+        }
+    }
+    return out;
+}();
+
+/** @brief Law<kRes, T>'s store of the design's matrix @p M: its nonzero entries, as members. */
+template<const auto& M>
+using MaskedOf = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type>;
+
+/** @brief Law<kRes, T>::Constant's store of the design's matrix @p M: its nonzero entries, as constants of the type. */
+template<const auto& M>
+using ConstantMasked = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantMaskValues<nonzero_values<M>>>;
+
+/** @brief Whether @p S is a masked store (MaskedMatrix). */
+template<typename S>
+inline constexpr bool is_masked_matrix = false;
+
+/** @brief A MaskedMatrix. */
+template<const auto& Mask, typename T, typename Values>
+inline constexpr bool is_masked_matrix<MaskedMatrix<Mask, T, Values>> = true;
+
+/** @brief A store as the dense matrix it is: a Matrix itself. */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr const Matrix<R, C, T>& dense_of(const Matrix<R, C, T>& m) {
+    return m;
+}
+
+/** @brief A store as the dense matrix it is: a masked store's to_matrix(). */
+template<const auto& Mask, typename T, typename Values>
+[[nodiscard]] constexpr auto dense_of(const MaskedMatrix<Mask, T, Values>& m) {
+    return m.to_matrix();
+}
+
+/** @brief Whether @p m can be stored in the store @p S: every entry finite, and on a masked store every entry off its mask exactly 0. */
+template<typename S, size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool store_admits(const Matrix<R, C, T>& m) {
+    if constexpr (is_masked_matrix<S>) {
+        return S::fits(m);
+    } else {
+        return mat::all_of(m, [](T v) { return damp::isfinite(v); });
+    }
+}
+
+/** @brief The leading @p R × @p C block of a dense @p m times @p x. */
+template<size_t R, size_t C, size_t NR, size_t NC, typename T>
+[[nodiscard]] constexpr ColVec<R, T> leading_times(const Matrix<NR, NC, T>& m, const ColVec<C, T>& x) {
+    return ColVec<R, T>(m.template block<R, C>(0, 0) * x);
+}
+
+/** @brief The leading @p R × @p C block of a masked @p m times @p x, over its held entries. */
+template<size_t R, size_t C, const auto& Mask, typename T, typename Values>
+[[nodiscard, gnu::always_inline]] constexpr ColVec<R, T> leading_times(const MaskedMatrix<Mask, T, Values>& m, const ColVec<C, T>& x) {
+    return m.template leading_times<R, C>(x);
+}
+
+} // namespace detail
+} // namespace damp

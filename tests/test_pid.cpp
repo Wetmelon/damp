@@ -19,10 +19,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 // A mode stores only its own terms: the integral's and the derivative's members take no space where the tick does not compute them.
 static_assert(sizeof(PController<float>) < sizeof(PIController<float>) && sizeof(PController<float>) < sizeof(PDController<float>));
@@ -35,12 +37,6 @@ static_assert(sizeof(PIController<float>) < sizeof(PIDController<float>) && size
  */
 
 namespace {
-
-/// |a − b| within a few ulps of @p scale: two inlined copies of a formula may round apart (FMA contraction).
-template<typename T>
-bool within_ulps(T a, T b, T scale, T ulps = T{8}) {
-    return damp::abs(a - b) <= ulps * eps<T>() * (scale + damp::abs(a) + damp::abs(b));
-}
 
 /// The runtime's gains @p g at @p Ts with the limits @p lim: design::pid of gains you have, every option it takes.
 template<typename T>
@@ -146,15 +142,15 @@ TEST_SUITE("PID handover") {
         pid.track(u, r, y);
         pi.track(u, r, y);
         const T scale = damp::abs(g.Kp * ((g.b * r) - y)) + damp::abs(pid.integral()) + damp::abs(pid.derivative());
-        CHECK(within_ulps(pid.step(r, y), u, scale));
-        CHECK(within_ulps(pi.step(r, y), u, scale));
+        CHECK(within_ulps(pid.step(r, y), u, T{8}, scale));
+        CHECK(within_ulps(pi.step(r, y), u, T{8}, scale));
 
         //! At a measured dt the same: exact for a next tick of the same dt.
         PIDController<T> measured{res};
         const T          dt = static_cast<T>(0.013);
         (void)measured.step(r, T{0}, dt);
         measured.track(u, r, y, dt);
-        CHECK(within_ulps(measured.step(r, y, dt), u, scale));
+        CHECK(within_ulps(measured.step(r, y, dt), u, T{8}, scale));
     }
 
     TEST_CASE("PD: P + filtered D; track has nothing to preload and keeps the derivative current") {
@@ -287,7 +283,7 @@ TEST_SUITE("PID tick") {
             const T ud = fixed.step(r, y);
             const T uc = measured.step(r, y, Ts);
             clamped += (damp::abs(ud) >= T{10}) ? 1 : 0;
-            CHECK(within_ulps(ud, uc, damp::abs(fixed.integral()) + damp::abs(fixed.derivative()) + T{1}, T{64}));
+            CHECK(within_ulps(ud, uc, T{64}, damp::abs(fixed.integral()) + damp::abs(fixed.derivative()) + T{1}));
         }
         CHECK(clamped > 0);
     }
@@ -639,12 +635,12 @@ TEST_SUITE("PID limits") {
                 ++clamped;
                 const T I = law.integral();
                 law.back_calculate(u_sat, u_ff);
-                CHECK(within_ulps(law.integral() - I, (Ts / static_cast<T>(0.1)) * (u_sat - (u + u_ff)), u_lim));
+                CHECK(within_ulps(law.integral() - I, (Ts / static_cast<T>(0.1)) * (u_sat - (u + u_ff)), T{8}, u_lim));
             }
             if (um_sat != um + u_ff) {
                 const T I = measured.integral();
                 measured.back_calculate(um_sat, u_ff);
-                CHECK(within_ulps(measured.integral() - I, (dt / static_cast<T>(0.1)) * (um_sat - (um + u_ff)), u_lim));
+                CHECK(within_ulps(measured.integral() - I, (dt / static_cast<T>(0.1)) * (um_sat - (um + u_ff)), T{8}, u_lim));
             }
             y += Ts * (u_sat - y); // first-order plant
         }
@@ -678,8 +674,8 @@ TEST_SUITE("PID limits") {
             const T u_old = old.tick(r, y);
             const T u = pi.step(r, y);
             clamped += (damp::abs(u) >= T{1}) ? 1 : 0;
-            CHECK(within_ulps(u, u_old, damp::abs(old.I) + T{1}, T{64}));
-            CHECK(within_ulps(pi.integral(), old.I, T{1}, T{64}));
+            CHECK(within_ulps(u, u_old, T{64}, damp::abs(old.I) + T{1}));
+            CHECK(within_ulps(pi.integral(), old.I, T{64}, T{1}));
             y += Ts * (u - y);
         }
         CHECK(clamped > 50);
@@ -777,18 +773,18 @@ struct Axis {
 TEST_SUITE("PID Law") {
     TEST_CASE("Law<kRes, float> deploys a constexpr design in the narrowest mode its gains need, its gains members") {
         //! The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, and the Law is
-        //! the runtime of that mode with its gains members. ::Runtime is the full PID, which any PID
+        //! the runtime of that mode with its gains members. ::Dense is the full PID, which any PID
         //! design fits; a design made at start-up has no structure, so its Law is the full PID too.
         static_assert(std::is_base_of_v<PIController<float>, Law<kPI, float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kPID, float>>);
         static_assert(std::is_base_of_v<PDController<float>, Law<kPD, float>>);
         static_assert(std::is_base_of_v<PController<float>, Law<kP, float>>);
-        static_assert(std::is_same_v<Law<kPI, float>::Runtime, PIDController<float>>);
-        static_assert(std::is_same_v<Law<kP, float>::Runtime, PIDController<float>>);
+        static_assert(std::is_same_v<Law<kPI, float>::Dense, PIDController<float>>);
+        static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
-        static_assert(std::is_same_v<Law<kAtStart, float>::Runtime, PIDController<float>>); // not constexpr: the full law
+        static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Runtime)); // no derivative memory or gains
+        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
         static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
         //! Law is constant_design_runs, which refuses it.
@@ -827,8 +823,8 @@ TEST_SUITE("PID Law") {
         lim.input.upper(0) = 0.5f;
         CHECK(axis.law.set_limits(lim));
         CHECK(axis.law.step(10.0f, 0.0f) == 0.5f);
-        //! A retune that adds a term is the Runtime, the full PID: built from the Law, its state carried over.
-        Law<kPI, float>::Runtime full{axis.law};
+        //! A retune that adds a term is the ::Dense, the full PID: built from the Law, its state carried over.
+        Law<kPI, float>::Dense full{axis.law};
         CHECK(full.valid());
         CHECK(full.integral() == axis.law.integral());
         CHECK(full.limits().input.upper(0) == 0.5f);
@@ -870,7 +866,7 @@ TEST_SUITE("PID Law") {
         //! Its state carries over to the default Law's runtime and to the full one.
         const PIController<float> copied{law};
         CHECK(copied.integral() == law.integral());
-        const Law<kPI, float>::Runtime full{law};
+        const Law<kPI, float>::Dense full{law};
         CHECK(full.integral() == law.integral());
         CHECK(full.gains().Kp == 2.0f);
     }

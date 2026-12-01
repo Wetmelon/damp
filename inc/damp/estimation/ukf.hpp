@@ -56,7 +56,8 @@ namespace damp {
  * @f$\lambda = \alpha^2 (n + \kappa) - n@f$ sets the spread of the sigma
  * points about the mean.
  *
- * - @p alpha — spread of the sigma points (typically small, e.g. 1e-3).
+ * - @p alpha — spread of the sigma points: 1e-3 is the double-precision recipe, and the float
+ *   default is 0.5 (UnscentedParams::alpha says why).
  * - @p beta  — prior-distribution knowledge; @p beta = 2 is optimal for
  *   Gaussians.
  * - @p kappa — secondary scaling, usually 0 or @f$3 - n@f$.

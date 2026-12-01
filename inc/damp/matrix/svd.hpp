@@ -348,14 +348,14 @@ template<size_t P, size_t Q, typename T>
  * @param A Input matrix (any shape).
  * @return SVDResult with unitary U (M×M), descending singular values, unitary
  *         V (N×N). Wide inputs (M < N) are handled by decomposing Aᴴ internally.
- *         A NaN or ±Inf entry returns success = false with every factor NaN; so does a
- *         singular value above the largest value of T, which is then not finite.
+ *         A NaN or ±Inf entry returns success = false with every factor zero; a singular
+ *         value above the largest value of T returns success = false too, that value not
+ *         finite. success is the test: no NaN marks a failure.
  *
  * @note Compare with MATLAB®'s [U, S, V] = svd(A).
  */
 template<size_t M, size_t N, typename T>
 [[nodiscard]] constexpr SVDResult<M, N, T> svd(const Matrix<M, N, T>& A) {
-    using real_t = scalar_type_t<T>;
     const bool finite = mat::all_of(A, [](const T& v) {
         if constexpr (damp::is_floating_point_v<T>) {
             return damp::isfinite(v);
@@ -364,12 +364,9 @@ template<size_t M, size_t N, typename T>
         }
     });
     if (!finite) {
-        // The sweeps would zero a NaN column and report plausible singular values.
-        SVDResult<M, N, T> out{};
-        out.singular_U.fill(T{damp::numeric_limits<real_t>::quiet_NaN()});
-        out.singular_values.fill(damp::numeric_limits<real_t>::quiet_NaN());
-        out.singular_V.fill(T{damp::numeric_limits<real_t>::quiet_NaN()});
-        return out;
+        // The sweeps would zero a NaN column and report plausible singular values. The result
+        // stays zero: a quiet_NaN() fill is poison under clang's -ffinite-math-only, and read 0.
+        return SVDResult<M, N, T>{};
     }
     if constexpr (M >= N) {
         return detail::jacobi_svd_tall<M, N, T>(A);
