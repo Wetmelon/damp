@@ -16,9 +16,11 @@
 #include "delay_state_form.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -220,8 +222,8 @@ TEST_SUITE("Input delay") {
         const StateSpace single{.A = {{0.0F, 1.0F}, {0.0F, 0.0F}}, .B = {{0.0F}, {1.0F}}, .C = {{1.0F, 0.0F}}};
         const auto       model = discretize(single, 0.01F, InputDelay<2>{0.015F}); // a double delay on a float plant
         REQUIRE(model.has_value());
-        CHECK(model->A(0, 3) != 0.0F); // a fraction past one whole sample reads the second delay state
-        CHECK(model->A(0, 3) == discretize(single, 0.01F, InputDelay<2, float>{0.015F})->A(0, 3));
+        CHECK(model->A(0, 3) != 0.0F);                                                                               // a fraction past one whole sample reads the second delay state
+        CHECK(within_ulps(model->A(0, 3), discretize(single, 0.01F, InputDelay<2, float>{0.015F})->A(0, 3), 64.0F)); // two calls of one discretization: to rounding
     }
 
     TEST_CASE("InputDelay<N> against the delay-state form, built apart from discretize") {

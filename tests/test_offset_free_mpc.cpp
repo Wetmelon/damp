@@ -5,7 +5,7 @@
 
 /**
  * @file test_offset_free_mpc.cpp
- * @brief Offset-free MPC: design::mpc with a KalmanNoise and a disturbance spec with KalmanNoise and a disturbance spec, run as OFMPC from the
+ * @brief Offset-free MPC: design::mpc with a KalmanNoise and a disturbance model, run as OFMPC from the
  *        output measurement alone.
  */
 
@@ -31,8 +31,10 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -133,7 +135,7 @@ TEST_CASE("the disturbance limit clamps OFMPC's disturbance estimate, and moves 
     CHECK(controller.estimator.disturbance_estimate()(0) == doctest::Approx(0.05).epsilon(1e-12));
 }
 
-TEST_CASE("OutputLimits index the plant's outputs; a disturbance spec's list is the outputs r holds") {
+TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is the outputs r holds") {
     //! Three readings (two positions and the first axis's speed), the positions held offset-free:
     //! InputDisturbance{{0, 2}} holds readings 0 and 2 at r, and the QP weighs and bounds every
     //! reading, so OutputLimits' index 2 is reading 2. Before the weights covered every output they
@@ -147,15 +149,14 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance spec's list is 
         .Ts = Ts,
     };
     design::MPCWeights<2, 3> w{.Qy = diag(1.0, 0.0, 1.0)}; // the speed unweighted, as when the weights were on the listed outputs alone
-    w.Qy_terminal = w.Qy;
     w.Rdu = Matrix<2, 2>::identity() * 0.1;
     const design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
     const design::KalmanNoise    noise{.process = Matrix<4, 4>::identity() * 0.01, .measurement = Matrix<3, 3>::identity() * 0.001, .disturbance = Matrix<2, 2>::identity() * 0.01};
     const design::OutputLimits   second{.outputs = {2}, .upper = {0.4}};
     const design::OutputLimits   both{.outputs = {0, 2}, .lower = {-big, -big}, .upper = {big, 0.4}};
 
-    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{{0, 2}}, second);
-    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{{0, 2}});
+    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{{0, 2}}, second, design::TerminalWeight{}); // the plain cost y_lim's commands were recorded on
+    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{{0, 2}}, design::TerminalWeight{});
     REQUIRE(a.success);
     REQUIRE(b.success);
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == (2 * 8) + (2 * 12) && std::remove_cvref_t<decltype(b.mpc)>::NI == (2 * 8) + (2 * 12 * 2));
@@ -334,7 +335,7 @@ TEST_CASE("offset-free mpc is constexpr") {
     constexpr auto art = offset_free<3, 3>({});
     static_assert(art.success);
     static_assert(art.status == design::DesignStatus::ok);
-    static_assert(art.kalman.sys.Ts == Ts); // the plant's, not an invented sample time
+    static_assert(art.observer.sys.Ts == Ts); // the plant's, not an invented sample time
 }
 
 TEST_CASE("a continuous plant is refused by the discrete form; continuous plant + Ts designs at Ts") {
@@ -343,7 +344,7 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     const auto refused = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::InputDisturbance{});
     CHECK_FALSE(refused.success);
     CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-    const auto refused_model = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::DisturbanceModel{.Bd = continuous.B});
+    const auto refused_model = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::CustomDisturbance{.Bd = continuous.B});
     CHECK_FALSE(refused_model.success);
     CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
@@ -352,7 +353,7 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     const auto                                  sampled = design::mpc<10, 4>(di, 0.1, {}, kUnitNoise, design::InputDisturbance{});
     CHECK(sampled.success);
     CHECK(sampled.status == design::DesignStatus::ok);
-    CHECK(sampled.kalman.sys.Ts == 0.1);
+    CHECK(sampled.observer.sys.Ts == 0.1);
     StateSpace<2, 1, 1, double, 2, 1> discrete{};
     discrete.A = discretize(di, 0.1)->A;
     discrete.B = discretize(di, 0.1)->B;
@@ -385,7 +386,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
     //! ended Degenerate on 18 of the 600 ticks from 1.5 and on 22 from 5: a row met through the
     //! slack alone lies at a sine of 2·10⁻⁴ from the active normals (qp.hpp).
     design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
     const auto                 art = offset_free<30, 10>(move_weight(0.01), limits, kUnitNoise, moves, design::OutputLimits{.outputs = {0}, .lower = {-0.5}, .upper = {0.5}});
     REQUIRE(art.success);
     constexpr double load = 0.3; // unknown to the controller
@@ -485,15 +486,14 @@ struct CompliantDrive {
 design::MPCWeights<1, 3> load_weights() {
     design::MPCWeights<1, 3> w{};
     w.Qy = diag(0.0, 0.0, 1.0e6);
-    w.Qy_terminal = diag(0.0, 0.0, 1.0); // that design's terminal weight, MPCWeights<1, 1>'s default
     w.Rdu = 1.0;
     return w;
 }
 
 
 /// The load force where it acts, felt by the accelerometer; the load position (row 2) held.
-design::DisturbanceModel<4, 3, 1, 1> load_force_model(const CompliantDrive& plant) {
-    return design::DisturbanceModel{.Bd = plant.G_load, .Cd = plant.Cd_load, .outputs = {2}};
+design::CustomDisturbance<4, 3, 1, 1> load_force_model(const CompliantDrive& plant) {
+    return design::CustomDisturbance{.Bd = plant.G_load, .Cd = plant.Cd_load, .outputs = {2}};
 }
 
 /// The estimator's noise on the drive: the encoder exact, the accelerometer noisy, the load position unread.
@@ -540,7 +540,7 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
 TEST_CASE("offset-free MPC with a general disturbance model honours the input and rate limits") {
     const CompliantDrive       plant;
     design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.05}, .upper = {0.05}};
+    design::InputRateLimits<1> moves{.lower = {-0.05 / CompliantDrive::Ts}, .upper = {0.05 / CompliantDrive::Ts}}; // 0.05 a tick
     const auto                 art = design::mpc<40, 8>(plant.sys, load_weights(), limits, moves, drive_noise(), load_force_model(plant));
     REQUIRE(art.success);
 
@@ -567,7 +567,7 @@ TEST_CASE("offset-free MPC with a general disturbance model honours the input an
 TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like the active-set default") {
     // A held input of 2.0 outside |u| <= 0.5, which |Δu| <= 0.1 cannot reach in one move.
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.1}, .upper = {0.1}};
+    design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
     const auto                 art = offset_free<15, 5>(move_weight(0.05), limits, kUnitNoise, moves, design::QPIterations{20000});
     REQUIRE(art.success);
 
@@ -598,20 +598,20 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
 
 TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = y") {
     const auto by_spec = offset_free<10, 4>(move_weight(0.05));
-    const auto by_model = design::mpc<10, 4>(double_integrator, move_weight(0.05), kUnitNoise, design::DisturbanceModel{.Bd = double_integrator.B});
+    const auto by_model = design::mpc<10, 4>(double_integrator, move_weight(0.05), kUnitNoise, design::CustomDisturbance{.Bd = double_integrator.B});
     static_assert(std::is_same_v<decltype(by_spec), decltype(by_model)>);
     REQUIRE(by_spec.success);
     REQUIRE(by_model.success);
-    CHECK((by_spec.mpc.H - by_model.mpc.H).norm() == 0.0);
-    CHECK((by_spec.mpc.F_x - by_model.mpc.F_x).norm() == 0.0);
-    CHECK((by_spec.kalman.M - by_model.kalman.M).norm() == 0.0);
+    CHECK(within_ulps(by_spec.mpc.H, by_model.mpc.H, 64.0)); // two instantiations of one design: to rounding
+    CHECK(within_ulps(by_spec.mpc.F_x, by_model.mpc.F_x, 64.0));
+    CHECK(within_ulps(by_spec.observer.M, by_model.observer.M, 64.0));
 }
 
 TEST_CASE("offset-free MPC rejects an undetectable or unsupported general disturbance model") {
     // Two disturbances that both enter exactly as the input does: the sensors cannot tell
     // them apart (rank [A−I, Bd; C, Cd] < NX + ND).
-    const CompliantDrive                 plant;
-    design::DisturbanceModel<4, 3, 2, 1> twins{.outputs = {2}};
+    const CompliantDrive                  plant;
+    design::CustomDisturbance<4, 3, 2, 1> twins{.outputs = {2}};
     twins.Bd.block<4, 1>(0, 0) = plant.sys.B;
     twins.Bd.block<4, 1>(0, 1) = plant.sys.B;
     const auto twins_art = design::mpc<10, 4>(plant.sys, load_weights(), design::KalmanNoise<4, 3, double, 2>{}, twins);
@@ -654,7 +654,6 @@ auto heater_design(double u_max, bool terminal_weight = true) {
     w.Qy = 1.0;
     w.Rdu = 10.0;
     if (terminal_weight) {
-        w.Qy_terminal = w.Qy;
     }
     design::InputLimits<1> c{.lower = {0.0}, .upper = {u_max}};
     const auto             art = design::mpc<30, NC>(kHeater, w, c, design::KalmanNoise{Matrix{{0.01}}, Matrix{{0.01}}, Matrix{{0.05}}}, design::InputDisturbance{});
@@ -736,7 +735,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         ColVec<1, T>                  u_prev{};
         template<typename Art>
         AbsoluteReplica(const Art& a, double u_max)
-            : mpc(law_design(u_max).template as<T>()), kf(a.kalman) {}
+            : mpc(law_design(u_max).template as<T>()), kf(a.observer) {}
         T tick(T r, T y) {
             kf.predict(u_prev);
             kf.update(ColVec<1, T>{y}, u_prev);
@@ -797,11 +796,16 @@ TEST_SUITE("offset-free MPC error-state estimator") {
 }
 
 TEST_SUITE("offset-free MPC terminal") {
-    TEST_CASE("default design: no terminal rows") {
+    TEST_CASE("default design: the DARE terminal cost, no terminal rows") {
         const auto art = offset_free<8, 4>({});
         REQUIRE(art.success);
         CHECK(art.mpc.n_terminal == 0);
-        CHECK(art.mpc.terminal == design::detail::MPCTerminal::none);
+        CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
+        CHECK(mat::cholesky(art.mpc.P).has_value());
+        const auto plain = offset_free<8, 4>({}, {}, kUnitNoise, design::TerminalWeight{});
+        REQUIRE(plain.success);
+        CHECK(plain.mpc.terminal == design::detail::MPCTerminal::weight);
+        CHECK(plain.mpc.P(0, 0) == 0.0);
         static_assert(decltype(OFMPC{art})::NYM == 1); // the measurement is the reading y, not the state: a filter reconstructs x
         static_assert(decltype(OFMPC{art})::NDE == 1);
     }
@@ -925,7 +929,7 @@ TEST_CASE("ofmpc reads a plant with no noise inputs as noise on every state and 
     const auto by_bare = design::mpc<10, 3>(bare, w, kUnitNoise, design::InputDisturbance{});
     const auto by_full = offset_free<10, 3>(w);
     REQUIRE(by_bare.success);
-    CHECK((by_bare.kalman.M - by_full.kalman.M).norm() <= 1e-12 * by_full.kalman.M.norm());
+    CHECK((by_bare.observer.M - by_full.observer.M).norm() <= 1e-12 * by_full.observer.M.norm());
     CHECK((by_bare.mpc.H - by_full.mpc.H).norm() <= 1e-12 * by_full.mpc.H.norm());
 
     //! From the continuous plant, the noise braced at the call.
@@ -966,8 +970,8 @@ TEST_CASE("OFMPC is the MPC of an offset-free design, and refuses a design witho
     for (int k = 0; k < 50; ++k) {
         const ColVec<1> y{x(0)};
         const ColVec<1> u = law.step(ColVec{1.0}, y);
-        CHECK(offset_free_law.step(ColVec{1.0}, y)(0) == u(0));
+        CHECK(within_ulps(offset_free_law.step(ColVec{1.0}, y)(0), u(0), 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
         x = plant_step(x, u(0) + 0.2);
     }
-    CHECK(law.disturbance_estimate()(0) == offset_free_law.disturbance_estimate()(0));
+    CHECK(within_ulps(law.disturbance_estimate()(0), offset_free_law.disturbance_estimate()(0), 64.0, 1.0));
 }

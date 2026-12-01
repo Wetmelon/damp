@@ -53,7 +53,7 @@ template<typename T, size_t N, typename U>
  * the LQ weights would, with every option: the result and its runtime are the LQ design's types.
  * The count is the plant's states plus the integrators of an IntegralAction, refused at compile
  * time otherwise; an InputDelay's delay states, which only hold inputs already sent, take theirs
- * at 0 (deadbeat), and a disturbance spec's states none, since the target cancels them.
+ * at 0 (deadbeat), and a disturbance model's states none, since the target cancels them.
  *
  * `design::pid(plant, Ts, Poles{-50.0, -50.0})` places the poles of a PI (two) or a PID (three) on
  * a first-order plant, exact at Ts.

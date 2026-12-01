@@ -38,12 +38,13 @@ struct SMCGainSet {
 
 /**
  * @brief The gain set of λ, k, b₀, φ at the period @p Ts, or nullopt when a gain is outside its
- *        domain (λ, k, b₀ finite and positive, φ finite and ≥ 0), Ts is not finite and positive,
- *        or a coefficient (k/b₀, 1/T_s, 1/φ) overflows
+ *        domain (λ, k finite and positive, b₀ finite and non-zero, < 0 for a reverse-acting plant,
+ *        φ finite and ≥ 0), Ts is not finite and positive, or a coefficient (k/b₀, 1/T_s, 1/φ)
+ *        overflows
  */
 template<typename T>
 [[nodiscard]] constexpr damp::optional<SMCGainSet<T>> smc_gain_set(T lambda, T k, T b0, T phi, T Ts) {
-    const bool in_domain = damp::finite_positive(lambda) && damp::finite_positive(k) && damp::finite_positive(b0)
+    const bool in_domain = damp::finite_positive(lambda) && damp::finite_positive(k) && damp::finite_positive(damp::abs(b0))
                         && damp::finite_non_negative(phi) && damp::finite_positive(Ts);
     if (!in_domain) {
         return damp::nullopt;

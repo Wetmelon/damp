@@ -250,7 +250,7 @@ TEST_SUITE("Lookup tables") {
         // Linear oob continues the first/last segment slope of the cubic table.
         CHECK(cubic(-1.0) == doctest::Approx(-1.0)); // first segment 0→1 slope 1
         CHECK(cubic(3.0) == doctest::Approx(-1.0));  // last segment 1→0 slope -1
-        CHECK(std::isfinite(cubic(1.5)));
+        CHECK(damp::isfinite(cubic(1.5)));
     }
 
     TEST_CASE("AdaptiveLut1D running mean converges and lock freezes") {

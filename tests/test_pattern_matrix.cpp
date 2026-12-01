@@ -17,6 +17,7 @@
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"

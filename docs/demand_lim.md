@@ -64,7 +64,7 @@ A position error that asks for a lean of 0.5 rad gets 0.26. The robot drives bac
 
 The runtime computes $`u^* - K z`$ as ever, a plain product with the gain. The clamp corrects it afterwards ([`limit_demand`](../inc/damp/controllers/detail/state_feedback_core.hpp)): per input i, it forms the outer terms' share $`o_i = -\sum_{j \in O} K_{ij} z_j`$ again, takes $`z_{c,i} = o_i / K_{is}`$, and where the clamp changes it adds $`K_{is}\operatorname{sat}(z_{c,i}) - o_i`$ to $`u_i`$. K itself never changes. An input whose gain on s is rounding, $`|K_{is}| \le 4\varepsilon`$ times its row's largest gain, is left as it is. Then the command is clamped into its input limits.
 
-Off, the limit costs one comparison per tick. On, it costs a second pass over each row of K, $`N_U (N_X + N_I)`$ multiply-adds, and $`N_U`$ divisions. A `Law<kRes>` of a `constexpr` design holds the limit as a constant of the type.
+Off, the limit costs one comparison per tick. On, it costs a second pass over each row of K, $`N_U (N_X + N_I)`$ multiply-adds, and $`N_U`$ divisions. A `constexpr` design's `Law<kRes, T>::Constant` holds the limit as a constant of the type; its `Law<kRes, T>`, as a member that `set_limits` moves.
 
 ## The integrators
 

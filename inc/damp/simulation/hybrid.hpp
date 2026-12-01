@@ -82,7 +82,7 @@ struct [[nodiscard]] HybridSimulationResult {
     std::vector<ColVec<NY, T>> y{};            ///< Output at each sample
     std::vector<ColVec<NU, T>> u{};            ///< Held input at each sample
     std::vector<std::uint32_t> mode{};         ///< Active mode at each sample
-    bool                       success{true};  ///< false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, or a non-advancing schedule
+    bool                       success{true};  ///< false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule
     std::size_t                event_count{0}; ///< Events applied
 };
 
@@ -240,7 +240,11 @@ template<
         if (config.log == LogPolicy::FixedStride && damp::finite_positive(config.h_fine)) {
             // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
             // share one CachedZoh; a shorter final remainder uses Exact.
-            const auto        zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
+            const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
+            if (!zoh.success) {
+                tr.success = false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
+                break;
+            }
             const std::size_t n_fine = detail::step_count(t, t_next, config.h_fine);
             T                 t_cursor = t;
             for (std::size_t k = 1; k <= n_fine; ++k) {

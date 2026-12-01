@@ -99,17 +99,4 @@ template<size_t N, typename T, typename V>
     }
 }
 
-/** @brief An output list left out: every entry past any output, so only NI = NY reads it as every output. */
-inline constexpr size_t kEveryOutput = static_cast<size_t>(-1);
-
-/** @brief The default of a list of N outputs: left out. */
-template<size_t N>
-[[nodiscard]] constexpr damp::array<size_t, N> every_output() {
-    damp::array<size_t, N> out{};
-    for (size_t i = 0; i < N; ++i) {
-        out[i] = kEveryOutput;
-    }
-    return out;
-}
-
 } // namespace damp::design::detail

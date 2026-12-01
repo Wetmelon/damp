@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -22,8 +21,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 TEST_CASE("Kalman predict/update 1D") {
     StateSpace<1, 1, 1, double, 1, 1> sys{};
@@ -65,7 +67,7 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     const ColVec y{1.0};
     const ColVec u{0.0};
     const auto&  x = kf.step(y, u);
-    CHECK(std::isfinite(x[0]));
+    CHECK(damp::isfinite(x[0]));
     // After a measurement of 1 from a near-zero seed, estimate moves toward y
     CHECK(x[0] > 0.0);
     CHECK(x[0] < 1.5);
@@ -91,7 +93,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gain and re
     const auto& x = sskf.step(ColVec{2.0}, ColVec{0.0});
     CHECK(x[0] != 0.0);
 
-    sskf.set_gain(Matrix{{0.0}}); // open-loop (no correction)
+    CHECK(sskf.set_gain(Matrix{{0.0}})); // open-loop (no correction)
     sskf.reset(ColVec{0.0});
     sskf.predict(ColVec{0.0});
     sskf.update(ColVec{5.0});
@@ -683,8 +685,7 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
     //! predictor x̂ = A x̂ + B u would run on it.
     // A run-time NaN, as a model computed on the board would carry: a literal one is a value -ffinite-math-only
     // assumes away, and once the design inlines into this test GCC drops it before the check.
-    volatile double zero = 0.0;
-    const double    nan = zero / zero;
+    const double nan = runtime_nan();
     for (int entry = 0; entry < 3; ++entry) {
         auto bad = detectable;
         if (entry == 0) {
@@ -858,7 +859,7 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
     CHECK_FALSE(twice.success);
     CHECK(twice.status == design::DesignStatus::invalid_sample_time);
 
-    for (const double bad : {0.0, -0.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    for (const double bad : {0.0, -0.1, runtime_nan(), runtime_inf()}) {
         const auto refused = design::kalman(sys, bad, design::KalmanNoise{.process = Qc, .measurement = Rc});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
@@ -869,13 +870,13 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
 
     //! The plant takes discretize's status: a non-finite entry, or a model past the range of T.
     auto bad = sys;
-    bad.B(1, 0) = std::numeric_limits<double>::quiet_NaN();
+    bad.B(1, 0) = runtime_nan();
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
-    bad.G(1, 0) = std::numeric_limits<double>::quiet_NaN();
+    bad.G(1, 0) = runtime_nan();
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
-    bad.C(0, 0) = std::numeric_limits<double>::quiet_NaN(); // not sampled: refused before the DARE
+    bad.C(0, 0) = runtime_nan(); // not sampled: refused before the DARE
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
     bad.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}};
@@ -905,16 +906,40 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{}, late).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{}, late).M);
 
     //! A non-finite entry in the plant is refused on this path too.
-    volatile double zero = 0.0; // a run-time NaN (see the status test above)
-    auto            bad = bare_d;
-    bad.B(1, 0) = zero / zero;
+    auto bad = bare_d;
+    bad.B(1, 0) = runtime_nan(); // a run-time NaN (see the status test above)
     CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
     bad = bare_d;
-    bad.D(0, 0) = zero / zero;
+    bad.D(0, 0) = runtime_nan();
     CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
 
     //! A plant that declares its noise inputs keeps them: one process input, as written.
     constexpr auto one_input = design::kalman(make_continuous_oscillator(), Ts, design::KalmanNoise{.process = 0.3, .measurement = 0.2});
     static_assert(one_input.success);
     CHECK(one_input.M != sampled.M);
+}
+
+TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the designs do: G = I, H = I") {
+    //! It deduced KalmanFilter<…, 0, 0> and its 0 × 0 noise: a filter with no process noise and
+    //! readings without noise, which design::kalman on the same plant and noise is not.
+    constexpr StateSpace                        bare{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+    constexpr StateSpace<2, 1, 1, double, 2, 1> full{.A = bare.A, .B = bare.B, .C = bare.C, .Ts = 0.1};
+    constexpr design::KalmanNoise<2, 1>         noise{.process = diag(1e-3, 1e-2), .measurement = 0.05};
+    KalmanFilter                                from_bare{bare, {.process = diag(1e-3, 1e-2), .measurement = 0.05}};
+    KalmanFilter                                from_full{full, noise};
+    static_assert(std::is_same_v<decltype(from_bare), KalmanFilter<2, 1, 1, double, 2, 1>>);
+    REQUIRE(from_bare.valid());
+    for (int k = 0; k < 400; ++k) {
+        const ColVec<1> y{std::sin(0.05 * k)};
+        from_bare.predict(ColVec<1>{0.0});
+        from_full.predict(ColVec<1>{0.0});
+        REQUIRE(from_bare.update(y));
+        REQUIRE(from_full.update(y));
+    }
+    from_bare.predict(ColVec<1>{0.0});
+    from_full.predict(ColVec<1>{0.0});
+    CHECK((from_bare.covariance() - from_full.covariance()).norm() <= 1e-12 * from_full.covariance().norm());
+    const auto steady = design::kalman(bare, noise);
+    REQUIRE(steady.success);
+    CHECK((from_bare.covariance() - steady.P).norm() <= 1e-4 * steady.P.norm()); // the steady state: P[k|k−1] after a predict, design::kalman's P
 }

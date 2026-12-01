@@ -7,8 +7,8 @@
 // under -ffast-math too. -ffinite-math-only lets the compiler assume no NaN or Inf, so it may
 // answer any comparison on one either way: g++ -O3 folds !(x > 0) into x <= 0 and a NaN passes.
 // Each guard here tests finiteness by the bit pattern (damp::isfinite) before it compares. The
-// values arrive at run time, from bits through a volatile, as a sensor's or a config file's would:
-// a NaN or Inf constant could be folded at compile time.
+// values arrive at run time, from bits through a volatile (nonfinite.hpp), as a sensor's or a
+// config file's would: a NaN or Inf constant could be folded at compile time.
 
 #include <bit>
 #include <cstddef>
@@ -87,35 +87,14 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using design::DesignStatus;
 
 namespace {
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-template<typename T>
-T runtime_nan() {
-    if constexpr (sizeof(T) == 4) {
-        volatile std::uint32_t bits = 0x7fc00000u;
-        return std::bit_cast<float>(static_cast<std::uint32_t>(bits));
-    } else {
-        volatile std::uint64_t bits = 0x7ff8000000000000ull;
-        return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-    }
-}
-
-/// +Inf from its bits, read through a volatile.
-template<typename T>
-T runtime_inf() {
-    if constexpr (sizeof(T) == 4) {
-        volatile std::uint32_t bits = 0x7f800000u;
-        return std::bit_cast<float>(static_cast<std::uint32_t>(bits));
-    } else {
-        volatile std::uint64_t bits = 0x7ff0000000000000ull;
-        return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-    }
-}
 
 /// The values a finite parameter refuses: NaN and +Inf (index 0 and 1).
 template<typename T>
@@ -217,6 +196,8 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             CHECK_FALSE(pr.set_limits({.input = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(pr.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = bad, .upper = T{1}}}));
+            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = T{-1}, .upper = bad}}));
             CHECK_FALSE(ll.set_limits({.input = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(ll.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
             for (int field = 0; field < 5; ++field) { // Kp, Ki, w0, wc, tracking_time
@@ -260,7 +241,7 @@ TEST_SUITE("NaN guards") {
                 CHECK(c.step(T{1}, T{0}) == T{0});
             }
 
-            auto pr = design::pr(design::PRGains<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
+            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
             REQUIRE(pr.success);
             pr.Ts = bad;
             CHECK_FALSE(PRController<T>{pr}.valid());
@@ -459,6 +440,9 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::SetpointWeights<T>{.c = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.tracking_time = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.limits = {.lower = bad, .upper = T{1}}}) == DesignStatus::invalid_parameter);
+            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}};
+            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
             CHECK(opt(design::InputLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
             CHECK(design::pid(lag, ts, design::LoopShape<T>{.wc = bad}).status == DesignStatus::invalid_parameter);
@@ -512,12 +496,7 @@ TEST_SUITE("NaN guards") {
                 .C = {{T{1}, T{0}}},
                 .Ts = static_cast<T>(0.1),
             };
-            auto reduced = design::reduced_order_observer(sys, {static_cast<T>(0.5)});
-            REQUIRE(reduced.success);
-            reduced.Ts = bad;
-            CHECK_FALSE(ReducedOrderObserver<2, 1, T>(reduced).valid());
-
-            auto placed = design::place_observer(sys, {static_cast<T>(0.3), static_cast<T>(0.4)});
+            auto placed = design::observer(sys, {static_cast<T>(0.3), static_cast<T>(0.4)});
             REQUIRE(placed.success);
             CHECK(FixedGainObserver<2, 1, 1, T>{placed}.valid());
             placed.sys.Ts = bad;
@@ -791,9 +770,24 @@ TEST_SUITE("NaN guards") {
             CHECK(sim::quantize(static_cast<T>(0.3), bad, T{-1}, T{1}) == static_cast<T>(0.3));
             CHECK(sim::detail::step_count(T{0}, T{1}, bad) == 0);
             const auto zoh = sim::CachedZoh<1, 1, T>::from(sys.A, sys.B, bad);
+            CHECK_FALSE(zoh.success);
             CHECK(zoh.Ad(0, 0) == T{1}); // identity: the state holds
             CHECK(zoh.Bd(0, 0) == T{0});
+
+            //! A plant the exponential refuses gave NaN maps from a quiet_NaN() constant, which clang
+            //! makes poison under -ffinite-math-only. Now the maps hold the state and success says why.
+            const StateSpace<1, 1, 1, T> nan_plant{.A = {{bad}}, .B = {{T{1}}}, .C = {{T{1}}}};
+            const auto                   failed = sim::CachedZoh<1, 1, T>::from(nan_plant, static_cast<T>(0.1));
+            CHECK_FALSE(failed.success);
+            CHECK(failed.Ad(0, 0) == T{1});
+            CHECK(failed.Bd(0, 0) == T{0});
+            const auto run = sim::simulate_cached_zoh(nan_plant, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, static_cast<T>(0.1), 10);
+            CHECK_FALSE(run.success);
+            CHECK(run.t.size() == 1);
+            CHECK_FALSE(sim::simulate_cached_zoh(sys, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, {T{0}, T{1}}, bad).success);
+            CHECK_FALSE(sim::simulate_cached_zoh_multirate(nan_plant, ColVec<1, T>{T{1}}, {ColVec<1, T>{T{1}}}, static_cast<T>(0.1), 2).success);
         }
+        CHECK(sim::CachedZoh<1, 1, T>::from(StateSpace<1, 1, 1, T>{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}}, static_cast<T>(0.1)).success);
         CHECK(analysis::arange(T{0}, T{1}, static_cast<T>(0.25)).size() == 4);
         CHECK(sim::detail::step_count(T{0}, T{1}, static_cast<T>(0.25)) == 4);
     }
@@ -1027,8 +1021,7 @@ TEST_SUITE("NaN guards") {
         REQUIRE(design::state_feedback(plant, weights).success);
         REQUIRE(design::place(plant, poles).success);
         REQUIRE(design::place_jordan(plant, blocks).success);
-        REQUIRE(design::place_observer(plant, poles).success);
-        REQUIRE(design::reduced_order_observer(plant, {C{T{-6}, T{0}}}).success);
+        REQUIRE(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
         REQUIRE(design::balanced_realization(plant).success);
         REQUIRE(design::detail::residualize_states<1>(plant).has_value());
         auto discrete = design::state_feedback(plant, ts, weights);
@@ -1039,8 +1032,7 @@ TEST_SUITE("NaN guards") {
             CHECK(design::state_feedback(plant, weights).status == DesignStatus::invalid_sample_time);
             CHECK(design::place(plant, poles).status == DesignStatus::invalid_sample_time);
             CHECK(design::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place_observer(plant, poles).status == DesignStatus::invalid_sample_time);
-            CHECK(design::reduced_order_observer(plant, {C{T{-6}, T{0}}}).status == DesignStatus::invalid_sample_time);
+            CHECK(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
             CHECK(design::balanced_realization(plant).status == DesignStatus::invalid_sample_time);
             CHECK_FALSE(design::detail::residualize_states<1>(plant).has_value());
             auto broken = discrete;
@@ -1078,11 +1070,11 @@ TEST_SUITE("NaN guards") {
         constexpr StateSpace     plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
         const auto               weights = design::LQRWeights<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto               noise = design::KalmanNoise<2, 1, double, 1>{.process = Matrix<2, 2>::identity() * 1e-3, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
-        const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-0.5}, .upper = {0.5}});
+        const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
         const auto               oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{});
         design::MPCWeights<1, 1> mpc_weights{};
         mpc_weights.Rdu = 0.05;
-        const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
+        const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
         const auto ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{});
         REQUIRE(lqi.success);
         REQUIRE(oflqg.success);
@@ -1135,12 +1127,12 @@ TEST_SUITE("NaN guards") {
             }
         }
         CHECK(lq.limits().input.upper(0) == lq_before.input.upper(0));
-        CHECK(lq.limits().input_rate.lower(0) == T{-0.5});
+        CHECK(lq.limits().input_rate.lower(0) == T{-5});
         CHECK(lq.limits().integral.upper(0) == lq_before.integral.upper(0));
         CHECK(lq.limits().demand.state == lq_before.demand.state);
         CHECK(of.limits().disturbance.lower(0) == of_before.disturbance.lower(0));
         CHECK(law.limits().input.upper(0) == T{1});
-        CHECK(law.limits().input_rate.lower(0) == T{-0.5});
+        CHECK(law.limits().input_rate.lower(0) == T{-5});
         CHECK(law.limits().output.upper(0) == T{2});
         CHECK(of_law.limits().disturbance.upper(0) == ofmpc_before.disturbance.upper(0));
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));

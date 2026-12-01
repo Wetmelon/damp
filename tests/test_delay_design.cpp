@@ -41,8 +41,10 @@
 #include "damp/systems/state_space.hpp"
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -261,16 +263,16 @@ void check_output_laws(double theta) {
     CHECK(td.worst < 1e-3);
 }
 
-/// design::place_observer on N delay states: the plant's poles as asked, the delay states' at 0, and the error gone on the true plant.
+/// design::observer on a model with N delay states: the plant's poles as asked, the delay states' at 0, and the error gone on the true plant.
 template<size_t N>
 void check_placed_observer(double Ts) {
     constexpr size_t NS = 2 + N;
     CAPTURE(N);
-    const auto                       model = discretize(mass_spring(), Ts, InputDelay<N>{static_cast<double>(N) * Ts}).value();
-    damp::array<complex<double>, NS> poles{};
-    poles[0] = complex<double>{0.9, 0.0};
-    poles[1] = complex<double>{0.92, 0.0};
-    const auto placed = design::place_observer(model, poles);
+    const auto                model = discretize(mass_spring(), Ts, InputDelay<N>{static_cast<double>(N) * Ts}).value();
+    design::ObserverPoles<NS> poles{};
+    poles.poles[0] = complex<double>{0.9, 0.0};
+    poles.poles[1] = complex<double>{0.92, 0.0};
+    const auto placed = design::observer(model, poles);
     REQUIRE(placed.success);
     CHECK(placed.is_stable());
     FixedGainObserver observer{placed};
@@ -389,7 +391,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto   naive = design::state_feedback(kUndelayed, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R});
         const auto   aware = design::state_feedback(kDelayed, {.Q = position_weight(1e4), .R = R});
         REQUIRE(naive.success);
-        CHECK((naive.K - design::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K).norm() == 0.0); // the bare gain's
+        CHECK(within_ulps(naive.K, design::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K, 64.0)); // the bare gain's, to the rounding of two instantiations
         REQUIRE(aware.success);
         CHECK(aware.is_stable());
 
@@ -555,7 +557,7 @@ TEST_SUITE("Design on the delayed model") {
         w.Qy = 1e3;
         w.Rdu = 1e-8;
         const design::KalmanNoise noise{Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, Matrix{{1e-6}}, Matrix{{1e-2}}};
-        const auto                naive = design::mpc<40, 10>(kUndelayedG, w, noise, design::DisturbanceModel{.Bd = kUndelayedG.B});
+        const auto                naive = design::mpc<40, 10>(kUndelayedG, w, noise, design::CustomDisturbance{.Bd = kUndelayedG.B});
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware) {
             REQUIRE(aware.success);
@@ -579,7 +581,7 @@ TEST_SUITE("Design on the delayed model") {
             CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
         };
         SUBCASE("a load on the plant states, not delayed (B_d zero on the delay state)") {
-            run(design::mpc<40, 10>(kDelayedG, w, noise, design::DisturbanceModel{.Bd = kLoadOnPlant}));
+            run(design::mpc<40, 10>(kDelayedG, w, noise, design::CustomDisturbance{.Bd = kLoadOnPlant}));
         }
         SUBCASE("an input disturbance, delayed with the command through the delay state") {
             run(design::mpc<40, 10>(kDelayedG, w, noise, design::InputDisturbance{}));
@@ -679,8 +681,8 @@ TEST_SUITE("Design on the delayed model") {
         const design::KalmanNoise      noise{Matrix{{1e-2, 0.0}, {0.0, 1.0}}, Matrix{{1e-6}}, Matrix{{1.0}}};
         const auto                     aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{}, InputDelay{kTs});
         REQUIRE(aware.success);
-        CHECK(aware.kalman.M == design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M);
-        CHECK(aware.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d);
+        CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(aware.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
         OFMPC         ca{aware};
         Truth<3>      a{kTrue1};
         const ColVec  r{0.2};
@@ -706,10 +708,8 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(both.success);
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{}, in, out);
-        for (size_t i = 0; i < 6; ++i) {
-            CHECK(both.kalman.M(i, 0) == kf.M(i, 0));
-        }
-        CHECK(both.target.target_d == design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d);
+        CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
+        CHECK(within_ulps(both.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
         OFMPC         cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
         const ColVec  r{0.2};
@@ -741,8 +741,8 @@ TEST_SUITE("Design on the delayed model") {
         // fast enough that the delay destabilizes it.
         const Matrix              R{{1e-7}};
         const design::KalmanNoise noise{Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, Matrix{{1e-6}}, Matrix{{1e-2}}};
-        const auto                aware = design::state_feedback(kDelayedG, {.Q = position_weight(1e4), .R = R}, noise, design::DisturbanceModel{.Bd = kLoadOnPlant});
-        const auto                naive = design::state_feedback(kUndelayedG, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::DisturbanceModel{.Bd = kUndelayedG.B});
+        const auto                aware = design::state_feedback(kDelayedG, {.Q = position_weight(1e4), .R = R}, noise, design::CustomDisturbance{.Bd = kLoadOnPlant});
+        const auto                naive = design::state_feedback(kUndelayedG, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::CustomDisturbance{.Bd = kUndelayedG.B});
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
@@ -877,33 +877,25 @@ TEST_SUITE("Design on the delayed model") {
         }
 
         // Delay states the plant never reads cannot be observed: refused, where the Kalman gain takes them.
-        const auto                      spare = discretize(mass_spring(), kTs, InputDelay<3>{1.0 * kTs}).value();
-        damp::array<complex<double>, 5> poles{};
-        poles[0] = complex<double>{0.9, 0.0};
-        poles[1] = complex<double>{0.92, 0.0};
-        CHECK(design::place_observer(spare, poles).status == design::DesignStatus::not_placeable);
+        const auto               spare = discretize(mass_spring(), kTs, InputDelay<3>{1.0 * kTs}).value();
+        design::ObserverPoles<5> poles{};
+        poles.poles[0] = complex<double>{0.9, 0.0};
+        poles.poles[1] = complex<double>{0.92, 0.0};
+        CHECK(design::observer(spare, poles).status == design::DesignStatus::not_placeable);
 
         // A pole the pinned mode cannot have is still refused, with the fallback in the way.
-        const auto                      whole = discretize(mass_spring(), kTs, InputDelay<2>{2.0 * kTs}).value();
-        damp::array<complex<double>, 4> slow{};
-        slow[0] = complex<double>{0.9, 0.0};
-        slow[1] = complex<double>{0.92, 0.0};
-        slow[2] = complex<double>{0.5, 0.0};
-        slow[3] = complex<double>{0.6, 0.0};
-        CHECK(design::place_observer(whole, slow).status == design::DesignStatus::not_placeable);
+        const auto                  whole = discretize(mass_spring(), kTs, InputDelay<2>{2.0 * kTs}).value();
+        const design::ObserverPoles slow{0.9, 0.92, 0.5, 0.6};
+        CHECK(design::observer(whole, slow).status == design::DesignStatus::not_placeable);
 
         //! A⁺L is a gain only where A M = L. It was accepted on the poles it showed, with a tolerance
         //! that grew with the gain: unstable observers at a faster Ts, ρ = 1.6 at 1 ms.
         for (const double ts : {1e-3, 1e-4}) {
             CAPTURE(ts);
             const auto fast = discretize(mass_spring(), ts, InputDelay<2>{2.0 * ts}).value();
-            CHECK(design::place_observer(fast, slow).status == design::DesignStatus::not_placeable);
+            CHECK(design::observer(fast, slow).status == design::DesignStatus::not_placeable);
         }
-        damp::array<complex<double>, 3> all_07{};
-        for (auto& p : all_07) {
-            p = complex<double>{0.7, 0.0};
-        }
-        CHECK(design::place_observer(kDelayed, all_07).status == design::DesignStatus::not_placeable);
+        CHECK(design::observer(kDelayed, {0.7, 0.7, 0.7}).status == design::DesignStatus::not_placeable);
     }
 
     TEST_CASE("two inputs on two delay states each: offset-free LQG and MPC on the true plant") {
@@ -935,7 +927,6 @@ TEST_SUITE("Design on the delayed model") {
 
         design::MPCWeights<2, 2> w{};
         w.Qy = Matrix<2, 2>::identity() * 1e3;
-        w.Qy_terminal = w.Qy;
         w.Rdu = Matrix<2, 2>::identity() * 1e-2;
         const auto mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{});
         REQUIRE(mpc.success);
@@ -949,7 +940,7 @@ TEST_SUITE("Design on the delayed model") {
         static constexpr auto                              res = design::state_feedback(model, {.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.process = 0.05, .measurement = 0.001});
         static_assert(res.success);
         static constinit LQG law{res.as<float>()};
-        CHECK(std::isfinite(law.step(ColVec{1.0F})[0]));
+        CHECK(damp::isfinite(law.step(ColVec{1.0F})[0]));
     }
 
     TEST_CASE("a disturbance in G is discretized with the plant and kept off the delay state") {
@@ -957,12 +948,9 @@ TEST_SUITE("Design on the delayed model") {
         plant.G = Matrix{{0.0, 0.0}, {0.0, 1.0}}; // a force on the mass, the second column
         const auto plain = discretize(plant, kTs).value();
         const auto delayed = discretize(plant, kTs, InputDelay{0.4 * kTs}).value();
-        for (size_t i = 0; i < 3; ++i) {
-            for (size_t j = 0; j < 2; ++j) {
-                CHECK(delayed.G(i, j) == ((i < 2) ? plain.G(i, j) : 0.0)); // not delayed with the command
-            }
-        }
-        CHECK(std::abs(plain.G(0, 1) - plain.B(0, 0)) < 1e-15); // the same ZOH as the input
+        CHECK(within_ulps(Matrix<2, 2>(delayed.G.block<2, 2>(0, 0)), plain.G, 64.0)); // the plant's ZOH, to the rounding of two discretizations
+        CHECK(Matrix<1, 2>(delayed.G.block<1, 2>(2, 0)).norm() == 0.0);               // not delayed with the command
+        CHECK(std::abs(plain.G(0, 1) - plain.B(0, 0)) < 1e-15);                       // the same ZOH as the input
         CHECK(std::abs(plain.G(1, 1) - plain.B(1, 0)) < 1e-15);
     }
 
@@ -1084,15 +1072,15 @@ TEST_SUITE("Design on the delayed model") {
         // d is a state of no dynamics, [A, B_d; 0, 0] read through [C, C_d], discretized with the
         // delays as the plant is: the reading taken s into a period holds what the plant moved
         // under d until then and what C_d read of it. An OutputDisturbance is B_d = 0, C_d = 1.
-        const OutputDelay<2>           late{1.4 * kTs};
-        const InputDelay<1>            in{0.4 * kTs};
-        const design::DisturbanceModel dm{.Bd = kForce, .Cd = kBias};
-        const auto                     held = held_disturbance(kForce, kBias);
-        const auto                     offset = held_disturbance(Matrix<2, 1>{}, Matrix{{1.0}});
-        const auto                     a = design::kalman(mass_spring(), kTs, kHeldNoise, dm, late);
-        const auto                     b = design::kalman(mass_spring(), kTs, kHeldNoise, dm, in, late);
-        const auto                     c = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, late);
-        const auto                     e = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, in, late);
+        const OutputDelay<2>            late{1.4 * kTs};
+        const InputDelay<1>             in{0.4 * kTs};
+        const design::CustomDisturbance dm{.Bd = kForce, .Cd = kBias};
+        const auto                      held = held_disturbance(kForce, kBias);
+        const auto                      offset = held_disturbance(Matrix<2, 1>{}, Matrix{{1.0}});
+        const auto                      a = design::kalman(mass_spring(), kTs, kHeldNoise, dm, late);
+        const auto                      b = design::kalman(mass_spring(), kTs, kHeldNoise, dm, in, late);
+        const auto                      c = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, late);
+        const auto                      e = design::kalman(mass_spring(), kTs, kHeldNoise, design::OutputDisturbance{}, in, late);
         REQUIRE(a.success);
         REQUIRE(b.success);
         REQUIRE(c.success);
@@ -1122,8 +1110,8 @@ TEST_SUITE("Design on the delayed model") {
         const auto                     ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
-        CHECK(held_model_gap(of.kalman.sys, held_both) < 1e-12);
-        CHECK(held_model_gap(ofm.kalman.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(of.observer.sys, held_both) < 1e-12);
+        CHECK(held_model_gap(ofm.observer.sys, held_both) < 1e-12);
 
         //! The reading's noise holds d's walk up to when it was taken: [C, C_d]·Q(s)·[C, C_d]ᵀ on [x; d].
         Matrix<3, 3> Qc{};
@@ -1151,7 +1139,7 @@ TEST_SUITE("Design on the delayed model") {
         // plant moved under the new one until then, and d̂ stays at d. Not told, d̂ settles at d
         // and the output at r.
         const OutputDelay<2> late{1.4 * kTs};
-        const auto           of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, design::DisturbanceModel{.Bd = kForce, .Cd = kBias}, late);
+        const auto           of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, design::CustomDisturbance{.Bd = kForce, .Cd = kBias}, late);
         REQUIRE(of.success);
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {

@@ -9,7 +9,7 @@
  * @file lqr.hpp
  * @brief The linear-quadratic regulator: LQR, the StateFeedback of design::state_feedback's law on the measured state
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N} or Poles{…}[, TrackedOutputs{{i, …}}][, MeasuredDisturbance{Bd}][, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, Poles{…} or Gain{.K}[, TrackedOutputs{{i, …}}][, MeasuredDisturbance{Bd}][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → StateFeedbackResult → LQR. discrete_lqr and design::place (riccati.hpp,
  * pole_placement.hpp) are the bare gains: no runtime takes their results.
  * With an InputDelay the LQR holds the inputs still on their way. step(x) is predict, update(x), control
@@ -34,7 +34,7 @@ namespace damp {
  * @ingroup discrete_controllers
  * @brief Linear-quadratic regulator on the measured state, u = u* − K·(x − x*): the StateFeedback of a design with no integrators or filter
  *
- * Runs design::state_feedback, with LQRWeights or Poles, or a gain K of its own: `LQR law{res.as<float>()}`, or
+ * Runs design::state_feedback, with LQRWeights, Poles or a Gain, or a gain K of its own: `LQR law{res.as<float>()}`, or
  * `Law<kRes, float>` for a struct member. step(x) is predict, update(x), control; predict is empty
  * without an InputDelay, so that equals update then control. The regulator is x* = 0 and u* = 0. A design with
  * TrackedOutputs holds those outputs at r through its steady-state target: control(r), step(r, x).
@@ -53,7 +53,7 @@ namespace damp {
  *
  * @note Compare with MATLAB®'s lqr / lqrd.
  *
- * A design with an InputDelay (NRU > 0) runs on [x; v(k−1); …; v(k−NRU)]: update takes the plant
+ * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID)]: update takes the plant
  * state, and predict shifts the applied input into the delay states, so it is no longer empty.
  *
  * A design with a MeasuredDisturbance (NM > 0) takes d each tick and holds the target under it,
@@ -78,12 +78,12 @@ namespace damp {
  * @tparam NY    Measured outputs
  * @tparam NZ    Tracked outputs: the size of r (0: none, the regulator)
  * @tparam Store Where the matrices live (detail::HeldGains: members)
- * @tparam NRU   Input delay states per input the law holds (0: none)
+ * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
-using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NRU, NM, NDU, HO>;
+template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO>;
 
 } // namespace damp

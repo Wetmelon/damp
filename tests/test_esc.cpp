@@ -11,13 +11,16 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 // Run the ESC loop on a static scalar objective J(u); return the converged û.
@@ -212,6 +215,12 @@ TEST_SUITE("esc") {
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .lp_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(50.0), .gain = 20.0, .hp_omega = -w(8.0)}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::esc({.dither_amplitude = 0.1, .dither_omega = w(600.0), .gain = 20.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        //! A dither faster than Ts allows was refused with the gains filled in; a refusal ships none.
+        const auto fast = design::esc({.dither_amplitude = 0.1, .dither_omega = w(600.0), .gain = 20.0, .u_init = 0.5}, 1e-3);
+        CHECK(fast.gains.dither_amplitude == 0.0);
+        CHECK(fast.gains.dither_omega == 0.0);
+        CHECK(fast.u_init == 0.0);
+        CHECK(fast.Ts == 0.0);
     }
 
     TEST_CASE("InputLimits is a box or the design is refused; it starts û inside and moves at run time") {
@@ -331,7 +340,18 @@ TEST_SUITE("esc") {
             ue = echoed.step(-(ue - 0.6) * (ue - 0.6));
             echoed.back_calculate(ue);
         }
-        CHECK(echoed.operating_point() == plain.operating_point());
+        CHECK(within_ulps(echoed.operating_point(), plain.operating_point(), 64.0, 1.0)); // two inlined copies of the tick: to rounding, carried over the run
+
+        //! After track(u) the command that went out is u, not û + dither: reporting it applied as
+        //! tracked moves nothing, where back_calculate read input() and pulled û by the dither.
+        ExtremumSeekingController<double> tracked(art);
+        for (int k = 0; k < 37; ++k) {
+            static_cast<void>(tracked.step(-(tracked.input() - 0.6) * (tracked.input() - 0.6))); // a dither phase away from 0
+        }
+        tracked.track(0.55);
+        REQUIRE(tracked.input() != 0.55);
+        tracked.back_calculate(0.55);
+        CHECK(tracked.operating_point() == 0.55);
     }
 
     TEST_CASE("Law of an extremum-seeking design runs the same law") {
@@ -463,9 +483,9 @@ TEST_SUITE("esc: set_gains") {
 
 TEST_SUITE("ESC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
-        //! The Law is the ExtremumSeekingController with its gains members, and ::Runtime is that same runtime.
+        //! The Law is the ExtremumSeekingController with its gains members, and ::Dense is that same runtime.
         static_assert(std::is_base_of_v<ExtremumSeekingController<float>, Law<kSeek, float>>);
-        static_assert(std::is_same_v<Law<kSeek, float>::Runtime, ExtremumSeekingController<float>>);
+        static_assert(std::is_same_v<Law<kSeek, float>::Dense, ExtremumSeekingController<float>>);
         static_assert(sizeof(Law<kSeek, float>) == sizeof(ExtremumSeekingController<float>));
         static_assert(Retunable<Law<kSeek, float>>);
 
@@ -518,8 +538,8 @@ TEST_SUITE("ESC Law") {
         CHECK(law.operating_point() <= 1.5f);
         CHECK(law.input() <= 1.5f);
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kSeek, float>::Runtime copied{law};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kSeek, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.operating_point() == law.operating_point());
         CHECK(copied.input() == law.input());

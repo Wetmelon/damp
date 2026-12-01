@@ -528,7 +528,7 @@ TEST_SUITE("svd scaling") {
         const auto                 s = mat::svd(A);
         CHECK_FALSE(s.success);
         CHECK_FALSE(static_cast<bool>(s));
-        CHECK_FALSE(damp::isfinite(s.singular_values[0]));
+        CHECK((damp::isfinite(s.singular_values[0]) && s.singular_values[0] == 0.0)); // the bits: NaN == 0 may read true under -ffast-math
         CHECK_FALSE(mat::svd(W).success);
         CHECK(mat::rank(A) == 0);
         CHECK(mat::rank(W) == 0);
@@ -541,5 +541,21 @@ TEST_SUITE("svd scaling") {
         CHECK_FALSE(mat::svd(C).success);
         CHECK(mat::svd(Matrix{{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 10.0}}).success);
         CHECK_FALSE(mat::SVDResult<2, 2, double>{}.success);
+    }
+
+    TEST_CASE_TEMPLATE("a failed SVD holds zeros, not a NaN constant", T, float, double) {
+        //! It filled U, σ and V with quiet_NaN(), which clang makes poison under -ffinite-math-only:
+        //! the singular values read 0 there and NaN elsewhere. Zero on every build; success says why.
+        const auto zero = [](T v) { return damp::isfinite(v) && v == T{0}; }; // the bits first: NaN == 0 may read true
+        const auto failed_with_zeros = [&zero](const auto& s) {
+            return !s.success && mat::all_of(s.singular_U, zero) && mat::all_of(s.singular_V, zero) && zero(s.singular_values[0])
+                && zero(s.singular_values[1]);
+        };
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+            const Matrix<3, 2, T> tall{{T{1}, T{2}}, {bad, T{4}}, {T{5}, T{6}}};
+            CHECK(failed_with_zeros(mat::svd(tall)));
+            CHECK(failed_with_zeros(mat::svd(tall.transpose())));
+        }
+        CHECK(mat::svd(Matrix<3, 2, T>{{T{1}, T{2}}, {T{3}, T{4}}, {T{5}, T{6}}}).success);
     }
 }

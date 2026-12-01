@@ -168,6 +168,9 @@ struct [[nodiscard]] SmithPredictorResult {
 
 namespace detail {
 
+/** @brief The options design::smith_predictor takes after its primary: its PID's, which it forwards to design::pid and its check. */
+using smith_predictor_options = pid_options;
+
 /** @brief Whether @p P is a PID in gains you have (Parallel, Standard), which design::pid takes in place of a model and a rule. */
 template<typename P>
 inline constexpr bool is_pid_gain_form = false;
@@ -218,9 +221,11 @@ template<size_t N, typename T>
  * The model is the delay-free plant K/(τs + 1), `FOPDT{.K, .tau}` with L = 0: the dead time is the
  * InputDelay's, θ ≤ N·T_s, which sizes the runtime (N delay states, deduced by SmithPredictor) and
  * is exact for a fraction of a sample. The primary is `design::pid` on the delay-free model at
- * @p Ts: a rule (SIMC, AMIGO needs L > 0 and so refuses here) with the PID's options
- * (InputLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
- * or Standard, with the same options.
+ * @p Ts: a rule (SIMC; AMIGO needs L > 0 and does not compile here) with the PID's options
+ * (InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
+ * or Standard, with the same options. Anything else in the primary's place, an option given
+ * without a primary or a rule that does not tune an FOPDT, does not compile, and says what the
+ * place takes.
  *
  * @code
  * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<20>{2.0},
@@ -254,8 +259,25 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
     const Opts&... opts
 ) {
     static_assert(detail::channel_delays<S, 1>, "A Smith predictor has one input: InputDelay<N>{theta}, a scalar delay.");
+    constexpr bool kAmigo = damp::is_same_v<Primary, AMIGO>;
+    static_assert(
+        !kAmigo,
+        "AMIGO tunes on the dead time L > 0, and a Smith predictor's primary sees the delay-free plant (L = 0): "
+        "SIMC{.tau_c = ...} tunes it, or give the gains you have, Parallel{...} or Standard{...}."
+    );
+    constexpr bool kPrimary = kAmigo || detail::is_simc<Primary> || detail::is_pid_gain_form<Primary>;
+    static_assert(
+        kPrimary,
+        "A Smith predictor's primary is the argument after the model, Ts and the delay: SIMC{.tau_c = ...} on the delay-free plant, "
+        "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
+        "the form without a primary (SIMC's PI, tau_c = tau) takes none."
+    );
     const T seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    if constexpr (detail::is_pid_gain_form<Primary>) {
+    if constexpr (kAmigo || !kPrimary) {
+        static_cast<void>(primary); // the message says why: nothing further
+        (static_cast<void>(opts), ...);
+        return SmithPredictorResult<T, N>{};
+    } else if constexpr (detail::is_pid_gain_form<Primary>) {
         return detail::smith_result<N>(pid(primary, Ts, opts...), model, seconds, Ts);
     } else {
         return detail::smith_result<N>(pid(FOPDT<T>{.K = model.K, .L = T{0}, .tau = model.tau}, Ts, primary, opts...), model, seconds, Ts);
@@ -266,7 +288,8 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
  * @brief A Smith predictor for a first-order plant whose input arrives @p delay late, its primary
  *        SIMC's PI on the delay-free model with τ_c = τ
  *
- * smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau}).
+ * smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau}). It takes no options: with
+ * them, the primary comes first, smith_predictor(model, Ts, delay, primary, opts...).
  */
 template<typename T, size_t N, typename S>
 [[nodiscard]] constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {
@@ -296,8 +319,9 @@ template<typename T, size_t N, typename S>
  * @c primary.step(r, y_pred); the primary type is a template parameter.
  *
  * The limits are the primary's (limits() and set_limits() forward to it): the predictor's
- * command is the primary's, clamped where the primary clamps, and the models run on that
- * clamped command. While another source drives the plant, track(u, r, y) takes the place of
+ * command is the primary's, clamped where the primary clamps (its InputLimits, and its move into
+ * an InputRateLimits), and the models run on that clamped command. back_calculate tells the
+ * primary too, so its next move is from the input applied. While another source drives the plant, track(u, r, y) takes the place of
  * step(r, y): both models step on u, then the primary tracks u at the prediction the next
  * step forms from y, so step(r, y) at this r and y returns what the primary's own track lands on
  * (u clamped, for a PID primary). u is recorded as the command applied.
@@ -495,6 +519,13 @@ public:
     /** @brief The primary's limits: the predictor's command is the primary's. */
     [[nodiscard]] constexpr auto limits() const { return primary_.limits(); }
 
+    /** @brief [s] The primary's sample period, the predictor's tick: what its move limit, a rate, moves over. */
+    [[nodiscard]] constexpr T sample_time() const
+        requires requires(const Primary& p) { p.sample_time(); }
+    {
+        return primary_.sample_time();
+    }
+
     /** @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them. */
     template<typename Limits>
         requires requires(Primary& p, const Limits& l) { p.set_limits(l); }
@@ -585,13 +616,13 @@ concept smith_design = is_smith_result<design_t<Res>>;
 template<const auto& Res, typename T>
     requires detail::smith_design<Res>
 struct Law<Res, T> : SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>> {
-    using Runtime = SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;                                                          ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>; ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>;                                                        ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 namespace detail {
@@ -627,9 +658,9 @@ struct smith_runtime {
  * - `Law<kRes, T>::Constant`: the same law with the model and the primary's gains constants of the
  *   type (detail::ConstantSmithGains, detail::ConstantPIDGains on the result's `pid`), so the tick
  *   reads the ring at a constant offset and folds the PID's coefficients.
- * - `Law<kRes, T>::Runtime`: the SmithPredictor of the design's delay states with the full
+ * - `Law<kRes, T>::Dense`: the SmithPredictor of the design's delay states with the full
  *   PIDController as its primary, which any such design fits: a primary that gains a term, a
- *   member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`. It is built from this
+ *   member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from this
  *   Law too, its state carried over.
  */
 template<const auto& Res, typename T>
@@ -637,7 +668,7 @@ template<const auto& Res, typename T>
 struct Law<Res, T> : detail::smith_runtime<Res, T>::of_mode {
     using Base = detail::smith_runtime<Res, T>::of_mode;                                             ///< The primary of the design's mode, the model and the gains members
     using Constant = detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants>; ///< The same law, the model and the primary's gains constants of the type
-    using Runtime = detail::smith_runtime<Res, T>::type;                                             ///< The full PID primary: the type of a member a redesign assigns
+    using Dense = detail::smith_runtime<Res, T>::type;                                               ///< The full PID primary: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::smith_runtime<Res, T>::PrimaryGains::ok, "Law<kRes, T>: a gain of the Smith predictor's PID is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
@@ -650,7 +681,7 @@ struct Law<Res, T> : detail::smith_runtime<Res, T>::of_mode {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr Smith predictor design's, its primary in the narrowest mode its PID needs: retune the primary with primary().set_gains. A member a redesign assigns, or a primary that gains a term, is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr Smith predictor design's, its primary in the narrowest mode its PID needs: retune the primary with primary().set_gains. A member a redesign assigns, or a primary that gains a term, is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

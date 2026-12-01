@@ -51,12 +51,11 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w = 0.0) {
 /// Both outputs weighed, the second the more; Ru damps the input.
 design::MPCWeights<1, 2> both_weighed() {
     design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
-/// A move limit: the same in the plant's frame and in one shifted by the planned point.
-constexpr design::InputRateLimits kMoveLim{.lower = {-0.2}, .upper = {0.2}};
+/// A move limit, 0.2 a tick (2 a second): the same in the plant's frame and in one shifted by the planned point.
+constexpr design::InputRateLimits kMoveLim{.lower = {-0.2 / kTs}, .upper = {0.2 / kTs}};
 
 /// The planned state at tick @p k: a slow swing about (0.4, 0.4), the lags apart.
 ColVec<2> planned(size_t k) {
@@ -144,9 +143,8 @@ TEST_SUITE("MPC feedforward") {
         const Matrix                  R{{0.5}};
         const auto                    lq = design::state_feedback(di, {.Q = Q, .R = R}, design::TrackedOutputs{{0}});
         REQUIRE(lq.success);
-        design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
-        w.Qy_terminal = design::discrete_lqr(di.A, di.B, Q, R).S;
-        const auto art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}});
+        const design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
+        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalWeight{.Qy = design::discrete_lqr(di.A, di.B, Q, R).S});
         REQUIRE(art.success);
 
         LQR    lqr{lq};
@@ -176,9 +174,8 @@ TEST_SUITE("MPC feedforward") {
         const auto                    truth = discretize(cart, kTs).value();
         const design::KalmanNoise     noise{.process = diag(1e-4, 1e-2), .measurement = Matrix{{1e-6}}, .disturbance = Matrix{{1e-1}}};
         design::MPCWeights<1, 1>      w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
-        w.Qy_terminal = w.Qy;
-        const auto ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{});
-        const auto oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{});
+        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{});
+        const auto                    oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{});
         REQUIRE(ofmpc.success);
         REQUIRE(oflqg.success);
 
@@ -257,7 +254,7 @@ TEST_SUITE("MPC feedforward") {
         //! point as the LQ laws leave them, the anchor's motion carrying the reading of x_ref.
         constexpr StateSpace<2, 1, 2, double, 2, 2> noisy{.A = kLagsC.A, .B = kLagsC.B, .C = kLagsC.C};
         const design::KalmanNoise                   noise{.process = diag(1e-3, 1e-3), .measurement = diag(1e-6, 1e-6), .disturbance = Matrix{{1e-1}}};
-        const design::DisturbanceModel              load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}};
+        const design::CustomDisturbance             load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}};
         const InputDelay                            in{0.4 * kTs};
         const OutputDelay<2>                        out{1.4 * kTs};
         const auto                                  art = design::mpc<20, 5>(noisy, kTs, both_weighed(), kMoveLim, noise, load, in, out);

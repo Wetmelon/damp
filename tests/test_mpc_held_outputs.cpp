@@ -5,7 +5,7 @@
 
 /**
  * @file test_mpc_held_outputs.cpp
- * @brief The outputs an MPC's target holds at r (TrackedOutputs, or a disturbance spec's list) apart
+ * @brief The outputs an MPC's target holds at r (TrackedOutputs, or a disturbance model's list) apart
  *        from the outputs its QP weighs, every one; Ru measured from the target's input; at most
  *        one held output per input, in every design with a target; and with neither, the
  *        regulator, as an LQR is.
@@ -52,7 +52,6 @@ constexpr Matrix<2, 1> kLoadOnX2{{0.0}, {kTs}};
 /// Both outputs weighed, the second the more; Ru damps the input.
 design::MPCWeights<1, 2> both_weighed(double ru = 0.5) {
     design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = ru};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -64,7 +63,6 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w = 0.0) {
 /// Both readings of the two-input lags weighed, the second the more; a move and an input weight on each input.
 design::MPCWeights<2, 2> two_weighed() {
     design::MPCWeights<2, 2> w{.Qy = diag(1.0, 10.0), .Rdu = Matrix<2, 2>::identity() * 0.1, .Ru = Matrix<2, 2>::identity() * 0.2};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -95,12 +93,12 @@ ColVec<3> target_point(const Target& t, double r, double d = 0.0) {
 } // namespace
 
 TEST_SUITE("MPC held outputs") {
-    TEST_CASE("an offset-free MPC holds the output its spec lists and weighs both: step(r, y) alone, the other output where the target puts it") {
+    TEST_CASE("an offset-free MPC holds the output its disturbance model lists and weighs both: step(r, y) alone, the other output where the target puts it") {
         //! The load on x₂ moves the steady state: x₂ = r needs x₁ = r − w, so the first output
-        //! cannot sit at r. DisturbanceModel{.outputs = {1}} holds the second at r; the QP weighs
+        //! cannot sit at r. CustomDisturbance{.outputs = {1}} holds the second at r; the QP weighs
         //! both, the first toward the target's x₁, and Ru toward the target's input, by default.
         const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
-        const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::DisturbanceModel{.Bd = kLoadOnX2, .outputs = {1}});
+        const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
         REQUIRE(art.success);
         static_assert(decltype(OFMPC{art})::NDE == 1);
         static_assert(std::is_same_v<decltype(OFMPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
@@ -126,8 +124,7 @@ TEST_SUITE("MPC held outputs") {
         //! One lag, y = x, gain 2: r = 1 takes u = 0.5. Ru on u − 0 would pull the plant short of r.
         constexpr auto           lag = discretize(StateSpace<1, 1, 1>{.A = {{-1.0}}, .B = {{2.0}}, .C = {{1.0}}}, kTs);
         design::MPCWeights<1, 1> w{.Qy = 1.0, .Rdu = 0.1, .Ru = 1.0};
-        w.Qy_terminal = w.Qy;
-        const auto art = design::mpc<20, 5>(*lag, w, design::TrackedOutputs{});
+        const auto               art = design::mpc<20, 5>(*lag, w, design::TrackedOutputs{});
         REQUIRE(art.success);
         const double u_t = art.target.target_r(1, 0);
         CHECK(u_t == doctest::Approx(0.5).epsilon(1e-12));
@@ -261,10 +258,10 @@ TEST_SUITE("MPC held outputs") {
 
     TEST_CASE("a target holds at most one output per input: the count each design's options hold") {
         //! What check_held_outputs counts, and refuses past NU, in state_feedback, mpc and
-        //! steady_state_target alike: a spec's list, else a TrackedOutputs', every output when
+        //! steady_state_target alike: a disturbance model's list, else a TrackedOutputs', every output when
         //! the list is empty; with neither the design is a regulator, with no target, or under a
         //! measured d every output held at 0, or an LQI's integrated ones. Past NU it does not
-        //! compile, a static_assert naming TrackedOutputs{{i, ...}} and the spec's .outputs; there
+        //! compile, a static_assert naming TrackedOutputs{{i, ...}} and the disturbance model's .outputs; there
         //! is no compile-fail harness, so each refusal (a regulator under d, a TrackedOutputs{} or
         //! {{0, 1}}, an InputDisturbance{}, an LQI of both outputs under d) was checked by hand, on
         //! g++ and clang.
@@ -278,7 +275,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(held_count<1, 2, 0, design::TrackedOutputs<1>, M>() == 1);
         static_assert(held_count<1, 2, 0, design::InputDisturbance<>>() == 2);
         static_assert(held_count<1, 2, 0, design::InputDisturbance<1>, M>() == 1);
-        static_assert(held_count<1, 2, 0, design::DisturbanceModel<2, 0, 1, 1>>() == 1);
+        static_assert(held_count<1, 2, 0, design::CustomDisturbance<2, 0, 1, 1>>() == 1);
         static_assert(held_count<2, 2, 0, design::TrackedOutputs<>>() == 2); // as many as the inputs: kTwoInputs
         //! The outputs r is on: none for a regulator.
         static_assert(reference_outputs<design::NoDisturbance, 2> == 0);
@@ -326,8 +323,8 @@ TEST_SUITE("MPC held outputs") {
     TEST_CASE("at r = 0 the list does not move an MPC: the commands it gave holding both outputs") {
         //! Regulated to 0 the target is 0 whichever outputs it holds, so listing one gives the
         //! commands of the design that held both, recorded on the base before it was refused.
-        const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}});
-        const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}});
+        const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}}, design::TerminalWeight{}); // the plain cost they were recorded on
+        const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::TerminalWeight{});
         REQUIRE(first.success);
         REQUIRE(second.success);
         MPC    a{first};
@@ -349,13 +346,13 @@ TEST_SUITE("MPC held outputs") {
         CHECK(x(1) == doctest::Approx(0.00074001389230396908).epsilon(1e-9));
     }
 
-    TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance spec's is") {
+    TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance model's is") {
         CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<10, 4>(*kTwoInputs, {}, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_weights); // two listed: a plant with two inputs
         const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
         CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), noise, design::TrackedOutputs{{3}}).status == design::DesignStatus::bad_weights);
         const design::KalmanNoise load{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::DisturbanceModel{.Bd = kLoadOnX2, .outputs = {2}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {2}}).status == design::DesignStatus::bad_weights);
         //! A refused design still deploys and holds its input.
         MPC refused{design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}})};
         CHECK_FALSE(refused.valid());
@@ -363,11 +360,10 @@ TEST_SUITE("MPC held outputs") {
     }
 
     TEST_CASE("a reading with feedthrough is measured, not weighed: refused only where the QP weighs or bounds it") {
-        //! The QP predicts y = C·x. Before every output was the QP's, a spec's list left such a reading out.
+        //! The QP predicts y = C·x. Before every output was the QP's, a disturbance model's list left such a reading out.
         auto through = *kLags;
         through.D(1, 0) = 0.5;
         design::MPCWeights<1, 2> first_only{.Qy = diag(1.0, 0.0), .Rdu = 0.1};
-        first_only.Qy_terminal = first_only.Qy;
         CHECK(design::mpc<10, 4>(through, first_only, design::TrackedOutputs{{0}}).success);
         CHECK(design::mpc<10, 4>(through, both_weighed(), design::TrackedOutputs{{0}}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<10, 4>(through, first_only, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1}, .upper = {1.0}}).status == design::DesignStatus::bad_weights);
@@ -468,9 +464,9 @@ TEST_SUITE("MPC regulator") {
     }
 
     TEST_CASE("through a filter: the regulator's design is TrackedOutputs{}'s QP and filter, with no map of r") {
-        //! design::mpc with a KalmanNoise and no spec: the QP and the filter do not depend on the
+        //! design::mpc with a KalmanNoise and no disturbance model: the QP and the filter do not depend on the
         //! target, so they are those of the design that holds every output. Neither has a runtime:
-        //! OFMPC runs with a disturbance spec, whose outputs it holds at r.
+        //! OFMPC runs with a disturbance model, whose outputs it holds at r.
         const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
         const auto                reg = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise);
         const auto                every = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{});
@@ -478,7 +474,7 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every.success);
         static_assert(std::is_same_v<decltype(reg.target), design::SteadyStateTargetResult<2, 2, 0, 0, double>>);
         CHECK(same_map(reg.mpc.H, every.mpc.H));
-        CHECK(same_map(reg.kalman.M, every.kalman.M));
+        CHECK(same_map(reg.observer.M, every.observer.M));
         const design::MeasuredDisturbance load{kLoadOnX2};
         const auto                        reg_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, load);
         const auto                        every_d = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{}, load);

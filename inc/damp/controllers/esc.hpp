@@ -42,6 +42,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"      // damp::sin/cos, damp::clamp, numbers
 #include "damp/toolbox/bounds.hpp" // Bounds
@@ -176,6 +177,35 @@ struct [[nodiscard]] ESCResult {
 
 namespace detail {
 using ::damp::detail::esc_gain_set;
+
+/**
+ * @brief The options design::esc and design::esc_mppt take. An InputRateLimits is refused with its
+ *        own message (check_esc_options): the input is an operating point plus a dither.
+ */
+using esc_options = option_set<kind::InputLimits>;
+
+/**
+ * @brief The compile-time check of an extremum-seeking design's options: an InputRateLimits refused
+ *        with its own message, then the rest against esc_options
+ *
+ * The input applied is û + a·sin φ, which moves by up to a·ω·T_s a tick for the dither alone. A
+ * move limit on it would clip the dither, and with it the ripple the gradient is demodulated from,
+ * or never bind; the seek's own pace is the gain k (k·T_s per unit gradient a tick), and its range
+ * ESCLimits::operating_point.
+ */
+template<typename... Opts>
+consteval void check_esc_options() {
+    constexpr bool kRate = option_count<kind::InputRateLimits, Opts...> > 0;
+    static_assert(
+        !kRate,
+        "An extremum-seeking law's input is its operating point plus a dither, which a move limit would clip, and with it the ripple the "
+        "gradient is read from: it takes no InputRateLimits. Its gain k sets how fast the operating point seeks, and "
+        "limits().operating_point its range."
+    );
+    if constexpr (!kRate) {
+        check_siso_options<esc_options, Opts...>(); // the rest, once a move limit is refused with its own message
+    }
+}
 } // namespace detail
 
 /**
@@ -201,11 +231,12 @@ using ::damp::detail::esc_gain_set;
  * @return ESCResult; refused with invalid_sample_time for a Ts that is not finite and positive,
  *         and with invalid_parameter for a spec entry outside its domain, an InputLimits that is
  *         not a box (an end not finite, or lower above upper) or a dither faster than Ts allows.
- *         An option other than one InputLimits on one input does not compile.
+ *         An option other than one InputLimits on one input does not compile, an InputRateLimits
+ *         with its own message: a move limit would clip the dither the gradient is read from.
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
-    detail::check_siso_input_limits<Opts...>();
+    detail::check_esc_options<Opts...>();
     const ESCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESCResult<T>>(DesignStatus::invalid_sample_time);
@@ -233,8 +264,10 @@ template<typename T, typename... Opts>
         .Ts = Ts,
     };
     // The runtime's own check: a dither of 8 samples per period at least, and coefficients that do not overflow.
-    const bool resolved = detail::esc_gain_set(out.gains, out.direction, out.demod_phase, out.u_init, Ts).has_value();
-    detail::set_status(out, resolved ? DesignStatus::ok : DesignStatus::invalid_parameter);
+    if (!detail::esc_gain_set(out.gains, out.direction, out.demod_phase, out.u_init, Ts)) {
+        return detail::refused<ESCResult<T>>(DesignStatus::invalid_parameter); // empty, as every refusal
+    }
+    detail::set_status(out, DesignStatus::ok);
     return out;
 }
 
@@ -446,12 +479,12 @@ public:
      *        or replaced its command, and the feedforward @p u_ff added to the command before it
      *
      * The operating point moves by what the clamp cut off, û ← û + u_sat − (u + u_ff) with u the
-     * input step() returned, then into the limits: û stays where the applied input was, less the
-     * dither, and does not integrate on behind the clamp. An input applied as commanded changes
-     * nothing.
+     * input step() returned or track() recorded (last_command()), then into the limits: û stays
+     * where the applied input was, less the dither, and does not integrate on behind the clamp. An
+     * input applied as commanded changes nothing.
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        const T asked = input() + u_ff;
+        const T asked = u_cmd_ + u_ff; // the command that went out, not input() recomputed: after track(u) that is u
         const T diff = u_sat - asked;
         const T tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked));
         if (valid_ && damp::abs(diff) > tol) {
@@ -620,13 +653,13 @@ concept esc_design = is_esc_result<design_t<Res>>;
 template<const auto& Res, typename T>
     requires detail::esc_design<Res>
 struct Law<Res, T> : ExtremumSeekingController<T> {
-    using Runtime = ExtremumSeekingController<T>;  ///< The runtime the design runs as
+    using Dense = ExtremumSeekingController<T>;    ///< The runtime the design runs as
     using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -641,15 +674,15 @@ struct Law<Res, T> : ExtremumSeekingController<T> {
  * Beside it:
  * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
  *   (detail::ConstantESCGains): in flash, folded into the tick; no set_gains.
- * - `Law<kRes, T>::Runtime`: the ExtremumSeekingController, the same type as this Law's base: a member a
- *   redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the ExtremumSeekingController, the same type as this Law's base: a member a
+ *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::esc_design<Res> && detail::constant_design<Res>)
 struct Law<Res, T> : ExtremumSeekingController<T> {
     using Base = ExtremumSeekingController<T>;                                                                 ///< The runtime, its gains members
     using Constant = detail::ConstantLaw<Res, ExtremumSeekingController<T, detail::ConstantESCGains<Res, T>>>; ///< The same law, its gains constants of the type
-    using Runtime = ExtremumSeekingController<T>;                                                              ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = ExtremumSeekingController<T>;                                                                ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantESCGains<Res, T>::ok, "Law<kRes, T>: a gain of the extremum-seeking design is outside its domain, or the dither is not resolved at its Ts");
@@ -661,7 +694,7 @@ struct Law<Res, T> : ExtremumSeekingController<T> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr extremum-seeking design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr extremum-seeking design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

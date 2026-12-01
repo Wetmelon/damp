@@ -298,8 +298,9 @@ public:
     /**
      * @brief Convert constraint storage; fail-closed hold restarts empty (design-time convert)
      *
-     * Disabled rows (b at or past the unbounded sentinel) map to the target type's sentinel
-     * rather than overflowing it.
+     * The bounds convert as Bounds::as converts an end (detail::bound_as): a disabled row (b at or
+     * past the unbounded sentinel), and a finite b past a narrower U's range, map to U's sentinel
+     * rather than overflowing it, and a NaN or ±Inf b stays one, for the solve to refuse.
      */
     template<typename U>
     [[nodiscard]] constexpr ActionGovernor<NU, NI, U> as() const {

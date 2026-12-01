@@ -14,10 +14,12 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -26,6 +28,9 @@ namespace damp {
 
 namespace design::detail {
 using ::damp::detail::stsmc_gain_set;
+
+/** @brief The options design::stsmc takes. */
+using stsmc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
 } // namespace design::detail
 
 namespace design {
@@ -77,19 +82,21 @@ struct STSMCSpec {
 
 /**
  * @struct STSMCLimits
- * @brief The limits of a super-twisting law: on its command
+ * @brief The limits of a super-twisting law: on its command and on the command's move
  *
- * Unbounded by default. design::stsmc sets them from an InputLimits among its options, and the
- * law reads and changes them at run time with STSMCController::limits and set_limits.
+ * Unbounded by default. design::stsmc sets them from an InputLimits and an InputRateLimits among
+ * its options, and the law reads and changes them at run time with STSMCController::limits and
+ * set_limits.
  */
 template<typename T = double>
 struct STSMCLimits {
-    Bounds<1, T> input{}; ///< The command u [lower, upper]: the integral state holds against it
+    Bounds<1, T> input{};      ///< The command u [lower, upper]: the integral state holds against it
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second: the integral state holds against it too
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr STSMCLimits<U> as() const {
-        return STSMCLimits<U>{input.template as<U>()};
+        return STSMCLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
     }
 };
 
@@ -121,15 +128,15 @@ struct [[nodiscard]] STSMCResult {
 
 namespace detail {
 
-/** @brief The gains deployed at @p Ts with the InputLimits among @p opts: refused as design::stsmc documents. */
+/** @brief The gains deployed at @p Ts with the InputLimits and InputRateLimits among @p opts: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
-    check_siso_input_limits<Opts...>();
-    const STSMCLimits<T> limits{siso_input_limits_of<T>(opts...)};
+    check_siso_options<stsmc_options, Opts...>();
+    const STSMCLimits<T> limits{.input = siso_input_limits_of<T>(opts...), .input_rate = siso_input_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);
     }
-    if (!limits.input.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.lambda, gains.k_lin, gains.phi, Ts)) {
+    if (!limits.input.valid() || !limits.input_rate.valid() || !stsmc_gain_set(gains.k1, gains.k2, gains.lambda, gains.k_lin, gains.phi, Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_parameter);
     }
     STSMCResult<T> out{.gains = gains, .limits = limits, .Ts = Ts};
@@ -175,12 +182,12 @@ template<typename T, typename... Opts>
  *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
  * invalid_parameter for L not finite and positive, a gain_margin below 1 or not finite, a λ,
- * k_lin or φ below 0 or not finite, or an InputLimits that is not a box. An option other than one
- * InputLimits on one input does not compile.
+ * k_lin or φ below 0 or not finite, or an InputLimits or InputRateLimits that is not a box. An
+ * option other than those two, each once on one input, does not compile.
  *
  * @param spec L, λ, k_lin, φ and the margin
  * @param Ts   [s] The law's sample period (> 0)
- * @param opts InputLimits{.lower = {lo}, .upper = {hi}}
+ * @param opts InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
  * @return The design: the gains, the limits and Ts, for STSMCController or Law
  *
  * @see "Sliding order and sliding accuracy in sliding mode control" (Levant, 2003)
@@ -209,7 +216,7 @@ template<typename T, typename... Opts>
  *
  * @param gains k₁, k₂, λ, k_lin, φ
  * @param Ts    [s] The law's sample period (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}
+ * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}}
  * @return The design: the gains, the limits and Ts, for STSMCController or Law
  */
 template<typename T, typename... Opts>
@@ -246,18 +253,21 @@ template<typename T, typename... Opts>
  * | track(u, r, y), track_sliding(u, s) | in place of each while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | a clamp after the law: v holds against it |
  * | gains(), set_gains(g) | k₁, k₂, λ, k_lin, φ in force (design::STSMCGains); change them at run time |
- * | limits(), set_limits(lim) | the command's limits (design::STSMCLimits); change them at run time |
+ * | limits(), set_limits(lim) | the command's and its move's limits (design::STSMCLimits); change them at run time |
  * | integral_state(), last_command(), sample_time(), valid(), reset() | v; the last command; T_s; whether the design ran; clear v and the rate's memory |
  *
  * The integral state is updated by explicit Euler. The output is the
  * sliding-mode control contribution; add any equivalent/feedforward control
- * separately. The command is clamped into limits().input, and v holds against that clamp
- * (conditional integration), as against one reported with back_calculate.
+ * separately. The command's move from the last one is clamped into limits().input_rate·T_s, then the
+ * command into limits().input, and v holds against those clamps (conditional integration), as
+ * against one reported with back_calculate. The move is from the law's share of the input applied
+ * last tick: its last command, u_sat − u_ff after a back_calculate, or the u a track handed over
+ * from (0 after construction and reset).
  *
  * While another source drives the plant, track(u, r, y) takes the place of step(r, y): the rate's
  * memory moves as the tick's, and v is preloaded so that step(r, y) at this r and y returns u
- * clamped into limits().input, u recorded as the command applied. track_sliding(u, s) does the
- * same for step_sliding(s).
+ * clamped into limits().input, u recorded as the command applied and the base of the first move.
+ * track_sliding(u, s) does the same for step_sliding(s).
  *
  * Example: reject a sinusoidal load disturbance on an integrator plant
  * @code
@@ -299,14 +309,14 @@ public:
      * controller invalid (valid() false, output 0 from both entry points).
      */
     constexpr STSMCController(const design::STSMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : u_lim_(result.limits.input) {
+        : cmd_(result.limits.input, result.limits.input_rate) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && result.limits.input.valid() && take(result.gains, result.Ts);
+        valid_ = result.success && cmd_.valid() && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -316,10 +326,9 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
-        : u_lim_(other.u_lim_.template as<T>()),
+        : cmd_(other.cmd_),
           v_(static_cast<T>(other.v_)),
           v_step_(static_cast<T>(other.v_step_)),
-          u_cmd_(static_cast<T>(other.u_cmd_)),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
         valid_ = other.valid_ && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
@@ -329,9 +338,10 @@ public:
      * @brief Super-twisting control from the sliding variable @p s (canonical form).
      *
      * Named distinctly from step(r, y) because both would otherwise be two-scalar overloads.
-     * The integral state advances by one explicit-Euler step of the design's Ts. The command
-     * is clamped into limits().input, and a step of the integral state that pushes the command
-     * further past a limit it is on is taken back (conditional integration): v holds against the
+     * The integral state advances by one explicit-Euler step of the design's Ts. The command's
+     * move is clamped into limits().input_rate·T_s, then the command into limits().input, and a step
+     * of the integral state that pushes the command further past a limit it is on is taken back
+     * (conditional integration): v holds against the
      * clamp where it ran on while s could not reach 0. The step enters the next command, so v
      * holds at most one step, k₂·Ts, past the limit, as it does for a clamp reported with
      * back_calculate.
@@ -349,7 +359,7 @@ public:
         const T sqrt_s = damp::sqrt(abs_s);
 
         const T u_unsat = -(k_.k1 * proportional(s, sign_s, sqrt_s)) + v_;
-        const T u = u_lim_.saturate(u_unsat);
+        const T u = cmd_.emit(u_unsat, k_.Ts); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
         // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.
@@ -357,8 +367,6 @@ public:
         v_step_ = -k_.k2 * phi2 * k_.Ts; // explicit-Euler integral
         v_ += v_step_;
         detail::hold_against_clamp(v_, v_step_, u - u_unsat);
-
-        u_cmd_ = u;
         return u;
     }
 
@@ -383,16 +391,16 @@ public:
      *
      * Preloads v so that step_sliding(@p s) at this same s returns @p u clamped into
      * limits().input: v = sat(u) + k₁·(|s|^½·sign(s) + k_lin·s). @p u is recorded as the command
-     * applied, so a back_calculate of it finds no excess.
+     * applied, so a back_calculate of it finds no excess, and the first step's move is from it.
      */
     constexpr void track_sliding(T u, T s) {
         if (!valid_) {
             return;
         }
         const T sign_s = damp::smooth_sign(s, k_.phi);
-        v_ = u_lim_.saturate(u) + (k_.k1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
+        v_ = cmd_.saturate(u) + (k_.k1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
         v_step_ = T{0};
-        u_cmd_ = u;
+        cmd_.hand_over(u);
     }
 
     /**
@@ -414,12 +422,16 @@ public:
      *        its command, and the feedforward @p u_ff added to the command before that clamp
      *
      * The integral state gives back what the last tick added, as far as the clamp cut the
-     * command off: u_sat − (u + u_ff), u the command the last tick returned.
+     * command off: u_sat − (u + u_ff), u the command the last tick returned. The next move is
+     * from u_sat − u_ff, the law's share of what went out.
      */
-    constexpr void back_calculate(T u_sat, T u_ff = T{0}) { detail::hold_against_clamp(v_, v_step_, u_sat - (u_cmd_ + u_ff)); }
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
+        detail::hold_against_clamp(v_, v_step_, u_sat - (cmd_.last() + u_ff));
+        cmd_.applied(u_sat, u_ff);
+    }
 
     /** @brief The command the last tick returned, or the input the last track recorded. */
-    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
     /** @brief Current value of the integral state v (the disturbance estimate, −d̂). */
     [[nodiscard]] constexpr T integral_state() const { return v_; }
@@ -427,11 +439,11 @@ public:
     /** @brief False when built from a design it refuses: both entry points return 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clear v, the rate's memory and the last command; keeps the gains and the limits. */
+    /** @brief Clear v, the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */
     constexpr void reset() {
         v_ = T{0};
         v_step_ = T{0};
-        u_cmd_ = T{0};
+        cmd_.reset();
         e_prev_ = T{0};
         first_ = true;
     }
@@ -452,16 +464,10 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {u_lim_}; }
+    [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or the lower end is above the upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim) {
-        if (!lim.input.valid()) {
-            return false;
-        }
-        u_lim_ = lim.input;
-        return true;
-    }
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
+    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -494,10 +500,9 @@ private:
     }
 
     [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    Bounds<1, T>                  u_lim_{};      ///< The command's limits: the integral state holds against them
+    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
     T                             v_{T{0}};      ///< The integral state v
     T                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
-    T                             u_cmd_{T{0}};  ///< The command the last tick returned, or the input track recorded
     T                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
     bool                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
     bool                          valid_{false}; ///< From the design's success flag; gates both entry points
@@ -530,13 +535,13 @@ concept stsmc_design = is_stsmc_result<design_t<Res>>;
 template<const auto& Res, typename T>
     requires detail::stsmc_design<Res>
 struct Law<Res, T> : STSMCController<T> {
-    using Runtime = STSMCController<T>;            ///< The runtime the design runs as
+    using Dense = STSMCController<T>;              ///< The runtime the design runs as
     using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -550,15 +555,15 @@ struct Law<Res, T> : STSMCController<T> {
  * Beside it:
  * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
  *   (detail::ConstantSTSMCGains): in flash, folded into the tick; no set_gains.
- * - `Law<kRes, T>::Runtime`: the STSMCController, the same type as this Law's base: a member a
- *   redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the STSMCController, the same type as this Law's base: a member a
+ *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::stsmc_design<Res> && detail::constant_design<Res>)
 struct Law<Res, T> : STSMCController<T> {
     using Base = STSMCController<T>;                                                                   ///< The runtime, its gains members
     using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>; ///< The same law, its gains constants of the type
-    using Runtime = STSMCController<T>;                                                                ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = STSMCController<T>;                                                                  ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
@@ -570,7 +575,7 @@ struct Law<Res, T> : STSMCController<T> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

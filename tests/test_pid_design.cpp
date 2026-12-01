@@ -1120,7 +1120,7 @@ TEST_SUITE("PID Design - Options and deploy") {
         static_assert(kTemp.success);
         static constinit Law<kTemp, float> heater;
         static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI>, Law<kTemp, float>>); // SIMC's PI: the narrowest mode
-        static_assert(std::is_same_v<Law<kTemp, float>::Runtime, PIDController<float>>);        // the full PID beside it
+        static_assert(std::is_same_v<Law<kTemp, float>::Dense, PIDController<float>>);          // the full PID beside it
         static constinit PIController<float> same = kTemp.as<float>();
         CHECK(heater.limits().input.upper(0) == 100.0f);
         CHECK(heater.sample_time() == 0.5f);
