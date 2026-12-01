@@ -258,6 +258,7 @@ class SMCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SMCGainSet<T>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                ///< The gains are members: set_gains changes them
     static constexpr bool kLayer = GainSet::boundary_layer;                                          ///< A boundary layer is held: the runtime's, or a design's with φ > 0
+    using Command = detail::SisoCommand<T, GainSet::siso>;                                           ///< The command's limits held, and its record
 
     template<typename, typename>
     friend class SMCController; // cross-precision converting ctor
@@ -286,7 +287,7 @@ public:
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && cmd_.valid() && take(result.gains, result.Ts);
+        valid_ = result.success && Command::admits(result.limits.input, result.limits.input_rate) && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -299,7 +300,8 @@ public:
         : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
-        valid_ = other.valid_ && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
+        valid_ = other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())
+              && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
     }
 
     /**
@@ -385,8 +387,17 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds something (`::Dense` takes any). */
     [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -394,7 +405,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::SMCGains<T>& g, T Ts) {
-        const auto set = detail::smc_gain_set<kLayer>(g.lambda, g.k, g.b0, g.phi, Ts);
+        const auto set = detail::smc_gain_set<kLayer, GainSet::siso>(g.lambda, g.k, g.b0, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -415,11 +426,11 @@ private:
         return de;
     }
 
-    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, the command the last step() returned or track() recorded, and the next move's base
-    T                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
-    bool                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)
-    bool                          valid_{false}; ///< From the design's success flag; gates step()
+    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
+    T                                                             e_prev_{};     ///< Previous error, for the backward-difference rate ė
+    bool                                                          first_{true};  ///< Seed e_prev_ on the first tick (no derivative kick)
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates step(); always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -476,13 +487,14 @@ struct Law<Res, T> : SMCController<T> {
  */
 template<const auto& Res, typename T>
     requires(detail::smc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer>> {
-    using Base = SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer>>; ///< The runtime, its gains members, a boundary layer where the design has one
-    using Constant = detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>;          ///< The same law, its gains constants of the type
-    using Dense = SMCController<T>;                                                                         ///< The runtime with every gain held: the type of a member a redesign assigns
+struct Law<Res, T> : SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer, detail::ConstantSMCGains<Res, T>::siso>> {
+    using Base = SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer, detail::ConstantSMCGains<Res, T>::siso>>; ///< The runtime, its gains members, a boundary layer and limits where the design has them
+    using Constant = detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>;                                                  ///< The same law, its gains constants of the type
+    using Dense = SMCController<T>;                                                                                                                 ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");
+    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the SMC design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     /** @brief The design's law: its gains and limits members. */
     constexpr Law() : Base{Res} {}

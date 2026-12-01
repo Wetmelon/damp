@@ -289,6 +289,26 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether the box @p b bounds anything: an end inside ∓max()/4, the line Bounds::as and
+ *        move_bound draw between a finite end and an unbounded one
+ *
+ * A box with none, the default, is unbounded: a limit its design left out. A `constexpr` design's
+ * Law holds a limit only where its design's box bounds something, and its set_limits refuses one
+ * that does where the design's did not. An end that is not a number counts as bounding: valid()
+ * refuses it first.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool bounds_anything(const Bounds<N, T>& b) {
+    constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
+    for (size_t i = 0; i < N; ++i) {
+        if (!(b.lower(i) <= -unbounded) || !(b.upper(i) >= unbounded)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief A move limit as a law holds it: the rate box per second, as its InputRateLimits gave it
  *        and limits() reads it back, and the box of one tick's move at the law's period
  *
@@ -324,6 +344,7 @@ template<size_t N, typename T = double>
 class DemandTerms {
 public:
     static constexpr size_t none = static_cast<size_t>(-1); ///< No state: the limit is off
+    static constexpr bool   constant = false;               ///< A member, which set_limits moves
 
     size_t       state{none}; ///< s: the state asked for (none: off)
     Bounds<1, T> lim{};       ///< The most the outer terms may ask of x_s

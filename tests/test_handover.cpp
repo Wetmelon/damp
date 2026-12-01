@@ -596,13 +596,13 @@ TEST_SUITE("Handover") {
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 20);
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 64); // 68 with the back-calculation map a member: ::Constant folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 8);  // no box on u its design leaves out, no flag (#221)
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 44); // the same, and no box on ξ; ::Constant folds the 1×1 unwind map
             //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
             CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
             CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 112 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqrFaded, float>::Constant) == 20 + sizeof(float));
-            CHECK(sizeof(Law<kLqiFaded, float>::Constant) == 64 + sizeof(float));
+            CHECK(sizeof(Law<kLqrFaded, float>::Constant) == 8 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqiFaded, float>::Constant) == 44 + (2 * sizeof(float)));
         }
     }
 

@@ -100,3 +100,13 @@ tup.foreach_rule(
         .. ' -ffunction-sections -fdata-sections',
     { 'build/%B.asm', '^build/.*\\.o$' }
 )
+
+-- Pay only for what you use (#221): every option a design leaves out costs its tick no code. The
+-- check compares each tick with its bare twin in one build, so it holds on any compiler version.
+-- Skipped (and passing) without arm-none-eabi-g++ on PATH, as the asm dumps are.
+tup.rule(
+    { 'pay_for_use.cpp', '../tools/pay_for_use_check.sh' },
+    'sh ../tools/pay_for_use_check.sh pay_for_use.cpp %o ' .. asm_cxxflags .. ' ' .. WARNINGS .. ' ' .. asm_includes
+        .. ' -ffunction-sections -fdata-sections',
+    { 'build/pay_for_use.ok', '^build/pay_for_use-sizes\\..*' }
+)

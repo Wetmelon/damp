@@ -87,7 +87,10 @@ struct RateLimit {
  *        its products are the full mask's (detail::full_mask).
  */
 struct HeldGains {
-    static constexpr bool constant = false; ///< The matrices are members
+    static constexpr bool constant = false;        ///< The matrices are members
+    static constexpr bool checked = false;         ///< The design is checked at run time: valid() reports it
+    static constexpr bool input_limited = true;    ///< The box on u is held, unbounded by default
+    static constexpr bool integral_limited = true; ///< The box on the integrators is held, unbounded by default
 
     template<size_t R, size_t C, typename T>
     using K = Matrix<R, C, T>; ///< The gain
@@ -261,7 +264,8 @@ struct StateFeedbackCore {
     using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
     using DisturbanceLim = detail::maybe<(ND > 0), Bounds<ND, T>, detail::OffSlot::disturbance_lim>;
-    using IntegralLim = detail::maybe<(NI > 0), Bounds<NI, T>, detail::OffSlot::integral_lim>;
+    using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited), Bounds<NI, T>, detail::OffSlot::integral_lim>; ///< The box on the integrators, where held
+    using InputLim = detail::maybe<Store::input_limited, Bounds<NU, T>, detail::OffSlot::input_limit>;                    ///< The box on u, where held
     using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::tracking_time>;
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
     using RateLim = detail::maybe<(NDU > 0), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>;
@@ -319,17 +323,21 @@ public:
             }
             if constexpr (NI > 0) {
                 integral.step = static_cast<T>(result.integral.step);
-                integral_lim_ = result.limits.integral.template as<T>();
+                if constexpr (Store::integral_limited) {
+                    integral_lim_ = result.limits.integral.template as<T>();
+                }
                 tracking_time_ = static_cast<T>(result.tracking_time);
             }
             if constexpr (NDU > 0) {
                 rate_lim_.set(result.limits.input_rate.template as<T>(), static_cast<T>(result.Ts));
             }
-            u_lim_ = result.limits.input.template as<T>();
-            if constexpr (!Store::constant) {
+            if constexpr (Store::input_limited) {
+                u_lim_ = result.limits.input.template as<T>();
+            }
+            if constexpr (!Demand::constant) {
                 demand_lim_ = result.limits.demand.template as<T>();
             }
-            const bool boxes = u_lim_.valid() && held_rate().valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
+            const bool boxes = result.limits.input.valid() && held_rate().valid() && result.limits.integral.valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
             if (!boxes && damp::is_constant_evaluated()) {
                 detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits or tracking time were edited by hand
             }
@@ -523,14 +531,19 @@ public:
      * disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf, a lower end
      * is above its upper one, or the demand limit is not one this law can hold (a state that is not
      * the plant's or that is among its own outer terms, an index past the terms, one listed twice),
-     * and on a `constexpr` design's Law, whose demand limit is a constant of the type, when it is
-     * not the design's.
+     * and on a `constexpr` design's Law and ::Constant for a limit its design left out that bounds
+     * something (an InputLimits, an IntegralAction's limits; a DemandLimit other than the design's
+     * where the design gives none, or on ::Constant, where it is a constant of the type): those hold
+     * no code for it. The dense runtime, `Law<kRes, T>::Dense`, takes any.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
         if (!lim.input.valid() || !lim.input_rate.valid() || !lim.integral.valid() || !lim.disturbance.valid() || !lim.demand.template valid<NX>()) {
             return false;
         }
-        if constexpr (Store::constant) {
+        if ((!Store::input_limited && bounds_anything(lim.input)) || (NI > 0 && !Store::integral_limited && bounds_anything(lim.integral))) {
+            return false; // a limit the design left out: no code for it
+        }
+        if constexpr (Demand::constant) {
             if (!lim.demand.same(demand_lim_.terms())) {
                 return false; // a constant of the type
             }
@@ -540,11 +553,13 @@ public:
         // Each limit is copied, then moved in: a copy assignment's self-test compares addresses,
         // which g++ cannot evaluate on a `constinit` Law under construction (its constructor sets
         // the design's limits here).
-        u_lim_ = Bounds<NU, T>(lim.input);
+        if constexpr (Store::input_limited) {
+            u_lim_ = Bounds<NU, T>(lim.input);
+        }
         if constexpr (NDU > 0) {
             rate_lim_.set(lim.input_rate, rate_lim_.period);
         }
-        if constexpr (NI > 0) {
+        if constexpr (NI > 0 && Store::integral_limited) {
             integral_lim_ = Bounds<NI, T>(lim.integral);
         }
         if constexpr (ND > 0) {
@@ -555,7 +570,7 @@ public:
 
     /** @brief The limits in force (the design's, or the last set_limits). */
     [[nodiscard]] constexpr Limits limits() const {
-        return Limits{u_lim_, held_rate(), held_bounds<NI>(integral_lim_), held_demand(), held_bounds<ND>(disturbance_lim_)};
+        return Limits{held_input(), held_rate(), held_integral(), held_demand(), held_bounds<ND>(disturbance_lim_)};
     }
 
     // ---- state ---------------------------------------------------------------------------
@@ -708,17 +723,17 @@ public:
     }
 
 private:
-    Bounds<NU, T>                        u_lim_{};           ///< Limits on the command control returns (default unbounded)
-    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
-    [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
-    [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
-    [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
-    [[no_unique_address]] Demand         demand_lim_{};      ///< A limit on what the outer terms ask of a state (default off; a constant of a `constexpr` design's Law)
-    [[no_unique_address]] Record         applied_{};         ///< The last command and the input back_calculate recorded
-    [[no_unique_address]] HeldX          x_{};               ///< The measured state from the last update (no estimator)
-    [[no_unique_address]] HeldMeasured   measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
-    [[no_unique_address]] Fade           handover_{};        ///< The mismatch the command fades after a track (HO)
-    bool                                 valid_{true};       ///< False when built from a design it refuses
+    [[no_unique_address]] InputLim                 u_lim_{};           ///< Limits on the command control returns (default unbounded): none where a `constexpr` design leaves them out
+    [[no_unique_address]] RateLim                  rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
+    [[no_unique_address]] HeldCommand              last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
+    [[no_unique_address]] IntegralLim              integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
+    [[no_unique_address]] DisturbanceLim           disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
+    [[no_unique_address]] Demand                   demand_lim_{};      ///< A limit on what the outer terms ask of a state (default off; a constant of a `constexpr` design's Law)
+    [[no_unique_address]] Record                   applied_{};         ///< The last command and the input back_calculate recorded
+    [[no_unique_address]] HeldX                    x_{};               ///< The measured state from the last update (no estimator)
+    [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
+    [[no_unique_address]] Fade                     handover_{};        ///< The mismatch the command fades after a track (HO)
+    [[no_unique_address]] Validity<Store::checked> valid_{true};       ///< False when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Constant
 
     /** @brief Whether a tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
     [[nodiscard]] static constexpr bool tracking_time_usable(const TrackingTime& tt) {
@@ -741,6 +756,42 @@ private:
         }
     }
 
+    /** @brief The box on u as limits() reports it: unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<NU, T> held_input() const {
+        if constexpr (Store::input_limited) {
+            return u_lim_;
+        } else {
+            return Bounds<NU, T>{};
+        }
+    }
+
+    /** @brief The box on the integrators as limits() reports it: unbounded where none is held, empty without integrators. */
+    [[nodiscard]] constexpr Bounds<NI, T> held_integral() const {
+        if constexpr (NI > 0 && Store::integral_limited) {
+            return integral_lim_;
+        } else {
+            return Bounds<NI, T>{};
+        }
+    }
+
+    /** @brief @p u clamped into the box on u, where held. */
+    [[nodiscard]] constexpr ColVec<NU, T> clamp_input(const ColVec<NU, T>& u) const {
+        if constexpr (Store::input_limited) {
+            return u_lim_.saturate(u);
+        } else {
+            return u;
+        }
+    }
+
+    /** @brief @p xi clamped into the box on the integrators, where held. */
+    [[nodiscard]] constexpr ColVec<NI, T> clamp_integral(const ColVec<NI, T>& xi) const {
+        if constexpr (NI > 0 && Store::integral_limited) {
+            return integral_lim_.saturate(xi);
+        } else {
+            return xi;
+        }
+    }
+
     /** @brief The move limit as limits() reports it, per second (NDU > 0), or the empty box of a law without one. */
     [[nodiscard]] constexpr Bounds<NDU, T> held_rate() const {
         if constexpr (NDU > 0) {
@@ -752,7 +803,7 @@ private:
 
     /** @brief The demand limit as limits() reports it: the member, or a `constexpr` design's constant. */
     [[nodiscard]] constexpr ::damp::detail::DemandTerms<NX + NI, T> held_demand() const {
-        if constexpr (Store::constant) {
+        if constexpr (Demand::constant) {
             return demand_lim_.terms();
         } else {
             return demand_lim_;
@@ -933,7 +984,7 @@ private:
      */
     template<typename Control>
     constexpr void follow(const ColVec<NU, T>& u, const Control& law) {
-        const ColVec<NU, T> from = u_lim_.saturate(u); // the law cannot emit more: what it hands over from
+        const ColVec<NU, T> from = clamp_input(u); // the law cannot emit more: what it hands over from
         if constexpr (HO) {
             handover_.offset = ColVec<NU, T>{}; // the law's own command, with no fade
             handover_.pending = false;
@@ -943,8 +994,8 @@ private:
             if constexpr (NI > 0) {
                 if (valid_) {
                     const ColVec<NI, T> xi = integral.xi + (integral.unwind * ColVec<NU, T>(from - integral.asked));
-                    integral.xi = integral_lim_.saturate(xi); // least squares with NI < NU, short of u where the limit binds
-                    static_cast<void>(law());                 // the error, the command before the clamps and the command at that ξ
+                    integral.xi = clamp_integral(xi); // least squares with NI < NU, short of u where the limit binds
+                    static_cast<void>(law());         // the error, the command before the clamps and the command at that ξ
                 }
                 integral.asked = u; // what the applied u is compared with: no excess to hold or unwind
             }
@@ -967,7 +1018,7 @@ private:
      *        before any clamp) for the integrators.
      */
     [[nodiscard]] constexpr ColVec<NU, T> emit(const ColVec<NU, T>& asked, const ColVec<NU, T>& u) {
-        const ColVec<NU, T> out = u_lim_.saturate(moved(u));
+        const ColVec<NU, T> out = clamp_input(moved(u));
         if constexpr (NI > 0) {
             integral.asked = asked;
         } else {
@@ -1076,7 +1127,7 @@ private:
                 }
             }
         }
-        integral.xi = integral_lim_.saturate(integral.xi); // held or not: a limit narrowed at run time pulls xi in
+        integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls xi in
         integral.e = ColVec<NI, T>{};
     }
 };

@@ -413,7 +413,8 @@ TEST_SUITE("LQ limits") {
         static constexpr auto        kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0});
         static constexpr auto        kPlain = design::state_feedback(kMass, kTs, kFree, kIntegral);
         static_assert(kBounded.success);
-        static_assert(sizeof(Law<kBounded, float>) == sizeof(Law<kPlain, float>)); // a constant of the type
+        static_assert(sizeof(Law<kBounded, float>::Constant) == sizeof(Law<kPlain, float>::Constant)); // a constant of the type
+        static_assert(sizeof(Law<kPlain, float>) < sizeof(Law<kBounded, float>));                      // the Law holds one only where its design gives it
         Law<kBounded, float> constant{};
         LQI                  held{kBounded.as<float>()};
         CHECK(held.limits().demand.state == 1);
@@ -930,11 +931,17 @@ TEST_SUITE("LQ limits") {
         CHECK(lim.demand.same(held.limits().demand));
         CHECK(lim.demand.state == 1);
         lim.input = {.lower = -0.5f, .upper = 0.5f};
-        lim.integral = {.lower = -0.2f, .upper = 0.2f};
-        REQUIRE(constant.set_limits(lim));
+        //! The design gives no IntegralAction::limits: ::Constant holds none, reads them back
+        //! unbounded and refuses to add them (nothing changed); the runtime with members takes them.
+        auto integral = lim;
+        integral.integral = {.lower = -0.2f, .upper = 0.2f};
+        CHECK_FALSE(constant.set_limits(integral));
+        CHECK(constant.limits().input.upper(0) == static_cast<float>(kLimit));
+        CHECK(held.set_limits(integral));
         REQUIRE(held.set_limits(lim));
+        REQUIRE(constant.set_limits(lim));
         CHECK(constant.limits().input.upper(0) == 0.5f);
-        CHECK(constant.limits().integral.lower(0) == -0.2f);
+        CHECK(constant.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             const ColVec<1, float> u = constant.step(ColVec{1.0f}, x);
@@ -956,7 +963,9 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("the limits take no storage of their own: each LQ law is the size it was with public limits") {
         //! Recorded on x86-64 with the limits public members: limits() and set_limits() read and
-        //! write the same members, and the per-tick work is the same.
+        //! write the same members, and the per-tick work is the same. A ::Constant of a design with no
+        //! InputLimits holds no box on u, and its design is checked where it is declared, so it holds
+        //! no flag either (#221): a bare LQR's is its measured state alone.
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
@@ -974,11 +983,11 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQG{kLqg}) == 240);
             CHECK(sizeof(LQGI{kLqgi}) == 336);
             CHECK(sizeof(OFLQG{kOflqg}) == 424);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 20);
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 64); // 68 and 80 when the back-calculation map was a member: ::Constant folds the 1×1 unwind map
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 44);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 8);  // 20 with the box on u and the flag
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 44); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 36);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 60);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 72);
         }
     }
 
@@ -1007,11 +1016,11 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQG{kLqg}) == 240 + 40);
             CHECK(sizeof(LQGI{kLqgi}) == 336 + 40);
             CHECK(sizeof(OFLQG{kOflqg}) == 424 + 40);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 24);
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 20); // the unwind map folded, as above
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 20);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 20);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 20);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 8 + 24); // the sizes above, which hold no box on u or ξ (#221)
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 44 + 20);
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 36 + 20);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 60 + 20);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 72 + 20);
         }
     }
 

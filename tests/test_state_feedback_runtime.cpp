@@ -281,12 +281,12 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float.
+/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float, which now holds less.
 template<const auto& kRes>
 void sizes_are(size_t held, size_t held_float, size_t law_float) {
     CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
     CHECK(sizeof(decltype(StateFeedback{kRes.template as<float>()})) == held_float);
-    CHECK(sizeof(typename Law<kRes, float>::Constant) == law_float);
+    CHECK(sizeof(typename Law<kRes, float>::Constant) <= law_float);             // the size it was, less the limits its design leaves out and the flag (#221)
     CHECK(sizeof(Law<kRes, float>) <= sizeof(typename Law<kRes, float>::Dense)); // the default Law: the nonzeros as members
 }
 

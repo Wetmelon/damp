@@ -795,8 +795,11 @@ TEST_SUITE("PID Law") {
         static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
-        //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member.
-        static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>) - (3 * sizeof(float)));
+        //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member,
+        //! and of its limits only the InputLimits it gives is held. What it holds past its ::Constant
+        //! is its four gains: K_p, Kᵢ, Kᵢ·T_s and T_s.
+        static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));
+        static_assert(sizeof(Law<kPI, float>) == sizeof(Law<kPI, float>::Constant) + (4 * sizeof(float)));
         static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
         static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
@@ -885,13 +888,15 @@ TEST_SUITE("PID Law") {
     }
 
     TEST_CASE("Law<kRes, T> holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
-        //! The drop in RAM is the gains the structure leaves out, in float: kUnfiltered's b, c, T_f,
-        //! T_f's pole, T_t and 1/T_t; kIpd's b and c; kIonly's K_p, b, T_t and 1/T_t. ::Constant
-        //! drops every gain, the six kUnfiltered holds.
-        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Dense) - (6 * sizeof(float)));
-        static_assert(sizeof(Law<kUnfiltered, float>::Constant) == sizeof(Law<kUnfiltered, float>) - (6 * sizeof(float)));
-        static_assert(sizeof(Law<kIpd, float>) == sizeof(Law<kIpd, float>::Dense) - (2 * sizeof(float)));
-        static_assert(sizeof(Law<kIonly, float>) == sizeof(PIController<float>) - (4 * sizeof(float)));
+        //! What the Law holds past its ::Constant is the gains its structure keeps, in float:
+        //! kUnfiltered's K_p, T_s, Kᵢ, Kᵢ·T_s, K_d and K_d/T_s; kIonly's T_s, Kᵢ and Kᵢ·T_s. kIpd holds
+        //! every gain but b and c, so its Law is smaller than its ::Dense, and every one of them is
+        //! smaller than the runtime of its mode: the limits and terms the design leaves out.
+        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Constant) + (6 * sizeof(float)));
+        static_assert(sizeof(Law<kIonly, float>) == sizeof(Law<kIonly, float>::Constant) + (3 * sizeof(float)));
+        static_assert(sizeof(Law<kUnfiltered, float>) < sizeof(Law<kUnfiltered, float>::Dense));
+        static_assert(sizeof(Law<kIpd, float>) < sizeof(Law<kIpd, float>::Dense));
+        static_assert(sizeof(Law<kIonly, float>) < sizeof(PIController<float>));
         static_assert(Retunable<Law<kUnfiltered, float>> && Retunable<Law<kIpd, float>> && Retunable<Law<kIonly, float>>);
     }
 

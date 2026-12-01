@@ -34,9 +34,10 @@ namespace detail {
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
  *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T>::Constant (ConstantSmithGains)
  */
-template<typename T>
+template<typename T, bool Checked = false>
 struct SmithGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime
+    static constexpr bool constant = false;  ///< Members of the runtime
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
     T      a{T{0}};          ///< e^{−T_s/τ}
     T      b{T{0}};          ///< The delay-free model's gain on u_k
@@ -50,13 +51,13 @@ struct SmithGainSet {
  *        nullopt when it does not run in N delay states: an entry not finite, b = 0, d > N, or
  *        d = N with a gain on the command before the oldest held
  */
-template<size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<SmithGainSet<T>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
+template<size_t N, bool Checked = false, typename T>
+[[nodiscard]] constexpr damp::optional<SmithGainSet<T, Checked>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
     const bool finite = damp::isfinite(a) && damp::isfinite(b) && damp::isfinite(b_fresh) && damp::isfinite(b_stale);
     if (!finite || (b == T{0}) || (d > N) || (d == N && b_stale != T{0})) {
         return damp::nullopt;
     }
-    return SmithGainSet<T>{.a = a, .b = b, .b_fresh = b_fresh, .b_stale = b_stale, .delay_samples = d};
+    return SmithGainSet<T, Checked>{.a = a, .b = b, .b_fresh = b_fresh, .b_stale = b_stale, .delay_samples = d};
 }
 
 /**
@@ -73,6 +74,7 @@ template<size_t N, typename T>
 template<const auto& Res, typename T, size_t N>
 struct ConstantSmithGains {
     static constexpr bool constant = true; ///< The model is the type's
+    static constexpr bool checked = true;  ///< Checked where the Law is declared: valid() is true
 
     static constexpr auto design = Res.template as<T>();                                                                     ///< The design, in the runtime's scalar
     static constexpr auto opt = smith_gain_set<N>(design.a, design.b, design.b_fresh, design.b_stale, design.delay_samples); ///< The model, if it runs in N delay states

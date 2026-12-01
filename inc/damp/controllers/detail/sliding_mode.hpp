@@ -15,6 +15,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -32,11 +33,13 @@ struct SMCBoundaryLayer {
  *
  * @tparam Layer Whether it holds a boundary layer: the runtime does; a `constexpr` design's Law
  *               designed with φ = 0, the hard relay, leaves it out (no member, no code)
+ * @tparam Shape The command's limits held and whether the design was checked (SisoShape)
  */
-template<typename T, bool Layer = true>
+template<typename T, bool Layer = true, SisoShape Shape = SisoShape{}>
 struct SMCGainSet {
-    static constexpr bool constant = false;       ///< Members of the runtime, settable
-    static constexpr bool boundary_layer = Layer; ///< The boundary layer is held
+    static constexpr bool      constant = false;       ///< Members of the runtime, settable
+    static constexpr bool      boundary_layer = Layer; ///< The boundary layer is held
+    static constexpr SisoShape siso = Shape;           ///< The command's limits held, and whether the design was checked
 
     T                                                                                lambda{T{0}}; ///< [1/s] Sliding-surface slope λ
     T                                                                                k{T{0}};      ///< Switching gain
@@ -53,15 +56,15 @@ struct SMCGainSet {
  *        φ finite and ≥ 0), φ ≠ 0 where @p Layer leaves the boundary layer out, Ts is not finite
  *        and positive, or a coefficient (k/b₀, 1/T_s, 1/φ) overflows
  */
-template<bool Layer = true, typename T>
-[[nodiscard]] constexpr damp::optional<SMCGainSet<T, Layer>> smc_gain_set(T lambda, T k, T b0, T phi, T Ts) {
+template<bool Layer = true, SisoShape Shape = SisoShape{}, typename T>
+[[nodiscard]] constexpr damp::optional<SMCGainSet<T, Layer, Shape>> smc_gain_set(T lambda, T k, T b0, T phi, T Ts) {
     const bool in_domain = damp::finite_positive(lambda) && damp::finite_positive(k) && damp::finite_positive(damp::abs(b0))
                         && damp::finite_non_negative(phi) && damp::finite_positive(Ts);
     if (!in_domain || (!Layer && phi != T{0})) {
         return damp::nullopt;
     }
-    SMCGainSet<T, Layer> set{.lambda = lambda, .k = k, .b0 = b0, .Ts = Ts, .relay = k / b0, .inv_ts = T{1} / Ts};
-    SMCBoundaryLayer<T>  layer{.phi = phi};
+    SMCGainSet<T, Layer, Shape> set{.lambda = lambda, .k = k, .b0 = b0, .Ts = Ts, .relay = k / b0, .inv_ts = T{1} / Ts};
+    SMCBoundaryLayer<T>         layer{.phi = phi};
     if (phi > T{0}) {
         layer.inv_phi = T{1} / phi;
     }
@@ -84,8 +87,9 @@ template<bool Layer = true, typename T>
  */
 template<const auto& Res, typename T>
 struct ConstantSMCGains {
-    static constexpr bool constant = true;                                                                    ///< The gains are the type's: set_gains is absent
-    static constexpr bool boundary_layer = Res.gains.phi != damp::remove_cvref_t<decltype(Res.gains.phi)>{0}; ///< The design has a boundary layer
+    static constexpr bool      constant = true;                                                                    ///< The gains are the type's: set_gains is absent
+    static constexpr bool      boundary_layer = Res.gains.phi != damp::remove_cvref_t<decltype(Res.gains.phi)>{0}; ///< The design has a boundary layer
+    static constexpr SisoShape siso = siso_shape_of(Res.limits);                                                   ///< The limits the design gives, checked
 
     static constexpr auto design = Res.template as<T>();                                                                                         ///< The design, in the runtime's scalar
     static constexpr auto opt = smc_gain_set<boundary_layer>(design.gains.lambda, design.gains.k, design.gains.b0, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain
@@ -109,12 +113,14 @@ struct ConstantSMCGains {
  *                  `constexpr` design's Law designed with the classic algorithm, k_lin = 0, leaves
  *                  it out (no member, no code)
  * @tparam Smoothed Whether it holds the smoothed sign's half-width φ: the same, at φ = 0, the true sign
+ * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
  */
-template<typename T, bool Linear = true, bool Smoothed = true>
+template<typename T, bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}>
 struct STSMCGainSet {
-    static constexpr bool constant = false;    ///< Members of the runtime, settable
-    static constexpr bool linear = Linear;     ///< k_lin is held
-    static constexpr bool smoothed = Smoothed; ///< φ is held
+    static constexpr bool      constant = false;    ///< Members of the runtime, settable
+    static constexpr bool      linear = Linear;     ///< k_lin is held
+    static constexpr bool      smoothed = Smoothed; ///< φ is held
+    static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
 
     T                                                                  k1{T{0}};     ///< Gain on |s|^½·sign(s)
     T                                                                  k2{T{0}};     ///< Integral gain on sign(s)
@@ -131,14 +137,14 @@ struct STSMCGainSet {
  *        φ ≠ 0 where @p Linear or @p Smoothed leaves it out, Ts is not finite and positive, or
  *        1/T_s overflows
  */
-template<bool Linear = true, bool Smoothed = true, typename T>
-[[nodiscard]] constexpr damp::optional<STSMCGainSet<T, Linear, Smoothed>> stsmc_gain_set(T k1, T k2, T lambda, T k_lin, T phi, T Ts) {
+template<bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}, typename T>
+[[nodiscard]] constexpr damp::optional<STSMCGainSet<T, Linear, Smoothed, Shape>> stsmc_gain_set(T k1, T k2, T lambda, T k_lin, T phi, T Ts) {
     const bool in_domain = damp::finite_positive(k1) && damp::finite_positive(k2) && damp::finite_non_negative(lambda)
                         && damp::finite_non_negative(k_lin) && damp::finite_non_negative(phi) && damp::finite_positive(Ts);
     if (!in_domain || (!Linear && k_lin != T{0}) || (!Smoothed && phi != T{0})) {
         return damp::nullopt;
     }
-    STSMCGainSet<T, Linear, Smoothed> set{.k1 = k1, .k2 = k2, .lambda = lambda, .Ts = Ts, .inv_ts = T{1} / Ts};
+    STSMCGainSet<T, Linear, Smoothed, Shape> set{.k1 = k1, .k2 = k2, .lambda = lambda, .Ts = Ts, .inv_ts = T{1} / Ts};
     if (!damp::isfinite(set.inv_ts)) {
         return damp::nullopt;
     }
@@ -160,9 +166,10 @@ template<const auto& Res, typename T>
 struct ConstantSTSMCGains {
     using U = damp::remove_cvref_t<decltype(Res.gains.phi)>; ///< The design's scalar
 
-    static constexpr bool constant = true;                  ///< The gains are the type's: set_gains is absent
-    static constexpr bool linear = Res.gains.k_lin != U{0}; ///< The design runs the generalized algorithm
-    static constexpr bool smoothed = Res.gains.phi != U{0}; ///< The design smooths the sign
+    static constexpr bool      constant = true;                  ///< The gains are the type's: set_gains is absent
+    static constexpr bool      linear = Res.gains.k_lin != U{0}; ///< The design runs the generalized algorithm
+    static constexpr bool      smoothed = Res.gains.phi != U{0}; ///< The design smooths the sign
+    static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
 
     static constexpr auto design = Res.template as<T>();                                                                                                                  ///< The design, in the runtime's scalar
     static constexpr auto opt = stsmc_gain_set<linear, smoothed>(design.gains.k1, design.gains.k2, design.gains.lambda, design.gains.k_lin, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain

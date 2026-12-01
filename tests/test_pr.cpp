@@ -878,11 +878,11 @@ TEST_SUITE("PR Controller: the runtime contract") {
 
 TEST_SUITE("PR Law") {
     TEST_CASE("Law<kRes, T> of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
-        //! The structure is the bank's size, which the runtime's type already carries, and its tracking
-        //! time: kGrid has none, so its Law holds no T_t and no unwind share. ::Dense is the runtime of
-        //! that bank, every gain held.
+        //! The structure is the bank's size, which the runtime's type already carries, its tracking
+        //! time and its limits: kGrid has none, so its Law holds no T_t, no unwind share and no
+        //! limits. ::Dense is the runtime of that bank, every gain and limit held.
         static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
-        static_assert(sizeof(Law<kGrid, float>) == sizeof(PRController<float, 3>) - (2 * sizeof(float)));
+        static_assert(sizeof(Law<kGrid, float>) < sizeof(PRController<float, 3>));
         static_assert(Retunable<Law<kGrid, float>> && Retuned<Law<kGrid, float>>);
         // law = kGrid.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
 
@@ -913,11 +913,16 @@ TEST_SUITE("PR Law") {
         CHECK(law.gains().tracking_time == 0.0f);
         Law<kGrid, float>::Dense full{kGrid.as<float>()};
         CHECK(full.set_gains(unwound));
-        //! Its limits stay settable at run time.
+        //! kGrid gives no limit: its Law holds none, reads them back unbounded and refuses to add one
+        //! (#221), nothing changed; the ::Dense takes it.
         auto lim = law.limits();
+        CHECK(lim.input.upper(0) == damp::numeric_limits<float>::max());
+        REQUIRE(law.set_limits(lim)); // unbounded again: nothing added
         lim.input.upper(0) = 0.5f;
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.step(10.0f) == 0.5f);
+        CHECK_FALSE(law.set_limits(lim));
+        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max());
+        REQUIRE(full.set_limits(lim));
+        CHECK(full.step(10.0f) == 0.5f);
     }
 
     TEST_CASE("Law<kRes, T>::Constant of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
@@ -941,17 +946,16 @@ TEST_SUITE("PR Law") {
             const auto  b = same.step(e);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
-        //! Its limits stay settable at run time.
+        //! A limit its design leaves out is refused on constants too (#221).
         auto lim = law.limits();
         lim.input.upper(0) = 0.5f;
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.step(10.0f) == 0.5f);
+        CHECK_FALSE(law.set_limits(lim));
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.resonant() == law.resonant());
-        CHECK(copied.limits().input.upper(0) == 0.5f);
+        CHECK(copied.limits().input.upper(0) == damp::numeric_limits<float>::max()); // unbounded, as its Law
         for (int k = 0; k < 50; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));
             const auto  a = copied.step(e);

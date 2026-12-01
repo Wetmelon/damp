@@ -350,7 +350,7 @@ TEST_SUITE("stsmc") {
         Law<kSt, float>        law;
         STSMCController<float> held{kSt};
         static_assert(std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
-        static_assert(sizeof(Law<kSt, float>) == sizeof(STSMCController<float>) - (2 * sizeof(float))); // the classic algorithm and the true sign: no k_lin, no φ
+        static_assert(sizeof(Law<kSt, float>) < sizeof(STSMCController<float>)); // the classic algorithm and the true sign: no k_lin, no φ; no limits
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
             const float a = law.step(1.0f, y);

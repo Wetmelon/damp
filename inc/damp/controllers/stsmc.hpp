@@ -288,6 +288,7 @@ template<typename T = float, typename Gains = void>
 class STSMCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::STSMCGainSet<T>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                  ///< The gains are members: set_gains changes them
+    using Command = detail::SisoCommand<T, GainSet::siso>;                                             ///< The command's limits held, and its record
     static constexpr bool kLinear = GainSet::linear;                                                   ///< k_lin is held: the runtime's, or a design's with k_lin > 0
     static constexpr bool kSmoothed = GainSet::smoothed;                                               ///< φ is held: the runtime's, or a design's with φ > 0
 
@@ -318,7 +319,7 @@ public:
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && cmd_.valid() && take(result.gains, result.Ts);
+        valid_ = result.success && Command::admits(result.limits.input, result.limits.input_rate) && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain outside its domain, or a limit that is not a box
         }
@@ -333,7 +334,8 @@ public:
           v_step_(static_cast<T>(other.v_step_)),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
-        valid_ = other.valid_ && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
+        valid_ = other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())
+              && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
     }
 
     /**
@@ -481,8 +483,17 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds something (`::Dense` takes any). */
     [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -490,7 +501,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
-        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed>(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
+        const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -530,13 +541,13 @@ private:
         return -((k_.lambda * e) + de);
     }
 
-    [[no_unique_address]] GainSet k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
-    T                             v_{T{0}};      ///< The integral state v
-    T                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
-    T                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
-    bool                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
-    bool                          valid_{false}; ///< From the design's success flag; gates both entry points
+    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
+    T                                                             v_{T{0}};      ///< The integral state v
+    T                                                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
+    T                                                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
+    bool                                                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -594,13 +605,14 @@ struct Law<Res, T> : STSMCController<T> {
  */
 template<const auto& Res, typename T>
     requires(detail::stsmc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed>> {
-    using Base = STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed>>; ///< The runtime, its gains members, k_lin and φ where the design has them
-    using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>;                                                  ///< The same law, its gains constants of the type
-    using Dense = STSMCController<T>;                                                                                                                   ///< The runtime with every gain held: the type of a member a redesign assigns
+struct Law<Res, T> : STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>> {
+    using Base = STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>>; ///< The runtime, its gains members, k_lin, φ and limits where the design has them
+    using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>;                                                                                            ///< The same law, its gains constants of the type
+    using Dense = STSMCController<T>;                                                                                                                                                             ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
+    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the super-twisting design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     /** @brief The design's law: its gains and limits members. */
     constexpr Law() : Base{Res} {}

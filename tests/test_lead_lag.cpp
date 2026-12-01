@@ -554,11 +554,11 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
 
 TEST_SUITE("Lead-Lag Law") {
     TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: the design's sections, their gains members, retuned with set_gains") {
-        //! The structure is the section count, which the runtime's type already carries: the Law is
-        //! the LeadLagController of the design's sections, and ::Dense is that same runtime.
-        static_assert(std::is_base_of_v<LeadLagController<float, 2>, Law<kLeadLag, float>>);
+        //! The structure is the section count, which the runtime's type already carries, and the
+        //! limits the design gives: the Law is the LeadLagController of the design's sections with
+        //! those limits, and ::Dense is the runtime of those sections, every limit held.
         static_assert(std::is_same_v<Law<kLeadLag, float>::Dense, LeadLagController<float, 2>>);
-        static_assert(sizeof(Law<kLeadLag, float>) == sizeof(LeadLagController<float, 2>));
+        static_assert(sizeof(Law<kLeadLag, float>) <= sizeof(LeadLagController<float, 2>));
         static_assert(Retunable<Law<kLeadLag, float>>);
 
         static constinit Law<kLeadLag, float>        law;

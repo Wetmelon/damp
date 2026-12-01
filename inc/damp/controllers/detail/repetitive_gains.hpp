@@ -19,9 +19,10 @@ namespace damp::detail {
  *
  * @tparam Config design::RepetitiveConfig in the runtime's scalar
  */
-template<typename Config>
+template<typename Config, bool Checked = false>
 struct RepetitiveGainSet {
-    static constexpr bool constant = false; ///< A member of the runtime
+    static constexpr bool constant = false;  ///< A member of the runtime
+    static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
 
     Config config{}; ///< The period N, the gain k_rc, the taps of Q and the lead m
 };
@@ -39,6 +40,7 @@ struct RepetitiveGainSet {
 template<const auto& Res, typename T>
 struct ConstantRepetitiveGains {
     static constexpr bool constant = true; ///< The tuning is the type's
+    static constexpr bool checked = true;  ///< Checked where the Law is declared: valid() is true
 
     static constexpr auto config = Res.config.template as<T>(); ///< The period N, the gain k_rc, the taps of Q and the lead m
 };

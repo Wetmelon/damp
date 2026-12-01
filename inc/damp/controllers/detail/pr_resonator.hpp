@@ -15,6 +15,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -266,11 +267,16 @@ struct PRTracking {
  * @tparam Tracking Whether it holds a tracking time: the runtime does; a `constexpr` design's Law
  *                  designed with T_t = 0 leaves it out, its resonators holding against a clamp
  *                  alone (no member, no code)
+ * @tparam Resonant Whether the law holds a limit on its resonant terms' sum: the runtime does; a
+ *                  `constexpr` design's Law only where its AntiWindup::limits bounds something
+ * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
  */
-template<typename T, size_t NH, bool Tracking = true>
+template<typename T, size_t NH, bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}>
 struct PRGainSet {
-    static constexpr bool constant = false;    ///< Members of the runtime, settable
-    static constexpr bool tracking = Tracking; ///< The tracking time is held
+    static constexpr bool      constant = false;          ///< Members of the runtime, settable
+    static constexpr bool      tracking = Tracking;       ///< The tracking time is held
+    static constexpr bool      resonant_limit = Resonant; ///< The resonant terms' limit is held
+    static constexpr SisoShape siso = Shape;              ///< The command's limits held, and whether the design was checked
 
     T                                                                          Kp{T{0}}; ///< Proportional gain
     T                                                                          Ki{T{0}}; ///< Resonant gain at ω₀
@@ -287,13 +293,13 @@ struct PRGainSet {
  *        harmonics @p orders, or nullopt as pr_bank_coefficients refuses them, or for a tracking
  *        time other than 0 where @p Tracking leaves it out
  */
-template<bool Tracking = true, typename T, size_t NH>
-[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Tracking>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+template<bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}, typename T, size_t NH>
+[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Tracking, Resonant, Shape>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
     const auto k = pr_bank_coefficients(Kp, Ki, w0, wc, tracking_time, Ts, orders);
     if (!k || (!Tracking && tracking_time != T{0})) {
         return damp::nullopt;
     }
-    PRGainSet<T, NH, Tracking> set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .orders = orders, .res = *k};
+    PRGainSet<T, NH, Tracking, Resonant, Shape> set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .orders = orders, .res = *k};
     if constexpr (Tracking) {
         set.track = {.tracking_time = tracking_time, .unwind = (tracking_time > T{0}) ? damp::min(Ts / tracking_time, T{1}) : T{0}};
     }
@@ -315,9 +321,11 @@ template<const auto& Res, typename T>
 struct ConstantPRGains {
     using U = damp::remove_cvref_t<decltype(Res.gains.tracking_time)>; ///< The design's scalar
 
-    static constexpr bool   constant = true;                                       ///< The gains are the type's: set_gains is absent
-    static constexpr size_t kNH = damp::remove_cvref_t<decltype(Res)>::resonators; ///< The resonators
-    static constexpr bool   tracking = Res.gains.tracking_time != U{0};            ///< The design unwinds by back-calculation
+    static constexpr bool      constant = true;                                       ///< The gains are the type's: set_gains is absent
+    static constexpr size_t    kNH = damp::remove_cvref_t<decltype(Res)>::resonators; ///< The resonators
+    static constexpr bool      tracking = Res.gains.tracking_time != U{0};            ///< The design unwinds by back-calculation
+    static constexpr bool      resonant_limit = bounds_anything(Res.limits.resonant); ///< The design bounds the resonant terms' sum
+    static constexpr SisoShape siso = siso_shape_of(Res.limits);                      ///< The limits the design gives, checked
 
     static constexpr auto design = Res.template as<T>();                                                                                                                            ///< The design, in the runtime's scalar
     static constexpr auto opt = pr_gain_set<tracking>(design.gains.Kp, design.gains.Ki, design.gains.w0, design.gains.wc, design.gains.tracking_time, design.Ts, design.harmonics); ///< The gains at T_s, if they are in their domain

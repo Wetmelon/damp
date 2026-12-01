@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
 
@@ -24,10 +25,11 @@ namespace damp::detail {
  *        ADRCController holds, its ESO's maps members too (HeldEso), or the constants of a
  *        `constexpr` design's Law<kRes, T>::Constant (ConstantADRCGains)
  */
-template<size_t NX, typename T>
+template<size_t NX, typename T, SisoShape Shape = SisoShape{}>
 struct ADRCGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime, settable
-    using Eso = HeldEso<NX, T>;             ///< The ESO's maps: members
+    static constexpr bool      constant = false; ///< Members of the runtime, settable
+    static constexpr SisoShape siso = Shape;     ///< The command's limits held, and whether the design was checked
+    using Eso = HeldEso<NX, T, Shape.checked>;   ///< The ESO's maps: members
 
     T                                                                   wc{T{0}}; ///< [rad/s] Controller bandwidth ω_c
     T                                                                   wo{T{0}}; ///< [rad/s] Observer bandwidth ω_o
@@ -51,8 +53,9 @@ struct ADRCGainSet {
  */
 template<const auto& Res, typename T>
 struct ConstantADRCGains {
-    static constexpr bool constant = true; ///< The gains are the type's: set_gains is absent
-    using Eso = ConstantEso<Res, T>;       ///< The ESO's maps: constants of the type
+    static constexpr bool      constant = true;                  ///< The gains are the type's: set_gains is absent
+    static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
+    using Eso = ConstantEso<Res, T>;                             ///< The ESO's maps: constants of the type
 
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr T    wc = design.gains.wc;          ///< [rad/s] Controller bandwidth ω_c

@@ -392,6 +392,7 @@ class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::LeadLagGainSet<T, NS>, Gains>; ///< The sections' storage
     static constexpr bool kHeld = !GainSet::constant;                                                        ///< The sections are members: set_gains changes them
+    using Command = detail::SisoCommand<T, GainSet::siso>;                                                   ///< The output's limits held, and its record
 
     template<typename, size_t, typename>
     friend class LeadLagController;
@@ -414,7 +415,7 @@ public:
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && damp::finite_positive(result.Ts) && cmd_.valid() && take(result.gains, result.Ts);
+        valid_ = result.success && damp::finite_positive(result.Ts) && Command::admits(result.limits.input, result.limits.input_rate) && take(result.gains, result.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a section out of its domain, or a limit that is not a box
         }
@@ -429,7 +430,7 @@ public:
             stages_[i] = detail::LeadLagStage<T>(o.stages_[i]);
             g[i] = o.gains()[i].template as<T>();
         }
-        valid_ = o.valid_ && take(g, static_cast<T>(o.sample_time()));
+        valid_ = o.valid_ && Command::admits(o.limits().input.template as<T>(), o.limits().input_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
     }
 
     /** @brief False when built from a design it refuses: step() returns 0. */
@@ -542,9 +543,20 @@ public:
     /**
      * @brief Change the limits at run time; the next tick clamps into them
      *
-     * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one.
+     * Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper
+     * one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds
+     * something (`::Dense` takes any).
      */
     [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -566,7 +578,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const damp::array<design::LeadLagGains<T>, NS>& g, T Ts) {
         if constexpr (kHeld) {
-            const auto set = detail::lead_lag_gain_set(g, Ts);
+            const auto set = detail::lead_lag_gain_set<GainSet::siso>(g, Ts);
             if (!set) {
                 return false;
             }
@@ -579,10 +591,10 @@ private:
         }
     }
 
-    damp::array<detail::LeadLagStage<T>, NS> stages_{};     ///< Each section's memory, in series
-    [[no_unique_address]] GainSet            k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>                   cmd_{};        ///< The output's limits and its move's, the output step() returned or track() recorded, and the next move's base
-    bool                                     valid_{false}; ///< False when built from a design it refuses: step() returns 0
+    damp::array<detail::LeadLagStage<T>, NS>                      stages_{};     ///< Each section's memory, in series
+    [[no_unique_address]] GainSet                                 k_{};          ///< Each section's K, z, p, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                       cmd_{};        ///< The output's limits and its move's (those held), the output step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar and sections. */
@@ -639,14 +651,15 @@ struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections> {
  */
 template<const auto& Res, typename T>
     requires(detail::lead_lag_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections> {
-    static constexpr size_t NS = detail::design_t<Res>::sections;                                              ///< The sections in series
-    using Base = LeadLagController<T, NS>;                                                                     ///< The runtime of the design's sections, their gains members
-    using Constant = detail::ConstantLaw<Res, LeadLagController<T, NS, detail::ConstantLeadLagGains<Res, T>>>; ///< The same sections, their gains constants of the type
-    using Dense = LeadLagController<T, NS>;                                                                    ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : LeadLagController<T, detail::design_t<Res>::sections, detail::LeadLagGainSet<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>::siso>> {
+    static constexpr size_t NS = detail::design_t<Res>::sections;                                                     ///< The sections in series
+    using Base = LeadLagController<T, NS, detail::LeadLagGainSet<T, NS, detail::ConstantLeadLagGains<Res, T>::siso>>; ///< The runtime of the design's sections, their gains members, and the limits it gives
+    using Constant = detail::ConstantLaw<Res, LeadLagController<T, NS, detail::ConstantLeadLagGains<Res, T>>>;        ///< The same sections, their gains constants of the type
+    using Dense = LeadLagController<T, NS>;                                                                           ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantLeadLagGains<Res, T>::ok, "Law<kRes, T>: a section of the lead-lag design is outside its domain, or a coefficient overflows at its Ts");
+    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the lead-lag design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     /** @brief The design's law: its sections the type's, their gains and the limits members. */
     constexpr Law() : Base{Res} {}
