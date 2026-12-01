@@ -8,6 +8,7 @@ The inputs, outputs and options of every `design::` call that builds a law or an
   - [Option matrices](#option-matrices)
     - [SISO laws](#siso-laws)
     - [LQ and MPC](#lq-and-mpc)
+    - [Model inverses](#model-inverses)
     - [Estimators](#estimators)
   - [Shared options](#shared-options)
   - [SISO laws](#siso-laws-1)
@@ -25,6 +26,9 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::steady_state_target`](#designsteady_state_target)
   - [MPC](#mpc)
     - [`design::mpc`](#designmpc)
+  - [Model inverses](#model-inverses-1)
+    - [`design::state_feedforward`](#designstate_feedforward)
+    - [`design::output_inverse`](#designoutput_inverse)
   - [Estimators](#estimators-1)
     - [`design::observer`](#designobserver)
     - [`design::kalman`](#designkalman)
@@ -135,6 +139,18 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack fits its target and gives the target the law holds. An `IntegralAction` is read: an LQI's target under a `MeasuredDisturbance` holds the outputs it integrates at 0. The rest leave the target as it is and are ignored: a filter spec, the limits, `DemandLimit`, `Handover`, the terminal option and `QPIterations` (a limit bounds the command or the plan about the target, not the target).
 - The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 - `mpc` refuses a `Handover` with a message of its own: an MPC hands over from the input `track()` holds.
+
+### Model inverses
+
+<!-- option-matrix: state_feedforward output_inverse -->
+| Option | `state_feedforward` | `output_inverse` |
+| --- | --- | --- |
+| `TrackedOutputs` |  | ✓ |
+| `InputDelay` | ✓ | ✓ |
+<!-- /option-matrix -->
+
+- The delay is an option of the `(plant, Ts, …)` form only: the inverse is the delayed model's, its state the plant's then N delay states per input.
+- `output_inverse`'s controlled outputs are a `TrackedOutputs`, one per input; left out, every output, on a plant with as many outputs as inputs.
 
 ### Estimators
 
@@ -850,6 +866,83 @@ r is a `ColVec`, a scalar with one reference, or a `Preview` of NP of them; m is
 - Limits: `limits()`, `set_limits(lim)` (with an `InvariantSet`, refuses a change of the boxes the set was built for).
 - Input target: `set_input_target(u_t)` (a `ColVec`, a scalar, or an `InputPreview` of NC), `clear_input_target()`, `input_target()`, `input_target_preview()`.
 - State: `last_command()`, `applied()`, `last_status()`, `last_iterations()`, `last_slack()`, `last_cost()`, `qp_solver()`, `state_estimate()` (filter), `disturbance_estimate()`, public `estimator`, `valid()`, `reset()`.
+
+---
+
+## Model inverses
+
+### `design::state_feedforward`
+
+[design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp)
+
+```cpp
+design::state_feedforward(sys_d, opts...);     // discrete model
+design::state_feedforward(plant, Ts, opts...); // continuous plant, sampled at Ts (ZOH)
+```
+
+```cpp
+constexpr auto ff = design::state_feedforward(plant, 0.01, InputDelay{0.004});
+static constinit Law<ff, float> feedforward; // u* = feedforward.control(x_ref, x_ref_next)
+```
+
+The input that moves the model along a state reference, u*ₖ the least-squares solution of B·u = x*ₖ₊₁ − A·x*ₖ, from the QR of B. No weights.
+
+#### Inputs
+
+| Parameter | Type | Required | Constraints → refusal |
+| --- | --- | --- | --- |
+| `sys_d` / `plant` | `StateSpace<NX, NU, NY, T, NW, NV>` | ✓ | Discrete on the first form, continuous on the second (else `invalid_sample_time`); an entry not finite → `bad_weights`; NU ≤ the model's states (compile); B of the model not of full column rank → `singular` |
+| `Ts` | `type_identity_t<T>` | `Ts` form | Finite > 0 → `invalid_sample_time` |
+
+#### Options
+
+Accepted kinds: the [model inverses' matrix](#model-inverses).
+
+| Option | Effect | Compile-time refusals | `DesignStatus` refusals |
+| --- | --- | --- | --- |
+| `InputDelay<N>{θ}` | The model is `discretize(plant, Ts, InputDelay<N>{θ})`, its state [x; v(k−1); …; v(k−N)]: the reference carries the inputs on their way, and B has full column rank whatever the plant's | `Ts` form only | θ outside [0, N·Ts] → `invalid_parameter` |
+
+#### Output and runtime
+
+`StateFeedforwardResult<NX, NU, T>` (NX the model's states, delay states included): `B_pinv` (B⁺), `drift` (B⁺(A − I)), `success`, `status`; `operator bool`, `.as<U>()`. Runtime `StateFeedforward<NX, NU, T = float, Store>`, CTAD from the result: `control(x_ref, x_ref_next)`, two matrix–vector products, no state; `set_gains(res)`. `Law<kRes, T>`, `::Constant` and `::Dense` as the observers'.
+
+### `design::output_inverse`
+
+[design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp)
+
+```cpp
+design::output_inverse<NP>(sys_d, opts...);     // discrete model
+design::output_inverse<NP>(plant, Ts, opts...); // continuous plant, sampled at Ts (ZOH)
+```
+
+```cpp
+constexpr auto inv = design::output_inverse<14>(plant, 0.01, TrackedOutputs{{0, 1}}, InputDelay<2>{0.015});
+static constinit Law<inv, float> reference;
+// each tick: const auto p = reference.step(preview); u = law.control({}, p.x, p.u);
+```
+
+The stable inverse: the state and input of the model's trajectory through a reference y* on the controlled outputs, from a preview of NP samples y*ₖ … y*ₖ₊NP₋₁. Causal on the zeros inside the unit circle, anticausal over the preview on those outside; `truncation` reports how much the reference held past the preview weighs. No weights.
+
+#### Inputs
+
+| Parameter | Type | Required | Constraints → refusal |
+| --- | --- | --- | --- |
+| `NP` | `size_t` (template) | ✓ | ≥ 2 (compile); ≤ max rᵢ, the inputs' effect past the preview → `invalid_parameter` |
+| `sys_d` / `plant` | `StateSpace<NX, NU, NY, T, NW, NV>` | ✓ | Discrete on the first form, continuous on the second (else `invalid_sample_time`); an entry not finite → `bad_weights`; an output no input reaches, a singular decoupling matrix or a zero within √ε of the unit circle → `singular`; the Schur form or the steady-state certificate fails → `not_converged` |
+| `Ts` | `type_identity_t<T>` | `Ts` form | Finite > 0 → `invalid_sample_time` |
+
+#### Options
+
+Accepted kinds: the [model inverses' matrix](#model-inverses).
+
+| Option | Effect | Compile-time refusals | `DesignStatus` refusals |
+| --- | --- | --- | --- |
+| `TrackedOutputs{{i…}}` | The controlled outputs, the rows of C and D the reference is on; left out, every output | One per input; none listed needs NY = NU | Index out of range or repeated → `bad_weights` |
+| `InputDelay<N>{θ}` | The model is `discretize(plant, Ts, InputDelay<N>{θ})`: each relative degree grows by the delay's whole samples, a fraction moves the zeros (one may leave the unit circle, solved over the preview), and x* carries the inputs on their way | `Ts` form only | θ outside [0, N·Ts] → `invalid_parameter` |
+
+#### Output and runtime
+
+`OutputInverseResult<NX, NU, NP, T>` (NX the model's states, delay states included): the maps `x_hold`, `u_hold`, `x_preview`, `u_preview`, `zero_dynamics`, `zero_preview`, `u_zero`, and `relative_degree`, `unstable_zeros`, `truncation`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `OutputInverse<NX, NU, NP, T = float, Store>`, CTAD from the result: `step(preview)` returns the `TargetPoint{x, u}` now and advances the zero dynamics; `reset()`; `set_gains(res)`. `Law<kRes, T>`, `::Constant` and `::Dense` as the observers'. An LQ law or an MPC takes the point as its reference, `control(r, x_ref, u_ref)`, `x_ref` on the plant's states: with an `InputDelay` the leading entries of `p.x`, the law putting `u_ref` in its own delay states, which is exact at a steady state and not in a transient.
 
 ---
 

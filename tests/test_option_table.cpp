@@ -31,6 +31,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -129,6 +130,13 @@ static_assert(takes_exactly<
               kind::QPIterations,
               kind::InputDelay,
               kind::OutputDelay>);
+
+// ---------------------------------------------------------------------------------------------
+// Model inverses
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::state_feedforward_options, kind::InputDelay>);
+static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs, kind::InputDelay>); // the controlled outputs, and the delayed plant
 
 // ---------------------------------------------------------------------------------------------
 // Estimators
