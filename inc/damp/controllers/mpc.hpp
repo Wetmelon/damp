@@ -672,74 +672,6 @@ struct [[nodiscard]] MPCArtifacts {
         }
         return out;
     }
-
-    /**
-     * @brief The unconstrained receding-horizon law as a discrete controller block: state u_prev,
-     *        inputs [r; d; x], output u
-     *
-     * While no constraint is active the QP's minimizer is linear in its data,
-     * @f$ Z^* = -H^{-1}(F_x \tilde x_0 - F_r R' - F_{ut} U'_t) @f$, so the first move is the gain
-     * @f$ \Delta u = -K_x x - K_u u_{prev} - K_d d + K_r r @f$ in physical units (r held over the
-     * horizon, @f$ K_r @f$ the sum of the preview gains). The runtime applies
-     * @f$ u = u_{prev} + \Delta u @f$ and holds it as the next @f$ u_{prev} @f$:
-     * @f[
-     *   A_c = I - K_u,\quad B_c = [K_r\;\; -K_d\;\; -K_x],\quad C_c = A_c,\quad D_c = B_c .
-     * @f]
-     * The inputs are the tick's arguments in order: r, the QP's reference on the NY outputs (the
-     * tick's r when the target holds every output), the ND disturbance channels (none when
-     * ND = 0), and the state x of the law's model the QP is solved from. Close it around a plant
-     * that reports [0; 0; x] (the reference and the disturbance entering through the first rows)
-     * for the loop's poles, margins and DC gain, as an LQ result's to_ss() is closed. The block is
-     * the law with its input target at zero: Ru's default anchor is the steady-state target's
-     * input, which these artifacts do not hold (it does not enter with Ru = 0).
-     *
-     * Exact with a TerminalWeight and without Ru. The terminal cost, the default, and Ru are posed
-     * about the target of the reference, which these artifacts do not hold: the block keeps the
-     * feedback from x and u_prev (the loop's poles and margins, those design::mpc certified) but
-     * leaves their pull to that target out of its r and d gains. A design whose Hessian does not
-     * factor gives the zero block.
-     *
-     * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active.
-     *
-     * @return StateSpace with NU states (u_prev), NY + ND + NX inputs ([r; d; x]), NU outputs (u)
-     */
-    [[nodiscard]] constexpr StateSpace<NU, NY + ND + NX, NU, T> to_ss() const {
-        constexpr size_t                         NIN = NY + ND + NX;
-        StateSpace<NU, NIN, NU, T>               out{.Ts = Ts};
-        const Matrix<NZ, NZ, T>                  Hz = H.template block<NZ, NZ>(0, 0).to_matrix();
-        const damp::optional<Matrix<NZ, NXA, T>> Gx = mat::cholesky_solve(Hz, F_x);
-        const damp::optional<Matrix<NZ, NYS, T>> Gr = mat::cholesky_solve(Hz, F_r);
-        if (!Gx || !Gr) {
-            return out;
-        }
-        //! Back to physical units: Δu = S_u·Δu′, x̃ = [x; S_u⁻¹u_prev; d], r′ = S_y⁻¹r, r′ held at every step.
-        Matrix<NU, NIN, T> Bc{};
-        Matrix<NU, NU, T>  Ac = Matrix<NU, NU, T>::identity();
-        for (size_t i = 0; i < NU; ++i) {
-            const T su = scale_u(i);
-            for (size_t j = 0; j < NY; ++j) {
-                T held{0};
-                for (size_t kb = 0; kb < NP; ++kb) {
-                    held += (*Gr)(i, (kb * NY) + j);
-                }
-                Bc(i, j) = (su * held) / scale_y(j);
-            }
-            for (size_t j = 0; j < ND; ++j) {
-                Bc(i, NY + j) = -su * (*Gx)(i, NX + NU + j);
-            }
-            for (size_t j = 0; j < NX; ++j) {
-                Bc(i, NY + ND + j) = -su * (*Gx)(i, j);
-            }
-            for (size_t j = 0; j < NU; ++j) {
-                Ac(i, j) -= (su * (*Gx)(i, NX + j)) / scale_u(j);
-            }
-        }
-        out.A = Ac;
-        out.B = Bc;
-        out.C = Ac;
-        out.D = Bc;
-        return out;
-    }
 };
 
 namespace detail {
@@ -1436,14 +1368,41 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
 using ::damp::detail::riccati_failure;
 
 /**
+ * @brief The first move's gain while no row of the QP is active, scaled: Δu′₀ = −K·z on
+ *        z = [x − x_t; u′_prev − u′_t], K the first NU rows of H_z⁻¹·F_x on z's columns; nullopt
+ *        when H_z does not factor
+ *
+ * With no row active the QP's minimizer is linear in its data, Z* = −H_z⁻¹·f, f the gradient the
+ * runtime builds about the steady-state target (x_t, u_t): the state and the held input as their
+ * deviation from it, the disturbance channels at the target's own (zero), the reference and the
+ * input target at each step as their deviation from the target's (zero for a held r and Ru's
+ * default anchor). The first move is then −K·z alone. H_z is factored once, for the NU columns of
+ * H_z⁻¹ the first move reads: H being symmetric, K = (H_z⁻¹·E)ᵀ·F_x with E the first NU columns
+ * of I. The slack's row of H is decoupled, a positive ρ_ε, so this is the whole Hessian's test.
+ */
+template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU>
+[[nodiscard]] constexpr damp::optional<Matrix<NU, NX + NU, T>> mpc_first_move_gain(const MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art) {
+    constexpr size_t  NZ = NC * NU;
+    Matrix<NZ, NU, T> E{};
+    for (size_t j = 0; j < NU; ++j) {
+        E(j, j) = T{1};
+    }
+    const auto first = mat::cholesky_solve(Matrix<NZ, NZ, T>(art.H.template block<NZ, NZ>(0, 0).to_matrix()), E);
+    if (!first) {
+        return damp::nullopt;
+    }
+    return Matrix<NU, NX + NU, T>(first->transpose() * Matrix<NZ, NX + NU, T>(art.F_x.template block<NZ, NX + NU>(0, 0).to_matrix()));
+}
+
+/**
  * @brief The certificate of the loop the law closes while no limit is active: ok when it is Schur
  *        stable on the law's model, else why not
  *
  * With no row of the QP active its minimizer is linear in its data, Z* = −H_z⁻¹·f, so the first
  * move is Δu′₀ = −K·z plus the reference's, the input target's and the disturbance's terms, with
- * K the first NU rows of H_z⁻¹·F_x on z = [x − x_t; u′_prev − u′_t]. The law then closes
- * z⁺ = (A_z − B_z·K)·z on its model (mpc_terminal_model, the Δu form), the terms that do not depend
- * on z entering from outside it. Its poles are checked as a given gain's are (given_gain_on):
+ * K the first NU rows of H_z⁻¹·F_x on z = [x − x_t; u′_prev − u′_t] (mpc_first_move_gain). The
+ * law then closes z⁺ = (A_z − B_z·K)·z on its model (mpc_terminal_model, the Δu form), the terms
+ * that do not depend on z entering from outside it. Its poles are checked as a given gain's are (given_gain_on):
  * every entry finite and every pole inside the unit circle by more than the roundoff of computing
  * it (on_boundary_band, an LQ design's band), else not_stabilizable. This covers
  * what the terminal cost's argument does not, a TerminalWeight or NC < NP; with the DARE cost and
@@ -1460,9 +1419,8 @@ using ::damp::detail::riccati_failure;
  * not_stabilizable, one on it the cost does not see bad_weights, as the terminal cost's DARE
  * refuses the same weights.
  *
- * H_z is factored once here, for K's NU columns of H_z⁻¹ (H being symmetric, K = (H_z⁻¹·E)ᵀ·F_x
- * with E the first NU columns of I); one that does not factor is refused (singular). The slack's
- * row of H is decoupled, a positive ρ_ε, so this is the whole Hessian's test.
+ * H_z is factored once, for K (mpc_first_move_gain); one that does not factor is refused
+ * (singular).
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU>
 [[nodiscard]] constexpr DesignStatus mpc_unconstrained_loop(
@@ -1472,25 +1430,18 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
     const MpcMoveCost<NX, NU, T>&                                         cost,
     bool                                                                  plain
 ) {
-    constexpr size_t  NZ = NC * NU;
-    constexpr size_t  NZD = NX + NU;
-    Matrix<NZ, NU, T> E{};
-    for (size_t j = 0; j < NU; ++j) {
-        E(j, j) = T{1};
-    }
-    const auto first = mat::cholesky_solve(Matrix<NZ, NZ, T>(art.H.template block<NZ, NZ>(0, 0).to_matrix()), E);
-    if (!first) {
+    const auto K = mpc_first_move_gain(art);
+    if (!K) {
         return DesignStatus::singular;
     }
-    const Matrix<NU, NZD, T> K = first->transpose() * Matrix<NZ, NZD, T>(art.F_x.template block<NZ, NZD>(0, 0).to_matrix());
-    const auto               m = mpc_terminal_model(A, Bs);
+    const auto m = mpc_terminal_model(A, Bs);
     if (plain && mat::cholesky(cost.R)) { // with R singular the cross term does not fold: the poles alone
         const DesignStatus unseen = riccati_failure<true>(m.A, m.B, cost.Q, cost.R, cost.N, DesignStatus::ok);
         if (unseen != DesignStatus::ok) {
             return unseen;
         }
     }
-    return given_gain_on(m.A, m.B, K, art.Ts).status;
+    return given_gain_on(m.A, m.B, *K, art.Ts).status;
 }
 
 template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXP, size_t NYC, size_t NXC, size_t NDU>
@@ -1780,6 +1731,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  * | target | the steady-state target's maps of r and d |
  * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), output (OutputLimits), state (StateLimits), disturbance (ND > 0, unbounded: the runtime's); unbounded on a refused design |
  * | success, status | ok or why not |
+ * | to_ss() | the law while no limit is active, an LTI block on [r; d; x] with the target folded into its r and d gains (MATLAB®'s ss(mpcobj)) |
  *
  * The runtime starts from @c limits, as an LQ law starts from StateFeedbackResult::limits: limits
  * edited on the result before it is deployed rewrite the QP's bounds as set_limits does, and ones
@@ -1822,6 +1774,89 @@ struct [[nodiscard]] MPCResult {
         return MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH>{
             law, observer.template as<U>(), target.template as<U>(), limits.template as<U>(), st == DesignStatus::ok, st
         };
+    }
+
+    /**
+     * @brief The unconstrained receding-horizon law as a discrete controller block: state u_prev,
+     *        inputs [r; d; x], output u
+     *
+     * While no row of the QP is active its minimizer is linear in its data, and the runtime poses
+     * it about the steady-state target (x_t, u_t) of r and d: with r held over the horizon the
+     * reference, the input target Ru pulls toward and the disturbance sit at the target's, so the
+     * first move is the deviation's alone, @f$ \Delta u = -K_x (x - x_t) - K_u (u_{prev} - u_t) @f$
+     * (K the first move's gain, design::detail::mpc_first_move_gain, in physical units). The target
+     * is linear in r and d, @f$ x_t = T_{x,r} r + T_{x,d} d @f$ and @f$ u_t = T_{u,r} r + T_{u,d} d @f$
+     * (the maps the result holds in @c target, x_t on the law's model), and the runtime applies
+     * @f$ u = u_{prev} + \Delta u @f$ and holds it as the next @f$ u_{prev} @f$:
+     * @f[
+     *   A_c = I - K_u,\quad
+     *   B_c = [K_x T_{x,r} + K_u T_{u,r}\;\;\; K_x T_{x,d} + K_u T_{u,d}\;\;\; -K_x],\quad
+     *   C_c = A_c,\quad D_c = B_c .
+     * @f]
+     * The terminal cost (the default, and an InvariantSet's) and Ru are posed about the target, and
+     * its maps carry their pull toward it: the block is the runtime's law for every terminal option,
+     * with or without Ru, and closed around the plant its DC gain holds the target's outputs at r.
+     *
+     * The inputs are the tick's, in its order: r on the NH outputs the target holds (none for a
+     * regulator), d the disturbance channels [d̂; d], the estimate of a disturbance model's states
+     * (an OFMPC's disturbance_estimate()) then a MeasuredDisturbance's inputs (none without either),
+     * and x the state of the law's model the QP is solved from: the plant's state with an
+     * InputDelay's delay states after it (on the measured state, the delayed model's state), or
+     * the filter's estimate of it (state_estimate()). Close it around a plant that reports
+     * [0; d; x] (r and a measured d entering through the first rows) for the loop's poles, margins
+     * and DC gain; through a filter, x and d̂ are the filter's (the observer's model and gain,
+     * outside this block). The block is the law with no limit active, r held (no Preview), Ru
+     * toward the target's input (no set_input_target) and no planned trajectory (x_ref, u_ref): its
+     * poles are those design::mpc certified. A failed design gives the zero block.
+     *
+     * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
+     *       without its estimator.
+     *
+     * @return StateSpace with NU states (u_prev), NH + ND + NX inputs ([r; d; x]: the held outputs'
+     *         references, the disturbance channels, the law's model), NU outputs (u)
+     */
+    [[nodiscard]] constexpr StateSpace<Law::nu, NH + Law::nd + Law::nx, Law::nu, T> to_ss() const {
+        constexpr size_t           NXL = Law::nx;
+        constexpr size_t           NU = Law::nu;
+        constexpr size_t           NDQ = Law::nd;
+        constexpr size_t           NIN = NH + NDQ + NXL;
+        constexpr size_t           NXT = damp::remove_cvref_t<decltype(target.target_d)>::rows() - NU; // the target's model: the law's, then a late reading's delay states
+        StateSpace<NU, NIN, NU, T> out{.Ts = mpc.Ts};
+        if (!success) {
+            return out;
+        }
+        const auto K = detail::mpc_first_move_gain(mpc);
+        if (!K) {
+            return out;
+        }
+        //! Back to physical units: Δu = S_u·Δu′ on z = [x − x_t; S_u⁻¹(u_prev − u_t)].
+        Matrix<NU, NXL, T> Kx{};
+        Matrix<NU, NU, T>  Ku{};
+        for (size_t i = 0; i < NU; ++i) {
+            const T su = mpc.scale_u(i);
+            for (size_t j = 0; j < NXL; ++j) {
+                Kx(i, j) = su * (*K)(i, j);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                Ku(i, j) = (su * (*K)(i, NXL + j)) / mpc.scale_u(j);
+            }
+        }
+        //! −K_x·(x − x_t) − K_u·(u_prev − u_t): the target's maps under K_x and K_u are the gains of what moves it.
+        const auto pulled = [&](const auto& map) {
+            constexpr size_t NM = damp::remove_cvref_t<decltype(map)>::cols();
+            return Matrix<NU, NM, T>((Kx * map.template block<NXL, NM>(0, 0).to_matrix()) + (Ku * map.template block<NU, NM>(NXT, 0).to_matrix()));
+        };
+        out.A = Matrix<NU, NU, T>::identity() - Ku;
+        if constexpr (NH > 0) {
+            out.B.template block<NU, NH>(0, 0) = pulled(target.target_r);
+        }
+        if constexpr (NDQ > 0) {
+            out.B.template block<NU, NDQ>(0, NH) = pulled(target.target_d);
+        }
+        out.B.template block<NU, NXL>(0, NH + NDQ) = -Kx;
+        out.C = out.A;
+        out.D = out.B;
+        return out;
     }
 };
 
