@@ -8,7 +8,7 @@
 /**
  * @file mpc.hpp
  * @brief Constrained linear MPC: condensed-QP synthesis (`design::mpc`) and the fixed-budget
- *        runtime `damp::MPC`, on the measured state or through a filter (Kalman, or placed at ObserverPoles), offset-free
+ *        runtime `damp::MPC`, on the measured state or through a filter (Kalman, placed at ObserverPoles or given an ObserverGain), offset-free
  *        with a disturbance model (`damp::OFMPC`), with a DARE terminal cost by default, an opt-in
  *        Gilbert–Tan positively invariant terminal set, and its unconstrained loop certified.
  *
@@ -94,7 +94,7 @@
  *
  * Weighting a state that is not an output: add it as an extra
  * (unmeasured) output row in C and weight that row in Qy — the toolbox-standard
- * recipe. On the measured state (no KalmanNoise) the measurement is the state x and the
+ * recipe. On the measured state (no filter) the measurement is the state x and the
  * plant's C still names the outputs the QP weights: C = [1 0] on a position–velocity plant tracks
  * the position with a scalar r and Qy, and C = I with TrackedOutputs{{0}} weights both states
  * while r holds the position alone. There is deliberately no separate state weight
@@ -2141,6 +2141,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * | mpc<NP, NC>(plant, [Ts,] weights, noise) | MPC through a Kalman filter on x from the outputs, a regulator: step(y); with TrackedOutputs{}, step(r, y), the QP about the target of r |
  * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance) | OFMPC, the MPC through a Kalman filter on [x; d], offset-free (below) |
  * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance, MeasuredDisturbance{Bd}) | OFMPC that also takes d each tick: d̂ estimates the rest (below) |
+ * | … ObserverPoles{…} or ObserverGain{.M} in place of the noise | the same, the filter's gain placed or given |
  * | … plus InputLimits{.lower, .upper} | the same, with hard limits on u |
  * | … plus InputRateLimits{.lower, .upper} | the same, with hard limits on u's rate, per second: the QP's 2·NC·NU rows on Δu, the rate times Ts, none without it |
  * | … plus OutputLimits{.outputs, .lower, .upper} | the same, with limits on the outputs it lists |
@@ -2196,9 +2197,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * back_calculate recorded (else its command); a filter carries them, as design::kalman with the
  * same delay does. A delay on a discrete plant does not compile: it is sampled with the plant. A
  * discrete model with the delay built in is designed on like any plant, its delay states then part
- * of the measured state and its noise inputs named. With a KalmanNoise, OutputDelay<M>{θ} too: the
- * reading arrives θ late, and the filter and the target are design::kalman's and
- * steady_state_target's with the same delays, the late readings' delay states the filter's alone;
+ * of the measured state and its noise inputs named. With a filter (a KalmanNoise, ObserverPoles or
+ * an ObserverGain), OutputDelay<M>{θ} too: the reading arrives θ late, and the filter and the
+ * target are design::observer's (design::kalman's for a noise) and steady_state_target's with the
+ * same delays, the late readings' delay states the filter's alone;
  * the QP's model and its weights are as without it. The first outputs of the horizon are ones no
  * decision can change, so a longer delay wants a longer NP.
  *
@@ -2245,9 +2247,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * PlantDisturbance (@f$ B_d = G,\ C_d = H @f$) or a CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a
  * force on a load that an accelerometer also feels).
  *
- * The Kalman filter estimates @f$ [\hat x;\, \hat d] @f$ from the readings (design::kalman with
- * the same options; @c noise.disturbance is the random walk of d, how fast the estimate may
- * move against the measurement noise). The estimate rides the QP's disturbance channels
+ * The filter estimates @f$ [\hat x;\, \hat d] @f$ from the readings (design::observer with the
+ * same options, design::kalman for a noise, whose @c noise.disturbance is the random walk of d,
+ * how fast the estimate may move against the measurement noise; ObserverPoles place d̂'s poles
+ * with the plant's instead). The estimate rides the QP's disturbance channels
  * @f$ B_d @f$ and @f$ C_d @f$, so the predictions and the output limits carry it. Each
  * tick the steady-state target holds the outputs the disturbance model lists, @f$ z = C_z x + C_{d,z} \hat d @f$,
  * at r under the estimate,
@@ -2654,7 +2657,7 @@ class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
 
 public:
-    static constexpr bool   estimated = Traits::estimated;                  ///< Whether a Kalman filter reconstructs the state
+    static constexpr bool   estimated = Traits::estimated;                  ///< Whether a filter reconstructs the state
     static constexpr size_t NDE = Traits::disturbances;                     ///< Estimated disturbance states (0: not offset-free)
     static constexpr size_t NXM = NX;                                       ///< States of the prediction model
     static constexpr size_t NXP = NX - (NID * NU);                          ///< The plant's states: the model's before its delay states, a reference point x_ref's
@@ -3466,7 +3469,7 @@ private:
 /**
  * @ingroup discrete_controllers
  * @brief Constrained linear MPC (design::mpc): on the measured state, or on the outputs through a
- *        Kalman filter, offset-free when the filter estimates a disturbance (OFMPC)
+ *        filter (a Kalman gain, placed or given), offset-free when it estimates a disturbance (OFMPC)
  *
  * One runtime for every design::mpc, over its estimator, the last template parameter. The tick is
  * update(m) then control(r), or step(r, m) for both; @p r is the reference of the outputs the
