@@ -77,7 +77,7 @@ using ESC = ExtremumSeekingController<float>;
 template<typename C, typename T>
 concept ErrorTracking = requires(C c, T u, T e) { c.track(u, e); };
 
-/** @brief A law whose limits carry a move limit, limits().input_rate, per tick (an InputRateLimits among its design's options). */
+/** @brief A law whose limits carry a move limit, limits().input_rate, a rate per second (an InputRateLimits among its design's options). */
 template<typename C, typename T>
 concept HoldsMoveLimit = HoldsLimits<C> && requires(const C& c) {
     { c.limits().input_rate } -> damp::convertible_to<Bounds<1, T>>;
@@ -160,7 +160,7 @@ inline constexpr double kPi = 3.14159265358979323846;
 
 inline constexpr auto kPid = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01, design::DerivativeFilter{.Tf = 0.02});
 inline constexpr auto kPiLoop = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
-inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-0.02}, .upper = {0.02}});
+inline constexpr auto kPiSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-2.0}, .upper = {2.0}}); // 0.02 a tick
 inline constexpr auto kPr = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 inline constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
 inline constexpr auto kRepetitive = design::repetitive_binomial<2>({.w0 = 2.0 * kPi * 50.0, .gain = 0.5}, 1e-4);

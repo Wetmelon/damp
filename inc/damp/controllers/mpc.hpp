@@ -49,7 +49,8 @@
  * cost's own argument needs a free move at every step, NC = NP. Subject to box constraints on
  * @f$ u @f$ (hard, an
  * @ref damp::design::InputLimits "InputLimits"), on @f$ \Delta u @f$ (hard, an
- * @ref damp::design::InputRateLimits "InputRateLimits": the QP carries those rows only with one),
+ * @ref damp::design::InputRateLimits "InputRateLimits", a rate per second times T_s: the QP carries
+ * those rows only with one),
  * and on the outputs an @ref damp::design::OutputLimits "OutputLimits" lists (soft by default)
  * over the horizon.
  *
@@ -147,7 +148,7 @@
  *      the continuous-plant form's period integrals
  *
  * @code
- * // Double integrator, Ts = 0.1, the state measured: track the position with |u| ≤ 0.5, |Δu| ≤ 0.2.
+ * // Double integrator, Ts = 0.1, the state measured: track the position, |u| ≤ 0.5, |u̇| ≤ 2 /s (0.2 a tick).
  * constexpr StateSpace<2, 1, 1> sys{
  *     .A = {{1.0, 0.1}, {0.0, 1.0}},
  *     .B = {{0.005}, {0.1}},
@@ -155,7 +156,7 @@
  *     .Ts = 0.1,
  * };
  * constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
- * constexpr design::InputRateLimits moves{.lower = {-0.2}, .upper = {0.2}};
+ * constexpr design::InputRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
  * constexpr auto art = design::mpc<15, 5>(sys, {}, limits, moves, design::TrackedOutputs{}); // r on every output; left out, a regulator: step(x)
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
  * constexpr auto capped = design::mpc<15, 15>(sys, {}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
@@ -410,7 +411,7 @@ struct InvariantSet {
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t ND = 0, size_t NDU = 0>
 struct MPCLimits {
     Bounds<NU, T>  input{};       ///< Input bounds (InputLimits)
-    Bounds<NDU, T> input_rate{};  ///< Move bounds on Δu (InputRateLimits; NDU > 0)
+    Bounds<NDU, T> input_rate{};  ///< Bounds on u's rate, per second: Δu within them times Ts (InputRateLimits; NDU > 0)
     Bounds<NYC, T> output{};      ///< Bounds on the outputs the design's OutputLimits lists
     Bounds<NXC, T> state{};       ///< Bounds on the states the design's StateLimits lists
     Bounds<ND, T>  disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)
@@ -737,8 +738,8 @@ struct MpcRows {
 
 /**
  * @brief Write the box rows of the QP's bound vector from @p lim with the design's scales: Δu (with
- *        an InputRateLimits) and u over the control horizon, the bounded outputs and states over
- *        the prediction horizon.
+ *        an InputRateLimits, its rate per second times the design's Ts, ::damp::detail::move_bound)
+ *        and u over the control horizon, the bounded outputs and states over the prediction horizon.
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, size_t NDE>
 constexpr void mpc_box_bounds(MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art, const MPCLimits<NU, NXC, NYC, T, NDE, NDU>& lim) {
@@ -747,8 +748,8 @@ constexpr void mpc_box_bounds(MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NX
         for (size_t j = 0; j < NU; ++j) {
             const T su = art.scale_u(j);
             if constexpr (NDU > 0) {
-                art.b_bound(R::du_hi + (i * NU) + j) = scaled_bound(lim.input_rate.upper(j), su);
-                art.b_bound(R::du_lo + (i * NU) + j) = scaled_bound(-lim.input_rate.lower(j), su);
+                art.b_bound(R::du_hi + (i * NU) + j) = scaled_bound(::damp::detail::move_bound(lim.input_rate.upper(j), art.Ts), su);
+                art.b_bound(R::du_lo + (i * NU) + j) = scaled_bound(-::damp::detail::move_bound(lim.input_rate.lower(j), art.Ts), su);
             }
             art.b_bound(R::u_hi + (i * NU) + j) = scaled_bound(lim.input.upper(j), su);
             art.b_bound(R::u_lo + (i * NU) + j) = scaled_bound(-lim.input.lower(j), su);
@@ -922,8 +923,8 @@ constexpr void mpc_push_box_row(
 
 /**
  * @brief Rows of the target-augmented terminal set on w = [z; q], z = [e; v], q = [y_t; u_t]:
- * y = y_t + C·e, u = u_t + S_u·(v − K·z), Δu = −S_u·K·z (with an InputRateLimits) inside their
- * boxes, and the target q inside the boxes tightened by @p margin of each half-range (the
+ * y = y_t + C·e, u = u_t + S_u·(v − K·z), Δu = −S_u·K·z (with an InputRateLimits, its rate times
+ * @p Ts) inside their boxes, and the target q inside the boxes tightened by @p margin of each half-range (the
  * Gilbert–Tan condition that makes the set finitely determined with the constant target's unit
  * eigenvalue). The output rows are those of the bounded outputs (OutputLimits), in the order it
  * lists them.
@@ -936,6 +937,7 @@ constexpr void mpc_terminal_rows(
     const ColVec<NY, T>&                          scale_y,
     const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c,
     T                                             target_margin,
+    T                                             Ts,
     Matrix<NG, NA, T>&                            G0,
     ColVec<NG, T>&                                h0
 ) {
@@ -972,7 +974,7 @@ constexpr void mpc_terminal_rows(
         a(NZD + NY + i) = T{1};
         push_pair(a, lim.input.upper(i), lim.input.lower(i));
         if constexpr (NDU > 0) {
-            push_pair(da, lim.input_rate.upper(i), lim.input_rate.lower(i));
+            push_pair(da, ::damp::detail::move_bound(lim.input_rate.upper(i), Ts), ::damp::detail::move_bound(lim.input_rate.lower(i), Ts));
         }
         ColVec<NA, T> t{};
         t(NZD + NY + i) = T{1};
@@ -1683,7 +1685,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
             A_w.template block<NY + NU, NY + NU>(NZD, NZD) = Matrix<NY + NU, NY + NU, T>::identity();
             Matrix<NG, NA, T> G0{};
             ColVec<NG, T>     h0{};
-            mpc_terminal_rows<NX, NU, NY, T>(sys.C, art.K_terminal, art.scale_u, art.scale_y, constraints, terminal.target_margin, G0, h0);
+            mpc_terminal_rows<NX, NU, NY, T>(sys.C, art.K_terminal, art.scale_u, art.scale_y, constraints, terminal.target_margin, art.Ts, G0, h0);
             const auto inv = maximal_invariant_set<NT_max>(A_w, G0, h0);
             if (!inv.success) {
                 return set_status(art, inv.status);
@@ -2140,7 +2142,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance) | OFMPC, the MPC through a Kalman filter on [x; d], offset-free (below) |
  * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance, MeasuredDisturbance{Bd}) | OFMPC that also takes d each tick: d̂ estimates the rest (below) |
  * | … plus InputLimits{.lower, .upper} | the same, with hard limits on u |
- * | … plus InputRateLimits{.lower, .upper} | the same, with hard limits on Δu: the QP's 2·NC·NU rows on Δu, none without it |
+ * | … plus InputRateLimits{.lower, .upper} | the same, with hard limits on u's rate, per second: the QP's 2·NC·NU rows on Δu, the rate times Ts, none without it |
  * | … plus OutputLimits{.outputs, .lower, .upper} | the same, with limits on the outputs it lists |
  * | … plus StateLimits{.states, .lower, .upper} | the same, with limits on states it does not track |
  * | … plus TrackedOutputs{{i, …}}, without a disturbance model | the same, r on the outputs it lists, held through the target (TrackedOutputs{}: every output) |
@@ -2307,7 +2309,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * @param sys      Discrete-time plant (Ts > 0); C its outputs, D = 0 on those the QP weighs or bounds
  * @param weights  Cost weights on every output of the plant, per prediction step (default: Qy = I, RΔu = I)
  * @param opts     In any order: InputLimits{.lower, .upper} and InputRateLimits{.lower, .upper}, the
- *                 hard limits on u and on Δu;
+ *                 hard limits on u and on its rate per second (Δu within it times Ts);
  *                 MeasuredDisturbance<NX, NM>{.Bd}, a disturbance input measured each tick
  *                 (control(r, d)); a KalmanNoise, the MPC then on a Kalman filter's estimate from the
  *                 measured outputs C and D (update(y)), offset-free with a disturbance model (OFMPC: the
@@ -2574,7 +2576,7 @@ struct NoMeasuredState {};
  *
  * Each tick solves the condensed QP from design::mpc() at the state the command will meet and
  * applies the first move: u = u_prev + Δu₀. The applied command is always clamped to the u box,
- * and with an InputRateLimits to the Δu box whenever the held input lies inside the u box, so even
+ * and with an InputRateLimits to the Δu box, its rate times T_s, whenever the held input lies inside the u box, so even
  * a budget-exhausted or failed solve never emits an out-of-range actuator command (the QP's
  * intermediate iterates are dual, not primal, feasible). The held input is 0 after construction and
  * reset(), so the first move is from 0 unless back_calculate recorded another.
@@ -3384,7 +3386,7 @@ private:
         // input; a feedforward recorded with it is added outside the law, so the command is the
         // law's share.
         if constexpr (NDU > 0) {
-            du = art.constraints.limits.input_rate.saturate(du);
+            du = detail::move_box(art.constraints.limits.input_rate, art.Ts).saturate(du); // the rate over the design's Ts
         }
         return ColVec<NU, T>(art.constraints.limits.input.saturate(applied_.applied + du) - applied_.feedforward);
     }

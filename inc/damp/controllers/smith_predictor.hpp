@@ -519,6 +519,13 @@ public:
     /** @brief The primary's limits: the predictor's command is the primary's. */
     [[nodiscard]] constexpr auto limits() const { return primary_.limits(); }
 
+    /** @brief [s] The primary's sample period, the predictor's tick: what its move limit, a rate, moves over. */
+    [[nodiscard]] constexpr T sample_time() const
+        requires requires(const Primary& p) { p.sample_time(); }
+    {
+        return primary_.sample_time();
+    }
+
     /** @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them. */
     template<typename Limits>
         requires requires(Primary& p, const Limits& l) { p.set_limits(l); }

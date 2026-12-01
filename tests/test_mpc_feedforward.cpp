@@ -54,8 +54,8 @@ design::MPCWeights<1, 2> both_weighed() {
     return w;
 }
 
-/// A move limit: the same in the plant's frame and in one shifted by the planned point.
-constexpr design::InputRateLimits kMoveLim{.lower = {-0.2}, .upper = {0.2}};
+/// A move limit, 0.2 a tick (2 a second): the same in the plant's frame and in one shifted by the planned point.
+constexpr design::InputRateLimits kMoveLim{.lower = {-0.2 / kTs}, .upper = {0.2 / kTs}};
 
 /// The planned state at tick @p k: a slow swing about (0.4, 0.4), the lags apart.
 ColVec<2> planned(size_t k) {

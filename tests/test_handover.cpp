@@ -309,7 +309,7 @@ TEST_SUITE("Handover") {
         design::MPCWeights<1, 1> heavy{};
         light.Rdu = Matrix{{1e-3}};
         heavy.Rdu = Matrix{{1.0}};
-        constexpr design::InputRateLimits move{.lower = {-0.02}, .upper = {0.02}};
+        constexpr design::InputRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
         const auto                        a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
         const auto                        b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
         const auto                        c = design::mpc<10, 3>(plant(), kTs, light, move, design::TrackedOutputs{});
@@ -342,10 +342,10 @@ TEST_SUITE("Handover") {
         //! an LQI there beside its preload, an MPC as its held input. The operator holds the mass at
         //! rest off r = 0, where each regulator would move far from u on its own.
         constexpr double                     u = 0.5;
-        constexpr double                     rate = 0.01;
+        constexpr double                     rate = 0.01; // a tick: the InputRateLimits are per second
         constexpr double                     slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
-        constexpr design::InputRateLimits<1> moves{.lower = {-rate}, .upper = {rate}};
-        constexpr design::InputRateLimits<1> slow_moves{.lower = {-slow}, .upper = {slow}};
+        constexpr design::InputRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
+        constexpr design::InputRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
         design::MPCWeights<1, 1>             light{};
         light.Rdu = Matrix{{1e-3}};
         const auto lqr = design::state_feedback(plant(), kTs, kWeights, moves);
@@ -376,8 +376,8 @@ TEST_SUITE("Handover") {
         //! An LQI with fewer integrators than inputs: the preload leaves the command short of u, and
         //! the move is still from u, not from that command.
         constexpr design::LQRWeights<2, 2>   weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
-        constexpr double                     tight = 1e-3;
-        constexpr design::InputRateLimits<2> creep{.lower = {-tight, -tight}, .upper = {tight, tight}};
+        constexpr double                     tight = 1e-3; // a tick
+        constexpr design::InputRateLimits<2> creep{.lower = {-tight / kTs, -tight / kTs}, .upper = {tight / kTs, tight / kTs}};
         const auto                           lqi = design::state_feedback(two_forces(), kTs, weights, kIntegral, creep);
         const auto                           free = design::state_feedback(two_forces(), kTs, weights, kIntegral); // the same preload, no clamp on the move
         REQUIRE(lqi.success);

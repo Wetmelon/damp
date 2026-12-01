@@ -157,7 +157,7 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | Option | Header | Fields (default) | Constraints |
 | --- | --- | --- | --- |
 | `InputLimits<NU, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[NU]`, `T upper[NU]` (an end left out: unbounded) | Written flat, one entry per input: `InputLimits{.lower = {-12.0}, .upper = {12.0}}`. Entry count ≠ the plant's inputs: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter` |
-| `InputRateLimits<NU, T>` | same | `T lower[NU]`, `T upper[NU]`, per period (left out: unbounded) | As `InputLimits`. Units of u per tick, not per second. A SISO law clamps its move from the input applied last tick (its last command, `u_sat − u_ff` after a `back_calculate`, the `u` of a `track`; 0 after construction and `reset`), then its command into the `InputLimits`, which win where the two do not meet, and its memory holds against both; `design::esc` refuses it (a move limit would clip the dither) |
+| `InputRateLimits<NU, T>` | same | `T lower[NU]`, `T upper[NU]`, per second (left out: unbounded) | As `InputLimits`. A rate in u's units per second: each tick's move is at most the rate times T_s, or times the measured dt on `PIDController::step(r, y, dt)`; an unbounded end stays unbounded over any period. A SISO law clamps its move from the input applied last tick (its last command, `u_sat − u_ff` after a `back_calculate`, the `u` of a `track`; 0 after construction and `reset`), then its command into the `InputLimits`, which win where the two do not meet, and its memory holds against both; `design::esc` refuses it (a move limit would clip the dither) |
 | `DemandLimit<M, T>` | [toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp) | `size_t state` (required), `size_t outer[M]`, `T lower` (−max), `T upper` (+max) | `.state` a plant state not among its own `.outer`; `.outer` indices < NX + NI, each once, M ≥ 1 (compile); box valid. Else `invalid_parameter` |
 | `IntegralAction<TQ, T, NL>` | [controllers/state_feedback_types.hpp](../inc/damp/controllers/state_feedback_types.hpp) | `TQ Q` (required), `Bounds<NI, T> limits` (unbounded), `T tracking_time` (0), `size_t outputs[NL]` (last; left out, NL = 0: every output, which needs NI = NY) | No list with NI ≠ NY, or a list of other than NI: compile error. See `state_feedback`. Inside a template clang does not deduce `.Q` from a literal (llvm #114870): name the type, `IntegralAction<double>{.Q = 80.0}`, and with a list `IntegralAction<double, double, 1>{…}` |
 | `TrackedOutputs<NZ>` | [design/steady_state_target.hpp](../inc/damp/design/steady_state_target.hpp) | `size_t outputs[NZ]`; `TrackedOutputs{}` (NZ = 0) lists none: every output | Each index < NY, once (`bad_weights`); NZ (or NY for none listed) ≤ NU (compile) |
@@ -191,7 +191,7 @@ A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{Col
 
 ## SISO laws
 
-Every SISO runtime is checked against the SISO runtime contract ([#157](https://github.com/Wetmelon/damp/pull/157), `tests/test_contract.cpp`): `limits()`/`set_limits()` refusing a bad box, `track(…)`, `last_command()`, `valid()`, built from its design's result. Every SISO law but the ESC and the repetitive add-on takes an `InputRateLimits`, its limits' `input_rate`: the move per tick from the input applied last tick is clamped, then the command into the `InputLimits`, and the law's memory holds against both clamps as against one reported with `back_calculate`, which moves the next move's base to `u_sat − u_ff`, as `track(u, …)` moves it to `u`. The ESC tracks with `track(u)`, and the repetitive add-on holds no limits. `design::pid` and `design::smith_predictor` take `Ts` as `damp::type_identity_t<T>` (T from the model or gains); the others take a plain `T Ts`, so T is deduced from the spec and `Ts` together and a braced spec takes T from `Ts`.
+Every SISO runtime is checked against the SISO runtime contract ([#157](https://github.com/Wetmelon/damp/pull/157), `tests/test_contract.cpp`): `limits()`/`set_limits()` refusing a bad box, `track(…)`, `last_command()`, `valid()`, built from its design's result. Every SISO law but the ESC and the repetitive add-on takes an `InputRateLimits`, its limits' `input_rate`, a rate per second: the move from the input applied last tick is clamped to the rate times the tick's period, then the command into the `InputLimits`, and the law's memory holds against both clamps as against one reported with `back_calculate`, which moves the next move's base to `u_sat − u_ff`, as `track(u, …)` moves it to `u`. The ESC tracks with `track(u)`, and the repetitive add-on holds no limits. `design::pid` and `design::smith_predictor` take `Ts` as `damp::type_identity_t<T>` (T from the model or gains); the others take a plain `T Ts`, so T is deduced from the spec and `Ts` together and a braced spec takes T from `Ts`.
 
 ### `design::pid`
 
@@ -238,7 +238,7 @@ static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
 | Option | Effect | Refusals |
 | --- | --- | --- |
 | `InputLimits` | The command's limits (`PIDLimits::input`); the integral holds against the clamp | One input (compile); not a box → `invalid_parameter` |
-| `InputRateLimits` | The command's move per tick (`PIDLimits::input_rate`), clamped before the `InputLimits`; the integral holds against it too. Per tick at a measured `step(r, y, dt)` too | As `InputLimits` |
+| `InputRateLimits` | The command's rate per second (`PIDLimits::input_rate`): its move is clamped to the rate times T_s, before the `InputLimits`; the integral holds against it too. Times the measured dt on `step(r, y, dt)` | As `InputLimits` |
 | `DerivativeFilter{.Tf}` | K_d s/(1 + T_f s). With gains and SIMC it is the law's filter; LoopShape fits the law with it | Refused at compile time with AMIGO, PolePlacement, Poles |
 | `SetpointWeights{.b, .c}` | u = Kp(b·r − y) + I + K_d d/dt(c·r − y). Replaces PolePlacement's c = 0; LoopShape raises ωc to keep the 1-DOF bandwidth | Not finite → `invalid_parameter` |
 | `AntiWindup{.tracking_time, .limits}` | T_t > 0: back-calculation, min(T_s/T_t, 1) of the clamp's excess per tick; 0: conditional integration. `.limits` clamps the I term (`PIDLimits::integral`) | See above |
@@ -297,7 +297,7 @@ Coefficients not finite → `invalid_parameter`.
 | Option | Effect | Refusals |
 | --- | --- | --- |
 | `InputLimits` | `PRLimits::input` | One input (compile); not a box → `invalid_parameter` |
-| `InputRateLimits` | `PRLimits::input_rate`: the command's move per tick; the resonators hold against it | As `InputLimits` |
+| `InputRateLimits` | `PRLimits::input_rate`: the command's rate per second, its move a tick at most the rate times T_s; the resonators hold against it | As `InputLimits` |
 | `AntiWindup{.tracking_time, .limits}` | T_t > 0 (`PRGains::tracking_time`): back-calculation, min(T_s/T_t, 1) of a clamp's excess per tick; 0: the resonant terms hold. `.limits` clamps the resonant terms' sum, in u's units (`PRLimits::resonant`) | T_t not finite or < 0, `.limits` not a box or without 0 → `invalid_parameter` |
 | `Harmonics{{h…}}` | A bank of resonators at h·ω₀, sizing NH | Order 0 or h·ω₀·Ts ≥ π → `invalid_parameter` |
 
@@ -348,7 +348,7 @@ A section's coefficients not finite → `invalid_parameter`.
 | Option | Effect | Refusals |
 | --- | --- | --- |
 | `InputLimits` | `LeadLagLimits::input`, the law's output | One input (compile); not a box → `invalid_parameter` |
-| `InputRateLimits` | `LeadLagLimits::input_rate`: the output's move per tick; the last section runs on the clamped output | As `InputLimits` |
+| `InputRateLimits` | `LeadLagLimits::input_rate`: the output's rate per second, its move a tick at most the rate times T_s; the last section runs on the clamped output | As `InputLimits` |
 
 #### Output
 
@@ -429,7 +429,7 @@ k/b₀, 1/Ts or 1/φ not finite → `invalid_parameter`.
 
 #### Options
 
-`InputLimits` (`SMCLimits::input`) and `InputRateLimits` (`SMCLimits::input_rate`, the move per tick: the relay's jumps become ramps), one input each. Anything else does not compile.
+`InputLimits` (`SMCLimits::input`) and `InputRateLimits` (`SMCLimits::input_rate`, the rate per second, times T_s a tick: the relay's jumps become ramps), one input each. Anything else does not compile.
 
 #### Output
 
@@ -466,7 +466,7 @@ constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e
 
 #### Options
 
-`InputLimits` (`STSMCLimits::input`) and `InputRateLimits` (`STSMCLimits::input_rate`, the move per tick); the integral state holds against both. One input each.
+`InputLimits` (`STSMCLimits::input`) and `InputRateLimits` (`STSMCLimits::input_rate`, the rate per second, times T_s a tick); the integral state holds against both. One input each.
 
 #### Output
 
@@ -506,7 +506,7 @@ Then `design::eso`'s refusals of its observer (ω_o·Ts below eps, a β overflow
 
 #### Options
 
-`InputLimits` (`ADRCLimits::input`) and `InputRateLimits` (`ADRCLimits::input_rate`, the move per tick); the ESO runs on the command both clamp. One input each.
+`InputLimits` (`ADRCLimits::input`) and `InputRateLimits` (`ADRCLimits::input_rate`, the rate per second, times T_s a tick); the ESO runs on the command both clamp. One input each.
 
 #### Output
 
@@ -657,7 +657,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc).
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
 | `InputLimits` | The command is clamped into them per input; integrators, filter and delay states hold against or run on the clamped command. `limits.input` | NU entries per end | Not a box → `invalid_parameter` |
-| `InputRateLimits` | The move is clamped about u_prev (back_calculate's u_sat − u_ff, else the last command), then into the `InputLimits`, which win where the boxes do not meet. `limits.input_rate` (NDU = NU) | NU entries per end | Not a box → `invalid_parameter` |
+| `InputRateLimits` | A rate per second: the move is clamped to the rate times Ts about u_prev (back_calculate's u_sat − u_ff, else the last command), then into the `InputLimits`, which win where the boxes do not meet. `limits.input_rate` (NDU = NU), per second | NU entries per end | Not a box → `invalid_parameter` |
 | `DemandLimit{.state, .outer, .lower, .upper}` | Clamps what the gain's outer terms (plant states 0…NX−1, then integrators NX…NX+NI−1) ask of x_state, as a deviation from the reference point. A heuristic: nothing certifies the loop while it binds. `limits.demand` | M ≥ 1 | Bad state, index, repeat or box → `invalid_parameter` |
 | `IntegralAction{.Q, .limits, .tracking_time, .outputs}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range or repeated → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged`. `.outputs` left out with NI ≠ NY, or listing other than NI, does not compile |
 | `TrackedOutputs{{i…}}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
@@ -763,7 +763,7 @@ design::mpc<NP, NC>(sys_d, weights, opts...);     // discrete plant
 
 ```cpp
 constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
-constexpr design::InputRateLimits moves{.lower = {-0.2}, .upper = {0.2}};
+constexpr design::InputRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second: 0.2 a tick at Ts = 0.1
 constexpr auto art = design::mpc<15, 5>(sys, {}, limits, moves, design::TrackedOutputs{}); // r on every output
 constexpr auto capped = design::mpc<15, 15>(sys, {}, limits, moves, design::TrackedOutputs{},
                                             design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
@@ -801,7 +801,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc). A `Handover` does not comp
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
 | `InputLimits` | 2·NC·NU hard rows on u (present, unbounded, without one); the input scaling; the runtime's clamp. `MPCLimits::input` | NU entries | Not a box → `invalid_parameter` |
-| `InputRateLimits` | 2·NC·NU hard rows on Δu and a clamp on the applied move; without it, `Rdu` alone shapes the moves. `MPCLimits::input_rate` | NU entries | Not a box → `invalid_parameter` |
+| `InputRateLimits` | A rate per second: 2·NC·NU hard rows on Δu, the rate times Ts, and a clamp on the applied move; `set_limits` rewrites the rows the same way. Without it, `Rdu` alone shapes the moves. `MPCLimits::input_rate`, per second | NU entries | Not a box → `invalid_parameter` |
 | `OutputLimits{.outputs, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NYC rows on the listed outputs, soft through one slack (ECR 0: hard); only these outputs are bounded. `MPCLimits::output` | NYC ≥ 1 | Index, repeat, box → `invalid_parameter`; ECR → `bad_weights` |
 | `StateLimits{.states, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NXC rows on the law's model states (input-delay states indexable), soft as above. `MPCLimits::state` | NXC ≥ 1; not with an `InvariantSet` | As `OutputLimits` |
 | none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |

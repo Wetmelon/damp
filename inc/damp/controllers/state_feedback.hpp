@@ -271,9 +271,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * state_feedback(sys, gain, opts…)). @p opts trail in any order, at most one of each kind:
  * - InputLimits{.lower, .upper}: the limits the law's command runs within, clamped into them
  *   (InputLimits).
- * - InputRateLimits{.lower, .upper}: the limits on the command's move per period: each tick the
- *   command is clamped into them about the input applied last tick, and into the InputLimits
- *   (InputRateLimits). The law's memory holds against both clamps.
+ * - InputRateLimits{.lower, .upper}: the limits on the command's rate, in u's units per second:
+ *   each tick the command is clamped into them times Ts about the input applied last tick, and
+ *   into the InputLimits (InputRateLimits). The law's memory holds against both clamps.
  * - DemandLimit{.state, .outer, .lower, .upper}: a limit on what the outer terms, listed by index (the plant
  *   states, then the integrators), ask of one state (DemandLimit). The gain is the same without
  *   either.

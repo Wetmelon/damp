@@ -56,7 +56,7 @@ constexpr design::LQRWeights<2, 1>             kW{.Q = Matrix{{10.0, 0.0}, {0.0,
 constexpr design::KalmanNoise<2, 1>            kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
 constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
 constexpr design::IntegralAction               kInt{.Q = 80.0};
-constexpr design::InputRateLimits              kRate{.lower = {-0.002}, .upper = {0.002}};
+constexpr design::InputRateLimits              kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
 constexpr design::Handover                     kFade{.fade_time = 0.1};
 constexpr Matrix                               kLoad{{0.0}, {1.0}};
 
@@ -437,41 +437,43 @@ static_assert(controls_with<OflqgMeasured, V1, V1> && controls_with<OflqgMeasure
 TEST_SUITE("StateFeedback") {
     TEST_CASE("each LQ law is the size it was as one of five structs") {
         //! Recorded on x86-64 on the base this was built on, where LQR, LQI, LQG, LQGI and OFLQG were
-        //! five structs over the same core: the type is the core's, so nothing is added.
+        //! five structs over the same core: the type is the core's, so nothing is added. A law with
+        //! an InputRateLimits holds the period its rate moves over (#198): one scalar more, where
+        //! the padding has no room for it.
         if constexpr (sizeof(void*) == 8) {
             sizes_are<kLqr>(88, 48, 20);
             sizes_are<kLqrTrack>(120, 64, 20);
             sizes_are<kLqrDelayed>(136, 80, 40);
             sizes_are<kLqrMeasured>(120, 64, 20);
             sizes_are<kLqrTrackMeasured>(136, 72, 20);
-            sizes_are<kLqrRate>(112, 64, 32);
+            sizes_are<kLqrRate>(120, 64, 36);
             sizes_are<kLqrFaded>(104, 56, 24);
             sizes_are<kLqrPlaced>(88, 48, 20);
             // An LQI's ::Constant is one float less than its constant Law was: it folds the 1×1 unwind map.
             sizes_are<kLqi>(216, 112, 64);
             sizes_are<kLqiDelayed>(240, 128, 68);
             sizes_are<kLqiMeasured>(248, 128, 64);
-            sizes_are<kLqiRate>(232, 120, 72);
+            sizes_are<kLqiRate>(240, 128, 76);
             sizes_are<kLqiFaded>(232, 120, 68);
             sizes_are<kLqg>(240, 128, 44);
             sizes_are<kLqgTrack>(272, 144, 44);
             sizes_are<kLqgDelayed>(320, 168, 48);
             sizes_are<kLqgLate>(312, 168, 48);
             sizes_are<kLqgMeasured>(320, 168, 56);
-            sizes_are<kLqgRate>(256, 136, 52);
+            sizes_are<kLqgRate>(264, 144, 56);
             sizes_are<kLqgFaded>(264, 136, 52);
             sizes_are<kLqgPlaced>(240, 128, 44);
             // An LQGI's too: the 1×1 unwind map folded.
             sizes_are<kLqgi>(336, 176, 76);
             sizes_are<kLqgiDelayed>(416, 216, 80);
             sizes_are<kLqgiMeasured>(416, 216, 88);
-            sizes_are<kLqgiRate>(352, 184, 84);
+            sizes_are<kLqgiRate>(360, 192, 88);
             sizes_are<kLqgiFaded>(360, 184, 84);
             sizes_are<kOflqg>(424, 224, 80);
             sizes_are<kOflqgDelayed>(552, 288, 92);
             sizes_are<kOflqgLate>(544, 280, 92);
             sizes_are<kOflqgMeasured>(512, 264, 96);
-            sizes_are<kOflqgRate>(440, 232, 88);
+            sizes_are<kOflqgRate>(448, 232, 92);
             sizes_are<kOflqgFaded>(448, 232, 88);
         }
     }

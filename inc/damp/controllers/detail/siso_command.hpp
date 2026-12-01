@@ -20,11 +20,13 @@ namespace damp {
 namespace detail {
 
 /**
- * @brief A one-input law's command: the box on u, the box on its move per period, the last
+ * @brief A one-input law's command: the box on u, the box on its rate per second, the last
  *        command and the base of the next move
  *
- * Each tick the law hands its unclamped command u to @ref emit, which clamps it into
- * u_prev + input_rate, then into input, and records it: the command the law returns. Where u_prev
+ * Each tick the law hands its unclamped command u and the tick's period h to @ref emit, which
+ * clamps it into u_prev + input_rate·h, then into input, and records it: the command the law
+ * returns. h is the law's T_s on step(r, y), the measured dt on step(r, y, dt); move_bound forms
+ * each end's product, an unbounded end left unbounded. Where u_prev
  * lies outside the input box (after a limit change) the two boxes do not meet and the input box
  * wins, as on an LQ law (StateFeedbackCore) and an MPC. The law compares what emit returned with
  * the u it asked for, so its memory (an integral, resonators, a last section, an ESO) holds against
@@ -33,11 +35,13 @@ namespace detail {
  * u_prev, the base of the move, is the law's share of the input applied last tick: the command it
  * emitted, or, after a clamp downstream, what @ref applied records, u_sat − u_ff; after a
  * @ref hand_over, the u another source applied; 0 after construction and @ref reset, as an LQ law's
- * and an MPC's held input. The move limit is per tick, in u's units, as an InputRateLimits is; an
- * unbounded end (∓max(), the default) is never passed, so no sum with it is formed.
+ * and an MPC's held input. The rate is in u's units per second, as an InputRateLimits is, and is
+ * what input_rate() reads back; an unbounded end (∓max(), the default) is never passed, so no sum
+ * with it is formed.
  *
- * Its storage is the two boxes and two scalars. A law without a move limit runs the same clamp
- * with the box unbounded: two comparisons that never pass.
+ * Its storage is the two boxes and two scalars: the rate box is stored per second, and each tick
+ * multiplies it by h, which a measured dt needs anyway. A law without a move limit runs the same
+ * clamp with the box unbounded: comparisons that never pass, and no product.
  *
  * @tparam T Scalar
  */
@@ -58,7 +62,7 @@ public:
     /** @brief The limits on u. */
     [[nodiscard]] constexpr const Bounds<1, T>& input() const { return input_; }
 
-    /** @brief The limits on u's move per period. */
+    /** @brief The limits on u's rate, in u's units per second. */
     [[nodiscard]] constexpr const Bounds<1, T>& input_rate() const { return rate_; }
 
     /** @brief The last command emitted, or the u the last hand_over recorded. */
@@ -89,16 +93,19 @@ public:
     [[nodiscard]] constexpr T saturate(T u) const { return input_.saturate(u); }
 
     /**
-     * @brief The command: @p u clamped into its move's box about u_prev, then into the input box,
-     *        which wins where the two do not meet; recorded as the last command and the next base
+     * @brief The command: @p u clamped into its move's box about u_prev over the period @p h [s],
+     *        input_rate·h, then into the input box, which wins where the two do not meet; recorded
+     *        as the last command and the next base
      */
-    [[nodiscard]] constexpr T emit(T u) {
+    [[nodiscard]] constexpr T emit(T u, T h) {
         T       out = u;
         const T move = u - base_; // an unbounded end is never passed, so no sum with ±max() is formed
-        if (move > rate_.upper(0)) {
-            out = base_ + rate_.upper(0);
-        } else if (move < rate_.lower(0)) {
-            out = base_ + rate_.lower(0);
+        const T up = move_bound(rate_.upper(0), h);
+        const T down = move_bound(rate_.lower(0), h);
+        if (move > up) {
+            out = base_ + up;
+        } else if (move < down) {
+            out = base_ + down;
         }
         out = input_.saturate(out);
         last_ = out;
@@ -123,7 +130,7 @@ public:
 
 private:
     Bounds<1, T> input_{};    ///< The limits on u (InputLimits; default unbounded)
-    Bounds<1, T> rate_{};     ///< The limits on u's move per period (InputRateLimits; default unbounded)
+    Bounds<1, T> rate_{};     ///< The limits on u's rate, per second (InputRateLimits; default unbounded)
     T            last_{T{0}}; ///< The last command emitted, or the u the last hand_over recorded
     T            base_{T{0}}; ///< u_prev: the base of the next move
 };
