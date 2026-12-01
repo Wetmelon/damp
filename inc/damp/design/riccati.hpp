@@ -937,8 +937,8 @@ template<bool Discrete, size_t NX, size_t NU, typename T>
     if (!ev.success) {
         return false;
     }
-    const T            bal_norm = mat::detail::balanced(Acl, mat::detail::balance_exponents(Acl)).norm(); // the scale of the poles' roundoff
-    const T            on_boundary = static_cast<T>(NX) * eps<T>() * (Discrete ? damp::max(T{1}, bal_norm) : bal_norm);
+    const T            bal_norm = balanced_norm(Acl); // the scale of the poles' roundoff
+    const T            on_boundary = on_boundary_band<Discrete, NX>(bal_norm);
     const T            band = damp::sqrt(eps<T>()) * (Discrete ? T{1} : T{4} * bal_norm);
     damp::array<T, NX> margin{};
     bool               in_band = false;

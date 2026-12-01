@@ -37,8 +37,9 @@ tup --quiet tests # compile tests only
 
 **Final check: always run `make`.** Before reporting work as done, run plain
 `make` and confirm it exits 0. It is the only command that covers everything:
-formatting, the test runner, both backend runners, examples (built *and* run)
-and the embedded/freestanding/workbench/no-C++-headers contract checks.
+formatting, the test runner, both backend runners, examples (built *and* run),
+the embedded/freestanding/workbench/no-C++-headers contract checks and the
+option matrices of `docs/design_calls.md` against the headers.
 It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
@@ -110,60 +111,66 @@ the repo root.
   plant (`InputDelay{θ}` is N = 1), and a late reading `OutputDelay<N>{θ}` the
   same way; a `ColVec` of seconds gives one delay per channel. A delay is a model
   of the plant, never a parameter of a law's tick. `state_feedback` (every LQ
-  law), `kalman`, `observer` (the filter placed at its error poles, `kalman`'s
-  counterpart), `mhe`, `steady_state_target` and `mpc` take the continuous plant and
+  law), `observer` (every filter: its gain from a noise, error poles or given;
+  `kalman` its name for a noise), `mhe`, `steady_state_target` and `mpc` take the continuous plant and
   the delay as a trailing option,
   `fn(plant, Ts, config, …, InputDelay<N>{θ})`, and design on that model, the
   cost and the noise discretized exactly; a measured-state law holds the delay
   states (`update` takes the plant state), a filter carries them (an `MHE`
-  holds them and its window reads them as inputs). `kalman`, `observer` and
-  `mhe`, and a `state_feedback` or `mpc` with a `KalmanNoise` (or
-  `ObserverPoles`), take `OutputDelay<M>{θ}` the same way: the filter carries
+  holds them and its window reads them as inputs, or estimates them when an
+  `InputDisturbance` rides u through them). `observer` (and `kalman`) and
+  `mhe`, and a `state_feedback` or `mpc` with a filter (a `KalmanNoise`,
+  `ObserverPoles` or `ObserverGain`), take `OutputDelay<M>{θ}` the same way: the filter carries
   the late readings' delay states, the gain and the QP read none of them. Many
   samples of dead time is a slower sample or `SmithPredictor`.
 - **Design calls:** what every call needs is positional (the plant, `Ts` for a
-  continuous one, the weights: `state_feedback`'s `LQRWeights`, or `Poles{…}` for the
-  gain placed there, a filter design's noise, `kalman(plant, Ts, {.process, .measurement})` and `mhe`'s; `observer`'s error poles `{p, …}`), so braces size it from the plant; the rest is a
-  trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`,
+  continuous one, the weights: `state_feedback`'s `LQRWeights`, `Poles{…}` for the
+  gain placed there or `Gain{.K}` for one given, a filter design's gain spec, `observer(plant, Ts, spec)`: designated braces
+  `{.process, .measurement}` a noise (the Kalman gain; `kalman(plant, Ts, noise)` is the same call, and `mhe` takes
+  the noise too), plain braces `{p, …}` the error poles, `ObserverGain{.M}` a gain given), so braces size it from the
+  plant; the result is one template, `ObserverResult<…, Spec>`, the spec's kind in its type (`KalmanResult` the
+  Kalman kind, the only one with Q, R and P, and with a `Law<kRes, T>::Recursive`); the rest is a
+  trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
-  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance spec, `MeasuredDisturbance`, `Handover`, …),
+  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
-  option, not a weight: the limits on u and on Δu are `InputLimits{.lower, .upper}` and
+  option, not a weight: the limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries
   rows for each, the Δu rows only with an `InputRateLimits`), and an LQ design bounds what its outer terms ask of a
   state with a `DemandLimit{.state, .outer, .lower, .upper}`; an MPC's output and state limits, its terminal ingredient and its QP budget are
-  `OutputLimits{.outputs, .lower, .upper}`, `StateLimits{.states, .lower, .upper}`, `DareCost` or `InvariantSet` and
-  `QPIterations`, and an operating
+  `OutputLimits{.outputs, .lower, .upper}`, `StateLimits{.states, .lower, .upper}`, an `InvariantSet` or a
+  `TerminalWeight{.Qy}` (none: the DARE terminal cost, `DareCost` spelled; the unconstrained loop certified
+  Schur stable whichever) and `QPIterations`, and an operating
   point is the runtime's (`set_input_target`; Ru is measured from the target's input otherwise).
   Both families hold r through one target, `steady_state_target`'s: on the outputs a disturbance
-  spec's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given
+  model's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given
   lists none, at most one per input; with neither the law is a regulator and takes no r, an MPC
-  as an LQR. An MPC's QP weighs and bounds every plant output, the others toward the target's values. A
+  as an LQR. An MPC's QP weighs every plant output, the others toward the target's values, and bounds the ones an `OutputLimits` lists. A
   delay is an option of every sampled design (`InputDelay<N>{θ}` with the
   continuous plant and `Ts`), the runtime holding or filtering its delay states;
   a model with the delay built in is the plant route, for a model one holds. The
   options pick the law: `state_feedback`'s runtime is `StateFeedback`, and five
   names name what the options produce, each an alias of it that refuses another
   kind's design: LQR, LQI with an `IntegralAction`, LQG with a `KalmanNoise` (or
-  `ObserverPoles`, the filter placed), LQGI with both, OFLQG with a filter and a
-  disturbance spec, its weights `LQRWeights` or `Poles` for any of them, the same result and runtime; `mpc` runs as one
-  runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`), and `OFMPC` names the
-  offset-free one, with a noise and a disturbance spec (an alias: `OFMPC law{res}` refuses a design without a
-  disturbance); a `MeasuredDisturbance` adds to any of them, the target under d and a filter's known
+  `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given), LQGI with both, OFLQG with a filter and a
+  disturbance model, its weights `LQRWeights`, `Poles` or `Gain` for any of them, the same result and runtime; `mpc` runs as one
+  runtime, `MPC`, on the measured state or through a filter with a `KalmanNoise` (or `ObserverPoles`, `ObserverGain`), and `OFMPC` names the
+  offset-free one, with a noise and a disturbance model (an alias: `OFMPC law{res}` refuses a design without a
+  disturbance); a `MeasuredDisturbance` adds to any of them (an LQI or LQGI with at most one integrator per input), the target under d and a filter's known
   input after u. `pid(model, Ts, rule, opts...)` is the PID's one call, its runtime `PIDController`: the
   model an `FOPDT`, a relay test's `Ultimate` or a continuous `StateSpace` / `TransferFunction`, the rule
   in the weights' slot (`SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`, refused at compile time
   on a model it cannot use), or gains you have, `Parallel` / `Standard`, in place of both; its options
   `InputLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and
   `AntiWindup{.tracking_time, .limits}`, the integral term's clamp in u's units. An option carries its own numbers, so the
-  weights are the same with or without it: `IntegralAction{.Q, .outputs, .limits,
-  .tracking_time}` the integrators' cost and limits, `KalmanNoise` the noise and
+  weights are the same with or without it: `IntegralAction{.Q, .limits,
+  .tracking_time, .outputs}` the integrators' cost and limits, `KalmanNoise` the noise and
   the disturbance's walk, `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` the delays. A weight an option's
   size comes from is a value (a scalar or a Matrix); `KalmanNoise` deduces its
   sizes from its fields. A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a
   `Bounds`' are (vectors written flat, `{-0.5}` for one channel; a `DemandLimit`'s scalars); a box inside an option
   that is not a limit is `.limits` (`IntegralAction`, `AntiWindup`). A list of indices is a C array (`DemandLimit::outer`,
-  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, the disturbance specs' `outputs`), so its length
+  `TrackedOutputs::outputs`, `OutputLimits::outputs`, `StateLimits::states`, `IntegralAction::outputs`, the disturbance models' `outputs`), so its length
   is deduced from bare braces, which no class member's is, and so are `InputLimits`' and `InputRateLimits`' ends,
   one entry per input (an end left out starts at the other end's unbounded value, `detail::end_left_out`); the type with none
   listed (NZ = 0) is a specialization without the array. Two overloads per design, `fn(sys, …, opts...)` and
@@ -173,6 +180,11 @@ the repo root.
   carry the options' sizes, and clang does not deduce one inside a template
   (llvm #114870). A new option is a new type in the pack, which names its kind,
   `using option_kind = design::kind::…;` (a new kind is a tag in `design/options.hpp`).
+  A new design adds no parameter list of its own: its design question is which shared
+  options it takes and what each means there, listed once in its header as
+  `using fn_options = option_set<kind::…>;`, the list its call checks and its refusal
+  names; `tests/test_option_table.cpp` pins it and `make` checks the matrices of
+  `docs/design_calls.md` against it (`make option-table` rewrites them).
 - **Ticks:** estimators `predict` / `update`; controllers `control`; `step` is
   predict then update then control (m_k in, u_k out). A SISO law (PID, PR,
   lead-lag, SMC, ADRC, …) has no split: `step(r, y)` is its whole tick, and
@@ -192,17 +204,24 @@ the repo root.
   `limits()` and sets them with `set_limits(lim)`, which refuses one that is not a
   box (false, nothing changed). The struct starts with `input`, and a design result
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
-  `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `integral`, on the
-  I term in u's units, from `AntiWindup`), and one per SISO family. The MHE reads and
+  `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
+  on the I term in u's units, from `AntiWindup`), and one per SISO family (`input`,
+  `input_rate`; PR's `resonant`, its resonant sum in u's units, from `AntiWindup` too; ESC's `input`, `operating_point`). The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
-  its `StateLimits` lists. Laws with gains a user retunes take them with `gains()` /
+  its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
+  its `disturbance` those of d̂, hard rows of the window. Laws with gains a user retunes take them with `gains()` /
   `set_gains(g)`. `Cascade` and `SmithPredictor` forward to the law they hold, and
   `SwitchedController` sets every law's. The
   tick returns a command inside its limits, and with nothing else set the law's
   memory holds against that clamp (conditional integration, an observer or
   internal model on the clamped command). A clamp after the law is reported with
-  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`
-  (clamped on an LQ law, rows of an MPC's QP); state and output limits are
+  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, a rate
+  in u's units per second that each runtime multiplies by its period (T_s, or a
+  measured dt; `detail::move_bound`, never overflowing, an unbounded end kept
+  unbounded): rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
+  dither it would clip) a clamp of the move from the input applied last tick, before
+  the command's, which the memory holds against as against the command's (a SISO
+  law's is `detail::SisoCommand`, which `back_calculate` and `track` move); state and output limits are
   `design::mpc` (`OutputLimits`, `StateLimits`), `design::mhe` (`StateLimits`,
   soft or hard as the MPC's) or an `ActionGovernor` around any law. A new law
   with memory gets all of it: `tests/test_contract.cpp` checks every SISO runtime
@@ -226,14 +245,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings: `Law<kRes, T>`, the default,
-takes its structure from the design (which terms exist, the sizes) and holds its gains as members,
-which `set_gains` retunes within that structure; `Law<kRes, T>::Constant` has the same structure
-with the gains constants of the type and no `set_gains`; `Law<kRes, T>::Runtime` is the family's
-runtime class, which any design of the same shape fits. A design made at start-up has no
-structure: its `Law` is the full runtime, the same type as its `::Runtime`, and its `::Constant`
-does not compile. Every SISO law has the three; the LQ laws, the observers, the ESO and MPC still
-run their `Law<kRes, T>` on constants until they take them too.
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0) and holds its values as members, which `set_gains` retunes within that structure, refusing a gain that needs a term or a nonzero the design does not have; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
 
 ### Naming
 
@@ -269,7 +281,7 @@ run their `Law<kRes, T>` on constants until they take them too.
   only. A public header exports (`// IWYU pragma: export`) what its users name to
   call and deploy it: `Law` (`controllers/law.hpp`, through the header that
   specializes it), its configs and results, and the option types only its designs
-  take (`KalmanNoise`, the disturbance specs). Vocabulary types (`Matrix`,
+  take (`KalmanNoise`, the disturbance models). Vocabulary types (`Matrix`,
   `StateSpace`, `Bounds`, `InputDelay`) are the user's own includes, or come with
   `control.hpp`, the front door, which exports every public header,
   `backend.hpp` and `math/math.hpp`. A part of an umbrella (`matrix/core.hpp`, …) says
@@ -332,7 +344,7 @@ must be finite refuses +Inf too; unbounded is `numeric_limits::max()`. A test of
 a guard builds its NaN from bits at run time (through a volatile), as
 `tests/test_nan_guards.cpp` does.
 
-The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands. Check a change with `-march=x86-64-v3` on the host.
+The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
 A filter's measurement update runs through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174).
 

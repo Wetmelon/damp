@@ -7,12 +7,13 @@
 #   make examples        build and run the examples
 #   make ci              the lean gate: style, tests, contracts, smoke
 #   make refs            regenerate REFERENCE*.md: on main after merges, not in a PR
+#   make option-table    rewrite docs/design_calls.md's option matrices from the headers
 #   make tidy | iwyu | fix_includes    clang-based hygiene (see "Code hygiene")
 #
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
-        refs docs doxygen-style-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
+        refs docs doxygen-style-check option-table option-table-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
         clangdb tidy iwyu fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -76,7 +77,7 @@ endef
 # Full build = tests, examples (built and run) and the embedded/freestanding
 # contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/),
 # which only make clang-tests builds.
-all: format build doxygen-style-check
+all: format build doxygen-style-check option-table-check
 	$(run_tests)
 
 build: format compiledb
@@ -142,6 +143,14 @@ docs: refs
 doxygen-style-check:
 	@$(PYTHON) tools/doxygen_style_check.py
 
+# docs/design_calls.md's option matrices against each design's option list (<design>_options in
+# its header): the check fails on a difference, and option-table rewrites them.
+option-table-check:
+	@$(PYTHON) tools/option_table.py
+
+option-table:
+	@$(PYTHON) tools/option_table.py --write
+
 # Regenerate REFERENCE*.md and fail if the committed copies are stale. For main: a PR
 # leaves REFERENCE*.md alone, so a stacked PR doesn't conflict on them.
 reference-check: refs
@@ -161,7 +170,7 @@ nostd-check:
 	@$(TUP) checks/build/nostd.ok
 
 # Lean gate: no formatting, no examples, no boards. Needs `tup init` on a fresh clone.
-ci: doxygen-style-check
+ci: doxygen-style-check option-table-check
 	@$(TUP) tests checks/build/embedded.ok checks/build/freestanding.ok checks/build/workbench.ok checks/build/nostd.ok
 	$(run_tests)
 	@$(MAKE) --no-print-directory target-smoke

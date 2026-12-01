@@ -92,7 +92,8 @@ That is the design-is-deploy path. The deploy line chooses where the design runs
 
 | You write | The design runs | The gains live | A failed design | Tick cost |
 | --------- | --------------- | -------------- | --------------- | --------- |
-| `constinit Law<result, float> law;` | In the compiler | Constants of the type, in flash | Does not compile | Nonzero terms only |
+| `constinit Law<result, float> law;` | In the compiler | Its nonzeros, members in RAM, `set_gains` within them | Does not compile | Nonzero terms only |
+| `constinit Law<result, float>::Constant law;` | In the compiler | Constants of the type, in flash | Does not compile | Nonzero terms only |
 | `constinit LQR law{result.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
 | `LQR law{design::state_feedback(plant, Ts, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
 
@@ -156,7 +157,7 @@ SIL should call the deploy tick — not reimplement the controller for the sim. 
 
 ## What’s in the tree
 
-Embeddable core: stack matrices, `constexpr` math, LTI types (SS / TF / ZPK) and discretize (with input delay), design-is-deploy controllers and estimators (PID, LQR family, OFLQG, MPC, ADRC, ESO, SMC, fixed-gain and reduced-order observers, KF/EKF/UKF, ESKF, …), filters, encoders, fixed-step integrators, geometry, toolbox helpers.
+Embeddable core: stack matrices, `constexpr` math, LTI types (SS / TF / ZPK) and discretize (with input delay), design-is-deploy controllers and estimators (PID, LQR family, OFLQG, MPC, ADRC, ESO, SMC, fixed-gain observers (a Kalman, placed or given gain), KF/EKF/UKF, ESKF, …), filters, encoders, fixed-step integrators, geometry, toolbox helpers.
 
 Host (via `workbench.hpp`): Bode/margins, ODE solvers, closed-loop simulate, and a
 set of MATLAB®-style short names in `matlab.hpp` (not full toolbox parity).

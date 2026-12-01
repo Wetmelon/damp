@@ -204,7 +204,7 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         static_assert(ok_f.success);
         CHECK(ok_f.Kp == doctest::Approx(static_cast<float>(ok.Kp)));
 
-        constexpr auto bad = design::adrc<1>({.wc = 5.0, .wo = 20.0, .b0 = -1.0}, 1e-3);
+        constexpr auto bad = design::adrc<1>({.wc = 5.0, .wo = 20.0, .b0 = 0.0}, 1e-3);
         static_assert(!bad.success);
         static_assert(!bad.as<float>().success);
     }
@@ -542,7 +542,35 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
     TEST_CASE("non-finite design knobs fail closed") {
         CHECK_FALSE(design::adrc<1>({.wc = runtime_inf(), .wo = 10.0, .b0 = 1.0}, 1e-3).success);
         CHECK_FALSE(design::adrc<2>({.wc = 10.0, .wo = runtime_nan(), .b0 = 1.0}, 1e-3).success);
-        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = -2.0}, 1e-3).success);
+        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = runtime_inf()}, 1e-3).success);
+        CHECK_FALSE(design::adrc<1>({.wc = 10.0, .wo = 10.0, .b0 = -runtime_nan()}, 1e-3).success);
+    }
+
+    TEST_CASE("a reverse-acting plant: b0 < 0 is taken, as design::eso takes it, and the law tracks") {
+        //! design::adrc refused b0 < 0 while design::eso took one; the law divides by b0, so either sign works.
+        const double Ts = 1e-3;
+        const auto   res = design::adrc<1>({.wc = 20.0, .wo = 100.0, .b0 = -1.5}, Ts);
+        REQUIRE(res.success);
+        const auto eso = design::eso<1>({.wo = 100.0, .b0 = -1.5}, Ts);
+        REQUIRE(eso.success);
+        CHECK((res.Gamma - eso.Gamma).norm() <= 1e-12 * eso.Gamma.norm()); // the same observer, to roundoff
+        ADRCController<1, double> ctrl{res};
+        REQUIRE(ctrl.valid());
+        //! ẏ = −a·y + b·u + d with b < 0: a positive command lowers y.
+        const double a = 2.0, b = -1.5, d = 0.5, r = 1.0;
+        double       y = 0.0;
+        for (int k = 0; k < 20000; ++k) {
+            const double u = ctrl.step(r, y);
+            y += (-a * y + b * u + d) * Ts;
+        }
+        CHECK(y == doctest::Approx(r).epsilon(0.01));
+        CHECK(ctrl.last_command() < 0.0); // r = 1 against −a·y + d: the reverse-acting input is negative
+        auto g = ctrl.gains();
+        g.b0 = -2.0;
+        CHECK(ctrl.set_gains(g)); // a retune keeps the sign it is given
+        g.b0 = 0.0;
+        CHECK_FALSE(ctrl.set_gains(g));
+        CHECK(ctrl.gains().b0 == -2.0);
     }
 
     TEST_CASE("1st-order to_tf is (Kp β2 + (Kp β1 + β2)s) / (b0 s (s + β1 + Kp))") {
@@ -795,19 +823,19 @@ void run_axis(L& law, DoubleIntegrator& plant, int steps, double* commands) {
 TEST_SUITE("ADRC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr design::adrc: the design's order, its gains and ESO maps members, retuned with set_gains") {
         //! The structure is the order, which the runtime's type already carries: the Law is the
-        //! ADRCController of the design's order with its ESO's maps members, and ::Runtime is that
+        //! ADRCController of the design's order with its ESO's maps members, and ::Dense is that
         //! same runtime.
         static_assert(std::is_base_of_v<ADRCController<2, float>, Law<kAxis, float>>);
-        static_assert(std::is_same_v<Law<kAxis, float>::Runtime, ADRCController<2, float>>);
+        static_assert(std::is_same_v<Law<kAxis, float>::Dense, ADRCController<2, float>>);
         static_assert(sizeof(Law<kAxis, float>) == sizeof(ADRCController<2, float>));
         static_assert(Retunable<Law<kAxis, float>>);
 
-        static constinit Law<kAxis, double>          law;
-        static constinit Law<kAxis, double>::Runtime same{kAxis};
-        DoubleIntegrator                             plant_a{.b = 2.0, .d = -0.3};
-        DoubleIntegrator                             plant_b{.b = 2.0, .d = -0.3};
-        static double                                ua[3000];
-        static double                                ub[3000];
+        static constinit Law<kAxis, double>        law;
+        static constinit Law<kAxis, double>::Dense same{kAxis};
+        DoubleIntegrator                           plant_a{.b = 2.0, .d = -0.3};
+        DoubleIntegrator                           plant_b{.b = 2.0, .d = -0.3};
+        static double                              ua[3000];
+        static double                              ub[3000];
         run_axis<double>(law, plant_a, 3000, ua);
         run_axis<double>(same, plant_b, 3000, ub);
         double worst = 0.0;
@@ -816,7 +844,7 @@ TEST_SUITE("ADRC Law") {
         }
         CAPTURE(worst);
         CHECK(worst < 1e-10);
-        //! set_gains retunes the PD and the ESO's maps and keeps the estimate; a b₀ ≤ 0 is refused, nothing changed.
+        //! set_gains retunes the PD and the ESO's maps and keeps the estimate; a b₀ of 0 is refused, nothing changed.
         const double f_hat = law.observer()[2];
         auto         g = law.gains();
         g.wo = 80.0;
@@ -838,7 +866,7 @@ TEST_SUITE("ADRC Law") {
 
         //! In double the same commands to a few ulps of the operands, closed loop.
         static constinit Law<kAxis, double>::Constant law;
-        static constinit Law<kAxis, double>::Runtime  same{kAxis};
+        static constinit Law<kAxis, double>::Dense    same{kAxis};
         DoubleIntegrator                              plant_a{.b = 2.0, .d = -0.3};
         DoubleIntegrator                              plant_b{.b = 2.0, .d = -0.3};
         static double                                 ua[5000];
@@ -859,7 +887,7 @@ TEST_SUITE("ADRC Law") {
         //! is ÿ, ∝ 1/T_s² of the readings' rounding, and the constant maps sum in another order. The
         //! same holds of the ESO's constant maps before the PD gains moved, so it is not this change.
         static constinit Law<kAxis, float>::Constant law_f;
-        static constinit Law<kAxis, float>::Runtime  same_f{kAxis};
+        static constinit Law<kAxis, float>::Dense    same_f{kAxis};
         DoubleIntegrator                             plant_f{.b = 2.0, .d = -0.3};
         DoubleIntegrator                             plant_g{.b = 2.0, .d = -0.3};
         run_axis<float>(law_f, plant_f, 5000, ua);
@@ -877,8 +905,8 @@ TEST_SUITE("ADRC Law") {
         REQUIRE(law_f.set_limits(lim));
         CHECK(law_f.step(10.0f, 0.0f) == 0.25f);
         // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kAxis, float>::Runtime copied{law_f};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kAxis, float>::Dense copied{law_f};
         CHECK(copied.valid());
         CHECK(copied.applied() == law_f.applied());
         CHECK(copied.observer()[2] == law_f.observer()[2]);

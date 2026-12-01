@@ -105,7 +105,7 @@ TEST_SUITE("differentiator") {
         for (int k = 0; k < 2000; ++k) {
             red.update(std::sin(2.0f * std::numbers::pi_v<float> * 1.0f * (static_cast<float>(k) * 1e-3f)));
         }
-        CHECK(std::isfinite(red.derivative()));
+        CHECK(damp::isfinite(red.derivative()));
     }
 
     TEST_CASE("differentiator is constexpr-evaluable") {

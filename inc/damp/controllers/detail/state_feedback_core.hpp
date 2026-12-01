@@ -19,6 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -35,18 +36,18 @@ namespace detail {
  *        command held for the next predict, and with an estimator the measurement held from the
  *        last update (NYH = NY; 0: none). Their limits are the law's (StateFeedbackLimits::integral).
  */
-template<size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>>
+template<size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>, typename UnwindMatrix = Matrix<NI, NU, T>>
 struct IntegralAction {
     using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, OffSlot::held_y>;
 
-    ColVec<NI, T>                   xi{};     ///< Integral of the tracking error
-    [[no_unique_address]] CiMatrix  Ci{};     ///< Integrated outputs: e = r − Ci·(measurement)
-    [[no_unique_address]] CiuMatrix Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input
-    T                               step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
-    ColVec<NI, T>                   e{};      ///< Error held from control for the next predict, before the input's feedthrough
-    [[no_unique_address]] HeldY     y{};      ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                   asked{};  ///< The law's last command before its limits: what the applied input is compared with
-    Matrix<NI, NU, T>               unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess
+    ColVec<NI, T>                      xi{};     ///< Integral of the tracking error
+    [[no_unique_address]] CiMatrix     Ci{};     ///< Integrated outputs: e = r − Ci·(measurement)
+    [[no_unique_address]] CiuMatrix    Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input
+    T                                  step{1};  ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt)
+    ColVec<NI, T>                      e{};      ///< Error held from control for the next predict, before the input's feedthrough
+    [[no_unique_address]] HeldY        y{};      ///< Measurement from the last update (with an estimator)
+    ColVec<NU, T>                      asked{};  ///< The law's last command before its limits: what the applied input is compared with
+    [[no_unique_address]] UnwindMatrix unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>::Constant)
 };
 
 /**
@@ -64,19 +65,20 @@ struct HandoverFade {
 };
 
 /**
- * @brief A gain design is discrete: its @c discrete flag (an LQRResult, which lqgreg combines
- *        with a filter), else a sample time Ts > 0 (StateFeedbackResult).
+ * @brief A move limit as an LQ law holds it: the InputRateLimits' box, per second, and the period
+ *        each tick moves over. The tick bounds the move by move_bound of each end, rate·T_s.
  */
-template<typename R>
-[[nodiscard]] constexpr bool discrete_gain(const R& r) {
-    if constexpr (requires { r.discrete; }) {
-        return r.discrete;
-    } else {
-        return r.Ts != decltype(r.Ts){0};
-    }
-}
+template<size_t N, typename T>
+struct RateLimit {
+    Bounds<N, T> rate{};       ///< The limits on the command's rate, in u's units per second (default unbounded)
+    T            period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
+};
 
-/** @brief Where a state-feedback law keeps its matrices: in the object, any value at run time. */
+/**
+ * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
+ *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
+ *        its products are the full mask's (detail::full_mask).
+ */
 struct HeldGains {
     static constexpr bool constant = false; ///< The matrices are members
 
@@ -86,6 +88,8 @@ struct HeldGains {
     using Ci = Matrix<R, C, T>; ///< The integrated outputs
     template<size_t R, size_t C, typename T>
     using Ci_u = Matrix<R, C, T>; ///< Their feedthrough
+    template<size_t R, size_t C, typename T>
+    using Unwind = Matrix<R, C, T>; ///< What back-calculation moves the integrators by
     template<size_t R, size_t C, typename T>
     using TargetD = Matrix<R, C, T>; ///< The target per unit d̂
     template<size_t R, size_t C, typename T>
@@ -105,11 +109,11 @@ struct HeldGains {
  * | integral action on r − Ci·y | NI, NY | 0 |
  * | estimator (FixedGainObserver with design::kalman's gain, disturbance model) | Est | NoEstimator: the state is measured |
  * | steady-state target for r, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
- * | input delay states: the inputs applied over the last NRU periods, held by the law (a measured state) | NRU | 0 |
+ * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and @ref set_limits: input, integral | unbounded |
- * | a limit on the command's move per period (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
- * | back-calculation for the integrators against a clamp | @ref tracking_time | 0: conditional integration |
+ * | a limit on the command's rate, per second (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
+ * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and @ref set_limits: disturbance | unbounded |
  * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and @ref set_limits: demand | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | HO | false: the first step is the law's own command |
@@ -151,8 +155,8 @@ struct HeldGains {
  * saturation (an LQI's, for what its preload leaves). Without HO there is no storage and no
  * per-tick work for it.
  *
- * With input delay states (NRU > 0, a design on a plant whose input arrives late) the law's model is
- * [x; v(k−1); …; v(k−NRU)]. On a measured state update takes the plant state x, and the law holds
+ * With input delay states (NID > 0, a design on a plant whose input arrives late) the law's model is
+ * [x; v(k−1); …; v(k−NID)]. On a measured state update takes the plant state x, and the law holds
  * the inputs it applied: @ref predict shifts the input back_calculate recorded (else the last
  * command) into the first delay state, so it runs every tick, as step does. A filter carries them as
  * states of its model, shifted by its own predict. The reference point of a delay state is u*: an
@@ -182,9 +186,10 @@ struct HeldGains {
  * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
  *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
  *   recorded another. With a move limit (NDU > 0) the command is first clamped into
- *   u_prev + input_rate, u_prev the law's share of the input applied last tick (back_calculate's,
- *   else the last command; 0 after construction and @ref reset, as an MPC's held input), and where
- *   the two boxes do not meet the input box wins. The integrators compare the applied input with
+ *   u_prev + input_rate·Ts, input_rate in u's units per second (move_bound), u_prev the law's
+ *   share of the input applied last tick (back_calculate's, else the last command; 0 after
+ *   construction and @ref reset, as an MPC's held input), and where the two boxes do not meet the
+ *   input box wins. The integrators compare the applied input with
  *   the command before either clamp, so they hold against the law's own limits as against a clamp
  *   downstream, and a filter and the delay states move on the clamped command. @ref limits
  *   reads the limits and @ref set_limits moves them at run time, for a rail that moves, and
@@ -213,107 +218,113 @@ struct HeldGains {
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
  * @tparam Est Estimator: FixedGainObserver (the fixed Kalman gain of design::kalman), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
- * @tparam Store Where the matrices live: HeldGains (members), or constants of the type (Law of a `constexpr` design)
- * @tparam NRU Input delay states the law holds, NRU·NU states after the plant's (0: none)
+ * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>: detail::MaskedGains) or as constants of the type (Law<kRes, T>::Constant: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
+ * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
  * @tparam NDU  Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO   Whether the command fades the mismatch after a track (design::Handover; false: none)
  */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NRU = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NID = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false>
 struct StateFeedbackCore {
     using Traits = detail::estimator_traits<Est>;
     static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = NX + (NRU * NU);                ///< The law's model: the plant, then its input delay states
+    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its input delay states
     static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
     static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before the disturbance (the law's without one)
     static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
     static constexpr size_t NM = kEstimated ? NY : NXL;           ///< What the integrators read: y, or the law's state
     static constexpr size_t NR = (NI > 0) ? NI : NZ;              ///< The reference r: integrated or tracked outputs (0: none)
     static_assert(!kEstimated || Traits::NXE >= NXL, "The estimator is on the law's model, the delay states of late readings after it.");
-    static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: an IntegralAction or a disturbance spec, not both.");
+    static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: one or the other, not both.");
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
     static constexpr bool kTarget = (NZ > 0) || (NMD > 0);               ///< A steady-state target: for r, or under a measured d
-    static constexpr bool kRecord = (NI > 0) || kEstimated || (NRU > 0); ///< The law keeps its command and the applied input
+    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0); ///< The law keeps its command and the applied input
     using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T>, detail::NoAppliedRecord>;
 
-    using Target = detail::maybe<
-        kTarget,
-        SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, typename Store::template TargetD<NXE + NU, ND + NMD, T>, typename Store::template TargetR<NXE + NU, NZ, T>>,
-        detail::OffSlot::target>;
-    using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, typename Store::template Ci<NI, NM, T>, typename Store::template Ci_u<NI, NU, T>>, detail::OffSlot::integral>;
+    using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
+    using CiStore = Store::template Ci<NI, NM, T>;                       ///< The integrated outputs' store
+    using CiuStore = Store::template Ci_u<NI, NU, T>;                    ///< Their feedthrough's store
+    using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
+    using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
+    using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
+    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore>, detail::OffSlot::target>;
+    using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
     using DisturbanceLim = detail::maybe<(ND > 0), Bounds<ND, T>, detail::OffSlot::disturbance_lim>;
     using IntegralLim = detail::maybe<(NI > 0), Bounds<NI, T>, detail::OffSlot::integral_lim>;
     using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::tracking_time>;
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
-    using RateLim = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>;
+    using RateLim = detail::maybe<(NDU > 0), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>;
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>; ///< The base of the move limit where no record keeps it
     using Demand = Store::template Demand<NX + NI, T>;                                                      ///< The demand limit as the store holds it: a member, or constants of the type
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>; ///< What limits() returns and set_limits() takes
 
-    [[no_unique_address]] Store::template K<NU, NXL + NI, T> K{}; ///< Gain on [x; xi]
+    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]
 
     [[no_unique_address]] Est      estimator{}; ///< The filter (none for a measured state)
     [[no_unique_address]] Target   target{};    ///< The steady-state target (NZ > 0, or NMD > 0: under the measured d)
     [[no_unique_address]] Integral integral{};  ///< The integrators (NI > 0)
 
-    [[no_unique_address]] TrackingTime tracking_time{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick)
+private:
+    [[no_unique_address]] TrackingTime tracking_time_{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
 
+public:
     constexpr StateFeedbackCore() = default;
 
     /** @brief From a gain on the law's state (no estimator): K = @p K_. */
     constexpr explicit StateFeedbackCore(const Matrix<NU, NXL + NI, T>& K_)
-        requires(!kEstimated && !Store::constant)
+        requires(!kEstimated && damp::is_same_v<Store, HeldGains>)
         : K(K_) {}
 
     /**
      * @brief From an LQ design (any scalar): the gain, and the filter, integrators and target the
-     *        result carries.
+     *        result carries, into the law's stores.
      *
-     * A failed or continuous result (Ts = 0) does not compile when constant-evaluated; at run
-     * time either leaves the law invalid.
+     * On members (HeldGains, or a `constexpr` design's Law<kRes, T>, whose stores hold the nonzeros
+     * of its design's matrices) every matrix is taken. On a Law<kRes, T>::Constant the matrices are
+     * the type's, and only the limits and the integrator step are taken: it is built from its own
+     * design. A failed or continuous result (Ts = 0), a matrix a masked store has no place for, or a
+     * limit that is not a box does not compile when constant-evaluated; at run time the first two
+     * leave the law invalid.
      */
-    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Kalman, size_t NZR, size_t NRR, size_t NMR, size_t NDR, bool HOR>
-        requires(!Store::constant)
-    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Kalman, NZR, NRR, NMR, NDR, HOR>& result) { // NOLINT
-        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NRR == NRU && NMR == NMD && NDR == NDU && HOR == HO
-                           && damp::is_same_v<Est, detail::runtime_estimator_t<Kalman, T>>;
+    template<size_t NXR, size_t NUR, typename U, size_t NIR, size_t NYR, typename Observer, size_t NZR, size_t NIDR, size_t NMR, size_t NDR, bool HOR>
+    constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR>& result) { // NOLINT
+        constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO
+                           && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
         static_assert(same, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
         if constexpr (same) {
             valid_ = usable(result, damp::finite_positive(result.Ts));
-            if (valid_) {
-                K = result.K.template as<T>();
+            if constexpr (!Store::constant) {
+                valid_ = valid_ && admits(result);
+                if (!valid_ && result.success && damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a matrix the law's store has no place for
+                }
+                if (valid_) {
+                    install(result);
+                }
             }
             if constexpr (kEstimated) {
-                estimator = Est(result.kalman);
-            }
-            if constexpr (NI > 0 && kEstimated) {
-                integral.Ci = result.integral.Ci.template as<T>(); // on the measurement y
-            } else if constexpr (NI > 0) {
-                integral.Ci = result.integral.Ci_x.template as<T>(); // on the measured state: Ci·C
+                estimator = Est(result.observer);
             }
             if constexpr (NI > 0) {
-                integral.Ci_u = result.integral.Ci_u.template as<T>();
                 integral.step = static_cast<T>(result.integral.step);
-                integral.unwind = result.integral.unwind.template as<T>();
                 integral_lim_ = result.limits.integral.template as<T>();
-                tracking_time = static_cast<T>(result.tracking_time);
+                tracking_time_ = static_cast<T>(result.tracking_time);
             }
             if constexpr (NDU > 0) {
-                rate_lim_ = result.limits.input_rate.template as<T>();
+                rate_lim_.rate = result.limits.input_rate.template as<T>();
+                rate_lim_.period = static_cast<T>(result.Ts);
             }
             u_lim_ = result.limits.input.template as<T>();
-            demand_lim_ = result.limits.demand.template as<T>();
-            if constexpr (kTarget) {
-                target = Target(result.target);
+            if constexpr (!Store::constant) {
+                demand_lim_ = result.limits.demand.template as<T>();
             }
-            if constexpr (HO) {
-                if (valid_) {
-                    handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // a design that succeeded: fade_time > 0
-                }
+            const bool boxes = u_lim_.valid() && held_rate().valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
+            if (!boxes && damp::is_constant_evaluated()) {
+                detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits or tracking time were edited by hand
             }
         }
     }
@@ -358,7 +369,7 @@ struct StateFeedbackCore {
         } else if constexpr (kEstimated) {
             estimator.predict(applied_.applied);
         }
-        if constexpr (NRU > 0 && !kEstimated) {
+        if constexpr (NID > 0 && !kEstimated) {
             for (size_t i = NXL; i-- > NX + NU;) { // oldest first: each delay state takes the one before it
                 x_(i) = x_(i - NU);
             }
@@ -382,7 +393,7 @@ struct StateFeedbackCore {
             if constexpr (ND > 0) {
                 estimator.limit_disturbance(disturbance_lim_);
             }
-        } else if constexpr (NRU == 0) {
+        } else if constexpr (NID == 0) {
             x_ = m;
         } else {
             for (size_t i = 0; i < NX; ++i) {
@@ -402,7 +413,7 @@ struct StateFeedbackCore {
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NRU>(x_ref, u_ref);
+        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
             return anchored_law(r, ref, u_ref);
         } else if constexpr (NZ > 0) {
@@ -433,7 +444,7 @@ struct StateFeedbackCore {
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NRU>(x_ref, u_ref);
+        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
             target.anchor(estimator, r, detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
             const ColVec<NXL, T> z = detail::leading<NXL>(estimator.at_command());
@@ -524,7 +535,7 @@ struct StateFeedbackCore {
         // the design's limits here).
         u_lim_ = Bounds<NU, T>(lim.input);
         if constexpr (NDU > 0) {
-            rate_lim_ = Bounds<NDU, T>(lim.input_rate);
+            rate_lim_.rate = Bounds<NDU, T>(lim.input_rate);
         }
         if constexpr (NI > 0) {
             integral_lim_ = Bounds<NI, T>(lim.integral);
@@ -537,7 +548,7 @@ struct StateFeedbackCore {
 
     /** @brief The limits in force (the design's, or the last set_limits). */
     [[nodiscard]] constexpr Limits limits() const {
-        return Limits{u_lim_, held_bounds<NDU>(rate_lim_), held_bounds<NI>(integral_lim_), held_demand(), held_bounds<ND>(disturbance_lim_)};
+        return Limits{u_lim_, held_rate(), held_bounds<NI>(integral_lim_), held_demand(), held_bounds<ND>(disturbance_lim_)};
     }
 
     // ---- state ---------------------------------------------------------------------------
@@ -570,8 +581,90 @@ struct StateFeedbackCore {
         return estimator.disturbance_estimate();
     }
 
-    /** @brief The gain K on [x; xi]. */
-    [[nodiscard]] constexpr const Matrix<NU, NXL + NI, T>& getK() const { return K; }
+    /** @brief The gain K on [x; xi], dense: gains(). */
+    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> getK() const { return detail::dense_of(K); }
+
+    /** @brief The gain in force, K on [x; xi], dense: the design's, or the last set_gains. */
+    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
+
+    /**
+     * @brief [s] The integrators' back-calculation tracking time in force (NI > 0): the design's
+     *        IntegralAction::tracking_time, or the last redesign's set_gains(res). 0: conditional
+     *        integration; up to Ts: the whole excess each tick.
+     */
+    [[nodiscard]] constexpr T tracking_time() const
+        requires(NI > 0)
+    {
+        return tracking_time_;
+    }
+
+    /**
+     * @brief Retune the gain: K ← @p K_new on [x; xi], the rest of the design kept
+     *
+     * For new weights on the same plant: the integrated outputs, the target's maps and the filter
+     * are the plant's and the noise's, not K's, and stay. What is derived from K is recomputed:
+     * with integrators, the back-calculation map (∂u/∂ξ)⁺, the pseudo-inverse of −K on them
+     * (detail::integrator_unwind). The integrators, the filter's estimate, the limits and the
+     * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
+     *
+     * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
+     * valid() (a refused design: set_gains(result) installs a whole one), when the integrators'
+     * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
+     * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
+     * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
+     * holds for any weights on that model; one the weights happened to produce may not, and a K
+     * without it needs Law<kRes, T>::Dense. Law<kRes, T>::Constant has no set_gains.
+     */
+    [[nodiscard]] constexpr bool set_gains(const Matrix<NU, NXL + NI, T>& K_new)
+        requires(!Store::constant)
+    {
+        if (!valid_ || !detail::store_admits<KStore>(K_new)) {
+            return false;
+        }
+        if constexpr (NI > 0) {
+            const auto unwind = detail::integrator_unwind<NI>(K_new);
+            if (!unwind || !detail::store_admits<UnwindStore>(*unwind)) {
+                return false;
+            }
+            integral.unwind = UnwindStore(*unwind);
+        }
+        K = KStore(K_new);
+        return true;
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: every matrix the tick multiplies by, from
+     *        @p result (any scalar)
+     *
+     * For a plant re-identified or a noise retuned at run time: the result of design::state_feedback
+     * with the same options (the same kind and sizes). It installs K, the integrated outputs Ci and
+     * their feedthrough Ci·D, the back-calculation map, the integrator step (the design's Ts), the
+     * integrators' tracking time (IntegralAction::tracking_time), the target's maps, the handover's
+     * fade factor, and the filter's model and gain (FixedGainObserver::set_gains). The limits
+     * (set_limits) and the law's memory (the integrators, the filter's estimate and its anchor, the
+     * input record) stay. The law runs at the result's Ts from then on, its move limit's rate over
+     * that period too.
+     *
+     * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
+     * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
+     * design's Law<kRes, T> a matrix with a nonzero where the Law's design has an exact 0. A law
+     * that was not valid() is valid after one it takes.
+     */
+    template<typename U, typename Observer>
+        requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, NID, NMD, NDU, HO>& result) {
+        if (!result.success || !damp::finite_positive(result.Ts) || !admits(result)) {
+            return false;
+        }
+        if constexpr (kEstimated) {
+            if (!estimator.set_gains(result.observer)) {
+                return false; // all or none: nothing of the law's is installed yet
+            }
+        }
+        install(result);
+        valid_ = true;
+        return true;
+    }
 
     /** @brief False when built from a design it refuses (failed, or continuous): control returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
@@ -592,7 +685,7 @@ struct StateFeedbackCore {
                 integral.y = ColVec<NY, T>{};
             }
         }
-        if constexpr (NRU > 0 && !kEstimated) {
+        if constexpr (NID > 0 && !kEstimated) {
             x_ = ColVec<NXL, T>{};
         }
         if constexpr (kEstimated && NMD > 0) {
@@ -609,7 +702,7 @@ struct StateFeedbackCore {
 
 private:
     Bounds<NU, T>                        u_lim_{};           ///< Limits on the command control returns (default unbounded)
-    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's move per period (NDU > 0; default unbounded)
+    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
@@ -620,6 +713,16 @@ private:
     [[no_unique_address]] Fade           handover_{};        ///< The mismatch the command fades after a track (HO)
     bool                                 valid_{true};       ///< False when built from a design it refuses
 
+    /** @brief Whether a tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
+    [[nodiscard]] static constexpr bool tracking_time_usable(const TrackingTime& tt) {
+        if constexpr (NI > 0) {
+            return damp::finite_non_negative(tt);
+        } else {
+            static_cast<void>(tt);
+            return true;
+        }
+    }
+
     /** @brief A limit the law holds (N > 0), or the empty box of one it does not have: what limits() reports. */
     template<size_t N, typename Held>
     [[nodiscard]] static constexpr Bounds<N, T> held_bounds(const Held& held) {
@@ -627,6 +730,15 @@ private:
             return held;
         } else {
             static_cast<void>(held);
+            return Bounds<0, T>{};
+        }
+    }
+
+    /** @brief The move limit as limits() reports it, per second (NDU > 0), or the empty box of a law without one. */
+    [[nodiscard]] constexpr Bounds<NDU, T> held_rate() const {
+        if constexpr (NDU > 0) {
+            return rate_lim_.rate;
+        } else {
             return Bounds<0, T>{};
         }
     }
@@ -647,6 +759,62 @@ private:
             return ColVec<NZ, T>{};
         } else {
             return r;
+        }
+    }
+
+    /** @brief The integrated outputs of @p result in the law's scalar: on the measurement y with a filter, on the measured state (Ci·C) without. */
+    template<typename R>
+    [[nodiscard]] static constexpr Matrix<NI, NM, T> integrated_outputs(const R& result)
+        requires(NI > 0)
+    {
+        if constexpr (kEstimated) {
+            return result.integral.Ci.template as<T>();
+        } else {
+            return result.integral.Ci_x.template as<T>();
+        }
+    }
+
+    /** @brief Whether every matrix of @p result has a place in the law's stores: finite, and on a masked store zero off its mask. */
+    template<typename R>
+    [[nodiscard]] static constexpr bool admits(const R& result) {
+        bool ok = detail::store_admits<KStore>(result.K.template as<T>());
+        if constexpr (NI > 0) {
+            ok = ok && detail::store_admits<CiStore>(integrated_outputs(result)) && detail::store_admits<CiuStore>(result.integral.Ci_u.template as<T>())
+              && detail::store_admits<UnwindStore>(result.integral.unwind.template as<T>()) && damp::finite_positive(static_cast<T>(result.integral.step));
+        }
+        if constexpr (kTarget) {
+            ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_r.template as<T>());
+        }
+        if constexpr (HO) {
+            ok = ok && damp::finite_positive(result.fade_time);
+        }
+        if constexpr (NI > 0) {
+            ok = ok && damp::finite_non_negative(static_cast<T>(result.tracking_time)); // and in the runtime's scalar
+        }
+        return ok;
+    }
+
+    /** @brief @p result's matrices into the law's stores, which admits() has checked they fit. */
+    template<typename R>
+    constexpr void install(const R& result)
+        requires(!Store::constant)
+    {
+        K = KStore(result.K.template as<T>());
+        if constexpr (NI > 0) {
+            integral.Ci = CiStore(integrated_outputs(result));
+            integral.Ci_u = CiuStore(result.integral.Ci_u.template as<T>());
+            integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
+            integral.step = static_cast<T>(result.integral.step);
+            tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
+        }
+        if constexpr (kTarget) {
+            target = Target(result.target);
+        }
+        if constexpr (HO) {
+            handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // admits(): fade_time > 0
+        }
+        if constexpr (NDU > 0) {
+            rate_lim_.period = static_cast<T>(result.Ts); // the rate moves over the redesign's period
         }
     }
 
@@ -825,10 +993,12 @@ private:
                     base = last_(j);
                 }
                 const T move = u(j) - base; // an unbounded end is never passed, so no sum with ±max() is formed
-                if (move > rate_lim_.upper(j)) {
-                    out(j) = base + rate_lim_.upper(j);
-                } else if (move < rate_lim_.lower(j)) {
-                    out(j) = base + rate_lim_.lower(j);
+                const T up = move_bound(rate_lim_.rate.upper(j), rate_lim_.period);
+                const T down = move_bound(rate_lim_.rate.lower(j), rate_lim_.period);
+                if (move > up) {
+                    out(j) = base + up;
+                } else if (move < down) {
+                    out(j) = base + down;
                 }
             }
             return out;
@@ -885,8 +1055,8 @@ private:
             const T tol = T{4} * eps<T>() * (damp::abs(applied_.applied(j)) + damp::abs(u_req));
             excess(j) = (damp::abs(diff) > tol) ? diff : T{0};
         }
-        if (tracking_time > T{0}) {
-            const T share = damp::min(integral.step / tracking_time, T{1}); // the whole excess at most: past it, an overshoot
+        if (tracking_time_ > T{0}) {
+            const T share = damp::min(integral.step / tracking_time_, T{1}); // the whole excess at most: past it, an overshoot
             integral.xi = ColVec<NI, T>((integral.xi + (integral.step * e)) + (share * (integral.unwind * excess)));
         } else {
             for (size_t i = 0; i < NI; ++i) {

@@ -8,8 +8,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::solvable_for_innovation_gain)
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/observer.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -20,14 +22,16 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
 using namespace damp::mat;
+using damp::test::within_ulps;
 
 namespace {
 
-// A discrete plant (Ts = 0.1) with the given A and C, for the observer designs; B is unused by them.
+// A discrete plant (Ts = 0.1) with the given A and C, for the observer designs; B is unused by the placement.
 template<size_t NX, size_t NY>
 constexpr StateSpace<NX, 1, NY> observer_plant(const Matrix<NX, NX>& A, const Matrix<NY, NX>& C) {
     return StateSpace<NX, 1, NY>{.A = A, .C = C, .Ts = 0.1};
@@ -52,11 +56,11 @@ bool real_pair_is(const damp::array<damp::complex<double>, 2>& ev, double p, dou
 } // namespace
 
 TEST_SUITE("FixedGainObserver") {
-    TEST_CASE("place_observer places error poles at requested (real) locations") {
+    TEST_CASE("design::observer places error poles at requested (real) locations") {
         constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const auto result = design::place_observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
         REQUIRE(result.success);
 
         // Error dynamics matrix A - L*C must have eigenvalues at {0.3, 0.4}.
@@ -78,12 +82,11 @@ TEST_SUITE("FixedGainObserver") {
         CHECK(real_pair_is(ev_c, 0.3, 0.4));
     }
 
-    TEST_CASE("place_observer handles complex-conjugate pole pairs") {
+    TEST_CASE("design::observer handles complex-conjugate pole pairs") {
         constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const damp::array<damp::complex<double>, 2> poles{damp::complex{0.5, 0.2}, damp::complex{0.5, -0.2}};
-        const auto                                  result = design::place_observer(observer_plant<2, 1>(A, C), poles);
+        const auto result = design::observer(observer_plant<2, 1>(A, C), {damp::complex{0.5, 0.2}, damp::complex{0.5, -0.2}});
         REQUIRE(result.success);
 
         // Gain must be real (conjugate pairs cancel imaginary parts).
@@ -105,7 +108,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.1, 0.0}, {0.0, 1.0, 0.1}, {0.0, 0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
 
-        const auto result = design::place_observer(observer_plant<3, 2>(A, C), {0.2, 0.3, 0.4});
+        const auto result = design::observer(observer_plant<3, 2>(A, C), {0.2, 0.3, 0.4});
         REQUIRE(result.success);
 
         const Matrix<3, 3> A_err = A - result.L * C;
@@ -139,8 +142,8 @@ TEST_SUITE("FixedGainObserver") {
         // Dual of a 4-state, 2-input placement: the complex KNV path refused the repeat at −2.
         constexpr Matrix          A{{0.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, 2.0}, {0.0, 1.0, 0.0, 3.0}, {0.0, 0.0, 1.0, 4.0}};
         constexpr Matrix          C{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
-        const StateSpace<4, 1, 2> sys{.A = A, .C = C};
-        const auto                result = design::place_observer(sys, {damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-1.0, 1.0}, damp::complex<double>{-1.0, -1.0}});
+        const StateSpace<4, 1, 2> sys{.A = A, .C = C, .Ts = 1.0}; // z-plane, the placement's spectrum anywhere
+        const auto                result = design::observer(sys, {damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-1.0, 1.0}, damp::complex<double>{-1.0, -1.0}});
         REQUIRE(result.success);
         const auto ev = compute_eigenvalues<4, double>(A - (result.L * C)).values;
         int        at_minus_two = 0;
@@ -156,7 +159,7 @@ TEST_SUITE("FixedGainObserver") {
         // The dual of a single-input cluster: the gain is unique, so the cluster at 0.5 is placed.
         constexpr Matrix A{{1.0, 0.1, 0.0}, {0.0, 1.0, 0.1}, {0.0, 0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0, 0.0}};
-        const auto       result = design::place_observer(observer_plant<3, 1>(A, C), {0.5, 0.5 * (1.0 + 1e-9), 0.5 * (1.0 + 2e-9)});
+        const auto       result = design::observer(observer_plant<3, 1>(A, C), {0.5, 0.5 * (1.0 + 1e-9), 0.5 * (1.0 + 2e-9)});
         REQUIRE(result.success);
         const Matrix<3, 3> A_err = A - (result.L * C);
         CHECK(A_err.trace() == doctest::Approx(1.5).epsilon(1e-8)); // (z − 0.5)³
@@ -168,7 +171,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.0}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const auto result = design::place_observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
         CHECK_FALSE(result.success);
         CHECK(result.status == design::DesignStatus::not_placeable);
     }
@@ -180,7 +183,7 @@ TEST_SUITE("FixedGainObserver") {
             .C = Matrix{{1.0, 0.0}},
             .Ts = 0.1,
         };
-        constexpr auto result = design::place_observer(sys, {0.3, 0.4});
+        constexpr auto result = design::observer(sys, {0.3, 0.4});
         static_assert(result.success);
         static_assert(result.sys.Ts == 0.1);
 
@@ -204,28 +207,24 @@ TEST_SUITE("FixedGainObserver") {
             .C = Matrix{{1.0, 0.0}},
         };
         constexpr double Ts = 0.01;
-        const auto       sampled = design::place_observer(plant, {-20.0, -30.0}, Ts);
+        const auto       sampled = design::observer(plant, Ts, {-20.0, -30.0});
         REQUIRE(sampled.success);
         CHECK(sampled.sys.Ts == doctest::Approx(Ts));
 
         const auto plant_d = *discretize(plant, Ts, DiscretizationMethod::ZOH);
-        const auto direct = design::place_observer(plant_d, {std::exp(-20.0 * Ts), std::exp(-30.0 * Ts)});
+        const auto direct = design::observer(plant_d, {std::exp(-20.0 * Ts), std::exp(-30.0 * Ts)});
         REQUIRE(direct.success);
         CHECK(sampled.L(0, 0) == doctest::Approx(direct.L(0, 0)).epsilon(1e-9));
         CHECK(sampled.L(1, 0) == doctest::Approx(direct.L(1, 0)).epsilon(1e-9));
         CHECK(sampled.M(1, 0) == doctest::Approx(direct.M(1, 0)).epsilon(1e-9));
 
-        // A continuous design has no current form: M = 0.
-        const auto continuous = design::place_observer(plant, {-20.0, -30.0});
-        REQUIRE(continuous.success);
-        CHECK(continuous.M.norm() == 0.0);
-        CHECK(continuous.L.norm() > 0.0);
+        // A continuous plant has no current form: the discrete form refuses it.
+        CHECK(design::observer(plant, {-20.0, -30.0}).status == design::DesignStatus::invalid_sample_time);
 
-        // A discrete plant is already sampled: a trailing Ts is refused, not applied twice.
-        const auto twice = design::place_observer(plant_d, {-20.0, -30.0}, Ts);
+        // A discrete plant is already sampled: a Ts is refused, not applied twice.
+        const auto twice = design::observer(plant_d, Ts, {-20.0, -30.0});
         CHECK_FALSE(twice.success);
         CHECK(twice.status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::reduced_order_observer(plant_d, {-20.0}, Ts).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("observer estimate converges to the true state") {
@@ -240,7 +239,7 @@ TEST_SUITE("FixedGainObserver") {
             .Ts = 0.1
         };
 
-        const auto result = design::place_observer(sys, {0.2, 0.3});
+        const auto result = design::observer(sys, {0.2, 0.3});
         REQUIRE(result.success);
 
         FixedGainObserver<2, 1, 1, double> observer(result);
@@ -267,7 +266,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         const StateSpace sys{.A = A, .B = B, .C = C, .Ts = 0.1};
 
-        const auto result = design::place_observer(sys, {0.0, 0.3});
+        const auto result = design::observer(sys, {0.0, 0.3});
         REQUIRE(result.success);
         CHECK((A * result.M - result.L).norm() < 1e-12); // L = A M
         CHECK(real_pair_is(result.e, 0.0, 0.3));
@@ -287,7 +286,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK((observer.state() - x).norm() < 1e-12);
 
         // The delay state's mode is unobservable through C A: a pole anywhere else is not placeable.
-        const auto pinned = design::place_observer(sys, {0.2, 0.3});
+        const auto pinned = design::observer(sys, {0.2, 0.3});
         CHECK_FALSE(pinned.success);
         CHECK(pinned.status == design::DesignStatus::not_placeable);
         CHECK(pinned.M.norm() == 0.0);
@@ -299,7 +298,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         CHECK(design::detail::solvable_for_innovation_gain(A));
 
-        const auto result = design::place_observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
         REQUIRE(result.success);
         const double kappa = one_norm(A) * one_norm(*solve(A, Matrix<2, 2>::identity()));
         const double tol = 256.0 * 2.0 * kappa * damp::eps<double>();
@@ -322,7 +321,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK_FALSE(design::detail::solvable_for_innovation_gain(A));
 
         //! a pole near 0 for the fast mode: M bounded, e at the request
-        const auto fast = design::place_observer(sys, {0.5, 0.0});
+        const auto fast = design::observer(sys, {0.5, 0.0});
         REQUIRE(fast.success);
         // L = A M: the direct placement forms L as this product, which a build with fused multiply-adds
         // may round differently here, so to n·ε·‖A‖‖M‖.
@@ -359,7 +358,7 @@ TEST_SUITE("FixedGainObserver") {
         //! double, so the request is honoured with a gain of order 1/λ.
         constexpr Matrix A{{0.9, 0.0}, {0.0, 1e-10}};
         CHECK_FALSE(design::detail::solvable_for_innovation_gain(A));
-        const auto slow = design::place_observer(observer_plant<2, 1>(A, C), {0.5, 0.4});
+        const auto slow = design::observer(observer_plant<2, 1>(A, C), {0.5, 0.4});
         REQUIRE(slow.success);
         CHECK(slow.M.norm() > 0.1 / 1e-10);
         const double kappa = one_norm(A) * one_norm(*solve(A, Matrix<2, 2>::identity()));
@@ -372,12 +371,12 @@ TEST_SUITE("FixedGainObserver") {
         //! λ = e^{−62}, below ε against the slow mode: the fast mode is numerically unobservable
         //! through C A, so the placement refuses. A pole near 0 for it is placed with M bounded.
         const Matrix<2, 2> A62{{0.9, 0.0}, {0.0, damp::exp(-62.0)}};
-        const auto         refused = design::place_observer(observer_plant<2, 1>(A62, C), {0.5, 0.4});
+        const auto         refused = design::observer(observer_plant<2, 1>(A62, C), {0.5, 0.4});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::not_placeable);
         CHECK(refused.M.norm() == 0.0);
         CHECK(refused.L.norm() == 0.0);
-        const auto placed = design::place_observer(observer_plant<2, 1>(A62, C), {0.5, 0.0});
+        const auto placed = design::observer(observer_plant<2, 1>(A62, C), {0.5, 0.0});
         REQUIRE(placed.success);
         CHECK(placed.M.norm() < 2.0 / C.norm());
         CHECK(real_pair_is(placed.e, 0.5, 0.0));
@@ -408,14 +407,14 @@ TEST_SUITE("FixedGainObserver") {
         CHECK((obs.state() - x).norm() < 1e-9);
     }
 
-    TEST_CASE("from the model and an innovation gain; a continuous design is inert at run time") {
+    TEST_CASE("from the model and an innovation gain; a continuous model is inert at run time") {
         constexpr StateSpace sys{
             .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
             .B = Matrix{{0.005}, {0.1}},
             .C = Matrix{{1.0, 0.0}},
             .Ts = 0.1,
         };
-        constexpr auto result = design::place_observer(sys, {0.3, 0.4});
+        constexpr auto result = design::observer(sys, {0.3, 0.4});
         static_assert(result.success);
 
         //! the matrices: the same observer as the design's
@@ -426,15 +425,10 @@ TEST_SUITE("FixedGainObserver") {
         for (int k = 0; k < 10; ++k) {
             const ColVec<1> y{0.1 * k};
             const ColVec    u{0.5};
-            CHECK((from_design.step(y, u) - from_matrices.step(y, u)).norm() == 0.0);
+            CHECK(within_ulps(from_design.step(y, u), from_matrices.step(y, u), 64.0, 1.0)); // a gain and its A·M from the design, or formed at run time: to rounding
         }
 
-        //! a continuous design or model is not a sampled observer: L = 0, valid() false
-        const auto continuous = design::place_observer(StateSpace{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}}, {-20.0, -30.0});
-        REQUIRE(continuous.success);
-        FixedGainObserver inert{continuous};
-        CHECK_FALSE(inert.valid());
-        CHECK(inert.gain().norm() == 0.0);
+        //! a continuous model is not a sampled observer: valid() false, every reading refused
         FixedGainObserver inert_m{StateSpace{.A = sys.A, .B = sys.B, .C = sys.C}, result.M};
         CHECK_FALSE(inert_m.valid());
 
@@ -447,7 +441,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr auto result = [] {
             constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
             constexpr Matrix C{{1.0, 0.0}};
-            return design::place_observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+            return design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
         }();
         static_assert(result.success, "observer design must evaluate at compile time");
 
@@ -462,7 +456,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         constexpr Matrix D{{0.0}};
         const StateSpace sys{.A = A, .B = B, .C = C, .D = D, .Ts = 0.1};
-        const auto       result = design::place_observer(sys, {0.3, 0.4});
+        const auto       result = design::observer(sys, {0.3, 0.4});
         REQUIRE(result.success);
 
         FixedGainObserver<2, 1, 1, double> obs(result);
@@ -474,178 +468,5 @@ TEST_SUITE("FixedGainObserver") {
 
         obs.set_state(1, 0.0); // clamp the velocity component
         CHECK(obs.state()(1, 0) == doctest::Approx(0.0));
-    }
-}
-
-TEST_SUITE("Reduced-Order FixedGainObserver") {
-    TEST_CASE("encoder case: estimate velocity from measured position") {
-        constexpr double       Ts = 0.01;
-        constexpr Matrix<2, 2> A{{1.0, Ts}, {0.0, 1.0}}; // [position; velocity]
-        constexpr Matrix<2, 1> B{{0.0}, {Ts}};           // acceleration input
-        constexpr Matrix       C{{1.0, 0.0}};            // measure position (encoder)
-        const StateSpace       sys{
-            .A = A,
-            .B = B,
-            .C = C,
-            .D = Matrix<1, 1>::zeros(),
-            .Ts = Ts
-        };
-
-        // One unmeasured state (velocity) -> one error pole.
-        const auto result = design::reduced_order_observer(sys, {0.5});
-        REQUIRE(result.success);
-        CHECK(result.F(0, 0) == doctest::Approx(0.5).epsilon(1e-9)); // scalar error pole
-
-        ReducedOrderObserver<2, 1, double> observer(result);
-        CHECK(observer.valid());
-        observer.reset();
-
-        // A continuous design (Ts = 0) is not a sampled observer: at run time it is inert.
-        const auto continuous = design::reduced_order_observer(StateSpace<2, 1, 1>{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = C}, {-20.0});
-        REQUIRE(continuous.success);
-        ReducedOrderObserver<2, 1, double> inert(continuous);
-        CHECK_FALSE(inert.valid());
-        (void)inert.step(ColVec{1.0}, ColVec{0.5});
-        CHECK(inert.state()(0, 0) == 0.0);
-        CHECK(inert.internal_state()(0, 0) == 0.0);
-
-        ColVec       x{1.0, 2.0}; // true: position 1, velocity 2 (velocity unknown)
-        const ColVec u{0.1};
-        for (int k = 0; k < 50; ++k) {
-            x = A * x + B * u;
-            (void)observer.step(C * x, u); // u: the input applied over the period that just ended
-        }
-
-        const auto xhat = observer.state();
-        CHECK(xhat(0, 0) == doctest::Approx(x(0, 0)).epsilon(1e-9)); // position read exactly from y
-        CHECK(xhat(1, 0) == doctest::Approx(x(1, 0)).epsilon(1e-3)); // velocity converged
-    }
-
-    TEST_CASE("two unmeasured states: error poles placed and estimate converges") {
-        constexpr double       Ts = 0.01;
-        constexpr Matrix<3, 3> A{{1.0, Ts, 0.0}, {0.0, 1.0, Ts}, {0.0, 0.0, 1.0}};
-        constexpr Matrix<3, 1> B{{0.0}, {0.0}, {Ts}};
-        constexpr Matrix       C{{1.0, 0.0, 0.0}};
-        const StateSpace       sys{
-            .A = A,
-            .B = B,
-            .C = C,
-            .D = Matrix<1, 1>::zeros(),
-            .Ts = Ts
-        };
-
-        const auto result = design::reduced_order_observer(sys, {0.4, 0.5});
-        REQUIRE(result.success);
-
-        // Error dynamics F must have eigenvalues at {0.4, 0.5}.
-        const auto   ev = compute_eigenvalues<2, double>(result.F).values;
-        const double a = ev[0].real();
-        const double b = ev[1].real();
-        const bool   matches = (a == doctest::Approx(0.4).epsilon(1e-9) && b == doctest::Approx(0.5).epsilon(1e-9))
-                            || (a == doctest::Approx(0.5).epsilon(1e-9) && b == doctest::Approx(0.4).epsilon(1e-9));
-        CHECK(matches);
-
-        ReducedOrderObserver<3, 1, double> observer(result);
-        observer.reset();
-
-        ColVec       x{0.5, -1.0, 2.0};
-        const ColVec u{0.2};
-        for (int k = 0; k < 80; ++k) {
-            x = A * x + B * u;
-            (void)observer.step(C * x, u);
-        }
-
-        const auto xhat = observer.state();
-        CHECK(xhat(0, 0) == doctest::Approx(x(0, 0)).epsilon(1e-9));
-        CHECK(xhat(1, 0) == doctest::Approx(x(1, 0)).epsilon(1e-3));
-        CHECK(xhat(2, 0) == doctest::Approx(x(2, 0)).epsilon(1e-3));
-    }
-
-    TEST_CASE("step(y, u) takes the input of the period that just ended, as every estimator") {
-        //! A time-varying input: the input of the last period drives z, and step returns the
-        //! estimate, so u[k] = −K x̂[k] can follow the call.
-        constexpr double                   Ts = 0.01;
-        constexpr Matrix<2, 2>             A{{1.0, Ts}, {0.0, 1.0}};
-        constexpr Matrix<2, 1>             B{{0.5 * Ts * Ts}, {Ts}};
-        constexpr Matrix                   C{{1.0, 0.0}};
-        const StateSpace                   sys{.A = A, .B = B, .C = C, .Ts = Ts};
-        ReducedOrderObserver<2, 1, double> observer(design::reduced_order_observer(sys, {0.5}));
-        REQUIRE(observer.valid());
-
-        ColVec x{1.0, 2.0};
-        double worst = 0.0;
-        for (int k = 0; k < 400; ++k) {
-            const ColVec<1> u{10.0 * damp::sin(0.05 * static_cast<double>(k))};
-            x = A * x + B * u;
-            const ColVec<2> xhat = observer.step(C * x, u);
-            if (k >= 100) {
-                worst = damp::max(worst, damp::abs(xhat(1, 0) - x(1, 0)));
-            }
-        }
-        CHECK(worst < 1e-9); // was 7.5e-3: z advanced with the next period's input
-    }
-
-    TEST_CASE("refused: a feedthrough, a non-finite model entry") {
-        //! The measured state is read as y: with D ≠ 0 the estimate would be off by D u.
-        constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
-        constexpr Matrix B{{0.005}, {0.1}};
-        constexpr Matrix C{{1.0, 0.0}};
-        const auto       with_d = design::reduced_order_observer(StateSpace{.A = A, .B = B, .C = C, .D = {{0.5}}, .Ts = 0.1}, {0.5});
-        CHECK_FALSE(with_d.success);
-        CHECK(with_d.status == design::DesignStatus::bad_weights);
-
-        //! Placement reads only (A, C); a NaN in B or D would ship to the runtime.
-        StateSpace nan_b{.A = A, .B = B, .C = C, .Ts = 0.1};
-        nan_b.B(1, 0) = runtime_nan();
-        CHECK(design::reduced_order_observer(nan_b, {0.5}).status == design::DesignStatus::bad_weights);
-        CHECK(design::place_observer(nan_b, {0.3, 0.4}).status == design::DesignStatus::bad_weights);
-        StateSpace nan_d{.A = A, .B = B, .C = C, .Ts = 0.1};
-        nan_d.D(0, 0) = runtime_nan();
-        CHECK(design::place_observer(nan_d, {0.3, 0.4}).status == design::DesignStatus::bad_weights);
-
-        //! A refused design's poles are zero-filled, inside the unit circle: not stable.
-        const auto unobservable = design::place_observer(observer_plant<2, 1>(Matrix{{0.5, 0.0}, {0.0, 1.5}}, C), {0.1, 0.2});
-        REQUIRE_FALSE(unobservable.success);
-        CHECK_FALSE(unobservable.is_stable());
-        const auto unobservable_reduced = design::reduced_order_observer(observer_plant<2, 1>(Matrix{{0.5, 0.0}, {0.0, 1.5}}, C), {0.1});
-        REQUIRE_FALSE(unobservable_reduced.success);
-        CHECK_FALSE(unobservable_reduced.is_stable());
-    }
-
-    TEST_CASE("reduced-order design is constexpr-evaluable") {
-        constexpr auto result = [] {
-            constexpr Matrix A{{1.0, 0.01}, {0.0, 1.0}};
-            constexpr Matrix B{{0.0}, {0.01}};
-            constexpr Matrix C{{1.0, 0.0}};
-            return design::reduced_order_observer(StateSpace{.A = A, .B = B, .C = C, .Ts = 0.1}, {0.5});
-        }();
-        static_assert(result.success, "reduced-order observer must evaluate at compile time");
-
-        constexpr auto result_f = result.as<float>();
-        static_assert(result_f.success);
-        CHECK(result_f.success);
-    }
-
-    TEST_CASE("set_internal_state overwrites the persistent recursion state") {
-        constexpr double       Ts = 0.01;
-        constexpr Matrix<2, 2> A{{1.0, Ts}, {0.0, 1.0}};
-        constexpr Matrix<2, 1> B{{0.0}, {Ts}};
-        constexpr Matrix       C{{1.0, 0.0}};
-        const StateSpace       sys{.A = A, .B = B, .C = C, .D = Matrix<1, 1>::zeros(), .Ts = Ts};
-
-        const auto result = design::reduced_order_observer(sys, {0.5});
-        REQUIRE(result.success);
-
-        ReducedOrderObserver<2, 1, double> obs(result);
-        (void)obs.step(ColVec{1.0}, {});
-
-        // The persistent state is z (NX-1 = 1 element here), not the
-        // reconstructed full state. Writing z and stepping with a steady
-        // measurement reconstructs x = Tinv*[y; z + L*y].
-        obs.set_internal_state(ColVec{0.0});
-        CHECK(obs.internal_state()(0, 0) == doctest::Approx(0.0));
-
-        obs.set_internal_state(0, 3.0);
-        CHECK(obs.internal_state()(0, 0) == doctest::Approx(3.0));
     }
 }

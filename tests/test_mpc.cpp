@@ -27,9 +27,11 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -162,9 +164,9 @@ KktResiduals kkt_residuals(const RecordingSolver<NV, NI, T>& qp) {
     return out;
 }
 
-/// The soft-bounded loop of the float regression: |u| ≤ 1 (soft_box), |Δu| ≤ 0.2 (soft_moves), soft |y| ≤ 0.5 (soft_y), r = 0.
+/// The soft-bounded loop of the float regression: |u| ≤ 1 (soft_box), |Δu| ≤ 0.2 a tick (soft_moves, 2 a second), soft |y| ≤ 0.5 (soft_y), r = 0.
 constexpr design::InputLimits<1>     soft_box{.lower = {-1.0}, .upper = {1.0}};
-constexpr design::InputRateLimits<1> soft_moves{.lower = {-0.2}, .upper = {0.2}};
+constexpr design::InputRateLimits<1> soft_moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}};
 
 /// Its soft |y| ≤ 0.5 on the position.
 constexpr design::OutputLimits soft_y{.outputs = {0}, .lower = {-0.5}, .upper = {0.5}};
@@ -208,31 +210,41 @@ TEST_CASE("unconstrained MPC with a DARE terminal weight reproduces the LQR law"
 
     design::MPCWeights<1, 2> weights{};
     weights.Qy = Q;
-    weights.Qy_terminal = lqr.S;
     weights.Rdu = Matrix<1, 1>{}; // no move penalty: pure LQ cost
     weights.Ru = R;
 
-    const auto art = design::mpc<8, 8>(double_integrator_full, weights); // a free move every step: equals LQR; no TrackedOutputs, a regulator
-    REQUIRE(art.success);
+    //! The last output weighed by S on C = I, by hand; and the default, the cost-to-go of the same
+    //! stage cost on the Δu form, which is that LQR's: both a free move every step, both the LQR.
+    //! No TrackedOutputs: regulators.
+    const auto by_hand = design::mpc<8, 8>(double_integrator_full, weights, design::TerminalWeight{.Qy = lqr.S});
+    const auto by_default = design::mpc<8, 8>(double_integrator_full, weights);
+    const auto short_plan = design::mpc<3, 3>(double_integrator_full, weights);
+    REQUIRE(by_hand.success);
+    REQUIRE(by_default.success);
+    REQUIRE(short_plan.success);
 
-    MPC    controller{art};
-    ColVec x{1.0, -0.5};
-
-    for (size_t k = 0; k < 30; ++k) {
-        const auto   u_mpc = controller.step(x);
-        const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
-        CHECK(u_mpc(0) == doctest::Approx(u_lqr).epsilon(1e-6));
-        CHECK(controller.last_status() == design::QPStatus::Success);
-        CHECK(controller.last_slack() == doctest::Approx(0.0));
-        x = plant_step(x, u_mpc(0));
-    }
+    const auto matches_lqr = [&](const auto& art) {
+        MPC    controller{art};
+        ColVec x{1.0, -0.5};
+        for (size_t k = 0; k < 30; ++k) {
+            const auto   u_mpc = controller.step(x);
+            const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
+            CHECK(u_mpc(0) == doctest::Approx(u_lqr).epsilon(1e-6));
+            CHECK(controller.last_status() == design::QPStatus::Success);
+            CHECK(controller.last_slack() == doctest::Approx(0.0));
+            x = plant_step(x, u_mpc(0));
+        }
+    };
+    matches_lqr(by_hand);
+    matches_lqr(by_default);
+    matches_lqr(short_plan);
 }
 
 TEST_CASE("constrained MPC tracks a step within u and du limits") {
     auto weights = move_weight(0.05);
 
     constexpr design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    constexpr design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    constexpr design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
 
     const auto art = design::mpc<20, 8>(double_integrator, weights, limits, moves, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -270,9 +282,9 @@ TEST_CASE("InputLimits and InputRateLimits are the QP and the commands MPCConstr
     //! Recorded with the positional MPCConstraints<1>{.u_lim, .du_lim} before InputLimits replaced
     //! it, and again with InputLimits{.u_lim, .du_lim} before InputRateLimits took the move limit.
     const design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
-    const design::InputRateLimits moves{.lower = {-0.2}, .upper = {0.2}};
+    const design::InputRateLimits moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick, as recorded
     const auto                    w = move_weight(0.05);
-    const auto                    art = design::mpc<10, 4>(double_integrator, w, limits, moves, design::TrackedOutputs{});
+    const auto                    art = design::mpc<10, 4>(double_integrator, w, limits, moves, design::TrackedOutputs{}, design::TerminalWeight{}); // the plain cost they were recorded on
     REQUIRE(art.success);
     const auto& a = art.mpc;
     CHECK(a.H(0, 0) == doctest::Approx(1.3666500000000006).epsilon(1e-12));
@@ -335,16 +347,17 @@ TEST_CASE("InputLimits and InputRateLimits are the QP and the commands MPCConstr
             CHECK(commands[i] == doctest::Approx(got[i]).epsilon(1e-9));
         }
     };
-    same(design::mpc<10, 4>(double_integrator, w, design::QPIterations{220}, moves, limits, design::TrackedOutputs{}));
+    same(design::mpc<10, 4>(double_integrator, w, design::QPIterations{220}, moves, limits, design::TrackedOutputs{}, design::TerminalWeight{}));
 
     //! Limits in another scalar are read in the plant's.
-    const auto in_float = design::mpc<10, 4>(double_integrator, w, design::InputLimits<1, float>{.lower = {-0.5f}, .upper = {0.5f}}, design::InputRateLimits<1, float>{.lower = {-0.25f}, .upper = {0.25f}}, design::TrackedOutputs{});
+    const auto in_float = design::mpc<10, 4>(double_integrator, w, design::InputLimits<1, float>{.lower = {-0.5f}, .upper = {0.5f}}, design::InputRateLimits<1, float>{.lower = {-2.5f}, .upper = {2.5f}}, design::TrackedOutputs{});
     REQUIRE(in_float.success);
-    CHECK(in_float.mpc.b_bound(0) == 0.25);
+    CHECK(in_float.mpc.constraints.limits.input_rate.upper(0) == 2.5); // per second, as given
+    CHECK(within_ulps(in_float.mpc.b_bound(0), 0.25));                 // its row: 2.5 times Ts
     CHECK(in_float.mpc.b_bound(8) == 0.5);
 
     //! Left out, u is unbounded, sentinel rows, and Δu has no rows: the cost of the bounded design (its scale is 1 too).
-    const auto free = design::mpc<10, 4>(double_integrator, w, design::TrackedOutputs{});
+    const auto free = design::mpc<10, 4>(double_integrator, w, design::TrackedOutputs{}, design::TerminalWeight{});
     REQUIRE(free.success);
     static_assert(std::is_same_v<decltype(free.mpc.constraints.limits.input_rate), Bounds<0>> && decltype(free.mpc)::NI == 2 * 4);
     CHECK(free.mpc.constraints.limits.input.upper(0) == damp::numeric_limits<double>::max());
@@ -371,8 +384,8 @@ TEST_CASE("an OFMPC on the sampled form with InputLimits is the QP and the comma
     };
     const design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
     const design::InputLimits                  limits{.lower = {-1.05}, .upper = {1.05}};
-    const design::InputRateLimits              moves{.lower = {-0.1}, .upper = {0.1}};
-    const auto                                 of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1), limits, moves, noise, design::InputDisturbance{});
+    const design::InputRateLimits              moves{.lower = {-0.1 / 0.05}, .upper = {0.1 / 0.05}};                                                                                // 0.1 a tick
+    const auto                                 of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1), limits, moves, noise, design::InputDisturbance{}, design::TerminalWeight{}); // the plain cost it was recorded on
     REQUIRE(of.success);
     CHECK(of.mpc.H(0, 0) == doctest::Approx(4.3012663890329419).epsilon(1e-10));
     CHECK(of.mpc.b_bound(0) == doctest::Approx(0.047619047619047616).epsilon(1e-14)); // 0.1 over the range 2.1
@@ -433,6 +446,51 @@ TEST_CASE("set_limits changes the input limit at run time; a bad limit is refuse
     bad.input.lower(0) = 0.3; // above u.upper
     CHECK_FALSE(controller.set_limits(bad));
     CHECK(controller.limits().input.lower(0) == -0.5); // unchanged
+}
+
+TEST_CASE("MPCResult::limits: the limits the law starts with, as every result holds them") {
+    //! The limits were only at res.mpc.constraints.limits, while every other result holds .limits.
+    const design::OutputLimits cap{.outputs = {0}, .upper = {1.5}};
+    const auto                 art = design::mpc<20, 8>(double_integrator, move_weight(0.05), design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, cap, design::TrackedOutputs{});
+    REQUIRE(art.success);
+    static_assert(std::is_same_v<decltype(art.limits), design::MPCLimits<1, 0, 1, double>>);
+    CHECK(art.limits.input.upper(0) == 0.5);
+    CHECK(art.limits.output.upper(0) == 1.5);
+    CHECK(MPC{art}.limits().input.upper(0) == 0.5);
+    CHECK(art.as<float>().limits.input.lower(0) == -0.5f);
+
+    //! Edited on the result before it is deployed, the law starts from them, as set_limits would set them.
+    auto edited = art;
+    edited.limits.input.upper(0) = 0.2;
+    MPC        from_result{edited};
+    MPC        set{art};
+    const auto lim = [&] {
+        auto l = set.limits();
+        l.input.upper(0) = 0.2;
+        return l;
+    }();
+    REQUIRE(set.set_limits(lim));
+    CHECK(from_result.limits().input.upper(0) == 0.2);
+    ColVec<2> xa{};
+    ColVec<2> xb{};
+    for (size_t k = 0; k < 100; ++k) {
+        const auto ua = from_result.step(ColVec{1.0}, xa);
+        const auto ub = set.step(ColVec{1.0}, xb);
+        CHECK(std::abs(ua(0) - ub(0)) <= 1e-12); // the same QP, the same data: the same command, to a few ulps
+        xa = plant_step(xa, ua(0));
+        xb = plant_step(xb, ub(0));
+    }
+
+    //! Limits that are not a box leave the law invalid, as a failed design does.
+    auto inverted = art;
+    inverted.limits.input.lower(0) = 0.6; // above its upper end
+    const MPC refused{inverted};
+    CHECK_FALSE(refused.valid());
+
+    //! A refused design ships none.
+    const auto failed = design::mpc<20, 8>(double_integrator, move_weight(-1.0), design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, design::TrackedOutputs{});
+    REQUIRE_FALSE(failed.success);
+    CHECK(failed.limits.input.upper(0) == damp::numeric_limits<double>::max());
 }
 
 TEST_CASE("hard output constraint caps the predicted response") {
@@ -532,7 +590,6 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     };
     design::MPCWeights<2, 4> w{};
     w.Qy = diag(1.0, 0.0, 1.0, 0.0);
-    w.Qy_terminal = w.Qy;
     w.Rdu = Matrix<2, 2>::identity() * 0.1;
     const design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
     design::OutputLimits         subset{.outputs = {1, 2}, .lower = {-0.3, -big}, .upper = {0.3, 0.4}};
@@ -540,9 +597,9 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     design::OutputLimits every{.outputs = {0, 1, 2, 3}, .lower = {-big, -0.3, -big, -big}, .upper = {big, 0.3, 0.4, big}};
     every.upper_ecr(2) = 0.0;
 
-    const design::TrackedOutputs positions{{0, 2}}; // r on the positions, one per input
-    const auto                   a = design::mpc<12, 4>(two_axes, w, limits, subset, positions);
-    const auto                   b = design::mpc<12, 4>(two_axes, w, limits, every, positions);
+    const design::TrackedOutputs positions{{0, 2}};                                                                        // r on the positions, one per input
+    const auto                   a = design::mpc<12, 4>(two_axes, w, limits, subset, positions, design::TerminalWeight{}); // the plain cost y_lim's commands were recorded on
+    const auto                   b = design::mpc<12, 4>(two_axes, w, limits, every, positions, design::TerminalWeight{});
     REQUIRE(a.success);
     REQUIRE(b.success);
     using A = std::remove_cvref_t<decltype(a.mpc)>;
@@ -551,7 +608,7 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
     static_assert(std::remove_cvref_t<decltype(design::mpc<12, 4>(two_axes, w, limits, positions).mpc)>::NI == 2 * 8);
     CHECK(B::NI == 112); // the output rows of every output
     for (size_t i = 0; i < 4; ++i) {
-        CHECK(a.mpc.scale_y(i) == b.mpc.scale_y(i));
+        CHECK(within_ulps(a.mpc.scale_y(i), b.mpc.scale_y(i))); // two instantiations of one design: to rounding
     }
     CHECK(a.mpc.scale_y(1) == doctest::Approx(0.6)); // a listed output with both sides finite: its range
     for (size_t i = 0; i < A::NZ1; ++i) {
@@ -559,13 +616,14 @@ TEST_CASE("OutputLimits on two of four outputs is the QP of every output listed,
             CHECK(a.mpc.H(i, j) == doctest::Approx(b.mpc.H(i, j)).epsilon(1e-14));
         }
     }
-    //! The rows are those of the listed outputs, step by step, in the order listed.
+    //! The rows are those of the listed outputs, step by step, in the order listed, to the rounding of two instantiations.
+    const double con_scale = a.mpc.A_con.norm();
     for (size_t kb = 0; kb < 12; ++kb) {
         for (size_t j = 0; j < 2; ++j) {
             for (size_t c = 0; c < A::NZ1; ++c) {
-                CHECK(a.mpc.A_con((2 * 8) + (kb * 2) + j, c) == b.mpc.A_con((2 * 8) + (kb * 4) + 1 + j, c));
+                CHECK(within_ulps(a.mpc.A_con((2 * 8) + (kb * 2) + j, c), b.mpc.A_con((2 * 8) + (kb * 4) + 1 + j, c), 64.0, con_scale));
             }
-            CHECK(a.mpc.b_bound((2 * 8) + (kb * 2) + j) == b.mpc.b_bound((2 * 8) + (kb * 4) + 1 + j));
+            CHECK(within_ulps(a.mpc.b_bound((2 * 8) + (kb * 2) + j), b.mpc.b_bound((2 * 8) + (kb * 4) + 1 + j), 64.0));
         }
     }
 
@@ -790,17 +848,23 @@ TEST_CASE("measured-disturbance feedforward cancels a known load") {
 }
 
 TEST_CASE("input target pulls the input when tracking is indifferent") {
+    //! A stable lag: with no output cost nothing else holds its state, so the double integrator's
+    //! loop would not be stable, and design::mpc refuses it (below).
+    constexpr StateSpace     lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = Ts};
     design::MPCWeights<1, 1> weights{};
-    weights.Qy = Matrix<1, 1>{};          // no output cost:
-    weights.Qy_terminal = Matrix<1, 1>{}; // pure input shaping
+    weights.Qy = Matrix<1, 1>{}; // no output cost: pure input shaping
     weights.Ru = 1.0;
     weights.Rdu = 0.1;
 
-    const auto art = design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{});
+    const auto art = design::mpc<5, 5>(lag, weights, design::TrackedOutputs{});
     REQUIRE(art.success);
+    //! On the double integrator no weight sees the integrators, which the law would leave open:
+    //! both costs refuse the weights (bad_weights).
+    CHECK(design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<5, 5>(double_integrator, weights, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::bad_weights);
 
     MPC             controller{art};
-    ColVec<2>       x{};
+    ColVec<1>       x{};
     const ColVec<1> r{};
     CHECK(controller.input_target()(0) == 0.0); // the operating point is the runtime's, zero until set
     controller.set_input_target(0.3);
@@ -808,7 +872,7 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
     ColVec<1> u{};
     for (size_t k = 0; k < 100; ++k) {
         u = controller.step(r, x);
-        x = plant_step(x, u(0));
+        x = (lag.A * x) + (lag.B * u);
     }
     CHECK(u(0) == doctest::Approx(0.3).epsilon(1e-6));
 
@@ -816,7 +880,7 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
     controller.set_input_target(ColVec{-0.2});
     for (size_t k = 0; k < 100; ++k) {
         u = controller.step(r, x);
-        x = plant_step(x, u(0));
+        x = (lag.A * x) + (lag.B * u);
     }
     CHECK(u(0) == doctest::Approx(-0.2).epsilon(1e-6));
 }
@@ -829,7 +893,6 @@ TEST_CASE("automatic scaling is consistent with the unscaled problem") {
 
     auto weights_scaled = move_weight(0.05 * 400.0); // 0.05 · su²
     weights_scaled.Qy(0, 0) = 400.0;                 // 1 · sy²
-    weights_scaled.Qy_terminal = weights_scaled.Qy;
 
     const auto weights_unit = move_weight(0.05);
 
@@ -940,7 +1003,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     MPC          plain{art};
     const ColVec r{1.0};
     const ColVec x{0.0, 0.0};
-    CHECK(loop.mpc.step(r, x)(0) == plain.step(r, x)(0));
+    CHECK(within_ulps(loop.mpc.step(r, x)(0), plain.step(r, x)(0), 8.0, 1.0));                   // two laws, one formula: to rounding
     static_assert(!estimates_state<decltype(plain)> && !estimates_disturbance<decltype(plain)>); // no filter: the state is measured
     static_assert(std::is_same_v<decltype(plain.estimator), NoEstimator> && std::is_empty_v<NoEstimator>);
 
@@ -950,7 +1013,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     Law<capped, double>                   capped_law{};
     MPC                                   capped_plain{capped};
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
-    CHECK(capped_law.step(r, x)(0) == capped_plain.step(r, x)(0));
+    CHECK(within_ulps(capped_law.step(r, x)(0), capped_plain.step(r, x)(0), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, cap);
     Law<of, double>                                    of_law{};
@@ -959,7 +1022,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
 }
 
 TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs, and Law runs it on constants") {
-    //! design::mpc with a KalmanNoise and no disturbance spec: the filter reconstructs the state
+    //! design::mpc with a KalmanNoise and no disturbance model: the filter reconstructs the state
     //! from the position alone and the QP is posed about the target of r. The plant starts away
     //! from the filter's estimate, so the filter has to find it, and then the loop settles on r.
     static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4}, design::TrackedOutputs{});
@@ -970,8 +1033,8 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     static_assert(estimates_state<Filtered> && !estimates_disturbance<Filtered>);
     static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<2, 1, 1, double>>);
     static_assert(std::is_same_v<decltype(law.limits().disturbance), Bounds<0>>);
-    static_assert(std::is_same_v<Law<kRes, double>::Runtime, Filtered>);
-    static_assert(sizeof(Law<kRes, float>) < sizeof(Law<kRes, float>::Runtime)); // the filter's matrices are constants of the type
+    static_assert(std::is_same_v<Law<kRes, double>::Dense, Filtered>);
+    static_assert(sizeof(Law<kRes, float>) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
 
     Law<kRes, double> fixed;
     ColVec            x{0.4, 0.0};
@@ -988,7 +1051,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     CHECK(worst < 1e-9);
 }
 
-TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance spec is a regulator: step(y)") {
+TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance model is a regulator: step(y)") {
     //! The noise alone: the regulator of the measured state, through the filter. It takes no r,
     //! brings an unknown state to rest at 0, and its Law on constants gives the same commands.
     static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4});
@@ -999,7 +1062,7 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
     static_assert(Regulator::NYM == 1 && Regulator::NDE == 0 && estimates_state<Regulator>);
     static_assert(controls_with<Regulator> && steps_with<Regulator, V1> && tracks_with<Regulator, V1, V1>); // control(), step(y), track(u, y)
     static_assert(!controls_with<Regulator, V1> && !steps_with<Regulator, V1, V1>);                         // no r
-    static_assert(std::is_same_v<Law<kRes, double>::Runtime, Regulator>);
+    static_assert(std::is_same_v<Law<kRes, double>::Dense, Regulator>);
 
     Law<kRes, double> fixed;
     ColVec            x{0.4, 0.0};
@@ -1047,7 +1110,7 @@ TEST_CASE("Law<kRes, T> of an OFMPC on the design's constants takes set_limits a
         REQUIRE(law.last_status() == design::QPStatus::Success);
         CHECK(plain.step(ColVec{0.6}, ColVec<1>{x(0)})(0) == doctest::Approx(u(0)).epsilon(1e-12));
         CHECK(std::fabs(u(0)) <= 0.4 + 1e-12);
-        if (k == 10) {
+        if (k == 5) {
             CHECK(u(0) == doctest::Approx(0.4).epsilon(1e-12)); // on the new limit, the design's being unbounded
         }
         if (k == 20) {
@@ -1065,7 +1128,7 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
     //! it the 2·NC·NU rows, their bounds and their state map are gone.
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::InputLimits<1>            kHalf{.lower = {-0.5}, .upper = {0.5}};
-    static constexpr design::InputRateLimits<1>        kMoves{.lower = {-0.2}, .upper = {0.2}};
+    static constexpr design::InputRateLimits<1>        kMoves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}};
     static constexpr design::OutputLimits              kCap{.outputs = {0}, .upper = {0.8}};
     static constexpr design::StateLimits               kSlow{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
     static constexpr auto                              kMpc = design::mpc<10, 4>(double_integrator, {}, kHalf, kMoves, design::TrackedOutputs{});
@@ -1089,8 +1152,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kOfCapped}) == 4688);
         CHECK(sizeof(Law<kMpc, float>) == 1360);
         CHECK(sizeof(Law<kCapped, float>) == 2840);
-        CHECK(sizeof(Law<kOf, float>) == 1504);
-        CHECK(sizeof(Law<kOfCapped, float>) == 2328);
+        CHECK(sizeof(Law<kOf, float>::Constant) == 1504);
+        CHECK(sizeof(Law<kOfCapped, float>::Constant) == 2328);
 
         CHECK(sizeof(MPC{kFree.as<float>()}) == 1064);
         CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2544);
@@ -1102,8 +1165,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4040);
         CHECK(sizeof(Law<kFree, float>) == 1064);
         CHECK(sizeof(Law<kFreeCapped, float>) == 2544);
-        CHECK(sizeof(Law<kFreeOf, float>) == 1176);
-        CHECK(sizeof(Law<kFreeOfCapped, float>) == 2000);
+        CHECK(sizeof(Law<kFreeOf, float>::Constant) == 1176);
+        CHECK(sizeof(Law<kFreeOfCapped, float>::Constant) == 2000);
     }
     static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
 }
@@ -1123,8 +1186,9 @@ TEST_CASE("InputRateLimits: the QP has its 2·NC·NU rows on Δu only with one, 
         using B = std::remove_cvref_t<decltype(with.mpc)>;
         static_assert(A::NZR == 0 && B::NZR == A::NZ && B::NI == A::NI + (2 * A::NZ));
         static_assert(decltype(make(without))::NI1 == A::NI1 && decltype(make(with))::NI1 == B::NI1);
-        CHECK(without.mpc.H == with.mpc.H);
-        CHECK(without.mpc.F_x == with.mpc.F_x);
+        //! The same formulas in two instantiations: they may round apart under -ffast-math, by a few ulps.
+        CHECK((without.mpc.H - with.mpc.H).norm() <= 1e-13 * with.mpc.H.norm());
+        CHECK((without.mpc.F_x - with.mpc.F_x).norm() <= 1e-13 * with.mpc.F_x.norm());
         auto      la = make(without);
         auto      lb = make(with);
         ColVec<2> x{};
@@ -1155,22 +1219,22 @@ TEST_CASE("InputRateLimits: the QP has its 2·NC·NU rows on Δu only with one, 
 
 TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, set_limits moves it, and an InvariantSet keeps it") {
     constexpr design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    constexpr design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    constexpr design::InputRateLimits<1> moves{.lower = {-2.0}, .upper = {2.0}}; // per second: 0.2 a tick
     MPC                                  rated{design::mpc<20, 8>(double_integrator, move_weight(0.05), limits, moves, design::TrackedOutputs{})};
     MPC                                  plain{design::mpc<20, 8>(double_integrator, move_weight(0.05), limits, design::TrackedOutputs{})};
     static_assert(std::is_same_v<decltype(rated.limits().input_rate), Bounds<1>> && std::is_same_v<decltype(plain.limits().input_rate), Bounds<0>>);
     CHECK(plain.set_limits(plain.limits())); // the empty field: nothing to move
 
     auto lim = rated.limits();
-    CHECK(lim.input_rate.upper(0) == 0.2);
-    lim.input_rate = {.lower = -0.05, .upper = 0.05};
+    CHECK(lim.input_rate.upper(0) == 2.0);          // per second, as given
+    lim.input_rate = {.lower = -0.5, .upper = 0.5}; // 0.05 a tick
     REQUIRE(rated.set_limits(lim));
     ColVec<2> x{};
     double    prev = 0.0;
     for (int k = 0; k < 40; ++k) {
         const double u = rated.step(ColVec{1.0}, x)(0);
         REQUIRE(rated.last_status() == design::QPStatus::Success);
-        CHECK(damp::abs(u - prev) <= 0.05 + 1e-12); // the new move limit, not the design's 0.2
+        CHECK(damp::abs(u - prev) <= 0.05 + 1e-12); // the new move limit times Ts, not the design's 0.2
         prev = u;
         x = plant_step(x, u);
     }
@@ -1179,7 +1243,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, 
         auto refused = rated.limits();
         refused.input_rate = bad;
         CHECK_FALSE(rated.set_limits(refused));
-        CHECK(rated.limits().input_rate.upper(0) == 0.05); // nothing changed
+        CHECK(rated.limits().input_rate.upper(0) == 0.5); // nothing changed
     }
 
     //! The terminal set was built for the move limit too: the limit in force is taken, another refused.
@@ -1188,24 +1252,24 @@ TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, 
     REQUIRE(terminal.valid());
     auto in_force = terminal.limits();
     CHECK(terminal.set_limits(in_force));
-    in_force.input_rate.upper(0) = 0.1;
+    in_force.input_rate.upper(0) = 1.0;
     CHECK_FALSE(terminal.set_limits(in_force));
-    CHECK(terminal.limits().input_rate.upper(0) == 0.2);
+    CHECK(terminal.limits().input_rate.upper(0) == 2.0);
 }
 
 TEST_CASE("Law<kRes, float> of a constexpr MPC with an InputRateLimits is the runtime's law") {
-    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCWeights<1, 1>{.Rdu = {0.05}}, design::InputLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::InputRateLimits<1>{.lower = {-0.1}, .upper = {0.1}}, design::TrackedOutputs{});
+    static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCWeights<1, 1>{.Rdu = {0.05}}, design::InputLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::InputRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
     static_assert(kRated.success);
     static constinit Law<kRated, float> at_start{};
     Law<kRated, float>                  law{};
     MPC                                 held{kRated.as<float>()};
-    static_assert(std::is_same_v<Law<kRated, float>::Runtime, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
-    CHECK(at_start.limits().input_rate.upper(0) == 0.1f);
+    static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
+    CHECK(at_start.limits().input_rate.upper(0) == 1.0f);
     ColVec<2, float> x{};
     float            prev = 0.0f;
     for (int k = 0; k < 40; ++k) {
         const auto u = law.step(ColVec{1.0f}, x);
-        CHECK(u == held.step(ColVec{1.0f}, x));
+        CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, carried over the run
         CHECK(damp::abs(u(0) - prev) <= 0.1f + 1e-6f);
         prev = u(0);
         x = ColVec<2, float>{plant_step(x.as<double>(), static_cast<double>(u(0))).as<float>()};
@@ -1340,81 +1404,20 @@ TEST_CASE("to_ss of the LQR-equivalent design is the LQR gain on x and no memory
 
     design::MPCWeights<1, 2> weights{};
     weights.Qy = Q;
-    weights.Qy_terminal = lqr.S;
     weights.Rdu = Matrix<1, 1>{};
     weights.Ru = R;
 
-    const auto art = design::mpc<8, 8>(double_integrator_full, weights); // a free move every step: equals LQR
+    const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::TerminalWeight{.Qy = lqr.S}); // a free move every step: equals LQR
     REQUIRE(art.success);
 
-    // State u_prev, inputs [r; x]: Δu = −K_x x − K_u u_prev with K_x the LQR gain and K_u = 1,
-    // so u = u_prev + Δu = −K_lqr x and the block keeps nothing of u_prev (A_c = C_c = 0).
-    const auto ss = art.mpc.to_ss();
+    // A regulator: state u_prev, inputs x alone. Δu = −K_x x − K_u u_prev with K_x the LQR gain and
+    // K_u = 1, so u = u_prev + Δu = −K_lqr x and the block keeps nothing of u_prev (A_c = C_c = 0).
+    const auto ss = art.to_ss();
     CHECK(ss.Ts == doctest::Approx(Ts));
     CHECK(ss.A(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
     CHECK(ss.C(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
-    CHECK(ss.D(0, 2) == doctest::Approx(-lqr.K(0, 0)).epsilon(1e-8));
-    CHECK(ss.D(0, 3) == doctest::Approx(-lqr.K(0, 1)).epsilon(1e-8));
-}
-
-TEST_CASE("to_ss realizes the unconstrained runtime, and closed around the plant is stable with unit DC gain") {
-    const auto art = design::mpc<15, 5>(double_integrator, move_weight(0.05), design::TrackedOutputs{});
-    REQUIRE(art.success);
-    const auto ss = art.mpc.to_ss(); // state u_prev, in [r; x], out u
-
-    MPC       runtime{art};
-    ColVec<1> xc{};
-    ColVec    xp{0.3, -0.1};
-    for (int k = 0; k < 12; ++k) {
-        const ColVec<1> r{(k < 6) ? 1.0 : -0.5};
-        const ColVec<3> in{r[0], xp[0], xp[1]};
-        const ColVec<1> u = ss.C * xc + ss.D * in;
-        CHECK(u[0] == doctest::Approx(runtime.step(r, xp)[0]).epsilon(1e-9));
-        xc = ss.A * xc + ss.B * in;
-        xp = plant_step(xp, u[0]);
-    }
-
-    // The plant reports [0; x], so the law's inputs [r; x] close by unity positive feedback.
-    const StateSpace plant_out{
-        .A = double_integrator.A,
-        .B = double_integrator.B,
-        .C = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}},
-        .Ts = Ts,
-    };
-    StateSpace<0, 3, 3> positive{.Ts = Ts};
-    positive.D = -Matrix<3, 3>::identity();
-    const auto loop = series(ss, plant_out);
-    REQUIRE(loop.has_value());
-    const auto cl = feedback(*loop, positive);
-    REQUIRE(cl.has_value());
-
-    // All closed-loop poles inside the unit circle...
-    const auto eig = mat::compute_eigenvalues(cl->A);
-    for (size_t i = 0; i < 3; ++i) {
-        CHECK(damp::abs(eig.values[i]) < 1.0);
-    }
-    // ...and the r → y DC gain is exactly 1 (integral action).
-    const auto dc = *eval_frf(*cl, damp::complex<double>{1.0, 0.0});
-    CHECK(dc(1, 0).real() == doctest::Approx(1.0).epsilon(1e-9));
-    CHECK(dc(1, 0).imag() == doctest::Approx(0.0));
-}
-
-TEST_CASE("to_ss takes a measured disturbance between r and x, in the tick's order") {
-    const auto art = design::mpc<15, 5>(double_integrator, move_weight(0.05), design::MeasuredDisturbance{double_integrator.B}, design::TrackedOutputs{});
-    REQUIRE(art.success);
-    const auto ss = art.mpc.to_ss(); // in [r; d; x]
-    MPC        runtime{art};
-    ColVec<1>  xc{};
-    ColVec<2>  xp{};
-    for (int k = 0; k < 12; ++k) {
-        const ColVec    r{0.5};
-        const ColVec<1> d{(k < 4) ? 0.0 : 0.4};
-        const ColVec<4> in{r[0], d[0], xp[0], xp[1]};
-        const ColVec<1> u = ss.C * xc + ss.D * in;
-        CHECK(u[0] == doctest::Approx(runtime.step(r, d, xp)[0]).epsilon(1e-9));
-        xc = ss.A * xc + ss.B * in;
-        xp = plant_step(xp, u[0] + d[0]);
-    }
+    CHECK(ss.D(0, 0) == doctest::Approx(-lqr.K(0, 0)).epsilon(1e-8));
+    CHECK(ss.D(0, 1) == doctest::Approx(-lqr.K(0, 1)).epsilon(1e-8));
 }
 
 TEST_CASE("MPC reset and bumpless seeding") {
@@ -1498,11 +1501,11 @@ damp::array<double, 30> step_response(const Result& art, double h, size_t every)
 
 TEST_CASE("the continuous-plant design's QP is the Van Loan integral of its continuous cost") {
     // J = Σ_k ∫ q·(y − r)² dt over each period, + R_Δu·Δu²/Ts per move, + Ts·R_u·u² per move.
-    constexpr double         h = 0.1;
-    constexpr size_t         NP = 6;
-    constexpr size_t         NC = 3;
-    design::MPCWeights<1, 1> w{.Qy = 2.0, .Rdu = 0.3, .Ru = 0.5, .Qy_terminal = 2.0};
-    const auto               art = design::mpc<NP, NC>(kDampedMass, h, w, design::TrackedOutputs{});
+    constexpr double               h = 0.1;
+    constexpr size_t               NP = 6;
+    constexpr size_t               NC = 3;
+    const design::MPCWeights<1, 1> w{.Qy = 2.0, .Rdu = 0.3, .Ru = 0.5};
+    const auto                     art = design::mpc<NP, NC>(kDampedMass, h, w, design::TrackedOutputs{}, design::TerminalWeight{}); // the plain cost: the last period on Qy too
     REQUIRE(art.success);
 
     // Hand-built: the reference a constant state, the period's cost one Van Loan exponential.
@@ -1582,9 +1585,10 @@ TEST_CASE("the continuous-plant terminal cost is the cost-to-go of the period co
     const auto                     long_h = design::mpc<7, 7>(kDampedMass, 0.1, w, design::DareCost{}, design::TrackedOutputs{});
     REQUIRE(short_h.success);
     REQUIRE(long_h.success);
-    const auto a = short_h.mpc.to_ss(); // the feedback from x and u_prev is exact with a terminal cost
-    const auto b = long_h.mpc.to_ss();
+    const auto a = short_h.to_ss(); // in [r; x]: the gains on u_prev, on x and, through the target, on r
+    const auto b = long_h.to_ss();
     CHECK(a.A(0, 0) == doctest::Approx(b.A(0, 0)).epsilon(1e-8));
+    CHECK(a.D(0, 0) == doctest::Approx(b.D(0, 0)).epsilon(1e-8));
     CHECK(a.D(0, 1) == doctest::Approx(b.D(0, 1)).epsilon(1e-8));
     CHECK(a.D(0, 2) == doctest::Approx(b.D(0, 2)).epsilon(1e-8));
 }
@@ -1692,8 +1696,9 @@ TEST_CASE("design::mpc refuses NaN or inverted limits, negative softness and ind
 
     design::MPCWeights<1, 1> negative{};
     negative.Qy = -0.05;
-    negative.Qy_terminal = -0.05;
     CHECK(design::mpc<6, 2>(double_integrator, negative, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::TrackedOutputs{}, design::TerminalWeight{.Qy = -0.05}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mpc<6, 2>(double_integrator, move_weight(1.0), design::TrackedOutputs{}, design::TerminalWeight{.Qy = runtime_nan()}).status == design::DesignStatus::bad_weights);
     design::MPCWeights<1, 2> asymmetric{};
     asymmetric.Qy = Matrix{{1.0, 5.0}, {0.0, 1.0}};
     CHECK(design::mpc<6, 2>(double_integrator_full, asymmetric, design::TrackedOutputs{{0}}).status == design::DesignStatus::bad_weights);
@@ -1701,14 +1706,19 @@ TEST_CASE("design::mpc refuses NaN or inverted limits, negative softness and ind
 }
 
 TEST_CASE("a horizon no output sees an input's first move in is refused") {
-    //! It succeeded, and the law returned u = 0 at any error: no output in the horizon could
-    //! pay for a move, and the move weight charged for one.
+    //! On the plain cost (TerminalWeight) it succeeded, and the law returned u = 0 at any error: no
+    //! output in the horizon could pay for a move, and the move weight charged for one. The terminal
+    //! cost, the default, weighs the state at NP and sees past the horizon (the first SUBCASE).
     const auto delayed = discretize(double_integrator, Ts, InputDelay{Ts}).value(); // [x; u(k−1)]
-    const auto blind = design::mpc<1, 1>(delayed, move_weight(0.05), design::TrackedOutputs{});
+    const auto blind = design::mpc<1, 1>(delayed, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{});
     CHECK_FALSE(blind.success);
     CHECK(blind.status == design::DesignStatus::invalid_parameter);
 
-    const auto sees = design::mpc<2, 1>(delayed, move_weight(0.05), design::TrackedOutputs{});
+    //! A horizon the move reaches passes the check; the rest is the certificate's: 0.2 s of plain
+    //! horizon does not hold the double integrator (not_stabilizable), 1 s does, and uses the input.
+    const auto reaches = [](const auto& res) { return res.status != design::DesignStatus::invalid_parameter; };
+    CHECK(design::mpc<2, 1>(delayed, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
+    const auto sees = design::mpc<10, 2>(delayed, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{});
     REQUIRE(sees.success);
     MPC law{sees};
     CHECK(law.step(ColVec{1.0}, ColVec<3>{})(0) > 0.0);
@@ -1722,22 +1732,29 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
 
     SUBCASE("the plant's relative degree, with no delay at all") {
         const StateSpace<2, 1, 1> euler{.A = double_integrator.A, .B = {{0.0}, {Ts}}, .C = double_integrator.C, .Ts = Ts}; // C·B = 0
-        CHECK(design::mpc<1, 1>(euler, move_weight(0.05), design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<2, 1>(euler, move_weight(0.05), design::TrackedOutputs{}).success);
+        CHECK(design::mpc<1, 1>(euler, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(reaches(design::mpc<2, 1>(euler, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{})));
     }
 
     SUBCASE("one input of two: the other reaching the output does not save it") {
-        const StateSpace               two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}}, .Ts = Ts}; // u₁ a step behind u₀
-        const design::MPCWeights<2, 1> w{};
-        CHECK(design::mpc<1, 1>(two, w, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}).success);
+        const StateSpace         two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}}, .Ts = Ts}; // u₁ a step behind u₀
+        design::MPCWeights<2, 1> w{};
+        CHECK(design::mpc<1, 1>(two, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        //! With no Ru, u₀ = −u₁ holds y where it is: a mode on the unit circle that no weight sees,
+        //! which the law would leave to drift. Both costs refuse the weights (bad_weights).
+        CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::bad_weights);
+        CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+        w.Ru = Matrix{{0.01, 0.0}, {0.0, 0.0}}; // on u₀ alone: u₁ is still blind at NP = 1
+        CHECK(design::mpc<1, 1>(two, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<2, 1>(two, w, design::TrackedOutputs{}, design::TerminalWeight{}).success);
+        CHECK(design::mpc<1, 1>(two, w, design::TrackedOutputs{}).success); // the terminal cost sees past NP
     }
 
     SUBCASE("relative to the plant's size: a small gain is not a blind input") {
         const StateSpace tiny{.A = double_integrator.A, .B = double_integrator.B * 1e-9, .C = double_integrator.C, .Ts = Ts};
-        CHECK(design::mpc<1, 1>(tiny, move_weight(0.05), design::TrackedOutputs{}).success);
+        CHECK(reaches(design::mpc<1, 1>(tiny, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{})));
         const StateSpace tinier{.A = double_integrator.A, .B = double_integrator.B * 1e-11, .C = double_integrator.C, .Ts = Ts};
-        CHECK(design::mpc<2, 1>(discretize(tinier, Ts, InputDelay{Ts}).value(), move_weight(0.05), design::TrackedOutputs{}).success);
+        CHECK(reaches(design::mpc<2, 1>(discretize(tinier, Ts, InputDelay{Ts}).value(), move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{})));
     }
 
     SUBCASE("relative to the data: a delay state, float and the input's units do not refuse a horizon that sees") {
@@ -1749,8 +1766,8 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
             const auto                      model = discretize(plant, ts, InputDelay{ts}).value();
             design::MPCWeights<1, 1, float> w{};
             w.Rdu = 1e-6F;
-            CHECK(design::mpc<2, 1>(model, w, design::TrackedOutputs{}).success);
-            CHECK(design::mpc<1, 1>(model, w, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(reaches(design::mpc<2, 1>(model, w, design::TrackedOutputs{}, design::TerminalWeight{})));
+            CHECK(design::mpc<1, 1>(model, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
         }
     }
 
@@ -1772,8 +1789,8 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
                 }
             }
             const StateSpace rotated{.A = Q * model.A * Q.transpose(), .B = Q * model.B, .C = model.C * Q.transpose(), .Ts = Ts};
-            CHECK(design::mpc<5, 1>(rotated, move_weight(0.05), design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::mpc<6, 1>(rotated, move_weight(0.05), design::TrackedOutputs{}).success);
+            CHECK(design::mpc<5, 1>(rotated, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(reaches(design::mpc<6, 1>(rotated, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{})));
         }
     }
 
@@ -1782,7 +1799,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
         const StateSpace         two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}}, .Ts = Ts};
         design::MPCWeights<2, 1> w{};
         w.Ru = Matrix{{0.0, 0.0}, {0.0, 1.0}};
-        const auto res = design::mpc<1, 1>(two, w, design::TrackedOutputs{});
+        const auto res = design::mpc<1, 1>(two, w, design::TrackedOutputs{}, design::TerminalWeight{});
         REQUIRE(res.success);
         MPC steered{res};
         steered.set_input_target({0.0, 5.0});
@@ -1790,7 +1807,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
 
         auto only_ru = move_weight(0.05); // no input reaches the output: refused, Ru or not
         only_ru.Ru = 1.0;
-        CHECK(design::mpc<1, 1>(delayed, only_ru, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<1, 1>(delayed, only_ru, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
     }
 
     SUBCASE("the offset-free design too") {
@@ -1798,8 +1815,8 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
         const auto                                 model = discretize(lag, Ts, InputDelay{Ts}).value();
         const design::KalmanNoise<1, 1, double, 1> noise{.process = 0.01, .measurement = 0.001, .disturbance = 0.01};
         const design::InputLimits<1>               none{};
-        CHECK(design::mpc<1, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<2, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}).success);
+        CHECK(design::mpc<1, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<2, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}, design::TerminalWeight{}).success);
     }
 }
 
@@ -2002,7 +2019,14 @@ TEST_CASE("MPCWeights, InputLimits and the limits options take their sizes from 
     constexpr MPCWeights siso{.Rdu = {1.6}};
     static_assert(damp::is_same_v<decltype(siso), const MPCWeights<1, 1>> && siso.Rdu(0, 0) == 1.6);
     constexpr MPCWeights two_outputs{.Qy = diag(20.0, 1.0), .Rdu = {0.1}};
-    static_assert(damp::is_same_v<decltype(two_outputs), const MPCWeights<1, 2>> && two_outputs.Qy_terminal == two_outputs.Qy);
+    static_assert(damp::is_same_v<decltype(two_outputs), const MPCWeights<1, 2>>);
+    //! The terminal weight's type is its value's: none (MPCWeights::Qy), a scalar or a Matrix.
+    static_assert(damp::is_same_v<decltype(design::TerminalWeight{}), design::TerminalWeight<design::detail::Unset>>);
+    static_assert(damp::is_same_v<decltype(design::TerminalWeight{.Qy = 2.0}), design::TerminalWeight<double>>);
+    static_assert(damp::is_same_v<decltype(design::TerminalWeight{.Qy = diag(20.0, 1.0)}), design::TerminalWeight<Matrix<2, 2>>>);
+    static_assert(design::detail::terminal_choice(two_outputs.Qy, design::TerminalWeight{}).Qy == two_outputs.Qy);
+    static_assert(design::detail::terminal_choice(two_outputs.Qy, design::TerminalWeight{.Qy = diag(1.0, 0.0)}).Qy == diag(1.0, 0.0));
+    static_assert(design::detail::terminal_choice(two_outputs.Qy).kind == design::detail::MPCTerminal::dare_cost);
     constexpr MPCWeights two_inputs{.Rdu = diag(0.1, 0.2)};
     static_assert(damp::is_same_v<decltype(two_inputs), const MPCWeights<2, 1>>);
 

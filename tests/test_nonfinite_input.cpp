@@ -6,8 +6,8 @@
 // A NaN or ±Inf that reaches a factorization, a solve or a norm is refused or reported as such,
 // under the runner's -ffast-math as in IEEE arithmetic. -ffinite-math-only lets GCC fold a
 // negated test !(x > floor) into x ≤ floor, which a NaN fails, so a NaN pivot passed a test the
-// IEEE build refuses it with. The values here arrive at run time (through a volatile), as a
-// sensor's would: a NaN constant can be folded at compile time.
+// IEEE build refuses it with. The values here arrive at run time, from their bits through a
+// volatile (nonfinite.hpp), as a sensor's would: a NaN constant can be folded at compile time.
 
 #include <bit>
 #include <cstddef>
@@ -22,24 +22,13 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
-
-/// A quiet NaN made at run time.
-template<typename T>
-T runtime_nan() {
-    volatile T zero = T{0};
-    return zero / zero;
-}
-
-/// +Inf made at run time.
-template<typename T>
-T runtime_inf() {
-    volatile T zero = T{0};
-    return T{1} / zero;
-}
 
 /// The three non-finite values, made at run time; index 0 … 2.
 template<typename T>

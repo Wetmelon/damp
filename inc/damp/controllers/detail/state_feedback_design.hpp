@@ -24,6 +24,7 @@
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/observer.hpp" // filter_design
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -34,20 +35,7 @@ namespace damp {
 namespace design {
 namespace detail {
 
-/**
- * @brief (∂u/∂ξ)⁺: the pseudo-inverse of −K on the integrators, the last NI columns of @p K. A
- *        clamp's excess Δu moves ξ by its least-squares share, ∂u/∂ξ·Δξ ≈ Δu; empty when the SVD fails.
- */
-template<size_t NI, size_t NU, size_t NK, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> integrator_unwind(const Matrix<NU, NK, T>& K) {
-    Matrix<NU, NI, T> du_dxi{};
-    for (size_t i = 0; i < NU; ++i) {
-        for (size_t j = 0; j < NI; ++j) {
-            du_dxi(i, j) = -K(i, NK - NI + j);
-        }
-    }
-    return mat::pseudo_inverse(du_dxi);
-}
+using ::damp::detail::integrator_unwind;
 
 /** @brief The gain on the law's state. */
 template<typename Result, size_t NK, size_t NU, typename T>
@@ -157,22 +145,22 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
 /**
  * @brief The gain of a design in its @p Result: the LQ gain of @p w (@p gain LQGain), on the plant
  *        (law_design) or on the model with the input delay states of @p delay
- *        (delayed_law_design), or the gain placed at @p gain's poles on the same model
- *        (placed_law_design); with the integrators @p integ (NI > 0).
+ *        (delayed_law_design), or the gain placed at @p gain's poles or given as @p gain on the
+ *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0).
  */
-template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename Gain>
+template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename LawGain>
 [[nodiscard]] constexpr Result gain_design(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     const LQRWeights<NX, NU, T>&             w,
     const Integrators<NI, NY, T>&            integ,
     const Delay&                             delay,
-    const Gain&                              gain
+    const LawGain&                           gain
 ) {
     using In = damp::remove_cvref_t<decltype(input_delay_of(delay))>;
-    if constexpr (!damp::is_same_v<Gain, LQGain>) {
-        static_cast<void>(w); // placed at its poles: the weights are the LQ gain's
-        return placed_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay));
+    if constexpr (!damp::is_same_v<LawGain, LQGain>) {
+        static_cast<void>(w); // placed at its poles or given: the weights are the LQ gain's
+        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay));
     } else if constexpr (damp::is_same_v<In, NoDelay>) {
         static_cast<void>(gain);
         static_cast<void>(delay);
@@ -184,19 +172,20 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 }
 
 /**
- * @brief The target of an LQ law with a measured disturbance, on the model of @p sys with @p delay:
- *        under [d̂; d] holding at r the outputs its spec or TrackedOutputs lists (@p Held), else
- *        the steady state under d that holds at 0 the integrated outputs @p Ci (an LQI's, NI > 0,
- *        whose integrators then hold r) or every output (a regulator), with no map of r. Either
- *        holds at most NU outputs (check_held_outputs): a regulator on a plant with more outputs
- *        than inputs does not compile under a measured d, and lists the ones it holds at r = 0.
+ * @brief The target of an LQ law with a measured disturbance, on the model of @p sys with @p delay,
+ *        design::steady_state_target's with the same options (held_target): under [d̂; d] holding
+ *        at r the outputs its disturbance model or TrackedOutputs @p spec lists, else the steady
+ *        state under d that holds at 0 the integrated outputs @p Ci (an LQI's, NI > 0, whose
+ *        integrators then hold r) or every output (a regulator), with no map of r. Either holds
+ *        at most NU outputs (check_held_outputs): a regulator on a plant with more outputs than
+ *        inputs does not compile under a measured d, and lists the ones it holds at r = 0.
  *
  * The law is u = u_t − K·(x − x_t) about it: for a d held constant, as the MPC holds it over its
  * horizon, that is the LQ law in the deviation from the steady state under d, so no term beyond
  * the target is optimal.
  */
-template<bool Held, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NI, size_t NM, typename Delay>
-[[nodiscard]] constexpr auto measured_target(
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NI, size_t NM, typename Delay>
+[[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
     const StateSpace<NX, NU, NY, T, NW, NV>&                               sys,
     T                                                                      Ts,
     const Spec&                                                            spec,
@@ -204,39 +193,10 @@ template<bool Held, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
     const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>& Bm,
     const Delay&                                                           delay
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
-    if constexpr (Held) {
-        static_cast<void>(Ci);
-        using Result = SteadyStateTargetResult<NXE, NU, disturbance_states<Spec, NU, NY, NW> + NM, target_outputs<Spec, NY>, T>;
-        if (!Bm) {
-            return refused<Result>(DesignStatus::bad_weights); // a non-finite B_d
-        }
-        return target_design<D>(sys, Ts, spec, delay, *Bm);
-    } else {
-        static_cast<void>(spec);
-        if (!Bm) {
-            return refused<SteadyStateTargetResult<NXE, NU, NM, 0, T>>(DesignStatus::bad_weights); // a non-finite B_d
-        }
-        if constexpr (NI > 0) {
-            return held_at_zero<D>(sys, Ts, Ci, delay, *Bm);
-        } else {
-            return held_at_zero<D>(sys, Ts, Matrix<NY, NY, T>::identity(), delay, *Bm);
-        }
+    if (!Bm) {
+        return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::bad_weights); // a non-finite B_d
     }
-}
-
-/** @brief Ci of the integrators on the listed outputs, one row each; nullopt for an index out of range or listed twice. */
-template<size_t NI, size_t NY, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<NI, NY, T>> output_selector(const damp::array<size_t, NI>& outputs) {
-    const auto rows = selected_outputs<NY>(outputs);
-    if (!rows) {
-        return damp::nullopt;
-    }
-    Matrix<NI, NY, T> Ci{};
-    for (size_t i = 0; i < NI; ++i) {
-        Ci(i, (*rows)[i]) = T{1};
-    }
-    return Ci;
+    return held_target<D>(sys, Ts, spec, delay, *Bm, Ci);
 }
 
 /**
@@ -279,19 +239,19 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
 }
 
 /**
- * @brief The state-feedback design: the law (the LQ gain of @p w, or placed at @p gain's poles,
- *        LQGain or PlacedPoles) with the integrators @p integ (NI > 0) and its @p limits
+ * @brief The state-feedback design: the law (the LQ gain of @p w, placed at @p gain's poles or
+ *        given as @p gain: LQGain, PlacedPoles or a Gain) with the integrators @p integ (NI > 0) and its @p limits
  *        (with_limits), then the filter of @p filter (a KalmanNoise, the PlacedPoles of
- *        ObserverPoles, or Unset for none) and the target its options ask for: under the
+ *        ObserverPoles, an ObserverGain's GivenGain, or Unset for none) and the target its options ask for: under the
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay. NoDisturbance is the
- *        absent offset-free spec and track. The result's type is worked out first and filled once.
+ *        absent disturbance model and track. The result's type is worked out first and filled once.
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename Gain, typename Fade>
+    typename Delay, typename LawGain, typename Fade>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
@@ -303,7 +263,7 @@ template<
     const Track&                                      track,
     const MeasuredDisturbance<NX, NM, T>&             measured,
     const Delay&                                      delay,
-    const Gain&                                       gain,
+    const LawGain&                                    gain,
     const Fade&                                       handover
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
@@ -325,14 +285,14 @@ template<
 
     Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain), limits, integ.tracking_time, handover);
     DesignStatus status = out.status;
-    out.kalman = estimator;
+    out.observer = estimator;
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;
     }
     if constexpr (kTarget && NM == 0) {
         out.target = target_design<D>(sys, Ts, spec, delay);
     } else if constexpr (kTarget) {
-        out.target = measured_target<kHeld, D>(sys, Ts, spec, integ.Ci, Bm, delay);
+        out.target = measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
     } else {
         static_cast<void>(Bm);
     }

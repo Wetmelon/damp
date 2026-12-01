@@ -18,8 +18,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 constexpr double kEps = std::numeric_limits<double>::epsilon();
@@ -317,16 +320,17 @@ TEST_SUITE("constexpr_math") {
     }
 
     TEST_CASE("damp::isfinite: bit-pattern safe under -ffast-math") {
-        // Test runner builds with -ffast-math. Bit-pattern isfinite must still
-        // reject Inf/NaN constants at runtime and compile time (std::isfinite
-        // is allowed to be a no-op under -ffinite-math-only).
+        // Test runner builds with -ffast-math. Bit-pattern isfinite must still reject an Inf or
+        // NaN that arrives at run time, and a constant one at compile time (std::isfinite is
+        // allowed to be a no-op under -ffinite-math-only, and a constant NaN at run time is a
+        // value that flag assumes away).
         CHECK(damp::isfinite(1.0));
         CHECK(damp::isfinite(-1e300));
-        CHECK_FALSE(damp::isfinite(std::numeric_limits<double>::infinity()));
-        CHECK_FALSE(damp::isfinite(-std::numeric_limits<double>::infinity()));
-        CHECK_FALSE(damp::isfinite(std::numeric_limits<double>::quiet_NaN()));
-        CHECK_FALSE(damp::isfinite(std::numeric_limits<float>::infinity()));
-        CHECK_FALSE(damp::isfinite(std::numeric_limits<float>::quiet_NaN()));
+        CHECK_FALSE(damp::isfinite(runtime_inf()));
+        CHECK_FALSE(damp::isfinite(-runtime_inf()));
+        CHECK_FALSE(damp::isfinite(runtime_nan()));
+        CHECK_FALSE(damp::isfinite(runtime_inf<float>()));
+        CHECK_FALSE(damp::isfinite(runtime_nan<float>()));
 
         static_assert(!damp::isfinite(std::numeric_limits<double>::infinity()));
         static_assert(!damp::isfinite(-std::numeric_limits<double>::infinity()));

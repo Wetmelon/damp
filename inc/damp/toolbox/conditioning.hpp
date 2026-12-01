@@ -208,7 +208,9 @@ template<typename T>
  *
  * Caps the per-step change at `rate·dt`, with independent up/down rates so you
  * can, e.g., ramp a command on slowly but allow a fast retreat. Rates are
- * positive magnitudes in units/second; the default (∞) is pass-through. The
+ * positive magnitudes in units/second, as an InputRateLimits' are, and each
+ * step's bound is the same product (detail::move_bound); the default, max(),
+ * is pass-through over any dt. The
  * first sample seeds the state to the target (no start-up ramp). A non-positive
  * `dt` holds the output (no reverse step from a negative interval).
  *
@@ -235,8 +237,8 @@ public:
         if (!damp::finite_positive(dt)) {
             return y_; // non-positive or non-finite step: hold output (no reverse / NaN rate·dt)
         }
-        const T max_up = rate_up_ * dt;
-        const T max_down = rate_down_ * dt;
+        const T max_up = detail::move_bound(rate_up_, dt); // rate·dt, an unbounded rate left unbounded (no overflow past dt = 1)
+        const T max_down = detail::move_bound(rate_down_, dt);
         const T delta = target - y_;
         if (delta > max_up) {
             y_ += max_up;

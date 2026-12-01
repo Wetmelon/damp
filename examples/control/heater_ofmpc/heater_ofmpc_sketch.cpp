@@ -32,7 +32,7 @@ static constexpr int OUTPUT = 1;
 static constexpr int kHeaterPin = 5;
 
 // Designed at compile time; float on target.
-static constinit Law<kLaw, float> controller; // the design's OFMPC in float, its filter on constants
+static constinit Law<kLaw, float> controller; // the design's OFMPC in float, its filter on the design's nonzeros
 static constexpr float            kSetpointC = 210.0f;
 
 // Mock thermistor (replace with the ADC read and the thermistor curve).

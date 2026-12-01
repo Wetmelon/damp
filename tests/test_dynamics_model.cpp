@@ -22,8 +22,10 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 // One nonlinear model, written once as a Dynamics ẋ = f(x, u) and a
 // Measurement y = h(x, u), drives everything that takes a nonlinear model: the
@@ -111,7 +113,7 @@ TEST_SUITE("Dynamics model") {
             CHECK(max_abs_diff(exact.B, fd.B) <= tol);
             CHECK(max_abs_diff(exact.C, fd.C) <= tol);
             CHECK(max_abs_diff(exact.D, fd.D) <= tol);
-            CHECK(max_abs_diff(exact.y_op, fd.y_op) == 0.0);
+            CHECK(within_ulps(exact.y_op, fd.y_op)); // h at the point, through two wrappers: to rounding
         }
     }
 

@@ -35,7 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <limits>
+#include <optional>
 #include <plotlypp/figure.hpp>
 #include <plotlypp/layout/layout.hpp>
 #include <plotlypp/traces/scatter.hpp>
@@ -532,14 +532,16 @@ struct XySeries {
  * It also forces linked zoom — turn it off when free box-zoom is more useful
  * (e.g. an id–iq step locus that is nearly a vertical line at id ≈ 0).
  *
- * Finite `x_lo`/`x_hi` or `y_lo`/`y_hi` pin that axis; leave non-finite for auto.
+ * `x_lo` and `x_hi` (or `y_lo` and `y_hi`), both given, finite and increasing, pin that axis;
+ * left out, the axis ranges itself. No NaN marks an end left out: a quiet_NaN() default is
+ * poison under clang's -ffinite-math-only, and may read as a number.
  */
 struct XyPlotOpts {
-    bool   equal_aspect{false};
-    double x_lo{std::numeric_limits<double>::quiet_NaN()};
-    double x_hi{std::numeric_limits<double>::quiet_NaN()};
-    double y_lo{std::numeric_limits<double>::quiet_NaN()};
-    double y_hi{std::numeric_limits<double>::quiet_NaN()};
+    bool                  equal_aspect{false}; ///< Lock the pixel scale of the two axes
+    std::optional<double> x_lo{};              ///< Left end of the x axis (left out: automatic)
+    std::optional<double> x_hi{};              ///< Right end of the x axis (left out: automatic)
+    std::optional<double> y_lo{};              ///< Bottom of the y axis (left out: automatic)
+    std::optional<double> y_hi{};              ///< Top of the y axis (left out: automatic)
 };
 
 /**
@@ -592,11 +594,14 @@ inline plotlypp::Figure plot_xy(
         // Locks scale *and* couples zoom; use only when a circle must stay round.
         yax.scaleanchor("x").scaleratio(1.0);
     }
-    if (damp::isfinite(opts.x_lo) && damp::isfinite(opts.x_hi) && opts.x_hi > opts.x_lo) {
-        xax.range({opts.x_lo, opts.x_hi});
+    const auto pinned = [](const std::optional<double>& lo, const std::optional<double>& hi) {
+        return lo && hi && damp::isfinite(*lo) && damp::isfinite(*hi) && (*hi > *lo);
+    };
+    if (pinned(opts.x_lo, opts.x_hi)) {
+        xax.range({*opts.x_lo, *opts.x_hi});
     }
-    if (damp::isfinite(opts.y_lo) && damp::isfinite(opts.y_hi) && opts.y_hi > opts.y_lo) {
-        yax.range({opts.y_lo, opts.y_hi});
+    if (pinned(opts.y_lo, opts.y_hi)) {
+        yax.range({*opts.y_lo, *opts.y_hi});
     }
     fig.setLayout(Layout().title([&](auto& t) { t.text(title); }).xaxis(damp::move(xax)).yaxis(damp::move(yax)));
     return fig;

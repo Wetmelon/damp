@@ -22,8 +22,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -37,7 +39,6 @@ auto plain_design(double ru = 0.0) {
     w.Qy = 1.0;
     w.Rdu = 1.0;
     w.Ru = ru;
-    w.Qy_terminal = w.Qy;
     design::InputLimits<1> c{.lower = {0.0}, .upper = {40.0}};
     const auto             art = design::mpc<NP, NC>(*kModel, w, c, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -62,7 +63,7 @@ damp::array<ColVec<1>, NP> held_preview(double r) {
 } // namespace
 
 TEST_SUITE("MPC reference preview") {
-    TEST_CASE("a held preview is the single-reference tick, exactly") {
+    TEST_CASE("a held preview is the single-reference tick, to rounding") {
         const auto                      art = plain_design();
         MPC<1, 1, 1, NP, NC, 0, double> a{art};
         MPC<1, 1, 1, NP, NC, 0, double> b{art};
@@ -72,7 +73,7 @@ TEST_SUITE("MPC reference preview") {
             const double r = setpoint_at(k);
             const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa})[0];
             const double ub = b.step(held_preview(r), ColVec<1>{xb})[0];
-            CHECK(ua == ub);
+            CHECK(within_ulps(ua, ub, 64.0, r)); // two paths to one tick: to the rounding of its terms, which the loop carries
             xa = kModel->A(0, 0) * xa + kModel->B(0, 0) * ua;
             xb = kModel->A(0, 0) * xb + kModel->B(0, 0) * ub;
         }
@@ -112,6 +113,51 @@ TEST_SUITE("MPC reference preview") {
         CHECK(std::abs(x_without - 80.0) < 1e-6);
     }
 
+    TEST_CASE("an input delay does not shift the preview: the plan reads r at the step it names, and moves the delay ahead") {
+        //! control()'s doc said the preview the plan reads is r shifted by the delay; nothing shifts
+        //! it, and that is right: r[j] is the reference of step j + 1, the moves reach the outputs d
+        //! steps late, so the plan starts d periods earlier. A preview shifted by d makes the output lag.
+        constexpr StateSpace     heater{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
+        constexpr double         Ts = 2.0;
+        constexpr int            d = 3;
+        const auto               ref = [](int k) { return (k < kStep) ? 100.0 : 110.0; }; // a step the heater can follow unclamped
+        design::MPCWeights<1, 1> w{};
+        w.Qy = 1.0;
+        w.Rdu = 1e-3;
+        const auto art = design::mpc<NP, NC>(heater, Ts, w, design::InputLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, InputDelay<3>{d * Ts});
+        REQUIRE(art.success);
+        const auto truth = discretize(heater, Ts, InputDelay<3>{d * Ts}).value(); // [x; v(k−1); v(k−2); v(k−3)]
+        const auto run = [&](int shift) {
+            constexpr double u_rest = 100.0 / 6.0; // the input that holds 100
+            MPC              law{art};
+            ColVec<4>        z{100.0, u_rest, u_rest, u_rest}; // at rest at 100, the inputs on their way too
+            for (int i = 0; i < d; ++i) {
+                law.back_calculate(ColVec<1>{u_rest}); // the law's delay states fill with the input applied
+                law.predict();
+            }
+            law.back_calculate(ColVec<1>{u_rest});
+            double err = 0.0;
+            for (int k = 0; k < 120; ++k) {
+                decltype(law)::Preview ahead{};
+                for (std::size_t j = 0; j < NP; ++j) {
+                    ahead[j] = ColVec<1>{ref(k + 1 + static_cast<int>(j) - shift)};
+                }
+                const double u = law.step(ahead, ColVec<1>{z(0)})[0];
+                z = (truth.A * z) + (truth.B * ColVec<1>{u});
+                if (k >= kStep - static_cast<int>(NP)) {
+                    err += std::abs(z(0) - ref(k + 1));
+                }
+            }
+            CHECK(std::abs(z(0) - 110.0) < 1e-3);
+            return err;
+        };
+        const double as_given = run(0);
+        const double shifted = run(d);
+        CAPTURE(as_given);
+        CAPTURE(shifted);
+        CHECK(as_given < 0.5 * shifted); // about 11 against 29: the shifted run lags the step by d periods
+    }
+
     TEST_CASE("per-move input targets: a constant preview equals the single target, and a ramp differs") {
         const auto                      art = plain_design(0.5);
         MPC<1, 1, 1, NP, NC, 0, double> one{art};
@@ -134,8 +180,8 @@ TEST_SUITE("MPC reference preview") {
         const double u_one = one.control(ColVec{60.0})[0];
         const double u_same = same.control(ColVec{60.0})[0];
         const double u_ramp = ramp.control(ColVec{60.0})[0];
-        CHECK(u_one == u_same);
-        CHECK(u_ramp != u_one); // the later targets reach the first move through the shared Δu
+        CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
+        CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
         // The map itself: move i's column collects 2·Ru from every move j ≥ i.
         for (std::size_t i = 0; i < NC; ++i) {
             for (std::size_t j = 0; j < NC; ++j) {
@@ -148,7 +194,6 @@ TEST_SUITE("MPC reference preview") {
         design::MPCWeights<1, 1> w{};
         w.Qy = 1.0;
         w.Rdu = 1.0;
-        w.Qy_terminal = w.Qy;
         constexpr double                  u_max = 40.0;
         design::InputLimits<1>            c{.lower = {0.0}, .upper = {u_max}};
         StateSpace<1, 1, 1, double, 1, 1> plant{.A = kModel->A, .B = kModel->B, .C = kModel->C, .Ts = kModel->Ts}; // process noise on the state

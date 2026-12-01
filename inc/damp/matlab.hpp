@@ -23,11 +23,14 @@
  * | `kalmd`, `dlqe` | `matlab::kalmd` / `dlqe` → `design::kalman` |
  * | `bode`, `nyquist`, `margin` | `matlab::bode` … → `analysis::` |
  *
- * Include via `damp/workbench.hpp`. Each alias returns what its primary returns.
- * Constructors (`ss`, `tf`, `zpk`) return system types. The design and conversion aliases
- * (@c c2d, @c place, @c acker, @c lqr / @c dlqr / @c lqrd / @c lqi / @c lqg /
- * @c kalmd, @c canon, @c minreal, @c balreal, @c balred) return the primary's Result,
- * whose @c success and @c status say whether and why it failed; @c pidtune, @c gram, @c lyap,
+ * Include via `damp/workbench.hpp`. Each alias calls its primary; what it returns is the
+ * primary's, except where MATLAB®'s own shape differs, which stays here. Constructors (`ss`, `tf`,
+ * `zpk`) return system types. The design and conversion aliases (@c c2d, @c place, @c acker,
+ * @c lqrd / @c lqi / @c lqg / @c lqgtrack, @c kalmd, @c canon, @c minreal, @c balreal, @c balred)
+ * return the primary's Result, whose @c success and @c status say whether and why it failed;
+ * @c lqr, @c dlqr and @c lqry on bare matrices return MATLAB®'s bare gain [K, S, e], a
+ * design::LQRResult with no sample time (design::state_feedback's gain, which no runtime takes);
+ * @c pidtune, @c gram, @c lyap,
  * @c dlyap, @c lyapchol, @c norm, @c expm / @c sqrtm / @c logm, @c eig, @c pole,
  * @c hankelsv, @c modred and @c thiran return @c damp::optional. The PID constructors
  * (@c pid, @c pidstd, @c pidstd2, @c make1DOF, @c make2DOF) return continuous
@@ -809,38 +812,96 @@ template<size_t NX, size_t NI, typename T>
 }
 
 /**
- * @brief The LQ design with integral action on a discrete plant, the integrated outputs @p Ci·y,
- *        with MATLAB®'s Q on [x; xi] and a Kalman filter of @p noise (Unset: none): bad_weights
- *        for x–xi cross weights, or without a @p Ci (an output list refused).
+ * @brief MATLAB®'s lqi and lqgtrack: design::state_feedback on a discrete plant with an
+ *        IntegralAction on the outputs @p outputs lists, Q_aug on [x; xi] split into the plant's
+ *        weight and the integrators' .Q, and the @p filter given (a KalmanNoise: lqgtrack; none:
+ *        lqi). Refused with bad_weights for x–xi cross weights, which design::state_feedback has no
+ *        place for, and without @p outputs (a Ci that is not a selector).
  */
-template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = design::detail::Unset>
+template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Filter>
 [[nodiscard]] constexpr auto integral_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const Matrix<NX + NI, NX + NI, T>&       Q_aug,
-    const Matrix<NU, NU, T>&                 R,
-    const damp::optional<Matrix<NI, NY, T>>& Ci,
-    const Noise&                             noise = Noise{}
+    const StateSpace<NX, NU, NY, T, NW, NV>&       sys,
+    const Matrix<NX + NI, NX + NI, T>&             Q_aug,
+    const Matrix<NU, NU, T>&                       R,
+    const damp::optional<damp::array<size_t, NI>>& outputs,
+    const Filter&... filter
 ) {
-    const design::LQRWeights<NX, NU, T>          w{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R};
-    const design::detail::Integrators<NI, NY, T> integ{.Ci = Ci ? *Ci : Matrix<NI, NY, T>{}, .Q = Q_aug.template block<NI, NI>(NX, NX)};
-    auto                                         res = design::detail::designed<design::detail::Domain::plant>(
-        sys, T{0}, w, integ, design::StateFeedbackLimits<NX, NU, T, NI>{}, noise, design::NoDisturbance{}, design::NoDisturbance{}, design::MeasuredDisturbance<NX, 0, T>{},
-        design::detail::NoDelay{}, design::detail::LQGain{}, design::detail::Unset{}
-    );
-    if (!Ci || !integral_weight_splits<NX, NI>(Q_aug)) {
+    design::IntegralAction<Matrix<NI, NI, T>, T, NI> action{.Q = Q_aug.template block<NI, NI>(NX, NX)};
+    for (size_t i = 0; i < NI; ++i) {
+        action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, refused below as well
+    }
+    auto res = design::state_feedback(sys, design::LQRWeights<NX, NU, T>{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R}, action, filter...);
+    if (!outputs || !integral_weight_splits<NX, NI>(Q_aug)) {
         res = ::damp::detail::refused<decltype(res)>(design::DesignStatus::bad_weights);
     }
     return res;
 }
 
-/** @brief Ci of the listed outputs: nullopt for one out of range or listed twice. */
-template<size_t NY, typename T, size_t NI>
-[[nodiscard]] constexpr damp::optional<Matrix<NI, NY, T>> listed_outputs_selector(const size_t (&outputs)[NI]) {
+/** @brief The noise on N channels a design reads through noise_model: the plant's NW columns of G (or H), else one per state (reading). */
+template<size_t N, size_t NW, typename T>
+using NoiseMatrix = Matrix<design::detail::noise_inputs<N, NW>, design::detail::noise_inputs<N, NW>, T>;
+
+/** @brief Every output, in order: lqi and lqgtrack without a list. */
+template<size_t NY>
+[[nodiscard]] constexpr damp::optional<damp::array<size_t, NY>> every_output_listed() {
+    damp::array<size_t, NY> list{};
+    for (size_t i = 0; i < NY; ++i) {
+        list[i] = i;
+    }
+    return list;
+}
+
+/** @brief The outputs listed, as design::state_feedback's IntegralAction checks them (in range, each once). */
+template<size_t NI>
+[[nodiscard]] constexpr damp::optional<damp::array<size_t, NI>> listed_outputs(const size_t (&outputs)[NI]) {
     damp::array<size_t, NI> list{};
     for (size_t i = 0; i < NI; ++i) {
         list[i] = outputs[i];
     }
-    return design::detail::output_selector<NI, NY, T>(list);
+    return list;
+}
+
+/** @brief The outputs a selector @p Ci picks, one per row (a single 1, zeros elsewhere); nullopt for a Ci that is not one. */
+template<size_t NI, size_t NY, typename T>
+[[nodiscard]] constexpr damp::optional<damp::array<size_t, NI>> selected_outputs(const Matrix<NI, NY, T>& Ci) {
+    damp::array<size_t, NI> list{};
+    for (size_t i = 0; i < NI; ++i) {
+        size_t ones = 0;
+        for (size_t j = 0; j < NY; ++j) {
+            if (!damp::isfinite(Ci(i, j))) {
+                return damp::nullopt; // tested first: a NaN may compare equal to 0 or 1 under -ffinite-math-only
+            }
+            if (Ci(i, j) == T{1}) {
+                list[i] = j;
+                ++ones;
+            } else if (Ci(i, j) != T{0}) {
+                return damp::nullopt; // a weighted or summed output: an IntegralAction lists outputs
+            }
+        }
+        if (ones != 1) {
+            return damp::nullopt;
+        }
+    }
+    return list;
+}
+
+/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's @p res: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
+template<size_t NX, size_t NU, typename T, size_t NY>
+[[nodiscard]] constexpr design::LQRResult<NX, NU, T> bare_gain(const design::StateFeedbackResult<NX, NU, T, 0, NY>& res, bool discrete) {
+    return design::LQRResult<NX, NU, T>{.K = res.K, .S = res.S, .e = res.e, .success = res.success, .status = res.status, .Ts = T{0}, .discrete = discrete, .limits = res.limits};
+}
+
+/**
+ * @brief A gain design is discrete: its @c discrete flag (an LQRResult: dlqr's, or discrete_lqr's),
+ *        else a sample time Ts > 0 (a StateFeedbackResult).
+ */
+template<typename R>
+[[nodiscard]] constexpr bool discrete_gain(const R& r) {
+    if constexpr (requires { r.discrete; }) {
+        return r.discrete;
+    } else {
+        return r.Ts != decltype(r.Ts){0};
+    }
 }
 
 } // namespace detail
@@ -896,8 +957,10 @@ template<size_t NX, size_t NU, typename T = double>
 /**
  * @brief Continuous-time LQR design (MATLAB®'s lqr)
  *
- * Thin alias for design::continuous_lqr — the optimal gain K for u = −Kx
- * minimizing ∫(xᵀQx + uᵀRu + 2xᵀNu) dt via the continuous ARE (care()).
+ * design::state_feedback on the continuous plant (A, B) with the weights {Q, R, N}: the optimal
+ * gain K for u = −Kx minimizing ∫(xᵀQx + uᵀRu + 2xᵀNu) dt via the continuous ARE (care()), checked
+ * as that design checks it. MATLAB®'s bare gain: no runtime takes it (a law on a continuous plant
+ * is design::state_feedback(sys, Ts, …)).
  *
  * @return design::LQRResult with K, the CARE solution S, closed-loop poles e, and success / status
  * @note Compare with MATLAB®'s [K,S,e] = lqr(A, B, Q, R, N). MATLAB®'s several
@@ -911,12 +974,17 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return design::continuous_lqr(A, B, Q, R, N);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, {Q, R, N}), false);
 }
 
 /**
  * @brief Discrete-time Linear-Quadratic Regulator design (MATLAB®'s dlqr)
- * @note Forwards to design::discrete_lqr. Compare with MATLAB®'s [K,S,e] = dlqr(A, B, Q, R, N).
+ *
+ * design::state_feedback on the discrete plant (A, B) with the weights {Q, R, N}, the DARE, checked
+ * as that design checks it. The matrices carry no sample time, so neither does the gain:
+ * design::LQRResult's @c discrete flag says it is one, and lqgreg takes the filter's Ts.
+ *
+ * @note Compare with MATLAB®'s [K,S,e] = dlqr(A, B, Q, R, N).
  */
 template<size_t NX, size_t NU, typename T = double>
 [[nodiscard]] constexpr design::LQRResult<NX, NU, T> dlqr(
@@ -926,7 +994,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return design::discrete_lqr(A, B, Q, R, N);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, {Q, R, N}), true); // a carrier Ts, as dlqe's: the DARE does not read it
 }
 
 /**
@@ -987,21 +1055,22 @@ template<size_t NX, size_t NW, size_t NY, typename T = double>
  * Keeps MATLAB's convention: @p Rn is a continuous intensity, and the measurement variance
  * per reading is Rd = Rn/Ts (an integrate-and-dump sampler). Converts, then forwards to
  * design::kalman(sys, Ts, design::KalmanNoise{.process = Qn, .measurement = Rn/Ts}): ZOH plant, Van Loan process
- * noise. Qn enters through the plant's G and Rn through its H. design::kalman itself takes
- * the per-reading variance directly (see design::KalmanNoise).
+ * noise. Qn enters through the plant's G and Rn through its H, on every state and reading when
+ * the plant names none (design::KalmanNoise's sizes). design::kalman itself takes the per-reading
+ * variance directly (see design::KalmanNoise).
  *
  * @note Compare with MATLAB®'s [kest,L,P,M] = kalmd(sys, Qn, Rn, Ts): L (the predictor gain),
  *       P and M (the innovation gain) are on the result.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr design::KalmanResult<NX, NU, NY, T, NX, NV> kalmd(
+[[nodiscard]] constexpr auto kalmd(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const Matrix<NW, NW, T>&                 Qn,
-    const Matrix<NV, NV, T>&                 Rn,
+    const detail::NoiseMatrix<NX, NW, T>&    Qn,
+    const detail::NoiseMatrix<NY, NV, T>&    Rn,
     std::type_identity_t<T>                  Ts
 ) {
     const T per_reading = damp::finite_positive(Ts) ? T{1} / Ts : T{1}; // a bad Ts is refused by design::kalman
-    return design::kalman(sys, Ts, design::KalmanNoise{.process = Qn, .measurement = Matrix<NV, NV, T>(Rn * per_reading)});
+    return design::kalman(sys, Ts, design::KalmanNoise{.process = Qn, .measurement = detail::NoiseMatrix<NY, NV, T>(Rn * per_reading)});
 }
 
 /**
@@ -1013,11 +1082,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  *   N = C^\top Q_y D,\quad
  *   R_u = R + D^\top Q_y D
  * @f]
- * then calls @ref design::continuous_lqr. When @p D is zero this reduces to
- * pure output weighting @f$Q_x = C^\top Q_y C@f$.
+ * then calls @ref design::state_feedback on the continuous plant, as lqr does: MATLAB®'s bare
+ * gain. When @p D is zero this reduces to pure output weighting @f$Q_x = C^\top Q_y C@f$.
  *
  * @note Compare with MATLAB®'s [K,S,e] = lqry(A, B, C, D, Qy, R).
- * @see design::continuous_lqr, dlqr, lqrd
+ * @see lqr, dlqr, lqrd
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 [[nodiscard]] constexpr design::LQRResult<NX, NU, T> lqry(
@@ -1031,7 +1100,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double>
     const Matrix<NX, NX, T> Qx = C.transpose() * Qy * C;
     const Matrix<NX, NU, T> N = C.transpose() * Qy * D;
     const Matrix<NU, NU, T> Ru = R + (D.transpose() * Qy * D);
-    return design::continuous_lqr(A, B, Qx, Ru, N);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, {Qx, Ru, N}), false);
 }
 
 /**
@@ -1062,12 +1131,16 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * Discrete plants only (@p sys.Ts > 0): a continuous @p sys is refused with
  * DesignStatus::invalid_sample_time rather than a DARE solution of the wrong problem.
  *
- * Q is MATLAB®'s, on [x; xi], (NX+NI)×(NX+NI): its diagonal blocks are the design's Q and
- * Q_integral. Cross weights between x and xi are refused with DesignStatus::bad_weights.
- * Integrates every output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`,
- * or an NI×NY selector Ci.
+ * Q is MATLAB®'s, on [x; xi], (NX+NI)×(NX+NI): its diagonal blocks are the design's LQRWeights::Q
+ * and the IntegralAction's .Q. Cross weights between x and xi are refused with
+ * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
+ * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
+ * Ci, one 1 per row and zeros elsewhere (another Ci is refused with bad_weights). The integrators
+ * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
+ * IntegralAction{.Q} without limits: a law with them is that call.
  *
- * @note Alias for design::state_feedback with an IntegralAction. Compare with MATLAB®'s lqi(sys, Q, R).
+ * @note Calls design::state_feedback(sys, {.Q, .R}, IntegralAction{.Q, .outputs}). Compare with
+ *       MATLAB®'s lqi(sys, Q, R).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr auto lqi(
@@ -1075,10 +1148,10 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const Matrix<NX + NY, NX + NY, T>&       Q,
     const Matrix<NU, NU, T>&                 R
 ) {
-    return detail::integral_design<NY>(sys, Q, R, damp::optional<Matrix<NY, NY, T>>{Matrix<NY, NY, T>::identity()});
+    return detail::integral_design<NY>(sys, Q, R, detail::every_output_listed<NY>());
 }
 
-/** @brief LQI integrating the outputs @p Ci selects (NI×NY). Discrete plants only. */
+/** @brief LQI integrating the outputs @p Ci selects (NI×NY, one 1 per row). Discrete plants only. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
 [[nodiscard]] constexpr auto lqi(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
@@ -1086,7 +1159,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     const Matrix<NU, NU, T>&                 R,
     const Matrix<NI, NY, T>&                 Ci
 ) {
-    return detail::integral_design<NI>(sys, Q, R, damp::optional<Matrix<NI, NY, T>>{Ci});
+    return detail::integral_design<NI>(sys, Q, R, detail::selected_outputs(Ci));
 }
 
 /** @brief LQI integrating the listed outputs, e.g. `lqi(sys, Q, R, {0, 3})`. Discrete plants only. */
@@ -1097,14 +1170,15 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     const Matrix<NU, NU, T>&                 R,
     const size_t (&outputs)[NI]
 ) {
-    return detail::integral_design<NI>(sys, Q, R, detail::listed_outputs_selector<NY, T>(outputs));
+    return detail::integral_design<NI>(sys, Q, R, detail::listed_outputs(outputs));
 }
 
 /**
  * @brief Linear-Quadratic-Gaussian regulator design
  *
  * Discrete plants only (@p sys.Ts > 0); a continuous @p sys is refused with
- * DesignStatus::invalid_sample_time.
+ * DesignStatus::invalid_sample_time. The noise is sized as design::state_feedback's KalmanNoise:
+ * on the columns of G and H the plant names, else NX × NX and NY × NY.
  *
  * @note Alias for design::state_feedback with a KalmanNoise. Compare with MATLAB®'s lqg(sys, ...).
  */
@@ -1113,8 +1187,8 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const Matrix<NX, NX, T>&                 Q_lqr,
     const Matrix<NU, NU, T>&                 R_lqr,
-    const Matrix<NW, NW, T>&                 Q_kf,
-    const Matrix<NV, NV, T>&                 R_kf,
+    const detail::NoiseMatrix<NX, NW, T>&    Q_kf,
+    const detail::NoiseMatrix<NY, NV, T>&    R_kf,
     const Matrix<NX, NU, T>&                 N = Matrix<NX, NU, T>{}
 ) {
     return design::state_feedback(sys, {Q_lqr, R_lqr, N}, design::KalmanNoise{Q_kf, R_kf});
@@ -1122,14 +1196,53 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /**
  * @brief Combine separate Kalman filter and LQR designs into an LQG controller
- * @note Alias for design::lqg_from_parts. Compare with MATLAB®'s lqgreg(kest, k).
+ *
+ * The LQG design of design::state_feedback(plant, weights, KalmanNoise{…}) assembled from its
+ * halves, through the steps state_feedback takes: the gain of @p reg (with_gain), its limits
+ * (with_limits), then the filter @p kest, the status the first failure (the regulator's, its
+ * limits', the filter's). The regulator must be discrete: a continuous one (Ts = 0, not discrete)
+ * or one whose Ts is not the filter's is refused with DesignStatus::invalid_sample_time. A gain
+ * on bare matrices (dlqr) is discrete with no sample time, so the law takes the filter's.
+ *
+ * @note Compare with MATLAB®'s lqgreg(kest, k).
+ * @param kest The steady-state Kalman design (design::kalman, no options)
+ * @param reg  The regulator on the measured state: design::state_feedback's result, or dlqr's
+ * @return The LQG design: deploy with `LQG law{res}`
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, size_t NV = NY, typename Reg>
-[[nodiscard]] constexpr auto lqgreg(
-    const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest,
-    const Reg&                                         reg // design::state_feedback's result, or dlqr's
-) {
-    return design::lqg_from_parts(kest, reg);
+    requires damp::is_same_v<Reg, design::StateFeedbackResult<NX, NU, T>> || damp::is_same_v<Reg, design::LQRResult<NX, NU, T>>
+[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Reg& reg) {
+    using Result = design::LQGResult<NX, NU, NY, T, NW, NV>;
+    Result out = design::detail::with_gain(Result{}, design::LQRResult<NX, NU, T>{.K = reg.K, .S = reg.S, .e = reg.e, .status = reg.status});
+    if (out.success && (!detail::discrete_gain(reg) || (reg.Ts != T{0} && reg.Ts != kest.sys.Ts))) {
+        out = ::damp::detail::refused<Result>(design::DesignStatus::invalid_sample_time); // a continuous regulator, or the halves disagree on Ts
+    }
+    out = design::detail::with_limits(out, reg.limits, T{0}, design::detail::Unset{});
+    out.Ts = kest.sys.Ts;
+    out.observer = kest;
+    return ::damp::detail::set_status(out, out.success ? kest.status : out.status);
+}
+
+/**
+ * @brief Combine a Kalman filter design and a gain given as a bare matrix into an LQG controller
+ *
+ * MATLAB®'s own form, K from any source. The gain is checked as design::state_feedback checks a
+ * Gain{.K} (design::place's given_gain_on), on the filter's model at its Ts: refused with
+ * DesignStatus::invalid_parameter for an entry that is not finite and with not_stabilizable when
+ * A − B·K is not Schur stable, its eigenvalues the result's closed-loop poles e, S zero; a
+ * refused filter's status is the result's. The rest is lqgreg(kest, reg)'s, the law at the
+ * filter's Ts, unbounded.
+ *
+ * @note Compare with MATLAB®'s lqgreg(kest, k).
+ * @param kest The steady-state Kalman design (design::kalman, no options)
+ * @param K    The regulator's gain on the plant's states, discrete: u = −K·x̂
+ * @return The LQG design: deploy with `LQG law{res}`
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Matrix<NU, NX, T>& K) {
+    const auto                 given = design::detail::given_gain_on(kest.sys.A, kest.sys.B, K, kest.sys.Ts); // on the filter's model
+    const design::DesignStatus status = kest.success ? given.status : kest.status;                            // a refused filter has no model to check it on
+    return lqgreg(kest, design::LQRResult<NX, NU, T>{.K = K, .e = given.e, .status = status, .discrete = true});
 }
 
 /**
@@ -1140,33 +1253,34 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, s
  *
  * Q_aug is MATLAB®'s, on [x; xi], as for lqi: cross weights between x and xi are refused with
  * DesignStatus::bad_weights. Integrates every output. To integrate a subset, add an index
- * list, `lqgtrack(sys, Q_aug, R, Q_kf, R_kf, {0, 3})`, or an NI×NY selector Ci.
+ * list, `lqgtrack(sys, Q_aug, R, Q_kf, R_kf, {0, 3})`, or an NI×NY selector Ci (one 1 per row).
+ * The noise is sized as lqg's, and the integrators as lqi's: unbounded, holding against a clamp.
  *
- * @note Alias for design::state_feedback with a KalmanNoise and an IntegralAction. Compare with
- *       MATLAB®'s lqgtrack(...).
+ * @note Calls design::state_feedback(sys, {.Q, .R}, KalmanNoise{Q_kf, R_kf}, IntegralAction{.Q,
+ *       .outputs}). Compare with MATLAB®'s lqgtrack(...).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
 [[nodiscard]] constexpr auto lqgtrack(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const Matrix<NX + NY, NX + NY, T>&       Q_aug,
     const Matrix<NU, NU, T>&                 R,
-    const Matrix<NW, NW, T>&                 Q_kf,
-    const Matrix<NV, NV, T>&                 R_kf
+    const detail::NoiseMatrix<NX, NW, T>&    Q_kf,
+    const detail::NoiseMatrix<NY, NV, T>&    R_kf
 ) {
-    return detail::integral_design<NY>(sys, Q_aug, R, damp::optional<Matrix<NY, NY, T>>{Matrix<NY, NY, T>::identity()}, design::KalmanNoise{Q_kf, R_kf});
+    return detail::integral_design<NY>(sys, Q_aug, R, detail::every_output_listed<NY>(), design::KalmanNoise{Q_kf, R_kf});
 }
 
-/** @brief LQG servo integrating the outputs @p Ci selects (NI×NY). Discrete plants only. */
+/** @brief LQG servo integrating the outputs @p Ci selects (NI×NY, one 1 per row). Discrete plants only. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
 [[nodiscard]] constexpr auto lqgtrack(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const Matrix<NX + NI, NX + NI, T>&       Q_aug,
     const Matrix<NU, NU, T>&                 R,
-    const Matrix<NW, NW, T>&                 Q_kf,
-    const Matrix<NV, NV, T>&                 R_kf,
+    const detail::NoiseMatrix<NX, NW, T>&    Q_kf,
+    const detail::NoiseMatrix<NY, NV, T>&    R_kf,
     const Matrix<NI, NY, T>&                 Ci
 ) {
-    return detail::integral_design<NI>(sys, Q_aug, R, damp::optional<Matrix<NI, NY, T>>{Ci}, design::KalmanNoise{Q_kf, R_kf});
+    return detail::integral_design<NI>(sys, Q_aug, R, detail::selected_outputs(Ci), design::KalmanNoise{Q_kf, R_kf});
 }
 
 /**
@@ -1178,11 +1292,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     const Matrix<NX + NI, NX + NI, T>&       Q_aug,
     const Matrix<NU, NU, T>&                 R,
-    const Matrix<NW, NW, T>&                 Q_kf,
-    const Matrix<NV, NV, T>&                 R_kf,
+    const detail::NoiseMatrix<NX, NW, T>&    Q_kf,
+    const detail::NoiseMatrix<NY, NV, T>&    R_kf,
     const size_t (&outputs)[NI]
 ) {
-    return detail::integral_design<NI>(sys, Q_aug, R, detail::listed_outputs_selector<NY, T>(outputs), design::KalmanNoise{Q_kf, R_kf});
+    return detail::integral_design<NI>(sys, Q_aug, R, detail::listed_outputs(outputs), design::KalmanNoise{Q_kf, R_kf});
 }
 
 /**

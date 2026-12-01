@@ -20,9 +20,11 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/adrc_gains.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/math/math.hpp"
@@ -51,7 +53,7 @@ template<typename T = double>
 struct ADRCGains {
     T                        wc{}; ///< [rad/s] Controller bandwidth ω_c (> 0)
     damp::type_identity_t<T> wo{}; ///< [rad/s] Observer bandwidth ω_o (> 0), as design::eso's
-    damp::type_identity_t<T> b0{}; ///< Plant gain b₀ in y⁽ⁿ⁾ = f + b₀u (> 0)
+    damp::type_identity_t<T> b0{}; ///< Plant gain b₀ in y⁽ⁿ⁾ = f + b₀u (finite and non-zero; < 0 for a reverse-acting plant, as design::eso's)
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -62,19 +64,21 @@ struct ADRCGains {
 
 /**
  * @struct ADRCLimits
- * @brief The limits of an ADRC law: on its command
+ * @brief The limits of an ADRC law: on its command and on the command's move
  *
- * Unbounded by default. design::adrc sets them from an InputLimits among its options, and the law
- * reads and changes them at run time with ADRCController::limits and set_limits.
+ * Unbounded by default. design::adrc sets them from an InputLimits and an InputRateLimits among
+ * its options, and the law reads and changes them at run time with ADRCController::limits and
+ * set_limits.
  */
 template<typename T = double>
 struct ADRCLimits {
-    Bounds<1, T> input{}; ///< The command u [lower, upper]: the ESO runs on the clamped command
+    Bounds<1, T> input{};      ///< The command u [lower, upper]: the ESO runs on the clamped command
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second: the ESO runs on that clamp too
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr ADRCLimits<U> as() const {
-        return ADRCLimits<U>{input.template as<U>()};
+        return ADRCLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
     }
 };
 
@@ -156,7 +160,7 @@ struct [[nodiscard]] ADRCResult {
     [[nodiscard]] constexpr StateSpace<NX + 1, 2, 1, T> to_ss_2dof() const {
         StateSpace<NX + 1, 2, 1, T> sys{};
         const T                     b0 = gains.b0;
-        if (!success || !damp::finite_positive(b0)) {
+        if (!success || !damp::finite_positive(damp::abs(b0))) {
             return sys;
         }
         if constexpr (NX == 1) {
@@ -216,6 +220,13 @@ struct [[nodiscard]] ADRCResult {
     }
 };
 
+namespace detail {
+
+/** @brief The options design::adrc takes. */
+using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
+
+} // namespace detail
+
 /**
  * @brief Active Disturbance Rejection Control design, deployed at @p Ts
  *
@@ -234,14 +245,18 @@ struct [[nodiscard]] ADRCResult {
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
  *
+ * b₀ < 0 is a reverse-acting plant: the law divides by it, u = (u₀ − f̂)/b₀, so y⁽ⁿ⁾ = f − f̂ + u₀
+ * whatever its sign, and the ESO, which never divides by it, takes it as design::eso does.
+ *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
- * invalid_parameter for ω_c, ω_o or b₀ not finite and positive or an InputLimits that is not a box
- * (with zero gains, so the runtime cannot divide by an invalid b0), and as design::eso refuses its
- * observer. An option other than one InputLimits on one input does not compile.
+ * invalid_parameter for ω_c or ω_o not finite and positive, a b₀ that is 0 or not finite, or an
+ * InputLimits or InputRateLimits that is not a box (with zero gains, so the runtime cannot divide
+ * by an invalid b0), and as design::eso refuses its observer. An option other than those two, each
+ * once on one input, does not compile.
  *
  * @param gains ω_c, ω_o and b₀
  * @param Ts    [s] Sample period of the runtime (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}
+ * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
  *
  * @return ADRCResult with computed gains
  *
@@ -253,13 +268,14 @@ struct [[nodiscard]] ADRCResult {
 template<size_t NX, typename T, typename... Opts>
 [[nodiscard]] constexpr ADRCResult<NX, T> adrc(const ADRCGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
-    detail::check_siso_input_limits<Opts...>();
-    const ADRCLimits<T> limits{detail::siso_input_limits_of<T>(opts...)};
+    detail::check_siso_options<detail::adrc_options, Opts...>();
+    const ADRCLimits<T> limits{.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
     const T    wc = gains.wc;
-    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && damp::finite_positive(gains.b0) && limits.input.valid();
+    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && damp::finite_positive(damp::abs(gains.b0)) && limits.input.valid()
+                 && limits.input_rate.valid(); // b₀ either sign, not 0
     if (!ok) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
     }
@@ -299,9 +315,9 @@ template<size_t NX, typename T, typename... Opts>
  * | --- | --- |
  * | step(r, y) | one tick at the design's T_s: the ESO, then the PD law on its estimate |
  * | track(u, r, y) | in place of step while another source drives the plant: the ESO runs on the input applied |
- * | back_calculate(u_sat, u_ff) | a clamp after the law: the ESO's next tick takes the input applied |
+ * | back_calculate(u_sat, u_ff) | a clamp after the law: the ESO's next tick takes the input applied, and the next move is from it |
  * | gains(), set_gains(g) | ω_c, ω_o, b₀ in force (design::ADRCGains); change them at run time |
- * | limits(), set_limits(lim) | the command's limits (design::ADRCLimits); change them at run time |
+ * | limits(), set_limits(lim) | the command's and its move's limits (design::ADRCLimits); change them at run time |
  * | observer(), applied(), last_command(), sample_time(), valid(), reset() | the ESO state; the input it takes as applied; the last command; T_s; whether the design ran; clear the ESO |
  *
  * While another source drives the plant, track(u, r, y) takes the place of step(r, y): the ESO
@@ -371,14 +387,14 @@ public:
      */
     constexpr ADRCController(const design::ADRCResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(gains_of(result)),
-          u_lim_(result.limits.input),
+          cmd_(result.limits.input, result.limits.input_rate),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(result.gains.b0) && result.limits.input.valid()) {
+          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && cmd_.valid()) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ not finite and positive, or a limit that is not a box
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero or not finite, or a limit that is not a box
         }
     }
 
@@ -392,9 +408,8 @@ public:
              .Kp = static_cast<T>(other.k_.Kp),
              .Kd = static_cast<T>(other.k_.Kd),
              .Ts = static_cast<T>(other.k_.Ts)},
-          u_lim_(other.u_lim_.template as<T>()),
+          cmd_(other.cmd_),
           eso_(other.eso_),
-          u_cmd_(static_cast<T>(other.u_cmd_)),
           valid_(other.valid_) {}
 
     /**
@@ -411,10 +426,11 @@ public:
      * bandwidths `wc`/`wo` (see @ref design::adrc); there is no separate
      * integrator gain.
      *
-     * The command is clamped into limits().input, and the ESO takes that clamped command as the
-     * input applied, so its disturbance estimate does not absorb what the limit cut off. If a
-     * stage after this law clamps further, follow up with `back_calculate(u_sat)` so the next ESO
-     * tick uses what was actually applied.
+     * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
+     * into limits().input, and the ESO takes that clamped command as the input applied, so its
+     * disturbance estimate does not absorb what the limits cut off. If a stage after this law
+     * clamps further, follow up with `back_calculate(u_sat)` so the next ESO tick uses what was
+     * actually applied, and the next move is from it.
      *
      * A refused design emits zero and holds the ESO state, so the control law never divides by an
      * invalid b0 or runs without the observer.
@@ -432,10 +448,9 @@ public:
 
         // --- Control law: PD on the estimated state, minus the disturbance.
         const T u0 = (k_.Kp * (r - z[0])) - (k_.Kd * z[1]); // Kd == 0 for NX == 1
-        const T u = u_lim_.saturate((u0 - z[NX]) / k_.b0);  // cancel f̂ = z_{NX+1}
+        const T u = cmd_.emit((u0 - z[NX]) / k_.b0, k_.Ts); // cancel f̂ = z_{NX+1}; the move's box, then the input's
 
         eso_.back_calculate(u);
-        u_cmd_ = u;
         return u;
     }
 
@@ -444,8 +459,8 @@ public:
      *
      * The ESO ticks on @p y with the input applied over the last period, then takes @p u as the
      * input applied over the next, so its estimate stays current. Nothing is preloaded: the first
-     * step after it returns the law's own command on that estimate (see the class).
-     * @p u is recorded as the command applied.
+     * step after it returns the law's own command on that estimate (see the class), its move from
+     * @p u. @p u is recorded as the command applied.
      */
     constexpr void track(T u, T r, T y) {
         if (!valid()) {
@@ -454,7 +469,7 @@ public:
         static_cast<void>(r);
         static_cast<void>(eso_.step(y));
         eso_.back_calculate(u);
-        u_cmd_ = u;
+        cmd_.hand_over(u);
     }
 
     /**
@@ -468,21 +483,25 @@ public:
      *
      * Same signature as the other laws' back_calculate. The ESO needs only the applied
      * input, and a feedforward added downstream is already part of @p u_sat, so @p u_ff
-     * does not enter.
+     * does not enter it. The move limit's next box is about u_sat − u_ff, the law's share of what
+     * went out.
      *
      * @param u_sat Command actually applied after downstream clamping.
-     * @param u_ff  Feedforward added to this law's command before the clamp (unused here).
+     * @param u_ff  Feedforward added to this law's command before the clamp.
      */
-    constexpr void back_calculate(T u_sat, [[maybe_unused]] T u_ff = T{0}) { eso_.back_calculate(u_sat, u_ff); }
+    constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
+        eso_.back_calculate(u_sat, u_ff);
+        cmd_.applied(u_sat, u_ff);
+    }
 
-    /** @brief A successful design with b0 > 0 and a limit that is a box; gates step(). */
+    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(). */
     [[nodiscard]] constexpr bool valid() const { return valid_ && eso_.valid(); }
 
     /** @brief ESO state [ŷ, (ŷ̇,) f̂] — plot these when commissioning. */
     [[nodiscard]] constexpr const ColVec<NX + 1, T>& observer() const { return eso_.state(); }
 
     /** @brief The command the last step() returned, or the input the last track() recorded. */
-    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
     /** @brief The input the next ESO tick takes as applied: the last command, or what back_calculate recorded since. */
     [[nodiscard]] constexpr T applied() const { return eso_.last_command(); }
@@ -496,7 +515,7 @@ public:
      * Recomputes the PD gains and the ESO's maps at sample_time() (design::adrc), and keeps the
      * estimate: a new b₀ moves f̂ by −Δb₀·u, u the input the ESO holds as applied, so the estimate
      * of y⁽ⁿ⁾ = f + b₀u and the next command at the same estimate do not jump. Refused (false,
-     * nothing changed) for ω_c, ω_o or b₀ not finite and positive, or an observer design::eso
+     * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero or not finite, or an observer design::eso
      * refuses at sample_time(). A `constexpr` design's Law<kRes, T>::Constant, whose gains and ESO maps are the
      * type's, has no set_gains.
      */
@@ -519,37 +538,30 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {u_lim_}; }
+    [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or the lower end is above the upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) {
-        if (!lim.input.valid()) {
-            return false;
-        }
-        u_lim_ = lim.input;
-        return true;
-    }
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
+    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
-    /** @brief Zero the ESO state and the held input. */
+    /** @brief Zero the ESO state, the held input and the last command, the next move's base 0. */
     constexpr void reset() {
         eso_.reset();
-        u_cmd_ = T{0};
+        cmd_.reset();
     }
 
-    /** @brief Start the ESO from @p z0 with no held input: e.g. [y₀, 0, 0] avoids the first-command kick from ẑ = 0. */
+    /** @brief Start the ESO from @p z0 with no held input: e.g. [y₀, 0, 0] avoids the first-command kick from ẑ = 0. The next move's base is 0. */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         eso_.reset(z0);
-        u_cmd_ = T{0};
+        cmd_.reset();
     }
 
 private:
     [[no_unique_address]] GainSet k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    Bounds<1, T>                  u_lim_{};      ///< The command's limits
+    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, the command the last step() returned or track() recorded, and the next move's base
     ESO<NX, T, EsoStore>          eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
-    T                             u_cmd_{};      ///< The command the last step() returned, or the input track() recorded
     bool                          valid_{false}; ///< Built from a design it runs
 };
 
@@ -583,13 +595,13 @@ concept adrc_design = requires { typename adrc_runtime<Res, T>::type; };
 template<const auto& Res, typename T>
     requires detail::adrc_design<Res, T>
 struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
-    using Runtime = detail::adrc_runtime<Res, T>::type; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;      ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = detail::adrc_runtime<Res, T>::type; ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>;    ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -603,19 +615,19 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
  * - `Law<kRes, T>::Constant`: the same law with its gains and its ESO's maps constants of the
  *   type (detail::ConstantADRCGains, detail::ConstantEso): in flash, folded into the tick, an
  *   exact 0 or 1 of a map no code; no set_gains.
- * - `Law<kRes, T>::Runtime`: the ADRCController of the design's order, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the ADRCController of the design's order, the same type as this
+ *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::adrc_design<Res, T> && detail::constant_design<Res>)
 struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
     using Base = detail::adrc_runtime<Res, T>::type;                                                ///< The runtime of the design's order, its gains and ESO maps members
     using Constant = detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>; ///< The same law, its gains and ESO maps constants of the type
-    using Runtime = detail::adrc_runtime<Res, T>::type;                                             ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = detail::adrc_runtime<Res, T>::type;                                               ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
-    static_assert(Res.limits.input.valid(), "The design's limits are not a box: an end is not finite, or the lower one is above the upper one.");
-    static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is not finite and positive, or a PD gain is not finite, in the runtime's scalar");
+    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "The design's limits are not boxes: an end is not finite, or a lower one is above its upper one.");
+    static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is zero or not finite, or a PD gain is not finite, in the runtime's scalar");
 
     /** @brief The design's law: its order the type's, its gains, ESO maps and limits members. */
     constexpr Law() : Base{Res} {}
@@ -624,7 +636,7 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr ADRC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr ADRC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

@@ -82,11 +82,10 @@ CLANG_CXXFLAGS = CXXFLAGS_COMMON .. CXXFLAGS_CLANG
 CLANG_WARNINGS = WARNINGS_COMMON .. " " .. WARNINGS_CLANG
 -- The main suite's on clang (tests/Tupfile.lua, clang-tests/Tupfile.lua). Its consteval designs
 -- exceed clang's default budget (.clangd matches). Product sketches must not: examples build at
--- the default, and tools/clang_budget_check.sh checks them. -fno-finite-math-only because these
--- tests spell NaN and Inf as numeric_limits constants, which clang folds to poison under
--- finite-math-only (a NaN the design then never sees). tests/damp_backend keeps the flag and
--- checks data that arrives at run time, which is what firmware sees.
-CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000 -fno-finite-math-only"
+-- the default, and tools/clang_budget_check.sh checks them. Every runner builds with -ffast-math,
+-- finite-math-only included, as the host build and firmware do: the tests build their NaN and Inf
+-- from bits at run time (tests/nonfinite.hpp), and the library holds no NaN or Inf constant.
+CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000"
 
 LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
 -- example_drive_governor --live needs Winsock (and joy optional); unused on other exes

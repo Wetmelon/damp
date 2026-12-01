@@ -28,11 +28,13 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
@@ -172,6 +174,9 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
     }
 }
 
+/** @brief The options design::eso takes: none. */
+using eso_options = option_set<>;
+
 } // namespace detail
 
 /**
@@ -201,14 +206,16 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
  * the continuous ESO, whose poles 1 − ω_o T_s leave the unit circle for ω_o T_s > 2, these
  * poles stay at e^{−ω_o T_s} for any ω_o T_s.
  *
- * Requires wo > 0 and a finite b0, else refused with invalid_parameter. The observer never
- * divides by b0: a negative b0 is a reverse-acting plant, and b0 = 0 with u = 0 is a plain
- * differentiator of y. Also refused with invalid_parameter: an ω_o T_s below eps of T (the
- * observer would never correct) and gains that do not fit in T. A Ts that is not finite and
- * positive is refused with invalid_sample_time.
+ * A Ts that is not finite and positive is refused first, with invalid_sample_time, as every
+ * design refuses one. Then it requires wo > 0 and a finite b0, else refused with
+ * invalid_parameter. The observer never divides by b0: a negative b0 is a reverse-acting plant
+ * (design::adrc takes one too), and b0 = 0 with u = 0 is a plain differentiator of y. Also refused
+ * with invalid_parameter: an ω_o T_s below eps of T (the observer would never correct) and gains
+ * that do not fit in T.
  *
  * @param gains The observer bandwidth ω_o [rad/s] and the plant high-frequency gain b₀
  * @param Ts    [s] Sample time of the runtime (> 0)
+ * @param opts  None: an option does not compile
  *
  * @return ESOResult with β, Φ, Γ and L
  *
@@ -217,18 +224,20 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  * @see design::adrc — this observer plus a PD law that cancels f̂
  */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts) {
+template<size_t NX, typename T, typename... Opts>
+[[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
+    detail::eso_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
 
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
+    }
     const T    wo = gains.wo;
     const T    b0 = gains.b0;
     const bool ok = damp::finite_positive(wo) && damp::isfinite(b0);
     if (!ok) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_parameter);
-    }
-    if (!damp::finite_positive(Ts)) {
-        return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
 
     ColVec<NX + 1, T> beta{};
@@ -265,7 +274,7 @@ template<size_t NX, typename T>
 
 namespace detail {
 
-/** @brief Where an ESO keeps its maps: in the object, any value at run time. */
+/** @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
 template<size_t NX, typename T>
 struct HeldEso {
     static constexpr bool constant = false; ///< The matrices are members
@@ -275,13 +284,13 @@ struct HeldEso {
 };
 
 /**
- * @brief An ESO's maps as constants of the type: the chain of integrators' zeros and ones cost nothing.
+ * @brief A `constexpr` ESO design's maps in the runtime's scalar: what the stores of its Law and its
+ *        ::Constant take their structure from
  *
  * @tparam Res design::eso's result, or a design that has one in `.as_eso()` (design::adrc), `constexpr`
  */
 template<const auto& Res, typename T>
-struct ConstantEso {
-    static constexpr bool constant = true;               ///< The matrices are constants of the type
+struct EsoMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto filter = [] {
         if constexpr (requires { design.as_eso(); }) {
@@ -290,12 +299,38 @@ struct ConstantEso {
             return design;
         }
     }(); ///< The observer's half of it
-    static constexpr auto kPhi = filter.Phi;     ///< Φ
-    static constexpr auto kGamma = filter.Gamma; ///< Γ
-    static constexpr auto kL = filter.L;         ///< L
-    using Phi = ConstMatrix<kPhi>;               ///< Φ
-    using Gamma = ConstMatrix<kGamma>;           ///< Γ
-    using L = ConstMatrix<kL>;                   ///< L
+    static constexpr size_t          N = decltype(filter.Phi)::rows(); ///< The observer's states
+    static constexpr auto            kPhi = filter.Phi;                ///< Φ
+    static constexpr Matrix<N, 1, T> kGamma = filter.Gamma;            ///< Γ
+    static constexpr Matrix<N, 1, T> kL = filter.L;                    ///< L
+};
+
+/**
+ * @brief An ESO's maps on the design's nonzeros, as members: Law<kRes, T>'s store. The chain of
+ *        integrators' zeros are no code and no storage, and set_gains keeps them.
+ */
+template<const auto& Res, typename T>
+struct MaskedEso : EsoMatrices<Res, T> {
+    using Matrices = EsoMatrices<Res, T>;     ///< The design's maps
+    static constexpr bool constant = false;   ///< The values are members
+    using Phi = MaskedOf<Matrices::kPhi>;     ///< Φ
+    using Gamma = MaskedOf<Matrices::kGamma>; ///< Γ
+    using L = MaskedOf<Matrices::kL>;         ///< L
+};
+
+/**
+ * @brief An ESO's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's
+ *        store. The chain of integrators' zeros are no code, its ones no multiply.
+ *
+ * @tparam Res design::eso's result, or a design that has one in `.as_eso()` (design::adrc), `constexpr`
+ */
+template<const auto& Res, typename T>
+struct ConstantEso : EsoMatrices<Res, T> {
+    using Matrices = EsoMatrices<Res, T>;           ///< The design's maps
+    static constexpr bool constant = true;          ///< The matrices are constants of the type
+    using Phi = ConstantMasked<Matrices::kPhi>;     ///< Φ
+    using Gamma = ConstantMasked<Matrices::kGamma>; ///< Γ
+    using L = ConstantMasked<Matrices::kL>;         ///< L
 };
 
 } // namespace detail
@@ -309,7 +344,8 @@ struct ConstantEso {
  *
  * Same verbs as the other estimators. predict(u) advances the state one period with the
  * input the plant holds over it; call it alone through a missed sample. update(y) corrects
- * the state without advancing time. step(y, u) is the fused tick: u is the input applied over
+ * the state without advancing time, and last_status() says whether it took the reading: one that
+ * is not finite, or any on an ESO that is not valid(), is refused and the state left as it was. step(y, u) is the fused tick: u is the input applied over
  * the last period, then y corrects.
  *
  * Low-latency ISR: update(y), compute and write the command, back_calculate(u_sat), predict().
@@ -327,21 +363,27 @@ class ESO {
     template<size_t, typename, typename>
     friend class ESO;
 
-    [[no_unique_address]] typename Store::Phi   Phi_{};                  ///< ZOH state map
-    [[no_unique_address]] typename Store::Gamma Gamma_{};                ///< ZOH input map
-    [[no_unique_address]] typename Store::L     L_{};                    ///< Current-estimator gain
-    ColVec<NX + 1, T>                           z_{};                    ///< ESO state: [ŷ, ŷ̇, …, f̂]
-    T                                           u_prev_{T{0}};           ///< Last applied command (post-saturation)
-    bool                                        valid_{Store::constant}; ///< A successful discrete (Ts > 0) design
+    [[no_unique_address]] typename Store::Phi   Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] typename Store::Gamma Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] typename Store::L     L_{};                           ///< Current-estimator gain
+    ColVec<NX + 1, T>                           z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    T                                           u_prev_{T{0}};                  ///< Last applied command (post-saturation)
+    UpdateStatus                                last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                                        valid_{Store::constant};        ///< A successful discrete (Ts > 0) design
 
-    /** @brief The matrix a map holds: itself, or the one a ConstMatrix names. */
-    template<typename M>
-    [[nodiscard]] static constexpr const auto& held_map(const M& m) {
-        if constexpr (requires { typename M::Stored; }) {
-            return static_cast<const typename M::Stored&>(m);
-        } else {
-            return m;
-        }
+    /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
+    [[nodiscard]] static constexpr bool admits(const design::ESOResult<NX, T>& result) {
+        return detail::store_admits<typename Store::Phi>(result.Phi) && detail::store_admits<typename Store::Gamma>(Matrix<NX + 1, 1, T>(result.Gamma))
+            && detail::store_admits<typename Store::L>(Matrix<NX + 1, 1, T>(result.L));
+    }
+
+    /** @brief @p result's maps into the stores, which admits() has checked they fit. */
+    constexpr void install(const design::ESOResult<NX, T>& result)
+        requires(!Store::constant)
+    {
+        Phi_ = typename Store::Phi(result.Phi);
+        Gamma_ = typename Store::Gamma(Matrix<NX + 1, 1, T>(result.Gamma));
+        L_ = typename Store::L(Matrix<NX + 1, 1, T>(result.L));
     }
 
 public:
@@ -349,7 +391,7 @@ public:
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
     template<typename U>
-        requires(!damp::is_same_v<U, T> && !Store::constant)
+        requires(!damp::is_same_v<U, T>)
     constexpr ESO(const design::ESOResult<NX, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : ESO(result.template as<T>()) {}
 
@@ -357,28 +399,40 @@ public:
      * @brief From the design result, which carries the sample time.
      *
      * A failed design, or one whose Ts is not finite and positive, is ill-formed under constant
-     * evaluation; at run time it leaves the observer invalid (valid() false, state held).
+     * evaluation; at run time it leaves the observer invalid (valid() false, state held). On a
+     * `constexpr` design's Law<kRes, T> the maps hold the design's nonzeros; on its ::Constant they
+     * are the type's, and nothing is taken.
      */
     constexpr ESO(const design::ESOResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        requires(!Store::constant)
-        : Phi_(result.Phi),
-          Gamma_(result.Gamma),
-          L_(result.L),
-          valid_(result.success && damp::finite_positive(result.Ts)) {
+        : valid_(result.success && damp::finite_positive(result.Ts)) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
+        if constexpr (detail::is_masked_matrix<typename Store::Phi> && !Store::constant) {
+            if (valid_ && !admits(result)) {
+                valid_ = false;
+                if (damp::is_constant_evaluated()) {
+                    detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a map the Law's store has no place for
+                }
+            }
+            if (valid_) {
+                install(result);
+            }
+        } else if constexpr (!Store::constant) {
+            install(result);
+        }
     }
 
-    /** @brief The same observer, with its state, in another scalar (or off a Law's constant maps, onto members). */
+    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Constant onto dense members. */
     template<typename U, typename S>
-        requires(!Store::constant)
+        requires(damp::is_same_v<Store, detail::HeldEso<NX, T>>)
     constexpr ESO(const ESO<NX, U, S>& other)
-        : Phi_(held_map(other.Phi_).template as<T>()),
-          Gamma_(held_map(other.Gamma_).template as<T>()),
-          L_(held_map(other.L_).template as<T>()),
+        : Phi_(detail::dense_of(other.Phi_).template as<T>()),
+          Gamma_(detail::dense_of(other.Gamma_).template as<T>()),
+          L_(detail::dense_of(other.L_).template as<T>()),
           z_(other.z_.template as<T>()),
           u_prev_(static_cast<T>(other.u_prev_)),
+          last_status_(other.last_status_),
           valid_(other.valid_) {}
 
     /** @brief Time update with the input the plant holds over the period: ẑ ← Φ ẑ + Γ u. */
@@ -392,16 +446,48 @@ public:
     /** @brief Time update with the last applied input (back_calculate or the last predict's u). */
     constexpr void predict() {
         if (valid_) {
-            z_ = ColVec<NX + 1, T>((Phi_ * z_) + (Gamma_ * ColVec<1, T>(u_prev_)));
+            z_ = ColVec<NX + 1, T>((Phi_ * z_) + (Gamma_ * ColVec<1, T>{u_prev_}));
         }
     }
 
-    /** @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀). Does not advance time. */
+    /**
+     * @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀). Does not advance time.
+     *
+     * Refused, the state left as it was, on an ESO that is not valid() and for an innovation that
+     * is not finite (a NaN or ±Inf reading): last_status() says which happened.
+     */
     constexpr void update(const ColVec<1, T>& y) {
-        if (valid_) {
-            const T innovation = y[0] - z_[0];
-            z_ = ColVec<NX + 1, T>(z_ + (L_ * ColVec<1, T>(innovation)));
+        const T innovation = y[0] - z_[0];
+        if (!valid_ || !damp::isfinite(innovation)) {
+            last_status_ = UpdateStatus::refused; // the state stays where predict left it
+            return;
         }
+        z_ = ColVec<NX + 1, T>(z_ + (L_ * ColVec<1, T>{innovation}));
+        last_status_ = UpdateStatus::ok;
+    }
+
+    /** @brief What the last measurement update did: taken, or refused (an ESO that is not valid(), a reading that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /**
+     * @brief Install a redesign of the same order: Φ, Γ and L of @p result (any scalar), a new ω_o
+     *        or b₀
+     *
+     * The state and the held input stay. Refused (false, nothing changed) for a failed or
+     * continuous design, an entry that is not finite, and on a `constexpr` design's Law<kRes, T>
+     * a nonzero where its design has an exact 0 (the chain of integrators keeps its zeros on any
+     * ω_o and b₀ at the same Ts). Law<kRes, T>::Constant has no set_gains.
+     */
+    template<typename U>
+        requires(!Store::constant)
+    [[nodiscard]] constexpr bool set_gains(const design::ESOResult<NX, U>& result) {
+        const auto r = result.template as<T>();
+        if (!r.success || !damp::finite_positive(r.Ts) || !admits(r)) {
+            return false;
+        }
+        install(r);
+        valid_ = true;
+        return true;
     }
 
     /**
@@ -445,13 +531,14 @@ public:
     /** @brief Command the ESO used last tick (post-back_calculate if you called it). */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
-    /** @brief Zero the state and the held input. */
+    /** @brief Zero the state and the held input, and forget the last status. */
     constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
 
-    /** @brief Start from @p z0 with no held input: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
+    /** @brief Start from @p z0 with no held input and the last status forgotten: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         z_ = z0;
         u_prev_ = T{0};
+        last_status_ = UpdateStatus::ok;
     }
 };
 
@@ -465,11 +552,12 @@ namespace detail {
 template<const auto& Res, typename T, typename R = detail::design_t<Res>>
 struct eso_runtime {};
 
-/** @brief design::eso: with members, or on its constants. */
+/** @brief design::eso: on dense members, or on the design's nonzeros. */
 template<const auto& Res, typename T, size_t NX, typename U>
 struct eso_runtime<Res, T, design::ESOResult<NX, U>> {
-    using type = ESO<NX, T>;                              ///< With members
-    using on_constants = ESO<NX, T, ConstantEso<Res, T>>; ///< On the design's constants
+    using type = ESO<NX, T>;                              ///< On dense members
+    using masked = ESO<NX, T, MaskedEso<Res, T>>;         ///< On the design's nonzeros, as members
+    using on_constants = ESO<NX, T, ConstantEso<Res, T>>; ///< On the design's nonzeros, as constants of the type
 };
 
 /** @brief An ESO design. */
@@ -478,25 +566,52 @@ concept eso_design = requires { typename eso_runtime<Res, T>::type; };
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a design::eso initialized at start-up: the ESO it runs as. A runtime of the same shape assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of a design::eso initialized at start-up: derived from the ESO it runs as on
+ *        dense members, its ::Dense. A runtime of the same shape assigned replaces it; its
+ *        ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::eso_design<Res, T>
 struct Law<Res, T> : detail::eso_runtime<Res, T>::type {
-    using Runtime = detail::eso_runtime<Res, T>::type; ///< The runtime the design runs as
+    using Dense = detail::eso_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
+    using Constant = detail::StartUpConstant<Res>;   ///< Refused where it is used: maps made at start-up are not constants of a type
 
     /** @brief The design's observer. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
-/** @brief Law<kRes, T> of a `constexpr` design::eso: the same ESO on the design's matrices as constants of the type. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` design::eso: the ESO on the nonzeros of the design's Φ, Γ
+ *        and L, as members, which set_gains replaces within that structure
+ *
+ * The chain of integrators' zeros are no code and no storage. `Law<kRes, T>::Constant` holds the
+ * same nonzeros as constants of the type, its ones no multiply; `Law<kRes, T>::Dense` is the ESO on
+ * dense members. A failed or continuous design does not compile wherever the Law is declared, and
+ * nothing is assigned to it.
+ */
 template<const auto& Res, typename T>
     requires(detail::eso_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::eso_runtime<Res, T>::on_constants {
-    using Runtime = detail::eso_runtime<Res, T>::type; ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::eso_runtime<Res, T>::masked {
+    using Base = detail::eso_runtime<Res, T>::masked;                                              ///< The ESO on the design's nonzeros, as members
+    using Constant = detail::ConstantLaw<Res, typename detail::eso_runtime<Res, T>::on_constants>; ///< The same structure, the nonzeros constants of the type
+    using Dense = detail::eso_runtime<Res, T>::type;                                               ///< The ESO on dense members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+
+    /** @brief The design's observer. */
+    constexpr Law() : Base{Res} {}
+
+    /** @brief Nothing replaces the design's structure: new maps are a set_gains. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
+    constexpr Law& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr ESO design's, on its nonzeros: retune it with set_gains(res), which keeps its zeros. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
 } // namespace damp

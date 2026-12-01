@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
@@ -37,8 +38,10 @@
 #include "damp/systems/state_space.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 // ============================================================================
 // Conformance: every runtime pinned to its taxonomy role. API drift on any of
@@ -74,9 +77,9 @@ using LqiLaw = LQI<2, 1, 1, double, 1>;                                         
 using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                              // design::state_feedback with a KalmanNoise
 using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                      // design::state_feedback with a KalmanNoise, one tracked output
 using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                         // design::state_feedback with a KalmanNoise and an IntegralAction
-using OflqgLaw = OFLQG<2, 1, 1, 1, double, LoadFilter>;                                                        // design::state_feedback with a KalmanNoise and a disturbance spec, one controlled output
+using OflqgLaw = OFLQG<2, 1, 1, 1, double, LoadFilter>;                                                        // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
 using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                                 // design::mpc with TrackedOutputs{}: NH defaults to every output
-using OfmpcLaw = OFMPC<2, 1, 1, 10, 4, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance spec
+using OfmpcLaw = OFMPC<2, 1, 1, 10, 4, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);   // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);   // m = x
@@ -172,11 +175,11 @@ static_assert(requires(const KalmanFilter<2, 1, 1, double, 2, 1>& f) {
 static_assert(StateEstimator<FixedGainObserver<2, 1, 1, double>, 2, 1, 1, double>);    // fixed gain
 static_assert(StateEstimator<FixedGainObserver<3, 1, 1, double, 1>, 3, 1, 1, double>); // fixed gain, anchored
 static_assert(StateEstimator<MHE<1, 1, 1, 4, double>, 1, 1, 1, double>);
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);         // a StateLimits on one state
-static_assert(StateEstimator<ReducedOrderObserver<3, 1, double>, 3, 1, 1, double>); // reduced order
-static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                     // 1st-order plant, z = [ŷ, f̂]
-static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                     // 2nd-order plant, z = [ŷ, ẏ, f̂]
-struct ConstantVelocityModel {                                                      // ẋ = [v, 0]
+static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);             // a StateLimits on one state
+static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 0, 0, 0, 0, 1>, 2, 1, 1, double>); // offset-free: the estimate [x; d]
+static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                         // 1st-order plant, z = [ŷ, f̂]
+static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                         // 2nd-order plant, z = [ŷ, ẏ, f̂]
+struct ConstantVelocityModel {                                                          // ẋ = [v, 0]
     [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 static_assert(!StateEstimator<ExtendedKalmanFilter<ConstantVelocityModel, double>, 2, 1, 1, double>); // update(h, y, R): no step
@@ -243,7 +246,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     }
 
     SUBCASE("FixedGainObserver") {
-        const auto ld = design::place_observer(sys, {0.5, 0.6});
+        const auto ld = design::observer(sys, {0.5, 0.6});
         REQUIRE(ld.success);
         FixedGainObserver<2, 1, 1, double> fused{ld};
         FixedGainObserver<2, 1, 1, double> manual{ld};
@@ -253,8 +256,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
             const auto      xf = fused.step(y, u);
             manual.predict(u);
             manual.update(y, u);
-            CHECK(xf(0) == doctest::Approx(manual.state()(0)).epsilon(1e-15)); // two inlined copies: a few ulps, not bit for bit
-            CHECK(xf(1) == doctest::Approx(manual.state()(1)).epsilon(1e-15));
+            CHECK(within_ulps(xf, manual.state(), 64.0, 1.0)); // step and predict then update: two inlined copies, to rounding
             CHECK(xf(0) == fused.state()(0));
         }
     }

@@ -210,7 +210,7 @@ slices of a single output.
 | $`F`$ | $`R = 1`$ | Unit control effort |
 
 4. Law: $`u = -K x`$, the regulator about the origin: `LQR::step(x)`.
-5. The sketch runs `Law<lqr_d, float>`, the design's LQR with its gains as constants of the type; the SIL runs `Law<lqr_d, double>`. Same $`K`$ source.
+5. The sketch runs `Law<lqr_d, float>`, the design's LQR with $`K`$'s nonzeros as members, which `set_gains` retunes (`Law<lqr_d, float>::Constant` folds them into the tick); the SIL runs `Law<lqr_d, double>`. Same $`K`$ source.
 
 Tuning tip: raise $`Q_{33}`$ (angle) for stiffer upright recovery; raise $`R`$ if force saturates.
 

@@ -37,6 +37,41 @@
 
 namespace damp {
 
+namespace detail {
+
+/**
+ * @brief One end of a box in scalar U
+ *
+ * A finite end at or beyond max()/4 in T is unbounded and becomes ±max() of U, and so does a
+ * finite end past the range of a narrower U: a plain cast of either to float would overflow, which
+ * is undefined. A NaN or ±Inf end stays one, for Bounds::valid or a QP solve to refuse: it is
+ * read by its bits before a comparison -ffast-math may fold.
+ *
+ * The one conversion of a bound to another scalar: Bounds::as end by end, and
+ * design::detail::convert_bounds on the bounds of a QP's rows (ActionGovernor::as, and as<U>() of
+ * the MPC, MHE and invariant-set results).
+ */
+template<typename U, typename T>
+[[nodiscard]] constexpr U bound_as(T v) {
+    if (!damp::isfinite(v)) {
+        return static_cast<U>(v);
+    }
+    constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
+    if (v >= unbounded) {
+        return damp::numeric_limits<U>::max();
+    }
+    if (v <= -unbounded) {
+        return -damp::numeric_limits<U>::max();
+    }
+    if constexpr (damp::numeric_limits<U>::max_exponent < damp::numeric_limits<T>::max_exponent) {
+        constexpr T widest = static_cast<T>(damp::numeric_limits<U>::max()); // U is narrower: its range fits in T
+        return static_cast<U>(damp::clamp(v, -widest, widest));
+    }
+    return static_cast<U>(v);
+}
+
+} // namespace detail
+
 /**
  * @brief A per-channel closed-interval box constraint.
  *
@@ -112,38 +147,19 @@ struct Bounds {
     }
 
     /**
-     * @brief The same box in scalar type U. A finite end at or beyond max()/4 in T is unbounded and
-     * becomes ±max() of U, and so does a finite end past the range of a narrower U: a plain cast
-     * of either to float would overflow. A NaN or ±Inf end stays one, for valid() to refuse.
+     * @brief The same box in scalar type U, end by end (detail::bound_as). A finite end at or beyond
+     * max()/4 in T is unbounded and becomes ±max() of U, and so does a finite end past the range of a
+     * narrower U: a plain cast of either to float would overflow. A NaN or ±Inf end stays one, for
+     * valid() to refuse.
      */
     template<typename U>
     [[nodiscard]] constexpr Bounds<N, U> as() const {
         Bounds<N, U> out{};
         for (size_t i = 0; i < N; ++i) {
-            out.lower(i) = convert_end<U>(lower(i));
-            out.upper(i) = convert_end<U>(upper(i));
+            out.lower(i) = detail::bound_as<U>(lower(i));
+            out.upper(i) = detail::bound_as<U>(upper(i));
         }
         return out;
-    }
-
-private:
-    template<typename U>
-    [[nodiscard]] static constexpr U convert_end(T v) {
-        if (!damp::isfinite(v)) {
-            return static_cast<U>(v); // a NaN or ±Inf end stays one, for valid() to refuse, read before a comparison -ffast-math may fold
-        }
-        constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
-        if (v >= unbounded) {
-            return damp::numeric_limits<U>::max();
-        }
-        if (v <= -unbounded) {
-            return -damp::numeric_limits<U>::max();
-        }
-        if constexpr (damp::numeric_limits<U>::max_exponent < damp::numeric_limits<T>::max_exponent) {
-            constexpr T widest = static_cast<T>(damp::numeric_limits<U>::max()); // U is narrower: its range fits in T
-            return static_cast<U>(damp::clamp(v, -widest, widest));
-        }
-        return static_cast<U>(v);
     }
 };
 
@@ -227,6 +243,49 @@ struct DemandLimit {
 };
 
 namespace detail {
+
+/**
+ * @brief The move a rate allows over @p h seconds, @p rate·h: an end of an InputRateLimits, in u's
+ *        units per second, as the bound on one tick's move
+ *
+ * The one conversion of a rate into a move: the LQ laws and the MPC take it at their T_s (an MPC's
+ * Δu rows too), a SISO law at its T_s or at step(r, y, dt)'s dt (detail::SisoCommand), and a
+ * SlewLimiter at its dt.
+ *
+ * An unbounded end, at or past max()/4 as Bounds::as reads one (∓max() left out), stays as it is
+ * over any period. A finite end whose product would reach max()/4 is unbounded too, ±max(): it is
+ * compared with (max()/4)/h before the product is formed, and only for h > 1, below which the
+ * product is smaller than the rate. No product overflows, so none is an Inf under
+ * -ffinite-math-only, whatever T_s or dt. An @p h that is not finite and positive allows no move,
+ * 0: no time has passed (a PIDController with no fixed period ticked by step(r, y)); its
+ * step(r, y, dt) holds on such a dt before it asks.
+ */
+template<typename T>
+[[nodiscard]] constexpr T move_bound(T rate, T h) {
+    constexpr T widest = damp::numeric_limits<T>::max();
+    constexpr T unbounded = widest / T{4};
+    if (rate >= unbounded || rate <= -unbounded) {
+        return rate;
+    }
+    if (!damp::finite_positive(h)) {
+        return T{0};
+    }
+    if (h > T{1} && damp::abs(rate) >= unbounded / h) {
+        return (rate > T{0}) ? widest : -widest;
+    }
+    return rate * h;
+}
+
+/** @brief The box of the moves a rate box @p rate, per second, allows over @p h seconds: move_bound end by end. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Bounds<N, T> move_box(const Bounds<N, T>& rate, T h) {
+    Bounds<N, T> out{};
+    for (size_t i = 0; i < N; ++i) {
+        out.lower(i) = move_bound(rate.lower(i), h);
+        out.upper(i) = move_bound(rate.upper(i), h);
+    }
+    return out;
+}
 
 /**
  * @brief A DemandLimit as a law holds it: one flag per term of the gain, the plant states then the

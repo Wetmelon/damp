@@ -14,6 +14,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
@@ -175,25 +176,28 @@ namespace design {
 
 /**
  * @struct PIDLimits
- * @brief The limits of a PID law: on its command and on its integral term
+ * @brief The limits of a PID law: on its command, on the command's move and on its integral term
  *
  * Unbounded by default. design::pid sets the ones a law starts with from its options (InputLimits,
- * AntiWindup::limits), and the law reads and changes them at run time with PIDController::limits
- * and PIDController::set_limits.
+ * InputRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
+ * PIDController::limits and PIDController::set_limits.
  *
- * @p integral clamps the integral term I, which enters u with unit gain, so it is in u's units.
- * That differs from StateFeedbackLimits::integral, which bounds the LQ integrators ξ ≈ ∫e dt in
- * the units of e times seconds.
+ * @p input_rate bounds the command's rate, in u's units per second, as StateFeedbackLimits'
+ * does: each tick's move u_k − u_{k−1} is at most input_rate·T_s, or input_rate·dt on
+ * step(r, y, dt). @p integral clamps the integral term I, which enters u with unit gain, so it is in u's
+ * units. That differs from StateFeedbackLimits::integral, which bounds the LQ integrators ξ ≈ ∫e dt
+ * in the units of e times seconds.
  */
 template<typename T = double>
 struct PIDLimits {
-    Bounds<1, T> input{};    ///< The command u [lower, upper]
-    Bounds<1, T> integral{}; ///< The integral term I, in u's units
+    Bounds<1, T> input{};      ///< The command u [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
+    Bounds<1, T> integral{};   ///< The integral term I, in u's units
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PIDLimits<U> as() const {
-        return PIDLimits<U>{input.template as<U>(), integral.template as<U>()};
+        return PIDLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>(), .integral = integral.template as<U>()};
     }
 };
 
@@ -450,9 +454,9 @@ using ::damp::detail::pid_gain_set;
  * | track(u, r, y), track(u, r, y, dt) | in place of each step while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | a clamp after the law: the input the plant received |
  * | gains(), set_gains(g) | the continuous gains in force (design::PIDGains); change them at run time |
- * | limits(), set_limits(lim) | the command's and the integral's limits (design::PIDLimits); change them at run time |
+ * | limits(), set_limits(lim) | the command's, its move's and the integral's limits (design::PIDLimits); change them at run time |
  * | integral(), derivative(), set_integral(v) | the integral term I and the filtered derivative D, both in u's units |
- * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear I and D |
+ * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear I, D and the last command |
  *
  * Control law, at T_s or at dt in its place:
  * @f[
@@ -461,9 +465,14 @@ using ::damp::detail::pid_gain_set;
  *   u = \mathrm{sat}\big(K_p(b r - y) + I + D\big)
  * @f]
  * The first tick seeds Δ with zero (no derivative kick). The integral is clamped into
- * limits().integral, the command into limits().input, and the integral holds against that clamp
- * (it gives back what the tick added, up to what the clamp cut off: conditional integration), or
- * with a tracking time T_t > 0 unwinds by back-calculation, ΔI = min(T_s/T_t, 1)·(u − u_unsat).
+ * limits().integral, the command's move from the last one into limits().input_rate·T_s, then the
+ * command into limits().input, and the integral holds against those clamps (it gives back what
+ * the tick added, up to what they cut off: conditional integration), or with a tracking time
+ * T_t > 0 unwinds by back-calculation, ΔI = min(T_s/T_t, 1)·(u − u_unsat). The move is from the
+ * law's share of the input applied last tick: its last command, or u_sat − u_ff after a
+ * back_calculate, or the u a track handed over from (0 after construction and reset). The move
+ * limit is a rate, in u's units per second: the move is at most input_rate·T_s on step(r, y), and
+ * input_rate·dt on step(r, y, dt).
  * The fixed-rate tick divides by nothing: its coefficients are computed when the gains are set,
  * and 1/T_t with them. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative,
  * and none without one.
@@ -483,9 +492,9 @@ using ::damp::detail::pid_gain_set;
  * While another source drives the plant (an operator, another law), track(u, r, y) takes the
  * place of step(r, y): the tick's derivative memory, then the integral preloaded so that
  * step(r, y) at this r and y returns u clamped into the input limits, and u recorded as the
- * command applied. There is no mode: the law tracks for as long as the caller calls track, and the
- * first step after it hands over. A P or a PD has nothing to preload; track keeps its derivative
- * memory current, so the first step has no kick.
+ * command applied, the base of the first move. There is no mode: the law tracks for as long as
+ * the caller calls track, and the first step after it hands over. A P or a PD has nothing to
+ * preload; track keeps its derivative memory current, so the first step has no kick.
  *
  * @code
  * constinit auto c = PIDController{
@@ -495,7 +504,7 @@ using ::damp::detail::pid_gain_set;
  *
  * A law only ever ticked by step(r, y, dt) needs no T_s: default-construct it and set_gains,
  * set_limits. Its step(r, y) then has no period to integrate or differentiate over: the
- * integral and the derivative hold.
+ * integral and the derivative hold, and a bounded move limit allows no move.
  *
  * Angle input: pass r′ = y + wrap_pi(r − y), the reference nearest the measurement,
  * `pid.step(y + wrap_pi(r - y), y)`, so P and I see the short-way error. With c ≠ 1
@@ -539,7 +548,7 @@ public:
      * `PIController c = design::pid(model, Ts, rule).as<float>();`
      */
     constexpr PIDController(const design::PIDResult<T>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : u_lim_(r.limits.input), i_(integral_within(r.limits.integral)) {
+        : cmd_(r.limits.input, r.limits.input_rate), i_(integral_within(r.limits.integral)) {
         if (!r.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -549,7 +558,7 @@ public:
         if (!damp::finite_positive(r.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = r.success && damp::finite_positive(r.Ts) && r.limits.input.valid() && r.limits.integral.valid() && take(r.gains, r.Ts);
+        valid_ = r.success && damp::finite_positive(r.Ts) && cmd_.valid() && r.limits.integral.valid() && take(r.gains, r.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a non-finite gain, Tf or tracking_time below 0, or a limit that is not a box
         }
@@ -566,8 +575,7 @@ public:
     template<typename U, PIDMode M, typename G>
         requires(kHeld && detail::pid_mode_covers(Mode, M))
     constexpr explicit PIDController(const PIDController<U, M, G>& o)
-        : u_lim_(o.u_lim_.template as<T>()),
-          u_cmd_(static_cast<T>(o.u_cmd_)),
+        : cmd_(o.cmd_),
           h_(static_cast<T>(o.h_)),
           i_(integral_within(o.limits().integral.template as<T>())) {
         using From = PIDController<U, M, G>;
@@ -600,7 +608,7 @@ public:
      * Kᵢ·dt and the derivative's coefficients for this dt, one reciprocal 1/(dt + T_f) shared by
      * both (none without a derivative). A @p dt that is not finite and positive holds the state
      * and returns the last command; a back_calculate after it is a no-op. A back_calculate after
-     * a measured tick charges that tick's dt.
+     * a measured tick charges that tick's dt. The move is clamped into limits().input_rate·dt.
      */
     [[nodiscard]] constexpr T step(T r, T y, T dt) {
         if (!valid_) {
@@ -608,7 +616,7 @@ public:
         }
         if (!damp::finite_positive(dt)) {
             h_ = T{0};
-            return u_cmd_;
+            return cmd_.last();
         }
         return tick(r, y, ki_per(dt, false), derivative_at(dt), dt);
     }
@@ -620,8 +628,8 @@ public:
      * step(@p r, @p y) at this same r and y returns @p u clamped into the input limits (the
      * setpoint weight b included), then clamped into the integral limits, which leaves the command
      * short of u by what that clamp took. @p u is recorded as the command applied, so a
-     * back_calculate of it finds no excess. A P or a PD has nothing to preload: its derivative
-     * memory is kept current, so the first step has no kick.
+     * back_calculate of it finds no excess, and the first step's move is from it. A P or a PD has
+     * nothing to preload: its derivative memory is kept current, so the first step has no kick.
      */
     constexpr void track(T u, T r, T y) {
         if (!valid_) {
@@ -642,7 +650,7 @@ public:
         }
         if (!damp::finite_positive(dt)) {
             h_ = T{0};
-            u_cmd_ = u;
+            cmd_.hand_over(u);
             return;
         }
         follow(u, r, y, ki_per(dt, false), derivative_at(dt), dt);
@@ -650,29 +658,29 @@ public:
 
     /**
      * @brief Anti-windup after a downstream clamp: the integral holds against the excess
-     *        u_sat − (u + u_ff), or with a tracking time unwinds by min(h/T_t, 1) of it
+     *        u_sat − (u + u_ff), or with a tracking time unwinds by min(h/T_t, 1) of it, and the
+     *        next move is from u_sat − u_ff
      *
      * Call after the stage that clamps the summed command, in the same tick as step(): @p u_sat
      * is what the plant received, @p u_ff whatever was added to this law's command before the
      * clamp, u the command step() returned (@ref last_command) and h that tick's period, T_s or
      * the measured dt. With T_t = 0 the integral gives back what the last tick added, up to the
-     * excess. A P or a PD has nothing to wind up: a no-op.
+     * excess. The move limit's next box is about u_sat − u_ff, the law's share of what went out.
+     * A P or a PD has nothing to wind up: it records only that.
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if constexpr (kI) {
             if (valid_) {
-                wind_back(u_sat, u_cmd_ + u_ff);
+                wind_back(u_sat, cmd_.last() + u_ff);
             }
-        } else {
-            static_cast<void>(u_sat);
-            static_cast<void>(u_ff);
         }
+        cmd_.applied(u_sat, u_ff);
     }
 
     /** @brief The command the last step() returned, or the input the last track() recorded. */
-    [[nodiscard]] constexpr T last_command() const { return u_cmd_; }
+    [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief Clear the integral, the derivative and the last command; keeps the gains and the limits. */
+    /** @brief Clear the integral, the derivative and the last command, the next move's base 0; keeps the gains and the limits. */
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
@@ -683,7 +691,7 @@ public:
             d_.value = T{0};
             d_.first = true;
         }
-        u_cmd_ = T{0};
+        cmd_.reset();
         h_ = T{0};
     }
 
@@ -733,7 +741,8 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits (integral unbounded on a P or a PD). */
     [[nodiscard]] constexpr design::PIDLimits<T> limits() const {
         design::PIDLimits<T> lim{};
-        lim.input = u_lim_;
+        lim.input = cmd_.input();
+        lim.input_rate = cmd_.input_rate();
         if constexpr (kI) {
             lim.integral = i_.lim;
         }
@@ -743,15 +752,15 @@ public:
     /**
      * @brief Change the limits at run time; the next tick clamps into them
      *
-     * The integral is clamped into the new integral limits at once. Refused (false, nothing
-     * changed) when an end is NaN or ±Inf, or a lower end is above its upper one. A P or a PD
-     * has no integral: its integral limits are checked and not kept.
+     * The integral is clamped into the new integral limits at once, and the next move is from the
+     * last command as before. Refused (false, nothing changed) when an end is NaN or ±Inf, or a
+     * lower end is above its upper one. A P or a PD has no integral: its integral limits are
+     * checked and not kept.
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim) {
-        if (!lim.input.valid() || !lim.integral.valid()) {
+        if (!lim.integral.valid() || !cmd_.set(lim.input, lim.input_rate)) {
             return false;
         }
-        u_lim_ = Bounds<1, T>(lim.input);
         if constexpr (kI) {
             i_.lim = Bounds<1, T>(lim.integral);
             const T held = i_.value;
@@ -884,16 +893,15 @@ private:
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const T u = u_lim_.saturate(u_unsat);
+        const T u = cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
         h_ = h;
-        u_cmd_ = u;
         if constexpr (kI) {
             wind_back(u, u_unsat);
         }
         return u;
     }
 
-    /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped. */
+    /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped, and u the next move's base. */
     constexpr void follow(T u, T r, T y, T ki_h, Derivative k, T h) {
         T next = k_.Kp * ((k_.b * r) - y); // the next tick's P + D at this (r, y)
         if constexpr (kD) {
@@ -901,13 +909,13 @@ private:
             next = next + (k.a * d_.value); // Δ(c·r − y) = 0 at the next tick: D only decays
         }
         if constexpr (kI) {
-            i_.value = i_.lim.saturate(u_lim_.saturate(u) - next - (ki_h * (r - y)));
+            i_.value = i_.lim.saturate(cmd_.saturate(u) - next - (ki_h * (r - y)));
             i_.step = T{0};
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
         h_ = h;
-        u_cmd_ = u;
+        cmd_.hand_over(u);
     }
 
     /** @brief Hold I against @p u_sat − @p u_unsat (conditional integration), or with T_t > 0 unwind min(h/T_t, 1) of it. */
@@ -929,8 +937,7 @@ private:
     using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;
 
     [[no_unique_address]] GainSet  k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    Bounds<1, T>                   u_lim_{};     ///< The command's limits
-    T                              u_cmd_{T{0}}; ///< Last command step() returned, or the input track() recorded
+    detail::SisoCommand<T>         cmd_{};       ///< The command's limits and its move's, the last command step() returned or track() recorded, and the next move's base
     T                              h_{T{0}};     ///< [s] The last tick's period, which back_calculate charges (0: none)
     [[no_unique_address]] Integral i_{};         ///< The integral term: no storage on a P or a PD
     [[no_unique_address]] Deriv    d_{};         ///< The derivative term: no storage on a P or a PI
@@ -990,13 +997,13 @@ template<typename U>
 template<const auto& Res, typename T>
     requires detail::pid_design<Res>
 struct Law<Res, T> : PIDController<T> {
-    using Runtime = PIDController<T>;              ///< The runtime the design runs as: the full PID
+    using Dense = PIDController<T>;                ///< The runtime the design runs as: the full PID
     using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 namespace detail {
@@ -1044,8 +1051,8 @@ struct ConstantPIDGains {
  * spellings sit beside it:
  * - `Law<kRes, T>::Constant`: the same mode with the gains constants of the type (detail::ConstantPIDGains),
  *   in flash and folded into the tick, no RAM for them and no set_gains: frozen gains, the least RAM.
- * - `Law<kRes, T>::Runtime`: the full PIDController, which any PID design fits: a retune that adds
- *   a term (a PI becoming a PID), a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the full PIDController, which any PID design fits: a retune that adds
+ *   a term (a PI becoming a PID), a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  *   It is built from this Law too, its state carried over.
  */
 template<const auto& Res, typename T>
@@ -1054,7 +1061,7 @@ struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
     static constexpr PIDMode kMode = detail::narrowest_pid_mode(Res.gains);                                      ///< The terms the tick computes
     using Base = PIDController<T, kMode>;                                                                        ///< The runtime of the design's mode, its gains members
     using Constant = detail::ConstantLaw<Res, PIDController<T, kMode, detail::ConstantPIDGains<Res, T, kMode>>>; ///< The same mode, its gains constants of the type
-    using Runtime = PIDController<T>;                                                                            ///< The full PID, which any PID design fits
+    using Dense = PIDController<T>;                                                                              ///< The full PID, which any PID design fits
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPIDGains<Res, T, kMode>::ok, "Law<kRes, T>: a gain of the PID design is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
@@ -1066,7 +1073,7 @@ struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode its gains need: retune it with set_gains, which keeps that mode. A member a redesign assigns, or one that adds a term (a PI becoming a PID), is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode its gains need: retune it with set_gains, which keeps that mode. A member a redesign assigns, or one that adds a term (a PI becoming a PID), is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

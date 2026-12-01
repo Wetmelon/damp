@@ -80,6 +80,19 @@ TEST_SUITE("harmonic_suppression") {
             // 61st harmonic of 50 Hz = 3050 Hz > Nyquist (3 kHz).
             CHECK_FALSE(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{61}}).success);
         }
+        SUBCASE("rejects an order listed twice or out of increasing order") {
+            //! Neither was checked: two resonators at the 5th doubled its gain, and an unsorted list
+            //! took a clamp's excess from the resonators in an order nobody asked for.
+            const auto twice = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 5}});
+            const auto unsorted = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 1, 7}});
+            CHECK(twice.status == design::DesignStatus::invalid_parameter);
+            CHECK(unsorted.status == design::DesignStatus::invalid_parameter);
+            CHECK(design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{5, 7}}).success); // no fundamental: fine
+            auto edited = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::Harmonics{{1, 5, 7}});
+            edited.harmonics[2] = 5;
+            const PRController<double, 3> refused{edited};
+            CHECK_FALSE(refused.valid()); // a result edited by hand: its runtime checks the orders too
+        }
     }
 
     TEST_CASE("tracks a multi-harmonic reference to zero steady-state error") {
@@ -128,7 +141,7 @@ TEST_SUITE("harmonic_suppression") {
         REQUIRE(d.success);
         PRController<float, 2> sup(d);
         const float            u = sup.step(1.0f);
-        CHECK(std::isfinite(u));
+        CHECK(damp::isfinite(u));
     }
 
     TEST_CASE("a float bank retuned to a 1 Hz fundamental at 20 kHz stays on the double bank") {
@@ -211,7 +224,7 @@ TEST_SUITE("harmonic_suppression") {
     TEST_CASE("the fold: a bank is Kp·e plus a single-resonator PR at each harmonic, Ki/h at h·ω₀") {
         const double            w0 = 2.0 * pi * 50.0;
         const double            Ts = 1.0 / 10000.0;
-        const auto              gains = design::PRGains<double>{.Kp = 0.8, .Ki = 120.0, .w0 = w0, .wc = 6.0};
+        const auto              gains = design::PRSpec<double>{.Kp = 0.8, .Ki = 120.0, .w0 = w0, .wc = 6.0};
         PRController<double, 3> bank(design::pr(gains, Ts, design::Harmonics{{1, 5, 7}}));
         PRController<double>    first(design::pr(gains, Ts));                                                     // Kp and the fundamental
         PRController<double>    fifth(design::pr({.Kp = 0.0, .Ki = 120.0 / 5.0, .w0 = 5.0 * w0, .wc = 6.0}, Ts)); // the 5th alone

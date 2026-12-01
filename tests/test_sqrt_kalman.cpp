@@ -18,6 +18,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp" // IWYU pragma: keep (defines Law<kRes, T>::Recursive)
 #include "damp/estimation/kalman.hpp"
@@ -31,8 +32,13 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -117,18 +123,6 @@ bool same_bits(const Matrix<R, C, T>& a, const Matrix<R, C, T>& b) {
         }
     }
     return true;
-}
-
-/// A quiet NaN and +Inf made at run time: a constant can be folded away under -ffast-math.
-template<typename T>
-T runtime_nan() {
-    volatile T zero = T{0};
-    return zero / zero;
-}
-template<typename T>
-T runtime_inf() {
-    volatile T zero = T{0};
-    return T{1} / zero;
 }
 
 /**
@@ -943,15 +937,14 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         // The defaults are reset(x0, P0)'s: from there the two are one filter, to the rounding of
         // two inlined copies of the same ticks.
         plain.reset(x0, P0);
-        const auto close = [](const auto& a, const auto& b) { return gap(a, b) <= 64.0 * static_cast<double>(eps<T>()) * std::fmax(largest(a), largest(b)); };
-        CHECK(close(plain.covariance_factor(), started.covariance_factor()));
+        CHECK(within_ulps(plain.covariance_factor(), started.covariance_factor(), T{64}));
         for (int k = 0; k < 20; ++k) {
             const double       t = static_cast<double>(k);
             const ColVec<1, T> u{static_cast<T>(std::sin(0.3 * t))};
             const ColVec<1, T> y{static_cast<T>(std::cos(0.2 * t))};
             const ColVec<3, T> x_plain = plain.step(y, u);
-            REQUIRE(close(x_plain, started.step(y, u)));
-            REQUIRE(close(plain.covariance_factor(), started.covariance_factor()));
+            REQUIRE(within_ulps(x_plain, started.step(y, u), T{64}));
+            REQUIRE(within_ulps(plain.covariance_factor(), started.covariance_factor(), T{64}));
         }
     }
 
@@ -967,16 +960,15 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         static_assert(std::is_same_v<decltype(from_model), decltype(from_design)>);
         CHECK(from_design.valid());
         CHECK(from_model.valid());
-        const auto close = [](const auto& a, const auto& b) { return gap(a, b) <= 64.0 * static_cast<double>(eps<T>()) * std::fmax(largest(a), largest(b)); };
-        CHECK(close(from_model.covariance_factor(), from_design.covariance_factor()));
+        CHECK(within_ulps(from_model.covariance_factor(), from_design.covariance_factor(), T{64}));
         CHECK(same_bits(from_model.process_noise_covariance(), from_design.process_noise_covariance()));
         for (int k = 0; k < 20; ++k) {
             const double       t = static_cast<double>(k);
             const ColVec<1, T> u{static_cast<T>(std::sin(0.3 * t))};
             const ColVec<1, T> y{static_cast<T>(std::cos(0.2 * t))};
             const ColVec<3, T> x_model = from_model.step(y, u);
-            REQUIRE(close(x_model, from_design.step(y, u)));
-            REQUIRE(close(from_model.covariance_factor(), from_design.covariance_factor()));
+            REQUIRE(within_ulps(x_model, from_design.step(y, u), T{64}));
+            REQUIRE(within_ulps(from_model.covariance_factor(), from_design.covariance_factor(), T{64}));
         }
     }
 

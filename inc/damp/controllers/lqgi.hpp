@@ -7,7 +7,7 @@
 
 /**
  * @file lqgi.hpp
- * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a KalmanNoise and an IntegralAction, and LQGIResult
+ * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction, and LQGIResult
  *
  * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.process, .measurement}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is
@@ -38,7 +38,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @ingroup discrete_controllers
  * @brief Linear-quadratic Gaussian law with integral action on the measured outputs: the StateFeedback of a design with a filter and integrators
  *
- * Runs design::state_feedback with a KalmanNoise and an IntegralAction. The estimator is a FixedGainObserver with design::kalman's fixed gain
+ * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction. The estimator is a FixedGainObserver with the filter's fixed gain (design::observer's)
  * (`estimator`). xi integrates r − Ci·y on the last update's measurement; the law is
  * u = u* − K·[x̂ − x*; xi]. The tick is step(r, y), or update(y), control(r), back_calculate,
  * predict() (predict moves the filter and xi), with x* = 0 and u* = 0; feedforward from a planned trajectory (x_ref, u_ref) is control(r, x_ref, u_ref), or
@@ -48,7 +48,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * and holds the integrators against the clamp. back_calculate(u_sat) before it reports a stage
  * that clamps after the law.
  *
- * A design with an InputDelay (NRU > 0) has its filter on [x; v(k−1); …; v(k−NRU)]: predict
+ * A design with an InputDelay (NID > 0) has its filter on [x; v(k−1); …; v(k−NID)]: predict
  * shifts the applied input into the delay states. x_ref is the plant's; the delay states' reference is
  * u_ref.
  *
@@ -76,13 +76,13 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam T     Scalar
  * @tparam Est   The filter: a FixedGainObserver on the law's model, with no disturbance states
  * @tparam Store Where the matrices live (detail::HeldGains: members)
- * @tparam NRU   Input delay states per input of the filter's model (0: none)
+ * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
     requires(NI > 0 && detail::runs_filter<Est> && !detail::estimates_disturbance<Est>)
-using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NRU, NM, NDU, HO>;
+using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO>;
 
 } // namespace damp

@@ -469,7 +469,7 @@ TEST_SUITE("Analysis - Loop Summary Convenience") {
         }
 
         // Sensitivity peak should be finite and not absurdly large for this stable first-order loop.
-        CHECK(std::isfinite(summary.peak_sensitivity_db));
+        CHECK(damp::isfinite(summary.peak_sensitivity_db));
         CHECK(summary.peak_sensitivity_db < 20.0);
     }
 
@@ -743,9 +743,9 @@ TEST_SUITE("Analysis - Contour pole skip (optional FRF)") {
         CHECK(bd.points[0].omega == doctest::Approx(1.0));
         CHECK(bd.points[1].omega == doctest::Approx(10.0));
         for (const auto& pt : bd.points) {
-            CHECK(std::isfinite(pt.magnitude));
-            CHECK(std::isfinite(pt.magnitude_db));
-            CHECK(std::isfinite(pt.phase_deg));
+            CHECK(damp::isfinite(pt.magnitude));
+            CHECK(damp::isfinite(pt.magnitude_db));
+            CHECK(damp::isfinite(pt.phase_deg));
         }
     }
 
@@ -758,7 +758,7 @@ TEST_SUITE("Analysis - Contour pole skip (optional FRF)") {
         const auto bd = analysis::bode(num, den, omega);
         REQUIRE(bd.points.size() == 1);
         CHECK(bd.points[0].omega == doctest::Approx(2.0));
-        CHECK(std::isfinite(bd.points[0].magnitude_db));
+        CHECK(damp::isfinite(bd.points[0].magnitude_db));
     }
 
     TEST_CASE("bad TF realization yields empty FRF/rlocus packages") {

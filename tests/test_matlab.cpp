@@ -12,10 +12,12 @@
 #include <vector>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/input_limits.hpp"
 #include "damp/design/minreal.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
@@ -28,13 +30,16 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 TEST_SUITE("matlab") {
 
@@ -229,9 +234,9 @@ TEST_SUITE("matlab") {
         REQUIRE(E);
         REQUIRE(S);
         REQUIRE(L);
-        CHECK(*E == *mat::expm(A));
-        CHECK(*S == *mat::sqrt(A));
-        CHECK(*L == *mat::log(A));
+        CHECK(within_ulps(*E, *mat::expm(A), 64.0)); // the alias and the function: two inlined copies, to rounding
+        CHECK(within_ulps(*S, *mat::sqrt(A), 64.0));
+        CHECK(within_ulps(*L, *mat::log(A), 64.0));
         CHECK((*S)(1, 1) == doctest::Approx(2.0));
         CHECK((*L)(1, 1) == doctest::Approx(std::log(4.0)));
         CHECK_FALSE(matlab::sqrtm(Matrix{{-1.0, 0.0}, {0.0, 1.0}}));
@@ -655,7 +660,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(kest.R(0, 0) == doctest::Approx(0.2).epsilon(1e-14));                // Rd = Rn/Ts, as kalmd
         CHECK(kest.M(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-9)); // SciPy, see test_kalman.cpp
         CHECK(kest.M(1, 0) == doctest::Approx(0.13651425878842288).epsilon(1e-9));
-        CHECK((kest.L - (kest.sys.A * kest.M)).norm() == 0.0); // MATLAB®'s L, the predictor gain
+        CHECK(within_ulps(kest.L, kest.sys.A * kest.M)); // MATLAB®'s L, the predictor gain: constant-evaluated, and A·M at run time
 
         //! design::kalman takes the per-reading variance itself: kalmd's Rd = 0.2 gives the same filter.
         constexpr auto same = design::kalman(sys, 0.1, design::KalmanNoise{.process = 0.3, .measurement = 0.2});
@@ -790,6 +795,46 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK_FALSE(matlab::lqgtrack(cont, Q_aug, R, Q_kf, R_kf, pick_position).success);
     }
 
+    TEST_CASE("the LQ aliases call design::state_feedback: lqi and lqgtrack through an IntegralAction, the noise read on a plant with no G or H") {
+        //! lqr and dlqr called the Riccati gains, lqi and lqgtrack the internal design with integrators
+        //! of their own and the noise as the plant named it, which did not compile on a plant with no G or H.
+        const StateSpace               bare{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+        const Matrix                   Q_aug{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 10.0}};
+        const Matrix                   R{{0.1}};
+        const Matrix                   Q_kf{{0.01, 0.0}, {0.0, 0.01}}; // NX x NX: noise on every state, as design::state_feedback reads it
+        const Matrix                   R_kf{{0.1}};
+        const design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = R};
+
+        const auto lqi = matlab::lqi(bare, Q_aug, R);
+        const auto lqi_direct = design::state_feedback(bare, w, design::IntegralAction{.Q = 10.0});
+        static_assert(std::is_same_v<decltype(lqi), decltype(lqi_direct)>);
+        REQUIRE(lqi.success);
+        CHECK((lqi.K - lqi_direct.K).norm() <= 1e-12 * lqi_direct.K.norm()); // the same call: to roundoff, not bit for bit
+        CHECK(lqi.tracking_time == 0.0);                                     // the integrators hold against a clamp, unbounded: IntegralAction's defaults
+
+        const auto track = matlab::lqgtrack(bare, Q_aug, R, Q_kf, R_kf);
+        const auto track_direct = design::state_feedback(bare, w, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = 10.0});
+        static_assert(std::is_same_v<decltype(track), decltype(track_direct)>);
+        REQUIRE(track.success);
+        CHECK((track.K - track_direct.K).norm() <= 1e-12 * track_direct.K.norm());
+        CHECK((track.observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+        CHECK((matlab::lqg(bare, Matrix<2, 2>::identity(), R, Q_kf, R_kf).observer.M - track_direct.observer.M).norm() <= 1e-12 * track_direct.observer.M.norm());
+
+        //! A Ci that does not pick one output per row is not an IntegralAction's list.
+        CHECK(matlab::lqi(bare, Q_aug, R, Matrix{{0.5}}).status == design::DesignStatus::bad_weights);
+
+        //! The bare gains are the design's, MATLAB®'s shape: [K, S, e] with no sample time.
+        const auto dlqr = matlab::dlqr(bare.A, bare.B, Matrix<2, 2>::identity(), R);
+        REQUIRE(dlqr.success);
+        CHECK(dlqr.discrete);
+        CHECK(dlqr.Ts == 0.0);
+        CHECK((dlqr.K - design::state_feedback(bare, w).K).norm() <= 1e-12 * dlqr.K.norm());
+        const auto lqr = matlab::lqr(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}, Matrix<2, 2>::identity(), R);
+        REQUIRE(lqr.success);
+        CHECK_FALSE(lqr.discrete);
+        CHECK((lqr.K - design::state_feedback(StateSpace{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}}, w).K).norm() <= 1e-12 * lqr.K.norm());
+    }
+
     // Test lqgreg: Form LQG from Kalman and LQR results
     TEST_CASE("lqgreg: combine Kalman result and LQR result") {
         StateSpace sys{
@@ -827,6 +872,88 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(from_dlqr.K(0, 1) == doctest::Approx(lqr_result.K(0, 1)));
         const auto from_care = matlab::lqgreg(kf_result, design::continuous_lqr(sys.A, sys.B, Q_lqr, R_lqr));
         CHECK(from_care.status == design::DesignStatus::invalid_sample_time);
+        auto mismatched = lqr_result;
+        mismatched.Ts = 2.0 * sys.Ts;
+        CHECK(matlab::lqgreg(kf_result, mismatched).status == design::DesignStatus::invalid_sample_time);
+    }
+
+    TEST_CASE("lqgreg(kest, k) is design::state_feedback with the noise: the same design and commands") {
+        constexpr StateSpace sys{
+            .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
+            .B = Matrix{{0.005}, {0.1}},
+            .C = Matrix{{1.0, 0.0}},
+            .G = Matrix<2, 2>::identity(),
+            .H = Matrix<1, 1>::identity(),
+            .Ts = 0.1,
+        };
+        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        constexpr design::InputLimits      bound{.lower = {-2.0}, .upper = {2.0}};
+
+        constexpr auto one = design::state_feedback(sys, w, bound, noise);
+        constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
+        static_assert(std::is_same_v<decltype(one), decltype(halves)>);
+        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.observer.M == one.observer.M);
+        static_assert(halves.limits.input.upper(0) == 2.0); // the regulator's limits
+        LQG    a{one};
+        LQG    b{halves};
+        double y = 1.0;
+        for (int k = 0; k < 200; ++k) {
+            const double u = a.step(ColVec{y})(0);
+            CHECK(within_ulps(b.step(ColVec{y})(0), u, 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
+            y = (0.95 * y) + (0.01 * u);
+        }
+
+        //! The first failure is kept: a box edited by hand, then the filter's.
+        auto edited = design::state_feedback(sys, w, bound);
+        edited.limits.input = Bounds<1>{.lower = 1.0, .upper = -1.0};
+        const auto refused = matlab::lqgreg(design::kalman(sys, noise), edited);
+        CHECK(refused.status == design::DesignStatus::invalid_parameter);
+        CHECK(refused.limits.input.upper(0) == damp::numeric_limits<double>::max());
+        auto blind = sys;
+        blind.C = Matrix{{0.0, 1.0}}; // the position unobserved
+        CHECK(matlab::lqgreg(design::kalman(blind, noise), design::state_feedback(blind, w)).status == design::DesignStatus::not_detectable);
+    }
+
+    TEST_CASE("lqgreg(kest, K) takes MATLAB®'s bare gain, checked as design::state_feedback checks a Gain{.K}") {
+        constexpr StateSpace sys{
+            .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
+            .B = Matrix{{0.005}, {0.1}},
+            .C = Matrix{{1.0, 0.0}},
+            .G = Matrix<2, 2>::identity(),
+            .H = Matrix<1, 1>::identity(),
+            .Ts = 0.1,
+        };
+        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+
+        constexpr auto one = design::state_feedback(sys, w, noise);
+        constexpr auto kest = design::kalman(sys, noise);
+        constexpr auto bare = matlab::lqgreg(kest, one.K);
+        static_assert(std::is_same_v<decltype(one), decltype(bare)>);
+        static_assert(bare.success && bare.Ts == one.Ts && bare.K == one.K && bare.observer.M == one.observer.M);
+        CHECK(bare.S.norm() == 0.0); // no Riccati equation
+        const auto given = design::state_feedback(sys, design::Gain{.K = one.K}, noise);
+        REQUIRE(given.success);
+        for (size_t i = 0; i < 2; ++i) {
+            CHECK((bare.e[i] - given.e[i]).abs() <= 1e-14); // the same check on the same model
+        }
+        LQG    a{one};
+        LQG    b{bare};
+        double y = 1.0;
+        for (int k = 0; k < 200; ++k) {
+            const double u = a.step(ColVec{y})(0);
+            CHECK(b.step(ColVec{y})(0) == doctest::Approx(u).epsilon(1e-14));
+            y = (0.95 * y) + (0.01 * u);
+        }
+
+        //! Refused as a Gain is: a loop that is not Schur stable, an entry that is not finite.
+        CHECK(matlab::lqgreg(kest, Matrix{{-1.0, 0.0}}).status == design::DesignStatus::not_stabilizable);
+        CHECK(matlab::lqgreg(kest, Matrix{{runtime_nan(), 1.0}}).status == design::DesignStatus::invalid_parameter);
+        //! A refused filter has no model to check the gain on: its status is the result's.
+        auto blind = sys;
+        blind.C = Matrix{{0.0, 1.0}};
+        CHECK(matlab::lqgreg(design::kalman(blind, noise), one.K).status == design::DesignStatus::not_detectable);
     }
 
     // Test compile-time design (consteval)
