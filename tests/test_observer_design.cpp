@@ -8,10 +8,8 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -35,9 +33,12 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -67,18 +68,6 @@ constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}
 /// Two designs of the same result type, cv aside.
 template<typename A, typename B>
 inline constexpr bool same_type = std::is_same_v<std::remove_cvref_t<A>, std::remove_cvref_t<B>>;
-
-/// A quiet NaN from its bits, read through a volatile so the compiler cannot fold it.
-double runtime_nan() {
-    volatile std::uint64_t bits = 0x7ff8000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
-
-/// -Inf from its bits, read through a volatile.
-double runtime_minus_inf() {
-    volatile std::uint64_t bits = 0xfff0000000000000ull;
-    return std::bit_cast<double>(static_cast<std::uint64_t>(bits));
-}
 
 /// Every pole of @p want is an eigenvalue of @p A, to @p tol, each claimed once.
 template<size_t N>
@@ -345,7 +334,7 @@ TEST_SUITE("design::observer: the placed filter") {
 
     TEST_CASE("refusals at run time: a pole that is not finite, an unobservable mode, a plant in the other domain") {
         //! Not finite: NaN, and −∞ in the s-plane, which z = e^{s·Ts} would map to a finite 0.
-        for (const double bad : {runtime_nan(), runtime_minus_inf()}) {
+        for (const double bad : {runtime_nan(), -runtime_inf()}) {
             CHECK(design::observer(kCart, kTs, {-30.0, bad}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::observer(kCart, kTs, {bad, -35.0, -40.0}, design::InputDisturbance{}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::observer(kCartD, {0.6, bad}).status == design::DesignStatus::invalid_parameter);
@@ -487,7 +476,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
 
         //! Refused: an entry that is not finite; error dynamics that are not Schur stable (no
         //! correction leaves the double integrator's poles at z = 1); a gain that makes them grow.
-        for (const double bad : {runtime_nan(), runtime_minus_inf()}) {
+        for (const double bad : {runtime_nan(), -runtime_inf()}) {
             auto M = kPlacedCart.M;
             M(1, 0) = bad;
             CHECK(design::observer(kCart, kTs, design::ObserverGain{.M = M}).status == design::DesignStatus::invalid_parameter);

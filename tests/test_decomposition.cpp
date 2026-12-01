@@ -1162,7 +1162,7 @@ constexpr double eps_of() {
 /// 1/(1 − α), α = (1 + √17)/8: the rook bound on |lᵢⱼ|.
 constexpr double rook_L_bound = 1.0 / (1.0 - 0.6403882032022076);
 
-/// x through a volatile, so the optimizer cannot fold a NaN test on a known constant.
+/// x through a volatile, so the optimizer cannot fold a test on a known constant.
 template<typename T>
 T opaque_value(T x) {
     volatile T v = x;
@@ -1380,12 +1380,12 @@ TEST_SUITE("ldlt") {
     TEST_CASE_TEMPLATE("NaN and ±Inf are refused in every position, and so is an overflowing Schur complement", T, float, double) {
         // Under -ffast-math GCC folds !(|d| > floor) to |d| ≤ floor, false for NaN: a NaN pivot
         // passed, and ldlt returned NaN factors as a success.
-        for (const T bad : {std::numeric_limits<T>::quiet_NaN(), std::numeric_limits<T>::infinity(), -std::numeric_limits<T>::infinity()}) {
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
             for (size_t i = 0; i < 4; ++i) {
                 for (size_t j = 0; j <= i; ++j) {
                     INFO("entry (", i, ", ", j, ")");
                     auto A = graded_corner_4(T(1e-3));
-                    A(i, j) = opaque_value(bad);
+                    A(i, j) = bad;
                     A(j, i) = A(i, j);
                     CHECK_FALSE(ldlt(A).has_value());
                     CHECK_FALSE(ldlt_solve(A, Matrix<4, 1, T>{{T(1)}, {T(1)}, {T(1)}, {T(1)}}).has_value());
@@ -1394,13 +1394,13 @@ TEST_SUITE("ldlt") {
         }
         // A NaN in either part of a complex entry
         using C = complex<T>;
-        for (const C bad : {C{std::numeric_limits<T>::quiet_NaN(), T(0)}, C{T(0), std::numeric_limits<T>::quiet_NaN()}}) {
+        for (const C bad : {C{runtime_nan<T>(), T(0)}, C{T(0), runtime_nan<T>()}}) {
             Matrix<2, 2, C> A{{C{T(2), T(0)}, C{T(0)}}, {C{T(0)}, C{T(3), T(0)}}};
-            A(1, 0) = C{opaque_value(bad.real()), opaque_value(bad.imag())};
+            A(1, 0) = bad;
             A(0, 1) = damp::conj(A(1, 0));
             CHECK_FALSE(ldlt(A).has_value());
             A = Matrix<2, 2, C>{{C{T(2), T(0)}, C{T(0)}}, {C{T(0)}, C{T(3), T(0)}}};
-            A(1, 1) = C{opaque_value(bad.real()), opaque_value(bad.imag())};
+            A(1, 1) = bad;
             CHECK_FALSE(ldlt(A).has_value());
         }
         // Finite entries whose Schur complement −0.8·max − 0.19²/0.125·max overflows to −Inf. (The

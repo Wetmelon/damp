@@ -82,10 +82,14 @@ CLANG_CXXFLAGS = CXXFLAGS_COMMON .. CXXFLAGS_CLANG
 CLANG_WARNINGS = WARNINGS_COMMON .. " " .. WARNINGS_CLANG
 -- The main suite's on clang (tests/Tupfile.lua, clang-tests/Tupfile.lua). Its consteval designs
 -- exceed clang's default budget (.clangd matches). Product sketches must not: examples build at
--- the default, and tools/clang_budget_check.sh checks them. -fno-finite-math-only because these
--- tests spell NaN and Inf as numeric_limits constants, which clang folds to poison under
--- finite-math-only (a NaN the design then never sees). tests/damp_backend keeps the flag and
--- checks data that arrives at run time, which is what firmware sees.
+-- the default, and tools/clang_budget_check.sh checks them. The tests build their NaN and Inf from
+-- bits at run time (tests/nonfinite.hpp), but -fno-finite-math-only stays for three library paths
+-- that fail under clang's finite-math-only (#143). svd() fills a failed result with a quiet_NaN()
+-- constant, which clang makes poison: the factors come back 0, not NaN. solve_qp() compares
+-- b_i >= skip_threshold before it tests b_i's bits, so a NaN b_i drops its row and the solve
+-- reports Success. And x86 float division becomes an rcpss estimate and a Newton step (2 ulps
+-- off), so ldlt()'s 2x2-block multipliers are no longer exact. The backend runners
+-- (tests/damp_backend, tests/etl_backend) run under finite-math-only.
 CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000 -fno-finite-math-only"
 
 LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
