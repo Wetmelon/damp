@@ -31,11 +31,19 @@ namespace damp::design::detail {
  *        entry at each end
  *
  * An option of another kind, a second one of a kind or a limit on two inputs does not compile,
- * each with its message.
+ * each with its message. On a law that takes an AntiWindup (pid, pr) an IntegralAction, the LQ
+ * designs' integrators, is refused with a message that names the AntiWindup in its place.
  */
 template<typename Options, typename... Opts>
 consteval void check_siso_options() {
-    Options::template check<Opts...>();
+    constexpr bool kIntegral = Options::template takes<kind::AntiWindup> && (option_count<kind::IntegralAction, Opts...> > 0);
+    static_assert(
+        !kIntegral,
+        "This law's memory is a term of its command, in u's units (a PID's I term, a PR's resonators): AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
+    );
+    if constexpr (!kIntegral) { // the rest, once that is refused with its own message
+        Options::template check<Opts...>();
+    }
     if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
         static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "This law has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }

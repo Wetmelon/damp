@@ -21,10 +21,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 
 /**
  * @brief Tests for Proportional-Resonant controller (pr.hpp)
@@ -263,7 +265,7 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR converting ctor preserves tracking_time and state") {
-        PRController<double> d(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0, .tracking_time = 5.0}, 0.0001));
+        PRController<double> d(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 5.0}));
         (void)d.step(0.7);
         (void)d.step(-0.2);
 
@@ -276,7 +278,7 @@ TEST_SUITE("PR Controller") {
     }
 
     TEST_CASE("PR back_calculate unwinds resonant state") {
-        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0, .tracking_time = 2.0}, 0.0001));
+        PRController<double> ctrl(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, 0.0001, design::AntiWindup{.tracking_time = 2.0}));
         const double         u = ctrl.step(1.0);
         double               y_before = ctrl.resonant();
 
@@ -325,7 +327,7 @@ TEST_SUITE("PR Controller") {
         // ΔR = (Ts/tracking_time)·excess overshot the realizable command past tracking_time < Ts and diverged past tracking_time < Ts/2.
         const double         Ts = 1e-4;
         const double         w0 = 2.0 * std::numbers::pi * 50.0;
-        PRController<double> pr{design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0, .tracking_time = Ts / 4.0}, Ts)};
+        PRController<double> pr{design::pr({.Kp = 0.0, .Ki = 200.0, .w0 = w0, .wc = 5.0}, Ts, design::AntiWindup{.tracking_time = Ts / 4.0})};
         double               peak = 0.0;
         for (int k = 0; k < 4000; ++k) {
             const double u = pr.step(std::sin(w0 * Ts * k));
@@ -334,6 +336,123 @@ TEST_SUITE("PR Controller") {
         }
         CHECK(damp::isfinite(peak));
         CHECK(peak < 1.0);
+    }
+
+    TEST_CASE_TEMPLATE("AntiWindup{.tracking_time} gives the commands the result's PRGains::tracking_time gives, and set_gains the same", T, float, double) {
+        // The tracking time was a field of the positional gains, which the design copied into its
+        // result. It is an option now, and the result and the runtime's gains carry it as before.
+        const double Ts = 1e-4;
+        const double w0 = 2.0 * std::numbers::pi * 50.0;
+        const double tt = 2e-3;
+        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0};
+        const auto   lim = design::InputLimits{.lower = {-3.0}, .upper = {3.0}};
+        const auto   one = design::pr(spec, Ts, lim, design::AntiWindup{.tracking_time = tt});
+        const auto   bank = design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.tracking_time = tt}, lim);
+        REQUIRE(one.success);
+        REQUIRE(bank.success);
+        CHECK(one.gains.tracking_time == tt);
+        CHECK(bank.gains.tracking_time == tt);
+        CHECK(design::pr(spec, Ts).gains.tracking_time == 0.0); // without one: the resonant terms hold
+
+        auto edited = design::pr(spec, Ts, lim); // the old spelling's result: the tracking time in its gains
+        edited.gains.tracking_time = tt;
+        auto edited_bank = design::pr(spec, Ts, lim, design::Harmonics{{1, 5, 7}});
+        edited_bank.gains.tracking_time = tt;
+
+        PRController<T>    a{one.template as<T>()};
+        PRController<T>    b{edited.template as<T>()};
+        PRController<T>    c{design::pr(spec, Ts, lim).template as<T>()}; // retuned at run time
+        PRController<T>    held{design::pr(spec, Ts, lim).template as<T>()};
+        PRController<T, 3> bank_a{bank.template as<T>()};
+        PRController<T, 3> bank_b{edited_bank.template as<T>()};
+        auto               g = c.gains();
+        g.tracking_time = static_cast<T>(tt);
+        REQUIRE(c.set_gains(g));
+        CHECK(c.gains().tracking_time == static_cast<T>(tt));
+
+        const T scale{3}; // the limit: the commands are differences of resonant terms of that size
+        bool    unwound = false;
+        for (int k = 0; k < 600; ++k) {
+            const T e = static_cast<T>((3.0 * std::sin(w0 * Ts * k)) + 0.5);
+            const T ua = a.step(e);
+            CHECK(within_ulps(ua, b.step(e), T{8}, scale));
+            CHECK(within_ulps(ua, c.step(e), T{8}, scale));
+            CHECK(within_ulps(bank_a.step(e), bank_b.step(e), T{8}, scale));
+            unwound = unwound || (damp::abs(ua - held.step(e)) > static_cast<T>(1e-3));
+            if (k % 7 == 3) { // a clamp after the law too, the same report to each
+                const T u_sat = static_cast<T>(0.8) * ua;
+                const T u_ff = static_cast<T>(0.01);
+                a.back_calculate(u_sat, u_ff);
+                b.back_calculate(u_sat, u_ff);
+                c.back_calculate(u_sat, u_ff);
+                held.back_calculate(u_sat, u_ff);
+                bank_a.back_calculate(u_sat, u_ff);
+                bank_b.back_calculate(u_sat, u_ff);
+            }
+        }
+        CHECK(unwound); // the clamps acted: back-calculation, not the hold, moved the resonators
+    }
+
+    TEST_CASE_TEMPLATE("AntiWindup{.limits} clamps the resonant terms' sum, as a PID's integral limits clamp its I term", T, float, double) {
+        const double Ts = 1e-4;
+        const double w0 = 2.0 * std::numbers::pi * 50.0;
+        const auto   spec = design::PRSpec<double>{.Kp = 0.5, .Ki = 200.0, .w0 = w0, .wc = 5.0};
+        const auto   res = design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
+        REQUIRE(res.success);
+        CHECK(res.limits.resonant.upper(0) == 0.5);
+        CHECK(res.gains.tracking_time == 0.0);
+        const T bound{static_cast<T>(0.5)};
+        const T slack = T{64} * eps<T>() * bound;
+
+        // An open loop: the error at ω₀ winds the resonators up toward Kᵢ = 200 of it, and the limits stop them.
+        PRController<T>    pr{res.template as<T>()};
+        PRController<T, 3> bank{design::pr(spec, Ts, design::Harmonics{{1, 5, 7}}, design::AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}}).template as<T>()};
+        REQUIRE(bank.valid());
+        T peak{0};
+        T bank_peak{0};
+        for (int k = 0; k < 4000; ++k) {
+            const double t = Ts * k;
+            const T      e = static_cast<T>(std::sin(w0 * t));
+            const T      u = pr.step(e);
+            CHECK(damp::abs(u - ((static_cast<T>(0.5) * e) + pr.resonant())) <= slack * T{4}); // the command is Kp·e plus the clamped sum
+            peak = damp::max(peak, damp::abs(pr.resonant()));
+            static_cast<void>(bank.step(static_cast<T>(std::sin(w0 * t) + std::sin(5.0 * w0 * t))));
+            bank_peak = damp::max(bank_peak, damp::abs(bank.resonant()));
+        }
+        CHECK(peak <= bound + slack);
+        CHECK(peak >= bound - slack); // it reached the limit: Kᵢ·1 = 200 is far past it
+        CHECK(bank_peak <= bound + slack);
+
+        // set_limits clamps the sum at once; the limits read back, and a scalar conversion keeps them.
+        auto lim = pr.limits();
+        CHECK(lim.resonant.upper(0) == bound);
+        lim.resonant = {.lower = static_cast<T>(-0.1), .upper = static_cast<T>(0.1)};
+        REQUIRE(pr.set_limits(lim));
+        CHECK(damp::abs(pr.resonant()) <= static_cast<T>(0.1) + slack);
+        PRController<double> wide{pr};
+        CHECK(wide.limits().resonant.upper(0) == static_cast<double>(static_cast<T>(0.1)));
+
+        // A box without 0 is refused: a resonant term has no constant part.
+        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 0.1, .upper = 1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr(spec, Ts, design::AntiWindup{.limits = {.lower = 1.0, .upper = -1.0}}).status == design::DesignStatus::invalid_parameter);
+        lim.resonant = {.lower = static_cast<T>(0.1), .upper = T{1}};
+        CHECK_FALSE(pr.set_limits(lim));
+        CHECK(pr.limits().resonant.upper(0) == static_cast<T>(0.1)); // nothing changed
+        auto edited = res;
+        edited.limits.resonant = {.lower = 0.1, .upper = 1.0};
+        CHECK_FALSE(PRController<T>{edited.template as<T>()}.valid());
+
+        // track: the resonant limits win over the input handed over, which leaves the command short of it.
+        PRController<T> tracked{res.template as<T>()};
+        tracked.track(static_cast<T>(1.5), static_cast<T>(0.2));
+        CHECK(tracked.last_command() == static_cast<T>(1.5));
+        CHECK(damp::abs(tracked.resonant() - bound) <= slack);
+
+        // A back-calculation past the lower limit stops there too.
+        PRController<T> unwinding{design::pr(spec, Ts, design::AntiWindup{.tracking_time = Ts, .limits = {.lower = -0.5, .upper = 0.5}}).template as<T>()};
+        const T         u = unwinding.step(T{1});
+        unwinding.back_calculate(u - T{10});
+        CHECK(damp::abs(unwinding.resonant() + bound) <= slack);
     }
 
     TEST_CASE("a limit that is not a box is refused: by the design, and by a runtime built from an edited result") {
@@ -377,7 +496,7 @@ TEST_SUITE("PR Controller") {
 
         const double nan = runtime_nan();
         CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, nan).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0, .tracking_time = -1.0}, Ts).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pr({.Kp = 1.0, .Ki = 100.0, .w0 = 314.0, .wc = 10.0}, Ts, design::AntiWindup{.tracking_time = -1.0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("PRResult to_tf / to_ss match the PR law at DC and resonance") {
