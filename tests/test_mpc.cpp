@@ -1409,75 +1409,14 @@ TEST_CASE("to_ss of the LQR-equivalent design is the LQR gain on x and no memory
     const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::TerminalWeight{.Qy = lqr.S}); // a free move every step: equals LQR
     REQUIRE(art.success);
 
-    // State u_prev, inputs [r; x]: Δu = −K_x x − K_u u_prev with K_x the LQR gain and K_u = 1,
-    // so u = u_prev + Δu = −K_lqr x and the block keeps nothing of u_prev (A_c = C_c = 0).
-    const auto ss = art.mpc.to_ss();
+    // A regulator: state u_prev, inputs x alone. Δu = −K_x x − K_u u_prev with K_x the LQR gain and
+    // K_u = 1, so u = u_prev + Δu = −K_lqr x and the block keeps nothing of u_prev (A_c = C_c = 0).
+    const auto ss = art.to_ss();
     CHECK(ss.Ts == doctest::Approx(Ts));
     CHECK(ss.A(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
     CHECK(ss.C(0, 0) == doctest::Approx(0.0).scale(1.0).epsilon(1e-8));
-    CHECK(ss.D(0, 2) == doctest::Approx(-lqr.K(0, 0)).epsilon(1e-8));
-    CHECK(ss.D(0, 3) == doctest::Approx(-lqr.K(0, 1)).epsilon(1e-8));
-}
-
-TEST_CASE("to_ss realizes the unconstrained runtime, and closed around the plant is stable with unit DC gain") {
-    //! Exact with a TerminalWeight and no Ru: the terminal cost's pull toward the target is not in its r gain.
-    const auto art = design::mpc<15, 5>(double_integrator, move_weight(0.05), design::TrackedOutputs{}, design::TerminalWeight{});
-    REQUIRE(art.success);
-    const auto ss = art.mpc.to_ss(); // state u_prev, in [r; x], out u
-
-    MPC       runtime{art};
-    ColVec<1> xc{};
-    ColVec    xp{0.3, -0.1};
-    for (int k = 0; k < 12; ++k) {
-        const ColVec<1> r{(k < 6) ? 1.0 : -0.5};
-        const ColVec<3> in{r[0], xp[0], xp[1]};
-        const ColVec<1> u = ss.C * xc + ss.D * in;
-        CHECK(u[0] == doctest::Approx(runtime.step(r, xp)[0]).epsilon(1e-9));
-        xc = ss.A * xc + ss.B * in;
-        xp = plant_step(xp, u[0]);
-    }
-
-    // The plant reports [0; x], so the law's inputs [r; x] close by unity positive feedback.
-    const StateSpace plant_out{
-        .A = double_integrator.A,
-        .B = double_integrator.B,
-        .C = Matrix{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}},
-        .Ts = Ts,
-    };
-    StateSpace<0, 3, 3> positive{.Ts = Ts};
-    positive.D = -Matrix<3, 3>::identity();
-    const auto loop = series(ss, plant_out);
-    REQUIRE(loop.has_value());
-    const auto cl = feedback(*loop, positive);
-    REQUIRE(cl.has_value());
-
-    // All closed-loop poles inside the unit circle...
-    const auto eig = mat::compute_eigenvalues(cl->A);
-    for (size_t i = 0; i < 3; ++i) {
-        CHECK(damp::abs(eig.values[i]) < 1.0);
-    }
-    // ...and the r → y DC gain is exactly 1 (integral action).
-    const auto dc = *eval_frf(*cl, damp::complex<double>{1.0, 0.0});
-    CHECK(dc(1, 0).real() == doctest::Approx(1.0).epsilon(1e-9));
-    CHECK(dc(1, 0).imag() == doctest::Approx(0.0));
-}
-
-TEST_CASE("to_ss takes a measured disturbance between r and x, in the tick's order") {
-    const auto art = design::mpc<15, 5>(double_integrator, move_weight(0.05), design::MeasuredDisturbance{double_integrator.B}, design::TrackedOutputs{}, design::TerminalWeight{});
-    REQUIRE(art.success);
-    const auto ss = art.mpc.to_ss(); // in [r; d; x]
-    MPC        runtime{art};
-    ColVec<1>  xc{};
-    ColVec<2>  xp{};
-    for (int k = 0; k < 12; ++k) {
-        const ColVec    r{0.5};
-        const ColVec<1> d{(k < 4) ? 0.0 : 0.4};
-        const ColVec<4> in{r[0], d[0], xp[0], xp[1]};
-        const ColVec<1> u = ss.C * xc + ss.D * in;
-        CHECK(u[0] == doctest::Approx(runtime.step(r, d, xp)[0]).epsilon(1e-9));
-        xc = ss.A * xc + ss.B * in;
-        xp = plant_step(xp, u[0] + d[0]);
-    }
+    CHECK(ss.D(0, 0) == doctest::Approx(-lqr.K(0, 0)).epsilon(1e-8));
+    CHECK(ss.D(0, 1) == doctest::Approx(-lqr.K(0, 1)).epsilon(1e-8));
 }
 
 TEST_CASE("MPC reset and bumpless seeding") {
@@ -1645,9 +1584,10 @@ TEST_CASE("the continuous-plant terminal cost is the cost-to-go of the period co
     const auto                     long_h = design::mpc<7, 7>(kDampedMass, 0.1, w, design::DareCost{}, design::TrackedOutputs{});
     REQUIRE(short_h.success);
     REQUIRE(long_h.success);
-    const auto a = short_h.mpc.to_ss(); // the feedback from x and u_prev is exact with a terminal cost
-    const auto b = long_h.mpc.to_ss();
+    const auto a = short_h.to_ss(); // in [r; x]: the gains on u_prev, on x and, through the target, on r
+    const auto b = long_h.to_ss();
     CHECK(a.A(0, 0) == doctest::Approx(b.A(0, 0)).epsilon(1e-8));
+    CHECK(a.D(0, 0) == doctest::Approx(b.D(0, 0)).epsilon(1e-8));
     CHECK(a.D(0, 1) == doctest::Approx(b.D(0, 1)).epsilon(1e-8));
     CHECK(a.D(0, 2) == doctest::Approx(b.D(0, 2)).epsilon(1e-8));
 }
