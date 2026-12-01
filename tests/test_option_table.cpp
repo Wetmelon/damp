@@ -13,7 +13,7 @@
  * new design, changes a line here, as it changes the option matrices of docs/design_calls.md,
  * which tools/option_table.py prints from the same lists (make checks they agree).
  *
- * A kind a design refuses with a message of its own (pid's rule or IntegralAction, the LQ
+ * A kind a design refuses with a message of its own (pid's rule, pid's and pr's IntegralAction, the LQ
  * weights, an MPC's Handover, an ESC's InputRateLimits, a filter's gain spec among the options) is
  * not on its list.
  */
@@ -62,7 +62,7 @@ inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (Set::templ
 // ---------------------------------------------------------------------------------------------
 
 static_assert(takes_exactly<detail::pid_options, kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>);
-static_assert(takes_exactly<detail::pr_options, kind::InputLimits, kind::InputRateLimits, kind::Harmonics>);
+static_assert(takes_exactly<detail::pr_options, kind::InputLimits, kind::InputRateLimits, kind::AntiWindup, kind::Harmonics>);
 static_assert(takes_exactly<detail::lead_lag_options, kind::InputLimits, kind::InputRateLimits>); // lead, lag, lead_lag, lead_lag_direct
 static_assert(takes_exactly<detail::repetitive_options>);                                         // repetitive, repetitive_binomial: an add-on, clamped with its law
 static_assert(takes_exactly<detail::smc_options, kind::InputLimits, kind::InputRateLimits>);
@@ -152,7 +152,7 @@ static_assert(takes_exactly<detail::eso_options>);
 static_assert(detail::option_of_kinds<InputLimits<1>, kind::InputLimits, kind::Harmonics>);
 static_assert(!detail::option_of_kinds<DerivativeFilter<double>, kind::InputLimits, kind::Harmonics>);
 static_assert(!detail::option_of_kinds<InputLimits<1>>); // a design that takes none
-static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, DerivativeFilter<double>, AntiWindup<double>>, DerivativeFilter<double>>);
+static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, AntiWindup<double>, DerivativeFilter<double>>, DerivativeFilter<double>>);
 static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, Harmonics<2>>, void>);
 
 TEST_SUITE("Design options") {

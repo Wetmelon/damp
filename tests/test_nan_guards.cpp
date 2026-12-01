@@ -217,6 +217,8 @@ TEST_SUITE("NaN guards") {
         for (const T bad : non_finite<T>()) {
             CHECK_FALSE(pr.set_limits({.input = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(pr.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
+            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = bad, .upper = T{1}}}));
+            CHECK_FALSE(pr.set_limits({.input = held.input, .resonant = {.lower = T{-1}, .upper = bad}}));
             CHECK_FALSE(ll.set_limits({.input = {.lower = bad, .upper = T{1}}}));
             CHECK_FALSE(ll.set_limits({.input = {.lower = T{-1}, .upper = bad}}));
             for (int field = 0; field < 5; ++field) { // Kp, Ki, w0, wc, tracking_time
@@ -260,7 +262,7 @@ TEST_SUITE("NaN guards") {
                 CHECK(c.step(T{1}, T{0}) == T{0});
             }
 
-            auto pr = design::pr(design::PRGains<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
+            auto pr = design::pr(design::PRSpec<T>{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}}, static_cast<T>(1e-4));
             REQUIRE(pr.success);
             pr.Ts = bad;
             CHECK_FALSE(PRController<T>{pr}.valid());
@@ -459,6 +461,9 @@ TEST_SUITE("NaN guards") {
             CHECK(opt(design::SetpointWeights<T>{.c = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.tracking_time = bad}) == DesignStatus::invalid_parameter);
             CHECK(opt(design::AntiWindup<T>{.limits = {.lower = bad, .upper = T{1}}}) == DesignStatus::invalid_parameter);
+            const design::PRSpec<T> resonant{.Kp = T{1}, .Ki = T{10}, .w0 = T{314}};
+            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.tracking_time = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::pr(resonant, static_cast<T>(1e-4), design::AntiWindup<T>{.limits = {.lower = T{-1}, .upper = bad}}).status == DesignStatus::invalid_parameter);
             CHECK(opt(design::InputLimits<1, T>{.lower = {T{-1}}, .upper = {bad}}) == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> lag{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}};
             CHECK(design::pid(lag, ts, design::LoopShape<T>{.wc = bad}).status == DesignStatus::invalid_parameter);
