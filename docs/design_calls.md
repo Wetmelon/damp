@@ -832,7 +832,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc). A `Handover` does not comp
 | `InputRateLimits` | A rate per second: 2·NC·NU hard rows on Δu, the rate times Ts, and a clamp on the applied move; `set_limits` rewrites the rows the same way. Without it, `Rdu` alone shapes the moves. `MPCLimits::input_rate`, per second | NU entries | Not a box → `invalid_parameter` |
 | `OutputLimits{.outputs, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NYC rows on the listed outputs, soft through one slack (ECR 0: hard); only these outputs are bounded. `MPCLimits::output` | NYC ≥ 1 | Index, repeat, box → `invalid_parameter`; ECR → `bad_weights` |
 | `StateLimits{.states, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NXC rows on the law's model states (input-delay states indexable), soft as above. `MPCLimits::state` | NXC ≥ 1; not with an `InvariantSet` | As `OutputLimits` |
-| none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
+| none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | the DARE's status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
 | `TerminalWeight{.Qy}` | The plain finite-horizon cost, MATLAB®'s default: the last step (period) weighed by `Qy`, left out `MPCWeights::Qy`, nothing past it | `Qy` NY × NY (a scalar on one output) | Not symmetric PSD, or a mode on the unit circle no weight sees → `bad_weights` |
 | `InvariantSet<NT_max>{.target_margin}` | The DARE cost and the maximal positively invariant set of the terminal law (Gilbert–Tan, 32 steps), ≤ NT_max rows reserved; the target box tightened by the margin | NT_max ≥ 1; NC = NP; not with `StateLimits` | Margin outside (0, 1) → `invalid_parameter`; set not found, too many facets, empty → `not_converged` |
 | `QPIterations{n}` | The QP's iteration budget; default 10·(NC·NU + 1 + rows + 1) | | n = 0 → `invalid_parameter` |
@@ -1267,18 +1267,18 @@ All refuse with `invalid_parameter`.
 - `matlab::pid(Kp, Ki, Kd, Tf)`, `pidstd(Kp, Ti, Td, N)`, `pidstd2`, `make1DOF`, `make2DOF` → no design call; continuous `design::PIDGains`.
 - `matlab::pidtune(sys, wc)` → `design::detail::loop_shape` (LoopShape's fit, not `design::pid`); `optional<design::PIDGains>`.
 - `matlab::c2d(gains, Ts)` → `design::pid(design::Parallel{…}, Ts, DerivativeFilter, SetpointWeights, AntiWindup)`.
-- `matlab::lqr(A, B, Q, R, N)` → `design::continuous_lqr`; `LQRResult`, the bare gain.
-- `matlab::dlqr(A, B, Q, R, N)` → `design::discrete_lqr`; `LQRResult`.
+- `matlab::lqr(A, B, Q, R, N)` → `design::state_feedback(StateSpace{A, B}, {Q, R, N})` on the continuous plant, the CARE's gain; `LQRResult`, the bare gain.
+- `matlab::dlqr(A, B, Q, R, N)` → `design::state_feedback` on the discrete (A, B), the DARE's gain; `LQRResult`.
 - `matlab::lqrd(A, B, Q, R, Ts, N)`, `lqrd(sys, Q, R, Ts, N)` → `design::state_feedback(plant, Ts, {Q, R, N})`.
-- `matlab::lqry(A, B, C, D, Qy, R)` → `design::continuous_lqr` on CᵀQyC; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
-- `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::detail::designed` (the LQI core, not `design::state_feedback`).
+- `matlab::lqry(A, B, C, D, Qy, R)` → `design::state_feedback` on the continuous plant with {CᵀQyC, R + DᵀQyD, CᵀQyD}; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
+- `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::state_feedback` with an `IntegralAction`, MATLAB®'s Q on [x; xi] split into the plant's and the integrators' (x–xi cross weights → `bad_weights`).
 - `matlab::lqg(sys, Q, R, Qn, Rn, N)` → `design::state_feedback(sys, {Q, R, N}, design::KalmanNoise{Qn, Rn})`.
 - `matlab::lqgreg(kest, reg)` → `design::state_feedback`'s own steps (`design::detail::with_gain`, `with_limits`) with the filter `kest`: the result of `design::state_feedback(plant, weights, KalmanNoise{…})`; `invalid_sample_time` for a continuous `reg` or one whose `Ts` is not the filter's.
 - `matlab::lqgreg(kest, K)`, MATLAB®'s bare gain → `design::detail::given_gain_on` on the filter's model (the check `Gain{.K}` takes: `invalid_parameter`, `not_stabilizable`), then `lqgreg(kest, reg)`.
-- `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::detail::designed` with a filter.
+- `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::state_feedback` with an `IntegralAction` and a `KalmanNoise`.
 - `matlab::dlqe(A, G, C, Q, R)` → `design::kalman(sys_d, KalmanNoise{Q, R})`.
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
-- `matlab::place(A, B, p)`, `acker(A, B, p)` → `design::place` (the bare gain).
+- `matlab::place(A, B, p)`, `acker(A, B, p)` → `design::detail::place`, the placement kernel `state_feedback`'s `Poles` and `observer`'s poles use; `PlaceResult`, the bare gain.
 
 No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adrc`, `esc`, `smith_predictor`, `steady_state_target`, `mpc`, `observer`, `mhe` or `eso`.
 

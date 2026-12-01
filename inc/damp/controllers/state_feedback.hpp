@@ -400,7 +400,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @brief The state-feedback law placed at @p poles: the gain with eig(A − B·K) where they say, and
  *        every option of state_feedback(sys, weights, opts…), in the plant's own time domain.
  *
- * In place of the weights, Poles{…} (design::place's machinery: KNV, the Jordan construction,
+ * In place of the weights, Poles{…} (the placement kernel, design::detail::place_on: KNV, the Jordan construction,
  * Ackermann's gain for one input). The poles are the plant's states', then the integrators' of an
  * IntegralAction, z-plane on a discrete plant (s-plane, a continuous gain for analysis, on a
  * continuous one with no option that samples it); a wrong count does not compile. The options
@@ -410,7 +410,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * on the same runtime.
  *
  * Refused with DesignStatus::invalid_parameter for a pole that is not finite, not_placeable for a
- * mode the input does not reach or a pole repeated more times than placement takes (design::place),
+ * mode the input does not reach or a pole repeated more times than placement takes (design::detail::place_gain),
  * singular for a rank-deficient B; the other statuses as the LQ design's.
  *
  * @code
@@ -428,7 +428,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * @brief The sampled-data state-feedback law placed at @p poles: s-plane poles in rad/s, mapped
  *        to z = e^{s·Ts} on the ZOH model, with the options of state_feedback(sys, Ts, weights, opts…).
  *
- * The gain is design::place(sys, poles, Ts)'s on the plant, and on the law's model with its
+ * The gain is the placement on the ZOH plant, poles mapped z = e^{s·Ts} (matlab::place on c2d(sys, Ts)), and on the law's model with its
  * integrators and an InputDelay's delay states otherwise: the delay states, which only hold the
  * commands still on their way, take their poles at 0 (deadbeat), on top of the list. With one
  * input the gain is unique; with several, a pole is placed at most NU times, so an InputDelay of
@@ -459,7 +459,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * formed from K, a filter (a KalmanNoise, ObserverPoles, an ObserverGain), a disturbance model, a
  * MeasuredDisturbance. The result is the LQ design's type, S zero, and runs on the same runtime.
  *
- * The gain is checked as design::observer checks an ObserverGain (design::place's given_gain_on):
+ * The gain is checked as design::observer checks an ObserverGain (design::detail::given_gain_on):
  * refused with DesignStatus::invalid_parameter for an entry that is not finite, and with
  * not_stabilizable when the loop it closes on the model, A − B·K with the integrators, is not
  * Schur stable (Hurwitz for the continuous gain); its eigenvalues are the result's @c e. The

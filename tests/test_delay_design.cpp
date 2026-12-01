@@ -391,7 +391,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto   naive = design::state_feedback(kUndelayed, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R});
         const auto   aware = design::state_feedback(kDelayed, {.Q = position_weight(1e4), .R = R});
         REQUIRE(naive.success);
-        CHECK(within_ulps(naive.K, design::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K, 64.0)); // the bare gain's, to the rounding of two instantiations
+        CHECK(within_ulps(naive.K, design::detail::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K, 64.0)); // the bare gain's, to the rounding of two instantiations
         REQUIRE(aware.success);
         CHECK(aware.is_stable());
 

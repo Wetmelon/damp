@@ -1226,7 +1226,7 @@ void check_place() {
     for (size_t i = 0; i < NX; ++i) {
         poles[i] = damp::complex<T>{static_cast<T>(C::p_re[i]), static_cast<T>(C::p_im[i])};
     }
-    const auto r = design::place(sys, poles);
+    const auto r = design::detail::place(sys, poles);
     CHECK(r.success);
     if (!r.success) {
         return;

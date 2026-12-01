@@ -49,7 +49,7 @@ template<typename T, size_t N, typename U>
  *        place of LQRWeights, and design::pid's rule on a first-order plant
  *
  * `design::state_feedback(plant, Ts, Poles{-8.0, -12.0}, opts...)` places eig(A − B·K) where the
- * list says, by design::place's machinery (KNV, Ackermann for one input), and builds the same law
+ * list says, by the placement kernel (KNV, Ackermann for one input, design::detail::place_gain), and builds the same law
  * the LQ weights would, with every option: the result and its runtime are the LQ design's types.
  * The count is the plant's states plus the integrators of an IntegralAction, refused at compile
  * time otherwise; an InputDelay's delay states, which only hold inputs already sent, take theirs
@@ -58,7 +58,7 @@ template<typename T, size_t N, typename U>
  * `design::pid(plant, Ts, Poles{-50.0, -50.0})` places the poles of a PI (two) or a PID (three) on
  * a first-order plant, exact at Ts.
  *
- * The list is in the plant's own time domain, as design::place takes it: rad/s (s-plane) on the
+ * The list is in the plant's own time domain, as matlab::place takes it: rad/s (s-plane) on the
  * sampled form, mapped to z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as
  * adjacent conjugate pairs, `Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}`, and a
  * real one converts, `Poles{-5.0, -5.0}`. The count and the scalar are deduced from the entries,
