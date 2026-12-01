@@ -86,7 +86,10 @@ tup --quiet compiledb
 `py -3 tools/...` or `make refs`.
 
 **Toolchains:** g++ 11.3+ (tested with 14) and clang++ 19+ (C++20); MSVC is not
-supported. Flags live in `Tuprules.lua`. Format runs via `make` / `clang-format`.
+supported. Clang 19 is the first with class template argument deduction for alias
+templates (P1814), which the named runtimes rely on: `LQR law{res}` deduces through
+the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs via
+`make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes
 `tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it).
