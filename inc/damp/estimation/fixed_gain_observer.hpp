@@ -75,6 +75,7 @@ namespace detail {
 template<size_t NX, size_t NU, size_t NY, typename T>
 struct HeldObserver {
     static constexpr bool constant = false;  ///< The matrices are members
+    static constexpr bool checked = false;   ///< The design is checked at run time: valid() reports it
     using Model = StateSpace<NX, NU, NY, T>; ///< A, B, C, D and Ts
     using Gain = Matrix<NX, NY, T>;          ///< M
 };
@@ -517,7 +518,7 @@ private:
     ColVec<NU, T>                                                         u_prev_{};                      ///< The input the plant holds, for the feedthrough
     [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
     UpdateStatus                                                          last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool                                                                  valid_{Store::constant};        ///< Built from a successful discrete design or model; a fixed store is refused at compile time otherwise
+    [[no_unique_address]] detail::Validity<Store::checked>                valid_{Store::constant};        ///< Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Constant
 
     /** @brief A model without its noise inputs, in the observer's scalar. */
     template<typename U, size_t NW, size_t NV>
@@ -603,6 +604,7 @@ template<const auto& Res, typename T, size_t NXE>
 struct MaskedObserver : ObserverMatrices<Res, T> {
     using Matrices = ObserverMatrices<Res, T>; ///< The design's matrices
     static constexpr bool constant = false;    ///< The values are members
+    static constexpr bool checked = true;      ///< The design was checked where the Law is declared: valid() is true
 
     /** @brief A, B, C and D on the design's nonzeros, and Ts, by the names the observer reads them under. */
     struct Model {
@@ -633,6 +635,7 @@ template<const auto& Res, typename T, size_t NXE>
 struct ConstantObserver : ObserverMatrices<Res, T> {
     using Matrices = ObserverMatrices<Res, T>; ///< The design's matrices
     static constexpr bool constant = true;     ///< The matrices are constants of the type
+    static constexpr bool checked = true;      ///< The design was checked where the Law is declared: valid() is true
 
     /** @brief A, B, C and D, by the names the observer reads them under. */
     struct Model {

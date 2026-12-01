@@ -345,6 +345,7 @@ class ADRCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::ADRCGainSet<NX, T>, Gains>; ///< The gains' storage
     using EsoStore = typename GainSet::Eso;                                                               ///< Where the ESO's maps live
     static constexpr bool kHeld = !GainSet::constant;                                                     ///< The gains are members: set_gains changes them
+    using Command = detail::SisoCommand<T, GainSet::siso>;                                                ///< The command's limits held, and its record
 
     template<size_t, typename, typename>
     friend class ADRCController; // cross-precision converting ctor
@@ -362,11 +363,25 @@ class ADRCController {
     /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>::Constant. */
     [[nodiscard]] static constexpr GainSet gains_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (kHeld) {
-            return GainSet{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Kd = result.Kd, .Ts = result.Ts};
+            GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Ts = result.Ts};
+            if constexpr (NX == 2) {
+                set.Kd = result.Kd;
+            }
+            return set;
         } else {
             static_cast<void>(result);
             return GainSet{};
         }
+    }
+
+    /** @brief The gains of @p o, another law's gain set (members, or a ::Constant's constants), in this scalar. */
+    template<typename G>
+    [[nodiscard]] static constexpr GainSet gains_from(const G& o) {
+        GainSet set{.wc = static_cast<T>(o.wc), .wo = static_cast<T>(o.wo), .b0 = static_cast<T>(o.b0), .Kp = static_cast<T>(o.Kp), .Ts = static_cast<T>(o.Ts)};
+        if constexpr (NX == 2) {
+            set.Kd = static_cast<T>(o.Kd);
+        }
+        return set;
     }
 
 public:
@@ -387,9 +402,9 @@ public:
      */
     constexpr ADRCController(const design::ADRCResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(gains_of(result)),
-          cmd_(result.limits.input, result.limits.input_rate),
+          cmd_(result.limits.input, result.limits.input_rate, result.Ts),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && cmd_.valid()) {
+          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && Command::admits(result.limits.input, result.limits.input_rate)) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -402,15 +417,10 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ADRCController(const ADRCController<NX, U, G>& other)
-        : k_{.wc = static_cast<T>(other.k_.wc),
-             .wo = static_cast<T>(other.k_.wo),
-             .b0 = static_cast<T>(other.k_.b0),
-             .Kp = static_cast<T>(other.k_.Kp),
-             .Kd = static_cast<T>(other.k_.Kd),
-             .Ts = static_cast<T>(other.k_.Ts)},
-          cmd_(other.cmd_),
+        : k_(gains_from(other.k_)),
+          cmd_(other.cmd_, static_cast<T>(other.k_.Ts)),
           eso_(other.eso_),
-          valid_(other.valid_) {}
+          valid_(other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())) {}
 
     /**
      * @brief Reference-tracking control step (Gao's linear ADRC).
@@ -447,8 +457,11 @@ public:
         const auto& z = eso_.step(y); // current estimator on the last applied command
 
         // --- Control law: PD on the estimated state, minus the disturbance.
-        const T u0 = (k_.Kp * (r - z[0])) - (k_.Kd * z[1]); // Kd == 0 for NX == 1
-        const T u = cmd_.emit((u0 - z[NX]) / k_.b0, k_.Ts); // cancel f̂ = z_{NX+1}; the move's box, then the input's
+        T u0 = k_.Kp * (r - z[0]);
+        if constexpr (NX == 2) {
+            u0 = u0 - (k_.Kd * z[1]); // a first-order law has no K_d: z[1] is its f̂
+        }
+        const T u = cmd_.emit((u0 - z[NX]) / k_.b0); // cancel f̂ = z_{NX+1}; the move's box, then the input's
 
         eso_.back_calculate(u);
         return u;
@@ -540,8 +553,17 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds something (`::Dense` takes any). */
+    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
@@ -559,10 +581,10 @@ public:
     }
 
 private:
-    [[no_unique_address]] GainSet k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>        cmd_{};        ///< The command's limits and its move's, the command the last step() returned or track() recorded, and the next move's base
-    ESO<NX, T, EsoStore>          eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
-    bool                          valid_{false}; ///< Built from a design it runs
+    [[no_unique_address]] GainSet                                 k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
+    ESO<NX, T, EsoStore>                                          eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -578,8 +600,9 @@ struct adrc_runtime {};
 /** @brief design::adrc: with members, or its gains and ESO on the design's constants. */
 template<const auto& Res, typename T, size_t NX, typename U>
 struct adrc_runtime<Res, T, design::ADRCResult<NX, U>> {
-    using type = ADRCController<NX, T>;                                    ///< With members
-    using on_constants = ADRCController<NX, T, ConstantADRCGains<Res, T>>; ///< Its gains and ESO on the design's constants
+    using type = ADRCController<NX, T>;                                                         ///< With members, every limit held: the dense runtime
+    using members = ADRCController<NX, T, ADRCGainSet<NX, T, ConstantADRCGains<Res, T>::siso>>; ///< With members, the limits the design gives, checked
+    using on_constants = ADRCController<NX, T, ConstantADRCGains<Res, T>>;                      ///< Its gains and ESO on the design's constants
 };
 
 /** @brief An ADRC design. */
@@ -620,8 +643,8 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
  */
 template<const auto& Res, typename T>
     requires(detail::adrc_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
-    using Base = detail::adrc_runtime<Res, T>::type;                                                ///< The runtime of the design's order, its gains and ESO maps members
+struct Law<Res, T> : detail::adrc_runtime<Res, T>::members {
+    using Base = detail::adrc_runtime<Res, T>::members;                                             ///< The runtime of the design's order, its gains and ESO maps members, the limits it gives
     using Constant = detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>; ///< The same law, its gains and ESO maps constants of the type
     using Dense = detail::adrc_runtime<Res, T>::type;                                               ///< The runtime with members: the type of a member a redesign assigns
 

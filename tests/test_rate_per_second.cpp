@@ -140,6 +140,53 @@ TEST_SUITE("InputRateLimits per second") {
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
         CHECK(within_ulps(law.control()(0), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
+
+        //! A rate set after the redesign moves over its period, and reads back as it was set.
+        auto lim = law.limits();
+        lim.input_rate.upper(0) = static_cast<T>(0.7);
+        REQUIRE(law.set_limits(lim));
+        CHECK(law.limits().input_rate.upper(0) == static_cast<T>(0.7));
+        law.reset();
+        law.update(ColVec<2, T>{T{-100}, T{0}});
+        CHECK(within_ulps(law.control()(0), static_cast<T>(0.7) * static_cast<T>(slow)));
+    }
+
+    TEST_CASE_TEMPLATE("a fixed-rate tick reads the move formed once at T_s: step(r, y) is step(r, y, T_s), which forms it each tick, through a set_limits", T, float, double) {
+        //! A PI, whose increment Kᵢ·T_s is the same on both ticks, so only where the move is formed differs.
+        const T    Ts = static_cast<T>(0.01);
+        const auto res = design::pid(design::Parallel{.Kp = T{2}, .Ki = T{5}}, Ts, design::InputLimits<1, T>{.lower = {T{-3}}, .upper = {T{3}}}, per_second(T{2}));
+        auto       fixed = PIController<T>{res};
+        auto       measured = PIController<T>{res};
+        int        bound = 0;
+        for (int k = 0; k < 600; ++k) {
+            if (k == 300) {
+                auto lim = fixed.limits();
+                lim.input_rate = {.lower = static_cast<T>(-0.75), .upper = static_cast<T>(5.5)};
+                REQUIRE(fixed.set_limits(lim));
+                REQUIRE(measured.set_limits(lim));
+                CHECK(fixed.limits().input_rate.lower(0) == static_cast<T>(-0.75)); // the rate as set, not a move read back
+                CHECK(fixed.limits().input_rate.upper(0) == static_cast<T>(5.5));
+            }
+            const T r = static_cast<T>(2.5 * damp::sin(0.02 * k));
+            const T before = fixed.last_command();
+            const T a = fixed.step(r, T{0});
+            const T b = measured.step(r, T{0}, Ts);
+            CHECK(within_ulps(a, b, T{4}, T{1}));
+            bound += (damp::abs(a - before) >= static_cast<T>(0.0075) * (T{1} - static_cast<T>(1e-4))) ? 1 : 0;
+        }
+        CHECK(bound > 50); // the move limit binds, both before and after the set_limits
+
+        //! With no fixed period (default-constructed, ticked by step(r, y, dt)), a bounded rate allows step(r, y) no move, and an unbounded one passes.
+        PIController<T> free{};
+        REQUIRE(free.set_gains(design::PIDGains<T>{.Kp = T{2}, .Ki = T{5}}));
+        auto lim = free.limits();
+        lim.input_rate = {.lower = T{-5}, .upper = T{5}};
+        REQUIRE(free.set_limits(lim));
+        CHECK(free.step(T{1}, T{0}) == T{0});
+        CHECK(within_ulps(free.step(T{1}, T{0}, static_cast<T>(0.1)), static_cast<T>(0.5)));
+        lim.input_rate = Bounds<1, T>{};
+        REQUIRE(free.set_limits(lim));
+        CHECK(within_ulps(free.step(T{1}, T{0}), T{2}, T{8}, T{1}));
     }
 
     TEST_CASE_TEMPLATE("an MPC's Δu rows are the rate times T_s; it moves at most that a tick, and set_limits rewrites the rows the same way", T, float, double) {

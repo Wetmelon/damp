@@ -486,9 +486,11 @@ TEST_SUITE("repetitive: the runtime contract") {
 TEST_SUITE("Repetitive Law") {
     TEST_CASE("Law<kRes, T> of a constexpr repetitive design: the design's buffer, its tuning a member") {
         //! The structure is the buffer the design's period needs: the Law is the runtime of that
-        //! buffer, and ::Dense is that same runtime. Neither has a set_gains: a new period is a new buffer.
-        static_assert(std::is_base_of_v<RepetitiveController<202, float, 2>, Law<kBinomial, float>>);
-        static_assert(sizeof(Law<kBinomial, float>) == sizeof(Law<kBinomial, float>::Dense));
+        //! buffer, its design checked where it is declared (valid() is true, no flag), and ::Dense is
+        //! the runtime of that buffer. Neither has a set_gains: a new period is a new buffer.
+        static_assert(std::is_base_of_v<Law<kBinomial, float>::Base, Law<kBinomial, float>>);
+        static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>);
+        static_assert(sizeof(Law<kBinomial, float>) <= sizeof(Law<kBinomial, float>::Dense));
         // law = kBinomial.as<float>(); // ill-formed: nothing is assigned to it (Law::operator=)
 
         static constinit Law<kBinomial, float>        law;

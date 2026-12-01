@@ -70,6 +70,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/controllers/pid.hpp"
@@ -345,14 +346,14 @@ class SmithPredictor {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SmithGainSet<T>, Gains>; ///< The model's storage
     static constexpr bool kHeld = !GainSet::constant;                                                  ///< The model is members
 
-    Primary                       primary_{};
-    damp::array<T, N + 1>         ring_{};          ///< The last N + 1 commands, the newest at head_
-    size_t                        head_{0};         ///< Slot of the newest command
-    [[no_unique_address]] GainSet k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    T                             y_hat_{T{0}};     ///< ŷ: the delay-free model's output
-    T                             y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
-    T                             u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
-    bool                          valid_{false};    ///< Design succeeded, d ≤ N, the model finite and b ≠ 0
+    Primary                                                  primary_{};
+    damp::array<T, N + 1>                                    ring_{};          ///< The last N + 1 commands, the newest at head_
+    size_t                                                   head_{0};         ///< Slot of the newest command
+    [[no_unique_address]] GainSet                            k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    T                                                        y_hat_{T{0}};     ///< ŷ: the delay-free model's output
+    T                                                        y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
+    T                                                        u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Constant
 
     /** @brief Push @p u as the newest command and step both models on it. */
     constexpr void advance(T u) {
@@ -372,7 +373,7 @@ class SmithPredictor {
      *        the type's, whether it does
      */
     [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
-        const auto set = detail::smith_gain_set<N>(a, b, b_fresh, b_stale, d);
+        const auto set = detail::smith_gain_set<N, GainSet::checked>(a, b, b_fresh, b_stale, d);
         if (!set) {
             return false;
         }
@@ -526,6 +527,19 @@ public:
         return primary_.sample_time();
     }
 
+    /** @brief Whether the predictor holds a limit on its command: its primary's (detail::holds_input_limit_v). */
+    static constexpr bool holds_input_limit = detail::holds_input_limit_v<Primary>;
+
+    /** @brief Whether the predictor holds a limit on its command's move: its primary's (detail::holds_move_limit_v). */
+    static constexpr bool holds_move_limit = detail::holds_move_limit_v<Primary>;
+
+    /** @brief The primary's limits on one tick's move: limits().input_rate·T_s, formed where the limit was set. */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const
+        requires requires(const Primary& p) { p.input_move(); }
+    {
+        return primary_.input_move();
+    }
+
     /** @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them. */
     template<typename Limits>
         requires requires(Primary& p, const Limits& l) { p.set_limits(l); }
@@ -628,19 +642,20 @@ struct Law<Res, T> : SmithPredictor<detail::smith_delay_states<detail::design_t<
 namespace detail {
 
 /**
- * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode its
- *        gains need, with members (Law<kRes, T>) or on constants (ConstantPIDGains of the result's
- *        `pid`, with the model's ConstantSmithGains: Law<kRes, T>::Constant), and the full one
+ * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode and
+ *        the structure its gains need (pid_runtime of the result's `pid`), with members
+ *        (Law<kRes, T>) or on constants (with the model's ConstantSmithGains:
+ *        Law<kRes, T>::Constant), and the full one
  */
 template<const auto& Res, typename T>
 struct smith_runtime {
-    static constexpr size_t  N = smith_delay_states<design_t<Res>>;                              ///< The delay states
-    static constexpr PIDMode mode = narrowest_pid_mode(Res.pid.gains);                           ///< The terms the primary computes
-    using PrimaryGains = ConstantPIDGains<Res.pid, T, mode>;                                     ///< The primary's gains, the type's
-    using ModelGains = ConstantSmithGains<Res, T, N>;                                            ///< The model, the type's
-    using on_constants = SmithPredictor<N, T, PIDController<T, mode, PrimaryGains>, ModelGains>; ///< The model and the primary's gains on constants
-    using of_mode = SmithPredictor<N, T, PIDController<T, mode>>;                                ///< The primary of the design's mode, the model and the gains members
-    using type = SmithPredictor<N, T, PIDController<T>>;                                         ///< The full PID primary, which any Smith design of N delay states fits
+    static constexpr size_t N = smith_delay_states<design_t<Res>>;                          ///< The delay states
+    using Primary = pid_runtime<Res.pid, T>;                                                ///< The primary's mode and structure
+    using PrimaryGains = Primary::Gains;                                                    ///< The primary's gains, the type's
+    using ModelGains = ConstantSmithGains<Res, T, N>;                                       ///< The model, the type's
+    using on_constants = SmithPredictor<N, T, typename Primary::constants, ModelGains>;     ///< The model and the primary's gains on constants
+    using of_mode = SmithPredictor<N, T, typename Primary::members, SmithGainSet<T, true>>; ///< The primary of the design's mode and structure, the model and the gains members
+    using type = SmithPredictor<N, T, PIDController<T>>;                                    ///< The full PID primary, which any Smith design of N delay states fits
 };
 
 } // namespace detail

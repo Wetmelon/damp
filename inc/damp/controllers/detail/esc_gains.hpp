@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -32,9 +33,10 @@ template<typename T>
  *        it: the members an ExtremumSeekingController holds, or the constants of a `constexpr`
  *        design's Law<kRes, T>::Constant (ConstantESCGains)
  */
-template<typename T>
+template<typename T, SisoShape Shape = SisoShape{}>
 struct ESCGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime, settable
+    static constexpr bool      constant = false; ///< Members of the runtime, settable
+    static constexpr SisoShape siso = Shape;     ///< The input's limit held (no move limit: input_rate unused), and whether the design was checked
 
     T dither_amplitude{T{0}}; ///< a, the dither's amplitude (input units)
     T dither_omega{T{0}};     ///< [rad/s] ω, the dither's frequency
@@ -65,15 +67,15 @@ struct ESCGainSet {
  *         not finite, Ts is not finite and positive, the dither has fewer than 8 samples per
  *         period (ω·T_s > π/4), the direction, φ or û₀ is not finite, or a coefficient overflows
  */
-template<typename T, typename Gains>
-[[nodiscard]] constexpr damp::optional<ESCGainSet<T>> esc_gain_set(const Gains& g, T direction, T demod_phase, T u_init, T Ts) {
+template<SisoShape Shape = SisoShape{}, typename T, typename Gains>
+[[nodiscard]] constexpr damp::optional<ESCGainSet<T, Shape>> esc_gain_set(const Gains& g, T direction, T demod_phase, T u_init, T Ts) {
     const bool in_domain = damp::finite_positive(g.dither_amplitude) && damp::finite_positive(g.dither_omega) && damp::finite_positive(g.gain)
                         && damp::finite_non_negative(g.hp_omega) && damp::finite_non_negative(g.lp_omega) && damp::finite_positive(Ts)
                         && damp::isfinite(direction) && damp::isfinite(demod_phase) && damp::isfinite(u_init);
     if (!in_domain || !(g.dither_omega * Ts <= damp::numbers::pi_v<T> / T{4})) {
         return damp::nullopt;
     }
-    ESCGainSet<T> set{
+    ESCGainSet<T, Shape> set{
         .dither_amplitude = g.dither_amplitude,
         .dither_omega = g.dither_omega,
         .gain = g.gain,
@@ -110,7 +112,8 @@ template<typename T, typename Gains>
  */
 template<const auto& Res, typename T>
 struct ConstantESCGains {
-    static constexpr bool constant = true; ///< The gains are the type's: set_gains is absent
+    static constexpr bool      constant = true;                                                                        ///< The gains are the type's: set_gains is absent
+    static constexpr SisoShape siso{.input = bounds_anything(Res.limits.input), .input_rate = false, .checked = true}; ///< The input's limit the design gives, checked
 
     static constexpr auto design = Res.template as<T>();                                                                    ///< The design, in the runtime's scalar
     static constexpr auto opt = esc_gain_set(design.gains, design.direction, design.demod_phase, design.u_init, design.Ts); ///< The gains at T_s, if they are in their domain

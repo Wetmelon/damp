@@ -13,6 +13,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
@@ -120,9 +121,10 @@ struct LeadLagSection {
  *        members a LeadLagController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
  *        (ConstantLeadLagGains)
  */
-template<typename T, size_t NS>
+template<typename T, size_t NS, SisoShape Shape = SisoShape{}>
 struct LeadLagGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime, settable
+    static constexpr bool      constant = false; ///< Members of the runtime, settable
+    static constexpr SisoShape siso = Shape;     ///< The command's limits held, and whether the design was checked
 
     damp::array<LeadLagSection<T>, NS> sections{}; ///< Each section, in series from the input
     T                                  Ts{T{0}};   ///< [s] The tick's period
@@ -133,12 +135,12 @@ struct LeadLagGainSet {
  *        nullopt when Ts is not finite and positive, a K is not finite, a z or p is not finite and
  *        positive, or a coefficient overflows
  */
-template<typename T, size_t NS, typename Section>
-[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
+template<SisoShape Shape = SisoShape{}, typename T, size_t NS, typename Section>
+[[nodiscard]] constexpr damp::optional<LeadLagGainSet<T, NS, Shape>> lead_lag_gain_set(const damp::array<Section, NS>& g, T Ts) {
     if (!damp::finite_positive(Ts)) {
         return damp::nullopt;
     }
-    LeadLagGainSet<T, NS> set{.Ts = Ts};
+    LeadLagGainSet<T, NS, Shape> set{.Ts = Ts};
     for (size_t i = 0; i < NS; ++i) {
         if (!lead_lag_section_ok(g[i].K, g[i].z, g[i].p)) {
             return damp::nullopt;
@@ -164,8 +166,9 @@ template<typename T, size_t NS, typename Section>
  */
 template<const auto& Res, typename T>
 struct ConstantLeadLagGains {
-    static constexpr bool   constant = true;                                     ///< The gains are the type's: set_gains is absent
-    static constexpr size_t kNS = damp::remove_cvref_t<decltype(Res)>::sections; ///< The sections in series
+    static constexpr bool      constant = true;                                     ///< The gains are the type's: set_gains is absent
+    static constexpr size_t    kNS = damp::remove_cvref_t<decltype(Res)>::sections; ///< The sections in series
+    static constexpr SisoShape siso = siso_shape_of(Res.limits);                    ///< The limits the design gives, checked
 
     static constexpr auto design = Res.template as<T>();                    ///< The design, in the runtime's scalar
     static constexpr auto opt = lead_lag_gain_set(design.gains, design.Ts); ///< The sections at T_s, if they are in their domain

@@ -471,8 +471,12 @@ template<typename T = double, typename... Opts>
 template<typename T = float, size_t NH = 1, typename Gains = void>
 class PRController {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PRGainSet<T, NH>, Gains>; ///< The gains' storage
-    static constexpr bool kHeld = !GainSet::constant;                                                   ///< The gains are members: set_gains changes them
+    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PRGainSet<T, NH>, Gains>;    ///< The gains' storage
+    static constexpr bool kHeld = !GainSet::constant;                                                      ///< The gains are members: set_gains changes them
+    static constexpr bool kTracking = GainSet::tracking;                                                   ///< A tracking time is held: the runtime's, or a design's with T_t > 0
+    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                        ///< A limit on the resonant terms' sum is held
+    using Command = detail::SisoCommand<T, GainSet::siso>;                                                 ///< The command's limits held, and its record
+    using ResonantLimit = detail::maybe<kResonantLimit, Bounds<1, T>, detail::OffSlot::pr_resonant_limit>; ///< The resonant terms' limit, where held
 
     template<typename, size_t, typename>
     friend class PRController;
@@ -488,15 +492,15 @@ public:
 
     /** @brief From a design result. Non-explicit for assign-from-design: `PRController<float> pr = design::pr(spec, Ts).as<float>();` */
     constexpr PRController(const design::PRResult<T, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate),
-          res_lim_(result.limits.resonant) {
+        : cmd_(result.limits.input, result.limits.input_rate, result.Ts),
+          res_lim_(detail::held_or_off<ResonantLimit>(result.limits.resonant)) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && damp::finite_positive(result.Ts) && result.limits.valid() && take(result.gains, result.Ts, result.harmonics);
+        valid_ = result.success && damp::finite_positive(result.Ts) && admits(result.limits) && take(result.gains, result.Ts, result.harmonics);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain out of its domain, a limit that is not a box, or resonant limits without 0
         }
@@ -506,12 +510,12 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit PRController(const PRController<U, NH, G>& o)
-        : cmd_(o.cmd_),
-          res_lim_(o.res_lim_.template as<T>()) {
+        : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
+          res_lim_(detail::held_or_off<ResonantLimit>(o.limits().resonant.template as<T>())) {
         for (size_t i = 0; i < NH; ++i) {
             res_[i] = detail::PRResonator<T>(o.res_[i]);
         }
-        valid_ = o.valid_ && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
+        valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
     }
 
     /** @brief False when built from a design it refuses: step() returns 0. */
@@ -531,7 +535,7 @@ public:
             u += res_[i](e, k_.res[i]);
         }
         u += bound_resonant();
-        const T out = cmd_.emit(u, k_.Ts);
+        const T out = cmd_.emit(u);
         wind_back(out - u);
         return out;
     }
@@ -611,7 +615,11 @@ public:
 
     /** @brief The gains in force: the design's, or the last set_gains or set_frequency. */
     [[nodiscard]] constexpr design::PRGains<T> gains() const {
-        return design::PRGains<T>{.Kp = k_.Kp, .Ki = k_.Ki, .w0 = k_.w0, .wc = k_.wc, .tracking_time = k_.tracking_time};
+        design::PRGains<T> g{.Kp = k_.Kp, .Ki = k_.Ki, .w0 = k_.w0, .wc = k_.wc, .tracking_time = T{0}};
+        if constexpr (kTracking) {
+            g.tracking_time = k_.track.tracking_time;
+        }
+        return g;
     }
 
     /**
@@ -619,9 +627,10 @@ public:
      *
      * Recomputes every resonator's coefficients at sample_time() and keeps its output and
      * increment, so the command does not jump. Refused (false, nothing changed) for a Kp or Kᵢ that
-     * is not finite, an ω_c or a tracking time below 0 or not finite, an ω₀ that is not finite and
-     * positive or that puts a resonance at or above Nyquist, or a coefficient that overflows. A
-     * `constexpr` design's Law<kRes, T>::Constant, whose gains are the type's, has none.
+     * is not finite, an ω_c or a tracking time below 0 or not finite, a tracking time other than 0
+     * on a `constexpr` design's Law designed without one, an ω₀ that is not finite and positive or
+     * that puts a resonance at or above Nyquist, or a coefficient that overflows. A `constexpr`
+     * design's Law<kRes, T>::Constant, whose gains are the type's, has none.
      */
     [[nodiscard]] constexpr bool set_gains(const design::PRGains<T>& g)
         requires kHeld
@@ -647,24 +656,41 @@ public:
 
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::PRLimits<T> limits() const {
-        return design::PRLimits<T>{.input = cmd_.input(), .input_rate = cmd_.input_rate(), .resonant = res_lim_};
+        design::PRLimits<T> lim{.input = cmd_.input(), .input_rate = cmd_.input_rate()};
+        if constexpr (kResonantLimit) {
+            lim.resonant = res_lim_;
+        }
+        return lim;
     }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them
      *
      * The resonant terms' sum is clamped into the new resonant limits at once. Refused (false,
-     * nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or the
-     * resonant limits do not hold 0.
+     * nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, the
+     * resonant limits do not hold 0, or, on a `constexpr` design's Law and ::Constant, a limit its
+     * design left out bounds something (`::Dense` takes any).
      */
     [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim) {
-        if (!lim.valid() || !cmd_.set(lim.input, lim.input_rate)) {
+        if (!admits(lim) || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
-        res_lim_ = lim.resonant;
-        static_cast<void>(bound_resonant());
+        if constexpr (kResonantLimit) {
+            res_lim_ = Bounds<1, T>(lim.resonant);
+            static_cast<void>(bound_resonant());
+        }
         return true;
     }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
+
 
     /** @brief The resonant terms' sum in the last command (u's units): the resonators' most recent outputs. */
     [[nodiscard]] constexpr T resonant() const {
@@ -689,7 +715,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const design::PRGains<T>& g, T Ts, const damp::array<size_t, NH>& orders) {
         if constexpr (kHeld) {
-            const auto set = detail::pr_gain_set(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
+            const auto set = detail::pr_gain_set<kTracking, kResonantLimit, GainSet::siso>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
             if (!set) {
                 return false;
             }
@@ -704,19 +730,29 @@ private:
     }
 
     /**
+     * @brief Whether the limits @p lim fit the law: each a box, the resonant one holding 0, and none
+     *        bounding something where its structure leaves the limit out (a `constexpr` design's Law)
+     */
+    [[nodiscard]] static constexpr bool admits(const design::PRLimits<T>& lim) {
+        return lim.valid() && Command::admits(lim.input, lim.input_rate) && (kResonantLimit || !detail::bounds_anything(lim.resonant));
+    }
+
+    /**
      * @brief Take a clamp's @p excess (u_sat − u_asked) back from the resonators in turn, each from
-     *        what is left: hold (tracking_time = 0) or a share min(T_s/T_t, 1); then the resonant
-     *        limits, which win, as a PID's integral limits do
+     *        what is left: hold (tracking_time = 0, and always on a law designed without one) or a
+     *        share min(T_s/T_t, 1); then the resonant limits, which win, as a PID's integral limits do
      */
     constexpr void wind_back(T excess) {
         for (size_t i = 0; i < NH; ++i) {
-            if (k_.tracking_time == T{0}) {
-                excess -= res_[i].hold_against_clamp(excess);
-            } else {
-                const T shift = k_.unwind * excess;
-                res_[i].shift_last_output(shift);
-                excess -= shift;
+            if constexpr (kTracking) {
+                if (k_.track.tracking_time != T{0}) {
+                    const T shift = k_.track.unwind * excess;
+                    res_[i].shift_last_output(shift);
+                    excess -= shift;
+                    continue;
+                }
             }
+            excess -= res_[i].hold_against_clamp(excess);
         }
         static_cast<void>(bound_resonant());
     }
@@ -734,24 +770,28 @@ private:
      * @return How far the sum moved: 0 inside the limits
      */
     constexpr T bound_resonant() {
-        const T sum = resonant();
-        if (res_lim_.contains(sum)) {
-            return T{0};
+        if constexpr (!kResonantLimit) {
+            return T{0}; // the design bounds nothing: no code
+        } else {
+            const T sum = resonant();
+            if (res_lim_.contains(sum)) {
+                return T{0};
+            }
+            const T excess = res_lim_.saturate(sum) - sum;
+            T       left = excess;
+            for (size_t i = 0; i < NH; ++i) {
+                left -= res_[i].hold_against_clamp(left);
+            }
+            res_[0].shift_last_output(left);
+            return excess;
         }
-        const T excess = res_lim_.saturate(sum) - sum;
-        T       left = excess;
-        for (size_t i = 0; i < NH; ++i) {
-            left -= res_[i].hold_against_clamp(left);
-        }
-        res_[0].shift_last_output(left);
-        return excess;
     }
 
-    damp::array<detail::PRResonator<T>, NH> res_{};        ///< One resonant section's memory per harmonic
-    [[no_unique_address]] GainSet           k_{};          ///< The gains, harmonics, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>                  cmd_{};        ///< The command's limits and its move's, the last command step() returned or track() recorded, and the next move's base
-    Bounds<1, T>                            res_lim_{};    ///< The resonant terms' sum's limits, in u's units (AntiWindup::limits; unbounded by default)
-    bool                                    valid_{false}; ///< False when built from a design it refuses: step() returns 0
+    damp::array<detail::PRResonator<T>, NH>                       res_{};        ///< One resonant section's memory per harmonic
+    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, harmonics, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] ResonantLimit                           res_lim_{};    ///< The resonant terms' sum's limits, in u's units (AntiWindup::limits; unbounded by default): none where the design leaves them out
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar and resonators. */
@@ -794,28 +834,31 @@ struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
  * @brief Law<kRes, T> of a `constexpr` PR design: the PRController of its resonators, its gains
  *        members, retuned with set_gains and set_frequency
  *
- * The structure is the design's, the bank's size and its harmonics; Kp, Kᵢ, ω₀, ω_c, the tracking
- * time and every resonator's coefficients are members, and set_gains or set_frequency (a
- * grid-frequency estimate) retune the bank at run time, whole or not at all. The limits are
- * members, settable at run time. A failed design, or one whose gains its runtime refuses at T_s,
- * does not compile wherever the Law is declared. Nothing is assigned to it. Beside it:
+ * The structure is the design's, the bank's size and its harmonics, and its tracking time: a design
+ * with T_t = 0 holds none, its resonators hold against a clamp alone, and set_gains refuses a
+ * T_t > 0 on it. Kp, Kᵢ, ω₀, ω_c, the tracking time it holds and every resonator's coefficients
+ * are members, and set_gains or set_frequency (a grid-frequency estimate) retune the bank at run
+ * time, whole or not at all. The limits are members, settable at run time. A failed design, or one
+ * whose gains its runtime refuses at T_s, does not compile wherever the Law is declared. Nothing is
+ * assigned to it. Beside it:
  * - `Law<kRes, T>::Constant`: the same bank with its gains constants of the type
  *   (detail::ConstantPRGains): Kp, Kᵢ, the tracking time's share min(T_s/T_t, 1), T_s, the
  *   harmonics and every resonator's b̄₀, c₂ and κ in flash, folded into the tick; no set_gains or
  *   set_frequency.
- * - `Law<kRes, T>::Dense`: PRController of the design's resonators, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: PRController of the design's resonators, every gain held: a tracking
+ *   time added at run time, a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::pr_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
-    static constexpr size_t NH = detail::design_t<Res>::resonators;                                  ///< The resonators
-    using Base = PRController<T, NH>;                                                                ///< The runtime of the design's bank, its gains members
-    using Constant = detail::ConstantLaw<Res, PRController<T, NH, detail::ConstantPRGains<Res, T>>>; ///< The same bank, its gains constants of the type
-    using Dense = PRController<T, NH>;                                                               ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators, detail::PRGainSet<T, detail::design_t<Res>::resonators, detail::ConstantPRGains<Res, T>::tracking, detail::ConstantPRGains<Res, T>::resonant_limit, detail::ConstantPRGains<Res, T>::siso>> {
+    static constexpr size_t NH = detail::design_t<Res>::resonators;                                                                                                                                ///< The resonators
+    using Base = PRController<T, NH, detail::PRGainSet<T, NH, detail::ConstantPRGains<Res, T>::tracking, detail::ConstantPRGains<Res, T>::resonant_limit, detail::ConstantPRGains<Res, T>::siso>>; ///< The runtime of the design's bank, its gains members, a tracking time and limits where it has them
+    using Constant = detail::ConstantLaw<Res, PRController<T, NH, detail::ConstantPRGains<Res, T>>>;                                                                                               ///< The same bank, its gains constants of the type
+    using Dense = PRController<T, NH>;                                                                                                                                                             ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPRGains<Res, T>::ok, "Law<kRes, T>: a gain of the PR design is outside its domain, or a resonance is at or above Nyquist or a coefficient overflows at its Ts");
+    static_assert(Res.limits.valid(), "Law<kRes, T>: a limit of the PR design is not a box (an end NaN or Inf, or a lower end above its upper one), or its resonant limits do not hold 0");
 
     /** @brief The design's law: its bank the type's, its gains and limits members. */
     constexpr Law() : Base{Res} {}

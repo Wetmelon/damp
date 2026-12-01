@@ -224,8 +224,8 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         static constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
         Law<kSmc, float>      law;
         SMCController<float>  held{kSmc};
-        static_assert(std::is_base_of_v<SMCController<float>, Law<kSmc, float>> && std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
-        static_assert(sizeof(Law<kSmc, float>) == sizeof(SMCController<float>));
+        static_assert(std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
+        static_assert(sizeof(Law<kSmc, float>) < sizeof(SMCController<float>)); // the hard relay: no φ, no 1/φ; no move limit
         CHECK(law.step(1.0f, 0.0f) == doctest::Approx(held.step(1.0f, 0.0f)).epsilon(1e-6));
         auto g = law.gains();
         g.b0 = 4.0f;
@@ -234,6 +234,15 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         g.lambda = -1.0f;
         CHECK_FALSE(law.set_gains(g)); // outside its domain: nothing changed
         CHECK(law.gains().lambda == 10.0f);
+        //! Designed with the hard relay, it holds no boundary layer: a φ > 0 leaves its structure, refused, nothing changed.
+        auto layered = law.gains();
+        layered.phi = 0.1f;
+        CHECK_FALSE(law.set_gains(layered));
+        CHECK(law.gains().phi == 0.0f);
+        CHECK(law.gains().b0 == 4.0f);
+        Law<kSmc, float>::Dense full{kSmc.as<float>()};
+        CHECK(full.set_gains(layered)); // every gain held
+        CHECK(full.gains().phi == 0.1f);
 
         Law<kSmc, float>::Constant fixed;
         SMCController<float>       ref{kSmc};

@@ -25,6 +25,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 #include "damp/toolbox/bounds.hpp"
@@ -45,10 +46,11 @@ namespace damp {
  * of the last tick that went out uncut: back_calculate of it. Its memory holds as against a clamp
  * of its own (an outer PI's integral gives back what each tick added past it), where it ran on for
  * as long as the inner loop could not follow and overshot when it could. The inner law's output
- * limit is its limits().input, and its move limit its limits().input_rate times its sample_time(),
- * a move from the input applied last tick (the last command, u_sat − u_ff after a back_calculate,
- * the u of a track) that reaches either end, to a few ulps; an inner law without limits() tells
- * only through back_calculate.
+ * limit is its limits().input, and its move limit its input_move(), limits().input_rate times its
+ * sample_time() formed where the limit was set, a move from the input applied last tick (the last
+ * command, u_sat − u_ff after a back_calculate, the u of a track) that reaches either end, to a
+ * few ulps; an inner law without limits() tells only through back_calculate. A `constexpr`
+ * design's Law without one of these limits holds no code for it, and neither does the cascade.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -105,12 +107,20 @@ public:
         applied_ = u_cmd_;
         cut_ = false;
         if constexpr (requires { inner_.limits().input.lower(0); }) {
-            const auto lim = inner_.limits().input;
-            if (!(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
-                hold_outer(); // the inner command is on its limit
+            if constexpr (detail::holds_input_limit_v<Inner>) { // a `constexpr` design's Law without an InputLimits: nothing to check
+                const auto lim = inner_.limits().input;
+                if (!(lim.lower(0) < u_cmd_ && u_cmd_ < lim.upper(0))) {
+                    hold_outer(); // the inner command is on its limit
+                }
             }
         }
-        if constexpr (requires { inner_.limits().input_rate.lower(0); }) {
+        if constexpr (requires { inner_.input_move(); }) {
+            if constexpr (detail::holds_move_limit_v<Inner>) { // the move a tick, formed where the limit was set; none without an InputRateLimits
+                if (!cut_ && on_move_limit(inner_.input_move(), from)) {
+                    hold_outer(); // the inner command's move is on its limit
+                }
+            }
+        } else if constexpr (requires { inner_.limits().input_rate.lower(0); }) {
             static_assert(requires(const Inner& in) { in.sample_time(); }, "A move limit is a rate per second: the Cascade reads the inner law's move over its sample_time().");
             if (!cut_ && on_move_limit(detail::move_box(inner_.limits().input_rate, static_cast<T>(inner_.sample_time())), from)) {
                 hold_outer(); // the inner command's move is on its limit

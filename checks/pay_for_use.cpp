@@ -1,0 +1,191 @@
+// Pay only for what you use (#221): one tick per family, bare and with each option a design can
+// leave out, on Law<kRes, float> and its ::Constant. tools/pay_for_use_check.sh compiles this file
+// for a Cortex-M7 and fails make when a bare tick is not strictly smaller than the same tick with
+// the option added: an option a design leaves out costs no code. The comparison is between two
+// ticks of one build, so it needs no stored budget and does not move with the compiler.
+//
+// Each tick is pfu__<family>__<option>__<spelling>, extern "C" so its symbol is its name, and
+// flatten so its size is the whole tick, inlined. A tracking time is not here: it replaces the
+// default anti-windup (conditional integration) rather than adding to it, and on ::Constant
+// back-calculation can be the shorter of the two.
+
+#include <numbers>
+
+#include "damp/control.hpp"
+
+using namespace damp;
+using namespace damp::design;
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+
+// ---- the designs, bare and with each option -----------------------------------------------
+
+constexpr auto pid_of(const auto&... opts) {
+    return pid(Parallel{.Kp = 2.0, .Ki = 40.0, .Kd = 0.01}, 0.001, opts...);
+}
+constexpr auto kPidBare = pid_of();
+constexpr auto kPidInput = pid_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto kPidRate = pid_of(InputRateLimits{.lower = {-50.0}, .upper = {50.0}});
+constexpr auto kPidIntegral = pid_of(AntiWindup{.limits = {.lower = -0.5, .upper = 0.5}});
+constexpr auto kPidFilter = pid_of(DerivativeFilter{.Tf = 0.002});
+constexpr auto kPidWeights = pid_of(SetpointWeights{.b = 0.5, .c = 0.0});
+
+constexpr auto pr_of(const auto&... opts) {
+    return pr({.Kp = 1.0, .Ki = 50.0, .w0 = 2.0 * kPi * 50.0, .wc = 5.0}, 1e-4, opts...);
+}
+constexpr auto kPrBare = pr_of();
+constexpr auto kPrInput = pr_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kPrRate = pr_of(InputRateLimits{.lower = {-2e4}, .upper = {2e4}});
+constexpr auto kPrResonant = pr_of(AntiWindup{.limits = {.lower = -1.0, .upper = 1.0}});
+
+constexpr auto lead_lag_of(const auto&... opts) {
+    return lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3, opts...);
+}
+constexpr auto kLeadLagBare = lead_lag_of();
+constexpr auto kLeadLagInput = lead_lag_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kLeadLagRate = lead_lag_of(InputRateLimits{.lower = {-10.0}, .upper = {10.0}});
+
+constexpr auto smc_of(const auto&... opts) {
+    return smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, opts...);
+}
+constexpr auto kSmcBare = smc_of();
+constexpr auto kSmcInput = smc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kSmcRate = smc_of(InputRateLimits{.lower = {-5.0}, .upper = {5.0}});
+
+constexpr auto stsmc_of(const auto&... opts) {
+    return stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3, opts...);
+}
+constexpr auto kStsmcBare = stsmc_of();
+constexpr auto kStsmcInput = stsmc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kStsmcRate = stsmc_of(InputRateLimits{.lower = {-10.0}, .upper = {10.0}});
+
+constexpr auto adrc_of(const auto&... opts) {
+    return adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3, opts...);
+}
+constexpr auto kAdrcBare = adrc_of();
+constexpr auto kAdrcInput = adrc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
+constexpr auto kAdrcRate = adrc_of(InputRateLimits{.lower = {-50.0}, .upper = {50.0}});
+
+constexpr auto esc_of(const auto&... opts) {
+    return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3, opts...);
+}
+constexpr auto kEscBare = esc_of();
+constexpr auto kEscInput = esc_of(InputLimits{.lower = {0.0}, .upper = {1.0}});
+
+constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+constexpr LQRWeights<2, 1>    kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+
+constexpr auto lqr_of(const auto&... opts) {
+    return state_feedback(kCart, 0.01, kWeights, opts...);
+}
+constexpr auto kLqrBare = lqr_of();
+constexpr auto kLqrInput = lqr_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto kLqrRate = lqr_of(InputRateLimits{.lower = {-2.0}, .upper = {2.0}});
+constexpr auto kLqrDemand = lqr_of(DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
+constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
+
+constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0});
+constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower = -1.0, .upper = 1.0}});
+
+constexpr KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+constexpr auto              kLqgBare = lqr_of(kNoise);
+constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.0}, .upper = {1.0}});
+
+} // namespace
+
+// ---- the ticks ------------------------------------------------------------------------------
+
+#define PFU_SISO(family, option, res)                                                          \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {      \
+        static constinit Law<res, float> law;                                                   \
+        return law.step(r, y);                                                                  \
+    }                                                                                           \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float y) { \
+        static constinit Law<res, float>::Constant law;                                         \
+        return law.step(r, y);                                                                  \
+    }
+
+#define PFU_ESC(option, res)                                                    \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__law(float j) {      \
+        static constinit Law<res, float> law;                                   \
+        return law.step(j);                                                     \
+    }                                                                           \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__constant(float j) { \
+        static constinit Law<res, float>::Constant law;                         \
+        return law.step(j);                                                     \
+    }
+
+#define PFU_STATE(family, option, res)                                                           \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) {      \
+        static constinit Law<res, float> law;                                                     \
+        return law.step(ColVec{x0, x1})(0);                                                       \
+    }                                                                                             \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float x0, float x1) { \
+        static constinit Law<res, float>::Constant law;                                           \
+        return law.step(ColVec{x0, x1})(0);                                                       \
+    }
+
+#define PFU_TRACKING(family, option, res)                                                                 \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float x0, float x1) {      \
+        static constinit Law<res, float> law;                                                              \
+        return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
+    }                                                                                                      \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float x0, float x1) { \
+        static constinit Law<res, float>::Constant law;                                                    \
+        return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
+    }
+
+#define PFU_FILTERED(family, option, res)                                               \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {        \
+        static constinit Law<res, float> law;                                            \
+        return law.step(ColVec{y})(0);                                                   \
+    }                                                                                    \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float y) {   \
+        static constinit Law<res, float>::Constant law;                                  \
+        return law.step(ColVec{y})(0);                                                   \
+    }
+
+PFU_SISO(pid, bare, kPidBare)
+PFU_SISO(pid, input, kPidInput)
+PFU_SISO(pid, rate, kPidRate)
+PFU_SISO(pid, integral, kPidIntegral)
+PFU_SISO(pid, filter, kPidFilter)
+PFU_SISO(pid, weights, kPidWeights)
+
+PFU_SISO(pr, bare, kPrBare)
+PFU_SISO(pr, input, kPrInput)
+PFU_SISO(pr, rate, kPrRate)
+PFU_SISO(pr, resonant, kPrResonant)
+
+PFU_SISO(leadlag, bare, kLeadLagBare)
+PFU_SISO(leadlag, input, kLeadLagInput)
+PFU_SISO(leadlag, rate, kLeadLagRate)
+
+PFU_SISO(smc, bare, kSmcBare)
+PFU_SISO(smc, input, kSmcInput)
+PFU_SISO(smc, rate, kSmcRate)
+
+PFU_SISO(stsmc, bare, kStsmcBare)
+PFU_SISO(stsmc, input, kStsmcInput)
+PFU_SISO(stsmc, rate, kStsmcRate)
+
+PFU_SISO(adrc, bare, kAdrcBare)
+PFU_SISO(adrc, input, kAdrcInput)
+PFU_SISO(adrc, rate, kAdrcRate)
+
+PFU_ESC(bare, kEscBare)
+PFU_ESC(input, kEscInput)
+
+PFU_STATE(lqr, bare, kLqrBare)
+PFU_STATE(lqr, input, kLqrInput)
+PFU_STATE(lqr, rate, kLqrRate)
+PFU_STATE(lqr, demand, kLqrDemand)
+PFU_STATE(lqr, handover, kLqrHandover)
+
+PFU_TRACKING(lqi, bare, kLqiBare)
+PFU_TRACKING(lqi, integral, kLqiIntegral)
+
+PFU_FILTERED(lqg, bare, kLqgBare)
+PFU_FILTERED(lqg, input, kLqgInput)

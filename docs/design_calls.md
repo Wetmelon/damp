@@ -74,8 +74,8 @@ u = law.step(r, y);                                                  // the tick
 
 | Family | `Law<kRes, T>` of a `constexpr` kRes | `::Constant` | `::Dense` | kRes made at start-up |
 | --- | --- | --- | --- | --- |
-| SISO laws (PID, PR, lead-lag, repetitive, SMC, STSMC, ADRC, ESC, Smith) | The design's structure (mode, resonators, sections, buffer, delay states), gains as members, `set_gains` within that structure | Same structure, gains constants of the type, no `set_gains` | The family's runtime, which any design of the same shape fits | `Law` derives from the runtime, `::Dense`, and takes one of its shape assigned; `::Constant` refused. Repetitive: the buffer its call names, `design::repetitive<MaxPeriod>` |
-| LQ (`state_feedback`) | `StateFeedback` holding only the design's nonzeros (K, the integral maps, the target's maps, the demand terms) as members, each product skipping the exact zeros; `set_gains(K)` and `set_gains(res)` within that pattern | The same pattern, the values constants of the type, no `set_gains` | `StateFeedback` with dense members: any design of the same shape fits | `Law` is the runtime with members; `::Dense` names it; `::Constant` refused |
+| SISO laws (PID, PR, lead-lag, repetitive, SMC, STSMC, ADRC, ESC, Smith) | The design's structure (mode, resonators, sections, buffer, delay states, each term its gains leave out at an exact 0 or 1: a PID's K_p, b, c, T_f and T_t, an SMC's φ, an STSMC's k_lin and φ, a PR's T_t; and each limit it leaves out: `InputLimits`, `InputRateLimits`, a PID's or PR's `AntiWindup::limits`), gains and the limits it gives as members, `set_gains` and `set_limits` within that structure | Same structure, gains constants of the type, no `set_gains` | The family's runtime, which any design of the same shape fits | `Law` derives from the runtime, `::Dense`, and takes one of its shape assigned; `::Constant` refused. Repetitive: the buffer its call names, `design::repetitive<MaxPeriod>` |
+| LQ (`state_feedback`) | `StateFeedback` holding only the design's nonzeros (K, the integral maps, the target's maps, the demand terms) as members, each product skipping the exact zeros, and only the limits the design gives (`InputLimits`, `IntegralAction::limits`, `DemandLimit`; an `InputRateLimits` is in the type on every spelling); `set_gains(K)`, `set_gains(res)` and `set_limits` within that structure | The same pattern, the values constants of the type, no `set_gains` | `StateFeedback` with dense members: any design of the same shape fits | `Law` is the runtime with members; `::Dense` names it; `::Constant` refused |
 | MPC | With a filter: the filter's nonzeros as members (retuned through `law.estimator`), the QP data in members. On the measured state: members | With a filter: the filter on constants, the QP data in members. On the measured state: the `Law` itself | `MPC` with members | members; `::Constant` refused |
 | Observers (`observer`, `kalman`, any gain spec), `eso`, the model inverses | The model's and the gain's nonzeros as members; `set_gains(res)` (and an observer's `set_gain(M)`) within that pattern | The same pattern, constants of the type | The runtime with dense members | members; `::Constant` refused |
 | `observer` with a `KalmanNoise` (`kalman`) | also `::Recursive`, the `KalmanFilter` of the same model and noise, on constants (it has nothing to set) | `::Recursive` the same | | `::Recursive` on members |
@@ -83,6 +83,8 @@ u = law.step(r, y);                                                  // the tick
 | `mhe` | `MHE` with members | none yet (a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153)) | `MHE` | members |
 
 A `constexpr` design's `Law` holds the design's structure in its type, so assigning another design to it does not compile: a member that a redesign assigns is `Law<kRes, T>::Dense law{kRes.as<T>()};`. Every family's `Law` retunes within its structure with `set_gains` (`[[nodiscard]] bool`, false and nothing changed when refused). Every product skips the design's exact zeros in the source, so a zero gain costs no multiply under any compiler flags.
+
+An option a design leaves out costs its `Law` and `::Constant` nothing ([#221](https://github.com/Wetmelon/damp/issues/221)): no code in the tick and no RAM. That covers a limit (`InputLimits`, `InputRateLimits`, a PID's or PR's `AntiWindup::limits`, an LQ law's `IntegralAction::limits` and `DemandLimit`) and a term (a PID's K_p, b, c, T_f and T_t, an SMC's φ, an STSMC's k_lin and φ, a PR's T_t). `set_limits` and `set_gains` refuse to add one later, false and nothing changed: a limit left out reads back unbounded from `limits()`, and setting it unbounded again is taken. `::Dense` holds every term and every limit, so a law that must gain a limit at run time is a `::Dense`. A design made at start-up has no structure: its `Law` is the dense runtime. The design of a `Law` and a `::Constant` is checked where it is declared, so their `valid()` is true with no flag and no branch in the tick, on every family whose `Law` has a type of its own (not yet an MPC on the measured state, whose `Law` is its runtime, nor an `MHE`). `checks/pay_for_use.cpp` holds a tick of each family bare and with each option, and `make` fails when a bare tick is not strictly smaller than the same tick with the option.
 
 ## Option matrices
 
@@ -272,7 +274,7 @@ Refusals beyond the inputs: a gain not finite, or a per-tick coefficient (Kᵢ·
 - State: `last_command()`, `integral()`, `set_integral(v)`, `derivative()`, `sample_time()`, `valid()`, `reset()`.
 - Tuning: `gains()`, `set_gains(g)` (gains as members), `limits()`, `set_limits(lim)`.
 
-`Law<kRes, T>` of a `constexpr` design: `PIDController<T, narrowest mode>` (K_d = 0 a PI, Kᵢ = 0 a PD, both a P), gains members. `::Constant`: the same mode, gains constants, no `set_gains`. `::Dense`: `PIDController<T>`, the full PID.
+`Law<kRes, T>` of a `constexpr` design: `PIDController` of the narrowest mode (K_d = 0 a PI, Kᵢ = 0 a PD, both a P) and of the terms its gains hold, gains members. A term the design leaves out is no member and no code: K_p = 0, a setpoint weight b or c at an exact 1 or 0, T_f = 0 (no filter pole), T_t = 0 (conditional integration alone). `set_gains` refuses a gain that leaves that structure, false and nothing changed. `::Constant`: the same structure, gains constants, no `set_gains`. `::Dense`: `PIDController<T>`, the full PID, every gain settable.
 
 ### `design::pr`
 
@@ -615,7 +617,7 @@ The four-argument form forwards its options to `design::pid`: `InputLimits`, `In
 - State: `last_command()`, `model_output()`, `delayed_model_output()`, `model_pole()`, `model_gain()`, `model_gains()`, `delay_samples()`, `commands_in_flight()`, `ring_head()`, `valid()`, `reset()`.
 - Limits and gains: `limits()`/`set_limits(lim)` forward to the primary; retune with `primary().set_gains(g)`. No `gains()`/`set_gains()` of its own.
 
-`Law<kRes, T>` of a `constexpr` design: the primary a `PIDController` of the narrowest mode its gains need. `::Constant`: the primary's and the model's gains constants. `::Dense`: a full PID primary, as is the start-up `Law`.
+`Law<kRes, T>` of a `constexpr` design: the primary a `PIDController` of the narrowest mode and the terms its gains need, as the PID's own `Law`. `::Constant`: the primary's and the model's gains constants. `::Dense`: a full PID primary, as is the start-up `Law`.
 
 ---
 

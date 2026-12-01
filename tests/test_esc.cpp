@@ -483,10 +483,10 @@ TEST_SUITE("esc: set_gains") {
 
 TEST_SUITE("ESC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
-        //! The Law is the ExtremumSeekingController with its gains members, and ::Dense is that same runtime.
-        static_assert(std::is_base_of_v<ExtremumSeekingController<float>, Law<kSeek, float>>);
+        //! The Law is the ExtremumSeekingController with its gains members and the input limit its
+        //! design gives, and ::Dense is the runtime with every limit held.
         static_assert(std::is_same_v<Law<kSeek, float>::Dense, ExtremumSeekingController<float>>);
-        static_assert(sizeof(Law<kSeek, float>) == sizeof(ExtremumSeekingController<float>));
+        static_assert(sizeof(Law<kSeek, float>) <= sizeof(ExtremumSeekingController<float>));
         static_assert(Retunable<Law<kSeek, float>>);
 
         static constinit Law<kSeek, float>                law;
@@ -531,12 +531,18 @@ TEST_SUITE("ESC Law") {
             us = same.step(static_cast<float>(peaked(static_cast<double>(us))));
             CHECK(ul == doctest::Approx(us).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and û integrates it
         }
-        //! Its limits stay settable at run time.
+        //! Its operating point's limit stays settable at run time; the input's, which kSeek leaves
+        //! out, is refused (#221), and the runtime with members takes it.
         auto lim = law.limits();
         lim.input.upper(0) = 1.5f;
+        CHECK_FALSE(law.set_limits(lim));
+        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max());
+        ExtremumSeekingController<float> held{kSeek};
+        CHECK(held.set_limits(lim));
+        lim = law.limits();
+        lim.operating_point.upper(0) = 1.5f;
         REQUIRE(law.set_limits(lim));
         CHECK(law.operating_point() <= 1.5f);
-        CHECK(law.input() <= 1.5f);
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kSeek, float>::Dense copied{law};

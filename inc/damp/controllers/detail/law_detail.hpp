@@ -77,32 +77,49 @@ struct NoAppliedRecord {};
  *        one object must have distinct types, so each slot is used at most once per object.
  */
 enum class OffSlot : uint8_t {
-    target,               ///< StateFeedbackCore::target (NZ = 0)
-    integral,             ///< StateFeedbackCore::integral (NI = 0)
-    design_integral,      ///< StateFeedbackResult::integral (NI = 0)
-    design_target,        ///< StateFeedbackResult::target (NZ = 0)
-    held_y,               ///< IntegralAction::y (no estimator: the measurement is not held)
-    held_x,               ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
-    disturbance_lim,      ///< StateFeedbackCore::disturbance_lim (no disturbance model)
-    integral_lim,         ///< StateFeedbackCore::integral_lim (NI = 0)
-    tracking_time,        ///< StateFeedbackCore::tracking_time (NI = 0)
-    design_tracking_time, ///< StateFeedbackResult::tracking_time (NI = 0)
-    held_outputs,         ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
-    mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
-    mpc_target_r,         ///< MPC's target per unit r (a regulator: no r)
-    held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
-    input_rate,           ///< StateFeedbackCore's move limit (no InputRateLimits)
-    held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no InputRateLimits, or a record kept)
-    handover,             ///< StateFeedbackCore's handover fade (no Handover)
-    design_fade_time,     ///< StateFeedbackResult::fade_time (no Handover)
-    fade_decay,           ///< The handover fade's factor (a constant of the type on a `constexpr` design's Law)
-    pid_integral,         ///< PIDController's integral term (a P or a PD)
-    pid_derivative,       ///< PIDController's derivative term (a P or a PI)
-    pid_integral_gains,   ///< PIDGainSet's integral gains (a P or a PD)
-    pid_derivative_gains, ///< PIDGainSet's derivative gains (a P or a PI)
-    filter_process_noise, ///< ObserverResult::Q (a gain placed or given: no noise)
-    filter_reading_noise, ///< ObserverResult::R (a gain placed or given: no noise)
-    filter_covariance,    ///< ObserverResult::P (a gain placed or given: no covariance)
+    target,                ///< StateFeedbackCore::target (NZ = 0)
+    integral,              ///< StateFeedbackCore::integral (NI = 0)
+    design_integral,       ///< StateFeedbackResult::integral (NI = 0)
+    design_target,         ///< StateFeedbackResult::target (NZ = 0)
+    held_y,                ///< IntegralAction::y (no estimator: the measurement is not held)
+    held_x,                ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
+    disturbance_lim,       ///< StateFeedbackCore::disturbance_lim (no disturbance model)
+    integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
+    tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
+    design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
+    held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
+    mpc_target,            ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
+    mpc_target_r,          ///< MPC's target per unit r (a regulator: no r)
+    held_measured,         ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
+    input_rate,            ///< A law's move limit (no InputRateLimits): StateFeedbackCore's, the MPC's move box
+    held_command,          ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no InputRateLimits, or a record kept)
+    handover,              ///< StateFeedbackCore's handover fade (no Handover)
+    design_fade_time,      ///< StateFeedbackResult::fade_time (no Handover)
+    fade_decay,            ///< The handover fade's factor (a constant of the type on a `constexpr` design's Law)
+    pid_integral,          ///< PIDController's integral term (a P or a PD)
+    pid_derivative,        ///< PIDController's derivative term (a P or a PI)
+    pid_integral_gains,    ///< PIDGainSet's integral gains (a P or a PD)
+    pid_derivative_gains,  ///< PIDGainSet's derivative gains (a P or a PI)
+    pid_proportional,      ///< PIDGainSet's K_p (a structure without the P term)
+    pid_setpoint_weight,   ///< PIDGainSet's b (a structure that fixes it at 1 or 0)
+    pid_derivative_weight, ///< PIDGainSet's c (a structure that fixes it at 1 or 0)
+    pid_filter,            ///< PIDGainSet's derivative filter (a structure without one: T_f = 0)
+    pid_tracking,          ///< PIDGainSet's tracking time (a structure without one: T_t = 0)
+    boundary_layer,        ///< SMCGainSet's boundary layer (a law designed with the hard relay, φ = 0)
+    stsmc_linear,          ///< STSMCGainSet's k_lin (a law designed with the classic algorithm, k_lin = 0)
+    stsmc_smoothing,       ///< STSMCGainSet's φ (a law designed with the true sign, φ = 0)
+    pr_tracking,           ///< PRGainSet's tracking time (a law designed with T_t = 0)
+    adrc_derivative,       ///< ADRCGainSet's K_d (a first-order law, NX = 1)
+    siso_input,            ///< SisoCommand's box on u (a design without an InputLimits)
+    siso_input_rate,       ///< SisoCommand's box on u's rate (a design without an InputRateLimits)
+    siso_move_base,        ///< SisoCommand's base of the next move (no move limit held)
+    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
+    pid_period,            ///< PIDController's last period (no back-calculation to charge it)
+    pr_resonant_limit,     ///< PRController's resonant limits (a design without AntiWindup::limits)
+    input_limit,           ///< StateFeedbackCore's box on u (a design without an InputLimits)
+    filter_process_noise,  ///< ObserverResult::Q (a gain placed or given: no noise)
+    filter_reading_noise,  ///< ObserverResult::R (a gain placed or given: no noise)
+    filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
 };
 
 /**
@@ -120,6 +137,60 @@ struct Off {};
  */
 template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
+
+/**
+ * @brief Whether a law runs, as its tick tests it: a flag the runtime sets from its design, or,
+ *        @p Checked, always true in no storage and no code
+ *
+ * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
+ * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Constant are checked where
+ * they are declared, a failed design not compiling, so their flag is the constant true and the
+ * tick's test folds away. It reads and assigns as the bool it stands for.
+ */
+template<bool Checked>
+struct Validity {
+    bool value{true}; ///< Whether the law runs
+
+    /** @brief The flag at @p runs. */
+    constexpr explicit Validity(bool runs = true) : value(runs) {}
+
+    /** @brief Set to @p runs. */
+    constexpr Validity& operator=(bool runs) {
+        value = runs;
+        return *this;
+    }
+
+    /** @brief Whether the law runs. */
+    constexpr operator bool() const { return value; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+};
+
+/** @brief A `constexpr` design's: always true, no storage. */
+template<>
+struct Validity<true> {
+    /** @brief Checked where the law is declared: nothing to keep. */
+    constexpr explicit Validity(bool /*runs*/ = true) {}
+
+    /** @brief Nothing to set: the design was checked where the law is declared. */
+    constexpr Validity& operator=(bool /*runs*/) { return *this; }
+
+    /** @brief True. */
+    constexpr operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+};
+
+/**
+ * @brief The initial value of a maybe<…> member @p M: @p value where it is present (M is the
+ *        value's type), the empty Off where it is absent. A member that starts at other than its
+ *        type's zero (a setpoint weight at 1) is initialized with it.
+ */
+template<typename M, typename V>
+[[nodiscard]] constexpr M held_or_off(V value) {
+    if constexpr (damp::is_same_v<M, V>) {
+        return value;
+    } else {
+        static_cast<void>(value);
+        return M{};
+    }
+}
 
 /** @brief The law's state [x; xi] from the state @p x and the integrators @p tail. */
 template<size_t NX, size_t NI, typename T>

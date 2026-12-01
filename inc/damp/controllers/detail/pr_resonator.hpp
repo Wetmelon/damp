@@ -14,6 +14,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp::detail {
@@ -249,46 +251,59 @@ pr_bank_coefficients(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::
 }
 
 /**
+ * @brief A PR law's back-calculation: its tracking time and the share of a clamp's excess it unwinds a tick
+ */
+template<typename T>
+struct PRTracking {
+    T tracking_time{T{0}}; ///< [s] Back-calculation tracking time (0: hold against a clamp)
+    T unwind{T{0}};        ///< min(T_s/T_t, 1), 0 for T_t = 0 (hold)
+};
+
+/**
  * @brief A PRController's gains, harmonics, fixed sample period and the coefficients at it: the
  *        members a PRController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
  *        (ConstantPRGains)
+ *
+ * @tparam Tracking Whether it holds a tracking time: the runtime does; a `constexpr` design's Law
+ *                  designed with T_t = 0 leaves it out, its resonators holding against a clamp
+ *                  alone (no member, no code)
+ * @tparam Resonant Whether the law holds a limit on its resonant terms' sum: the runtime does; a
+ *                  `constexpr` design's Law only where its AntiWindup::limits bounds something
+ * @tparam Shape    The command's limits held and whether the design was checked (SisoShape)
  */
-template<typename T, size_t NH>
+template<typename T, size_t NH, bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}>
 struct PRGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime, settable
+    static constexpr bool      constant = false;          ///< Members of the runtime, settable
+    static constexpr bool      tracking = Tracking;       ///< The tracking time is held
+    static constexpr bool      resonant_limit = Resonant; ///< The resonant terms' limit is held
+    static constexpr SisoShape siso = Shape;              ///< The command's limits held, and whether the design was checked
 
-    T                                  Kp{T{0}};            ///< Proportional gain
-    T                                  Ki{T{0}};            ///< Resonant gain at ω₀
-    T                                  w0{T{0}};            ///< [rad/s] Resonant frequency, the fundamental's in a bank
-    T                                  wc{T{0}};            ///< [rad/s] Resonant-term bandwidth
-    T                                  tracking_time{T{0}}; ///< [s] Back-calculation tracking time (0: hold against a clamp)
-    T                                  Ts{T{0}};            ///< [s] The tick's period
-    T                                  unwind{T{0}};        ///< min(T_s/T_t, 1), 0 for T_t = 0 (hold)
-    damp::array<size_t, NH>            orders{};            ///< The harmonic order of each resonator
-    damp::array<PRCoefficients<T>, NH> res{};               ///< Each resonator's coefficients at T_s (inert until designed)
+    T                                                                          Kp{T{0}}; ///< Proportional gain
+    T                                                                          Ki{T{0}}; ///< Resonant gain at ω₀
+    T                                                                          w0{T{0}}; ///< [rad/s] Resonant frequency, the fundamental's in a bank
+    T                                                                          wc{T{0}}; ///< [rad/s] Resonant-term bandwidth
+    T                                                                          Ts{T{0}}; ///< [s] The tick's period
+    damp::array<size_t, NH>                                                    orders{}; ///< The harmonic order of each resonator
+    damp::array<PRCoefficients<T>, NH>                                         res{};    ///< Each resonator's coefficients at T_s (inert until designed)
+    [[no_unique_address]] maybe<Tracking, PRTracking<T>, OffSlot::pr_tracking> track{};  ///< The tracking time and its share: none on a law designed with T_t = 0
 };
 
 /**
  * @brief The gain set of Kp, Kᵢ, ω₀, ω_c and the tracking time at the period @p Ts for the
- *        harmonics @p orders, or nullopt as pr_bank_coefficients refuses them
+ *        harmonics @p orders, or nullopt as pr_bank_coefficients refuses them, or for a tracking
+ *        time other than 0 where @p Tracking leaves it out
  */
-template<typename T, size_t NH>
-[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
+template<bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape{}, typename T, size_t NH>
+[[nodiscard]] constexpr damp::optional<PRGainSet<T, NH, Tracking, Resonant, Shape>> pr_gain_set(T Kp, T Ki, T w0, T wc, T tracking_time, T Ts, const damp::array<size_t, NH>& orders) {
     const auto k = pr_bank_coefficients(Kp, Ki, w0, wc, tracking_time, Ts, orders);
-    if (!k) {
+    if (!k || (!Tracking && tracking_time != T{0})) {
         return damp::nullopt;
     }
-    return PRGainSet<T, NH>{
-        .Kp = Kp,
-        .Ki = Ki,
-        .w0 = w0,
-        .wc = wc,
-        .tracking_time = tracking_time,
-        .Ts = Ts,
-        .unwind = (tracking_time > T{0}) ? damp::min(Ts / tracking_time, T{1}) : T{0},
-        .orders = orders,
-        .res = *k,
-    };
+    PRGainSet<T, NH, Tracking, Resonant, Shape> set{.Kp = Kp, .Ki = Ki, .w0 = w0, .wc = wc, .Ts = Ts, .orders = orders, .res = *k};
+    if constexpr (Tracking) {
+        set.track = {.tracking_time = tracking_time, .unwind = (tracking_time > T{0}) ? damp::min(Ts / tracking_time, T{1}) : T{0}};
+    }
+    return set;
 }
 
 /**
@@ -304,23 +319,27 @@ template<typename T, size_t NH>
  */
 template<const auto& Res, typename T>
 struct ConstantPRGains {
-    static constexpr bool   constant = true;                                       ///< The gains are the type's: set_gains is absent
-    static constexpr size_t kNH = damp::remove_cvref_t<decltype(Res)>::resonators; ///< The resonators
+    using U = damp::remove_cvref_t<decltype(Res.gains.tracking_time)>; ///< The design's scalar
 
-    static constexpr auto design = Res.template as<T>();                                                                                                                  ///< The design, in the runtime's scalar
-    static constexpr auto opt = pr_gain_set(design.gains.Kp, design.gains.Ki, design.gains.w0, design.gains.wc, design.gains.tracking_time, design.Ts, design.harmonics); ///< The gains at T_s, if they are in their domain
-    static constexpr bool ok = opt.has_value();                                                                                                                           ///< The gains are in their domain at T_s
-    static constexpr auto set = ok ? *opt : PRGainSet<T, kNH>{};                                                                                                          ///< The gains at T_s
+    static constexpr bool      constant = true;                                       ///< The gains are the type's: set_gains is absent
+    static constexpr size_t    kNH = damp::remove_cvref_t<decltype(Res)>::resonators; ///< The resonators
+    static constexpr bool      tracking = Res.gains.tracking_time != U{0};            ///< The design unwinds by back-calculation
+    static constexpr bool      resonant_limit = bounds_anything(Res.limits.resonant); ///< The design bounds the resonant terms' sum
+    static constexpr SisoShape siso = siso_shape_of(Res.limits);                      ///< The limits the design gives, checked
 
-    static constexpr T    Kp = set.Kp;                       ///< Proportional gain
-    static constexpr T    Ki = set.Ki;                       ///< Resonant gain at ω₀
-    static constexpr T    w0 = set.w0;                       ///< [rad/s] Resonant frequency
-    static constexpr T    wc = set.wc;                       ///< [rad/s] Resonant-term bandwidth
-    static constexpr T    tracking_time = set.tracking_time; ///< [s] Back-calculation tracking time
-    static constexpr T    Ts = set.Ts;                       ///< [s] The tick's period
-    static constexpr T    unwind = set.unwind;               ///< min(T_s/T_t, 1), 0 for T_t = 0
-    static constexpr auto orders = set.orders;               ///< The harmonic order of each resonator
-    static constexpr auto res = set.res;                     ///< Each resonator's coefficients
+    static constexpr auto design = Res.template as<T>();                                                                                                                            ///< The design, in the runtime's scalar
+    static constexpr auto opt = pr_gain_set<tracking>(design.gains.Kp, design.gains.Ki, design.gains.w0, design.gains.wc, design.gains.tracking_time, design.Ts, design.harmonics); ///< The gains at T_s, if they are in their domain
+    static constexpr bool ok = opt.has_value();                                                                                                                                     ///< The gains are in their domain at T_s
+    static constexpr auto set = ok ? *opt : PRGainSet<T, kNH, tracking>{};                                                                                                          ///< The gains at T_s
+
+    static constexpr T    Kp = set.Kp;         ///< Proportional gain
+    static constexpr T    Ki = set.Ki;         ///< Resonant gain at ω₀
+    static constexpr T    w0 = set.w0;         ///< [rad/s] Resonant frequency
+    static constexpr T    wc = set.wc;         ///< [rad/s] Resonant-term bandwidth
+    static constexpr T    Ts = set.Ts;         ///< [s] The tick's period
+    static constexpr auto orders = set.orders; ///< The harmonic order of each resonator
+    static constexpr auto res = set.res;       ///< Each resonator's coefficients
+    static constexpr auto track = set.track;   ///< The tracking time and min(T_s/T_t, 1) (none: T_t = 0)
 };
 
 } // namespace damp::detail

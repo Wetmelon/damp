@@ -281,12 +281,12 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float.
+/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float, which now holds less.
 template<const auto& kRes>
 void sizes_are(size_t held, size_t held_float, size_t law_float) {
     CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
     CHECK(sizeof(decltype(StateFeedback{kRes.template as<float>()})) == held_float);
-    CHECK(sizeof(typename Law<kRes, float>::Constant) == law_float);
+    CHECK(sizeof(typename Law<kRes, float>::Constant) <= law_float);             // the size it was, less the limits its design leaves out and the flag (#221)
     CHECK(sizeof(Law<kRes, float>) <= sizeof(typename Law<kRes, float>::Dense)); // the default Law: the nonzeros as members
 }
 
@@ -439,41 +439,42 @@ TEST_SUITE("StateFeedback") {
         //! Recorded on x86-64 on the base this was built on, where LQR, LQI, LQG, LQGI and OFLQG were
         //! five structs over the same core: the type is the core's, so nothing is added. A law with
         //! an InputRateLimits holds the period its rate moves over (#198): one scalar more, where
-        //! the padding has no room for it.
+        //! the padding has no room for it; and the move a tick at that period beside the rate
+        //! (#219): one box more, so no tick converts the rate.
         if constexpr (sizeof(void*) == 8) {
             sizes_are<kLqr>(88, 48, 20);
             sizes_are<kLqrTrack>(120, 64, 20);
             sizes_are<kLqrDelayed>(136, 80, 40);
             sizes_are<kLqrMeasured>(120, 64, 20);
             sizes_are<kLqrTrackMeasured>(136, 72, 20);
-            sizes_are<kLqrRate>(120, 64, 36);
+            sizes_are<kLqrRate>(136, 72, 44);
             sizes_are<kLqrFaded>(104, 56, 24);
             sizes_are<kLqrPlaced>(88, 48, 20);
             // An LQI's ::Constant is one float less than its constant Law was: it folds the 1×1 unwind map.
             sizes_are<kLqi>(216, 112, 64);
             sizes_are<kLqiDelayed>(240, 128, 68);
             sizes_are<kLqiMeasured>(248, 128, 64);
-            sizes_are<kLqiRate>(240, 128, 76);
+            sizes_are<kLqiRate>(256, 136, 84);
             sizes_are<kLqiFaded>(232, 120, 68);
             sizes_are<kLqg>(240, 128, 44);
             sizes_are<kLqgTrack>(272, 144, 44);
             sizes_are<kLqgDelayed>(320, 168, 48);
             sizes_are<kLqgLate>(312, 168, 48);
             sizes_are<kLqgMeasured>(320, 168, 56);
-            sizes_are<kLqgRate>(264, 144, 56);
+            sizes_are<kLqgRate>(280, 152, 64);
             sizes_are<kLqgFaded>(264, 136, 52);
             sizes_are<kLqgPlaced>(240, 128, 44);
             // An LQGI's too: the 1×1 unwind map folded.
             sizes_are<kLqgi>(336, 176, 76);
             sizes_are<kLqgiDelayed>(416, 216, 80);
             sizes_are<kLqgiMeasured>(416, 216, 88);
-            sizes_are<kLqgiRate>(360, 192, 88);
+            sizes_are<kLqgiRate>(376, 200, 96);
             sizes_are<kLqgiFaded>(360, 184, 84);
             sizes_are<kOflqg>(424, 224, 80);
             sizes_are<kOflqgDelayed>(552, 288, 92);
             sizes_are<kOflqgLate>(544, 280, 92);
             sizes_are<kOflqgMeasured>(512, 264, 96);
-            sizes_are<kOflqgRate>(448, 232, 92);
+            sizes_are<kOflqgRate>(464, 240, 100);
             sizes_are<kOflqgFaded>(448, 232, 88);
         }
     }

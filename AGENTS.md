@@ -86,7 +86,10 @@ tup --quiet compiledb
 `py -3 tools/...` or `make refs`.
 
 **Toolchains:** g++ 11.3+ (tested with 14) and clang++ 19+ (C++20); MSVC is not
-supported. Flags live in `Tuprules.lua`. Format runs via `make` / `clang-format`.
+supported. Clang 19 is the first with class template argument deduction for alias
+templates (P1814), which the named runtimes rely on: `LQR law{res}` deduces through
+the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs via
+`make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes
 `tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it).
@@ -202,7 +205,9 @@ the repo root.
   `InputLimits` among its design's options and refused when it is not a box. Every
   law, LQ, MPC, PID and the other SISO laws, reads its run-time limits with
   `limits()` and sets them with `set_limits(lim)`, which refuses one that is not a
-  box (false, nothing changed). The struct starts with `input`, and a design result
+  box (false, nothing changed), and, on a `constexpr` design's `Law` and `::Constant`, a
+  limit its design left out: that holds no code and no RAM for it, and reads it back
+  unbounded (`::Dense` takes any; #221). The struct starts with `input`, and a design result
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
   `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
   on the I term in u's units, from `AntiWindup`), and one per SISO family (`input`,
@@ -220,7 +225,8 @@ the repo root.
   `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, a rate
   in u's units per second that each runtime multiplies by its period (T_s, or a
   measured dt; `detail::move_bound`, never overflowing, an unbounded end kept
-  unbounded): rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
+  unbounded), at T_s once where the limit or the period is set (`detail::MoveLimit`),
+  never on a fixed-rate tick: rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
   dither it would clip) a clamp of the move from the input applied last tick, before
   the command's, which the memory holds against as against the command's (a SISO
   law's is `detail::SisoCommand`, which `back_calculate` and `track` move); state and output limits are
@@ -247,7 +253,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0) and holds its values as members, which `set_gains` retunes within that structure, refusing a gain that needs a term or a nonzero the design does not have; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0, which options and limits it gives) and holds its values as members, which `set_gains` and `set_limits` retune within that structure, refusing a gain that needs a term or a nonzero the design does not have, or a limit it left out; an option a design leaves out costs no code and no RAM, and `checks/pay_for_use.cpp` fails `make` where it does; its design is checked where it is declared, so `valid()` is true with no flag; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
 
 ### Naming
 

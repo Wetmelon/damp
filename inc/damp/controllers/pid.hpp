@@ -117,12 +117,32 @@ template<typename T>
     return k;
 }
 
-/** @brief A PIDController's integral memory: its limits and I (absent on a P or a PD). */
-template<typename T>
+/** @brief A PIDController's integral memory: its limits (where @p Limited) and I (absent on a P or a PD). */
+template<typename T, bool Limited = true>
 struct PIDIntegral {
-    Bounds<1, T> lim{};       ///< The limits on I (u's units)
-    T            value{T{0}}; ///< The integral term I (u's units)
-    T            step{T{0}};  ///< What the last tick added to I: what a clamp takes back when T_t = 0
+    using Limits = maybe<Limited, Bounds<1, T>, OffSlot::pid_integral_limit>; ///< The limits on I, where held
+
+    [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out
+    T                            value{T{0}}; ///< The integral term I (u's units)
+    T                            step{T{0}};  ///< What the last tick added to I: what a clamp takes back when T_t = 0
+
+    /** @brief @p v clamped into the limits on I, where held. */
+    [[nodiscard]] constexpr T clamp(T v) const {
+        if constexpr (Limited) {
+            return lim.saturate(v);
+        } else {
+            return v;
+        }
+    }
+
+    /** @brief The limits on I as limits() reports them: unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<1, T> limits() const {
+        if constexpr (Limited) {
+            return lim;
+        } else {
+            return Bounds<1, T>{};
+        }
+    }
 };
 
 /** @brief A PIDController's derivative memory (absent on a P or a PI). */
@@ -133,41 +153,129 @@ struct PIDDerivative {
     bool first{true};  ///< The next tick seeds prev_x (no derivative kick)
 };
 
+/** @brief A setpoint weight as a PID law's structure holds it: a member, or fixed by the design at an exact 1 or 0. */
+enum class PIDWeight : uint8_t {
+    held, ///< A member, which set_gains sets to any value
+    one,  ///< 1: the term reads r − y, no multiply
+    zero, ///< 0: the term reads −y alone
+};
+
+/**
+ * @brief Which terms a PID law's tick computes and holds within its mode: each one held, a member
+ *        set_gains sets, or left out at the value its design gave it
+ *
+ * The runtime holds every term, the default. A `constexpr` design's Law<kRes, T> and its ::Constant
+ * take theirs from the design (pid_structure): a term the design leaves out, an exact 0 or a
+ * setpoint weight at an exact 1 or 0, costs no code and no RAM, under any floating-point flags, and
+ * set_gains refuses a gain that would need it (false, nothing changed), as a matrix family's Law
+ * refuses a nonzero where its design has an exact 0. The integral and the derivative themselves
+ * are the mode's (PIDMode). Each flag is one term's or one limit's, read from the design result:
+ * a limit the design leaves out (an InputLimits, InputRateLimits or AntiWindup::limits that bounds
+ * nothing, or none) is no code and no RAM too, and set_limits refuses to add it.
+ */
+struct PIDStructure {
+    bool      proportional{true};   ///< The P term, K_p·(b·r − y): left out at K_p = 0
+    PIDWeight b{PIDWeight::held};   ///< The P term's setpoint weight b
+    PIDWeight c{PIDWeight::held};   ///< The D term's setpoint weight c (a PD or a PID)
+    bool      filter{true};         ///< The derivative filter's pole T_f/(T_s + T_f): left out at T_f = 0, D = K_d/T_s·Δ(c·r − y) (a PD or a PID)
+    bool      tracking{true};       ///< Back-calculation at 1/T_t: left out at T_t = 0, conditional integration alone (a PI or a PID)
+    bool      integral_limit{true}; ///< The limits on the I term: left out where AntiWindup::limits bounds nothing (a PI or a PID)
+    SisoShape siso{};               ///< The command's limits held, and whether the design was checked when the program was built
+};
+
+/** @brief The structure of a setpoint weight @p w as a design gives it: fixed at an exact 1 or 0, else held. */
+template<typename U>
+[[nodiscard]] constexpr PIDWeight pid_weight_of(U w) {
+    if (w == U{1}) {
+        return PIDWeight::one;
+    }
+    return (w == U{0}) ? PIDWeight::zero : PIDWeight::held;
+}
+
+/** @brief Whether the finite weight @p w fits the structure @p s: any value where it is held, else exactly the 1 or 0 it fixes. */
+template<typename T>
+[[nodiscard]] constexpr bool pid_weight_fits(PIDWeight s, T w) {
+    return s == PIDWeight::held || (s == PIDWeight::one && w == T{1}) || (s == PIDWeight::zero && w == T{0});
+}
+
+/** @brief A setpoint weight's value: the member @p w where @p W holds it, else the 1 or 0 it fixes. */
+template<PIDWeight W, typename T, typename Held>
+[[nodiscard]] constexpr T pid_weight_value(const Held& w) {
+    if constexpr (W == PIDWeight::held) {
+        return w;
+    } else {
+        static_cast<void>(w);
+        return (W == PIDWeight::one) ? T{1} : T{0};
+    }
+}
+
+/** @brief w·r − y for the weight structure @p W: r − y at 1, −y at 0, the member @p w's product where it is held. */
+template<PIDWeight W, typename T, typename Held>
+[[nodiscard]] constexpr T pid_weighted(const Held& w, T r, T y) {
+    if constexpr (W == PIDWeight::one) {
+        static_cast<void>(w);
+        return r - y;
+    } else if constexpr (W == PIDWeight::zero) {
+        static_cast<void>(w);
+        static_cast<void>(r);
+        return -y;
+    } else {
+        return (w * r) - y;
+    }
+}
+
 /**
  * @brief A PIDController's gains, its fixed sample period and the coefficients at it: the members
  *        a PIDController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
  *
- * Only the terms @p Mode computes have storage.
+ * Only the terms @p Mode computes and the structure @p S holds have storage: every term on the
+ * runtime, the design's on a `constexpr` design's Law<kRes, T>.
  */
-template<typename T, PIDMode Mode>
+template<typename T, PIDMode Mode, PIDStructure S = PIDStructure{}>
 struct PIDGainSet {
-    static constexpr bool constant = false; ///< Members of the runtime, settable
+    static constexpr bool         constant = false; ///< Members of the runtime, settable
+    static constexpr PIDStructure structure = S;    ///< The terms held
 
-    /** @brief The integral term's gain, tracking time and their coefficients. */
-    struct Integral {
-        T Ki{T{0}};     ///< Continuous integral gain
+    /** @brief Back-calculation's tracking time and its reciprocal. */
+    struct Tracking {
         T tt{T{0}};     ///< [s] Tracking time T_t (0: conditional integration)
-        T ki_ts{T{0}};  ///< Kᵢ·T_s: the increment per unit error at the fixed rate
         T inv_tt{T{0}}; ///< 1/T_t, 0 for T_t = 0
     };
 
+    /** @brief The integral term's gain, tracking time and their coefficients. */
+    struct Integral {
+        T                                                                        Ki{T{0}};    ///< Continuous integral gain
+        T                                                                        ki_ts{T{0}}; ///< Kᵢ·T_s: the increment per unit error at the fixed rate
+        [[no_unique_address]] maybe<S.tracking, Tracking, OffSlot::pid_tracking> track{};     ///< The tracking time: none where the structure leaves it out
+    };
+
+    /** @brief The derivative filter's time constant and its pole. */
+    struct Filter {
+        T Tf{T{0}}; ///< [s] Filter time constant
+        T a{T{0}};  ///< T_f/(T_s + T_f): the filter's pole at the fixed rate
+    };
+
+    using DerivativeWeight = maybe<S.c == PIDWeight::held, T, OffSlot::pid_derivative_weight>; ///< c, where held
+
     /** @brief The derivative term's gain, filter, setpoint weight and coefficients. */
     struct Derivative {
-        T Kd{T{0}}; ///< Derivative gain
-        T Tf{T{0}}; ///< [s] Filter time constant
-        T c{T{1}};  ///< Derivative setpoint weight
-        T a{T{0}};  ///< T_f/(T_s + T_f): the filter's pole at the fixed rate
-        T b{T{0}};  ///< K_d/(T_s + T_f): its gain on Δ(c·r − y) at the fixed rate
+        T                                                                  Kd{T{0}};                               ///< Derivative gain
+        T                                                                  b{T{0}};                                ///< K_d/(T_s + T_f): its gain on Δ(c·r − y) at the fixed rate
+        [[no_unique_address]] DerivativeWeight                             c{held_or_off<DerivativeWeight>(T{1})}; ///< Derivative setpoint weight: none where the structure fixes it
+        [[no_unique_address]] maybe<S.filter, Filter, OffSlot::pid_filter> f{};                                    ///< The filter: none where the structure leaves it out
     };
 
     static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID); ///< The mode integrates
     static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID); ///< The mode differentiates
 
-    T                                                                          Kp{T{0}}; ///< Proportional gain
-    T                                                                          b{T{1}};  ///< Proportional setpoint weight
-    T                                                                          Ts{T{0}}; ///< [s] The fixed-rate tick's period (0: none)
-    [[no_unique_address]] maybe<kI, Integral, OffSlot::pid_integral_gains>     i{};      ///< The integral's gains: none on a P or a PD
-    [[no_unique_address]] maybe<kD, Derivative, OffSlot::pid_derivative_gains> d{};      ///< The derivative's gains: none on a P or a PI
+    using Proportional = maybe<S.proportional, T, OffSlot::pid_proportional>;              ///< K_p, where held
+    using SetpointWeight = maybe<S.b == PIDWeight::held, T, OffSlot::pid_setpoint_weight>; ///< b, where held
+
+    [[no_unique_address]] Proportional                                         Kp{};                                 ///< Proportional gain: none where the structure leaves the P term out
+    [[no_unique_address]] SetpointWeight                                       b{held_or_off<SetpointWeight>(T{1})}; ///< Proportional setpoint weight: none where the structure fixes it
+    T                                                                          Ts{T{0}};                             ///< [s] The fixed-rate tick's period (0: none)
+    [[no_unique_address]] maybe<kI, Integral, OffSlot::pid_integral_gains>     i{};                                  ///< The integral's gains: none on a P or a PD
+    [[no_unique_address]] maybe<kD, Derivative, OffSlot::pid_derivative_gains> d{};                                  ///< The derivative's gains: none on a P or a PI
 };
 
 } // namespace detail
@@ -403,28 +511,86 @@ struct [[nodiscard]] PIDResult {
 namespace detail {
 
 /**
- * @brief The gain set of @p g at the fixed period @p Ts for @p Mode, or nullopt when a gain is out
- *        of its domain, the mode does not compute it (K_d ≠ 0 on a PI, Kᵢ ≠ 0 on a P or a PD), or
- *        a coefficient overflows
+ * @brief The structure of the PID design @p r in the mode @p Mode: each term its gains leave out,
+ *        K_p = 0, a setpoint weight at an exact 1 or 0, T_f = 0, T_t = 0, left out; the D term's
+ *        only with a derivative, the tracking time only with an integral, the others held
+ *
+ * The limits it leaves out too: the command's (siso_shape_of) and, with an integral, the I term's.
+ * It is a checked design's: pid_structure describes a `constexpr` design's Law and ::Constant.
  */
-template<PIDMode Mode, typename T>
-[[nodiscard]] constexpr damp::optional<PIDGainSet<T, Mode>> pid_gain_set(const design::PIDGains<T>& g, T Ts) {
-    if (!pid_gains_in_domain(g.Kp, g.Ki, g.Kd, g.Tf, g.tracking_time, g.b, g.c) || !pid_mode_realizes<Mode>(g.Ki, g.Kd)) {
+template<PIDMode Mode, typename U>
+[[nodiscard]] constexpr PIDStructure pid_structure(const design::PIDResult<U>& r) {
+    const auto&  g = r.gains;
+    PIDStructure s{};
+    s.proportional = g.Kp != U{0};
+    s.b = pid_weight_of(g.b);
+    if constexpr (Mode == PIDMode::PD || Mode == PIDMode::PID) {
+        s.c = pid_weight_of(g.c);
+        s.filter = g.Tf != U{0};
+    }
+    if constexpr (Mode == PIDMode::PI || Mode == PIDMode::PID) {
+        s.tracking = g.tracking_time != U{0};
+        s.integral_limit = bounds_anything(r.limits.integral);
+    }
+    s.siso = siso_shape_of(r.limits);
+    return s;
+}
+
+/**
+ * @brief Whether the gains @p g, in their domain, fit the structure @p S in the mode @p Mode: every
+ *        term it leaves out at the value it fixes (K_p = 0, b and c at their 1 or 0, T_f = 0 with
+ *        a derivative, T_t = 0 with an integral)
+ */
+template<PIDMode Mode, PIDStructure S, typename T>
+[[nodiscard]] constexpr bool pid_structure_admits(const design::PIDGains<T>& g) {
+    constexpr bool has_i = (Mode == PIDMode::PI) || (Mode == PIDMode::PID);
+    constexpr bool has_d = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);
+    const bool     p = (S.proportional || g.Kp == T{0}) && pid_weight_fits(S.b, g.b);
+    const bool     d = !has_d || (pid_weight_fits(S.c, g.c) && (S.filter || g.Tf == T{0}));
+    const bool     i = !has_i || S.tracking || g.tracking_time == T{0};
+    return p && d && i;
+}
+
+/**
+ * @brief The gain set of @p g at the fixed period @p Ts for @p Mode and the structure @p S, or
+ *        nullopt when a gain is out of its domain, the mode does not compute it (K_d ≠ 0 on a PI,
+ *        Kᵢ ≠ 0 on a P or a PD), the structure leaves it out (pid_structure_admits), or a
+ *        coefficient overflows
+ */
+template<PIDMode Mode, PIDStructure S = PIDStructure{}, typename T>
+[[nodiscard]] constexpr damp::optional<PIDGainSet<T, Mode, S>> pid_gain_set(const design::PIDGains<T>& g, T Ts) {
+    if (!pid_gains_in_domain(g.Kp, g.Ki, g.Kd, g.Tf, g.tracking_time, g.b, g.c) || !pid_mode_realizes<Mode>(g.Ki, g.Kd) || !pid_structure_admits<Mode, S>(g)) {
         return damp::nullopt;
     }
     const auto k = pid_coefficients(g.Ki, g.Kd, g.Tf, g.tracking_time, Ts);
     if (!k.finite()) {
         return damp::nullopt;
     }
-    PIDGainSet<T, Mode> set{};
-    set.Kp = g.Kp;
-    set.b = g.b;
-    set.Ts = Ts;
-    if constexpr (PIDGainSet<T, Mode>::kI) {
-        set.i = {.Ki = g.Ki, .tt = g.tracking_time, .ki_ts = k.ki_ts, .inv_tt = k.inv_tt};
+    using Set = PIDGainSet<T, Mode, S>;
+    Set set{};
+    if constexpr (S.proportional) {
+        set.Kp = g.Kp;
     }
-    if constexpr (PIDGainSet<T, Mode>::kD) {
-        set.d = {.Kd = g.Kd, .Tf = g.Tf, .c = g.c, .a = k.d_a, .b = k.d_b};
+    if constexpr (S.b == PIDWeight::held) {
+        set.b = g.b;
+    }
+    set.Ts = Ts;
+    if constexpr (Set::kI) {
+        set.i.Ki = g.Ki;
+        set.i.ki_ts = k.ki_ts;
+        if constexpr (S.tracking) {
+            set.i.track = {.tt = g.tracking_time, .inv_tt = k.inv_tt};
+        }
+    }
+    if constexpr (Set::kD) {
+        set.d.Kd = g.Kd;
+        set.d.b = k.d_b;
+        if constexpr (S.c == PIDWeight::held) {
+            set.d.c = g.c;
+        }
+        if constexpr (S.filter) {
+            set.d.f = {.Tf = g.Tf, .a = k.d_a};
+        }
     }
     return set;
 }
@@ -473,9 +639,10 @@ using ::damp::detail::pid_gain_set;
  * back_calculate, or the u a track handed over from (0 after construction and reset). The move
  * limit is a rate, in u's units per second: the move is at most input_rate·T_s on step(r, y), and
  * input_rate·dt on step(r, y, dt).
- * The fixed-rate tick divides by nothing: its coefficients are computed when the gains are set,
- * and 1/T_t with them. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative,
- * and none without one.
+ * The fixed-rate tick divides by nothing and converts no rate: its coefficients are computed when
+ * the gains are set, and 1/T_t with them, and its move box, input_rate·T_s, when the limits are
+ * set. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative, and none without
+ * one, and forms its move box at dt.
  *
  * Gains and limits are tunable at run time, get-modify-set, and take effect at the next tick:
  * @code
@@ -520,16 +687,24 @@ using ::damp::detail::pid_gain_set;
  *
  * @tparam T     Scalar
  * @tparam Mode  The terms the tick computes
- * @tparam Gains Where the gains live: void, the default, for members (detail::PIDGainSet, settable), or the
- *               constants of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantPIDGains)
+ * @tparam Gains Where the gains live: void, the default, for members, every term held
+ *               (detail::PIDGainSet, settable); the members of the terms a `constexpr` design holds
+ *               (detail::PIDGainSet of its detail::PIDStructure, Law<kRes, T>); or that design's
+ *               constants (detail::ConstantPIDGains, Law<kRes, T>::Constant)
  */
 // The default is void, not detail::PIDGainSet<T, Mode>: a default that names T and Mode crashes clang 23 deducing through the PIController alias.
 template<typename T = float, PIDMode Mode = PIDMode::PID, typename Gains = void>
 class PIDController {
-    static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID);                            ///< The tick integrates
-    static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);                            ///< The tick differentiates
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PIDGainSet<T, Mode>, Gains>; ///< The gains' storage
-    static constexpr bool kHeld = !GainSet::constant;                                                      ///< The gains are members: set_gains changes them
+    static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID);                                ///< The tick integrates
+    static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);                                ///< The tick differentiates
+    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PIDGainSet<T, Mode>, Gains>;     ///< The gains' storage
+    static constexpr bool                 kHeld = !GainSet::constant;                                          ///< The gains are members: set_gains changes them
+    static constexpr detail::PIDStructure kS = GainSet::structure;                                             ///< The terms held: every one on the runtime, the design's on its Law and ::Constant
+    using Command = detail::SisoCommand<T, kS.siso>;                                                           ///< The command's limits held, and its record
+    static constexpr bool kIntegralLimit = kI && kS.integral_limit;                                            ///< The I term's limits are held
+    using Integral = detail::maybe<kI, detail::PIDIntegral<T, kIntegralLimit>, detail::OffSlot::pid_integral>; ///< The integral term, where the mode has one
+    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;                ///< The derivative term, where the mode has one
+    using Period = detail::maybe<(kI && kS.tracking), T, detail::OffSlot::pid_period>;                         ///< The last tick's period, where back-calculation charges it
 
     template<typename, PIDMode, typename>
     friend class PIDController;
@@ -548,7 +723,7 @@ public:
      * `PIController c = design::pid(model, Ts, rule).as<float>();`
      */
     constexpr PIDController(const design::PIDResult<T>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(r.limits.input, r.limits.input_rate), i_(integral_within(r.limits.integral)) {
+        : cmd_(r.limits.input, r.limits.input_rate, r.Ts), i_(integral_within(r.limits.integral)) {
         if (!r.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -558,7 +733,7 @@ public:
         if (!damp::finite_positive(r.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = r.success && damp::finite_positive(r.Ts) && cmd_.valid() && r.limits.integral.valid() && take(r.gains, r.Ts);
+        valid_ = r.success && damp::finite_positive(r.Ts) && admits(r.limits) && take(r.gains, r.Ts);
         if (!valid_ && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a non-finite gain, Tf or tracking_time below 0, or a limit that is not a box
         }
@@ -575,11 +750,11 @@ public:
     template<typename U, PIDMode M, typename G>
         requires(kHeld && detail::pid_mode_covers(Mode, M))
     constexpr explicit PIDController(const PIDController<U, M, G>& o)
-        : cmd_(o.cmd_),
-          h_(static_cast<T>(o.h_)),
+        : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
+          h_(detail::held_or_off<Period>(static_cast<T>(o.period()))),
           i_(integral_within(o.limits().integral.template as<T>())) {
         using From = PIDController<U, M, G>;
-        valid_ = o.valid_ && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()));
+        valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()));
         if constexpr (From::kI) {
             i_.value = static_cast<T>(o.i_.value);
             i_.step = static_cast<T>(o.i_.step);
@@ -599,7 +774,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return tick(r, y, ki_per(k_.Ts, true), fixed_derivative(), k_.Ts);
+        return tick<true>(r, y, ki_per(k_.Ts, true), fixed_derivative(), k_.Ts);
     }
 
     /**
@@ -615,10 +790,10 @@ public:
             return T{0};
         }
         if (!damp::finite_positive(dt)) {
-            h_ = T{0};
+            held();
             return cmd_.last();
         }
-        return tick(r, y, ki_per(dt, false), derivative_at(dt), dt);
+        return tick<false>(r, y, ki_per(dt, false), derivative_at(dt), dt);
     }
 
     /**
@@ -649,7 +824,7 @@ public:
             return;
         }
         if (!damp::finite_positive(dt)) {
-            h_ = T{0};
+            held();
             cmd_.hand_over(u);
             return;
         }
@@ -692,27 +867,34 @@ public:
             d_.first = true;
         }
         cmd_.reset();
-        h_ = T{0};
+        set_period(T{0});
     }
 
     /**
      * @brief The continuous gains in force: the design's, or the last set_gains
      *
      * A term the mode does not compute reads at its default: Kᵢ = 0 and T_t = 0 on a P or a PD,
-     * K_d = 0, T_f = 0 and c = 1 on a P or a PI.
+     * K_d = 0, T_f = 0 and c = 1 on a P or a PI. A term the structure leaves out reads at the value
+     * its design gave it: K_p, T_f or T_t 0, b or c its 1 or 0.
      */
     [[nodiscard]] constexpr design::PIDGains<T> gains() const {
         design::PIDGains<T> g{};
-        g.Kp = k_.Kp;
-        g.b = k_.b;
+        if constexpr (kS.proportional) {
+            g.Kp = k_.Kp;
+        }
+        g.b = detail::pid_weight_value<kS.b, T>(k_.b);
         if constexpr (kI) {
             g.Ki = k_.i.Ki;
-            g.tracking_time = k_.i.tt;
+            if constexpr (kS.tracking) {
+                g.tracking_time = k_.i.track.tt;
+            }
         }
         if constexpr (kD) {
             g.Kd = k_.d.Kd;
-            g.Tf = k_.d.Tf;
-            g.c = k_.d.c;
+            g.c = detail::pid_weight_value<kS.c, T>(k_.d.c);
+            if constexpr (kS.filter) {
+                g.Tf = k_.d.f.Tf;
+            }
         }
         return g;
     }
@@ -724,7 +906,9 @@ public:
      * I term, in u's units, so a new Kᵢ changes its rate and not its value, and the command does
      * not jump. Refused (false, nothing changed) for a non-finite gain, a Tf or a
      * tracking_time below 0 or not finite, a gain the mode does not compute (K_d ≠ 0 on a PI,
-     * Kᵢ ≠ 0 on a P or a PD), or a coefficient that overflows at sample_time().
+     * Kᵢ ≠ 0 on a P or a PD), one a `constexpr` design's Law left out (a T_f ≠ 0 on a law designed
+     * without a filter, a b ≠ 1 on one designed at b = 1; detail::PIDStructure), or a coefficient
+     * that overflows at sample_time().
      *
      * @code
      * auto g = pid.gains();
@@ -738,13 +922,13 @@ public:
         return take(g, k_.Ts);
     }
 
-    /** @brief The limits in force: the design's, or the last set_limits (integral unbounded on a P or a PD). */
+    /** @brief The limits in force: the design's, or the last set_limits (unbounded where none is held; the integral's on a P or a PD). */
     [[nodiscard]] constexpr design::PIDLimits<T> limits() const {
         design::PIDLimits<T> lim{};
         lim.input = cmd_.input();
         lim.input_rate = cmd_.input_rate();
         if constexpr (kI) {
-            lim.integral = i_.lim;
+            lim.integral = i_.limits();
         }
         return lim;
     }
@@ -754,14 +938,16 @@ public:
      *
      * The integral is clamped into the new integral limits at once, and the next move is from the
      * last command as before. Refused (false, nothing changed) when an end is NaN or ±Inf, or a
-     * lower end is above its upper one. A P or a PD has no integral: its integral limits are
-     * checked and not kept.
+     * lower end is above its upper one, and on a `constexpr` design's Law and ::Constant for a
+     * limit its design left out that bounds something: those hold no code for it (the runtime,
+     * `::Dense`, takes any). A P or a PD has no integral: its integral limits are checked and not
+     * kept.
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim) {
-        if (!lim.integral.valid() || !cmd_.set(lim.input, lim.input_rate)) {
+        if (!admits(lim) || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
-        if constexpr (kI) {
+        if constexpr (kIntegralLimit) {
             i_.lim = Bounds<1, T>(lim.integral);
             const T held = i_.value;
             i_.value = i_.lim.saturate(i_.value);
@@ -771,6 +957,15 @@ public:
         }
         return true;
     }
+
+    /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
+    static constexpr bool holds_input_limit = Command::holds_input;
+
+    /** @brief Whether the law holds a limit on its command's move: the runtime does; a `constexpr` design's Law only where its design gives an InputRateLimits. */
+    static constexpr bool holds_move_limit = Command::holds_input_rate;
+
+    /** @brief The limits on one tick's move at sample_time(): limits().input_rate·T_s, formed when the limit was set (unbounded where none is held). */
+    [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief The integral term I (u's units; 0 on a P or a PD). */
     [[nodiscard]] constexpr T integral() const {
@@ -785,7 +980,7 @@ public:
     constexpr void set_integral(T value)
         requires kI
     {
-        i_.value = i_.lim.saturate(value);
+        i_.value = i_.clamp(value);
         i_.step = T{0};
     }
 
@@ -803,11 +998,12 @@ public:
 
 private:
     /**
-     * @brief Store @p g at the period @p Ts when it is in the domain, the mode computes it and no
-     *        coefficient overflows; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it
+     * @brief Store @p g at the period @p Ts when it is in the domain, the mode computes it, the
+     *        structure holds it and no coefficient overflows; on a constexpr design's
+     *        Law<kRes, T>::Constant, whose gains are the type's, only check it
      */
     [[nodiscard]] constexpr bool take(const design::PIDGains<T>& g, T Ts) {
-        const auto set = detail::pid_gain_set<Mode>(g, Ts);
+        const auto set = detail::pid_gain_set<Mode, kS>(g, Ts);
         if (!set) {
             return false;
         }
@@ -817,13 +1013,53 @@ private:
         return true;
     }
 
-    /** @brief The integral term at rest within the limits @p lim (nothing on a P or a PD): built, not assigned, so a constant initializer can copy the design's limits. */
-    [[nodiscard]] static constexpr auto integral_within(const Bounds<1, T>& lim) {
-        if constexpr (kI) {
-            return detail::PIDIntegral<T>{.lim = lim};
+    /**
+     * @brief The integral term at rest within the limits @p lim (nothing on a P or a PD, no limits
+     *        where the structure leaves them out): built, not assigned, so a constant initializer can
+     *        copy the design's limits
+     */
+    [[nodiscard]] static constexpr Integral integral_within(const Bounds<1, T>& lim) {
+        if constexpr (kIntegralLimit) {
+            return Integral{.lim = lim};
         } else {
             static_cast<void>(lim);
-            return detail::maybe<false, detail::PIDIntegral<T>, detail::OffSlot::pid_integral>{};
+            return Integral{};
+        }
+    }
+
+    /**
+     * @brief Whether the limits @p lim fit the law: each a box, and none bounding something where
+     *        its structure leaves the limit out (a `constexpr` design's Law); a P's or a PD's
+     *        integral limits checked and not kept
+     */
+    [[nodiscard]] static constexpr bool admits(const design::PIDLimits<T>& lim) {
+        const bool integral = lim.integral.valid() && (!kI || kIntegralLimit || !detail::bounds_anything(lim.integral));
+        return integral && Command::admits(lim.input, lim.input_rate);
+    }
+
+    /** @brief Keep @p h as the last tick's period, where back-calculation charges it. */
+    constexpr void set_period(T h) {
+        if constexpr (kI && kS.tracking) {
+            h_ = h;
+        } else {
+            static_cast<void>(h);
+        }
+    }
+
+    /** @brief [s] The last tick's period: 0 where nothing charges it. */
+    [[nodiscard]] constexpr T period() const {
+        if constexpr (kI && kS.tracking) {
+            return h_;
+        } else {
+            return T{0};
+        }
+    }
+
+    /** @brief A measured tick that did not run (dt not finite and positive): no period, and nothing of the last step for a back_calculate to give back. */
+    constexpr void held() {
+        set_period(T{0});
+        if constexpr (kI) {
+            i_.step = T{0};
         }
     }
 
@@ -844,57 +1080,86 @@ private:
         }
     }
 
-    /** @brief The derivative's pole and gain at the fixed rate, computed when the gains were set. */
+    /** @brief The derivative's pole and gain at the fixed rate, computed when the gains were set: no pole where the structure leaves the filter out. */
     [[nodiscard]] constexpr Derivative fixed_derivative() const {
-        if constexpr (kD) {
-            return Derivative{k_.d.a, k_.d.b};
+        if constexpr (kD && kS.filter) {
+            return Derivative{k_.d.f.a, k_.d.b};
+        } else if constexpr (kD) {
+            return Derivative{T{0}, k_.d.b};
         } else {
             return Derivative{};
         }
     }
 
-    /** @brief The derivative's pole and gain over @p dt: one reciprocal shared by both, none without a derivative. */
+    /** @brief The derivative's pole and gain over @p dt: one reciprocal shared by both, none without a derivative; K_d/dt and no pole without a filter. */
     [[nodiscard]] constexpr Derivative derivative_at(T dt) const {
         if constexpr (kD) {
             if (k_.d.Kd != T{0}) {
-                const T inv = T{1} / (dt + k_.d.Tf);
-                return Derivative{k_.d.Tf * inv, k_.d.Kd * inv};
+                if constexpr (kS.filter) {
+                    const T inv = T{1} / (dt + k_.d.f.Tf);
+                    return Derivative{k_.d.f.Tf * inv, k_.d.Kd * inv};
+                } else {
+                    return Derivative{T{0}, k_.d.Kd * (T{1} / dt)};
+                }
             }
         }
         static_cast<void>(dt);
         return Derivative{};
     }
 
-    /** @brief The derivative term over one period: D ← a·D + b·Δ(c·r − y), Δ zero on the first tick (no derivative kick). */
+    /** @brief The P term, K_p·(b·r − y), b as the structure holds it; 0 where it leaves the term out. */
+    [[nodiscard]] constexpr T proportional(T r, T y) const {
+        if constexpr (kS.proportional) {
+            return k_.Kp * detail::pid_weighted<kS.b>(k_.b, r, y);
+        } else {
+            static_cast<void>(r);
+            static_cast<void>(y);
+            return T{0};
+        }
+    }
+
+    /**
+     * @brief The derivative term over one period: D ← a·D + b·Δ(c·r − y), Δ zero on the first tick
+     *        (no derivative kick); D ← b·Δ(c·r − y) where the structure leaves the filter out, and c
+     *        as it holds it
+     */
     constexpr void differentiate(T r, T y, Derivative k)
         requires kD
     {
-        const T x = (k_.d.c * r) - y;
+        const T x = detail::pid_weighted<kS.c>(k_.d.c, r, y);
         if (d_.first) {
             d_.prev_x = x;
             d_.first = false;
         }
-        d_.value = (k.a * d_.value) + (k.b * (x - d_.prev_x));
+        if constexpr (kS.filter) {
+            d_.value = (k.a * d_.value) + (k.b * (x - d_.prev_x));
+        } else {
+            d_.value = k.b * (x - d_.prev_x); // no pole: D is this tick's alone, held for derivative()
+        }
         d_.prev_x = x;
     }
 
-    /** @brief One tick over a period @p h: integral increment @p ki_h per unit error, derivative coefficients @p k. */
+    /**
+     * @brief One tick over a period @p h: integral increment @p ki_h per unit error, derivative
+     *        coefficients @p k, the move's box the one formed at T_s when @p Fixed, else formed at h
+     */
+    template<bool Fixed>
     [[nodiscard]] constexpr T tick(T r, T y, T ki_h, Derivative k, T h) {
-        T u_unsat = k_.Kp * ((k_.b * r) - y);
+        T u_unsat = proportional(r, y);
         if constexpr (kD) {
             differentiate(r, y, k);
             u_unsat = u_unsat + d_.value;
         }
         if constexpr (kI) {
             const T held = i_.value;
-            i_.value = i_.lim.saturate(i_.value + (ki_h * (r - y)));
+            i_.value = i_.clamp(i_.value + (ki_h * (r - y)));
             i_.step = i_.value - held;
             u_unsat = u_unsat + i_.value;
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const T u = cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
-        h_ = h;
+        const T u = Fixed ? cmd_.emit(u_unsat) : cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
+        set_period(h);
         if constexpr (kI) {
             wind_back(u, u_unsat);
         }
@@ -903,45 +1168,53 @@ private:
 
     /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped, and u the next move's base. */
     constexpr void follow(T u, T r, T y, T ki_h, Derivative k, T h) {
-        T next = k_.Kp * ((k_.b * r) - y); // the next tick's P + D at this (r, y)
+        T next = proportional(r, y); // the next tick's P + D at this (r, y)
         if constexpr (kD) {
             differentiate(r, y, k);
-            next = next + (k.a * d_.value); // Δ(c·r − y) = 0 at the next tick: D only decays
+            if constexpr (kS.filter) {
+                next = next + (k.a * d_.value); // Δ(c·r − y) = 0 at the next tick: D only decays
+            }
         }
         if constexpr (kI) {
-            i_.value = i_.lim.saturate(cmd_.saturate(u) - next - (ki_h * (r - y)));
+            i_.value = i_.clamp(cmd_.saturate(u) - next - (ki_h * (r - y)));
             i_.step = T{0};
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        h_ = h;
+        set_period(h);
         cmd_.hand_over(u);
     }
 
-    /** @brief Hold I against @p u_sat − @p u_unsat (conditional integration), or with T_t > 0 unwind min(h/T_t, 1) of it. */
+    /**
+     * @brief Hold I against @p u_sat − @p u_unsat (conditional integration), or with T_t > 0 and
+     *        Kᵢ ≠ 0 unwind min(h/T_t, 1) of it; only the first where the structure leaves the
+     *        tracking time out
+     *
+     * It tests nothing else: with no excess both are no-ops, and so is the hold when the last
+     * tick added nothing (Kᵢ = 0, no period: step is 0, and a measured tick that did not run zeroes
+     * it), and the unwind when h is 0. On a law designed without a tracking time it is the hold
+     * alone, what careful hand-written C does.
+     */
     constexpr void wind_back(T u_sat, T u_unsat)
         requires kI
     {
-        if (k_.i.Ki == T{0} || h_ == T{0} || u_sat == u_unsat) {
-            return;
+        if constexpr (kS.tracking) {
+            if (k_.i.track.inv_tt != T{0} && k_.i.Ki != T{0}) {
+                // The whole excess at most: past it an overshoot of the unsaturated value, past twice divergence.
+                i_.value = i_.clamp(i_.value + (damp::min(period() * k_.i.track.inv_tt, T{1}) * (u_sat - u_unsat)));
+                return;
+            }
         }
-        if (k_.i.inv_tt == T{0}) {
-            detail::hold_against_clamp(i_.value, i_.step, u_sat - u_unsat);
-            return;
-        }
-        // The whole excess at most: past it an overshoot of the unsaturated value, past twice divergence.
-        i_.value = i_.lim.saturate(i_.value + (damp::min(h_ * k_.i.inv_tt, T{1}) * (u_sat - u_unsat)));
+        detail::hold_against_clamp(i_.value, i_.step, u_sat - u_unsat);
     }
 
-    using Integral = detail::maybe<kI, detail::PIDIntegral<T>, detail::OffSlot::pid_integral>;
-    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;
 
-    [[no_unique_address]] GainSet  k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
-    detail::SisoCommand<T>         cmd_{};       ///< The command's limits and its move's, the last command step() returned or track() recorded, and the next move's base
-    T                              h_{T{0}};     ///< [s] The last tick's period, which back_calculate charges (0: none)
-    [[no_unique_address]] Integral i_{};         ///< The integral term: no storage on a P or a PD
-    [[no_unique_address]] Deriv    d_{};         ///< The derivative term: no storage on a P or a PI
-    bool                           valid_{true}; ///< False when built from a design it refuses: step() returns 0
+    [[no_unique_address]] GainSet                           k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    Command                                                 cmd_{};       ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] Period                            h_{};         ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
+    [[no_unique_address]] Integral                          i_{};         ///< The integral term: no storage on a P or a PD
+    [[no_unique_address]] Deriv                             d_{};         ///< The derivative term: no storage on a P or a PI
+    [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{true}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 /**
@@ -1012,59 +1285,82 @@ namespace detail {
  * @brief A `constexpr` PID design's gains as constants of the type: what a PIDController reads in
  *        place of its gain members, in the runtime's scalar, at the mode the gains need
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: the gains sit in flash and fold into
- * the tick (a zero or unit gain is no code). A result whose gains its mode refuses has no set,
- * which Law<kRes, T>'s static_assert reports.
+ * Each member is static, so Law<kRes, T>::Constant stores none of them: the gains sit in flash and
+ * fold into the tick. Its structure is the design's, as the default Law's is, so a term the design
+ * leaves out is no code under any floating-point flags. A result whose gains its mode refuses has
+ * no set, which Law<kRes, T>'s static_assert reports.
  */
 template<const auto& Res, typename T, PIDMode Mode>
 struct ConstantPIDGains {
-    static constexpr bool constant = true; ///< The gains are the type's: set_gains is absent
+    static constexpr bool         constant = true;                      ///< The gains are the type's: set_gains is absent
+    static constexpr PIDStructure structure = pid_structure<Mode>(Res); ///< The terms the design holds
 
     static constexpr auto set = [] {
-        const auto s = pid_gain_set<Mode>(Res.gains.template as<T>(), static_cast<T>(Res.Ts));
-        return s ? *s : PIDGainSet<T, Mode>{};
+        const auto s = pid_gain_set<Mode, structure>(Res.gains.template as<T>(), static_cast<T>(Res.Ts));
+        return s ? *s : PIDGainSet<T, Mode, structure>{};
     }(); ///< The gains at the design's T_s
 
-    static constexpr bool ok = pid_gain_set<Mode>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)).has_value(); ///< The gains are in the mode's domain at T_s
+    static constexpr bool ok = pid_gain_set<Mode, structure>(Res.gains.template as<T>(), static_cast<T>(Res.Ts)).has_value(); ///< The gains are in the mode's domain at T_s
 
-    static constexpr T    Kp = set.Kp; ///< Proportional gain
-    static constexpr T    b = set.b;   ///< Proportional setpoint weight
+    static constexpr auto Kp = set.Kp; ///< Proportional gain (empty where the P term is left out)
+    static constexpr auto b = set.b;   ///< Proportional setpoint weight (empty where the structure fixes it)
     static constexpr T    Ts = set.Ts; ///< [s] The fixed-rate tick's period
     static constexpr auto i = set.i;   ///< The integral's gains (empty on a P or a PD)
     static constexpr auto d = set.d;   ///< The derivative's gains (empty on a P or a PI)
+};
+
+/**
+ * @brief The runtimes a `constexpr` PID design deploys as: the narrowest mode its gains need and its
+ *        structure, with its gains members (Law<kRes, T>) or constants of the type (::Constant)
+ */
+template<const auto& Res, typename T>
+struct pid_runtime {
+    static constexpr PIDMode      mode = narrowest_pid_mode(Res.gains);     ///< The terms the tick computes
+    static constexpr PIDStructure structure = pid_structure<mode>(Res);     ///< The terms within them the design holds
+    using Gains = ConstantPIDGains<Res, T, mode>;                           ///< The gains as constants of the type
+    using members = PIDController<T, mode, PIDGainSet<T, mode, structure>>; ///< The design's structure, its gains members
+    using constants = PIDController<T, mode, Gains>;                        ///< The design's structure, its gains constants of the type
 };
 
 } // namespace detail
 
 /**
  * @brief Law<kRes, T> of a `constexpr` PID design: the PIDController of the narrowest mode its
- *        gains need, with those gains members, retuned with set_gains within that mode
+ *        gains need and the terms they hold, with those gains members, retuned with set_gains
+ *        within that structure
  *
- * The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, so the tick computes no
- * term the design has not and stores none of its memory or gains. The gains, T_s and the
- * coefficients at it are members, and set_gains changes them at run time; it refuses, changing
- * nothing, a gain the mode does not compute (K_d ≠ 0 on a PI's Law), as the runtime of that mode
- * does. The limits are members, settable at run time. A failed design, one with no positive T_s
- * or with a gain its mode refuses does not compile wherever the Law is declared.
+ * The structure is the design's. K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, so the tick computes no
+ * term the design has not and stores none of its memory or gains. Within the mode, a term the
+ * design leaves out is no code and no RAM (detail::PIDStructure): K_p = 0 drops the P term, a
+ * setpoint weight at an exact 1 or 0 its multiply, T_f = 0 the derivative filter's pole (D is
+ * K_d/T_s·Δ(c·r − y)), T_t = 0 back-calculation (conditional integration alone). The gains it
+ * holds, T_s and the coefficients at it are members, and set_gains changes them at run time; it
+ * refuses, changing nothing, a gain that leaves the structure: one the mode does not compute
+ * (K_d ≠ 0 on a PI's Law), a T_f ≠ 0 on a law designed without a filter, a b ≠ 1 on one designed
+ * at b = 1. The limits are members, settable at run time. A failed design, one with no positive
+ * T_s or with a gain its mode refuses does not compile wherever the Law is declared.
  *
  * Nothing is assigned to it: a redesign of the same structure is a set_gains of its gains. Two
  * spellings sit beside it:
- * - `Law<kRes, T>::Constant`: the same mode with the gains constants of the type (detail::ConstantPIDGains),
- *   in flash and folded into the tick, no RAM for them and no set_gains: frozen gains, the least RAM.
- * - `Law<kRes, T>::Dense`: the full PIDController, which any PID design fits: a retune that adds
- *   a term (a PI becoming a PID), a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
- *   It is built from this Law too, its state carried over.
+ * - `Law<kRes, T>::Constant`: the same structure with the gains constants of the type
+ *   (detail::ConstantPIDGains), in flash and folded into the tick, no RAM for them and no
+ *   set_gains: frozen gains, the least RAM.
+ * - `Law<kRes, T>::Dense`: the full PIDController, every term held, which any PID design fits: a
+ *   retune that adds a term (a PI becoming a PID, a filter on an unfiltered derivative), a member a
+ *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from this Law too, its
+ *   state carried over.
  */
 template<const auto& Res, typename T>
     requires(detail::pid_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
-    static constexpr PIDMode kMode = detail::narrowest_pid_mode(Res.gains);                                      ///< The terms the tick computes
-    using Base = PIDController<T, kMode>;                                                                        ///< The runtime of the design's mode, its gains members
-    using Constant = detail::ConstantLaw<Res, PIDController<T, kMode, detail::ConstantPIDGains<Res, T, kMode>>>; ///< The same mode, its gains constants of the type
-    using Dense = PIDController<T>;                                                                              ///< The full PID, which any PID design fits
+struct Law<Res, T> : detail::pid_runtime<Res, T>::members {
+    static constexpr PIDMode kMode = detail::pid_runtime<Res, T>::mode;                         ///< The terms the tick computes
+    using Base = detail::pid_runtime<Res, T>::members;                                          ///< The design's mode and structure, its gains members
+    using Constant = detail::ConstantLaw<Res, typename detail::pid_runtime<Res, T>::constants>; ///< The same structure, its gains constants of the type
+    using Dense = PIDController<T>;                                                             ///< The full PID, every term held, which any PID design fits
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPIDGains<Res, T, kMode>::ok, "Law<kRes, T>: a gain of the PID design is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
+    static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid() && Res.limits.integral.valid(), "Law<kRes, T>: a limit of the PID design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
     /** @brief The design's law: its mode the type's, its gains and limits members. */
     constexpr Law() : Base{Res} {}
@@ -1073,7 +1369,7 @@ struct Law<Res, T> : PIDController<T, detail::narrowest_pid_mode(Res.gains)> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode its gains need: retune it with set_gains, which keeps that mode. A member a redesign assigns, or one that adds a term (a PI becoming a PID), is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode and structure its gains need: retune it with set_gains, which keeps them. A member a redesign assigns, or one that adds a term (a PI becoming a PID, a derivative filter), is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }
