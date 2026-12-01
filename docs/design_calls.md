@@ -583,13 +583,13 @@ constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0},
 | `model` | `FOPDT<T>{K, L, tau}` | The delay-free plant K/(τs + 1); the dead time is `delay` | K, τ | K finite ≠ 0, τ > 0; L must be 0 → `invalid_parameter` |
 | `Ts` | `type_identity_t<T>` | [s] | ✓ | Finite > 0 → `invalid_sample_time` |
 | `delay` | `InputDelay<N, S>` | θ [s] in N delay states | ✓ | A scalar `S` (compile); 0 ≤ θ ≤ N·Ts → `invalid_parameter` |
-| `primary` | a PID rule, `Parallel<T>` or `Standard<T>` | The primary law, designed by `design::pid` on FOPDT{K, 0, τ}, or the gains given | | `SIMC` (τ_c > 0 since L = 0); `AMIGO`, which needs L > 0, does not compile here, and says so; `LoopShape`, `PolePlacement`, `Poles` do not compile on an FOPDT |
+| `primary` | `SIMC<T>`, `Parallel<T>` or `Standard<T>` | The primary law, designed by `design::pid` on FOPDT{K, 0, τ}, or the gains given | | `SIMC` (τ_c > 0 since L = 0); `AMIGO`, which needs L > 0, does not compile here, and says so; anything else in this place (an option given without a primary, a rule that does not tune an FOPDT) does not compile, and the message says what the place takes |
 
 Model gains not finite or 0 → `invalid_parameter`; then the primary's `PIDResult::status`.
 
 #### Options
 
-The four-argument form forwards its options to `design::pid`: `InputLimits`, `DerivativeFilter`, `SetpointWeights`, `AntiWindup`, with `design::pid`'s checks.
+The four-argument form forwards its options to `design::pid`: `InputLimits`, `DerivativeFilter`, `SetpointWeights`, `AntiWindup`, with `design::pid`'s checks. The three-argument form takes none: with options, give the primary first.
 
 #### Output
 
