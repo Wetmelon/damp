@@ -777,18 +777,18 @@ struct Axis {
 TEST_SUITE("PID Law") {
     TEST_CASE("Law<kRes, float> deploys a constexpr design in the narrowest mode its gains need, its gains members") {
         //! The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, and the Law is
-        //! the runtime of that mode with its gains members. ::Runtime is the full PID, which any PID
+        //! the runtime of that mode with its gains members. ::Dense is the full PID, which any PID
         //! design fits; a design made at start-up has no structure, so its Law is the full PID too.
         static_assert(std::is_base_of_v<PIController<float>, Law<kPI, float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kPID, float>>);
         static_assert(std::is_base_of_v<PDController<float>, Law<kPD, float>>);
         static_assert(std::is_base_of_v<PController<float>, Law<kP, float>>);
-        static_assert(std::is_same_v<Law<kPI, float>::Runtime, PIDController<float>>);
-        static_assert(std::is_same_v<Law<kP, float>::Runtime, PIDController<float>>);
+        static_assert(std::is_same_v<Law<kPI, float>::Dense, PIDController<float>>);
+        static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
         static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
-        static_assert(std::is_same_v<Law<kAtStart, float>::Runtime, PIDController<float>>); // not constexpr: the full law
+        static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         static_assert(sizeof(Law<kPI, float>) == sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Runtime)); // no derivative memory or gains
+        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
         static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
         //! Law is constant_design_runs, which refuses it.
@@ -827,8 +827,8 @@ TEST_SUITE("PID Law") {
         lim.input.upper(0) = 0.5f;
         CHECK(axis.law.set_limits(lim));
         CHECK(axis.law.step(10.0f, 0.0f) == 0.5f);
-        //! A retune that adds a term is the Runtime, the full PID: built from the Law, its state carried over.
-        Law<kPI, float>::Runtime full{axis.law};
+        //! A retune that adds a term is the ::Dense, the full PID: built from the Law, its state carried over.
+        Law<kPI, float>::Dense full{axis.law};
         CHECK(full.valid());
         CHECK(full.integral() == axis.law.integral());
         CHECK(full.limits().input.upper(0) == 0.5f);
@@ -870,7 +870,7 @@ TEST_SUITE("PID Law") {
         //! Its state carries over to the default Law's runtime and to the full one.
         const PIController<float> copied{law};
         CHECK(copied.integral() == law.integral());
-        const Law<kPI, float>::Runtime full{law};
+        const Law<kPI, float>::Dense full{law};
         CHECK(full.integral() == law.integral());
         CHECK(full.gains().Kp == 2.0f);
     }

@@ -694,13 +694,13 @@ concept pr_design = is_pr_result<design_t<Res>>;
 template<const auto& Res, typename T>
     requires detail::pr_design<Res>
 struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
-    using Runtime = PRController<T, detail::design_t<Res>::resonators>; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;                      ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = PRController<T, detail::design_t<Res>::resonators>; ///< The runtime the design runs as
+    using Constant = detail::StartUpConstant<Res>;                    ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res} {}
+    constexpr Law() : Dense{Res} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 /**
@@ -716,8 +716,8 @@ struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
  *   (detail::ConstantPRGains): Kp, Kᵢ, the tracking time's share min(T_s/T_t, 1), T_s, the
  *   harmonics and every resonator's b̄₀, c₂ and κ in flash, folded into the tick; no set_gains or
  *   set_frequency.
- * - `Law<kRes, T>::Runtime`: PRController of the design's resonators, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Runtime law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: PRController of the design's resonators, the same type as this
+ *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::pr_design<Res> && detail::constant_design<Res>)
@@ -725,7 +725,7 @@ struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
     static constexpr size_t NH = detail::design_t<Res>::resonators;                                  ///< The resonators
     using Base = PRController<T, NH>;                                                                ///< The runtime of the design's bank, its gains members
     using Constant = detail::ConstantLaw<Res, PRController<T, NH, detail::ConstantPRGains<Res, T>>>; ///< The same bank, its gains constants of the type
-    using Runtime = PRController<T, NH>;                                                             ///< The runtime with members: the type of a member a redesign assigns
+    using Dense = PRController<T, NH>;                                                               ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPRGains<Res, T>::ok, "Law<kRes, T>: a gain of the PR design is outside its domain, or a resonance is at or above Nyquist or a coefficient overflows at its Ts");
@@ -737,7 +737,7 @@ struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr PR design's: retune it with set_gains or set_frequency. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr PR design's: retune it with set_gains or set_frequency. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

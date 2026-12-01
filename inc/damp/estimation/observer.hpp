@@ -21,7 +21,7 @@
  * constexpr auto res = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
  * // discrete plant: z-plane poles
  * constexpr auto res_d = design::observer(plant_d, {0.6, 0.65});
- * static constinit Law<res, float> obs;   // the FixedGainObserver on the design's constants
+ * static constinit Law<res, float> obs;   // the FixedGainObserver on the design's nonzeros
  * // each tick: auto xhat = obs.step(y, u);
  * @endcode
  */

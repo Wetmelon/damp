@@ -92,7 +92,8 @@ That is the design-is-deploy path. The deploy line chooses where the design runs
 
 | You write | The design runs | The gains live | A failed design | Tick cost |
 | --------- | --------------- | -------------- | --------------- | --------- |
-| `constinit Law<result, float> law;` | In the compiler | Constants of the type, in flash | Does not compile | Nonzero terms only |
+| `constinit Law<result, float> law;` | In the compiler | Its nonzeros, members in RAM, `set_gains` within them | Does not compile | Nonzero terms only |
+| `constinit Law<result, float>::Constant law;` | In the compiler | Constants of the type, in flash | Does not compile | Nonzero terms only |
 | `constinit LQR law{result.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
 | `LQR law{design::state_feedback(plant, Ts, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
 

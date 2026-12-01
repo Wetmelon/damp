@@ -95,6 +95,39 @@ struct runtime_estimator<design::KalmanResult<NXK, NU, NY, U, NW, NV, ND>, T> {
 template<typename Kalman, typename T>
 using runtime_estimator_t = runtime_estimator<Kalman, T>::type;
 
+/** @brief The estimator @p E with its matrices as members: itself, or a FixedGainObserver on any store as the one of its sizes that holds them. */
+template<typename E>
+struct held_estimator {
+    using type = E; ///< NoEstimator
+};
+
+/** @brief A FixedGainObserver on any store: the one of its sizes on members. */
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
+struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
+    using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer of these sizes, on members
+};
+
+/** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */
+template<typename E>
+using held_estimator_t = held_estimator<E>::type;
+
+/**
+ * @brief (∂u/∂ξ)⁺: the pseudo-inverse of −K on the integrators, the last NI columns of @p K. A
+ *        clamp's excess Δu moves ξ by its least-squares share, ∂u/∂ξ·Δξ ≈ Δu; empty when the SVD
+ *        fails. design::state_feedback forms it for its result, and an LQ law's set_gains(K) for
+ *        the K it takes.
+ */
+template<size_t NI, size_t NU, size_t NK, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NI, NU, T>> integrator_unwind(const Matrix<NU, NK, T>& K) {
+    Matrix<NU, NI, T> du_dxi{};
+    for (size_t i = 0; i < NU; ++i) {
+        for (size_t j = 0; j < NI; ++j) {
+            du_dxi(i, j) = -K(i, NK - NI + j);
+        }
+    }
+    return mat::pseudo_inverse(du_dxi);
+}
+
 } // namespace detail
 
 namespace design {

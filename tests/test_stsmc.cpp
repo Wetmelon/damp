@@ -349,7 +349,7 @@ TEST_SUITE("stsmc") {
         static constexpr auto  kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
         Law<kSt, float>        law;
         STSMCController<float> held{kSt};
-        static_assert(std::is_base_of_v<STSMCController<float>, Law<kSt, float>> && std::is_same_v<Law<kSt, float>::Runtime, STSMCController<float>>);
+        static_assert(std::is_base_of_v<STSMCController<float>, Law<kSt, float>> && std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
         static_assert(sizeof(Law<kSt, float>) == sizeof(STSMCController<float>));
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);

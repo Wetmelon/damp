@@ -463,9 +463,9 @@ TEST_SUITE("esc: set_gains") {
 
 TEST_SUITE("ESC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
-        //! The Law is the ExtremumSeekingController with its gains members, and ::Runtime is that same runtime.
+        //! The Law is the ExtremumSeekingController with its gains members, and ::Dense is that same runtime.
         static_assert(std::is_base_of_v<ExtremumSeekingController<float>, Law<kSeek, float>>);
-        static_assert(std::is_same_v<Law<kSeek, float>::Runtime, ExtremumSeekingController<float>>);
+        static_assert(std::is_same_v<Law<kSeek, float>::Dense, ExtremumSeekingController<float>>);
         static_assert(sizeof(Law<kSeek, float>) == sizeof(ExtremumSeekingController<float>));
         static_assert(Retunable<Law<kSeek, float>>);
 
@@ -518,8 +518,8 @@ TEST_SUITE("ESC Law") {
         CHECK(law.operating_point() <= 1.5f);
         CHECK(law.input() <= 1.5f);
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kSeek, float>::Runtime copied{law};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kSeek, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.operating_point() == law.operating_point());
         CHECK(copied.input() == law.input());

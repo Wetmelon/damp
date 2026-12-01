@@ -226,14 +226,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings: `Law<kRes, T>`, the default,
-takes its structure from the design (which terms exist, the sizes) and holds its gains as members,
-which `set_gains` retunes within that structure; `Law<kRes, T>::Constant` has the same structure
-with the gains constants of the type and no `set_gains`; `Law<kRes, T>::Runtime` is the family's
-runtime class, which any design of the same shape fits. A design made at start-up has no
-structure: its `Law` is the full runtime, the same type as its `::Runtime`, and its `::Constant`
-does not compile. Every SISO law has the three; the LQ laws, the observers, the ESO and MPC still
-run their `Law<kRes, T>` on constants until they take them too.
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0) and holds its values as members, which `set_gains` retunes within that structure, refusing a gain that needs a term or a nonzero the design does not have; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` is the dense runtime, the same type as its `::Dense`, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
 
 ### Naming
 

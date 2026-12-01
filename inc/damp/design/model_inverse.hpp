@@ -26,6 +26,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -35,7 +36,6 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/colvec.hpp"
-#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -760,15 +760,30 @@ struct HeldFeedforward {
     using drift = Matrix<NU, NX, T>;        ///< B⁺(A − I)
 };
 
-/** @brief A StateFeedforward's maps as constants of the type. */
+/** @brief A `constexpr` StateFeedforward design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
 template<const auto& Res, typename T>
-struct ConstantFeedforward {
-    static constexpr bool constant = true;               ///< The matrices are constants of the type
+struct FeedforwardMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto kB_pinv = design.B_pinv;       ///< B⁺
     static constexpr auto kDrift = design.drift;         ///< B⁺(A − I)
-    using B_pinv = ConstMatrix<kB_pinv>;                 ///< B⁺
-    using drift = ConstMatrix<kDrift>;                   ///< B⁺(A − I)
+};
+
+/** @brief A StateFeedforward's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
+template<const auto& Res, typename T>
+struct MaskedFeedforward : FeedforwardMatrices<Res, T> {
+    using Matrices = FeedforwardMatrices<Res, T>; ///< The design's maps
+    static constexpr bool constant = false;       ///< The values are members
+    using B_pinv = MaskedOf<Matrices::kB_pinv>;   ///< B⁺
+    using drift = MaskedOf<Matrices::kDrift>;     ///< B⁺(A − I)
+};
+
+/** @brief A StateFeedforward's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
+template<const auto& Res, typename T>
+struct ConstantFeedforward : FeedforwardMatrices<Res, T> {
+    using Matrices = FeedforwardMatrices<Res, T>;     ///< The design's maps
+    static constexpr bool constant = true;            ///< The matrices are constants of the type
+    using B_pinv = ConstantMasked<Matrices::kB_pinv>; ///< B⁺
+    using drift = ConstantMasked<Matrices::kDrift>;   ///< B⁺(A − I)
 };
 
 /** @brief Where an OutputInverse keeps its maps: in the object, any value at run time. */
@@ -785,10 +800,9 @@ struct HeldOutputInverse {
     using u_zero = Matrix<NU, NX, T>;           ///< u* per unit zero-dynamics state
 };
 
-/** @brief An OutputInverse's maps as constants of the type. */
+/** @brief A `constexpr` OutputInverse design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
 template<const auto& Res, typename T>
-struct ConstantOutputInverse {
-    static constexpr bool constant = true;                       ///< The matrices are constants of the type
+struct OutputInverseMatrices {
     static constexpr auto design = Res.template as<T>();         ///< The design, in the runtime's scalar
     static constexpr auto kx_hold = design.x_hold;               ///< x* per unit y*ₖ
     static constexpr auto ku_hold = design.u_hold;               ///< u* per unit y*ₖ
@@ -797,13 +811,34 @@ struct ConstantOutputInverse {
     static constexpr auto kzero_dynamics = design.zero_dynamics; ///< The stable zero dynamics
     static constexpr auto kzero_preview = design.zero_preview;   ///< Their input per unit preview step
     static constexpr auto ku_zero = design.u_zero;               ///< u* per unit zero-dynamics state
-    using x_hold = ConstMatrix<kx_hold>;                         ///< x* per unit y*ₖ
-    using u_hold = ConstMatrix<ku_hold>;                         ///< u* per unit y*ₖ
-    using x_preview = ConstMatrix<kx_preview>;                   ///< x* per unit preview step
-    using u_preview = ConstMatrix<ku_preview>;                   ///< u* per unit preview step
-    using zero_dynamics = ConstMatrix<kzero_dynamics>;           ///< The stable zero dynamics
-    using zero_preview = ConstMatrix<kzero_preview>;             ///< Their input per unit preview step
-    using u_zero = ConstMatrix<ku_zero>;                         ///< u* per unit zero-dynamics state
+};
+
+/** @brief An OutputInverse's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
+template<const auto& Res, typename T>
+struct MaskedOutputInverse : OutputInverseMatrices<Res, T> {
+    using M = OutputInverseMatrices<Res, T>;           ///< The design's maps
+    static constexpr bool constant = false;            ///< The values are members
+    using x_hold = MaskedOf<M::kx_hold>;               ///< x* per unit y*ₖ
+    using u_hold = MaskedOf<M::ku_hold>;               ///< u* per unit y*ₖ
+    using x_preview = MaskedOf<M::kx_preview>;         ///< x* per unit preview step
+    using u_preview = MaskedOf<M::ku_preview>;         ///< u* per unit preview step
+    using zero_dynamics = MaskedOf<M::kzero_dynamics>; ///< The stable zero dynamics
+    using zero_preview = MaskedOf<M::kzero_preview>;   ///< Their input per unit preview step
+    using u_zero = MaskedOf<M::ku_zero>;               ///< u* per unit zero-dynamics state
+};
+
+/** @brief An OutputInverse's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
+template<const auto& Res, typename T>
+struct ConstantOutputInverse : OutputInverseMatrices<Res, T> {
+    using M = OutputInverseMatrices<Res, T>;                 ///< The design's maps
+    static constexpr bool constant = true;                   ///< The matrices are constants of the type
+    using x_hold = ConstantMasked<M::kx_hold>;               ///< x* per unit y*ₖ
+    using u_hold = ConstantMasked<M::ku_hold>;               ///< u* per unit y*ₖ
+    using x_preview = ConstantMasked<M::kx_preview>;         ///< x* per unit preview step
+    using u_preview = ConstantMasked<M::ku_preview>;         ///< u* per unit preview step
+    using zero_dynamics = ConstantMasked<M::kzero_dynamics>; ///< The stable zero dynamics
+    using zero_preview = ConstantMasked<M::kzero_preview>;   ///< Their input per unit preview step
+    using u_zero = ConstantMasked<M::ku_zero>;               ///< u* per unit zero-dynamics state
 };
 
 } // namespace detail
@@ -821,14 +856,38 @@ struct StateFeedforward {
 
     constexpr StateFeedforward() = default;
 
-    /** @brief From design::state_feedforward (any scalar). A failed design does not compile when constant-evaluated. */
+    /**
+     * @brief From design::state_feedforward (any scalar), into the maps' stores: dense, or a
+     *        `constexpr` design's nonzeros (its ::Constant's are the type's, and take nothing). A
+     *        failed design, or a map a store has no place for, does not compile when
+     *        constant-evaluated.
+     */
     template<typename U>
-        requires(!Store::constant)
-    constexpr StateFeedforward(const design::StateFeedforwardResult<NX, NU, U>& result) // NOLINT
-        : B_pinv(result.B_pinv.template as<T>()), drift(result.drift.template as<T>()) {
+    constexpr StateFeedforward(const design::StateFeedforwardResult<NX, NU, U>& result) { // NOLINT
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
+        if constexpr (!Store::constant) {
+            install(result);
+        }
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: B⁺ and B⁺(A − I) of @p result (any scalar), for a
+     *        plant re-identified at run time
+     *
+     * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
+     * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
+     * Law<kRes, T>::Constant has no set_gains.
+     */
+    template<typename U>
+        requires(!Store::constant)
+    [[nodiscard]] constexpr bool set_gains(const design::StateFeedforwardResult<NX, NU, U>& result) {
+        if (!result.success || !detail::store_admits<typename Store::B_pinv>(result.B_pinv.template as<T>()) || !detail::store_admits<typename Store::drift>(result.drift.template as<T>())) {
+            return false;
+        }
+        install(result);
+        return true;
     }
 
     /**
@@ -838,6 +897,16 @@ struct StateFeedforward {
      */
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
         return ColVec<NU, T>((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+    }
+
+private:
+    /** @brief @p result's maps into the stores. */
+    template<typename U>
+    constexpr void install(const design::StateFeedforwardResult<NX, NU, U>& result)
+        requires(!Store::constant)
+    {
+        B_pinv = typename Store::B_pinv(result.B_pinv.template as<T>());
+        drift = typename Store::drift(result.drift.template as<T>());
     }
 };
 
@@ -873,20 +942,42 @@ struct OutputInverse {
 
     constexpr OutputInverse() = default;
 
-    /** @brief From design::output_inverse (any scalar). A failed design does not compile when constant-evaluated. */
+    /**
+     * @brief From design::output_inverse (any scalar), into the maps' stores: dense, or a
+     *        `constexpr` design's nonzeros (its ::Constant's are the type's, and take nothing). A
+     *        failed design, or a map a store has no place for, does not compile when
+     *        constant-evaluated.
+     */
     template<typename U>
-        requires(!Store::constant)
-    constexpr OutputInverse(const design::OutputInverseResult<NX, NU, NP, U>& result) // NOLINT
-        : x_hold(result.x_hold.template as<T>()),
-          u_hold(result.u_hold.template as<T>()),
-          x_preview(result.x_preview.template as<T>()),
-          u_preview(result.u_preview.template as<T>()),
-          zero_dynamics(result.zero_dynamics.template as<T>()),
-          zero_preview(result.zero_preview.template as<T>()),
-          u_zero(result.u_zero.template as<T>()) {
+    constexpr OutputInverse(const design::OutputInverseResult<NX, NU, NP, U>& result) { // NOLINT
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
+        if constexpr (!Store::constant) {
+            install(result);
+        }
+    }
+
+    /**
+     * @brief Install a redesign of the same shape: every map of @p result (any scalar), for a plant
+     *        re-identified at run time. The zero dynamics' state stays.
+     *
+     * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
+     * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
+     * Law<kRes, T>::Constant has no set_gains.
+     */
+    template<typename U>
+        requires(!Store::constant)
+    [[nodiscard]] constexpr bool set_gains(const design::OutputInverseResult<NX, NU, NP, U>& result) {
+        const bool fits = detail::store_admits<typename Store::x_hold>(result.x_hold.template as<T>()) && detail::store_admits<typename Store::u_hold>(result.u_hold.template as<T>())
+                       && detail::store_admits<typename Store::x_preview>(result.x_preview.template as<T>()) && detail::store_admits<typename Store::u_preview>(result.u_preview.template as<T>())
+                       && detail::store_admits<typename Store::zero_dynamics>(result.zero_dynamics.template as<T>())
+                       && detail::store_admits<typename Store::zero_preview>(result.zero_preview.template as<T>()) && detail::store_admits<typename Store::u_zero>(result.u_zero.template as<T>());
+        if (!result.success || !fits) {
+            return false;
+        }
+        install(result);
+        return true;
     }
 
     /**
@@ -910,6 +1001,21 @@ struct OutputInverse {
 
     /** @brief Return the zero dynamics to rest. */
     constexpr void reset() { zero_dynamics_state = ColVec<NX, T>{}; }
+
+private:
+    /** @brief @p result's maps into the stores. */
+    template<typename U>
+    constexpr void install(const design::OutputInverseResult<NX, NU, NP, U>& result)
+        requires(!Store::constant)
+    {
+        x_hold = typename Store::x_hold(result.x_hold.template as<T>());
+        u_hold = typename Store::u_hold(result.u_hold.template as<T>());
+        x_preview = typename Store::x_preview(result.x_preview.template as<T>());
+        u_preview = typename Store::u_preview(result.u_preview.template as<T>());
+        zero_dynamics = typename Store::zero_dynamics(result.zero_dynamics.template as<T>());
+        zero_preview = typename Store::zero_preview(result.zero_preview.template as<T>());
+        u_zero = typename Store::u_zero(result.u_zero.template as<T>());
+    }
 };
 
 /** @brief Deduce the inverse from its design, keeping the result's scalar: OutputInverse inverse{res.as<float>()}. */
@@ -925,17 +1031,21 @@ struct inverse_runtime {};
 /** @brief design::state_feedforward runs as StateFeedforward. */
 template<size_t NX, size_t NU, typename U, typename T>
 struct inverse_runtime<design::StateFeedforwardResult<NX, NU, U>, T> {
-    using type = StateFeedforward<NX, NU, T>; ///< StateFeedforward
+    using type = StateFeedforward<NX, NU, T>; ///< StateFeedforward on dense members
     template<const auto& Res>
-    using on_constants = StateFeedforward<NX, NU, T, ConstantFeedforward<Res, T>>; ///< StateFeedforward on the design's constants
+    using masked = StateFeedforward<NX, NU, T, MaskedFeedforward<Res, T>>; ///< StateFeedforward on the design's nonzeros, as members
+    template<const auto& Res>
+    using on_constants = StateFeedforward<NX, NU, T, ConstantFeedforward<Res, T>>; ///< StateFeedforward on the design's nonzeros, as constants of the type
 };
 
 /** @brief design::output_inverse runs as OutputInverse. */
 template<size_t NX, size_t NU, size_t NP, typename U, typename T>
 struct inverse_runtime<design::OutputInverseResult<NX, NU, NP, U>, T> {
-    using type = OutputInverse<NX, NU, NP, T>; ///< OutputInverse
+    using type = OutputInverse<NX, NU, NP, T>; ///< OutputInverse on dense members
     template<const auto& Res>
-    using on_constants = OutputInverse<NX, NU, NP, T, ConstantOutputInverse<Res, T>>; ///< OutputInverse on the design's constants
+    using masked = OutputInverse<NX, NU, NP, T, MaskedOutputInverse<Res, T>>; ///< OutputInverse on the design's nonzeros, as members
+    template<const auto& Res>
+    using on_constants = OutputInverse<NX, NU, NP, T, ConstantOutputInverse<Res, T>>; ///< OutputInverse on the design's nonzeros, as constants of the type
 };
 
 /** @brief A model-inverse design. */
@@ -944,27 +1054,50 @@ concept inverse_design = requires { typename inverse_runtime<detail::design_t<Re
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a `constexpr` model inverse: the same runtime on the design's matrices as constants of the type. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` model inverse: the runtime on the nonzeros of the design's
+ *        maps, as members, which set_gains replaces within that structure
+ *
+ * `Law<kRes, T>::Constant` holds the same nonzeros as constants of the type; `Law<kRes, T>::Dense`
+ * is the runtime on dense members. A failed design does not compile wherever the Law is declared,
+ * and nothing is assigned to it.
+ */
 template<const auto& Res, typename T>
     requires(detail::inverse_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res> {
-    using Runtime = detail::inverse_runtime<detail::design_t<Res>, T>::type; ///< The runtime with members: the type of a member a redesign assigns
-    static_assert(detail::constant_design_runs(Res.success, Res.status));    // a failed design does not compile: the error names its status
+struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res> {
+    using Base = detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res>;                                              ///< The runtime on the design's nonzeros, as members
+    using Constant = detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>>; ///< The same structure, the nonzeros constants of the type
+    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type;                                                             ///< The runtime on dense members: the type of a member a redesign assigns
+    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                              // a failed design does not compile: the error names its status
 
     /** @brief The design's runtime. */
-    constexpr Law() = default;
+    constexpr Law() : Base{Res} {}
+
+    /** @brief Nothing replaces the design's structure: new maps are a set_gains. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
+    constexpr Law& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr model inverse's, on its nonzeros: retune it with set_gains(res), which keeps its zeros. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
-/** @brief Law<kRes, T> of a model inverse initialized at start-up: StateFeedforward or OutputInverse, default-constructed from the design. */
+/**
+ * @brief Law<kRes, T> of a model inverse initialized at start-up: StateFeedforward or
+ *        OutputInverse on dense members, the same type as its ::Dense, default-constructed from the
+ *        design; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::inverse_design<Res, T>
 struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::type {
-    using Runtime = detail::inverse_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as
+    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: dense members
+    using Constant = detail::StartUpConstant<Res>;                         ///< Refused where it is used: maps made at start-up are not constants of a type
 
     /** @brief The design's runtime. */
-    constexpr Law() : Runtime{Res.template as<T>()} {}
+    constexpr Law() : Dense{Res.template as<T>()} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 } // namespace damp

@@ -32,13 +32,13 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 #include "damp/matrix/solve.hpp"
@@ -1004,8 +1004,10 @@ struct HeldKalman {
  * @brief A `constexpr` design::kalman's model and noise as constants of the type: the store of the
  *        KalmanFilter that Law<kRes, T>::Recursive names
  *
- * A and C are also patterns holding their values, so the products A S and C S have no term for an
- * exact zero (a delay state's) and no multiply for an exact one. The factors of G Q Gᵀ and
+ * A, B, C and D hold the design's nonzeros as constants, so the products A x̂, B u, C x̂ and D u are
+ * masked by the design's zeros (detail::sparse_mul): no term for an exact zero (a delay state's),
+ * under any floating-point flags, and no multiply for an exact one. A and C are also patterns
+ * holding their values, so the products A S and C S skip the same terms. The factors of G Q Gᵀ and
  * H R Hᵀ are constants, and the covariance starts at the design's steady state, factored in the
  * design's own scalar.
  *
@@ -1030,10 +1032,10 @@ struct ConstantKalman {
 
     /** @brief A, B, C and D, by the names the filter reads them under. */
     struct Model {
-        static constexpr ConstMatrix<kA> A{}; ///< A
-        static constexpr ConstMatrix<kB> B{}; ///< B
-        static constexpr ConstMatrix<kC> C{}; ///< C
-        static constexpr ConstMatrix<kD> D{}; ///< D
+        static constexpr ConstantMasked<kA> A{}; ///< A
+        static constexpr ConstantMasked<kB> B{}; ///< B
+        static constexpr ConstantMasked<kC> C{}; ///< C
+        static constexpr ConstantMasked<kD> D{}; ///< D
     };
     /** @brief Q is process_noise: no member. */
     struct ProcessNoise {};

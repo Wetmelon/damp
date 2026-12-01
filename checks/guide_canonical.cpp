@@ -36,7 +36,7 @@ constexpr auto weights = design::LQRWeights{
 // Discretize the plant and solve the DARE
 constexpr auto res = design::state_feedback(sys, Ts, weights, design::IntegralAction{.Q = 80.0}); // on the position
 
-// The design's LQI in single precision, its gains constants of the type; a failed design does not compile
+// The design's LQI in single precision, its gains' nonzeros members; a failed design does not compile
 constinit Law<res, float> law;
 
 int main() {

@@ -444,10 +444,10 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         LQR<2, 1, float>                             held{kPlacedDiscrete.as<float>()};
         const ColVec                                 x{0.3f, -0.1f};
         CHECK(law.step(x)[0] == doctest::Approx(held.step(x)[0]).epsilon(1e-6));
-        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Runtime, LQR<2, 1, float>>);
+        static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<2, 1, float>>);
 
         static constinit Law<kPlacedObserver, float> of;
-        Law<kPlacedObserver, float>::Runtime         of_held{kPlacedObserver.as<float>()};
+        Law<kPlacedObserver, float>::Dense           of_held{kPlacedObserver.as<float>()};
         const ColVec                                 r{1.0f};
         const ColVec                                 y{0.2f};
         CHECK(of.step(r, y)[0] == doctest::Approx(of_held.step(r, y)[0]).epsilon(1e-5));
@@ -457,7 +457,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         constexpr auto lq_of = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{});
         static_assert(same_type<decltype(kPlacedDiscrete), decltype(lq)>);
         static_assert(same_type<decltype(kPlacedObserver), decltype(lq_of)>);
-        static_assert(std::is_same_v<Law<kPlacedObserver, float>::Runtime, decltype(OFLQG{lq_of.as<float>()})>);
+        static_assert(std::is_same_v<Law<kPlacedObserver, float>::Dense, decltype(OFLQG{lq_of.as<float>()})>);
     }
 
     TEST_CASE("design::mpc takes ObserverPoles as state_feedback does: the same placed filter, the same runtime") {

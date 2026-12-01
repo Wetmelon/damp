@@ -8,19 +8,19 @@
 
 /**
  * @file lq_law.hpp
- * @brief Law<kRes, T> of an LQ design: the StateFeedback of the design's kind, on members or on
- *        the design's matrices as constants of the type
+ * @brief Law<kRes, T> of an LQ design: the StateFeedback of the design's kind, on the nonzeros of
+ *        a `constexpr` design's matrices (members, or constants of the type) or on dense members
  *
  * state_feedback_runtime.hpp specializes detail::lq_runtime for the designs StateFeedback runs.
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/math/math.hpp"
-#include "damp/matrix/const_matrix.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp {
@@ -37,21 +37,26 @@ concept lq_design = requires { typename lq_runtime<detail::design_t<Res>, T>::ty
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of an LQ design initialized at start-up: the StateFeedback it runs as (an LQR, LQI, LQG, LQGI or OFLQG), default-constructed from the design. A runtime of the same shape assigned replaces it. */
+/**
+ * @brief Law<kRes, T> of an LQ design initialized at start-up: the StateFeedback it runs as (an
+ *        LQR, LQI, LQG, LQGI or OFLQG) on dense members, the same type as its ::Dense. A runtime
+ *        of the same shape assigned replaces it; its ::Constant does not compile.
+ */
 template<const auto& Res, typename T>
     requires detail::lq_design<Res, T>
 struct Law<Res, T> : detail::lq_runtime<detail::design_t<Res>, T>::type {
-    using Runtime = detail::lq_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as
+    using Dense = detail::lq_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: dense members
+    using Constant = detail::StartUpConstant<Res>;                    ///< Refused where it is used: gains made at start-up are not constants of a type
 
     /** @brief The design's law. */
-    constexpr Law() : Runtime{Res.template as<T>()} {}
+    constexpr Law() : Dense{Res.template as<T>()} {}
 
-    using Runtime::operator=;
+    using Dense::operator=;
 };
 
 namespace detail {
 
-/** @brief A design's demand limit as constants of the type: what a `constexpr` design's Law holds, in no storage. */
+/** @brief A design's demand limit as constants of the type: what a Law<kRes, T>::Constant holds, in no storage. */
 template<const auto& D>
 struct ConstDemand {
     static constexpr size_t state = D.state; ///< The state asked for (none: off)
@@ -69,11 +74,14 @@ struct ConstDemand {
     }
 };
 
-/** @brief The law's matrices as constants of the type: the store of a `constexpr` design's Law. */
+/**
+ * @brief A `constexpr` LQ design's matrices in the runtime's scalar: what the stores of its
+ *        Law<kRes, T> and Law<kRes, T>::Constant take their structure from (their exact zeros) and,
+ *        for the constant one, their values
+ */
 template<const auto& Res, typename T>
-struct ConstantGains {
+struct LqMatrices {
     using Design = detail::design_t<Res>;                ///< The design's type: its constants say what it carries
-    static constexpr bool constant = true;               ///< The matrices are constants of the type
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
     static constexpr auto kK = design.K;                 ///< K
     static constexpr auto kCi = [] {
@@ -92,6 +100,13 @@ struct ConstantGains {
             return Matrix<0, 0, T>{};
         }
     }(); ///< Their feedthrough
+    static constexpr auto kUnwind = [] {
+        if constexpr (Design::kIntegral) {
+            return design.integral.unwind;
+        } else {
+            return Matrix<0, 0, T>{};
+        }
+    }(); ///< What back-calculation moves the integrators by
     static constexpr auto kTargetD = [] {
         if constexpr (Design::kTarget) {
             return design.target.target_d;
@@ -114,68 +129,121 @@ struct ConstantGains {
             return T{0};
         }
     }(); ///< The handover fade's factor per tick, exp(−Ts/fade_time) (0 without a Handover)
+};
+
+/**
+ * @brief The store of a `constexpr` LQ design's Law<kRes, T>: the nonzeros of each matrix its
+ *        tick multiplies by, as members, every product masked by the design's zeros
+ *
+ * K, the integrated outputs and their feedthrough, and the target's maps hold the entries that
+ * are not exactly 0 in the design, so a term the design does not have is no code and no storage.
+ * set_gains replaces their values within that structure. The back-calculation map is dense: a new
+ * K's pseudo-inverse need not keep the design's zeros. The demand limit is a member, as on the
+ * dense runtime, and set_limits moves it.
+ */
+template<const auto& Res, typename T>
+struct MaskedGains : LqMatrices<Res, T> {
+    using Matrices = LqMatrices<Res, T>;    ///< The design's matrices
+    static constexpr bool constant = false; ///< The values are members
 
     template<size_t, size_t, typename>
-    using K = ConstMatrix<kK>; ///< The gain
+    using K = MaskedOf<Matrices::kK>; ///< The gain
     template<size_t, size_t, typename>
-    using Ci = ConstMatrix<kCi>; ///< The integrated outputs
+    using Ci = MaskedOf<Matrices::kCi>; ///< The integrated outputs
     template<size_t, size_t, typename>
-    using Ci_u = ConstMatrix<kCiu>; ///< Their feedthrough
+    using Ci_u = MaskedOf<Matrices::kCiu>; ///< Their feedthrough
+    template<size_t R, size_t C, typename U>
+    using Unwind = Matrix<R, C, U>; ///< What back-calculation moves the integrators by: dense, set_gains(K) recomputes it
     template<size_t, size_t, typename>
-    using TargetD = ConstMatrix<kTargetD>; ///< The target per unit d̂
+    using TargetD = MaskedOf<Matrices::kTargetD>; ///< The target per unit d̂
     template<size_t, size_t, typename>
-    using TargetR = ConstMatrix<kTargetR>; ///< The target per unit r
+    using TargetR = MaskedOf<Matrices::kTargetR>; ///< The target per unit r
+    template<size_t N, typename U>
+    using Demand = ::damp::detail::DemandTerms<N, U>; ///< The limit on what the outer terms ask of a state
+};
+
+/**
+ * @brief The store of a `constexpr` LQ design's Law<kRes, T>::Constant: the same structure, the
+ *        nonzeros constants of the type
+ *
+ * Nothing of it takes RAM: every product reads the design's nonzeros as literals and has no term
+ * for its zeros (detail::sparse_mul), and an entry of exactly 1 needs no multiply.
+ */
+template<const auto& Res, typename T>
+struct ConstantGains : LqMatrices<Res, T> {
+    using Matrices = LqMatrices<Res, T>;   ///< The design's matrices
+    static constexpr bool constant = true; ///< The matrices are constants of the type
+
+    template<size_t, size_t, typename>
+    using K = ConstantMasked<Matrices::kK>; ///< The gain
+    template<size_t, size_t, typename>
+    using Ci = ConstantMasked<Matrices::kCi>; ///< The integrated outputs
+    template<size_t, size_t, typename>
+    using Ci_u = ConstantMasked<Matrices::kCiu>; ///< Their feedthrough
+    template<size_t, size_t, typename>
+    using Unwind = ConstantMasked<Matrices::kUnwind>; ///< What back-calculation moves the integrators by
+    template<size_t, size_t, typename>
+    using TargetD = ConstantMasked<Matrices::kTargetD>; ///< The target per unit d̂
+    template<size_t, size_t, typename>
+    using TargetR = ConstantMasked<Matrices::kTargetR>; ///< The target per unit r
     template<size_t, typename>
-    using Demand = ConstDemand<kDemand>; ///< The limit on what the outer terms ask of a state
+    using Demand = ConstDemand<Matrices::kDemand>; ///< The limit on what the outer terms ask of a state
 };
 
-/** @brief The estimator of a `constexpr` design's Law: none for a measured state. */
+/** @brief The filters of a `constexpr` design's Law and its ::Constant: none for a measured state. */
 template<const auto& Res, typename T, typename R = detail::design_t<Res>>
-struct constant_estimator {
-    using type = NoEstimator; ///< NoEstimator
+struct law_estimators {
+    using masked = NoEstimator;   ///< Law<kRes, T>'s
+    using constant = NoEstimator; ///< Law<kRes, T>::Constant's
 };
 
-/** @brief A design with a filter runs its FixedGainObserver on constants of the type: NUK inputs, u and then a measured disturbance's. */
+/** @brief A design with a filter runs its FixedGainObserver on the design's nonzeros: NUK inputs, u and then a measured disturbance's. */
 template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO>
-struct constant_estimator<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::KalmanResult<NXK, NUK, NY, U, NW, NV, ND>, NZ, NRU, NM, NDU, HO>> {
-    using type = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< The observer and the disturbance
+struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::KalmanResult<NXK, NUK, NY, U, NW, NV, ND>, NZ, NRU, NM, NDU, HO>> {
+    using masked = FixedGainObserver<NXK, NUK, NY, T, ND, MaskedObserver<Res, T, NXK - ND>>;     ///< Law<kRes, T>'s: the nonzeros as members
+    using constant = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< Law<kRes, T>::Constant's: the nonzeros as constants of the type
 };
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a `constexpr` LQ design: the same StateFeedback on the design's matrices as constants of the type. */
+/**
+ * @brief Law<kRes, T> of a `constexpr` LQ design: the StateFeedback of its kind on the nonzeros of
+ *        the design's matrices, as members
+ *
+ * The structure is the design's: K, the integrated outputs, the target's maps and the filter's
+ * model and gain hold the entries that are not exactly 0, and every product is masked by them
+ * (detail::sparse_mul), so a zero is no code and no storage under any floating-point flags (a
+ * delay state's column, a decoupled axis, a plant with an integrator, a measurement of a single
+ * state). The values are members: set_gains(K) retunes the gain and set_gains(res) installs a
+ * redesign of the same shape, each refused (false, nothing changed) when it needs a nonzero where
+ * the design has an exact 0, or an entry that is not finite. The limits and the integrator step
+ * are members, the limits settable at run time. A failed or continuous design does not compile
+ * wherever the Law is declared.
+ *
+ * Nothing is assigned to it. Two spellings sit beside it:
+ * - `Law<kRes, T>::Constant`: the same structure with the nonzeros constants of the type
+ *   (detail::ConstantGains), in flash and folded into the tick, no RAM for them and no set_gains.
+ * - `Law<kRes, T>::Dense`: the StateFeedback on dense members, which any design of the same shape
+ *   fits: a retune that needs a new nonzero, a member a redesign assigns,
+ *   `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ */
 template<const auto& Res, typename T>
     requires(detail::lq_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::lq_runtime<detail::design_t<Res>, T>::template on_constants<typename detail::constant_estimator<Res, T>::type, detail::ConstantGains<Res, T>> {
-    using Runtime = detail::lq_runtime<detail::design_t<Res>, T>::type; ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::masked, detail::MaskedGains<Res, T>> {
+    using Base = detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::masked, detail::MaskedGains<Res, T>>;                                            ///< The runtime on the design's nonzeros, as members
+    using Constant = detail::ConstantLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::constant, detail::ConstantGains<Res, T>>>; ///< The same structure, the nonzeros constants of the type
+    using Dense = detail::lq_runtime<detail::design_t<Res>, T>::type;                                                                                                                                      ///< The runtime on dense members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts)); // a failed or continuous design does not compile: the error names its status
 
-    /**
-     * @brief The design's law: its matrices and its demand limit are the type's, its integrator step
-     *        and its other limits members (a limit set_limits refuses does not compile when
-     *        constant-evaluated).
-     */
-    constexpr Law() {
-        auto lim = this->limits();
-        if constexpr (detail::design_t<Res>::kIntegral) {
-            this->integral.step = static_cast<T>(Res.integral.step);
-            this->integral.unwind = Res.integral.unwind.template as<T>();
-            this->tracking_time = static_cast<T>(Res.tracking_time);
-            lim.integral = Res.limits.integral.template as<T>();
-        }
-        lim.input = Res.limits.input.template as<T>();
-        lim.input_rate = Res.limits.input_rate.template as<T>();
-        if (!this->set_limits(lim) && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits were edited by hand
-        }
-    }
+    /** @brief The design's law: its nonzeros, its integrator step and its limits members (a limit that is not a box does not compile when constant-evaluated). */
+    constexpr Law() : Base{Res} {}
 
-    /** @brief There is nothing to replace: the design is in the type. */
+    /** @brief Nothing replaces the design's structure: new gains are a set_gains. */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr design's: its matrices are constants of the type, so there is nothing to replace. A member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr LQ design's, on its nonzeros: retune it with set_gains(K) or set_gains(res), which keep its zeros. A member a redesign assigns, or one that needs a new nonzero, is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

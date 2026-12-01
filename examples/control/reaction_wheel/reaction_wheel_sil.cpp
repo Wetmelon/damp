@@ -26,7 +26,7 @@ static constinit Law<stsmc_res, float> stsmc;
 static constinit Law<place_res, float> place_ctrl;
 // Each design runs as the law named by its result, on its matrices as constants: LQR on the measured
 // state (design::state_feedback with Poles or weights), LQI with integrators, LQG with the Kalman estimator, LQGI with both,
-// and OFMPC with its filter on constants.
+// and OFMPC with its filter on the design's nonzeros.
 static constinit Law<lqr_res, float>  lqr;
 static constinit Law<lqi_res, float>  lqi;
 static constinit Law<lqg_res, float>  lqg;

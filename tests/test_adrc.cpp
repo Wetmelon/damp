@@ -795,19 +795,19 @@ void run_axis(L& law, DoubleIntegrator& plant, int steps, double* commands) {
 TEST_SUITE("ADRC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr design::adrc: the design's order, its gains and ESO maps members, retuned with set_gains") {
         //! The structure is the order, which the runtime's type already carries: the Law is the
-        //! ADRCController of the design's order with its ESO's maps members, and ::Runtime is that
+        //! ADRCController of the design's order with its ESO's maps members, and ::Dense is that
         //! same runtime.
         static_assert(std::is_base_of_v<ADRCController<2, float>, Law<kAxis, float>>);
-        static_assert(std::is_same_v<Law<kAxis, float>::Runtime, ADRCController<2, float>>);
+        static_assert(std::is_same_v<Law<kAxis, float>::Dense, ADRCController<2, float>>);
         static_assert(sizeof(Law<kAxis, float>) == sizeof(ADRCController<2, float>));
         static_assert(Retunable<Law<kAxis, float>>);
 
-        static constinit Law<kAxis, double>          law;
-        static constinit Law<kAxis, double>::Runtime same{kAxis};
-        DoubleIntegrator                             plant_a{.b = 2.0, .d = -0.3};
-        DoubleIntegrator                             plant_b{.b = 2.0, .d = -0.3};
-        static double                                ua[3000];
-        static double                                ub[3000];
+        static constinit Law<kAxis, double>        law;
+        static constinit Law<kAxis, double>::Dense same{kAxis};
+        DoubleIntegrator                           plant_a{.b = 2.0, .d = -0.3};
+        DoubleIntegrator                           plant_b{.b = 2.0, .d = -0.3};
+        static double                              ua[3000];
+        static double                              ub[3000];
         run_axis<double>(law, plant_a, 3000, ua);
         run_axis<double>(same, plant_b, 3000, ub);
         double worst = 0.0;
@@ -838,7 +838,7 @@ TEST_SUITE("ADRC Law") {
 
         //! In double the same commands to a few ulps of the operands, closed loop.
         static constinit Law<kAxis, double>::Constant law;
-        static constinit Law<kAxis, double>::Runtime  same{kAxis};
+        static constinit Law<kAxis, double>::Dense    same{kAxis};
         DoubleIntegrator                              plant_a{.b = 2.0, .d = -0.3};
         DoubleIntegrator                              plant_b{.b = 2.0, .d = -0.3};
         static double                                 ua[5000];
@@ -859,7 +859,7 @@ TEST_SUITE("ADRC Law") {
         //! is ÿ, ∝ 1/T_s² of the readings' rounding, and the constant maps sum in another order. The
         //! same holds of the ESO's constant maps before the PD gains moved, so it is not this change.
         static constinit Law<kAxis, float>::Constant law_f;
-        static constinit Law<kAxis, float>::Runtime  same_f{kAxis};
+        static constinit Law<kAxis, float>::Dense    same_f{kAxis};
         DoubleIntegrator                             plant_f{.b = 2.0, .d = -0.3};
         DoubleIntegrator                             plant_g{.b = 2.0, .d = -0.3};
         run_axis<float>(law_f, plant_f, 5000, ua);
@@ -877,8 +877,8 @@ TEST_SUITE("ADRC Law") {
         REQUIRE(law_f.set_limits(lim));
         CHECK(law_f.step(10.0f, 0.0f) == 0.25f);
         // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kAxis, float>::Runtime copied{law_f};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kAxis, float>::Dense copied{law_f};
         CHECK(copied.valid());
         CHECK(copied.applied() == law_f.applied());
         CHECK(copied.observer()[2] == law_f.observer()[2]);

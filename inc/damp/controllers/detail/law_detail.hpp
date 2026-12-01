@@ -9,7 +9,7 @@
 /**
  * @file law_detail.hpp
  * @brief The parts the laws, their designs and estimators share: the applied-input record, the
- *        discrete model a design is on, and the constant SISO Law. Law<kRes, T> itself is
+ *        discrete model a design is on, and the constant Law. Law<kRes, T> itself is
  *        controllers/law.hpp.
  */
 
@@ -408,14 +408,16 @@ template<const auto& Res>
 }
 
 /**
- * @brief Law<kRes, T>::Constant of a `constexpr` SISO design: @p Base, the family's runtime reading
- *        its gains from constants of the type, built from @p Res, with nothing assigned to it
+ * @brief Law<kRes, T>::Constant of a `constexpr` design: @p Base, the family's runtime reading its
+ *        gains from constants of the type, built from @p Res, with nothing assigned to it
  *
  * @p Base takes its gains from the family's constant gain source (detail::ConstantPIDGains,
- * ConstantPRGains, …): they take no RAM, sit in flash and fold into the tick, and its set_gains is
- * absent because there is nothing to set. Its memory and its limits are members, the limits
- * settable at run time. The design's checks are those of Law<kRes, T>, which naming
- * `Law<kRes, T>::Constant` instantiates first, so a failed design does not compile.
+ * ConstantPRGains, …, and for the matrix families the design's nonzeros as constants,
+ * detail::ConstantGains, ConstantObserver, ConstantEso: detail::ConstantMasked): they take no RAM,
+ * sit in flash and fold into the tick, and its set_gains is absent because there is nothing to set.
+ * Its memory and its limits are members, the limits settable at run time. The design's checks are
+ * those of Law<kRes, T>, which naming `Law<kRes, T>::Constant` instantiates first, so a failed
+ * design does not compile.
  */
 template<const auto& Res, typename Base>
 struct ConstantLaw : Base {
@@ -426,7 +428,7 @@ struct ConstantLaw : Base {
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantLaw>)
     constexpr ConstantLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Runtime law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

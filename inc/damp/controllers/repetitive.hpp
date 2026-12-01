@@ -496,8 +496,8 @@ template<const auto& Res>
  * - `Law<kRes, T>::Constant`: the same buffer with its tuning constants of the type
  *   (detail::ConstantRepetitiveGains), in flash and folded into the tick, the ring's index
  *   arithmetic on a constant period.
- * - `Law<kRes, T>::Runtime`: RepetitiveController of the design's buffer, the same type as this
- *   Law's base: a member a redesign of a period that fits assigns, `Law<kRes, T>::Runtime rc{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: RepetitiveController of the design's buffer, the same type as this
+ *   Law's base: a member a redesign of a period that fits assigns, `Law<kRes, T>::Dense rc{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires detail::repetitive_design<Res>
@@ -506,7 +506,7 @@ struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T,
     static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                             ///< The filter's largest half-width
     using Base = RepetitiveController<kCapacity, T, kQHalf>;                                                                        ///< The runtime of the design's buffer, its tuning a member
     using Constant = detail::ConstantLaw<Res, RepetitiveController<kCapacity, T, kQHalf, detail::ConstantRepetitiveGains<Res, T>>>; ///< The same buffer, its tuning constants of the type
-    using Runtime = RepetitiveController<kCapacity, T, kQHalf>;                                                                     ///< The runtime with a member: the type of a member a redesign assigns
+    using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                       ///< The runtime with a member: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_checked<Res>());
 
@@ -517,7 +517,7 @@ struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T,
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
     constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr repetitive design's: its buffer is the design's period, and nothing replaces its tuning. A member a redesign assigns is Law<kRes, T>::Runtime rc{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law is a constexpr repetitive design's: its buffer is the design's period, and nothing replaces its tuning. A member a redesign assigns is Law<kRes, T>::Dense rc{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }

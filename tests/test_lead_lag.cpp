@@ -555,9 +555,9 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
 TEST_SUITE("Lead-Lag Law") {
     TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: the design's sections, their gains members, retuned with set_gains") {
         //! The structure is the section count, which the runtime's type already carries: the Law is
-        //! the LeadLagController of the design's sections, and ::Runtime is that same runtime.
+        //! the LeadLagController of the design's sections, and ::Dense is that same runtime.
         static_assert(std::is_base_of_v<LeadLagController<float, 2>, Law<kLeadLag, float>>);
-        static_assert(std::is_same_v<Law<kLeadLag, float>::Runtime, LeadLagController<float, 2>>);
+        static_assert(std::is_same_v<Law<kLeadLag, float>::Dense, LeadLagController<float, 2>>);
         static_assert(sizeof(Law<kLeadLag, float>) == sizeof(LeadLagController<float, 2>));
         static_assert(Retunable<Law<kLeadLag, float>>);
 
@@ -606,8 +606,8 @@ TEST_SUITE("Lead-Lag Law") {
         REQUIRE(law.set_limits(lim));
         CHECK(law.step(10.0f) == 0.25f);
         // law = LeadLagController<float, 2>{kLeadLag}; // ill-formed: nothing replaces the type's sections (ConstantLaw::operator=)
-        //! Its state carries over to a Runtime, which retunes.
-        Law<kLeadLag, float>::Runtime copied{law};
+        //! Its state carries over to a ::Dense, which retunes.
+        Law<kLeadLag, float>::Dense copied{law};
         CHECK(copied.valid());
         CHECK(copied.last_command() == law.last_command());
         for (int k = 0; k < 50; ++k) {
