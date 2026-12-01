@@ -12,16 +12,25 @@
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
  * type names its kind, `using option_kind = design::kind::InputLimits;`, a tag of design::kind,
- * and OptionOf<O, Kind> tests it. option_set<Kinds...>::check<Opts...>() refuses at compile time
- * an option of no listed kind and a kind given twice, with that kind's message;
+ * and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
+ * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
+ * against that list: option_set<Kinds...>::check<Opts...>() refuses at compile time an option of
+ * no listed kind, the error naming the kinds listed, and a kind given twice, with that kind's
+ * message. tests/test_option_table.cpp pins the lists, and tools/option_table.py prints them as
+ * the option matrices of docs/design_calls.md. A kind a design refuses with a message of its own
+ * (its weights or its rule given among the options) is not listed: the design refuses it first
+ * and checks the rest only without it, one error per misuse.
+ *
  * option<Kind>(fallback, opts...) returns the option of that kind, or the fallback, with its own
  * type, so the sizes it carries (a count of listed outputs) are template arguments the design
  * reads; the<Kind>(opts...) returns one that is there, inside an `if constexpr` that tested it.
  *
  * @code
+ * using fn_options = design::detail::option_set<design::kind::KalmanNoise>; // what fn takes
+ *
  * template<typename... Opts>
  * constexpr auto fn(const Sys& sys, const Opts&... opts) {
- *     design::detail::option_set<design::kind::KalmanNoise>::check<Opts...>();
+ *     fn_options::check<Opts...>();
  *     const auto noise = design::detail::option<design::kind::KalmanNoise>(design::KalmanNoise<NX, NY>{}, opts...);
  *     // noise is the KalmanNoise given, or the fallback without one
  * }
@@ -32,7 +41,10 @@
 
 namespace damp::design {
 
-/** @brief The kinds of trailing design option: the tag each option type names as its option_kind. */
+/**
+ * @brief The kinds of trailing design option: the tag each option type names as its option_kind.
+ *        Each tag's comment starts with the option types of the kind, as a call spells them.
+ */
 namespace kind {
 
 struct InputLimits {};         ///< InputLimits: the command's limits
@@ -40,7 +52,7 @@ struct InputRateLimits {};     ///< InputRateLimits: the move's limits
 struct DemandLimit {};         ///< DemandLimit: what an LQ gain's outer terms ask of a state
 struct IntegralAction {};      ///< IntegralAction: integrators on r − y
 struct TrackedOutputs {};      ///< TrackedOutputs: the outputs the target holds at r
-struct Disturbance {};         ///< A disturbance model: InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance (or NoDisturbance)
+struct Disturbance {};         ///< InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance or NoDisturbance: a disturbance model
 struct MeasuredDisturbance {}; ///< MeasuredDisturbance: a disturbance read each tick
 struct KalmanNoise {};         ///< KalmanNoise: a Kalman filter's noise
 struct ObserverPoles {};       ///< ObserverPoles: a placed filter's poles
@@ -50,7 +62,7 @@ struct OutputDelay {};         ///< OutputDelay: the reading arrives late
 struct Handover {};            ///< Handover: an LQ law's fade after track()
 struct Weights {};             ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
 struct OutputLimits {};        ///< OutputLimits: an MPC's bounded outputs
-struct StateLimits {};         ///< StateLimits: an MPC's bounded states
+struct StateLimits {};         ///< StateLimits: an MPC's or an MHE's bounded states
 struct Terminal {};            ///< DareCost, InvariantSet or TerminalWeight: an MPC's terminal ingredient (none: the DARE cost)
 struct QPIterations {};        ///< QPIterations: a QP's iteration budget
 struct Rule {};                ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
@@ -101,9 +113,13 @@ template<typename Kind, typename... Opts>
 [[nodiscard]] constexpr option_t<Kind, void, Opts...> the(const Opts&... opts) {
     static_assert(option_count<Kind, Opts...> > 0, "the<Kind>(opts...) reads an option the call holds: test option_count<Kind, Opts...> first.");
     const option_t<Kind, void, Opts...>* found = nullptr;
+    bool                                 first = true; // a flag, not found == nullptr: g++ does not fold a temporary's address compared to null
     ([&] {
         if constexpr (damp::is_same_v<damp::remove_cvref_t<Opts>, option_t<Kind, void, Opts...>>) {
-            found = (found == nullptr) ? &opts : found; // the first's type: a second of another type is at_most_one's to refuse, not a second error here
+            if (first) { // the first's type: a second, of either type, is at_most_one's to refuse, not a second error here
+                found = &opts;
+                first = false;
+            }
         }
     }(), ...);
     return *found;
@@ -195,15 +211,82 @@ consteval void at_most_one() {
     }
 }
 
+/** @brief @p Opt is of one of the kinds @p Kinds. */
+template<typename Opt, typename... Kinds>
+inline constexpr bool option_of_kinds = (OptionOf<Opt, Kinds> || ...);
+
 /**
- * @brief The kinds of option a design call accepts: check<Opts...>() refuses, at compile time, a
- *        number, an option of no listed kind and a kind given twice (at_most_one).
+ * @brief The refusal of the option @p Given by a design that takes the kinds @p Kinds: does not
+ *        compile, and its error names both
+ *
+ * The requirement that fails is option_of_kinds<Given, Kinds...>, so the error prints the option
+ * given and then every kind the design takes, whole: g++ in the note after the error ("evaluates
+ * to false"), clang in the error ("due to requirement"). The kinds print as types, which clang
+ * does not shorten as it does a string. Three kinds are not named after their option types, so
+ * a design that takes one says what they are.
+ */
+template<typename Given, typename... Kinds>
+consteval void refuse_option() {
+    constexpr bool kNamedApart = ((damp::is_same_v<Kinds, kind::Disturbance> || damp::is_same_v<Kinds, kind::Terminal> || damp::is_same_v<Kinds, kind::ArrivalCost>) || ...);
+    if constexpr (sizeof...(Kinds) == 0) {
+        static_assert(option_of_kinds<Given, Kinds...>, "This design takes no options: option_of_kinds<the option given> names no kind after it.");
+    } else if constexpr (kNamedApart) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "An option of a type this design does not take: the options are recognized by type, and option_of_kinds<the option given, kind::...> names the kinds it takes. "
+            "kind::Disturbance is InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, kind::Terminal DareCost, InvariantSet or TerminalWeight, "
+            "kind::ArrivalCost RecursiveArrival; every other kind is its option's name."
+        );
+    } else {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "An option of a type this design does not take: the options are recognized by type, and option_of_kinds<the option given, kind::...> names the kinds it takes."
+        );
+    }
+}
+
+/** @brief A type carried as a value, so that a fold over a call's options can pick the first of no kind of @p Set (unlisted_t). */
+template<typename Set, typename T>
+struct UnlistedPick {
+    using type = T; ///< The type picked so far
+};
+
+/** @brief The left side when it is of no kind of @p Set, else the right: folded over the options onto void, the first such option. */
+template<typename Set, typename L, typename R>
+[[nodiscard]] constexpr auto operator|(UnlistedPick<Set, L> left, UnlistedPick<Set, R> right) {
+    if constexpr (Set::template listed<L>) {
+        return right;
+    } else {
+        return left;
+    }
+}
+
+/** @brief The first of @p Opts of no kind @p Set lists, else void: the option a design's refusal names. */
+template<typename Set, typename... Opts>
+using unlisted_t = typename decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | ... | UnlistedPick<Set, void>{}))::type;
+
+/**
+ * @brief The kinds of option a design takes, each design's list in one place
+ *        (`using fn_options = option_set<…>;`): check<Opts...>() refuses, at compile time, a
+ *        number, an option of no listed kind and a kind given twice (at_most_one)
+ *
+ * The refusal of an option of no listed kind names the first such option and the kinds listed
+ * (refuse_option): `option_of_kinds<DerivativeFilter<double>, kind::InputLimits, kind::Harmonics>`.
+ * A kind the design refuses with a message of its own is not listed, and the design checks its
+ * options only without it, so a misuse gives one error.
  */
 template<typename... Kinds>
 struct option_set {
+    /** @brief How many kinds the design takes. */
+    static constexpr size_t size = sizeof...(Kinds);
+
+    /** @brief The design takes the kind @p Kind. */
+    template<typename Kind>
+    static constexpr bool takes = (damp::is_same_v<Kind, Kinds> || ...);
+
     /** @brief @p Opt is of a listed kind. */
     template<typename Opt>
-    static constexpr bool listed = (OptionOf<Opt, Kinds> || ...);
+    static constexpr bool listed = option_of_kinds<Opt, Kinds...>;
 
     /** @brief Every option is of a listed kind. */
     template<typename... Opts>
@@ -218,7 +301,9 @@ struct option_set {
     static constexpr void check() {
         constexpr bool numbers = (damp::is_integral_v<damp::remove_cvref_t<Opts>> || ...);
         static_assert(!numbers, "A number is not an option: a QP's iteration budget is QPIterations{n}, and an MPC's terminal set's room InvariantSet<N>{...}.");
-        static_assert(numbers || known<Opts...>, "An option of a type this design does not take: the trailing options are recognized by type.");
+        if constexpr (!numbers && !known<Opts...>) {
+            refuse_option<unlisted_t<option_set, Opts...>, Kinds...>();
+        }
         (at_most_one<Kinds, option_count<Kinds, Opts...>>(), ...);
     }
 };

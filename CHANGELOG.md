@@ -146,6 +146,7 @@ and [known limitations](docs/known_limitations.md)).
 - `PRSpec::Tt`, `PRResult::Tt` and `PRController::Tt` are `tracking_time`, the name the LQI and LQGI runtimes give the same back-calculation tracking time.
 - Every example SIL checks what it prints and returns nonzero when a result leaves its band, so `make` fails on a change in behavior, not only on a crash. Before, 2 of 18 did.
 - `StateSpace::is_discrete()` and `is_continuous()` are both false for a `Ts` that is NaN, ±Inf or negative: such a model has no time domain, and every design, conversion and analysis that reads one refuses it (`invalid_sample_time`, or an empty result). Under `-ffast-math` a NaN `Ts` read as continuous.
+- A design given an option it does not take says which it takes: the error names the kinds of the one list its call checks, which `docs/design_calls.md`'s option matrices are printed from, and `design::repetitive` and `design::eso` refuse an option the same way.
 
 ### Removed
 

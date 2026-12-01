@@ -179,7 +179,7 @@ TEST_SUITE("Design options by type") {
     }
 
     TEST_CASE("an unknown type or a kind given twice is refused; an InputDelay is an option of the sampled designs") {
-        using TargetSet = design::detail::target_options;
+        using TargetSet = design::detail::steady_state_target_options;
         static_assert(TargetSet::known<> && TargetSet::unique<>);
         static_assert(TargetSet::known<design::OutputDisturbance<>> && TargetSet::known<design::CustomDisturbance<2, 1, 1>>);
         static_assert(!TargetSet::known<design::OutputDisturbance<>, double>);
@@ -189,7 +189,7 @@ TEST_SUITE("Design options by type") {
         //! The sampled target and kalman take the delay and the disturbance among their options, as every sampled design does.
         static_assert(TargetSet::known<InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<InputDelay<>, InputDelay<2>>);
         static_assert(design::detail::check_filter_options<design::InputDisturbance<>, InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
-        static_assert(design::detail::filter_options::known<design::InputDisturbance<>, InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
+        static_assert(design::detail::observer_options::known<design::InputDisturbance<>, InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
     }
 
     TEST_CASE("kalman's noise is the argument after the plant: bare braces take it, sized from the plant and the options") {

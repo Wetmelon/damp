@@ -30,6 +30,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -173,6 +174,9 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
     }
 }
 
+/** @brief The options design::eso takes: none. */
+using eso_options = option_set<>;
+
 } // namespace detail
 
 /**
@@ -211,6 +215,7 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
  *
  * @param gains The observer bandwidth ω_o [rad/s] and the plant high-frequency gain b₀
  * @param Ts    [s] Sample time of the runtime (> 0)
+ * @param opts  None: an option does not compile
  *
  * @return ESOResult with β, Φ, Γ and L
  *
@@ -219,9 +224,11 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
  *      (Miklosovic, Radke & Gao, 2006), ACC: the current discrete ESO and its gains
  * @see design::adrc — this observer plus a PD law that cancels f̂
  */
-template<size_t NX, typename T>
-[[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts) {
+template<size_t NX, typename T, typename... Opts>
+[[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts, const Opts&... opts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
+    detail::eso_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
 
     if (!damp::finite_positive(Ts)) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);

@@ -212,7 +212,7 @@ template<typename Spec, typename Held>
 }
 
 /** @brief The options steady_state_target takes: the model features of the design (a filter spec, KalmanNoise, ObserverPoles or ObserverGain, is ignored). */
-using target_options = option_set<kind::Disturbance, kind::TrackedOutputs, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::InputDelay, kind::OutputDelay>;
+using steady_state_target_options = option_set<kind::Disturbance, kind::TrackedOutputs, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::InputDelay, kind::OutputDelay>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}·d]
@@ -421,7 +421,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
-    target_options::check<Opts...>();
+    steady_state_target_options::check<Opts...>();
     check_held_outputs<NU, NY, 0, Opts...>();
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));

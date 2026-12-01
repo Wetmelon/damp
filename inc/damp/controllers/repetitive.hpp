@@ -55,6 +55,7 @@
 #include "damp/controllers/detail/repetitive_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/repetitive_rules.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"            // damp::finite_positive
 #include "damp/matrix/matrix_traits.hpp" // scalar_type_t
@@ -197,6 +198,9 @@ template<size_t MaxPeriod, typename T, size_t MaxQHalf>
     return out;
 }
 
+/** @brief The options design::repetitive and design::repetitive_binomial take: none, as a plug-in add-on is clamped with the law it adds to. */
+using repetitive_options = option_set<>;
+
 } // namespace detail
 
 /**
@@ -226,12 +230,15 @@ template<size_t MaxPeriod, typename T, size_t MaxQHalf>
  *                   design's, its own period)
  * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1], the lead m < N
  * @param Ts   [s] The sample period (finite and positive)
+ * @param opts None: an option does not compile, as the law it adds to holds the limits
  * @return The tuning; refused with invalid_sample_time for a Ts that is not finite and positive,
  *         and with invalid_parameter for a spec out of its domain, a period below 2 samples or,
  *         with a MaxPeriod, one past it
  */
-template<size_t MaxPeriod = 0, typename T = double>
-[[nodiscard]] constexpr RepetitiveResult<T, 0, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts) {
+template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
+[[nodiscard]] constexpr RepetitiveResult<T, 0, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
+    detail::repetitive_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
     const RepetitiveConfig<T, 0> config{
         .period = detail::repetitive_period(spec.w0, Ts),
         .gain = static_cast<scalar_type_t<T>>(spec.gain),
@@ -254,10 +261,13 @@ template<size_t MaxPeriod = 0, typename T = double>
  * @tparam MaxPeriod As design::repetitive's: the buffer of a design made at start-up, N + M at most
  * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1] (1: the binomial filter itself), the lead m with m + M < N
  * @param Ts   [s] The sample period (finite and positive)
+ * @param opts None, as design::repetitive's
  * @return The tuning; refused as design::repetitive's
  */
-template<size_t M, size_t MaxPeriod = 0, typename T = double>
-[[nodiscard]] constexpr RepetitiveResult<T, M, MaxPeriod> repetitive_binomial(const RepetitiveSpec<T>& spec, T Ts) {
+template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
+[[nodiscard]] constexpr RepetitiveResult<T, M, MaxPeriod> repetitive_binomial(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
+    detail::repetitive_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
     using scalar = scalar_type_t<T>;
     const auto             q = static_cast<scalar>(spec.q);
     RepetitiveConfig<T, M> config{

@@ -18,6 +18,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/toolbox/bounds.hpp"
@@ -26,6 +27,9 @@ namespace damp {
 
 namespace design::detail {
 using ::damp::detail::stsmc_gain_set;
+
+/** @brief The options design::stsmc takes. */
+using stsmc_options = option_set<kind::InputLimits>;
 } // namespace design::detail
 
 namespace design {
@@ -124,7 +128,7 @@ namespace detail {
 /** @brief The gains deployed at @p Ts with the InputLimits among @p opts: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
-    check_siso_input_limits<Opts...>();
+    check_siso_options<stsmc_options, Opts...>();
     const STSMCLimits<T> limits{siso_input_limits_of<T>(opts...)};
     if (!damp::finite_positive(Ts)) {
         return refused<STSMCResult<T>>(DesignStatus::invalid_sample_time);

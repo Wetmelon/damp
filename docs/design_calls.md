@@ -2,6 +2,39 @@
 
 The inputs, outputs and options of every `design::` call that builds a law or an estimator, as the code on `main` has them (d2e57f7). Starting point for the reference pages of [#102](https://github.com/Wetmelon/damp/issues/102). Where this page and a header's prose disagree, the code is what is written here.
 
+- [Design calls](#design-calls)
+  - [The shape](#the-shape)
+    - [Law spellings](#law-spellings)
+  - [Option matrices](#option-matrices)
+    - [SISO laws](#siso-laws)
+    - [LQ and MPC](#lq-and-mpc)
+    - [Estimators](#estimators)
+  - [Shared options](#shared-options)
+  - [SISO laws](#siso-laws-1)
+    - [`design::pid`](#designpid)
+    - [`design::pr`](#designpr)
+    - [`design::lead`, `lag`, `lead_lag`, `lead_lag_direct`](#designlead-lag-lead_lag-lead_lag_direct)
+    - [`design::repetitive`, `repetitive_binomial`](#designrepetitive-repetitive_binomial)
+    - [`design::smc`](#designsmc)
+    - [`design::stsmc`](#designstsmc)
+    - [`design::adrc`](#designadrc)
+    - [`design::esc`, `esc_mppt`](#designesc-esc_mppt)
+    - [`design::smith_predictor`](#designsmith_predictor)
+  - [LQ family](#lq-family)
+    - [`design::state_feedback`](#designstate_feedback)
+    - [`design::steady_state_target`](#designsteady_state_target)
+  - [MPC](#mpc)
+    - [`design::mpc`](#designmpc)
+  - [Estimators](#estimators-1)
+    - [`design::observer`](#designobserver)
+    - [`design::kalman`](#designkalman)
+    - [`design::mhe`](#designmhe)
+    - [`design::eso`](#designeso)
+    - [Nonlinear filters (runtime only)](#nonlinear-filters-runtime-only)
+  - [MATLAB® shims](#matlab-shims)
+  - [Pending in v0.4](#pending-in-v04)
+
+
 ## The shape
 
 Every law goes through three steps, the same objects at design time and on the target:
@@ -13,7 +46,7 @@ u = law.step(r, y);                                                  // the tick
 ```
 
 - **Positional:** what every call needs. The plant or model, `Ts` for a continuous one, and the weights or the rule (`LQRWeights`, `MPCWeights`, `Poles`, `Gain`, a PID rule, a spec struct, a filter's noise, poles or gain). `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
-- **Trailing options:** everything else. Each option type names its kind (`using option_kind = design::kind::…;`, the tags are in [design/options.hpp](../inc/damp/design/options.hpp)). They are recognized by type, at most one of each kind, in any order. An option of a kind the call does not list, a kind given twice, or a bare number does not compile, each with its own message.
+- **Trailing options:** everything else. Each option type names its kind (`using option_kind = design::kind::…;`, the tags are in [design/options.hpp](../inc/damp/design/options.hpp)). They are recognized by type, at most one of each kind, in any order. An option of a kind the call does not list, a kind given twice, or a bare number does not compile, each with its own message; the first names the kinds the call takes, `option_of_kinds<the option given, kind::…>` in the error's requirement (see [Option matrices](#option-matrices)).
 - **Refusals:** a compile-time `static_assert` where the types decide (sizes, kinds, combinations). Otherwise a `DesignStatus` in the result, with `success == (status == DesignStatus::ok)` and `explicit operator bool()`. Most designs return a refused result default-built (gains zero, `Ts` 0); some keep what they computed, but no runtime runs a refused result. A runtime built from a failed result does not compile when constant-evaluated (`constinit`, `constexpr`), and at run time reports `valid() == false` and sends 0 (an MPC holds its input). Nothing traps at run time.
 - **Scalar:** a result is in its design's scalar (`double` by default); `.as<U>()` converts it, and every runtime constructor converts a result in another scalar.
 
@@ -49,78 +82,70 @@ A `constexpr` design's `Law` holds the design's structure in its type, so assign
 
 ## Option matrices
 
-One matrix per family, since most options belong to one. ✓ means accepted as a trailing option. **pos** means the same type is a positional argument of that call (given among the options, it does not compile). A blank does not compile. Options that cross families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appear in each family they apply to. For one design's full list, see "Accepted kinds" in its section.
+One matrix per family, printed from each design's option list by [tools/option_table.py](../tools/option_table.py): the list is `using <design>_options = option_set<…>;` in the design's header, the one its call checks and its refusal names, and [tests/test_option_table.cpp](../tests/test_option_table.cpp) pins it. `make` fails when a matrix differs from the headers, and `make option-table` rewrites them. ✓ means accepted as a trailing option; a blank does not compile. A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag` and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, `esc` also `esc_mppt`. Options that cross families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appear in each family they apply to.
 
 ### SISO laws
 
-| Design | `InputLimits` | `AntiWindup` | `DerivativeFilter` | `SetpointWeights` | `Harmonics` | `InputDelay` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `pid` | ✓ | ✓ | ✓ | ✓ | | |
-| `pr` | ✓ | | | | ✓ | |
-| `lead`… ¹ | ✓ | | | | | |
-| `repetitive` ² | | | | | | |
-| `smc` | ✓ | | | | | |
-| `stsmc` | ✓ | | | | | |
-| `adrc` | ✓ | | | | | |
-| `esc` ³ | ✓ | | | | | |
-| `smith_predictor` | ✓ ⁴ | ✓ ⁴ | ✓ ⁴ | ✓ ⁴ | | pos |
+<!-- option-matrix: pid pr lead_lag repetitive smc stsmc adrc esc smith_predictor -->
+| Option | `pid` | `pr` | `lead_lag` | `repetitive` | `smc` | `stsmc` | `adrc` | `esc` | `smith_predictor` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `InputLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `AntiWindup` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
+<!-- /option-matrix -->
 
-1. `lead`, `lag`, `lead_lag`, `lead_lag_direct`.
-2. `repetitive`, `repetitive_binomial`: a plug-in add-on, clamped together with the law it adds to, so it takes no options.
-3. `esc`, `esc_mppt`.
-4. On the four-argument form, forwarded to the primary's `design::pid`.
+- `repetitive`: a plug-in add-on, clamped together with the law it adds to, so it takes no options.
+- `smith_predictor`: its four-argument form forwards its options to its primary's `design::pid`, whose list it is; its `InputDelay` is positional.
 
 ### LQ and MPC
 
+<!-- option-matrix: state_feedback steady_state_target mpc -->
 | Option | `state_feedback` | `steady_state_target` | `mpc` |
 | --- | --- | --- | --- |
-| `LQRWeights` | pos | | |
-| `Poles` | pos | | |
-| `Gain` | pos | | |
-| `MPCWeights` | | | pos |
-| `InputLimits` | ✓ | | ✓ |
-| `InputRateLimits` | ✓ | | ✓ |
-| `DemandLimit` | ✓ | | |
-| `IntegralAction` | ✓ | | |
+| `InputLimits` | ✓ |  | ✓ |
+| `InputRateLimits` | ✓ |  | ✓ |
+| `DemandLimit` | ✓ |  |  |
+| `IntegralAction` | ✓ |  |  |
 | `TrackedOutputs` | ✓ | ✓ | ✓ |
-| Disturbance model ⁵ | ✓ | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
-| `KalmanNoise` | ✓ | ✓ ⁶ | ✓ |
-| `ObserverPoles` | ✓ | ✓ ⁶ | ✓ |
-| `ObserverGain` | ✓ | ✓ ⁶ | ✓ |
-| `InputDelay` ⁷ | ✓ | ✓ | ✓ |
-| `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
-| `Handover` | ✓ | | ⁸ |
-| `OutputLimits` | | | ✓ |
-| `StateLimits` | | | ✓ |
-| `DareCost` | | | ✓ |
-| `TerminalWeight` | | | ✓ |
-| `InvariantSet` | | | ✓ |
-| `QPIterations` | | | ✓ |
+| `KalmanNoise` | ✓ | ✓ | ✓ |
+| `ObserverPoles` | ✓ | ✓ | ✓ |
+| `ObserverGain` | ✓ | ✓ | ✓ |
+| `InputDelay` | ✓ | ✓ | ✓ |
+| `OutputDelay` | ✓ | ✓ | ✓ |
+| `Handover` | ✓ |  |  |
+| `OutputLimits` |  |  | ✓ |
+| `StateLimits` |  |  | ✓ |
+| `DareCost`, `InvariantSet` or `TerminalWeight` |  |  | ✓ |
+| `QPIterations` |  |  | ✓ |
+<!-- /option-matrix -->
 
-5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`).
-6. Accepted and ignored, so the same option pack fits a law and its target.
-7. On the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
-8. Listed by `mpc` only to refuse it with its own message: an MPC hands over from the input `track()` holds.
+- Positional, never options: `state_feedback`'s weights (`LQRWeights`, `Poles` or `Gain`) and `mpc`'s `MPCWeights`.
+- A disturbance model on `state_feedback` and `mpc` needs a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`).
+- `steady_state_target` accepts a filter spec and ignores it, so the same option pack fits a law and its target.
+- The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
+- `mpc` refuses a `Handover` with a message of its own: an MPC hands over from the input `track()` holds.
 
 ### Estimators
 
-| Option | `observer` | `kalman` ⁹ | `mhe` |
-| --- | --- | --- | --- |
-| Disturbance model ⁵ | ✓ | ✓ | ✓ |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |
-| `KalmanNoise` | pos | pos | pos |
-| `ObserverPoles` | pos | | |
-| `ObserverGain` | pos | | |
-| `InputDelay` ⁷ | ✓ | ✓ | ✓ |
-| `OutputDelay` ⁷ | ✓ | ✓ | ✓ |
-| `StateLimits` | | | ✓ |
-| `QPIterations` | | | ✓ |
-| `RecursiveArrival` | | | ✓ |
+<!-- option-matrix: observer kalman mhe eso -->
+| Option | `observer` | `kalman` | `mhe` | `eso` |
+| --- | --- | --- | --- | --- |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |
+| `StateLimits` |  |  | ✓ |  |
+| `QPIterations` |  |  | ✓ |  |
+| `RecursiveArrival` |  |  | ✓ |  |
+<!-- /option-matrix -->
 
-9. `observer` with a `KalmanNoise`, under its searchable name: `ObserverPoles` or an `ObserverGain` in its slot does not compile, and the message names `observer`.
-
-`eso` takes no options.
+- Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
+- `kalman` is `observer` with a `KalmanNoise`, under its searchable name: `ObserverPoles` or an `ObserverGain` in its slot does not compile, and the message names `observer`.
+- The delays are options of the `(plant, Ts, …)` form only.
 
 The weights and rules are positional and never options (`kind::Weights`: `LQRWeights`, `Poles`, `Gain`; `kind::Rule`: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement`). Among `state_feedback`'s options they are "given twice" and do not compile; `pid` says the same of a rule, and the other calls refuse them as a type they do not take.
 
@@ -338,15 +363,15 @@ A section's coefficients not finite → `invalid_parameter`.
 [controllers/repetitive.hpp](../inc/damp/controllers/repetitive.hpp)
 
 ```cpp
-design::repetitive<MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts);              // → RepetitiveResult<T, 0, MaxPeriod>: scalar robustness filter
-design::repetitive_binomial<M, MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts);  // → RepetitiveResult<T, M, MaxPeriod>: binomial filter, 2M + 1 taps
+design::repetitive<MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts, opts...);              // → RepetitiveResult<T, 0, MaxPeriod>: scalar robustness filter
+design::repetitive_binomial<M, MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T Ts, opts...);  // → RepetitiveResult<T, M, MaxPeriod>: binomial filter, 2M + 1 taps
 ```
 
 ```cpp
 constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, 1e-4); // 50 Hz at 10 kHz: N = 200
 ```
 
-No trailing options: the law is a plug-in added to another law's command, clamped with it.
+No trailing options: the law is a plug-in added to another law's command, clamped with it. An option does not compile, its list empty.
 
 #### Inputs
 
@@ -623,7 +648,7 @@ The discrete form on a continuous plant: a bare LQR, placed or given gain (no op
 
 #### Options
 
-Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, disturbance model option, `MeasuredDisturbance`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `Handover`.
+Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc).
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
@@ -713,7 +738,7 @@ The steady state [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}�
 
 #### Options
 
-Accepted kinds: disturbance model option, `TrackedOutputs`, `MeasuredDisturbance`, a filter spec (`KalmanNoise`, `ObserverPoles`, `ObserverGain`: ignored), `InputDelay`, `OutputDelay`. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
+Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc); a filter spec is ignored. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
 
 #### Output
 
@@ -767,7 +792,7 @@ With a `TerminalWeight`, an input with no `Ru` that reaches no output within NP 
 
 #### Options
 
-Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, disturbance model option, `MeasuredDisturbance`, `TrackedOutputs`, `OutputLimits`, `StateLimits`, `DareCost`/`InvariantSet`/`TerminalWeight`, `QPIterations`, `InputDelay`, `OutputDelay`. A `Handover` does not compile ("Handover is an LQ law's…").
+Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc). A `Handover` does not compile ("Handover is an LQ law's…").
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
@@ -848,7 +873,7 @@ Designated braces are a noise and plain braces a list of poles, on any plant: a 
 
 #### Options
 
-Accepted kinds: `InputDelay`, `OutputDelay`, disturbance model option, `MeasuredDisturbance`. A spec (`KalmanNoise`, `ObserverPoles`, `ObserverGain`) among the options does not compile: it is the argument after the plant.
+Accepted kinds: the [estimators matrix](#estimators). A spec (`KalmanNoise`, `ObserverPoles`, `ObserverGain`) among the options does not compile: it is the argument after the plant.
 
 | Option | Effect | Refusals |
 | --- | --- | --- |
@@ -940,7 +965,7 @@ Each tick solves a weighted least-squares problem over the last NH + 1 states, a
 
 #### Options
 
-Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, disturbance model, `MeasuredDisturbance`, `RecursiveArrival`.
+Accepted kinds: the [estimators matrix](#estimators).
 
 | Option | Effect | Refusals |
 | --- | --- | --- |
@@ -973,7 +998,7 @@ Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, dist
 [estimation/eso.hpp](../inc/damp/estimation/eso.hpp)
 
 ```cpp
-design::eso<NX>(const ESOGains<T>& gains, T Ts); // NX = 1 or 2 (compile) → ESOResult<NX, T>
+design::eso<NX>(const ESOGains<T>& gains, T Ts, opts...); // NX = 1 or 2 (compile) → ESOResult<NX, T>; opts: none, an option does not compile
 ```
 
 ```cpp
