@@ -9,7 +9,7 @@
 /**
  * @file smith_model.hpp
  * @brief What the Smith predictor runs on: its first-order model sampled with the input delay
- *        (design::smith_predictor), as members or as the constants of a `constexpr` design's Law<kRes, T>::Constant,
+ *        (design::smith_predictor), as members or as the constants of a `constexpr` design's Law<kRes, T>,
  *        and the ring of the commands in flight (SmithPredictor)
  */
 
@@ -33,7 +33,7 @@ namespace detail {
 
 /**
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
- *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T>::Constant (ConstantSmithGains)
+ *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T> (ConstantSmithGains)
  *
  * @tparam Checked A `constexpr` design's, checked where its Law is declared
  * @tparam Stale   Whether it holds the gain on the command before the switch: the runtime does; a
@@ -76,7 +76,7 @@ template<size_t N, bool Checked = false, bool Stale = true, typename T>
  * @brief A `constexpr` Smith predictor design's model as constants of the type: what a
  *        SmithPredictor reads in place of its model members, in the runtime's scalar
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: the pole, the gains and the delay's
+ * Each member is static, so Law<kRes, T> stores none of them: the pole, the gains and the delay's
  * whole samples sit in flash and fold into the tick, which reads the ring at a constant offset.
  *
  * @tparam Res design::smith_predictor's result, `constexpr`

@@ -5,7 +5,7 @@
 
 // The masked product every gain of a constexpr design's Law goes through (#160): a compile-time
 // mask of the entries a store holds, sparse_mul folded over its set bits, and the two stores on it,
-// the values members (Law<kRes, T>) or constants of the type (Law<kRes, T>::Constant).
+// the values members (Law<kRes, T>) or constants of the type (Law<kRes, T>).
 
 #include <cmath>
 #include <cstddef>

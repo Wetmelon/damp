@@ -460,18 +460,18 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
     }
 
-    TEST_CASE("Law<kRes, T> of a constexpr design with a measured disturbance runs on its constants as the runtime does") {
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr design with a measured disturbance runs on its constants as the runtime does") {
         static constexpr auto kOflqg = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}}, design::MeasuredDisturbance{kLoadOnX2});
         static constexpr auto kLqr = design::state_feedback(kSecond, kWeights, design::MeasuredDisturbance{kLoadOnX2});
         static constexpr auto kOfmpc = design::mpc<6, 2>(kNoisyLags, both_weighed(), kLoadNoise, design::InputDisturbance{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         static_assert(kOflqg.success && kLqr.success && kOfmpc.success);
-        Law<kOfmpc, float> f;
-        OFMPC              g{kOfmpc.as<float>()};
-        Law<kOflqg, float> a;
-        OFLQG              b{kOflqg.as<float>()};
-        Law<kLqr, float>   c;
-        LQR                e{kLqr.as<float>()};
-        ColVec<2, float>   x{};
+        Law<kOfmpc, float>::Tunable f;
+        OFMPC                       g{kOfmpc.as<float>()};
+        Law<kOflqg, float>::Tunable a;
+        OFLQG                       b{kOflqg.as<float>()};
+        Law<kLqr, float>::Tunable   c;
+        LQR                         e{kLqr.as<float>()};
+        ColVec<2, float>            x{};
         for (size_t k = 0; k < 50; ++k) {
             const ColVec d{0.3f};
             const float  u = a.step(0.5f, d, x)(0);

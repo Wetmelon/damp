@@ -554,16 +554,16 @@ TEST_SUITE("Lead-Lag Compensator: the runtime contract") {
 }
 
 TEST_SUITE("Lead-Lag Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: the design's sections, their gains members, retuned with set_gains") {
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr lead-lag design: the design's sections, their gains members, retuned with set_gains") {
         //! The structure is the section count, which the runtime's type already carries, and the
         //! limits the design gives: the Law is the LeadLagController of the design's sections with
         //! those limits, and ::Dense is the runtime of those sections, every limit held.
         static_assert(std::is_same_v<Law<kLeadLag, float>::Dense, LeadLagController<float, 2>>);
-        static_assert(sizeof(Law<kLeadLag, float>) <= sizeof(LeadLagController<float, 2>));
-        static_assert(Retunable<Law<kLeadLag, float>>);
+        static_assert(sizeof(Law<kLeadLag, float>::Tunable) <= sizeof(LeadLagController<float, 2>));
+        static_assert(Retunable<Law<kLeadLag, float>::Tunable>);
 
-        static constinit Law<kLeadLag, float>        law;
-        static constinit LeadLagController<float, 2> same{kLeadLag};
+        static constinit Law<kLeadLag, float>::Tunable law;
+        static constinit LeadLagController<float, 2>   same{kLeadLag};
         for (int k = 0; k < 500; ++k) {
             const float e = static_cast<float>(std::sin(0.01 * k));
             const auto  a = law.step(e);
@@ -582,15 +582,15 @@ TEST_SUITE("Lead-Lag Law") {
         CHECK(law.limits().input.upper(0) == 2.0f);
     }
 
-    TEST_CASE("Law<kRes, T>::Constant of a constexpr lead-lag design: each section's Tustin coefficients constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr lead-lag design: each section's Tustin coefficients constants of the type") {
         //! Each section's K, z, p and its b₀, b₁, a₁ are the type's: the Law stores only the sections'
         //! memory, the limits and the last output, and it has no set_gains.
-        static_assert(sizeof(Law<kLeadLag, float>::Constant) < sizeof(LeadLagController<float, 2>));
-        static_assert(!Retunable<Law<kLeadLag, float>::Constant>);
+        static_assert(sizeof(Law<kLeadLag, float>) < sizeof(LeadLagController<float, 2>));
+        static_assert(!Retunable<Law<kLeadLag, float>>);
         static_assert(Retunable<LeadLagController<float, 2>>);
 
-        static constinit Law<kLeadLag, float>::Constant law;
-        static constinit LeadLagController<float, 2>    same{kLeadLag}; // the coefficients computed at compile time, as the Law's are
+        static constinit Law<kLeadLag, float>        law;
+        static constinit LeadLagController<float, 2> same{kLeadLag}; // the coefficients computed at compile time, as the Law's are
         CHECK(law.valid());
         CHECK(law.gains()[1].z == static_cast<float>(kLeadLag.gains[1].z));
         CHECK(law.sample_time() == 1e-3f);
@@ -602,7 +602,7 @@ TEST_SUITE("Lead-Lag Law") {
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
         //! Its limits are constants of the type, as its gains are: read, and not set.
-        static_assert(ReadsLimits<Law<kLeadLag, float>::Constant> && !HoldsLimits<Law<kLeadLag, float>::Constant>);
+        static_assert(ReadsLimits<Law<kLeadLag, float>> && !HoldsLimits<Law<kLeadLag, float>>);
         CHECK(law.step(10.0f) == 2.0f);
         // law = LeadLagController<float, 2>{kLeadLag}; // ill-formed: nothing replaces the type's sections (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.

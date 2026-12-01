@@ -30,7 +30,7 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-static constinit Law<adrc_d, float> controller; // the design's ADRC in float, its gains members (::Constant folds them into the tick)
+static constinit Law<adrc_d, float> controller; // the design's ADRC in float, its gains constants folded into the tick (::Tunable holds them as members)
 
 static float reference = 1.0f;
 

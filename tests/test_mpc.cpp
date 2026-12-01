@@ -997,7 +997,7 @@ concept tracks_with = requires(L& law, const A&... a) { law.track(a...); };
 TEST_CASE("Law names an MPC member's type by its design") {
     static constexpr auto art = design::mpc<3, 3>(double_integrator, {}, design::TrackedOutputs{});
     struct Loop {
-        Law<art, double> mpc; // the design's law
+        Law<art, double>::Tunable mpc; // the design's law
     };
     Loop         loop{};
     MPC          plain{art};
@@ -1010,13 +1010,13 @@ TEST_CASE("Law names an MPC member's type by its design") {
     //! With an OutputLimits, and offset-free with one: the law's QP carries the bounded outputs' rows.
     static constexpr design::OutputLimits cap{.outputs = {0}, .upper = {0.5}, .upper_ecr = {0.0}};
     static constexpr auto                 capped = design::mpc<3, 3>(double_integrator, {}, cap, design::DareCost{}, design::TrackedOutputs{});
-    Law<capped, double>                   capped_law{};
+    Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
     CHECK(within_ulps(capped_law.step(r, x)(0), capped_plain.step(r, x)(0), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, cap);
-    Law<of, double>                                    of_law{};
+    Law<of, double>::Tunable                           of_law{};
     OFMPC                                              of_plain{of};
     CHECK(of_law.step(r, ColVec{0.0})(0) == doctest::Approx(of_plain.step(r, ColVec{0.0})(0)).epsilon(1e-12));
 }
@@ -1034,11 +1034,11 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     static_assert(std::is_same_v<decltype(law.estimator), FixedGainObserver<2, 1, 1, double>>);
     static_assert(std::is_same_v<decltype(law.limits().disturbance), Bounds<0>>);
     static_assert(std::is_same_v<Law<kRes, double>::Dense, Filtered>);
-    static_assert(sizeof(Law<kRes, float>) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
+    static_assert(sizeof(Law<kRes, float>::Tunable) < sizeof(Law<kRes, float>::Dense)); // the filter's matrices are constants of the type
 
-    Law<kRes, double> fixed;
-    ColVec            x{0.4, 0.0};
-    double            worst = 0.0;
+    Law<kRes, double>::Tunable fixed;
+    ColVec                     x{0.4, 0.0};
+    double                     worst = 0.0;
     for (int k = 0; k < 300; ++k) {
         const ColVec<1> y{x(0)};
         const ColVec<1> u = law.step(ColVec{1.0}, y);
@@ -1064,9 +1064,9 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
     static_assert(!controls_with<Regulator, V1> && !steps_with<Regulator, V1, V1>);                         // no r
     static_assert(std::is_same_v<Law<kRes, double>::Dense, Regulator>);
 
-    Law<kRes, double> fixed;
-    ColVec            x{0.4, 0.0};
-    double            worst = 0.0;
+    Law<kRes, double>::Tunable fixed;
+    ColVec                     x{0.4, 0.0};
+    double                     worst = 0.0;
     for (int k = 0; k < 300; ++k) {
         const V1 y{x(0)};
         const V1 u = law.step(y);
@@ -1085,18 +1085,18 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
     //! forms, valid() is false, and it holds its input, as an MPC built from it does.
     static const auto kStartUp = design::mpc<10, 4>(double_integrator, design::MPCWeights<1, 1>{.Qy = Matrix{{-1.0}}}, design::TrackedOutputs{});
     REQUIRE(kStartUp.status == design::DesignStatus::bad_weights);
-    Law<kStartUp, double> law;
+    Law<kStartUp, double>::Tunable law;
     CHECK_FALSE(law.valid());
     CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0})(0) == 0.0);
     CHECK(law.last_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
 }
 
-TEST_CASE("Law<kRes, T> of an OFMPC on the design's constants takes set_limits as OFMPC does") {
+TEST_CASE("Law<kRes, T>::Tunable of an OFMPC on the design's constants takes set_limits as OFMPC does") {
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::OutputLimits              kSoftCap{.outputs = {0}, .upper = {0.8}};
     static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}}; // without one its Law holds no box on d̂ to move (#228)
     static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, kSoftCap, kLoad);
-    Law<kOnConstants, double>                          law{};
+    Law<kOnConstants, double>::Tunable                 law{};
     OFMPC                                              plain{kOnConstants};
     auto                                               lim = law.limits();
     lim.input = {.lower = -0.4, .upper = 0.4};
@@ -1130,7 +1130,7 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
     //! fallback clamp's move box, formed where the limits are set so no tick converts the rate
     //! (#219); without it the 2·NC·NU rows, their bounds, their state map and the box are gone.
     //! Each is 8 bytes smaller since the applied-input record lost its flag (a bool and its
-    //! padding), and a ::Constant through a filter 8 more: no box on d̂ without a DisturbanceLimits,
+    //! padding), and a Law through a filter 8 more: no box on d̂ without a DisturbanceLimits,
     //! and no input held for a feedthrough its D does not have.
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::InputLimits<1>            kHalf{.lower = {-0.5}, .upper = {0.5}};
@@ -1156,10 +1156,10 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(MPC{kCapped}) == 5560);
         CHECK(sizeof(OFMPC{kOf}) == 3056);
         CHECK(sizeof(OFMPC{kOfCapped}) == 4696);
-        CHECK(sizeof(Law<kMpc, float>) == 1360);
-        CHECK(sizeof(Law<kCapped, float>) == 2840);
-        CHECK(sizeof(Law<kOf, float>::Constant) == 1496);
-        CHECK(sizeof(Law<kOfCapped, float>::Constant) == 2320);
+        CHECK(sizeof(Law<kMpc, float>::Tunable) == 1360);
+        CHECK(sizeof(Law<kCapped, float>::Tunable) == 2840);
+        CHECK(sizeof(Law<kOf, float>) == 1496);
+        CHECK(sizeof(Law<kOfCapped, float>) == 2320);
 
         CHECK(sizeof(MPC{kFree.as<float>()}) == 1056);
         CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2536);
@@ -1169,10 +1169,10 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(MPC{kFreeCapped}) == 4960);
         CHECK(sizeof(OFMPC{kFreeOf}) == 2384);
         CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4032);
-        CHECK(sizeof(Law<kFree, float>) == 1056);
-        CHECK(sizeof(Law<kFreeCapped, float>) == 2536);
-        CHECK(sizeof(Law<kFreeOf, float>::Constant) == 1160);
-        CHECK(sizeof(Law<kFreeOfCapped, float>::Constant) == 1984);
+        CHECK(sizeof(Law<kFree, float>::Tunable) == 1056);
+        CHECK(sizeof(Law<kFreeCapped, float>::Tunable) == 2536);
+        CHECK(sizeof(Law<kFreeOf, float>) == 1160);
+        CHECK(sizeof(Law<kFreeOfCapped, float>) == 1984);
     }
     static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
 }
@@ -1263,12 +1263,12 @@ TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, 
     CHECK(terminal.limits().input_rate.upper(0) == 2.0);
 }
 
-TEST_CASE("Law<kRes, float> of a constexpr MPC with an InputRateLimits is the runtime's law") {
+TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an InputRateLimits is the runtime's law") {
     static constexpr auto kRated = design::mpc<10, 4>(double_integrator, design::MPCWeights<1, 1>{.Rdu = {0.05}}, design::InputLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::InputRateLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::TrackedOutputs{}); // 0.1 a tick
     static_assert(kRated.success);
-    static constinit Law<kRated, float> at_start{};
-    Law<kRated, float>                  law{};
-    MPC                                 held{kRated.as<float>()};
+    static constinit Law<kRated, float>::Tunable at_start{};
+    Law<kRated, float>::Tunable                  law{};
+    MPC                                          held{kRated.as<float>()};
     static_assert(std::is_same_v<Law<kRated, float>::Dense, decltype(held)> && decltype(held)::NI1 == (4 * 4) + 1);
     CHECK(at_start.limits().input_rate.upper(0) == 1.0f);
     ColVec<2, float> x{};

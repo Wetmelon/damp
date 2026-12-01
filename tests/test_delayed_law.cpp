@@ -205,8 +205,8 @@ TEST_SUITE("Delayed laws") {
     TEST_CASE("a constexpr design with an InputDelay deploys in float on constants") {
         static constexpr auto kRes = design::state_feedback(plant(), 0.01, {.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}}, InputDelay<3>{0.022}, design::IntegralAction{.Q = 5.0});
         static_assert(kRes.success);
-        Law<kRes, float> fast;
-        LQI              ref{kRes};
+        Law<kRes, float>::Tunable fast;
+        LQI                       ref{kRes};
         for (int k = 0; k < 20; ++k) {
             const double p = 0.1 * std::cos(0.3 * k);
             fast.update(ColVec<2, float>{static_cast<float>(p), 0.0f});
@@ -621,8 +621,8 @@ TEST_SUITE("Delayed laws with a filter") {
             InputDelay<3>{0.022}
         );
         static_assert(kRes.success);
-        Law<kRes, float> fast;
-        LQG              ref{kRes};
+        Law<kRes, float>::Tunable fast;
+        LQG                       ref{kRes};
         for (int k = 0; k < 20; ++k) {
             const double y = 0.1 * std::cos(0.3 * k);
             fast.update(ColVec<1, float>{static_cast<float>(y)});

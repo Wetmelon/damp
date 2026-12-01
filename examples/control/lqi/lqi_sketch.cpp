@@ -32,7 +32,7 @@ static constexpr int OUTPUT = 1;
 #endif
 
 // Create an instance of an LQI runtime from the LQI "Law"
-static constinit Law<lqi_result, float> controller; // the design's LQI in float, its gains' nonzeros members (::Constant folds them into the tick)
+static constinit Law<lqi_result, float> controller; // the design's LQI in float, its gains' nonzeros constants folded into the tick (::Tunable holds them as members)
 
 static ColVec<2, float> read_state() {
     return ColVec{0.0f, 0.0f};

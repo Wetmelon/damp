@@ -3021,7 +3021,7 @@ public:
      * into disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
      * lower end is above its upper one, on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output and state limits, when one of those is not the one in
-     * force, and on a `constexpr` design's Law and ::Constant for a disturbance limit that bounds
+     * force, and on a `constexpr` design's Law and ::Tunable for a disturbance limit that bounds
      * something where the design gave no DisturbanceLimits: they hold no clamp for it.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
@@ -3893,7 +3893,7 @@ struct mpc_runtime<design::MPCResult<Art, Observer, Target, NID, NH>, T> {
 };
 
 /**
- * @brief Law<kRes, T>::Constant of a `constexpr` MPC design with a filter: the MPC with its filter on
+ * @brief Law<kRes, T> of a `constexpr` MPC design with a filter, its base: the MPC with its filter on
  *        the design's nonzeros as constants of the type, its QP data members, and nothing assigned
  *        to it
  */
@@ -3904,9 +3904,28 @@ struct ConstantMPCLaw : Base {
 
     /** @brief There is nothing to replace: the filter is in the type. */
     template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantMPCLaw>)
+        requires(!damp::is_base_of_v<ConstantMPCLaw, damp::remove_cvref_t<Other>>)
     constexpr ConstantMPCLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant of an MPC: its filter's matrices are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them through its estimator; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This Law<kRes, T> of an MPC holds its filter's matrices as constants of the type, so there is nothing to replace. Law<kRes, T>::Tunable holds them as members and retunes them through its estimator; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_cast<void>(other);
+        return *this;
+    }
+};
+
+/**
+ * @brief Law<kRes, T>::Tunable of a `constexpr` MPC design with a filter: the MPC with its filter on
+ *        the design's nonzeros as members, its QP data members, and nothing assigned to it
+ */
+template<const auto& Res, typename Base, typename T>
+struct TunableMPCLaw : Base {
+    /** @brief The design's law. */
+    constexpr TunableMPCLaw() : Base{Res.template as<T>()} {}
+
+    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gain or set_gains. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, TunableMPCLaw>)
+    constexpr TunableMPCLaw& operator=(const Other& other) {
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Tunable of an MPC, its filter on the design's nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }
@@ -3924,35 +3943,24 @@ concept filtered_mpc_design = mpc_design<Res, T> && mpc_runtime<detail::design_t
 
 /**
  * @brief Law<kRes, T> of a `constexpr` MPC design with a filter: the MPC with its filter on the
- *        nonzeros of the design's model and gain, as members
+ *        nonzeros of the design's model and gain, as constants of the type
  *
- * The QP's data is dense, and stays in members: set_limits rewrites it. The filter's products are
- * masked by the design's zeros (detail::sparse_mul), and its gain and model retune through
- * `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.observer)`, within that structure. A
- * failed design does not compile wherever the Law is declared, and nothing is assigned to it. Beside
- * it, `Law<kRes, T>::Constant` holds the filter's nonzeros as constants of the type, and
- * `Law<kRes, T>::Dense` is the MPC with its filter on dense members, which any design of the shape
- * fits.
+ * The filter's products are masked by the design's zeros (detail::sparse_mul) and read its
+ * nonzeros as constants. The QP's data is dense, and stays in members: set_limits rewrites it (the
+ * QP's structure is #227). A failed design does not compile wherever the Law is declared, and
+ * nothing is assigned to it. Beside it, `Law<kRes, T>::Tunable` holds the filter's nonzeros as
+ * members, retuned through `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.observer)`
+ * within that structure, and `Law<kRes, T>::Dense` is the MPC with its filter on dense members,
+ * which any design of the shape fits.
  */
 template<const auto& Res, typename T>
     requires(detail::filtered_mpc_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res> {
-    using Base = detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res>;                                                    ///< The MPC, its filter on the design's nonzeros as members
-    using Constant = detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T>; ///< The same, the filter's nonzeros constants of the type
-    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                                                   ///< The MPC, its filter on dense members: the type of a member a redesign assigns
-    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                                // a failed design does not compile: the error names its status
+struct Law<Res, T> : detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T> {
+    using Tunable = detail::TunableMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res>, T>; ///< The same, the filter's nonzeros members, retuned through `law.estimator`
+    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                                           ///< The MPC, its filter on dense members: the type of a member a redesign assigns
+    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                        // a failed design does not compile: the error names its status
 
-    /** @brief The design's law. */
-    constexpr Law() : Base{Res.template as<T>()} {}
-
-    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gain or set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr MPC design's, its filter on its nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T>::operator=;
 };
 
 /**
@@ -3961,15 +3969,14 @@ struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::template mas
  *        replaces. A failed `constexpr` design does not compile, as with a filter.
  *
  * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
- * that set_limits rewrites, so its ::Constant is this Law. A design initialized at start-up has no
- * ::Constant.
+ * that set_limits rewrites, so its ::Tunable is this Law, as a start-up design's is.
  */
 template<const auto& Res, typename T>
     requires detail::mpc_design<Res, T>
 struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::type {
-    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                     ///< The runtime the design runs as: members
-    using Constant = damp::conditional_t<detail::constant_design<Res>, Law, detail::StartUpConstant<Res>>; ///< This Law on the measured state; refused for a design made at start-up
-    static_assert(detail::member_law_runs<Res>());                                                         // a failed constexpr design does not compile: the error names its status
+    using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: members
+    using Tunable = Law;                                               ///< The Law itself: on the measured state its QP data are members, which set_limits rewrites
+    static_assert(detail::member_law_runs<Res>());                     // a failed constexpr design does not compile: the error names its status
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res.template as<T>()} {}

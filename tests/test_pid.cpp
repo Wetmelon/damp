@@ -778,31 +778,31 @@ constexpr PIDMode mode_of(const PIDController<T, M, G>*) {
 }
 
 struct Axis {
-    Law<kPI, float> law; // a struct member's type, named by its design
-    float           offset{0.0f};
+    Law<kPI, float>::Tunable law; // a struct member's type, named by its design
+    float                    offset{0.0f};
 };
 } // namespace
 
 TEST_SUITE("PID Law") {
-    TEST_CASE("Law<kRes, float> deploys a constexpr design in the narrowest mode its gains need, its gains members") {
+    TEST_CASE("Law<kRes, float>::Tunable deploys a constexpr design in the narrowest mode its gains need, its gains members") {
         //! The structure is the design's: K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, and the Law is
         //! the runtime of that mode with its gains members. ::Dense is the full PID, which any PID
         //! design fits; a design made at start-up has no structure, so its Law is the full PID too.
-        static_assert(mode_of(static_cast<Law<kPI, float>*>(nullptr)) == PIDMode::PI);
-        static_assert(mode_of(static_cast<Law<kPID, float>*>(nullptr)) == PIDMode::PID);
-        static_assert(mode_of(static_cast<Law<kPD, float>*>(nullptr)) == PIDMode::PD);
-        static_assert(mode_of(static_cast<Law<kP, float>*>(nullptr)) == PIDMode::P);
+        static_assert(mode_of(static_cast<Law<kPI, float>::Tunable*>(nullptr)) == PIDMode::PI);
+        static_assert(mode_of(static_cast<Law<kPID, float>::Tunable*>(nullptr)) == PIDMode::PID);
+        static_assert(mode_of(static_cast<Law<kPD, float>::Tunable*>(nullptr)) == PIDMode::PD);
+        static_assert(mode_of(static_cast<Law<kP, float>::Tunable*>(nullptr)) == PIDMode::P);
         static_assert(std::is_same_v<Law<kPI, float>::Dense, PIDController<float>>);
         static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
-        static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>>);
+        static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>::Tunable>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member,
-        //! and of its limits only the InputLimits it gives is held. What it holds past its ::Constant
-        //! is its four gains, K_p, Kᵢ, Kᵢ·T_s and T_s, and that box: ::Constant's are the type's.
-        static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPI, float>) == sizeof(Law<kPI, float>::Constant) + (6 * sizeof(float)));
-        static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
-        static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
+        //! and of its limits only the InputLimits it gives is held. What it holds past its Law
+        //! is its four gains, K_p, Kᵢ, Kᵢ·T_s and T_s, and that box: Law's are the type's.
+        static_assert(sizeof(Law<kPI, float>::Tunable) < sizeof(PIController<float>));
+        static_assert(sizeof(Law<kPI, float>::Tunable) == sizeof(Law<kPI, float>) + (6 * sizeof(float)));
+        static_assert(sizeof(Law<kPI, float>::Tunable) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
+        static_assert(Retunable<Law<kPI, float>::Tunable> && Retunable<Law<kP, float>::Tunable>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
         //! Law is constant_design_runs, which refuses it.
         static_assert(!detail::constant_design<kAtStart>);
@@ -847,24 +847,24 @@ TEST_SUITE("PID Law") {
         CHECK(full.limits().input.upper(0) == 0.5f);
         CHECK(full.set_gains(with_d));
         CHECK(full.gains().Kd == 0.1f);
-        Law<kAtStart, float> start_up;
+        Law<kAtStart, float>::Tunable start_up;
         CHECK(start_up.valid());
         CHECK(start_up.step(1.0f, 0.0f) == doctest::Approx(2.0f + 0.05f));
         CHECK(start_up.set_gains(with_d)); // the full PID: any structure
     }
 
-    TEST_CASE("Law<kRes, float>::Constant: the same mode, its gains constants of the type, in flash") {
-        static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI, detail::ConstantPIDGains<kPI, float, PIDMode::PI>>, Law<kPI, float>::Constant>);
+    TEST_CASE("Law<kRes, float>: the same mode, its gains constants of the type, in flash") {
+        static_assert(std::is_base_of_v<PIDController<float, PIDMode::PI, detail::ConstantPIDGains<kPI, float, PIDMode::PI>>, Law<kPI, float>>);
         //! The gains are constants of the type: the Law stores none of them, so it is smaller than the
         //! runtime of its mode, and it has no set_gains.
-        static_assert(sizeof(Law<kPI, float>::Constant) < sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPID, float>::Constant) < sizeof(PIDController<float>));
-        static_assert(sizeof(Law<kP, float>::Constant) < sizeof(PController<float>));
-        static_assert(!Retunable<Law<kPI, float>::Constant>);
+        static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));
+        static_assert(sizeof(Law<kPID, float>) < sizeof(PIDController<float>));
+        static_assert(sizeof(Law<kP, float>) < sizeof(PController<float>));
+        static_assert(!Retunable<Law<kPI, float>>);
         static_assert(Retunable<PIController<float>>);
 
-        static constinit Law<kPI, float>::Constant law;
-        PIController<float>                        ref{kPI.as<float>()};
+        static constinit Law<kPI, float> law;
+        PIController<float>              ref{kPI.as<float>()};
         for (int k = 0; k < 20; ++k) {
             const float u = law.step(1.0f, 0.1f);
             const float v = ref.step(1.0f, 0.1f);
@@ -874,14 +874,14 @@ TEST_SUITE("PID Law") {
         CHECK(law.gains().Ki == 5.0f);
         CHECK(law.sample_time() == 0.01f);
         //! Its limits are constants of the type, as its gains are: read, and not set.
-        static_assert(ReadsLimits<Law<kPI, float>::Constant> && !HoldsLimits<Law<kPI, float>::Constant>);
-        static_assert(HoldsLimits<Law<kPI, float>> && HoldsLimits<Law<kPI, float>::Dense>);
-        static_assert(SisoLaw<Law<kPI, float>::Constant, float>);
+        static_assert(ReadsLimits<Law<kPI, float>> && !HoldsLimits<Law<kPI, float>>);
+        static_assert(HoldsLimits<Law<kPI, float>::Tunable> && HoldsLimits<Law<kPI, float>::Dense>);
+        static_assert(SisoLaw<Law<kPI, float>, float>);
         CHECK(law.limits().input.upper(0) == 1.0f);
         CHECK(law.limits().input_rate.upper(0) == std::numeric_limits<float>::max()); // none given: unbounded
         CHECK(law.step(10.0f, 0.0f) == 1.0f);
         // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
-        //! Its state carries over to the default Law's runtime and to the full one.
+        //! Its state carries over to ::Tunable's runtime and to the full one.
         const PIController<float> copied{law};
         CHECK(copied.integral() == law.integral());
         const Law<kPI, float>::Dense full{law};
@@ -889,20 +889,20 @@ TEST_SUITE("PID Law") {
         CHECK(full.gains().Kp == 2.0f);
     }
 
-    TEST_CASE("Law<kRes, T> holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
-        //! What the Law holds past its ::Constant is the gains its structure keeps and its InputLimits'
+    TEST_CASE("Law<kRes, T>::Tunable holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
+        //! What the Law holds past its Law is the gains its structure keeps and its InputLimits'
         //! box, in float: kUnfiltered's K_p, T_s, Kᵢ, Kᵢ·T_s, K_d and K_d/T_s; kIonly's T_s, Kᵢ and Kᵢ·T_s. kIpd holds
         //! every gain but b and c, so its Law is smaller than its ::Dense, and every one of them is
         //! smaller than the runtime of its mode: the limits and terms the design leaves out.
-        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Constant) + (8 * sizeof(float)));
-        static_assert(sizeof(Law<kIonly, float>) == sizeof(Law<kIonly, float>::Constant) + (5 * sizeof(float)));
-        static_assert(sizeof(Law<kUnfiltered, float>) < sizeof(Law<kUnfiltered, float>::Dense));
-        static_assert(sizeof(Law<kIpd, float>) < sizeof(Law<kIpd, float>::Dense));
-        static_assert(sizeof(Law<kIonly, float>) < sizeof(PIController<float>));
-        static_assert(Retunable<Law<kUnfiltered, float>> && Retunable<Law<kIpd, float>> && Retunable<Law<kIonly, float>>);
+        static_assert(sizeof(Law<kUnfiltered, float>::Tunable) == sizeof(Law<kUnfiltered, float>) + (8 * sizeof(float)));
+        static_assert(sizeof(Law<kIonly, float>::Tunable) == sizeof(Law<kIonly, float>) + (5 * sizeof(float)));
+        static_assert(sizeof(Law<kUnfiltered, float>::Tunable) < sizeof(Law<kUnfiltered, float>::Dense));
+        static_assert(sizeof(Law<kIpd, float>::Tunable) < sizeof(Law<kIpd, float>::Dense));
+        static_assert(sizeof(Law<kIonly, float>::Tunable) < sizeof(PIController<float>));
+        static_assert(Retunable<Law<kUnfiltered, float>::Tunable> && Retunable<Law<kIpd, float>::Tunable> && Retunable<Law<kIonly, float>::Tunable>);
     }
 
-    TEST_CASE_TEMPLATE("Law<kRes, T>'s set_gains works within its structure and refuses a gain that leaves it, nothing changed; ::Dense takes any", T, float, double) {
+    TEST_CASE_TEMPLATE("Law<kRes, T>::Tunable's set_gains works within its structure and refuses a gain that leaves it, nothing changed; ::Dense takes any", T, float, double) {
         const auto refused = [](auto& law, const design::PIDGains<T>& g) {
             const auto held = law.gains();
             const bool taken = law.set_gains(g);
@@ -912,8 +912,8 @@ TEST_SUITE("PID Law") {
             return !taken && same;
         };
         //! An unfiltered PID at b = c = 1 and T_t = 0: K_p, Kᵢ and K_d retune; a filter, a weight or a tracking time is refused.
-        Law<kUnfiltered, T> raw;
-        auto                g = raw.gains();
+        typename Law<kUnfiltered, T>::Tunable raw;
+        auto                                  g = raw.gains();
         CHECK(g.Tf == T{0});
         CHECK(g.b == T{1});
         CHECK(g.c == T{1});
@@ -933,8 +933,8 @@ TEST_SUITE("PID Law") {
         CHECK(full.gains().Tf == static_cast<T>(0.01));
 
         //! An I-PD with a filter and a tracking time: b and c stay 0, T_f and T_t retune, to 0 too.
-        Law<kIpd, T> ipd;
-        auto         h = ipd.gains();
+        typename Law<kIpd, T>::Tunable ipd;
+        auto                           h = ipd.gains();
         CHECK(h.b == T{0});
         CHECK(h.c == T{0});
         h.Tf = static_cast<T>(0.05);
@@ -947,8 +947,8 @@ TEST_SUITE("PID Law") {
         CHECK(refused(ipd, weighted));
 
         //! An I law: K_p stays 0.
-        Law<kIonly, T> integral_only;
-        auto           k = integral_only.gains();
+        typename Law<kIonly, T>::Tunable integral_only;
+        auto                             k = integral_only.gains();
         CHECK(k.Kp == T{0});
         k.Ki = T{7};
         REQUIRE(integral_only.set_gains(k));
@@ -957,7 +957,7 @@ TEST_SUITE("PID Law") {
         CHECK(integral_only.gains().Ki == T{7});
     }
 
-    TEST_CASE_TEMPLATE("Law<kRes, T> on a structure, its ::Constant and its ::Dense give the same commands through step, step(r, y, dt) and track", T, float, double) {
+    TEST_CASE_TEMPLATE("Law<kRes, T>::Tunable on a structure, its Law and its ::Dense give the same commands through step, step(r, y, dt) and track", T, float, double) {
         //! The structure drops terms whose value is a 0 or a 1, so the three agree to a few ulps of the
         //! command, carried on by the integral; the reference steps so the derivative and the clamps act.
         const auto run = [](auto& law, int k) {
@@ -982,21 +982,21 @@ TEST_SUITE("PID Law") {
         };
         const double tol = 1024.0 * static_cast<double>(eps<T>());
         {
-            Law<kUnfiltered, T>                    law;
-            typename Law<kUnfiltered, T>::Constant constant;
-            typename Law<kUnfiltered, T>::Dense    dense{kUnfiltered};
+            typename Law<kUnfiltered, T>::Tunable law;
+            Law<kUnfiltered, T>                   constant;
+            typename Law<kUnfiltered, T>::Dense   dense{kUnfiltered};
             CHECK(worst_of(law, constant, dense) <= tol);
         }
         {
-            Law<kIpd, T>                    law;
-            typename Law<kIpd, T>::Constant constant;
-            typename Law<kIpd, T>::Dense    dense{kIpd};
+            typename Law<kIpd, T>::Tunable law;
+            Law<kIpd, T>                   constant;
+            typename Law<kIpd, T>::Dense   dense{kIpd};
             CHECK(worst_of(law, constant, dense) <= tol);
         }
         {
-            Law<kIonly, T>                    law;
-            typename Law<kIonly, T>::Constant constant;
-            typename Law<kIonly, T>::Dense    dense{kIonly};
+            typename Law<kIonly, T>::Tunable law;
+            Law<kIonly, T>                   constant;
+            typename Law<kIonly, T>::Dense   dense{kIonly};
             CHECK(worst_of(law, constant, dense) <= tol);
         }
     }

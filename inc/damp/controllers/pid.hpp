@@ -119,7 +119,7 @@ template<typename T>
 
 /**
  * @brief A PIDController's integral memory: its limits (where @p Limited: members, or with
- *        @p Fixed the constants of the type a `constexpr` design's ::Constant reads) and I
+ *        @p Fixed the constants of the type a `constexpr` design's Law reads) and I
  *        (absent on a P or a PD)
  */
 template<typename T, bool Limited = true, typename Fixed = void>
@@ -171,7 +171,7 @@ enum class PIDWeight : uint8_t {
  * @brief Which terms a PID law's tick computes and holds within its mode: each one held, a member
  *        set_gains sets, or left out at the value its design gave it
  *
- * The runtime holds every term, the default. A `constexpr` design's Law<kRes, T> and its ::Constant
+ * The runtime holds every term, the default. A `constexpr` design's Law<kRes, T> and its ::Tunable
  * take theirs from the design (pid_structure): a term the design leaves out, an exact 0 or a
  * setpoint weight at an exact 1 or 0, costs no code and no RAM, under any floating-point flags, and
  * set_gains refuses a gain that would need it (false, nothing changed), as a matrix family's Law
@@ -233,7 +233,7 @@ template<PIDWeight W, typename T, typename Held>
 
 /**
  * @brief A PIDController's gains, its fixed sample period and the coefficients at it: the members
- *        a PIDController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        a PIDController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *
  * Only the terms @p Mode computes and the structure @p S holds have storage: every term on the
  * runtime, the design's on a `constexpr` design's Law<kRes, T>.
@@ -523,7 +523,7 @@ namespace detail {
  *        only with a derivative, the tracking time only with an integral, the others held
  *
  * The limits it leaves out too: the command's (siso_shape_of) and, with an integral, the I term's.
- * It is a checked design's: pid_structure describes a `constexpr` design's Law and ::Constant.
+ * It is a checked design's: pid_structure describes a `constexpr` design's Law and ::Tunable.
  */
 template<PIDMode Mode, typename U>
 [[nodiscard]] constexpr PIDStructure pid_structure(const design::PIDResult<U>& r) {
@@ -696,8 +696,8 @@ using ::damp::detail::pid_gain_set;
  * @tparam Mode  The terms the tick computes
  * @tparam Gains Where the gains live: void, the default, for members, every term held
  *               (detail::PIDGainSet, settable); the members of the terms a `constexpr` design holds
- *               (detail::PIDGainSet of its detail::PIDStructure, Law<kRes, T>); or that design's
- *               constants (detail::ConstantPIDGains, Law<kRes, T>::Constant)
+ *               (detail::PIDGainSet of its detail::PIDStructure, Law<kRes, T>::Tunable); or that design's
+ *               constants (detail::ConstantPIDGains, Law<kRes, T>)
  */
 // The default is void, not detail::PIDGainSet<T, Mode>: a default that names T and Mode crashes clang 23 deducing through the PIController alias.
 template<typename T = float, PIDMode Mode = PIDMode::PID, typename Gains = void>
@@ -706,8 +706,8 @@ class PIDController {
     static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);                                       ///< The tick differentiates
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PIDGainSet<T, Mode>, Gains>;            ///< The gains' storage
     static constexpr bool                 kHeld = !GainSet::constant;                                                 ///< The gains are members: set_gains changes them
-    static constexpr detail::PIDStructure kS = GainSet::structure;                                                    ///< The terms held: every one on the runtime, the design's on its Law and ::Constant
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                                    ///< void, the limits members; or the constants of the type they are (::Constant)
+    static constexpr detail::PIDStructure kS = GainSet::structure;                                                    ///< The terms held: every one on the runtime, the design's on its Law and ::Tunable
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                                    ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                 ///< The limits are members: set_limits changes them
     using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                                           ///< The command's limits held, and its record
     static constexpr bool kIntegralLimit = kI && kS.integral_limit;                                                   ///< The I term's limits are held
@@ -749,7 +749,7 @@ public:
     }
 
     /**
-     * @brief The same law, with its live state, in another scalar, off a Law<kRes, T>::Constant's gains onto
+     * @brief The same law, with its live state, in another scalar, off a Law<kRes, T>'s gains onto
      *        members, or into a mode with more terms
      *
      * A term @p o does not compute starts at rest: a PI made a PID keeps its integral, and its
@@ -947,10 +947,10 @@ public:
      *
      * The integral is clamped into the new integral limits at once, and the next move is from the
      * last command as before. Refused (false, nothing changed) when an end is NaN or ±Inf, or a
-     * lower end is above its upper one, and on a `constexpr` design's Law for a limit its design
+     * lower end is above its upper one, and on a `constexpr` design's ::Tunable for a limit its design
      * left out that bounds something: it holds no code for it (the runtime, `::Dense`, takes any).
      * A P or a PD has no integral: its integral limits are checked and not kept. Absent on a
-     * `constexpr` design's ::Constant, whose limits are constants of the type, as its gains are.
+     * `constexpr` design's Law, whose limits are constants of the type, as its gains are.
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
         requires kLimitsHeld
@@ -1011,7 +1011,7 @@ private:
     /**
      * @brief Store @p g at the period @p Ts when it is in the domain, the mode computes it, the
      *        structure holds it and no coefficient overflows; on a constexpr design's
-     *        Law<kRes, T>::Constant, whose gains are the type's, only check it
+     *        Law<kRes, T>, whose gains are the type's, only check it
      */
     [[nodiscard]] constexpr bool take(const design::PIDGains<T>& g, T Ts) {
         const auto set = detail::pid_gain_set<Mode, kS>(g, Ts);
@@ -1220,12 +1220,12 @@ private:
     }
 
 
-    [[no_unique_address]] GainSet                           k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    [[no_unique_address]] GainSet                           k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                 cmd_{};       ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
     [[no_unique_address]] Period                            h_{};         ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
     [[no_unique_address]] Integral                          i_{};         ///< The integral term: no storage on a P or a PD
     [[no_unique_address]] Deriv                             d_{};         ///< The derivative term: no storage on a P or a PI
-    [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{true}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{true}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /**
@@ -1272,17 +1272,17 @@ template<typename U>
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a PID design initialized at start-up: the full PIDController, which any
- *        PID design fits, so a runtime or a design assigned replaces it
+ * @brief Law<kRes, T> of a PID design initialized at start-up: the full PIDController, which any PID design fits. A runtime of the same shape
+ *        assigned replaces it, and its ::Tunable is the Law itself
  *
  * Its gains are not known when the program is built, so it has no structure from the design and
- * no ::Constant: `Law<kRes, T>::Constant` does not compile.
+ * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
  */
 template<const auto& Res, typename T>
     requires detail::pid_design<Res>
 struct Law<Res, T> : PIDController<T> {
-    using Dense = PIDController<T>;                ///< The runtime the design runs as: the full PID
-    using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = PIDController<T>; ///< The runtime the design runs as: the full PID
+    using Tunable = Law;            ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res} {}
@@ -1296,8 +1296,8 @@ namespace detail {
  * @brief A `constexpr` PID design's gains as constants of the type: what a PIDController reads in
  *        place of its gain members, in the runtime's scalar, at the mode the gains need
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: the gains sit in flash and
- * fold into the tick. Its structure is the design's, as the default Law's is, so a term the design
+ * Each member is static, so Law<kRes, T> stores none of them: the gains sit in flash and
+ * fold into the tick. Its structure is the design's, as its ::Tunable's is, so a term the design
  * leaves out is no code under any floating-point flags. A result whose gains its mode refuses has
  * no set, which Law<kRes, T>'s static_assert reports.
  */
@@ -1323,7 +1323,7 @@ struct ConstantPIDGains {
 
 /**
  * @brief The runtimes a `constexpr` PID design deploys as: the narrowest mode its gains need and its
- *        structure, with its gains members (Law<kRes, T>) or constants of the type (::Constant)
+ *        structure, with its gains members (Law<kRes, T>::Tunable) or constants of the type (Law<kRes, T>)
  */
 template<const auto& Res, typename T>
 struct pid_runtime {
@@ -1338,53 +1338,40 @@ struct pid_runtime {
 
 /**
  * @brief Law<kRes, T> of a `constexpr` PID design: the PIDController of the narrowest mode its
- *        gains need and the terms they hold, with those gains members, retuned with set_gains
- *        within that structure
+ *        gains need and the terms they hold, its gains and limits constants of the type
  *
  * The structure is the design's. K_d = 0 is a PI, Kᵢ = 0 a PD, both a P, so the tick computes no
  * term the design has not and stores none of its memory or gains. Within the mode, a term the
  * design leaves out is no code and no RAM (detail::PIDStructure): K_p = 0 drops the P term, a
  * setpoint weight at an exact 1 or 0 its multiply, T_f = 0 the derivative filter's pole (D is
- * K_d/T_s·Δ(c·r − y)), T_t = 0 back-calculation (conditional integration alone). The gains it
- * holds, T_s and the coefficients at it are members, and set_gains changes them at run time; it
- * refuses, changing nothing, a gain that leaves the structure: one the mode does not compute
- * (K_d ≠ 0 on a PI's Law), a T_f ≠ 0 on a law designed without a filter, a b ≠ 1 on one designed
- * at b = 1. The limits are members, settable at run time. A failed design, one with no positive
- * T_s or with a gain its mode refuses does not compile wherever the Law is declared.
+ * K_d/T_s·Δ(c·r − y)), T_t = 0 back-calculation (conditional integration alone). The gains, T_s,
+ * the coefficients at it and the limits are constants of the type (detail::ConstantPIDGains,
+ * detail::ConstantSisoLimits), in flash and folded into the tick: no RAM for them, and no
+ * set_gains or set_limits. A failed design, one with no positive T_s or with a gain its mode
+ * refuses does not compile wherever the Law is declared, and nothing is assigned to it.
  *
- * Nothing is assigned to it: a redesign of the same structure is a set_gains of its gains. Two
- * spellings sit beside it:
- * - `Law<kRes, T>::Constant`: the same structure with the gains and the limits constants of the
- *   type (detail::ConstantPIDGains, detail::ConstantSisoLimits), in flash and folded into the
- *   tick, no RAM for them and no set_gains or set_limits: a frozen law, the least RAM.
+ * Two spellings sit beside it:
+ * - `Law<kRes, T>::Tunable`: the same structure with its gains and limits members. set_gains
+ *   changes them at run time and refuses, changing nothing, a gain that leaves the structure: one
+ *   the mode does not compute (K_d ≠ 0 on a PI's), a T_f ≠ 0 on a law designed without a filter, a
+ *   b ≠ 1 on one designed at b = 1; set_limits refuses a limit the design left out.
  * - `Law<kRes, T>::Dense`: the full PIDController, every term held, which any PID design fits: a
  *   retune that adds a term (a PI becoming a PID, a filter on an unfiltered derivative), a member a
- *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from this Law too, its
- *   state carried over.
+ *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from either spelling,
+ *   its state carried over.
  */
 template<const auto& Res, typename T>
     requires(detail::pid_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::pid_runtime<Res, T>::members {
-    static constexpr PIDMode kMode = detail::pid_runtime<Res, T>::mode;                         ///< The terms the tick computes
-    using Base = detail::pid_runtime<Res, T>::members;                                          ///< The design's mode and structure, its gains members
-    using Constant = detail::ConstantLaw<Res, typename detail::pid_runtime<Res, T>::constants>; ///< The same structure, its gains constants of the type
-    using Dense = PIDController<T>;                                                             ///< The full PID, every term held, which any PID design fits
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::pid_runtime<Res, T>::constants> {
+    static constexpr PIDMode kMode = detail::pid_runtime<Res, T>::mode;                     ///< The terms the tick computes
+    using Tunable = detail::TunableLaw<Res, typename detail::pid_runtime<Res, T>::members>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = PIDController<T>;                                                         ///< The full PID, every term held, which any PID design fits
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPIDGains<Res, T, kMode>::ok, "Law<kRes, T>: a gain of the PID design is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid() && Res.limits.integral.valid(), "Law<kRes, T>: a limit of the PID design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
-    /** @brief The design's law: its mode the type's, its gains and limits members. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's mode: new gains are a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr PID design's, in the narrowest mode and structure its gains need: retune it with set_gains, which keeps them. A member a redesign assigns, or one that adds a term (a PI becoming a PID, a derivative filter), is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, typename detail::pid_runtime<Res, T>::constants>::operator=;
 };
 
 } // namespace damp

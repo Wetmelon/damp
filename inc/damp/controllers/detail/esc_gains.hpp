@@ -10,7 +10,7 @@
  * @file esc_gains.hpp
  * @brief What ExtremumSeekingController ticks on: its dither, adaptation gain and filter corners
  *        at the fixed sample period, with the rotation and the filter coefficients computed once
- *        when they are set, as members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        when they are set, as members or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 #include "damp/backend.hpp"
@@ -32,7 +32,7 @@ template<typename T>
  * @brief What an extremum-seeking law holds: the limits it clamps into and the gradient's low-pass
  *
  * The runtime holds all of them, the default. A `constexpr` design's Law<kRes, T> and its
- * ::Constant take theirs from the design (esc_structure): a limit it leaves out (an InputLimits or
+ * ::Tunable take theirs from the design (esc_structure): a limit it leaves out (an InputLimits or
  * OperatingPointLimits that bounds nothing, or none) is no clamp and no RAM, and set_limits refuses
  * to add it; a low-pass corner at 0 is no filter (the gradient is the demodulated one), and
  * set_gains refuses one other than 0.
@@ -57,7 +57,7 @@ template<typename Result>
 /**
  * @brief An ExtremumSeekingController's gains, its fixed sample period and what it ticks on at
  *        it: the members an ExtremumSeekingController holds, or the constants of a `constexpr`
- *        design's Law<kRes, T>::Constant (ConstantESCGains)
+ *        design's Law<kRes, T> (ConstantESCGains)
  *
  * The low-pass has storage only where the structure @p S holds it.
  */
@@ -142,7 +142,7 @@ template<ESCStructure S = ESCStructure{}, typename T, typename Gains>
  * @brief A `constexpr` extremum-seeking design's gains as constants of the type: what an
  *        ExtremumSeekingController reads in place of its gain members, in the runtime's scalar
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: the dither's rotation, the filters'
+ * Each member is static, so Law<kRes, T> stores none of them: the dither's rotation, the filters'
  * coefficients and ±k·T_s sit in flash and fold into the tick. A result whose gains are refused
  * has no set, which Law<kRes, T>'s static_assert reports.
  *

@@ -20,8 +20,8 @@
  * | Store | Mask | Values |
  * | --- | --- | --- |
  * | `Law<kRes, T>::Dense` | every entry (a dense Matrix, whose product is the full mask's) | members: every entry |
- * | `Law<kRes, T>` | nonzero_mask of the design's matrix | members: the held entries only (MaskedMatrix) |
- * | `Law<kRes, T>::Constant` | the same | constants of the type, read as literals (ConstantMasked) |
+ * | `Law<kRes, T>::Tunable` | nonzero_mask of the design's matrix | members: the held entries only (MaskedMatrix) |
+ * | `Law<kRes, T>` | the same | constants of the type, read as literals (ConstantMasked) |
  *
  * An entry off the mask is never written into the code. 0·x is NaN for an infinite x and the sum
  * of −0 and +0 is +0, so a compiler may drop a term of a zero coefficient only under
@@ -258,8 +258,8 @@ template<size_t NRow, size_t NCol, const auto& Mask, typename Values, typename T
  * @brief A matrix on a compile-time mask: the values of the entries it holds, and nothing for the
  *        others, which are exactly 0
  *
- * The store of a `constexpr` design's Law: Law<kRes, T> holds the values as members (the default
- * @p Values, MaskValues), which a set_gains replaces with any matrix that fits(); Law<kRes, T>::Constant
+ * The store of a `constexpr` design's Law: Law<kRes, T>::Tunable holds the values as members (the
+ * default @p Values, MaskValues), which a set_gains replaces with any matrix that fits(); Law<kRes, T>
  * holds them as constants of the type (ConstantMaskValues, ConstantMasked). Its product with a
  * vector is sparse_mul over the mask. There is deliberately no `value_type`, so the dense
  * `operator*` for MatrixLike operands cannot pick this up: a product is the masked one or it does
@@ -389,11 +389,11 @@ inline constexpr auto nonzero_values = [] {
     return out;
 }();
 
-/** @brief Law<kRes, T>'s store of the design's matrix @p M: its nonzero entries, as members. */
+/** @brief Law<kRes, T>::Tunable's store of the design's matrix @p M: its nonzero entries, as members. */
 template<const auto& M>
 using MaskedOf = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type>;
 
-/** @brief Law<kRes, T>::Constant's store of the design's matrix @p M: its nonzero entries, as constants of the type. */
+/** @brief Law<kRes, T>'s store of the design's matrix @p M: its nonzero entries, as constants of the type. */
 template<const auto& M>
 using ConstantMasked = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantMaskValues<nonzero_values<M>>>;
 

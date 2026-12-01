@@ -9,7 +9,7 @@
 /**
  * @file pr_resonator.hpp
  * @brief The resonant section PRController runs, and its coefficients at a fixed sample period, as
- *        members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 #include "damp/backend.hpp"
@@ -167,7 +167,7 @@ public:
      * @brief Process one sample on the coefficients @p k: d += b̄₀·(x[n] − x[n−2]) − c₂·d − κ·y, then y += d
      *
      * The coefficients are the law's (a PRController's members, or the constants of a `constexpr`
-     * design's Law<kRes, T>::Constant), so a retune keeps the output and its increment.
+     * design's Law<kRes, T>), so a retune keeps the output and its increment.
      */
     constexpr T operator()(T x, const PRCoefficients<T>& k) {
         // The three small terms are summed first, so d takes one rounding at its own scale. Behind
@@ -261,7 +261,7 @@ struct PRTracking {
 
 /**
  * @brief A PRController's gains, harmonics, fixed sample period and the coefficients at it: the
- *        members a PRController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members a PRController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *        (ConstantPRGains)
  *
  * @tparam Tracking Whether it holds a tracking time: the runtime does; a `constexpr` design's Law
@@ -310,7 +310,7 @@ template<bool Tracking = true, bool Resonant = true, SisoShape Shape = SisoShape
  * @brief A `constexpr` PR design's gains as constants of the type: what a PRController reads in
  *        place of its gain members, in the runtime's scalar
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: Kp, the tracking time's reciprocal,
+ * Each member is static, so Law<kRes, T> stores none of them: Kp, the tracking time's reciprocal,
  * T_s and every resonator's b̄₀, c₂ and κ sit in flash and fold into the tick. A result whose
  * gains are refused has no set, which Law<kRes, T>'s static_assert reports.
  *

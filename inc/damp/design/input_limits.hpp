@@ -98,7 +98,7 @@ struct InputLimits {
  * second, which limits() reads back. A SISO law's runtime, a design's ::Dense, holds its move limit
  * always, unbounded without one, as it does its InputLimits: two comparisons a tick, and the box and
  * u_prev in RAM (PIDLimits::input_rate, PRLimits::input_rate, …); a `constexpr` design's Law holds
- * it only with one, and its ::Constant as a constant of the type. Every design refuses an end that is NaN or
+ * it only with one, as a constant of the type, and its ::Tunable as a member. Every design refuses an end that is NaN or
  * ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and so does
  * every set_limits.
  *
@@ -133,7 +133,7 @@ struct InputRateLimits {
  * | design::state_feedback with a disturbance model (OFLQG) | the filter's d̂ is clamped into them after each update |
  * | design::mpc with a disturbance model (OFMPC) | the same, before the target and the QP read d̂ |
  *
- * Left out, a `constexpr` design's Law and its ::Constant hold no box and no clamp, and set_limits
+ * Left out, a `constexpr` design's Law and its ::Tunable hold no box and no clamp, and set_limits
  * refuses to add one; the dense runtime, `Law<kRes, T>::Dense`, holds one, unbounded, for
  * set_limits to move (StateFeedbackLimits::disturbance, MPCLimits::disturbance). A design without
  * a disturbance model does not compile with one, and every design refuses an end that is NaN or

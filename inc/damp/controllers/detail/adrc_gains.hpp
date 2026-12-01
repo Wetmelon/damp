@@ -9,7 +9,7 @@
 /**
  * @file adrc_gains.hpp
  * @brief What ADRCController ticks on: its bandwidths, b₀ and PD gains at the fixed sample period,
- *        and where its ESO's maps live, as members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        and where its ESO's maps live, as members or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 #include "damp/backend.hpp"
@@ -23,7 +23,7 @@ namespace damp::detail {
 /**
  * @brief An ADRCController's gains, its fixed sample period and its PD gains: the members an
  *        ADRCController holds, its ESO's maps members too (HeldEso), or the constants of a
- *        `constexpr` design's Law<kRes, T>::Constant (ConstantADRCGains)
+ *        `constexpr` design's Law<kRes, T> (ConstantADRCGains)
  */
 template<size_t NX, typename T, SisoShape Shape = SisoShape{}>
 struct ADRCGainSet {
@@ -44,7 +44,7 @@ struct ADRCGainSet {
  *        in place of its gain members, in the runtime's scalar, beside its ESO's maps on the same
  *        design (ConstantEso)
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: K_p, K_d and b₀ sit in flash and fold
+ * Each member is static, so Law<kRes, T> stores none of them: K_p, K_d and b₀ sit in flash and fold
  * into the tick, a zero K_d (a first-order law) is no code, and the ESO's chain of integrators
  * costs nothing.
  *

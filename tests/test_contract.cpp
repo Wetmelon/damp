@@ -16,7 +16,7 @@
  * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
  * stale, and a new law can't ship off the contract without saying so here.
  *
- * A `constexpr` design's Law<kRes, T>, its ::Constant and its ::Dense are checked against each
+ * A `constexpr` design's Law<kRes, T>, its Law and its ::Dense are checked against each
  * other, for the SISO laws and for the matrix families (the LQ laws, the observers, the ESO and
  * MPC): what each holds, which retunes, and that they run the same law.
  *
@@ -162,10 +162,10 @@ static_assert(damp::constructible_from<SmithPredictor<16, float>, design::SmithP
 // A constexpr design's Law has three spellings (#160). Law<kRes, T>, the default, takes its
 // structure from the design (PID's narrowest mode, the PR bank's resonators, the lead-lag sections,
 // the repetitive buffer, the Smith delay states and its primary's mode) and holds its gains as
-// members, so it retunes with set_gains where its ::Dense does. ::Constant has the same structure
-// with its gains constants of the type, and no set_gains. ::Dense is the family's runtime, which
-// any design of the same shape fits. RAM is ::Constant ≤ Law ≤ ::Dense: every family's
-// ::Constant has gains to drop, so it is strictly smaller, and the default Law is smaller than
+// constants of the type, with no set_gains. ::Tunable has the same structure with its gains
+// members, so it retunes with set_gains where its ::Dense does. ::Dense is the family's runtime,
+// which any design of the same shape fits. RAM is Law ≤ ::Tunable ≤ ::Dense: every family's
+// ::Tunable has gains the Law drops, so the Law is strictly smaller, and ::Tunable is smaller than
 // the ::Dense where the structure leaves out a term (a PI, a Smith predictor's PI primary). The
 // repetitive and Smith runtimes have no set_gains (a repetitive period is a buffer size; a Smith
 // predictor retunes through its primary).
@@ -193,13 +193,13 @@ inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .
 template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
 
-/** @brief The Law of @p Res in float holds no more than its ::Dense, and its ::Constant strictly less than it: the gains it drops. */
+/** @brief The ::Tunable of @p Res in float holds no more than its ::Dense, and its Law strictly less than it: the gains it drops. */
 template<const auto& Res>
-inline constexpr bool ram_ordered = (sizeof(typename Law<Res, float>::Constant) < sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Dense));
+inline constexpr bool ram_ordered = (sizeof(Law<Res, float>) < sizeof(typename Law<Res, float>::Tunable)) && (sizeof(typename Law<Res, float>::Tunable) <= sizeof(typename Law<Res, float>::Dense));
 
-/** @brief The Law of @p Res in float retunes where its ::Dense does, and its ::Constant never does. */
+/** @brief The ::Tunable of @p Res in float retunes where its ::Dense does, and its Law never does. */
 template<const auto& Res>
-inline constexpr bool retunes_as_its_runtime = (Retunable<Law<Res, float>> == Retunable<typename Law<Res, float>::Dense>) && !Retunable<typename Law<Res, float>::Constant>;
+inline constexpr bool retunes_as_its_runtime = (Retunable<typename Law<Res, float>::Tunable> == Retunable<typename Law<Res, float>::Dense>) && !Retunable<Law<Res, float>>;
 
 /** @brief The primary controller a Smith predictor @p S runs. */
 template<typename S>
@@ -207,42 +207,42 @@ using primary_t = damp::remove_cvref_t<decltype(damp::declval<S&>().primary())>;
 
 /** @brief Each of the three spellings of @p Res's Law in float is a SisoLaw. */
 template<const auto& Res>
-inline constexpr bool all_on_contract = SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Constant, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
+inline constexpr bool all_on_contract = SisoLaw<typename Law<Res, float>::Tunable, float> && SisoLaw<Law<Res, float>, float> && SisoLaw<typename Law<Res, float>::Dense, float>;
 
 } // namespace
 
-static_assert(ram_ordered<kPid> && retunes_as_its_runtime<kPid> && Retunable<Law<kPid, float>>);
-static_assert(ram_ordered<kPidRaw> && retunes_as_its_runtime<kPidRaw> && Retunable<Law<kPidRaw, float>>);
-static_assert(ram_ordered<kIpd> && retunes_as_its_runtime<kIpd> && Retunable<Law<kIpd, float>>);
-static_assert(ram_ordered<kPiLoop> && retunes_as_its_runtime<kPiLoop> && Retunable<Law<kPiLoop, float>>);
-static_assert(ram_ordered<kPiSlewed> && retunes_as_its_runtime<kPiSlewed> && Retunable<Law<kPiSlewed, float>>);
-static_assert(ram_ordered<kPr> && retunes_as_its_runtime<kPr> && Retunable<Law<kPr, float>>);
-static_assert(ram_ordered<kLeadLag> && retunes_as_its_runtime<kLeadLag> && Retunable<Law<kLeadLag, float>>);
-static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law<kSmc, float>>);
-static_assert(ram_ordered<kStsmc> && retunes_as_its_runtime<kStsmc> && Retunable<Law<kStsmc, float>>);
-static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<Law<kAdrc, float>>);
-static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>>);
-static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>>);
-static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>>);
-static_assert(Retunable<primary_t<Law<kSmith, float>>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
-static_assert(!Retunable<primary_t<Law<kSmith, float>::Constant>>); // the primary's gains are the type's too
+static_assert(ram_ordered<kPid> && retunes_as_its_runtime<kPid> && Retunable<Law<kPid, float>::Tunable>);
+static_assert(ram_ordered<kPidRaw> && retunes_as_its_runtime<kPidRaw> && Retunable<Law<kPidRaw, float>::Tunable>);
+static_assert(ram_ordered<kIpd> && retunes_as_its_runtime<kIpd> && Retunable<Law<kIpd, float>::Tunable>);
+static_assert(ram_ordered<kPiLoop> && retunes_as_its_runtime<kPiLoop> && Retunable<Law<kPiLoop, float>::Tunable>);
+static_assert(ram_ordered<kPiSlewed> && retunes_as_its_runtime<kPiSlewed> && Retunable<Law<kPiSlewed, float>::Tunable>);
+static_assert(ram_ordered<kPr> && retunes_as_its_runtime<kPr> && Retunable<Law<kPr, float>::Tunable>);
+static_assert(ram_ordered<kLeadLag> && retunes_as_its_runtime<kLeadLag> && Retunable<Law<kLeadLag, float>::Tunable>);
+static_assert(ram_ordered<kSmc> && retunes_as_its_runtime<kSmc> && Retunable<Law<kSmc, float>::Tunable>);
+static_assert(ram_ordered<kStsmc> && retunes_as_its_runtime<kStsmc> && Retunable<Law<kStsmc, float>::Tunable>);
+static_assert(ram_ordered<kAdrc> && retunes_as_its_runtime<kAdrc> && Retunable<Law<kAdrc, float>::Tunable>);
+static_assert(ram_ordered<kEsc> && retunes_as_its_runtime<kEsc> && Retunable<Law<kEsc, float>::Tunable>);
+static_assert(ram_ordered<kRepetitive> && retunes_as_its_runtime<kRepetitive> && !Retunable<Law<kRepetitive, float>::Tunable>);
+static_assert(ram_ordered<kSmith> && retunes_as_its_runtime<kSmith> && !Retunable<Law<kSmith, float>::Tunable>);
+static_assert(Retunable<primary_t<Law<kSmith, float>::Tunable>> && Retunable<primary_t<Law<kSmith, float>::Dense>>);
+static_assert(!Retunable<primary_t<Law<kSmith, float>>>); // the primary's gains are the type's too
 
 // The structure is the design's: a PI's Law and a Smith predictor's with a PI primary hold no derivative,
 // and a PID's Law no gain its design leaves out (T_f = 0, b and c at 1 or 0, T_t = 0).
-static_assert(sizeof(Law<kPidRaw, float>) < sizeof(Law<kPidRaw, float>::Dense));
-static_assert(sizeof(Law<kIpd, float>) < sizeof(Law<kIpd, float>::Dense));
-static_assert(sizeof(Law<kPiLoop, float>) < sizeof(Law<kPiLoop, float>::Dense));
-static_assert(sizeof(Law<kSmith, float>) < sizeof(Law<kSmith, float>::Dense));
+static_assert(sizeof(Law<kPidRaw, float>::Tunable) < sizeof(Law<kPidRaw, float>::Dense));
+static_assert(sizeof(Law<kIpd, float>::Tunable) < sizeof(Law<kIpd, float>::Dense));
+static_assert(sizeof(Law<kPiLoop, float>::Tunable) < sizeof(Law<kPiLoop, float>::Dense));
+static_assert(sizeof(Law<kSmith, float>::Tunable) < sizeof(Law<kSmith, float>::Dense));
 
 // All three spellings are on the contract the ::Dense is on.
 static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
-static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
-static_assert(ReadsLimits<Law<kEsc, float>::Constant> && OptimizerTracking<Law<kEsc, float>::Constant, float> && ReportsCommand<Law<kEsc, float>::Constant, float>);
-static_assert(!HoldsLimits<Law<kEsc, float>::Constant>); // its limits are the type's, as its gains are
-static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float> && ReportsValidity<Law<kRepetitive, float>>);
-static_assert(ErrorTracking<Law<kRepetitive, float>::Constant, float> && ReportsCommand<Law<kRepetitive, float>::Constant, float>);
+static_assert(HoldsLimits<Law<kEsc, float>::Tunable> && OptimizerTracking<Law<kEsc, float>::Tunable, float> && ReportsCommand<Law<kEsc, float>::Tunable, float> && ReportsValidity<Law<kEsc, float>::Tunable>);
+static_assert(ReadsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float>);
+static_assert(!HoldsLimits<Law<kEsc, float>>); // its limits are the type's, as its gains are
+static_assert(ErrorTracking<Law<kRepetitive, float>::Tunable, float> && ReportsCommand<Law<kRepetitive, float>::Tunable, float> && ReportsValidity<Law<kRepetitive, float>::Tunable>);
+static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float>);
 
 // ---------------------------------------------------------------------------------------------
 // Known gaps: none. A runtime that misses part of the contract is listed here, as a
@@ -379,7 +379,7 @@ namespace {
 
 /**
  * @brief The largest difference over @p n ticks between the commands of @p Res's three spellings
- *        in @p T: the default Law's and ::Constant's, each against ::Dense's, relative to
+ *        in @p T: the ::Tunable's and the Law's, each against ::Dense's, relative to
  *        1 + |its command|
  *
  * Each tick is evaluated into a local before it is compared: two inlined copies of one formula
@@ -389,10 +389,10 @@ namespace {
  */
 template<const auto& Res, typename T, typename Tick>
 double worst_of_three(Tick tick, int n) {
-    typename Law<Res, T>::Constant constant;
-    Law<Res, T>                    law;
-    typename Law<Res, T>::Dense    runtime{Res};
-    double                         worst = 0.0;
+    Law<Res, T>                   constant;
+    typename Law<Res, T>::Tunable law;
+    typename Law<Res, T>::Dense   runtime{Res};
+    double                        worst = 0.0;
     for (int k = 0; k < n; ++k) {
         const T      uc = tick(constant, k);
         const T      ul = tick(law, k);
@@ -597,7 +597,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
-    TEST_CASE_TEMPLATE("a constexpr design's Law, its ::Constant and its ::Dense give the same commands over a run", T, float, double) {
+    TEST_CASE_TEMPLATE("a constexpr design's Law, its Law and its ::Dense give the same commands over a run", T, float, double) {
         const auto by_r_y = [](auto& l, int k) { return l.step(reference_at<T>(k), reading_at<T>(k)); };
         const auto by_e = [](auto& l, int k) { return l.step(static_cast<T>(std::sin(2.0 * kPi * k / 200.0))); };
         const auto seeking = [](auto& l, int) { // the ESC on its own objective, a peak at u = 0.6
@@ -643,11 +643,10 @@ TEST_SUITE("Runtime contract") {
 
 // ---------------------------------------------------------------------------------------------
 // The matrix families (#160): the LQ laws, the observers, the ESO and MPC. Law<kRes, T> holds the
-// nonzeros of the design's matrices as members, every product masked by its zeros
-// (detail::sparse_mul); ::Constant holds the same nonzeros as constants of the type; ::Dense holds
-// every entry. RAM is ::Constant ≤ Law ≤ ::Dense. The default Law and ::Dense retune (an LQ law's
+// nonzeros of the design's matrices as constants of the type, every product masked by its zeros
+// (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
 // set_gains(K) and set_gains(res), an observer's set_gain(M) and set_gains(res), an ESO's
-// set_gains(res), an MPC's filter through its estimator), ::Constant never, and the default Law
+// set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
@@ -713,29 +712,29 @@ concept Redesignable = requires(L& l, const R& r) { l.set_gains(r); };
 template<typename L>
 concept FilterOfRetunable = requires(L& l) { l.estimator.set_gain(l.estimator.gain()); };
 
-/** @brief The three spellings of @p Res's Law in float: ::Constant no larger than Law, Law no larger than ::Dense. */
+/** @brief The three spellings of @p Res's Law in float: Law no larger than ::Tunable, ::Tunable no larger than ::Dense. */
 template<const auto& Res>
-inline constexpr bool ram_within = (sizeof(typename Law<Res, float>::Constant) <= sizeof(Law<Res, float>)) && (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Dense));
+inline constexpr bool ram_within = (sizeof(Law<Res, float>) <= sizeof(typename Law<Res, float>::Tunable)) && (sizeof(typename Law<Res, float>::Tunable) <= sizeof(typename Law<Res, float>::Dense));
 
 /** @brief The design's result type, as set_gains(res) takes it. */
 template<const auto& Res>
 using result_t = damp::remove_cvref_t<decltype(Res)>;
 
-/** @brief An LQ design's Law: set_gains(K) and set_gains(res) on the default Law and ::Dense, neither on ::Constant. */
+/** @brief An LQ design's Law: set_gains(K) and set_gains(res) on ::Tunable and ::Dense, neither on the Law. */
 template<const auto& Res>
-inline constexpr bool lq_retunes = GainRetunable<Law<Res, float>> && GainRetunable<typename Law<Res, float>::Dense> && !GainRetunable<typename Law<Res, float>::Constant>
-                                && Redesignable<Law<Res, float>, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
-                                && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+inline constexpr bool lq_retunes = GainRetunable<typename Law<Res, float>::Tunable> && GainRetunable<typename Law<Res, float>::Dense> && !GainRetunable<Law<Res, float>>
+                                && Redesignable<typename Law<Res, float>::Tunable, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
+                                && !Redesignable<Law<Res, float>, result_t<Res>>;
 
-/** @brief An observer design's Law: set_gain(M) and set_gains(res) on the default Law and ::Dense, neither on ::Constant. */
+/** @brief An observer design's Law: set_gain(M) and set_gains(res) on ::Tunable and ::Dense, neither on the Law. */
 template<const auto& Res>
-inline constexpr bool observer_retunes = FilterRetunable<Law<Res, float>> && FilterRetunable<typename Law<Res, float>::Dense> && !FilterRetunable<typename Law<Res, float>::Constant>
-                                      && Redesignable<Law<Res, float>, result_t<Res>> && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+inline constexpr bool observer_retunes = FilterRetunable<typename Law<Res, float>::Tunable> && FilterRetunable<typename Law<Res, float>::Dense> && !FilterRetunable<Law<Res, float>>
+                                      && Redesignable<typename Law<Res, float>::Tunable, result_t<Res>> && !Redesignable<Law<Res, float>, result_t<Res>>;
 
-/** @brief A design whose Law installs a redesign with set_gains(res) (an ESO), on the default Law and ::Dense, not on ::Constant. */
+/** @brief A design whose Law installs a redesign with set_gains(res) (an ESO), on ::Tunable and ::Dense, not on the Law. */
 template<const auto& Res>
-inline constexpr bool redesign_retunes = Redesignable<Law<Res, float>, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
-                                      && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
+inline constexpr bool redesign_retunes = Redesignable<typename Law<Res, float>::Tunable, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
+                                      && !Redesignable<Law<Res, float>, result_t<Res>>;
 
 } // namespace
 
@@ -744,31 +743,31 @@ static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_with
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kOflqgSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
-static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>::Constant>);
+static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>::Tunable> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>>);
 
-// The issue's two-axis LQR: the default Law holds K's 4 nonzeros, ::Dense all 8, ::Constant none.
+// The issue's two-axis LQR: ::Tunable holds K's 4 nonzeros, ::Dense all 8, the Law none.
 // The Law holds no limit its design leaves out either (#221), so it is at least those 4 smaller.
-static_assert(sizeof(Law<kLqrAxes, float>::Dense) - sizeof(Law<kLqrAxes, float>) >= 4 * sizeof(float));
-static_assert(sizeof(decltype(damp::declval<Law<kLqrAxes, float>&>().K)) == 4 * sizeof(float));
-static_assert(std::is_empty_v<decltype(damp::declval<Law<kLqrAxes, float>::Constant&>().K)>);
+static_assert(sizeof(Law<kLqrAxes, float>::Dense) - sizeof(Law<kLqrAxes, float>::Tunable) >= 4 * sizeof(float));
+static_assert(sizeof(decltype(damp::declval<Law<kLqrAxes, float>::Tunable&>().K)) == 4 * sizeof(float));
+static_assert(std::is_empty_v<decltype(damp::declval<Law<kLqrAxes, float>&>().K)>);
 // A delay state's zeros (its row of A and of M, B's and C's) take no room in the filter's store.
-static_assert(sizeof(Law<kLqgSpring, float>) < sizeof(Law<kLqgSpring, float>::Dense));
-static_assert(sizeof(Law<kKalmanSpring, float>) < sizeof(Law<kKalmanSpring, float>::Dense));
-static_assert(sizeof(Law<kEsoChain, float>) < sizeof(Law<kEsoChain, float>::Dense)); // the chain of integrators' zeros
+static_assert(sizeof(Law<kLqgSpring, float>::Tunable) < sizeof(Law<kLqgSpring, float>::Dense));
+static_assert(sizeof(Law<kKalmanSpring, float>::Tunable) < sizeof(Law<kKalmanSpring, float>::Dense));
+static_assert(sizeof(Law<kEsoChain, float>::Tunable) < sizeof(Law<kEsoChain, float>::Dense)); // the chain of integrators' zeros
 
 namespace {
 
 /**
  * @brief The largest difference over @p n ticks between the outputs of @p Res's three spellings in
- *        @p T: the default Law's and ::Constant's, each against ::Dense's, relative to 1 + |its
+ *        @p T: the ::Tunable's and the Law's, each against ::Dense's, relative to 1 + |its
  *        output|. @p tick maps a law and k to its output.
  */
 template<const auto& Res, typename T, typename Tick>
 double worst_of_three_matrices(Tick tick, int n) {
-    typename Law<Res, T>::Constant constant;
-    Law<Res, T>                    law;
-    typename Law<Res, T>::Dense    dense{Res.template as<T>()};
-    double                         worst = 0.0;
+    Law<Res, T>                   constant;
+    typename Law<Res, T>::Tunable law;
+    typename Law<Res, T>::Dense   dense{Res.template as<T>()};
+    double                        worst = 0.0;
     for (int k = 0; k < n; ++k) {
         const double uc = static_cast<double>(tick(constant, k));
         const double ul = static_cast<double>(tick(law, k));
@@ -794,7 +793,7 @@ T matrix_second(int k) {
 } // namespace
 
 TEST_SUITE("Runtime contract") {
-    TEST_CASE_TEMPLATE("the matrix families' Law, ::Constant and ::Dense give the same outputs over a run", T, float, double) {
+    TEST_CASE_TEMPLATE("the matrix families' Law, Law and ::Dense give the same outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
         const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
         const auto lqr = [&](auto& l, int k) { return l.step(state_of(k))[0]; };
@@ -825,8 +824,8 @@ TEST_SUITE("Runtime contract") {
     }
 
     TEST_CASE("an LQ Law's set_gains keeps the design's zeros: a nonzero outside them, a NaN and an unfit redesign are refused") {
-        Law<kLqrAxes, float>      law;
-        const Matrix<2, 4, float> K = law.gains();
+        Law<kLqrAxes, float>::Tunable law;
+        const Matrix<2, 4, float>     K = law.gains();
         CHECK(K(0, 2) == 0.0F);
         CHECK(law.set_gains(K * 1.5F)); // new weights on the decoupled axes keep the zeros
         CHECK(static_cast<double>(law.gains()(0, 0)) == doctest::Approx(1.5 * static_cast<double>(K(0, 0))));
@@ -845,8 +844,8 @@ TEST_SUITE("Runtime contract") {
         CHECK(!dense.set_gains(nan));
 
         // A redesign of the same shape installs, its filter included; one with a nonzero off the mask is refused.
-        Law<kLqgiSpring, double> lqgi;
-        const auto               heavier = design::state_feedback(kSpringDelayed, {.Q = kQ3 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn * 4.0, .measurement = 1e-4}, design::IntegralAction{.Q = 1e3});
+        Law<kLqgiSpring, double>::Tunable lqgi;
+        const auto                        heavier = design::state_feedback(kSpringDelayed, {.Q = kQ3 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn * 4.0, .measurement = 1e-4}, design::IntegralAction{.Q = 1e3});
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
@@ -860,15 +859,15 @@ TEST_SUITE("Runtime contract") {
         CHECK(!lqgi.set_gains(failed));
 
         // The LQI's back-calculation map follows a new K.
-        Law<kLqiSpring, double> lqi;
-        const auto              K_lqi = lqi.gains();
+        Law<kLqiSpring, double>::Tunable lqi;
+        const auto                       K_lqi = lqi.gains();
         CHECK(lqi.set_gains(K_lqi * 2.0));
         CHECK(lqi.integral.unwind(0, 0) == doctest::Approx(kLqiSpring.integral.unwind(0, 0) / 2.0));
     }
 
     TEST_CASE("an observer's and an ESO's Law keep the design's zeros on a retune") {
-        Law<kKalmanSpring, float> kf;
-        Matrix<3, 1, float>       M = kf.gain();
+        Law<kKalmanSpring, float>::Tunable kf;
+        Matrix<3, 1, float>                M = kf.gain();
         CHECK(M(2, 0) == 0.0F); // the delay state's row
         CHECK(kf.set_gain(M * 0.5F));
         M(2, 0) = 0.25F;
@@ -880,7 +879,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn * 9.0, .measurement = 1e-4})));
         CHECK(kf.valid());
 
-        Law<kEsoChain, float> eso;
+        Law<kEsoChain, float>::Tunable eso;
         CHECK(eso.set_gains(design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3))); // a new ω_o and b₀ keep the chain's zeros
         CHECK(eso.valid());
         auto unfit = design::eso<2>({.wo = 80.0, .b0 = 3.0}, 1e-3);
@@ -891,12 +890,12 @@ TEST_SUITE("Runtime contract") {
         CHECK(!eso.set_gains(unfit));
 
         // A placed filter's Law takes a gain given on the same model, and the other way round.
-        Law<kPlacedSpring, float> placed;
+        Law<kPlacedSpring, float>::Tunable placed;
         CHECK(placed.set_gains(design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M * 0.5})));
         CHECK(placed.valid());
 
         // An MPC's filter retunes through its estimator, within the same zeros.
-        Law<kOfmpcSpring, float> mpc;
+        Law<kOfmpcSpring, float>::Tunable mpc;
         CHECK(mpc.estimator.set_gain(mpc.estimator.gain() * 0.5F));
         auto   unfit_filter = kOfmpcSpring.observer;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
@@ -933,9 +932,9 @@ static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLas
 static_assert(ReportsLastUpdate<RLS<2, float>> && HoldsLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
 static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && HoldsLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
 static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !HoldsLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
-static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Constant> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
-static_assert(ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Constant> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
-static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>&>().estimator)>>); // the filter an LQ law holds
+static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>::Tunable> && ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
+static_assert(ReportsLastUpdate<Law<kEsoChain, float>::Tunable> && ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
+static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>::Tunable&>().estimator)>>); // the filter an LQ law holds
 
 TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("a fixed-gain observer and an ESO refuse a reading that is not finite, and say so", T, float, double) {
@@ -943,8 +942,8 @@ TEST_SUITE("Runtime contract") {
         const T nan = damp::test::runtime_nan<T>();
         const T inf = damp::test::runtime_inf<T>();
 
-        Law<kPlacedSpring, T> observer;
-        Law<kEsoChain, T>     eso;
+        typename Law<kPlacedSpring, T>::Tunable observer;
+        typename Law<kEsoChain, T>::Tunable     eso;
         for (int k = 0; k < 20; ++k) {
             observer.predict(C1{matrix_second<T>(k)});
             observer.update(C1{matrix_reading<T>(k)});

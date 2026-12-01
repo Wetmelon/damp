@@ -9,7 +9,7 @@
 /**
  * @file lead_lag_stage.hpp
  * @brief One first-order section of LeadLagController, K(s + z)/(s + p) by Tustin, its memory and its
- *        coefficients, as members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        coefficients, as members or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 #include "damp/backend.hpp"
@@ -60,7 +60,7 @@ template<typename T>
  *        u[n] = b₀e[n] + b₁e[n−1] − a₁u[n−1]
  *
  * The coefficients are the law's (a LeadLagController's members, or the constants of a
- * `constexpr` design's Law<kRes, T>::Constant), so a retune keeps the memory. The last section of a series runs on
+ * `constexpr` design's Law<kRes, T>), so a retune keeps the memory. The last section of a series runs on
  * the output that went out (its u_prev is clamped, or set by a clamp reported after it); the
  * others on their own outputs.
  */
@@ -118,7 +118,7 @@ struct LeadLagSection {
 
 /**
  * @brief A LeadLagController's sections, its fixed sample period and the coefficients at it: the
- *        members a LeadLagController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members a LeadLagController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *        (ConstantLeadLagGains)
  */
 template<typename T, size_t NS, SisoShape Shape = SisoShape{}>
@@ -157,7 +157,7 @@ template<SisoShape Shape = SisoShape{}, typename T, size_t NS, typename Section>
  * @brief A `constexpr` lead-lag design's sections as constants of the type: what a
  *        LeadLagController reads in place of its gain members, in the runtime's scalar
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: each section's b₀, b₁ and a₁ sit in
+ * Each member is static, so Law<kRes, T> stores none of them: each section's b₀, b₁ and a₁ sit in
  * flash and fold into the tick. A result whose sections are refused has no set, which the Law's
  * static_assert reports.
  *

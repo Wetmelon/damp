@@ -373,9 +373,9 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         CHECK(max_abs(Matrix<3, 1>(inv.zero_dynamics_state.template as<double>())) == 0.0);
     }
 
-    TEST_CASE("Law<kRes, float> runs an output inverse") {
-        Law<kMimoInverse, float>         law{};
-        damp::array<ColVec<2, float>, 3> held{};
+    TEST_CASE("Law<kRes, float>::Tunable runs an output inverse") {
+        Law<kMimoInverse, float>::Tunable law{};
+        damp::array<ColVec<2, float>, 3>  held{};
         for (auto& v : held) {
             v = ColVec{0.5f, -0.25f};
         }

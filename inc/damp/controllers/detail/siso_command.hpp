@@ -25,7 +25,7 @@ namespace detail {
  *        and whether its design was checked when the program was built
  *
  * The runtime holds both limits and checks its design at run time, the default. A `constexpr`
- * design's Law<kRes, T> and its ::Constant take it from the design (siso_shape_of): a limit the
+ * design's Law<kRes, T> and its ::Tunable take it from the design (siso_shape_of): a limit the
  * design leaves out (an InputLimits or InputRateLimits that bounds nothing, or none) is no code and
  * no RAM, and set_limits refuses to add it (false, nothing changed). Their design is checked where
  * the Law is declared, so valid() is true with no flag and no branch (Validity).
@@ -63,13 +63,13 @@ inline constexpr bool holds_move_limit_v = [] {
 }();
 
 /**
- * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>::Constant
+ * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>
  *        reads in place of limit members, in the runtime's scalar
  *
  * The command's box, its rate's box and the move a tick at the design's T_s, and the boxes of the
  * family's own memory where its result has one (a PID's integral, a PR's resonant sum, an ESC's
  * operating point; unbounded where it has none). A box the design leaves out stays unbounded, and
- * the law holds no clamp for it either (SisoShape). ::Constant has no set_limits: the limits are the
+ * the law holds no clamp for it either (SisoShape). That Law has no set_limits: the limits are the
  * type's, as its gains are.
  *
  * @tparam Res A SISO design's result, `constexpr`
@@ -116,7 +116,7 @@ struct fixed_limits {
     using type = void; ///< Members
 };
 
-/** @brief A `constexpr` design's ::Constant's gain store names its limits' constants (ConstantSisoLimits): its Limits. */
+/** @brief A `constexpr` design's Law's gain store names its limits' constants (ConstantSisoLimits): its Limits. */
 template<typename Gains>
     requires requires { typename Gains::Limits; }
 struct fixed_limits<Gains> {
@@ -152,7 +152,7 @@ using fixed_limits_t = typename fixed_limits<Gains>::type;
  * its move at T_s and the base of the next move. A box @p S leaves out is no member and no clamp,
  * reads back unbounded, and set() refuses one that bounds something. The runtime holds both, and a
  * law without a move limit there runs the same clamp with the move box unbounded: comparisons that
- * never pass. With @p Fixed (a `constexpr` design's ::Constant, ConstantSisoLimits) the boxes are
+ * never pass. With @p Fixed (a `constexpr` design's Law, ConstantSisoLimits) the boxes are
  * constants of the type: no RAM for them, and no set().
  *
  * @tparam T     Scalar

@@ -371,8 +371,8 @@ TEST_SUITE("LQG") {
             design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
         );
         struct Axis {
-            Law<res, float> law; // the design's law
-            float           offset{0.0f};
+            Law<res, float>::Tunable law; // the design's law
+            float                    offset{0.0f};
         };
         static constinit Axis axis{};
         static_assert(std::is_same_v<Law<res, float>::Dense, decltype(LQG{res.as<float>()})>);

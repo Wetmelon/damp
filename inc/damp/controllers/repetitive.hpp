@@ -314,14 +314,14 @@ template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * @tparam T         Scalar type (float or double)
  * @tparam MaxQHalf  Maximum FIR Q half-width (0 = scalar Q only)
  * @tparam Gains     Where the tuning lives: void, the default, for a member (detail::RepetitiveGainSet), or the
- *                   constants of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantRepetitiveGains)
+ *                   constants of a `constexpr` design's Law<kRes, T> (detail::ConstantRepetitiveGains)
  */
 template<size_t MaxPeriod, typename T = float, size_t MaxQHalf = 0, typename Gains = void>
 class RepetitiveController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::RepetitiveGainSet<design::RepetitiveConfig<T, MaxQHalf>>, Gains>; ///< The tuning's storage
     static constexpr bool kHeld = !GainSet::constant;                                                                                           ///< The tuning is a member
 
-    /** @brief The tuning's storage for @p config: the member, or nothing on a constexpr design's Law<kRes, T>::Constant. */
+    /** @brief The tuning's storage for @p config: the member, or nothing on a constexpr design's Law<kRes, T>. */
     [[nodiscard]] static constexpr GainSet stored(const design::RepetitiveConfig<T, MaxQHalf>& config) {
         if constexpr (kHeld) {
             return GainSet{config};
@@ -352,7 +352,7 @@ public:
         }
     }
 
-    /** @brief Convert across scalar precision, preserving the learned internal model (or off a Law<kRes, T>::Constant's tuning, onto a member). */
+    /** @brief Convert across scalar precision, preserving the learned internal model (or off a Law<kRes, T>'s tuning, onto a member). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit RepetitiveController(const RepetitiveController<MaxPeriod, U, MaxQHalf, G>& other)
@@ -486,13 +486,13 @@ private:
     /** @brief Whether learning the error @p e would push a command cut off towards @p cut (−1 from above, +1 from below, 0 not cut) further past the limit. The learning gain is positive. */
     [[nodiscard]] static constexpr bool winds_up(T e, signed char cut) { return (cut < 0 && e > T{0}) || (cut > 0 && e < T{0}); }
 
-    [[no_unique_address]] GainSet                            k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>::Constant
+    [[no_unique_address]] GainSet                            k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>
     damp::array<T, MaxPeriod>                                mem_{};   ///< The internal model w, a ring of MaxPeriod samples
     damp::array<signed char, MaxPeriod>                      clamp_{}; ///< Per tick, which way a clamp cut the command off (back_calculate): −1, 0, +1
     size_t                                                   write_idx_{0};
     T                                                        e_last_{};     ///< The error the last step() stored
     T                                                        u_cmd_{};      ///< The correction the last step() returned
-    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 namespace detail {
@@ -534,7 +534,7 @@ template<const auto& Res>
 /**
  * @brief Law<kRes, T> of a repetitive design made at start-up: the RepetitiveController of the
  *        buffer its design call names (design::repetitive<MaxPeriod>), its tuning a member. A
- *        runtime of that buffer assigned replaces it; its ::Constant does not compile.
+ *        runtime of that buffer assigned replaces it, and its ::Tunable is the Law itself
  *
  * A design whose period and filter do not fit the buffer was refused by its design call, and its
  * Law is invalid (valid() false, zero correction).
@@ -543,7 +543,7 @@ template<const auto& Res, typename T>
     requires detail::repetitive_design<Res>
 struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max> {
     using Dense = RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max>; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;                                                                ///< Refused where it is used: a tuning made at start-up is not a constant of a type
+    using Tunable = Law;                                                                                          ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res} {}
@@ -553,40 +553,28 @@ struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T,
 
 /**
  * @brief Law<kRes, T> of a `constexpr` repetitive design: the RepetitiveController whose buffer is
- *        the design's period plus its filter's half-width, no larger, its tuning a member
+ *        the design's period plus its filter's half-width, no larger, its tuning constants of the type
  *
- * The structure is the design's, the buffer its period needs; the period N, the gain k_rc, the
- * taps of Q and the lead m are a member, as on the runtime of that buffer, which has no set_gains
- * (a new period is a new buffer). A failed design does not compile wherever the Law is declared.
- * Nothing is assigned to it. Beside it:
- * - `Law<kRes, T>::Constant`: the same buffer with its tuning constants of the type
- *   (detail::ConstantRepetitiveGains), in flash and folded into the tick, the ring's index
- *   arithmetic on a constant period.
- * - `Law<kRes, T>::Dense`: RepetitiveController of the design's buffer, the same type as this
- *   Law's base: a member a redesign of a period that fits assigns, `Law<kRes, T>::Dense rc{kRes.as<T>()};`.
+ * The structure is the design's, the buffer its period needs. The period N, the gain k_rc, the taps
+ * of Q and the lead m are constants of the type (detail::ConstantRepetitiveGains), in flash and
+ * folded into the tick, the ring's index arithmetic on a constant period. A failed design does not
+ * compile wherever the Law is declared. Nothing is assigned to it. Beside it:
+ * - `Law<kRes, T>::Tunable`: the same buffer with its tuning a member, as on the runtime of that
+ *   buffer, which has no set_gains (a new period is a new buffer).
+ * - `Law<kRes, T>::Dense`: RepetitiveController of the design's buffer: a member a redesign of a
+ *   period that fits assigns, `Law<kRes, T>::Dense rc{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::repetitive_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>> {
-    static constexpr size_t kCapacity = detail::repetitive_capacity<Res>();                                                         ///< The buffer: the design's period plus its filter's half-width
-    static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                             ///< The filter's largest half-width
-    using Base = RepetitiveController<kCapacity, T, kQHalf, detail::RepetitiveGainSet<design::RepetitiveConfig<T, kQHalf>, true>>;  ///< The runtime of the design's buffer, its tuning a member, checked
-    using Constant = detail::ConstantLaw<Res, RepetitiveController<kCapacity, T, kQHalf, detail::ConstantRepetitiveGains<Res, T>>>; ///< The same buffer, its tuning constants of the type
-    using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                       ///< The runtime with a member: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::ConstantRepetitiveGains<Res, T>>> {
+    static constexpr size_t kCapacity = detail::repetitive_capacity<Res>();                                                                                                                                                                   ///< The buffer: the design's period plus its filter's half-width
+    static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                                                                                                                                       ///< The filter's largest half-width
+    using Tunable = detail::TunableLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>>>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                                                                                                                                 ///< The runtime with a member: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_checked<Res>());
 
-    /** @brief The design's law: its buffer the type's, its tuning and internal model members. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's law. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr repetitive design's: its buffer is the design's period, and nothing replaces its tuning. A member a redesign assigns is Law<kRes, T>::Dense rc{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::ConstantRepetitiveGains<Res, T>>>::operator=;
 };
 
 } // namespace damp

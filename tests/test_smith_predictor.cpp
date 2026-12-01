@@ -601,10 +601,10 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
-        static constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
-        Law<kSmith, float>    law;
-        static_assert(std::is_base_of_v<detail::smith_runtime<kSmith, float>::of_mode, Law<kSmith, float>>);       // SIMC's PI, on the structure its gains need
-        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>); // a full PID primary
+        static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
+        Law<kSmith, float>::Tunable law;
+        static_assert(std::is_base_of_v<detail::smith_runtime<kSmith, float>::of_mode, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
+        static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);    // a full PID primary
         SmithPredictor<12, float> held{kSmith};
         for (int k = 0; k < 30; ++k) {
             const float a = law.step(1.0f, 0.0f);
@@ -624,14 +624,14 @@ inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .t
 } // namespace
 
 TEST_SUITE("Smith Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr Smith design: its delay states and its PID's mode, the model and the gains members") {
-        using Smith = Law<kLate, float>;
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr Smith design: its delay states and its PID's mode, the model and the gains members") {
+        using Smith = Law<kLate, float>::Tunable;
         //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
         //! Law runs it (b = 1 and T_t = 0 no member). ::Dense takes a full PID primary, which any
         //! Smith design of 12 states fits.
         static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::pid_runtime<kLate.pid, float>::members, detail::SmithGainSet<float, true>>, Smith>);
-        static_assert(std::is_same_v<Smith::Dense, SmithPredictor<12, float, PIDController<float>>>);
-        static_assert(sizeof(Smith) < sizeof(Smith::Dense)); // no derivative memory or gains
+        static_assert(std::is_same_v<Law<kLate, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);
+        static_assert(sizeof(Smith) < sizeof(Law<kLate, float>::Dense)); // no derivative memory or gains
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
         static_assert(std::is_same_v<Primary, detail::pid_runtime<kLate.pid, float>::members> && Retunable<Primary>);
         static_assert(sizeof(Primary) < sizeof(PIController<float>));
@@ -652,19 +652,19 @@ TEST_SUITE("Smith Law") {
         with_d.Kd = 0.1f;
         CHECK_FALSE(law.primary().set_gains(with_d));
         //! A primary that gains a term is the ::Dense: built from the Law, its state carried over.
-        Smith::Dense full{law};
+        Law<kLate, float>::Dense full{law};
         CHECK(full.valid());
         CHECK(full.model_output() == law.model_output());
         CHECK(full.primary().integral() == law.primary().integral());
         CHECK(full.primary().set_gains(with_d));
     }
 
-    TEST_CASE("Law<kRes, T>::Constant of a constexpr Smith design: its model and its PID's gains constants of the type") {
-        using Smith = Law<kLate, float>::Constant;
+    TEST_CASE("Law<kRes, T> of a constexpr Smith design: its model and its PID's gains constants of the type") {
+        using Smith = Law<kLate, float>;
         //! The model's pole, gains and whole samples of delay are the type's, and the primary is the
         //! PID's constant-gains runtime, its gains, T_s and coefficients the type's too: the Law stores
         //! the commands in flight, both models' outputs, the PI's integral and the limits.
-        static_assert(sizeof(Smith) < sizeof(Law<kLate, float>));
+        static_assert(sizeof(Smith) < sizeof(Law<kLate, float>::Tunable));
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;
         static_assert(sizeof(Primary) < sizeof(PIController<float>));
         static_assert(!Retunable<Primary>);
@@ -688,7 +688,7 @@ TEST_SUITE("Smith Law") {
         }
         CHECK((delayed->C * xa)(0, 0) == doctest::Approx(0.3).epsilon(0.02)); // the loop holds the reference
         //! Its limits, the primary's, are constants of the type, as its gains are: read, and not set.
-        static_assert(ReadsLimits<Law<kLate, float>::Constant> && !HoldsLimits<Law<kLate, float>::Constant>);
+        static_assert(ReadsLimits<Law<kLate, float>> && !HoldsLimits<Law<kLate, float>>);
         CHECK(law.limits().input.upper(0) == 2.0f);
         CHECK(law.step(10.0f, 0.0f) == 2.0f);
         // law = Law<kLate, float>::Dense{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)

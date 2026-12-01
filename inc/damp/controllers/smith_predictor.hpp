@@ -333,7 +333,7 @@ template<typename T, size_t N, typename S>
  *                  PIController for the FOPDT/SIMC process path. Use
  *                  PIDController (full PID), ADRC, SMC, etc. when needed.
  * @tparam Gains    Where the model lives: void, the default, for members (detail::SmithGainSet), or the
- *                  constants of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantSmithGains)
+ *                  constants of a `constexpr` design's Law<kRes, T> (detail::ConstantSmithGains)
  *
  * @see design::smith_predictor
  * @see SisoLaw
@@ -349,11 +349,11 @@ class SmithPredictor {
     Primary                                                  primary_{};
     damp::array<T, N + 1>                                    ring_{};          ///< The last N + 1 commands, the newest at head_
     size_t                                                   head_{0};         ///< Slot of the newest command
-    [[no_unique_address]] GainSet                            k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    [[no_unique_address]] GainSet                            k_{};             ///< The model's pole, gains and whole samples of delay: members, or no storage on a constexpr design's Law<kRes, T>
     T                                                        y_hat_{T{0}};     ///< ŷ: the delay-free model's output
     T                                                        y_delayed_{T{0}}; ///< ŷ_d: the delayed model's output, what the measurement matches when the model is exact
     T                                                        u_cmd_{T{0}};     ///< The command the last step() returned, or the input track() recorded
-    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false};    ///< Design succeeded, d ≤ N, the model finite and b ≠ 0; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
     /** @brief Push @p u as the newest command and step both models on it. */
     constexpr void advance(T u) {
@@ -371,7 +371,7 @@ class SmithPredictor {
 
     /**
      * @brief Store the model of pole @p a, gains @p b, @p b_fresh, @p b_stale and @p d whole
-     *        periods when it runs in N delay states; on a `constexpr` design's Law<kRes, T>::Constant, whose model is
+     *        periods when it runs in N delay states; on a `constexpr` design's Law<kRes, T>, whose model is
      *        the type's, whether it does
      */
     [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
@@ -435,7 +435,7 @@ public:
      *
      * @tparam U         Source scalar type
      * @tparam PrimaryU  Source primary type (must convert into @p Primary)
-     * @tparam G         Source model storage: members, or a Law<kRes, T>::Constant's
+     * @tparam G         Source model storage: members, or a Law<kRes, T>'s
      */
     template<typename U, typename PrimaryU, typename G>
     constexpr explicit SmithPredictor(const SmithPredictor<N, U, PrimaryU, G>& other)
@@ -631,15 +631,17 @@ concept smith_design = is_smith_result<design_t<Res>>;
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a Smith predictor design initialized at start-up: the SmithPredictor it
- *        runs as, its primary the full PIDController, which the design's PID fits whatever its
- *        terms. A runtime assigned replaces it; its ::Constant does not compile.
+ * @brief Law<kRes, T> of a Smith predictor design initialized at start-up: the SmithPredictor it runs as, its primary the full PIDController, which the design's PID fits whatever its terms. A runtime of the same shape
+ *        assigned replaces it, and its ::Tunable is the Law itself
+ *
+ * Its model and gains are not known when the program is built, so it has no structure from the design and
+ * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
  */
 template<const auto& Res, typename T>
     requires detail::smith_design<Res>
 struct Law<Res, T> : SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>> {
     using Dense = SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;                                                        ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Tunable = Law;                                                                                  ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res} {}
@@ -653,7 +655,7 @@ namespace detail {
  * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode and
  *        the structure its gains need (pid_runtime of the result's `pid`), with members
  *        (Law<kRes, T>) or on constants (with the model's ConstantSmithGains:
- *        Law<kRes, T>::Constant), and the full one
+ *        Law<kRes, T>), and the full one
  */
 template<const auto& Res, typename T>
 struct smith_runtime {
@@ -670,45 +672,37 @@ struct smith_runtime {
 
 /**
  * @brief Law<kRes, T> of a `constexpr` Smith predictor design: the SmithPredictor whose primary is
- *        the design's PID in the narrowest mode its gains need, the model and the gains members
+ *        the design's PID in the narrowest mode its gains need, the model, the gains and the limits
+ *        constants of the type
  *
  * The structure is the design's: its delay states and its PID's mode, as that PID's own Law<kRes,
  * T> runs it (SIMC's PI is a PIController), and a delay of whole samples has no term on the
- * command before the switch (b_stale = 0: no code and no RAM). The model's pole, gains and whole samples of delay are
- * members, and so are the primary's gains, which `primary().set_gains(g)` retunes within its mode.
- * The commands in flight, both models' outputs, the primary's memory and its limits are members,
- * the limits settable at run time. A failed design, or one whose model or PID its runtime refuses,
- * does not compile wherever the Law is declared. Nothing is assigned to it. Beside it:
- * - `Law<kRes, T>::Constant`: the same law with the model and the primary's gains constants of the
- *   type (detail::ConstantSmithGains, detail::ConstantPIDGains on the result's `pid`), so the tick
- *   reads the ring at a constant offset and folds the PID's coefficients.
+ * command before the switch (b_stale = 0: no code and no RAM). The model's pole, gains and whole
+ * samples of delay, and the primary's gains and limits, are constants of the type
+ * (detail::ConstantSmithGains, detail::ConstantPIDGains on the result's `pid`), so the tick reads
+ * the ring at a constant offset and folds the PID's coefficients. The commands in flight, both
+ * models' outputs and the primary's memory are members. A failed design, or one whose model or PID
+ * its runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
+ * Beside it:
+ * - `Law<kRes, T>::Tunable`: the same law with the model and the primary's gains and limits
+ *   members, the primary's retuned within its mode with `primary().set_gains(g)` and its limits
+ *   moved with set_limits.
  * - `Law<kRes, T>::Dense`: the SmithPredictor of the design's delay states with the full
  *   PIDController as its primary, which any such design fits: a primary that gains a term, a
- *   member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from this
- *   Law too, its state carried over.
+ *   member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from either
+ *   spelling, its state carried over.
  */
 template<const auto& Res, typename T>
     requires(detail::smith_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::smith_runtime<Res, T>::of_mode {
-    using Base = detail::smith_runtime<Res, T>::of_mode;                                             ///< The primary of the design's mode, the model and the gains members
-    using Constant = detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants>; ///< The same law, the model and the primary's gains constants of the type
-    using Dense = detail::smith_runtime<Res, T>::type;                                               ///< The full PID primary: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants> {
+    using Tunable = detail::TunableLaw<Res, typename detail::smith_runtime<Res, T>::of_mode>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::smith_runtime<Res, T>::type;                                        ///< The full PID primary: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::smith_runtime<Res, T>::PrimaryGains::ok, "Law<kRes, T>: a gain of the Smith predictor's PID is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
     static_assert(detail::smith_runtime<Res, T>::ModelGains::ok, "Law<kRes, T>: the Smith predictor's model is not finite, has b = 0, or does not fit its delay states");
 
-    /** @brief The design's law: its delay states and the primary's mode the type's, its model, gains and limits members. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's law: the primary's new gains are a primary().set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr Smith predictor design's, its primary in the narrowest mode its PID needs: retune the primary with primary().set_gains. A member a redesign assigns, or a primary that gains a term, is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, typename detail::smith_runtime<Res, T>::on_constants>::operator=;
 };
 
 } // namespace damp

@@ -1116,9 +1116,9 @@ TEST_SUITE("PID Design - Options and deploy") {
         CHECK(refused(design::AntiWindup{.tracking_time = 0.5}) == DesignStatus::ok);
     }
 
-    TEST_CASE("a constexpr design deploys as Law<kRes, float> and as a PIDController") {
+    TEST_CASE("a constexpr design deploys as Law<kRes, float>::Tunable and as a PIDController") {
         static_assert(kTemp.success);
-        static constinit Law<kTemp, float> heater;
+        static constinit Law<kTemp, float>::Tunable heater;
         static_assert(Law<kTemp, float>::kMode == PIDMode::PI);                        // SIMC's PI: the narrowest mode
         static_assert(std::is_same_v<Law<kTemp, float>::Dense, PIDController<float>>); // the full PID beside it
         static constinit PIController<float> same = kTemp.as<float>();

@@ -450,17 +450,17 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         }
     }
 
-    TEST_CASE("Law<kRes, float> of a constexpr placed design: the LQ runtime's commands, sizes unchanged") {
-        static constinit Law<kPlacedDiscrete, float> law;
-        LQR<2, 1, float>                             held{kPlacedDiscrete.as<float>()};
-        const ColVec                                 x{0.3f, -0.1f};
+    TEST_CASE("Law<kRes, float>::Tunable of a constexpr placed design: the LQ runtime's commands, sizes unchanged") {
+        static constinit Law<kPlacedDiscrete, float>::Tunable law;
+        LQR<2, 1, float>                                      held{kPlacedDiscrete.as<float>()};
+        const ColVec                                          x{0.3f, -0.1f};
         CHECK(law.step(x)[0] == doctest::Approx(held.step(x)[0]).epsilon(1e-6));
         static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<2, 1, float>>);
 
-        static constinit Law<kPlacedObserver, float> of;
-        Law<kPlacedObserver, float>::Dense           of_held{kPlacedObserver.as<float>()};
-        const ColVec                                 r{1.0f};
-        const ColVec                                 y{0.2f};
+        static constinit Law<kPlacedObserver, float>::Tunable of;
+        Law<kPlacedObserver, float>::Dense                    of_held{kPlacedObserver.as<float>()};
+        const ColVec                                          r{1.0f};
+        const ColVec                                          y{0.2f};
         CHECK(of.step(r, y)[0] == doctest::Approx(of_held.step(r, y)[0]).epsilon(1e-5));
 
         //! The same types as the LQ designs of the same shape, so the same runtimes and sizes.

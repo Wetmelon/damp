@@ -31,7 +31,7 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-// Deploy runtime: the design's LQR in float, K's nonzeros members (::Constant folds them into the tick)
+// Deploy runtime: the design's LQR in float, K's nonzeros constants folded into the tick (::Tunable holds them as members)
 static constinit Law<lqr_d, float> controller;
 
 // Mock full state (replace with sensors on hardware)
