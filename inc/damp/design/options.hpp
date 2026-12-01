@@ -48,7 +48,7 @@ struct ObserverGain {};        ///< ObserverGain: a filter's gain, given
 struct InputDelay {};          ///< InputDelay: the input arrives late
 struct OutputDelay {};         ///< OutputDelay: the reading arrives late
 struct Handover {};            ///< Handover: an LQ law's fade after track()
-struct Weights {};             ///< LQRWeights or Poles: the weights, which are an argument, never an option
+struct Weights {};             ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
 struct OutputLimits {};        ///< OutputLimits: an MPC's bounded outputs
 struct StateLimits {};         ///< StateLimits: an MPC's bounded states
 struct Terminal {};            ///< DareCost or InvariantSet: an MPC's terminal ingredient

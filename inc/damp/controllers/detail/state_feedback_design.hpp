@@ -145,22 +145,22 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
 /**
  * @brief The gain of a design in its @p Result: the LQ gain of @p w (@p gain LQGain), on the plant
  *        (law_design) or on the model with the input delay states of @p delay
- *        (delayed_law_design), or the gain placed at @p gain's poles on the same model
- *        (placed_law_design); with the integrators @p integ (NI > 0).
+ *        (delayed_law_design), or the gain placed at @p gain's poles or given as @p gain on the
+ *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0).
  */
-template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename Gain>
+template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename LawGain>
 [[nodiscard]] constexpr Result gain_design(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     const LQRWeights<NX, NU, T>&             w,
     const Integrators<NI, NY, T>&            integ,
     const Delay&                             delay,
-    const Gain&                              gain
+    const LawGain&                           gain
 ) {
     using In = damp::remove_cvref_t<decltype(input_delay_of(delay))>;
-    if constexpr (!damp::is_same_v<Gain, LQGain>) {
-        static_cast<void>(w); // placed at its poles: the weights are the LQ gain's
-        return placed_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay));
+    if constexpr (!damp::is_same_v<LawGain, LQGain>) {
+        static_cast<void>(w); // placed at its poles or given: the weights are the LQ gain's
+        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay));
     } else if constexpr (damp::is_same_v<In, NoDelay>) {
         static_cast<void>(gain);
         static_cast<void>(delay);
@@ -267,8 +267,8 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
 }
 
 /**
- * @brief The state-feedback design: the law (the LQ gain of @p w, or placed at @p gain's poles,
- *        LQGain or PlacedPoles) with the integrators @p integ (NI > 0) and its @p limits
+ * @brief The state-feedback design: the law (the LQ gain of @p w, placed at @p gain's poles or
+ *        given as @p gain: LQGain, PlacedPoles or a Gain) with the integrators @p integ (NI > 0) and its @p limits
  *        (with_limits), then the filter of @p filter (a KalmanNoise, the PlacedPoles of
  *        ObserverPoles, an ObserverGain's GivenGain, or Unset for none) and the target its options ask for: under the
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
@@ -279,7 +279,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename Gain, typename Fade>
+    typename Delay, typename LawGain, typename Fade>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
@@ -291,7 +291,7 @@ template<
     const Track&                                      track,
     const MeasuredDisturbance<NX, NM, T>&             measured,
     const Delay&                                      delay,
-    const Gain&                                       gain,
+    const LawGain&                                    gain,
     const Fade&                                       handover
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;

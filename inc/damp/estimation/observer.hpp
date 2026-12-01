@@ -59,7 +59,7 @@ namespace design {
  * x̂[k|k] = x̂[k|k−1] + M·(y − C·x̂[k|k−1] − D·u), on the same model, and the result is the
  * ObserverResult of the placed kind. The poles are the eigenvalues of its error dynamics,
  * e[k|k] = (I − M·C)·A·e[k−1|k−1], the same as those of the predictor error (A − L·C), L = A·M.
- * Any weights take it, LQRWeights or Poles.
+ * Any weights take it, LQRWeights, Poles or a Gain.
  *
  * The count is the plant's states plus the disturbance model's (none without one), refused at
  * compile time otherwise. The delay states take theirs at 0: an InputDelay's hold inputs already
