@@ -246,33 +246,39 @@ template<typename Terms, typename... Opts>
 
 /**
  * @brief Integral action: integrators on r − y, with the cost and the limits that go with them.
- *        Among a design's trailing options it makes the law an LQI (an LQGI with a KalmanNoise).
+ *        Among a design's trailing options it makes the law an LQI (an LQGI with a filter).
  *
  * The cost on the integrators is the action's own, so the design's LQRWeights are the same with
  * or without it: `state_feedback(plant, Ts, {.Q = Q, .R = {1.0}}, IntegralAction{.Q = 80.0})`.
  * `.Q`'s type is its value's: a floating-point scalar for one integrator, an NI × NI Matrix for
  * NI; the fields it sizes take braces.
  *
+ * `.outputs` is an array, so its length is deduced from bare braces, as TrackedOutputs' is:
+ * `IntegralAction{.Q = 80.0, .outputs = {1}}` integrates output 1, and NL, the count listed, is part
+ * of the type. Left out (NL = 0, a specialization without the array), every output is integrated,
+ * in order, one integrator each: that needs NI = NY, and a Q of another size with no list does not
+ * compile, nor does a list whose length is not Q's NI.
+ *
  * Inside a template, clang (18 to 23 at least) deduces nothing from a `.Q` set to a literal or a
  * constant (llvm/llvm-project#114870): `IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and
  * the design does not compile. Name the type there, `IntegralAction<double>{.Q = 80.0}` or
- * `IntegralAction<Matrix<2, 2>>{…}`. The other options deduced from their fields share it
- * (docs/known_limitations.md).
+ * `IntegralAction<Matrix<2, 2>>{…}`, and with a list its length too,
+ * `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`. The other options deduced from
+ * their fields share it (docs/known_limitations.md).
  *
  * | Field | What it is | Size | Left out |
  * | --- | --- | --- | --- |
  * | Q | the cost on the discrete integral state ξ ≈ ∫(r − y) dt | NI × NI, positive definite | required |
- * | outputs | the integrated outputs y = C·x + D·u, in that order (r follows it) | NI | every output (NI = NY) |
  * | limits | limits on ξ, per integrator, a Bounds | NI | unbounded |
  * | tracking_time | the integrators' back-calculation tracking time T_t [s] | ≥ 0 | 0: conditional integration |
+ * | outputs | the integrated outputs y = C·x + D·u, in that order (r follows it), last | NL = NI | every output (needs NI = NY) |
  *
  * Q is the cost on the Euler-integrated error ξ ≈ ∫e dt, not a block of a generic augmented Q.
  * LQRWeights' Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
  * on both the continuous and discrete routes. The stacked DARE cost is block-diagonal in the two:
  * x–ξ cross terms are not a public weight. The closed loop still couples x and ξ, so raising Q
  * speeds the integral and moves the regulator poles too. A Q that is not positive definite is
- * refused with DesignStatus::bad_weights, and so are outputs out of range, listed twice, or left
- * out with fewer integrators than outputs.
+ * refused with DesignStatus::bad_weights, and so are outputs out of range or listed twice.
  *
  * The law holds its integrators against the clamp of the InputLimits (and of an InputRateLimits),
  * with no back_calculate. limits is on ξ itself, in the units of ∫e dt (the error's times seconds):
@@ -299,22 +305,39 @@ template<typename Terms, typename... Opts>
  * go, and it takes back each excursion of noise that reaches the clamp, from that side only: an LQI
  * at 96% of its limit with noise on its reading settles with an offset about 13 times holding's,
  * and a slow integrator gives back for seconds what a short clamp took from it. Holding keeps what
- * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a member of
- * the result and of the runtime, `law.tracking_time`, set at run time; one that is negative or not
- * finite is refused.
+ * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a
+ * member of the result, and the runtime reads it with `law.tracking_time()` and takes a new one with
+ * the redesign set_gains(res) installs; one that is negative or not finite is refused, by the design
+ * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration
+ * @tparam TQ The type of Q: a floating-point scalar for one integrator, a square Matrix for NI
+ * @tparam T  The scalar of the limits and the tracking time
+ * @tparam NL The outputs .outputs lists: NI, or 0 for none (every output, NI = NY)
  */
-template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>>
+template<typename TQ = detail::Unset, typename T = detail::scalar_of_t<TQ>, size_t NL = 0>
 struct IntegralAction {
     using option_kind = kind::IntegralAction;               ///< Its kind of design option
     static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
+    static constexpr size_t listed = NL;                    ///< The outputs .outputs lists (0: none, every output)
 
-    TQ                                             Q{};                                  ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
-    damp::type_identity_t<damp::array<size_t, NI>> outputs = detail::every_output<NI>(); ///< The integrated outputs, in order (left out: every one)
-    damp::type_identity_t<Bounds<NI, T>>           limits{};                             ///< Limits on ξ, per integrator (default unbounded)
-    damp::type_identity_t<T>                       tracking_time{};                      ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
+    size_t                                                      outputs[NL]{};   ///< The integrated outputs, in order, one per integrator (an array, so bare braces give NL; last, as a CustomDisturbance's, so the other fields sit where the specialization without it has them)
+};
+
+/** @brief Integral action on every output, in order, one integrator each (NI = NY): no list. */
+template<typename TQ, typename T>
+struct IntegralAction<TQ, T, 0> {
+    using option_kind = kind::IntegralAction;               ///< Its kind of design option
+    static constexpr size_t NI = detail::weight_size<TQ>(); ///< Integrators
+    static constexpr size_t listed = 0;                     ///< The outputs it lists: none, every output
+
+    TQ                                                          Q{};             ///< On ξ ≈ ∫(r − y) dt (NI × NI, positive definite)
+    damp::type_identity_t<Bounds<detail::weight_size<TQ>(), T>> limits{};        ///< Limits on ξ, per integrator, NI of them (default unbounded; sized from TQ, not NI: clang's deduction cannot read a member of the primary through the specialization)
+    damp::type_identity_t<T>                                    tracking_time{}; ///< [s] Back-calculation tracking time (default 0: conditional integration)
 };
 
 /**

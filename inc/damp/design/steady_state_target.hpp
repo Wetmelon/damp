@@ -423,7 +423,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
     target_options::check<Opts...>();
     check_held_outputs<NU, NY, 0, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;

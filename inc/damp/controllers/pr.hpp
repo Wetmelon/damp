@@ -156,10 +156,13 @@ struct PRGains {
  * @struct Harmonics
  * @brief The harmonics of ω₀ a PR law resonates at, among design::pr's options: `Harmonics{{1, 5, 7}}`
  *
- * One resonant term per order h listed, of gain Kᵢ/h at h·ω₀, run in the order listed; the law's
- * proportional term is applied once. Left out, the law has one resonance, at ω₀. An order of 0 (DC
- * is not a resonant target) or a resonance at or above Nyquist is refused with
- * DesignStatus::invalid_parameter. The list is an array, so its length is deduced from the braces.
+ * One resonant term per order h listed, of gain Kᵢ/h at h·ω₀; the law's proportional term is
+ * applied once. Left out, the law has one resonance, at ω₀. The orders are a set, listed in
+ * increasing order, the fundamental 1 first when it is among them: a back-calculation takes a
+ * clamp's excess from the resonators in that order. An order of 0 (DC is not a resonant target),
+ * one listed twice or below the one before it (two resonators at one frequency double its gain),
+ * or a resonance at or above Nyquist is refused with DesignStatus::invalid_parameter. The list is an
+ * array, so its length is deduced from the braces.
  *
  * @tparam N The resonators: the orders listed (≥ 1)
  */
@@ -168,7 +171,7 @@ struct Harmonics {
     static_assert(N >= 1, "Harmonics lists at least one order: Harmonics{{1, 5, 7}}.");
     static constexpr size_t listed = N;  ///< The orders listed: the law's resonators
     using option_kind = kind::Harmonics; ///< Its kind of design option
-    size_t orders[N]{};                  ///< The harmonic orders h ≥ 1, the fundamental 1
+    size_t orders[N]{};                  ///< The harmonic orders h ≥ 1, each once, in increasing order (the fundamental is 1)
 };
 
 /**
@@ -352,7 +355,8 @@ template<typename T, typename... Opts>
  * @param opts  InputLimits, Harmonics
  * @return The design, for PRController or Law; refused, with zero gains, with invalid_sample_time
  *         for a Ts that is not finite and positive, and with invalid_parameter for a gain out of
- *         its domain, an order of 0, a resonance at or above Nyquist π/Ts, or a limit that is not a box
+ *         its domain, an order of 0, orders listed twice or out of increasing order, a resonance at
+ *         or above Nyquist π/Ts, or a limit that is not a box
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRGains<T>& gains, T Ts, const Opts&... opts) {

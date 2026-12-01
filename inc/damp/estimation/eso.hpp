@@ -202,11 +202,12 @@ constexpr void discrete_eso(ESOResult<NX, T>& r) {
  * the continuous ESO, whose poles 1 − ω_o T_s leave the unit circle for ω_o T_s > 2, these
  * poles stay at e^{−ω_o T_s} for any ω_o T_s.
  *
- * Requires wo > 0 and a finite b0, else refused with invalid_parameter. The observer never
- * divides by b0: a negative b0 is a reverse-acting plant, and b0 = 0 with u = 0 is a plain
- * differentiator of y. Also refused with invalid_parameter: an ω_o T_s below eps of T (the
- * observer would never correct) and gains that do not fit in T. A Ts that is not finite and
- * positive is refused with invalid_sample_time.
+ * A Ts that is not finite and positive is refused first, with invalid_sample_time, as every
+ * design refuses one. Then it requires wo > 0 and a finite b0, else refused with
+ * invalid_parameter. The observer never divides by b0: a negative b0 is a reverse-acting plant
+ * (design::adrc takes one too), and b0 = 0 with u = 0 is a plain differentiator of y. Also refused
+ * with invalid_parameter: an ω_o T_s below eps of T (the observer would never correct) and gains
+ * that do not fit in T.
  *
  * @param gains The observer bandwidth ω_o [rad/s] and the plant high-frequency gain b₀
  * @param Ts    [s] Sample time of the runtime (> 0)
@@ -222,14 +223,14 @@ template<size_t NX, typename T>
 [[nodiscard]] constexpr ESOResult<NX, T> eso(const ESOGains<T>& gains, T Ts) {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
 
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
+    }
     const T    wo = gains.wo;
     const T    b0 = gains.b0;
     const bool ok = damp::finite_positive(wo) && damp::isfinite(b0);
     if (!ok) {
         return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_parameter);
-    }
-    if (!damp::finite_positive(Ts)) {
-        return detail::refused<ESOResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
 
     ColVec<NX + 1, T> beta{};
@@ -559,8 +560,8 @@ concept eso_design = requires { typename eso_runtime<Res, T>::type; };
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a design::eso initialized at start-up: the ESO it runs as on dense members,
- *        the same type as its ::Dense. A runtime of the same shape assigned replaces it; its
+ * @brief Law<kRes, T> of a design::eso initialized at start-up: derived from the ESO it runs as on
+ *        dense members, its ::Dense. A runtime of the same shape assigned replaces it; its
  *        ::Constant does not compile.
  */
 template<const auto& Res, typename T>

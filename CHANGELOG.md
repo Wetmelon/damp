@@ -11,6 +11,8 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- `MPCResult::limits` holds the limits the law starts with, as every other design result does; limits edited there before deploying rewrite the QP's bounds as `set_limits` would.
+- `Law<kRes, T>` of a repetitive design made at start-up runs on the buffer its call names, `design::repetitive<MaxPeriod>(spec, Ts)`, which refuses a period past it.
 - `design::ObserverGain{.M}` runs a filter gain you hold: `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)`, or an option of `design::state_feedback` and `design::mpc` in place of a `KalmanNoise`, refused unless it is finite and its error dynamics are stable on the model.
 - `design::state_feedback(plant, [Ts,] design::Gain{.K = K}, opts…)` runs a law gain you hold with every option of the LQ design, sized from the plant like `Poles` and refused unless it is finite and closes a stable loop on the law's model, delay states and integrators included; `matlab::lqgreg(kest, K)` takes a bare K the same way.
 - A filter design's result carries its error poles `e` and `is_stable()`, whatever its gain spec: eig((I − M·C)·A), the current form's.
@@ -57,6 +59,14 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `matlab::lqr`, `dlqr`, `lqry`, `lqi` and `lqgtrack` call `design::state_feedback`, as aliases should: they refuse what it refuses, and `lqi`'s and `lqgtrack`'s integrators are an `IntegralAction`'s (a `Ci` must pick one output per row).
+- Breaking: `IntegralAction::outputs` is a C array, last among its fields (`{.Q, .limits, .tracking_time, .outputs}`), whose length is deduced from its braces, as `TrackedOutputs`' is, so an integral action that lists no outputs with fewer integrators than outputs, or lists other than one per integrator, does not compile where it was refused at run time.
+- Breaking: an LQ law reads its tracking time with `tracking_time()` and takes a new one through `set_gains(res)`, which refuses one negative or not finite; it was a public member that nothing checked.
+- Breaking: `design::smith_predictor` with `AMIGO` does not compile: AMIGO needs a dead time and the primary sees the delay-free plant, so it was always refused at run time.
+- `design::adrc` and `design::smc` take a reverse-acting plant, b₀ < 0, as `design::eso` does; a b₀ of 0 is still refused.
+- `design::eso` checks its sample time first, as every other design does, so a bad Ts with bad gains is `invalid_sample_time`.
+- Breaking: `PlantDisturbance` does not compile on a plant that does not name its G and H: a filter's design read such a plant as G = I, NX disturbances, and `steady_state_target` as none.
+- `matlab::lqg`, `lqgtrack` and `kalmd` size their noise as `design::state_feedback` and `design::kalman` do: NX × NX and NY × NY on a plant that names no G or H.
 - Breaking: `design::mpc` with no terminal option uses the DARE terminal cost, the cost-to-go of its own stage cost solved at design time (`DareCost{}` spells it), so a short horizon no longer designs a loop that diverges; it needs RΔu + Ru positive definite, and nothing is added to the tick.
 - Breaking: `MPCWeights::Qy_terminal` is gone: the plain finite-horizon cost, MATLAB®'s default, is the option `design::TerminalWeight{.Qy = …}`, and `TerminalWeight{}` weighs the last step by `Qy`.
 - Breaking: `design::mpc` certifies the loop its law closes with no limit active, whatever the terminal option and NC, and refuses one that is not Schur stable with `not_stabilizable`.
@@ -148,6 +158,12 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `design::esc` refuses a dither faster than its Ts allows with an empty result, as every refusal; it returned the gains filled in.
+- `KalmanFilter kf{plant, noise}` on a plant that names no G or H reads it as the designs do, noise on every state and reading; it deduced a filter with no noise at all.
+- `ExtremumSeekingController::back_calculate` compares the input applied with the command `step()` returned or `track()` recorded; it recomputed `input()`, which differs after `track(u)`.
+- `design::pr` refuses `Harmonics` orders listed twice or out of increasing order (`invalid_parameter`): two resonators at one frequency doubled its gain.
+- `design::kalman`, `design::observer` and `design::mhe` refuse a `CustomDisturbance` whose B_d or C_d is not finite with `bad_weights`, as `steady_state_target` does; the status depended on where the NaN landed.
+- The docs of `design::state_feedback`, `kalman`, `observer`, `mpc`, the repetitive law, the options, `Law` and the `matlab::` aliases say what the code does ([#176](https://github.com/Wetmelon/damp/issues/176)): the statuses each refusal gives, filters other than a `KalmanNoise`, the outputs an MPC bounds, the preview under an input delay.
 - An `MHE` survives a reading or an input that is not finite: its arrival step refuses the sample as it leaves the window (`last_arrival_status()`), and a QP that gives no estimate leaves the prediction standing. Before, one NaN reading reached the arrival mean and every later solve failed.
 - `Bounds::as` keeps a NaN or ±Inf end one, so `valid()` refuses it after the conversion every design and `set_limits` make: before, +Inf read as unbounded, and under `-ffast-math` a NaN could too.
 - `Law<kRes, T>` of a failed `constexpr` MPC design on the measured state no longer compiles, as an LQ design's and a filtered MPC's do, and the error names the status; it compiled before, `valid()` false at run time, and only `constinit` refused it.

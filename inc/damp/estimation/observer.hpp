@@ -295,7 +295,7 @@ using spec_kind_t = damp::conditional_t<
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename... Opts>
 [[nodiscard]] constexpr auto observer_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Filter& filter, const Opts&... opts) {
-    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
+    constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
     if constexpr (!kModelFits) {
@@ -405,13 +405,13 @@ consteval void check_one_filter() {
  * propagate). A delay among this form's options is refused at compile time: a delay is sampled
  * with the continuous plant (observer(plant, Ts, spec, opts…)).
  *
- * Status: invalid_sample_time for a plant that is not discrete, bad_weights for a non-finite
- * model entry or measured channel, then the spec's: design::kalman's for a noise;
- * invalid_parameter for a pole that is not finite, not_placeable for an unobservable mode or a
- * spectrum that cannot be placed (a pole repeated more than NY times, complex poles not in
- * adjacent conjugate pairs), singular for a rank-deficient C; invalid_parameter for a given
- * entry that is not finite, not_stabilizable for a given gain whose error dynamics are not
- * stable.
+ * Status, in the order checked: for poles, invalid_parameter for a pole that is not finite comes
+ * first; then invalid_sample_time for a plant that is not discrete, bad_weights for a non-finite
+ * model entry or measured channel; then the spec's: design::kalman's for a noise; not_placeable
+ * for an unobservable mode or a spectrum that cannot be placed (a pole repeated more than NY
+ * times, complex poles not in adjacent conjugate pairs), singular for a rank-deficient C;
+ * invalid_parameter for a given entry that is not finite, not_stabilizable for a given gain whose
+ * error dynamics are not stable.
  *
  * @note Compare with MATLAB®'s kalman(sys, Q, R) for a noise, L = place(A', C', p)' with the
  *       current estimator's Mx = A \ L for poles, on the model augmented by hand.

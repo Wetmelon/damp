@@ -7,7 +7,7 @@
 
 /**
  * @file lqgi.hpp
- * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a KalmanNoise and an IntegralAction, and LQGIResult
+ * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction, and LQGIResult
  *
  * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.process, .measurement}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is
@@ -38,7 +38,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @ingroup discrete_controllers
  * @brief Linear-quadratic Gaussian law with integral action on the measured outputs: the StateFeedback of a design with a filter and integrators
  *
- * Runs design::state_feedback with a KalmanNoise and an IntegralAction. The estimator is a FixedGainObserver with design::kalman's fixed gain
+ * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction. The estimator is a FixedGainObserver with the filter's fixed gain (design::observer's)
  * (`estimator`). xi integrates r − Ci·y on the last update's measurement; the law is
  * u = u* − K·[x̂ − x*; xi]. The tick is step(r, y), or update(y), control(r), back_calculate,
  * predict() (predict moves the filter and xi), with x* = 0 and u* = 0; feedforward from a planned trajectory (x_ref, u_ref) is control(r, x_ref, u_ref), or

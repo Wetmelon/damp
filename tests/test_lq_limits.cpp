@@ -35,6 +35,7 @@
 #include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
 using damp::test::runtime_nan;
 
 namespace {
@@ -731,7 +732,7 @@ TEST_SUITE("LQ limits") {
             REQUIRE(res.success);
             LQI     law{res.template as<T>()};
             const T du_dxi = -law.getK()(0, 2);
-            CHECK(law.tracking_time == static_cast<T>(tt));
+            CHECK(law.tracking_time() == static_cast<T>(tt));
             CHECK(static_cast<double>(law.integral.unwind(0, 0) * du_dxi) == doctest::Approx(1.0).epsilon(1e-5));
             law.integral.xi(0) = T{3} * static_cast<T>(kLimit) / du_dxi; // asks three times the limit
             law.update(ColVec<2, T>{});
@@ -818,7 +819,7 @@ TEST_SUITE("LQ limits") {
         CHECK(lqgi.tracking_time == 0.05);
         const LQGI law{lqgi.as<float>()};
         CHECK(law.limits().integral.lower(0) == -0.3f);
-        CHECK(law.tracking_time == 0.05f);
+        CHECK(law.tracking_time() == 0.05f);
         CHECK(law.integral.unwind(0, 0) != 0.0f);
 
         static constexpr design::IntegralAction kTracked{.Q = 80.0, .tracking_time = 0.05};
@@ -826,8 +827,32 @@ TEST_SUITE("LQ limits") {
         static_assert(kRes.success);
         const Law<kRes, float> constant;
         const LQI              held{kRes.as<float>()};
-        CHECK(constant.tracking_time == 0.05f);
+        CHECK(constant.tracking_time() == 0.05f);
         CHECK(constant.integral.unwind(0, 0) == held.integral.unwind(0, 0));
+    }
+
+    TEST_CASE("tracking_time at run time: set_gains(res) installs a redesign's and refuses one negative or not finite, nothing changed") {
+        //! It was a public member, documented as refused when negative or not finite, and nothing checked one set at run time.
+        auto ia = kIntegral;
+        ia.tracking_time = 0.05;
+        const auto res = design::state_feedback(plant(), kTs, kFree, kBound, ia);
+        REQUIRE(res.success);
+        LQI law{res};
+        CHECK(law.tracking_time() == 0.05);
+        auto retuned = res;
+        retuned.tracking_time = 0.2;
+        REQUIRE(law.set_gains(retuned));
+        CHECK(law.tracking_time() == 0.2);
+        for (const double bad : {-0.1, runtime_nan(), runtime_inf()}) {
+            auto edited = res;
+            edited.tracking_time = bad;
+            CHECK_FALSE(law.set_gains(edited));
+            CHECK(law.tracking_time() == 0.2);
+            const LQI built{edited};
+            CHECK_FALSE(built.valid()); // a result edited by hand: the law does not run it
+        }
+        CHECK(law.set_gains(res.K)); // a retuned K keeps the tracking time
+        CHECK(law.tracking_time() == 0.2);
     }
 
     TEST_CASE("set_limits refuses a box whose lower end is above its upper one, or a demand limit the law cannot hold, and changes nothing") {
