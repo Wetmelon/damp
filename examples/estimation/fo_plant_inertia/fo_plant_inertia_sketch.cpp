@@ -26,14 +26,9 @@ static void delay(int) {}
 #define loop loop_
 #endif
 
-static constexpr design::FirstOrderPlantEstimatorConfig<float> kCfgF{
-    .Ts = static_cast<float>(Ts),
-    .forgetting = 0.999f,
-    .initial_covariance = 1e4f,
-};
-static FirstOrderPlantEstimator est{kCfgF};
-static float                    omega = 0.0f;
-static std::size_t              k = 0;
+static constinit FirstOrderPlantEstimator<float> est{kEst}; // the double design, run in float
+static float                                     omega = 0.0f;
+static std::size_t                               k = 0;
 
 // Mock measured omega / commanded torque on target
 static float read_omega() {

@@ -71,6 +71,8 @@ struct SetpointWeights {};     ///< SetpointWeights: a PID's setpoint weights
 struct AntiWindup {};          ///< AntiWindup: a PID's or a PR's tracking time and the clamp on its memory
 struct Harmonics {};           ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
 struct ArrivalCost {};         ///< RecursiveArrival: an MHE's arrival weight propagated each tick
+struct ParameterLimits {};     ///< ParameterLimits: the box an RLS projects its estimate into
+struct InitialEstimate {};     ///< InitialEstimate: the estimate an RLS starts from
 
 } // namespace kind
 
@@ -206,6 +208,10 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One AntiWindup carries the tracking time and the clamp on the law's memory: AntiWindup{.tracking_time = ..., .limits = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Harmonics>) {
         static_assert(N <= 1, "One Harmonics lists every resonance: Harmonics{{1, 5, 7}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::ParameterLimits>) {
+        static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
+        static_assert(N <= 1, "One InitialEstimate gives every parameter its starting value: InitialEstimate{{theta1, ...}}.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }

@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -100,9 +101,10 @@ struct MultiSineConfig {
  */
 template<size_t NTones, typename T = double>
 struct [[nodiscard]] MultiSineResult {
-    MultiSineConfig<NTones, T> config{};       ///< Validated multi-sine configuration
-    bool                       success{false}; ///< true if `config.valid()`
-    T                          Ts{0};          ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    MultiSineConfig<NTones, T> config{};                                ///< Validated multi-sine configuration
+    bool                       success{false};                          ///< status == DesignStatus::ok
+    T                          Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -118,7 +120,7 @@ struct [[nodiscard]] MultiSineResult {
         for (size_t i = 0; i < NTones; ++i) {
             cfg_u.tones[i] = config.tones[i].template as<U>();
         }
-        return MultiSineResult<NTones, U>{cfg_u, success, static_cast<U>(Ts)};
+        return MultiSineResult<NTones, U>{cfg_u, success, static_cast<U>(Ts), status};
     }
 };
 
@@ -129,7 +131,7 @@ struct [[nodiscard]] MultiSineResult {
  * @tparam T      Scalar type.
  * @param config  Multi-sine configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return MultiSineResult with `success` = `config.valid()`, a valid Ts, and (for Ts > 0) every
+ * @return MultiSineResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter), a valid Ts (else invalid_sample_time), and (for Ts > 0) every
  *         tone below the Nyquist frequency 1/(2·Ts).
  */
 template<size_t NTones, typename T = double>
@@ -139,7 +141,8 @@ multi_sine(const MultiSineConfig<NTones, T>& config, T Ts = T{0}) {
     for (size_t i = 0; i < NTones; ++i) {
         below_nyquist = below_nyquist && (T{2} * config.tones[i].freq_hz * Ts < T{1});
     }
-    return MultiSineResult<NTones, T>{config, config.valid() && (Ts >= T{0}) && damp::isfinite(Ts) && below_nyquist, Ts};
+    MultiSineResult<NTones, T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid() && below_nyquist));
 }
 
 /**
@@ -225,7 +228,7 @@ public:
     constexpr MultiSine(const design::MultiSineResult<NTones, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         for (size_t i = 0; i < NTones; ++i) {
             step_[i] = damp::wrap_pi(T{2} * damp::numbers::pi_v<T> * config_.tones[i].freq_hz * design.Ts);

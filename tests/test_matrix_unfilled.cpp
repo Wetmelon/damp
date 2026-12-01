@@ -85,7 +85,7 @@ struct WithCopiedDefault {
     ColVec<2, double> lower = Matrix<2, 1, double>::constant(-1.0);
 };
 
-/// Holds one, as RlsConfig holds a Bounds.
+/// Holds one, as RlsLimits holds a Bounds.
 struct HoldsCopiedDefault {
     double            scale{1.0};
     WithCopiedDefault box{};

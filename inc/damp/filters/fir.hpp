@@ -7,15 +7,14 @@
 
 /**
  * @file fir.hpp
- * @brief Direct-form FIR runtime and window-method coefficient design (`fir1`)
+ * @brief Direct-form FIR runtime and window-method coefficient design (`design::fir`)
  *
- * Example: low-pass FIR for a 1 kHz sample rate, 100 Hz cutoff (fc = 0.1 cycles/sample)
+ * Example: low-pass FIR for a 1 kHz sample rate, 100 Hz cutoff
  * @code
  * #include "damp/filters/fir.hpp"
  * using namespace damp;
  *
- * constexpr auto des = design::fir1<64, double>(
- *     31, 0.1, design::FirType::Lowpass, design::FirWindow::Hamming);
+ * constexpr auto des = design::fir<64>(31, 100.0, 1e-3, design::FirType::Lowpass, design::FirWindow::Hamming);
  * static constinit FirFilter<64, float> fir{des.as<float>()}; // a failed design does not compile
  * // In ISR: float y = fir(x);
  * @endcode
@@ -31,11 +30,11 @@ namespace damp {
 namespace design {
 
 /**
- * @brief Ideal frequency-selective response for @ref fir1 / @ref fir_window
+ * @brief Ideal frequency-selective response for design::fir (and matlab::fir1)
  */
 enum class FirType {
-    Lowpass,  ///< Pass [0, fc], stop (fc, 0.5]
-    Highpass, ///< Stop [0, fc], pass (fc, 0.5]
+    Lowpass,  ///< Pass [0, fc], stop above fc to Nyquist
+    Highpass, ///< Stop [0, fc], pass above fc to Nyquist
     Bandpass, ///< Pass [f_lo, f_hi]
     Bandstop  ///< Stop [f_lo, f_hi]
 };
@@ -209,65 +208,40 @@ template<typename T>
     return n_taps;
 }
 
-} // namespace detail
-
 /**
- * @brief Window-method FIR design (normalized frequency, single cutoff)
+ * @brief The window design at a cutoff @p fc in cycles per sample, on (0, 0.5) (Nyquist 0.5): the one
+ *        implementation behind design::fir and matlab::fir1
  *
- * Designs a linear-phase FIR by truncating the ideal impulse response and
- * multiplying by a window. Cutoff @p fc is in cycles per sample on
- * @f$ (0,\,0.5) @f$ (Nyquist = 0.5). Equivalent Hz form:
- * @f$ f_c = f_{\mathrm{Hz}} \cdot T_s @f$ (see @ref fir1_hz).
+ * Truncates the ideal impulse response to @p n_taps and multiplies it by the window. A Highpass
+ * with an even @p n_taps takes the nearest odd length ≤ MaxTaps (Type I linear phase needs a
+ * centre tap for spectral inversion). The taps are scaled so the passband-centre gain is 1.
  *
- * For @ref FirType::Highpass, an even @p n_taps is adjusted to the nearest odd
- * length ≤ @p MaxTaps (Type I linear phase needs a centre tap for spectral
- * inversion). Bandpass/bandstop use the two-cutoff overload.
- *
- * Coefficients are scaled so the real passband-centre gain is 1.
- *
- * @note Compare with MATLAB®'s fir1(n, Wn) (MATLAB uses order n = n_taps−1 and
- *       Wn on (0,1] with 1 = Nyquist; Damp uses n_taps and fc on (0, 0.5)).
- *
- * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
- * @see fir_window() alias
- *
- * @tparam MaxTaps Coefficient storage capacity
- * @tparam T       Scalar type (default double for design)
- * @param n_taps   Desired number of taps (1…MaxTaps)
- * @param fc       Cutoff frequency in cycles/sample, strictly in (0, 0.5)
- * @param type     Lowpass or Highpass (Bandpass/Bandstop require two cutoffs)
- * @param window   Window family (default Hamming)
- * @return FirDesignResult; refused (invalid_parameter) on an out-of-range length or cutoff or a
+ * @return The taps; refused (invalid_parameter) on an out-of-range length or cutoff or a
  *         two-cutoff type, singular if the normalizing gain vanishes
  */
-template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir1(
-    size_t    n_taps,
-    T         fc,
-    FirType   type = FirType::Lowpass,
-    FirWindow window = FirWindow::Hamming
-) {
+template<size_t MaxTaps, typename T>
+[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir_cycles(size_t n_taps, T fc, FirType type, FirWindow window) {
     using Result = FirDesignResult<MaxTaps, T>;
     Result result{};
-    if (n_taps < 1 || n_taps > MaxTaps || !detail::valid_fc(fc)) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    if (n_taps < 1 || n_taps > MaxTaps || !valid_fc(fc)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
     }
     if (type == FirType::Bandpass || type == FirType::Bandstop) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter); // need two cutoffs
+        return refused<Result>(DesignStatus::invalid_parameter); // need two cutoffs
     }
 
     size_t N = n_taps;
     if (type == FirType::Highpass) {
-        N = detail::force_odd_length(n_taps, MaxTaps);
+        N = force_odd_length(n_taps, MaxTaps);
         if ((N % 2) == 0) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
+            return refused<Result>(DesignStatus::invalid_parameter);
         }
     }
 
     // Ideal low-pass × window
     for (size_t n = 0; n < N; ++n) {
-        const T hd = detail::ideal_lowpass_tap<T>(n, N, fc);
-        const T w = detail::fir_window_weight<T>(window, n, N);
+        const T hd = ideal_lowpass_tap<T>(n, N, fc);
+        const T w = fir_window_weight<T>(window, n, N);
         result.b[n] = hd * w;
     }
 
@@ -276,8 +250,8 @@ template<size_t MaxTaps, typename T = double>
     for (size_t n = 0; n < N; ++n) {
         dc_sum += result.b[n];
     }
-    if (!detail::scale_to_unit_gain(result.b, N, dc_sum)) {
-        return detail::refused<Result>(DesignStatus::singular);
+    if (!scale_to_unit_gain(result.b, N, dc_sum)) {
+        return refused<Result>(DesignStatus::singular);
     }
 
     if (type == FirType::Highpass) {
@@ -289,62 +263,49 @@ template<size_t MaxTaps, typename T = double>
         result.b[alpha_i] += T{1};
 
         // Unit gain at Nyquist (preserves the DC null)
-        const T g = detail::fir_passband_gain<MaxTaps, T>(result.b, N, static_cast<T>(0.5));
-        if (!detail::scale_to_unit_gain(result.b, N, g)) {
-            return detail::refused<Result>(DesignStatus::singular);
+        const T g = fir_passband_gain<MaxTaps, T>(result.b, N, static_cast<T>(0.5));
+        if (!scale_to_unit_gain(result.b, N, g)) {
+            return refused<Result>(DesignStatus::singular);
         }
     }
 
     result.n_taps = N;
-    return detail::set_status(result, DesignStatus::ok);
+    return set_status(result, DesignStatus::ok);
 }
 
 /**
- * @brief Window-method FIR design with two cutoffs (bandpass / bandstop)
+ * @brief The window design at two cutoffs @p f_lo < @p f_hi in cycles per sample, on (0, 0.5):
+ *        Bandpass or Bandstop, behind design::fir and matlab::fir1
  *
- * @p f_lo and @p f_hi are in cycles/sample on (0, 0.5) with @p f_lo < @p f_hi.
- * Bandstop lengths are forced odd (Type I). Passband-centre gain is normalized
- * to 1 (bandpass midband; bandstop at DC).
+ * A Bandstop's length is forced odd (Type I). The passband-centre gain is 1 (a bandpass's midband,
+ * a bandstop's DC).
  *
- * @tparam MaxTaps Coefficient storage capacity
- * @tparam T       Scalar type
- * @param n_taps   Desired taps
- * @param f_lo     Lower cutoff (cycles/sample)
- * @param f_hi     Upper cutoff (cycles/sample)
- * @param type     Bandpass or Bandstop (Lowpass/Highpass take one cutoff)
- * @param window   Window family
- * @return FirDesignResult; refused (invalid_parameter) on an out-of-range length or band or a
+ * @return The taps; refused (invalid_parameter) on an out-of-range length or band or a
  *         single-cutoff type, singular if the normalizing gain vanishes
  */
-template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir1(
-    size_t    n_taps,
-    T         f_lo,
-    T         f_hi,
-    FirType   type = FirType::Bandpass,
-    FirWindow window = FirWindow::Hamming
-) {
+template<size_t MaxTaps, typename T>
+[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir_cycles(size_t n_taps, T f_lo, T f_hi, FirType type, FirWindow window) {
     using Result = FirDesignResult<MaxTaps, T>;
     Result result{};
-    if (n_taps < 1 || n_taps > MaxTaps || !detail::valid_band(f_lo, f_hi)) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    if (n_taps < 1 || n_taps > MaxTaps || !valid_band(f_lo, f_hi)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
     }
     if (type != FirType::Bandpass && type != FirType::Bandstop) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter); // one-cutoff types
+        return refused<Result>(DesignStatus::invalid_parameter); // one-cutoff types
     }
 
     size_t N = n_taps;
     if (type == FirType::Bandstop) {
-        N = detail::force_odd_length(n_taps, MaxTaps);
+        N = force_odd_length(n_taps, MaxTaps);
         if ((N % 2) == 0) {
-            return detail::refused<Result>(DesignStatus::invalid_parameter);
+            return refused<Result>(DesignStatus::invalid_parameter);
         }
     }
 
     for (size_t n = 0; n < N; ++n) {
-        const T h_hi = detail::ideal_lowpass_tap<T>(n, N, f_hi);
-        const T h_lo = detail::ideal_lowpass_tap<T>(n, N, f_lo);
-        const T w = detail::fir_window_weight<T>(window, n, N);
+        const T h_hi = ideal_lowpass_tap<T>(n, N, f_hi);
+        const T h_lo = ideal_lowpass_tap<T>(n, N, f_lo);
+        const T w = fir_window_weight<T>(window, n, N);
         if (type == FirType::Bandpass) {
             // Ideal bandpass = LPF(f_hi) − LPF(f_lo)
             result.b[n] = (h_hi - h_lo) * w;
@@ -360,46 +321,66 @@ template<size_t MaxTaps, typename T = double>
     }
 
     const T f_pb = (type == FirType::Bandpass) ? ((f_lo + f_hi) / T{2}) : T{0};
-    const T g = detail::fir_passband_gain<MaxTaps, T>(result.b, N, f_pb);
-    if (!detail::scale_to_unit_gain(result.b, N, g)) {
-        return detail::refused<Result>(DesignStatus::singular);
+    const T g = fir_passband_gain<MaxTaps, T>(result.b, N, f_pb);
+    if (!scale_to_unit_gain(result.b, N, g)) {
+        return refused<Result>(DesignStatus::singular);
     }
 
     result.n_taps = N;
-    return detail::set_status(result, DesignStatus::ok);
+    return set_status(result, DesignStatus::ok);
 }
+
+} // namespace detail
 
 /**
  * @brief Window-method FIR design from a cutoff in Hz and the sample time
  *
- * Converts @f$ f_c = f_{\mathrm{Hz}} \cdot T_s @f$ then calls @ref fir1.
+ * Designs a linear-phase FIR by truncating the ideal impulse response and multiplying it by a
+ * window, at the cutoff @p fc_hz of a filter sampled every @p Ts. A Highpass with an even
+ * @p n_taps takes the nearest odd length ≤ MaxTaps (Type I linear phase needs a centre tap for
+ * spectral inversion); Bandpass and Bandstop take two cutoffs. The taps are scaled so the
+ * passband-centre gain is 1 (DC for a low-pass, Nyquist for a high-pass).
  *
- * @param n_taps  Number of taps
- * @param fc_hz   Cutoff [Hz] (0 < fc_hz < 1/(2·Ts))
- * @param Ts      Sample time [s] (> 0)
- * @param type    Lowpass or Highpass
- * @param window  Window family
- * @return FirDesignResult; refused with invalid_sample_time if Ts ≤ 0, otherwise as @ref fir1
+ * @code
+ * constexpr auto kFir = design::fir<64>(31, 100.0, 1e-3); // 31 taps, 100 Hz low-pass at 1 kHz
+ * static constinit FirFilter<64, float> fir{kFir};        // a failed design does not compile
+ * @endcode
+ *
+ * @note Compare with MATLAB®'s fir1(n_taps − 1, 2·fc_hz·Ts), spelled matlab::fir1 with its order
+ *       and Wn (1 = Nyquist).
+ * @see "Discrete-Time Signal Processing" (Oppenheim & Schafer), FIR window method
+ *
+ * @tparam MaxTaps Coefficient storage capacity
+ * @tparam T       Scalar type (deduced from fc_hz and Ts)
+ * @param n_taps   Number of taps (1…MaxTaps)
+ * @param fc_hz    [Hz] Cutoff, 0 < fc_hz < 1/(2·Ts)
+ * @param Ts       [s] Sample time (finite and positive)
+ * @param type     Lowpass or Highpass (Bandpass and Bandstop take two cutoffs)
+ * @param window   Window family (default Hamming)
+ * @return FirDesignResult; refused with invalid_sample_time for a Ts that is not finite and
+ *         positive, with invalid_parameter for an out-of-range length or cutoff or a two-cutoff
+ *         type, and singular if the normalizing gain vanishes
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir1_hz(
+[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir(
     size_t    n_taps,
     T         fc_hz,
     T         Ts,
     FirType   type = FirType::Lowpass,
     FirWindow window = FirWindow::Hamming
 ) {
-    if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
+    if (!damp::finite_positive(Ts)) {
         return detail::refused<FirDesignResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
-    return fir1<MaxTaps, T>(n_taps, fc_hz * Ts, type, window);
+    return detail::fir_cycles<MaxTaps, T>(n_taps, fc_hz * Ts, type, window);
 }
 
 /**
- * @brief Two-cutoff Hz overload for bandpass / bandstop, @p f_lo_hz and @p f_hi_hz [Hz] sampled every @p Ts [s]
+ * @brief Window-method FIR design with two cutoffs in Hz (Bandpass or Bandstop), @p f_lo_hz <
+ *        @p f_hi_hz below 1/(2·Ts), sampled every @p Ts [s]; refused as the one-cutoff form
  */
 template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir1_hz(
+[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir(
     size_t    n_taps,
     T         f_lo_hz,
     T         f_hi_hz,
@@ -407,38 +388,10 @@ template<size_t MaxTaps, typename T = double>
     FirType   type = FirType::Bandpass,
     FirWindow window = FirWindow::Hamming
 ) {
-    if (!(Ts > T{0}) || !damp::isfinite(Ts)) {
+    if (!damp::finite_positive(Ts)) {
         return detail::refused<FirDesignResult<MaxTaps, T>>(DesignStatus::invalid_sample_time);
     }
-    return fir1<MaxTaps, T>(n_taps, f_lo_hz * Ts, f_hi_hz * Ts, type, window);
-}
-
-/**
- * @brief Alias for @ref fir1 (descriptive name)
- * @see fir1()
- */
-template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir_window(
-    size_t    n_taps,
-    T         fc,
-    FirType   type = FirType::Lowpass,
-    FirWindow window = FirWindow::Hamming
-) {
-    return fir1<MaxTaps, T>(n_taps, fc, type, window);
-}
-
-/**
- * @brief Two-cutoff alias for @ref fir1
- */
-template<size_t MaxTaps, typename T = double>
-[[nodiscard]] constexpr FirDesignResult<MaxTaps, T> fir_window(
-    size_t    n_taps,
-    T         f_lo,
-    T         f_hi,
-    FirType   type = FirType::Bandpass,
-    FirWindow window = FirWindow::Hamming
-) {
-    return fir1<MaxTaps, T>(n_taps, f_lo, f_hi, type, window);
+    return detail::fir_cycles<MaxTaps, T>(n_taps, f_lo_hz * Ts, f_hi_hz * Ts, type, window);
 }
 
 } // namespace design
@@ -453,7 +406,7 @@ template<size_t MaxTaps, typename T = double>
  * with a fixed-capacity circular buffer. @p MaxTaps bounds storage at compile
  * time; the active length @p N may be set at runtime with @p N ≤ MaxTaps.
  *
- * Pair with @ref design::fir1 / @ref design::fir_window for coefficients, or
+ * Pair with @ref design::fir for coefficients, or
  * load an arbitrary coefficient array.
  *
  * @tparam MaxTaps Maximum number of taps (buffer capacity)

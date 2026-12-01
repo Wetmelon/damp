@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -121,10 +122,11 @@ struct PRBSConfig {
  */
 template<typename T = double>
 struct [[nodiscard]] PRBSResult {
-    PRBSConfig<T> config{};       ///< Validated PRBS configuration
-    size_t        period_bits{0}; ///< Sequence period in chips: `2^order - 1`
-    bool          success{false}; ///< true if `config.valid()`
-    T             Ts{0};          ///< [s] Sample period of the internal step() clock
+    PRBSConfig<T> config{};                                ///< Validated PRBS configuration
+    size_t        period_bits{0};                          ///< Sequence period in chips: `2^order - 1`
+    bool          success{false};                          ///< status == DesignStatus::ok
+    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -146,6 +148,7 @@ struct [[nodiscard]] PRBSResult {
             period_bits,
             success,
             static_cast<U>(Ts),
+            status,
         };
     }
 };
@@ -155,17 +158,15 @@ struct [[nodiscard]] PRBSResult {
  *
  * @param config PRBS configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (> 0, ≤ clock_period_s)
- * @return PRBSResult with `success` = `config.valid()`, 0 < Ts ≤ clock_period_s (a chip shorter
+ * @return PRBSResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and 0 < Ts ≤ clock_period_s (else invalid_sample_time) (a chip shorter
  *         than a sample would be skipped), and period metadata.
  */
 template<typename T = double>
 [[nodiscard]] constexpr PRBSResult<T>
 prbs(const PRBSConfig<T>& config, T Ts) {
-    const bool   valid = config.valid() && (Ts > T{0}) && damp::isfinite(Ts) && (Ts <= config.clock_period_s);
-    const size_t period_bits = valid
-                                 ? ((size_t{1} << config.lfsr_order) - size_t{1})
-                                 : size_t{0};
-    return PRBSResult<T>{config, period_bits, valid, Ts};
+    const bool    valid = config.valid() && damp::finite_positive(Ts) && (Ts <= config.clock_period_s);
+    PRBSResult<T> result{.config = config, .period_bits = valid ? ((size_t{1} << config.lfsr_order) - size_t{1}) : size_t{0}, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts) && (!config.valid() || Ts <= config.clock_period_s), config.valid()));
 }
 
 } // namespace design
@@ -200,7 +201,7 @@ public:
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         reset();
     }

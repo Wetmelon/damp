@@ -30,7 +30,11 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::kalman`](#designkalman)
     - [`design::mhe`](#designmhe)
     - [`design::eso`](#designeso)
-    - [Nonlinear filters (runtime only)](#nonlinear-filters-runtime-only)
+    - [`design::rls`](#designrls)
+    - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
+    - [Nonlinear filters](#nonlinear-filters)
+    - [Orientation filters](#orientation-filters)
+    - [Simple estimators](#simple-estimators)
   - [MATLAB® shims](#matlab-shims)
   - [Pending in v0.4](#pending-in-v04)
 
@@ -132,16 +136,18 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso -->
-| Option | `observer` | `kalman` | `mhe` | `eso` |
-| --- | --- | --- | --- | --- |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |
-| `StateLimits` |  |  | ✓ |  |
-| `QPIterations` |  |  | ✓ |  |
-| `RecursiveArrival` |  |  | ✓ |  |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -183,6 +189,8 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `DerivativeFilter<T>` | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp) | `T Tf` (0: unfiltered) [s] | Finite ≥ 0, else `invalid_parameter` |
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
+| `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
+| `InitialEstimate<NP, T>` | same | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -384,14 +392,14 @@ No trailing options: the law is a plug-in added to another law's command, clampe
 | `spec.w0` | `T` (required) | [rad/s] Fundamental; N = round(2π/(ω₀·Ts)) samples per period | N ≥ 2 → else `invalid_parameter` |
 | `spec.gain` | `T` (1) | k_rc, the learning gain | 0 < k ≤ 2 (how much of it is stable is the plant's) |
 | `spec.q` | `T` (1) | The robustness filter's DC gain | 0 < q ≤ 1 (+ rounding slack) |
-| `spec.lead` | `size_t` (0) | m, phase-lead samples | m + M < N |
+| `spec.lead` | `T` (0) | [s] Phase lead; m = round(lead/Ts) samples, a lead within roundoff of a whole number of samples read as that number (as `InputDelay`'s θ), reported as `config.lead_samples` | ≥ 0, finite, m + M < N → else `invalid_parameter` |
 | `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time` |
 | `M` | template | Binomial half-width; taps q·C(2M, M + i)/4^M | |
 | `MaxPeriod` | template (0) | The buffer a design made at start-up runs on, N + M at most | N + M > MaxPeriod (when > 0) → `invalid_parameter` |
 
 #### Output
 
-`RepetitiveResult<T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead, q_half, q_side}`, `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`, `period_max = MaxPeriod`.
+`RepetitiveResult<T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead_samples, q_half, q_side}` (the period N and the lead m in samples), `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`, `period_max = MaxPeriod`.
 
 #### Runtime
 
@@ -1020,62 +1028,138 @@ static constinit ESO obs{res.as<float>()}; // z = obs.step(y, u_applied); f̂ = 
 
 No plant, no options. Output `ESOResult<NX, T>`: `wo`, `b0`, `beta`, `Phi`, `Gamma`, `L`, `success`, `status`, `Ts`; `operator bool`, `.as<U>()`, `error_dynamics()`. Runtime `ESO<NX, T = float, Store>`: `predict(u)`, `predict()`, `update(y)`, `step(y, u)`, `back_calculate(u_sat, u_ff = 0)`; `state()`, `output()`, `disturbance()`, `last_command()`, `last_status()` (a reading not finite, or an ESO not `valid()`, refused: the state stays where predict left it), `reset()`, `reset(z0)`, `valid()`, `set_gains(res)`. `Law` the nonzeros of Φ, Γ, L as members, `::Constant` on constants, `::Dense` dense members.
 
-### Nonlinear filters (runtime only)
+### `design::rls`
 
-These have no `design::` call on the design shape yet; [#152](https://github.com/Wetmelon/damp/issues/152) brings them onto it. No `Law` specialization.
+[estimation/rls.hpp](../inc/damp/estimation/rls.hpp)
+
+```cpp
+design::rls<NP>(const RlsGains<T>& gains, T Ts, opts...); // T real (deduced from Ts) → RlsResult<NP, T>; opts: ParameterLimits, InitialEstimate
+```
+
+```cpp
+constexpr auto res = design::rls<2>({.memory = 0.5, .p0 = 1e4}, 1e-3, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+static constinit RLS<2, float> rls{res}; // each sample: (void)rls.update(phi, y);
+```
+
+Recursive least squares on y = φᵀθ + e, NP parameters, one update per sample. Forgetting is a memory in seconds: each update weighs the past by λ = e^{−Ts/τ}, so a τ means the same memory at any sample rate; τ left out never forgets (λ = 1). The covariance is capped at tr P ≤ NP·p₀ (bounded trace).
+
+| Parameter | Type (default) | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `gains.memory` | `T` (`max()`: never forgets) | [s] τ, λ = e^{−Ts/τ} | Finite > 0 (+Inf refused: unbounded is `max()`, λ = 1); a τ so short that λ underflows, or NP·p₀/λ overflows T → `invalid_parameter` |
+| `gains.p0` | `T` (1) | Prior covariance P₀ = p₀·I, and the cap on tr P/NP | Finite > 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] The period between updates | Finite > 0 → `invalid_sample_time` |
+| `NP` | template | Parameters | ≥ 1 (compile) |
+
+#### Options
+
+| Option | Effect | Default without | Refusal |
+| --- | --- | --- | --- |
+| `ParameterLimits{.lower, .upper}` | θ is projected into the box after each update, and θ₀ at construction and `reset` | Unbounded | One entry per parameter in each end given (compile); an end NaN or ±Inf, or lower > upper → `invalid_parameter` |
+| `InitialEstimate{{θ₀, …}}` | The estimate the runtime starts from and `reset()` returns to | θ₀ = 0 | One entry per parameter (compile); an entry not finite → `invalid_parameter` |
+
+#### Output
+
+`RlsResult<NP, T = double>`: `gains` (`RlsGains`), `lambda` (λ = e^{−Ts/τ}, the factor the runtime uses), `Ts`, `theta0` (projected), `limits` (`RlsLimits{.parameters}`), `success`, `status`; `operator bool`, `.as<U>()`, which refuses (`invalid_parameter`) a tuning whose NP·p₀/λ overflows U. A complex regression (y = φᴴθ) runs on a real design converted, `RLS<NP, damp::complex<float>> rls{res};`; it projects nothing.
+
+#### Runtime
+
+`RLS<NP, T = float>` (CTAD from the result). `update(φ, y)` returns false and changes nothing on a failed design, a φ or y not finite, or λ + φᵀPφ degenerate; `last_status()` says which (`UpdateStatus`). `predict(φ)`, `state()` (θ, P, the last gain and residual), `reset()` (the design's θ₀, P = p₀·I), `reset(θ₀)`, `valid()`, `forgetting_factor()`, `sample_time()`. `gains()`/`set_gains(g)`: τ and p₀, λ recomputed at the design's Ts, θ and P kept, refused (false, nothing changed) as the design would refuse them. `limits()`/`set_limits(lim)` (real T): the box, from the next update, refused when not a box. No `Law` specialization.
+
+### `design::first_order_plant_estimator`
+
+[estimation/parameter_estimation.hpp](../inc/damp/estimation/parameter_estimation.hpp)
+
+```cpp
+design::first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, opts...); // → FirstOrderPlantEstimatorResult<T>; opts: design::rls's, on θ = (a, b)
+```
+
+```cpp
+constexpr auto res = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, 0.01);
+static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.update(y, u); K = est.gain(), τ = est.time_constant()
+```
+
+`design::rls<2>` on the ZOH form y_k = a·y_{k−1} + b·u_{k−1}, then K = b/(1 − a), τ = −Ts/ln a.
+
+| Parameter | Type (default) | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `config.memory` | `T` (`max()`: never forgets) | [s] The RLS's τ | As `design::rls`'s |
+| `config.p0` | `T` (100) | The RLS's prior covariance | As `design::rls`'s |
+| `config.confidence_scale` | `T` (10⁻³) | Covariance trace at which `confidence()` reads 0.5 | Finite > 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] | As `design::rls`'s |
+
+Options: `design::rls`'s, on θ = (a, b): a `ParameterLimits` that keeps the pole a in (0, 1), an `InitialEstimate` from a nameplate (a = e^{−Ts/τ₀}, b = K₀(1 − a)). Output `FirstOrderPlantEstimatorResult<T>`: `rls` (`RlsResult<2, T>`), `confidence_scale`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `FirstOrderPlantEstimator<T = float>` (CTAD from the result): `update(y, u)` (a y or u not finite is refused and drops the pair), `last_status()`, `pole()`, `gain()`, `time_constant()`, `parameters()`, `valid()` (a successful design, data, and a pole in (0, 1)), `confidence()`, `residual()`, `reset()`; `gains()`/`set_gains()` and `limits()`/`set_limits()` are its RLS's.
+
+### Nonlinear filters
+
+The EKF and UKF are built from their model, with no `design::` call: the model is the design. The error-state filters take a design from their noise. No `Law` specialization. Every one reports `valid()` and `last_status()`, and refuses a non-finite reading or innovation.
 
 #### `ExtendedKalmanFilter<Model, T>`
 
-[estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp) · `ExtendedKalmanFilter(model, config)`, CTAD from both.
+[estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp) · `ExtendedKalmanFilter(model, Ts, noise, x0 = 0, P0 = I)`, CTAD from all of them.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
 | `model` | `Dynamics` callable `f(x, u)` | Continuous ẋ = f(x, u); NX, NU from its call operator; an optional `jacobian(x, u)` (else central differences) |
-| `config.Ts` | `T` | [s] predict's integration step, finite > 0 (else predict holds) |
-| `config.Q` | `Matrix<NX, NX>` (I) | Process-noise covariance per step, PSD |
-| `config.x0` | `ColVec<NX>` (0) | Initial estimate |
-| `config.P0` | `Matrix<NX, NX>` (I) | Initial covariance, PSD |
+| `Ts` | `T` | [s] predict's integration step, finite > 0 (else not `valid()`) |
+| `noise` | `KalmanNoise{.process}` | Process noise, a density on ẋ (NX × NX, PSD), integrated over each step |
+| `x0`, `P0` | `ColVec<NX>` (0), `Matrix<NX, NX>` (I) | Initial estimate and covariance, P₀ PSD |
 
-Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)` (`h` a `Measurement`, R PSD).
+Carries the covariance factor S (P = S Sᵀ). Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)` (`h` a `Measurement`, R PSD). A model or Jacobian that isn't finite at predict keeps the estimate and the factor, and the filter stops (not `valid()`).
 
 #### `UnscentedKalmanFilter<Model, T>` (`UKF`)
 
-[estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp) · `UnscentedKalmanFilter(model, config)`.
+[estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp) · `UnscentedKalmanFilter(model, Ts, noise, x0 = 0, P0 = I, unscented = {})`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `model`, `config.Ts`, `config.Q`, `config.x0`, `config.P0` | as the EKF | Only `Ts` is validated |
-| `config.unscented.alpha` | `T` (0.5 in float, 1e-3 in double) | Sigma-point spread |
-| `config.unscented.beta` | `T` (2) | Prior knowledge (2: Gaussian) |
-| `config.unscented.kappa` | `T` (0) | Secondary scaling; λ = α²(n + κ) − n |
+| `model`, `Ts`, `noise`, `x0`, `P0` | as the EKF | |
+| `unscented.alpha` | `T` (0.5 in float, 1e-3 in double) | Sigma-point spread |
+| `unscented.beta` | `T` (2) | Prior knowledge (2: Gaussian) |
+| `unscented.kappa` | `T` (0) | Secondary scaling; λ = α²(n + κ) − n |
 
-Ticks: `[[nodiscard]] bool predict(u)`, `[[nodiscard]] bool update(h, y, R)`.
+A square-root UKF: it carries the factor S. `covariance()` forms P from it, and `covariance_factor()` returns S. With β ≥ α² (the defaults) no step needs a downdate. Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)`. A model that isn't finite at a sigma point stops the filter (not `valid()`).
 
 #### `ErrorStateKalmanFilter<NDX, T>`
 
-[estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp) · from a config, or from an `ESKFResult`.
+[estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp) · from a config `{.Qc, .P0}`, or from an `ESKFResult`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `config.Q` | `Matrix<NDX, NDX>` (I) | Process-noise covariance per step, through G |
+| `config.Qc` | `Matrix<NDX, NDX>` (I) | Process-noise density on δẋ, through G, PSD |
 | `config.P0` | `Matrix<NDX, NDX>` (I) | Initial error covariance |
-| `design::eskf_imu(gyro_noise_density, accel_noise_density, gyro_bias_rw, dt, initial_attitude_uncertainty = 0.1, initial_bias_uncertainty = 0.01)` | → `ESKFResult<6, 3, T>{Q, R, P0, success}` | Densities [rad/s/√Hz], [m/s²/√Hz], [rad/s^{3/2}]; dt [s] > 0; no `status` |
-| `design::eskf_marg(gyro, accel, mag_noise_density, gyro_bias_rw, dt, …)` | → `ESKFResult<6, 6, T>` | As `eskf_imu`, plus the magnetometer |
+| `design::eskf_imu(AttitudeNoise{.gyro_density, .gyro_bias_walk, .accel_std, .initial_attitude_std, .initial_gyro_bias_std})` | → `ESKFResult<6, 3, T>{Qc, R, P0, success, status}` | Densities [rad/s/√Hz] and [rad/s/√s], the accelerometer as a 1σ per reading; no `Ts` |
+| `design::eskf_marg(AttitudeNoise{…, .mag_std})` | → `ESKFResult<6, 6, T>` | As `eskf_imu`, plus the magnetometer's 1σ |
 
-Ticks: `predict(propagate_nominal, dt)` or `predict(F)`, `[[nodiscard]] bool update_innovation(ν, H, R)`, `reset_error_state(G)`. `ESKFOrientationFilter<T, NY>` ([estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp)) also takes these results.
+Both refuse only with `bad_weights`. Ticks: `predict(fn, dt)` or `predict(F, dt)`, integrating Q_c over the tick's dt by the trapezoidal rule (dt finite and > 0, else the tick is held); `[[nodiscard]] bool update_innovation(ν, H, R)`, which refuses a non-finite ν; `reset_error_state(G)`. `ESKFOrientationFilter<T, NY>` ([estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp)) wraps it for IMU and MARG attitude; default-constructed, it is not `valid()` until assigned a design.
 
 #### `InsNavigator<T>`
 
-[estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) · from an `ESKFResult<15, 3>` or from `(P0, Q, R)`, each with `NavFrame frame = NED`, `T g = 9.80665`.
+[estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) · from an `ESKFResult<15, 3>` or from `(ErrorStateKalmanFilterConfig{.Qc, .P0}, R_position, frame = NED, g = 9.80665)`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `design::ins_eskf_design(gyro_noise_density, accel_noise_density, gyro_bias_rw, accel_bias_rw, dt, pos_noise_std = 1, init_att_std = 0.1, init_vel_std = 1, init_pos_std = 10, init_bg_std = 0.01, init_ba_std = 0.1)` | → `ESKFResult<15, 3, T>` | [rad/s/√Hz], [m/s²/√Hz], [rad/s^{3/2}], [m/s^{5/2}], dt [s] > 0, [m], [rad], [m/s], [m], [rad/s], [m/s²]; R = pos_noise_std²·I |
-| `P0`, `Q`, `R` | `Matrix<15, 15>`, `Matrix<15, 15>`, `Matrix<3, 3>` | Initial covariance, process noise, default position noise |
+| `design::ins_eskf(InsNoise{.gyro_density, .accel_density, .gyro_bias_walk, .accel_bias_walk, .position_std, .initial_*_std})` | → `ESKFResult<15, 3, T>` | Q_c = diag(σ_g², σ_a², 0, σ_bg², σ_ba²); no `Ts` |
 | `frame` | `NavFrame` (`NED`) | NED or ENU |
 | `g` | `T` (9.80665) | [m/s²] |
 
-Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, `update_heading`, `update_orientation`, `update_pose`, `update_pose_heading`.
+Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, `update_heading(ψ, R_ψ)`, `update_orientation`, `update_pose`, `update_pose_heading`. Each update records `last_status()`, `refused` while not `valid()`.
+
+### Orientation filters
+
+[estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp). Each takes a design call with a status and `.as<U>()`, and its runtime is built from the result. None takes options, a `Ts` or a `Law`: each step takes its own dt. A default-constructed filter is not `valid()` until assigned a design.
+
+| Design | Result → runtime | Inputs, refusals |
+| --- | --- | --- |
+| `design::complementary(ComplementarySpec{.tau})` | `ComplementaryResult{tau}` → `ComplementaryFilter<T>`, `ComplementaryFilter<T, T>` | [s] the crossover time constant, > 0 |
+| `design::madgwick(MadgwickSpec{.gyro_error})` | `MadgwickResult{gains}` → `MadgwickFilter` | [rad/s] the gyro's error ω̃; β = √(3/4)·ω̃ (Madgwick 2010, §3.6) |
+| `design::madgwick(MadgwickGains{.beta})` | as above | [rad/s] a β you have |
+| `design::mahony(MahonyGains{.Kp, .Ki})` | `MahonyResult{gains}` → `MahonyFilter` | Kp [rad/s] > 0, Ki [rad/s²] ≥ 0 |
+
+All refuse with `invalid_parameter`.
+
+### Simple estimators
+
+- `ClassicalDOB` and `StateVariableFilter` report `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
 
 ---
 

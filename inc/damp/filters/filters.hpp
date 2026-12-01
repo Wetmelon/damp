@@ -23,11 +23,11 @@
  * | Fractional-sample delay (Thiran) | `fractional_delay<N>(τ, Ts)`, then `design::second_order_sections` | `BiquadCascade` | systems/discretization.hpp |
  * | Whole-sample delay | | `Delay` | delay.hpp |
  * | Rational delay model e^(−sT) (Padé), continuous or Tustin | `design::pade_delay_1st`, `design::pade_delay_2nd` | | pade.hpp |
- * | FIR, window method | `design::fir1`, `design::fir1_hz` | `FirFilter` | fir.hpp |
+ * | FIR, window method | `design::fir<MaxTaps>(n_taps, fc, Ts)` | `FirFilter` | fir.hpp |
  * | Adaptive FIR | | `NlmsFilter` | fir.hpp |
  * | Moving average, comb notch | | `MovingAverage` | moving_average.hpp |
  * | Spike rejection | | `MedianFilter` | median.hpp |
- * | Blend a fast and a slow sensor | | `Complementary` | complementary.hpp |
+ * | Blend a fast and a slow sensor | `design::complementary({.tau})` | `ComplementaryFilter<T, T>` (one scalar), `ComplementaryFilter<T>` (orientation) | estimation/sensor_fusion.hpp, through control.hpp |
  * | Derivative of a noisy signal | | `RobustExactDifferentiator` | differentiator.hpp |
  * | Quadrature signals, resonant band-pass | `design::sogi`, `design::mstogi` | `SOGI`, `MSTOGI`, `SogiFll` | sogi.hpp |
  * | One frequency's amplitude and phase | | `Goertzel`, `HarmonicAnalyzer` | spectral.hpp |
@@ -38,7 +38,6 @@
  */
 
 #include "damp/filters/biquad.hpp"              // IWYU pragma: export
-#include "damp/filters/complementary.hpp"       // IWYU pragma: export
 #include "damp/filters/delay.hpp"               // IWYU pragma: export
 #include "damp/filters/differentiator.hpp"      // IWYU pragma: export
 #include "damp/filters/fir.hpp"                 // IWYU pragma: export

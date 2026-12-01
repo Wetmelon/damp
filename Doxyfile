@@ -196,7 +196,6 @@ EXCLUDE_SYMBOLS        = damp::detail \
                          damp::design::detail \
                          damp::design::detail_frf \
                          damp::analysis::detail \
-                         damp::estimation::detail \
                          damp::mat::detail \
                          damp::plot::detail \
                          damp::sim::hybrid_detail

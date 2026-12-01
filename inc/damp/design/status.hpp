@@ -81,6 +81,18 @@ using ::damp::detail::dual_status;
 using ::damp::detail::refused;
 using ::damp::detail::set_status;
 
+/**
+ * @brief The status of a design whose checks are its sample time and its parameters:
+ *        invalid_sample_time when the sample time fails, else invalid_parameter when a parameter
+ *        does, else ok
+ */
+[[nodiscard]] constexpr DesignStatus checked_status(bool sample_time_ok, bool parameters_ok) {
+    if (!sample_time_ok) {
+        return DesignStatus::invalid_sample_time;
+    }
+    return parameters_ok ? DesignStatus::ok : DesignStatus::invalid_parameter;
+}
+
 } // namespace design::detail
 
 namespace detail {
@@ -180,6 +192,18 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             refuse_failed_design(); // inside the switch: a trailing call would make every path non-constant
             return;
     }
+}
+
+/**
+ * @brief Whether a runtime built from a design result runs: the result's @p success. A failed
+ *        design does not compile where the runtime is constant-evaluated, the error naming
+ *        @p status; at run time the runtime is not valid().
+ */
+[[nodiscard]] constexpr bool design_runs(bool success, design::DesignStatus status) noexcept {
+    if (!success && damp::is_constant_evaluated()) {
+        refuse_failed_design(status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+    }
+    return success;
 }
 
 } // namespace detail
