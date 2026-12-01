@@ -190,6 +190,7 @@ and [known limitations](docs/known_limitations.md)).
 - `sim::CachedZoh` reports `success`, and a failed one holds the state (Ad = I, Bd = 0) where it filled NaN; the cached-ZOH simulations then return the initial sample with `success` false, as they now do for a period that is not finite and positive.
 - `maximal_invariant_set` refuses a NaN or ±Inf in A, G₀ or h₀ (`bad_weights`), and `ActionGovernor::as<U>()` keeps a NaN or ±Inf bound one for the solve to refuse, as `Bounds::as` does: under `-ffast-math` either could read a NaN as an unbounded row.
 - `plot::XyPlotOpts`' axis ends are `std::optional`, left out for an automatic axis, where a NaN default marked one.
+- `to_ss()` of an LQG, LQGI or OFLQG with an `OutputDelay` compiles, its filter on the late readings' delay states as the runtime's ([#209](https://github.com/Wetmelon/damp/issues/209)); it sized the filter by the law's model and did not.
 
 ## [0.3.1] — 2026-11-17
 

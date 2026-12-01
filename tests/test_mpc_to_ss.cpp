@@ -590,6 +590,40 @@ TEST_SUITE("MPC to_ss") {
         CHECK(same_poles(poles_of(cl.A), both, 1e-10));
     }
 
+    TEST_CASE("an offset-free MPC on a late reading: its filter carries the readings' delay states, the block reads x̂ and d̂ alone") {
+        const design::KalmanNoise<2, 1, double, 1> noise{.process = diag(1e-4, 1e-4), .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1e-2}}};
+        const OutputDelay<2>                       late{1.4 * kTs};
+        const auto                                 res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, noise, design::InputDisturbance{}, late);
+        REQUIRE(res.success);
+        const double kappa = hessian_condition(res.mpc);                 // the ulps two computations of the law agree to
+        const auto   truth = discretize(kDampedMass, kTs, late).value(); // [x; the readings on their way]
+        const auto   c = res.to_ss();                                    // in [r; d̂; x̂]: the law's model, none of the readings
+        static_assert(inputs<decltype(c)> == 4);
+        static_assert(std::remove_cvref_t<decltype(res.observer.M)>::rows() == 5);                                       // the filter: x, the two readings, d
+        const Matrix<4, 2> load{{0.0, truth.B(0, 0)}, {0.0, truth.B(1, 0)}, {0.0, truth.B(2, 0)}, {0.0, truth.B(3, 0)}}; // [r; w]: a load at the input
+
+        const auto cl = through_filter<1, 2, 1>(c, res.observer, truth.A, truth.B, truth.C, truth.B);
+        OFMPC      law{res};
+        bool       free = true;
+        const auto gap = side_by_side(
+            cl, truth.A, truth.B, truth.C, load, [](size_t k) { return ColVec<2>{reference(k), (k < 15) ? 0.0 : 0.3}; },
+            [&](const ColVec<2>& w, const ColVec<4>& x) {
+            const ColVec<1> u = law.step(ColVec<1>{w(0)}, truth.C * x);
+            free = free && unconstrained(law);
+            return u;
+        }
+        );
+        MESSAGE("κ(H_z) ", kappa, "; the block through the filter against the runtime, in ulps of the peak: y ", gap.y.ulps(), ", u ", gap.u.ulps());
+        CHECK(free);
+        CHECK(gap.y.within(kappa));
+        CHECK(gap.u.within(kappa));
+
+        const auto dc = analysis::dcgain(cl);
+        REQUIRE(dc.has_value());
+        CHECK(within_ulps((*dc)(0, 0), 1.0, 64.0));      // r held
+        CHECK(within_ulps((*dc)(0, 1), 0.0, 64.0, 1.0)); // the load rejected, offset-free
+    }
+
     TEST_CASE("a failed design gives the zero block") {
         StateSpace feedthrough = kDouble;
         feedthrough.D = Matrix<1, 1>{{1e-3}}; // the QP's output has feedthrough: bad_weights
