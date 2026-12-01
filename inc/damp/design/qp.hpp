@@ -43,6 +43,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 namespace damp {
 
@@ -153,28 +154,19 @@ template<size_t NV, typename T>
     return all_finite(H) ? QPStatus::NotPositiveDefinite : QPStatus::NonFinite;
 }
 
+using ::damp::detail::bound_as;
+
 /**
- * @brief Bound-vector scalar conversion that maps unbounded sentinels
- *
- * A plain static_cast of numeric_limits<double>::max() to float overflows
- * (undefined under -ffinite-math-only), so sentinel entries are re-issued in
- * the target type instead of cast. A NaN or ±Inf entry stays one, for the solve to
- * refuse (QPStatus::NonFinite), as Bounds::as keeps one: it is tested by its bits
- * first, since -ffinite-math-only may read a NaN as past the sentinel.
+ * @brief The bounds of a QP's rows in scalar U, entry by entry as Bounds::as converts an end
+ *        (bound_as): an unbounded sentinel, or a finite entry past a narrower U's range, becomes
+ *        U's sentinel instead of a cast that overflows, and a NaN or ±Inf entry stays one, for the
+ *        solve to refuse (QPStatus::NonFinite).
  */
 template<typename U, size_t N, typename T>
 [[nodiscard]] constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
-    constexpr T  hi = damp::numeric_limits<T>::max() / T{4};
     ColVec<N, U> out{};
     for (size_t i = 0; i < N; ++i) {
-        const bool finite = damp::isfinite(v(i)); // a NaN or ±Inf is cast as it is
-        if (finite && v(i) >= hi) {
-            out(i) = damp::numeric_limits<U>::max();
-        } else if (finite && v(i) <= -hi) {
-            out(i) = -damp::numeric_limits<U>::max();
-        } else {
-            out(i) = static_cast<U>(v(i));
-        }
+        out(i) = bound_as<U>(v(i));
     }
     return out;
 }

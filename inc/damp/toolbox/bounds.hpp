@@ -37,6 +37,41 @@
 
 namespace damp {
 
+namespace detail {
+
+/**
+ * @brief One end of a box in scalar U
+ *
+ * A finite end at or beyond max()/4 in T is unbounded and becomes ±max() of U, and so does a
+ * finite end past the range of a narrower U: a plain cast of either to float would overflow, which
+ * is undefined. A NaN or ±Inf end stays one, for Bounds::valid or a QP solve to refuse: it is
+ * read by its bits before a comparison -ffast-math may fold.
+ *
+ * The one conversion of a bound to another scalar: Bounds::as end by end, and
+ * design::detail::convert_bounds on the bounds of a QP's rows (ActionGovernor::as, and as<U>() of
+ * the MPC, MHE and invariant-set results).
+ */
+template<typename U, typename T>
+[[nodiscard]] constexpr U bound_as(T v) {
+    if (!damp::isfinite(v)) {
+        return static_cast<U>(v);
+    }
+    constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
+    if (v >= unbounded) {
+        return damp::numeric_limits<U>::max();
+    }
+    if (v <= -unbounded) {
+        return -damp::numeric_limits<U>::max();
+    }
+    if constexpr (damp::numeric_limits<U>::max_exponent < damp::numeric_limits<T>::max_exponent) {
+        constexpr T widest = static_cast<T>(damp::numeric_limits<U>::max()); // U is narrower: its range fits in T
+        return static_cast<U>(damp::clamp(v, -widest, widest));
+    }
+    return static_cast<U>(v);
+}
+
+} // namespace detail
+
 /**
  * @brief A per-channel closed-interval box constraint.
  *
@@ -112,38 +147,19 @@ struct Bounds {
     }
 
     /**
-     * @brief The same box in scalar type U. A finite end at or beyond max()/4 in T is unbounded and
-     * becomes ±max() of U, and so does a finite end past the range of a narrower U: a plain cast
-     * of either to float would overflow. A NaN or ±Inf end stays one, for valid() to refuse.
+     * @brief The same box in scalar type U, end by end (detail::bound_as). A finite end at or beyond
+     * max()/4 in T is unbounded and becomes ±max() of U, and so does a finite end past the range of a
+     * narrower U: a plain cast of either to float would overflow. A NaN or ±Inf end stays one, for
+     * valid() to refuse.
      */
     template<typename U>
     [[nodiscard]] constexpr Bounds<N, U> as() const {
         Bounds<N, U> out{};
         for (size_t i = 0; i < N; ++i) {
-            out.lower(i) = convert_end<U>(lower(i));
-            out.upper(i) = convert_end<U>(upper(i));
+            out.lower(i) = detail::bound_as<U>(lower(i));
+            out.upper(i) = detail::bound_as<U>(upper(i));
         }
         return out;
-    }
-
-private:
-    template<typename U>
-    [[nodiscard]] static constexpr U convert_end(T v) {
-        if (!damp::isfinite(v)) {
-            return static_cast<U>(v); // a NaN or ±Inf end stays one, for valid() to refuse, read before a comparison -ffast-math may fold
-        }
-        constexpr T unbounded = damp::numeric_limits<T>::max() / T{4};
-        if (v >= unbounded) {
-            return damp::numeric_limits<U>::max();
-        }
-        if (v <= -unbounded) {
-            return -damp::numeric_limits<U>::max();
-        }
-        if constexpr (damp::numeric_limits<U>::max_exponent < damp::numeric_limits<T>::max_exponent) {
-            constexpr T widest = static_cast<T>(damp::numeric_limits<U>::max()); // U is narrower: its range fits in T
-            return static_cast<U>(damp::clamp(v, -widest, widest));
-        }
-        return static_cast<U>(v);
     }
 };
 

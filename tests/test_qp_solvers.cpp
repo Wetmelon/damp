@@ -4,14 +4,19 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
+#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/design/invariant_set.hpp"
 #include "damp/design/qp.hpp"
+#include "damp/design/state_limits.hpp"
+#include "damp/estimation/mhe.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/state_space.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -619,6 +624,53 @@ TEST_CASE("ActionGovernor::as keeps a NaN or ±Inf bound one, and the converted 
     auto sound = ActionGovernor<2, 3, double>{A, ColVec<3>{2.0, design::unbounded_bound<double>(), 3.0}}.as<float>();
     CHECK(sound.b()(1) == design::unbounded_bound<float>());
     CHECK(sound.filter(ColVec<2, float>{3.0F, 3.0F}).success);
+}
+
+TEST_CASE("a finite double bound past float's range becomes float's sentinel in every as<float>() that converts QP rows, as Bounds::as makes it") {
+    //! convert_bounds cast a finite bound short of double's sentinel (max/4) straight to float:
+    //! 1e300 overflowed, which is undefined, where Bounds::as saturates it. Both convert an end alike.
+    constexpr float big = std::numeric_limits<float>::max();
+    static_assert(design::detail::convert_bounds<float>(ColVec{1e300, -1e300, 0.5}) == ColVec{big, -big, 0.5F});
+    volatile double read = 1e300; // at run time too, where nothing folds the cast
+    const double    wide = read;
+    const ColVec<3> b{wide, -wide, 0.5};
+    CHECK(design::detail::convert_bounds<float>(b) == ColVec{big, -big, 0.5F});
+    const auto box = Bounds<1>{.lower = -wide, .upper = wide}.as<float>();
+    CHECK(box.lower(0) == -big);
+    CHECK(box.upper(0) == big);
+
+    //! ActionGovernor::as.
+    const Matrix<3, 2> A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
+    CHECK(ActionGovernor<2, 3, double>{A, b}.as<float>().b() == ColVec{big, -big, 0.5F});
+
+    //! An MPC's rows and its terminal set's (MPCResult::as converts its MPCArtifacts).
+    auto mpc = design::mpc<5, 2>(double_integrator, design::MPCWeights<1, 1>{.Qy = {1.0}, .Rdu = {0.1}}, design::TrackedOutputs{});
+    REQUIRE(mpc.success);
+    mpc.mpc.b_bound(0) = wide;
+    mpc.mpc.b_bound(1) = -wide;
+    const auto mpc_f = mpc.as<float>();
+    CHECK(mpc_f.success);
+    CHECK(mpc_f.mpc.b_bound(0) == big);
+    CHECK(mpc_f.mpc.b_bound(1) == -big);
+    design::MPCArtifacts<2, 1, 1, 4, 2, 0, double, 2> terminal{};
+    terminal.h_terminal = ColVec{wide, -wide};
+    CHECK(terminal.as<float>().h_terminal == ColVec{big, -big});
+
+    //! An MHE's rows.
+    constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
+    auto                                        mhe = design::mhe<4>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
+    REQUIRE(mhe.success);
+    mhe.b_bound(0) = wide;
+    mhe.b_bound(1) = -wide;
+    const auto mhe_f = mhe.as<float>();
+    CHECK(mhe_f.success);
+    CHECK(mhe_f.b_bound(0) == big);
+    CHECK(mhe_f.b_bound(1) == -big);
+
+    //! An invariant set's offsets.
+    design::InvariantSetResult<2, 2, 2> set{};
+    set.h = ColVec{wide, -wide};
+    CHECK(set.as<float>().h == ColVec{big, -big});
 }
 
 TEST_CASE("float ADMM reaches its default tolerances") {
