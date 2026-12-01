@@ -17,10 +17,12 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_inf;
 using damp::test::runtime_nan;
+using damp::test::within_ulps;
 using namespace damp::mat;
 using damp::complex;
 
@@ -1321,8 +1323,10 @@ TEST_SUITE("ldlt") {
         CHECK(rel_error(x.value(), ref.value()) <= 4.0 * 4.0 * 4.6 * eps_of<T>());
     }
 
-    TEST_CASE_TEMPLATE("a 2×2 block with rows below: exact multipliers, then a 1×1 pivot", T, float, double) {
+    TEST_CASE_TEMPLATE("a 2×2 block with rows below: the multipliers to rounding, then a 1×1 pivot", T, float, double) {
         // E = [[0, 1], [1, 0]] is the first block (no 1×1 pivot clears α); Lᵢ = [s₁ s₂]E⁻¹ = [s₂ s₁].
+        // To a few ulps, not exactly: clang on x86 divides a float by an rcpss estimate and one
+        // Newton step, 2 ulps off the quotient.
         const Matrix<4, 4, T> A{{T(0), T(1), T(0.5), T(0.25)}, {T(1), T(0), T(0.75), T(-0.5)}, {T(0.5), T(0.75), T(2), T(0.5)}, {T(0.25), T(-0.5), T(0.5), T(-1)}};
         const auto            f = ldlt(A);
         REQUIRE(f.has_value());
@@ -1332,11 +1336,11 @@ TEST_SUITE("ldlt") {
         for (size_t i = 0; i < 4; ++i) {
             CHECK(f->perm[i] == i);
         }
-        CHECK(f->L(2, 0) == T(0.75));
-        CHECK(f->L(2, 1) == T(0.5));
-        CHECK(f->L(3, 0) == T(-0.5));
-        CHECK(f->L(3, 1) == T(0.25));
-        CHECK(f->d[2] == T(1.25)); // 2 − 2·0.5·0.75
+        CHECK(within_ulps(f->L(2, 0), T(0.75), T{4}));
+        CHECK(within_ulps(f->L(2, 1), T(0.5), T{4}));
+        CHECK(within_ulps(f->L(3, 0), T(-0.5), T{4}));
+        CHECK(within_ulps(f->L(3, 1), T(0.25), T{4}));
+        CHECK(within_ulps(f->d[2], T(1.25), T{4}, T{2})); // 2 − 2·0.5·0.75: the ulps of 2
         CHECK(ldlt_error(A, *f).backward <= 8.0 * 4.0 * eps_of<T>() * Matrix<4, 4>(A).norm());
         const Matrix<4, 1, T> b{{T(1)}, {T(-2)}, {T(0.5)}, {T(3)}};
         const auto            x = ldlt_solve(A, b);

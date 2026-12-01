@@ -25,6 +25,11 @@
  * matrices (the library builds with -ffinite-math-only; sentinels are
  * `numeric_limits` extremes, never infinity).
  *
+ * Every solver here refuses a NaN or ±Inf in its data with QPStatus::NonFinite and reports no
+ * solution (x, λ and the objective zero). A bound @f$ b_i @f$ is tested by its bits before
+ * anything compares it with the sentinel: under -ffinite-math-only that comparison may read a
+ * NaN as unbounded and drop its row.
+ *
  * @note Compare with MATLAB®'s quadprog(H, f, A, b).
  * @see Goldfarb & Idnani, "A numerically stable dual method for solving
  *      strictly convex quadratic programs," Mathematical Programming 27, 1983,
@@ -53,7 +58,7 @@ enum class QPStatus : uint8_t {
     Degenerate,          ///< Active-set normals became numerically dependent
     NotPositiveDefinite, ///< H failed its Cholesky factorization
     Unbounded,           ///< (ADMM) The objective decreases without bound on the feasible set: H d = 0, A d ≤ 0, fᵀd < 0
-    NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported
+    NonFinite,           ///< The data or an iterate holds a NaN or an infinity: no solution is reported (x, λ and the objective zero)
 };
 
 /**
@@ -61,7 +66,7 @@ enum class QPStatus : uint8_t {
  *
  * Any row with @f$ b_i \ge @f$ unbounded_bound()/4 is skipped entirely, so
  * the arithmetic @f$ n_i^\top x - b_i @f$ is never evaluated on sentinel rows
- * (finite-math safe).
+ * (finite-math safe). +Inf is not one: a solver refuses a NaN or ±Inf bound (NonFinite).
  */
 template<typename T>
 [[nodiscard]] constexpr T unbounded_bound() {
@@ -130,20 +135,42 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether every entry of @p M is finite, read from its bits (damp::isfinite): under
+ *        -ffinite-math-only no comparison reads a NaN reliably.
+ */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] constexpr bool all_finite(const Matrix<R, C, T>& M) {
+    return mat::all_of(M, [](T v) { return damp::isfinite(v); });
+}
+
+/**
+ * @brief The status of a solve whose Hessian did not factor: NonFinite when @p H holds a NaN or
+ *        ±Inf (which the factorization refuses by its bits), NotPositiveDefinite otherwise. Read
+ *        only on that failure, so a solve that factors pays nothing for it.
+ */
+template<size_t NV, typename T>
+[[nodiscard]] constexpr QPStatus factor_failure(const Matrix<NV, NV, T>& H) {
+    return all_finite(H) ? QPStatus::NotPositiveDefinite : QPStatus::NonFinite;
+}
+
+/**
  * @brief Bound-vector scalar conversion that maps unbounded sentinels
  *
  * A plain static_cast of numeric_limits<double>::max() to float overflows
  * (undefined under -ffinite-math-only), so sentinel entries are re-issued in
- * the target type instead of cast.
+ * the target type instead of cast. A NaN or ±Inf entry stays one, for the solve to
+ * refuse (QPStatus::NonFinite), as Bounds::as keeps one: it is tested by its bits
+ * first, since -ffinite-math-only may read a NaN as past the sentinel.
  */
 template<typename U, size_t N, typename T>
 [[nodiscard]] constexpr ColVec<N, U> convert_bounds(const ColVec<N, T>& v) {
     constexpr T  hi = damp::numeric_limits<T>::max() / T{4};
     ColVec<N, U> out{};
     for (size_t i = 0; i < N; ++i) {
-        if (v(i) >= hi) {
+        const bool finite = damp::isfinite(v(i)); // a NaN or ±Inf is cast as it is
+        if (finite && v(i) >= hi) {
             out(i) = damp::numeric_limits<U>::max();
-        } else if (v(i) <= -hi) {
+        } else if (finite && v(i) <= -hi) {
             out(i) = -damp::numeric_limits<U>::max();
         } else {
             out(i) = static_cast<U>(v(i));
@@ -571,6 +598,12 @@ template<size_t NV, size_t NI, size_t KMAX, typename T>
  * point is the minimizer on the last complete active set, moved along the partial steps taken
  * since.
  *
+ * Non-finite data. A NaN or ±Inf bᵢ is refused before the first step, by its bits: the skip
+ * test bᵢ ≥ max/4 that follows reads a NaN as unbounded under -ffinite-math-only (clang folds
+ * it so), which dropped the row and reported Success. H and f reach the unconstrained
+ * minimizer, and a row of A its slack, each tested by its bits; every row that is not a sentinel
+ * is read before Success. A NonFinite result holds no solution: x, λ and the objective zero.
+ *
  * The hint restricts each constraint pick to the most-violated *hinted* row
  * while any hinted row is violated, falling back to the full most-violated
  * scan — with a good hint (the previous solve's active set) the pick costs
@@ -608,6 +641,10 @@ template<size_t NV, size_t NI, typename T>
     constexpr T skip_threshold = big / T{4};
 
     QPResult<NV, NI, T> result{};
+    if (!all_finite(b)) {
+        result.status = QPStatus::NonFinite; // before the skip test below, which may read a NaN as unbounded
+        return result;
+    }
 
     // y = Lᵀx. The unconstrained minimizer is y₀ = −L⁻¹f, x₀ = L⁻ᵀy₀.
     const ColVec<NV, T> y0 = -mat::forward_substitute(L, f);
@@ -629,10 +666,10 @@ template<size_t NV, size_t NI, typename T>
         }
         return s; // = nᵢᵀx − βᵢ
     };
-    bool       non_finite = false; // a NaN or infinite slack: a non-finite bᵢ, row of A, or x
+    bool       non_finite = false; // a NaN or infinite slack: a non-finite row of A, or x
     const auto violated = [&](size_t i, T& s_out) {
         if (b(i) >= skip_threshold) {
-            return false;
+            return false; // a sentinel row; bᵢ is finite (tested by its bits above)
         }
         // Roundoff scale of sᵢ = bᵢ − aᵢᵀx: slack_tol·(|bᵢ| + Σ|A(i,c) x(c)|) for the row's own
         // terms, plus (NV+1)·ε·‖aᵢ‖₁‖x‖∞ for the error the whole solve leaves in x, so a state
@@ -665,6 +702,10 @@ template<size_t NV, size_t NI, typename T>
     damp::array<bool, NI>      in_active{};
 
     const auto finish = [&](QPStatus status) {
+        if (status == QPStatus::NonFinite) {
+            result.status = status; // no solution: x, λ and the objective stay zero
+            return result;
+        }
         for (size_t a = 0; a < normals.k && a < KMAX; ++a) {
             result.lambda(active[a]) = lam[a];
         }
@@ -886,7 +927,7 @@ template<size_t NV, size_t NI, typename T>
  * @param H               Hessian (NV × NV, symmetric positive definite)
  * @param f               Linear cost term (NV)
  * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds (NI); entries ≥ unbounded_bound()/4 disable the row
+ * @param b               Inequality bounds (NI); entries ≥ unbounded_bound()/4 disable the row; a NaN or ±Inf one refuses the solve (NonFinite)
  * @param max_iterations  Active-set change budget (default 10·(NV + NI))
  * @return QPResult with minimizer, multipliers, objective, and status
  */
@@ -903,7 +944,7 @@ template<size_t NV, size_t NI, typename T = double>
 
     const auto L_opt = mat::cholesky(H);
     if (!L_opt) {
-        result.status = QPStatus::NotPositiveDefinite;
+        result.status = detail::factor_failure(H);
         return result;
     }
 
@@ -938,7 +979,7 @@ template<size_t NV, size_t NI, typename T = double>
  * @param H               Hessian (NV × NV, symmetric positive definite)
  * @param f               Linear cost term (NV)
  * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped
+ * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped; a NaN or ±Inf one refuses the solve (NonFinite)
  * @param Aeq             Equality constraint matrix (NE × NV)
  * @param beq             Equality values (NE)
  * @param max_iterations  Active-set change budget
@@ -1038,7 +1079,7 @@ public:
             const auto L_opt = mat::cholesky(H);
             if (!L_opt) {
                 QPResult<NV, NI, T> failed{};
-                failed.status = QPStatus::NotPositiveDefinite;
+                failed.status = detail::factor_failure(H);
                 return failed;
             }
             L_ = L_opt.value();
@@ -1098,7 +1139,8 @@ private:
  *
  * eps_infeasible is relative: each infeasibility certificate test compares a
  * residual with the magnitude of the terms that form it (see AdmmSolver). Its
- * default √ε keeps half the digits of T.
+ * default √ε keeps half the digits of T. A setting that is not finite refuses every solve
+ * (NonFinite).
  */
 template<typename T = double>
 struct AdmmSettings {
@@ -1198,11 +1240,11 @@ public:
         constexpr T skip_threshold = big / T{4};
 
         QPResult<NV, NI, T> result{};
-        for (size_t i = 0; i < NI; ++i) {
-            if (!damp::isfinite(b(i))) {
-                result.status = QPStatus::NonFinite; // a NaN bound is no sentinel; -ffast-math would drop its row
-                return result;
-            }
+        if (!detail::all_finite(b) || !settings_finite()) {
+            // A NaN bound is no sentinel, and -ffast-math would drop its row; a NaN tolerance
+            // could pass the convergence test on the first iterate.
+            result.status = QPStatus::NonFinite;
+            return result;
         }
 
         if (!factored_) {
@@ -1221,7 +1263,7 @@ public:
             }
             const auto L_opt = mat::cholesky(K);
             if (!L_opt) {
-                result.status = QPStatus::NotPositiveDefinite;
+                result.status = detail::factor_failure(K); // NonFinite for a NaN or ±Inf in H or A
                 return result;
             }
             L_ = L_opt.value();
@@ -1322,13 +1364,17 @@ public:
             }
         }
 
+        result.iterations = it;
+        result.status = status;
+        result.success = (status == QPStatus::Success);
+        if (status == QPStatus::NonFinite) {
+            clear_iterates(); // non-finite iterates are no warm start, and no solution: x, λ and the objective zero
+            return result;
+        }
         result.x = x_;
         for (size_t i = 0; i < NI; ++i) {
             result.lambda(i) = (y_(i) > T{0}) ? y_(i) : T{0};
         }
-        result.iterations = it;
-        result.status = status;
-        result.success = (status == QPStatus::Success);
         T obj = T{0};
         for (size_t r = 0; r < NV; ++r) {
             T hx = T{0};
@@ -1338,8 +1384,8 @@ public:
             obj += x_(r) * (static_cast<T>(0.5) * hx + f(r));
         }
         result.objective = obj;
-        if (status == QPStatus::Infeasible || status == QPStatus::Unbounded || status == QPStatus::NonFinite) {
-            clear_iterates(); // diverging or non-finite iterates are no warm start for the next call
+        if (status == QPStatus::Infeasible || status == QPStatus::Unbounded) {
+            clear_iterates(); // diverging iterates are no warm start for the next call
         }
         return result;
     }
@@ -1355,6 +1401,12 @@ private:
         x_ = ColVec<NV, T>{};
         z_ = ColVec<NI, T>{};
         y_ = ColVec<NI, T>{};
+    }
+
+    /** @brief Every setting finite, read from its bits: ρ, σ and α reach K, the tolerances every test. */
+    [[nodiscard]] constexpr bool settings_finite() const {
+        return damp::isfinite(settings_.rho) && damp::isfinite(settings_.sigma) && damp::isfinite(settings_.alpha)
+            && damp::isfinite(settings_.eps_abs) && damp::isfinite(settings_.eps_rel) && damp::isfinite(settings_.eps_infeasible);
     }
 
     /**
@@ -1509,7 +1561,7 @@ template<size_t NV, size_t NI, typename T = double>
  * @param H               Hessian (NV × NV, symmetric positive definite)
  * @param f               Linear cost term (NV)
  * @param A               Inequality constraint matrix (NI × NV), rows aᵢᵀx ≤ bᵢ
- * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped
+ * @param b               Inequality bounds; sentinel rows (≥ max/4) are skipped; a NaN or ±Inf one refuses the solve (NonFinite)
  * @param max_iterations  Newton-step budget (default 50)
  * @return QPResult with minimizer, multipliers, objective, and status
  */
@@ -1545,7 +1597,7 @@ template<size_t NV, size_t NI, typename T = double>
 
     const auto L_opt = mat::cholesky(H);
     if (!L_opt) {
-        result.status = QPStatus::NotPositiveDefinite;
+        result.status = detail::factor_failure(H);
         return result;
     }
     ColVec<NV, T> x = -mat::backward_substitute_transpose(L_opt.value(), mat::forward_substitute(L_opt.value(), f));
@@ -1593,6 +1645,7 @@ template<size_t NV, size_t NI, typename T = double>
         ColVec<NV, T> r_d = f;
         bool          dual_ok = true;
         T             gap_scale = T{0}; // magnitude of the objective and of λᵀ(b − Ax)
+        T             r_sum = T{0};     // Σ|r_d| + Σ|r_p| + μ: carries a NaN that the maxima and tests below may drop
         for (size_t v = 0; v < NV; ++v) {
             T mag = damp::abs(f(v));
             T hx = T{0};
@@ -1608,6 +1661,7 @@ template<size_t NV, size_t NI, typename T = double>
                 }
             }
             dual_ok = dual_ok && (damp::abs(r_d(v)) <= tol * mag);
+            r_sum += damp::abs(r_d(v));
             gap_scale += damp::abs(x(v) * hx) + damp::abs(f(v) * x(v));
         }
         ColVec<NI, T> r_p{};
@@ -1625,11 +1679,16 @@ template<size_t NV, size_t NI, typename T = double>
             }
             r_p(i) = ax + s(i) - b(i);
             primal_ok = primal_ok && (damp::abs(r_p(i)) <= tol * mag);
+            r_sum += damp::abs(r_p(i));
             gap_scale += lam(i) * mag; // λᵢ(|bᵢ| + |aᵢᵀx| + sᵢ) bounds the gap term λᵢsᵢ
             mu += s(i) * lam(i);
         }
         mu /= static_cast<T>(m);
 
+        if (!damp::isfinite(r_sum + mu)) {
+            result.status = QPStatus::NonFinite; // a non-finite row of A, or an iterate: the tests below could read it as converged
+            break;
+        }
         if (dual_ok && primal_ok && (static_cast<T>(m) * mu <= tol * gap_scale)) {
             result.status = QPStatus::Success;
             result.success = true;
@@ -1711,11 +1770,11 @@ template<size_t NV, size_t NI, typename T = double>
         result.iterations = it + 1;
     }
 
-    for (size_t v = 0; v < NV; ++v) {
-        if (!damp::isfinite(x(v))) {
-            result.status = QPStatus::NonFinite; // a non-finite row of A
-            result.success = false;
-        }
+    if (result.status == QPStatus::NonFinite || !detail::all_finite(x)) {
+        QPResult<NV, NI, T> refused{}; // no solution: x, λ and the objective zero
+        refused.status = QPStatus::NonFinite;
+        refused.iterations = result.iterations;
+        return refused;
     }
     result.x = x;
     for (size_t i = 0; i < NI; ++i) {
@@ -1792,7 +1851,7 @@ struct InteriorPointSolver {
  * @param integer_tol Distance from an integer treated as integral, plus 8·(NV+1)·ε of the
  *                    value (the relaxation's roundoff at that magnitude), capped at 0.25
  * @return QPResult over the original variables (lambda reports the incumbent's
- *         relaxation multipliers for the original NI rows); NonFinite for non-finite data
+ *         relaxation multipliers for the original NI rows); NonFinite for non-finite data or integer_tol
  */
 template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
     requires damp::is_floating_point_v<T>
@@ -1816,6 +1875,10 @@ template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
     };
 
     QPResult<NV, NI, T> result{};
+    if (!damp::isfinite(integer_tol)) {
+        result.status = QPStatus::NonFinite; // a NaN tolerance could read every relaxation as integral
+        return result;
+    }
 
     //! The search runs about x₀, the root relaxation rounded on the integer variables: each
     //! relaxation then sees an integer bound at the scale of its offset from x₀ rather than of x.
