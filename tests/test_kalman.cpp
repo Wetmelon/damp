@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -22,8 +21,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 TEST_CASE("Kalman predict/update 1D") {
     StateSpace<1, 1, 1, double, 1, 1> sys{};
@@ -683,8 +685,7 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
     //! predictor x̂ = A x̂ + B u would run on it.
     // A run-time NaN, as a model computed on the board would carry: a literal one is a value -ffinite-math-only
     // assumes away, and once the design inlines into this test GCC drops it before the check.
-    volatile double zero = 0.0;
-    const double    nan = zero / zero;
+    const double nan = runtime_nan();
     for (int entry = 0; entry < 3; ++entry) {
         auto bad = detectable;
         if (entry == 0) {
@@ -858,7 +859,7 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
     CHECK_FALSE(twice.success);
     CHECK(twice.status == design::DesignStatus::invalid_sample_time);
 
-    for (const double bad : {0.0, -0.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    for (const double bad : {0.0, -0.1, runtime_nan(), runtime_inf()}) {
         const auto refused = design::kalman(sys, bad, design::KalmanNoise{.process = Qc, .measurement = Rc});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
@@ -869,13 +870,13 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
 
     //! The plant takes discretize's status: a non-finite entry, or a model past the range of T.
     auto bad = sys;
-    bad.B(1, 0) = std::numeric_limits<double>::quiet_NaN();
+    bad.B(1, 0) = runtime_nan();
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
-    bad.G(1, 0) = std::numeric_limits<double>::quiet_NaN();
+    bad.G(1, 0) = runtime_nan();
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
-    bad.C(0, 0) = std::numeric_limits<double>::quiet_NaN(); // not sampled: refused before the DARE
+    bad.C(0, 0) = runtime_nan(); // not sampled: refused before the DARE
     CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
     bad.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}};
@@ -905,12 +906,11 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{}, late).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{}, late).M);
 
     //! A non-finite entry in the plant is refused on this path too.
-    volatile double zero = 0.0; // a run-time NaN (see the status test above)
-    auto            bad = bare_d;
-    bad.B(1, 0) = zero / zero;
+    auto bad = bare_d;
+    bad.B(1, 0) = runtime_nan(); // a run-time NaN (see the status test above)
     CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
     bad = bare_d;
-    bad.D(0, 0) = zero / zero;
+    bad.D(0, 0) = runtime_nan();
     CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
 
     //! A plant that declares its noise inputs keeps them: one process input, as written.

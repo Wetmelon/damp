@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <type_traits>
 
 #include "damp/backend.hpp"
@@ -42,9 +41,11 @@
 #include "damp/systems/state_space.hpp"
 #include "delay_state_form.hpp"
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 using damp::test::within_ulps;
 
 namespace {
@@ -314,7 +315,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
 
     TEST_CASE("a non-finite CustomDisturbance::Bd is refused, on a continuous plant and on a discrete one") {
         //! It returned success with a NaN target_d: the target has no filter to refuse it.
-        const design::CustomDisturbance bad{.Bd = Matrix<2, 1>{{0.0}, {std::numeric_limits<double>::quiet_NaN()}}};
+        const design::CustomDisturbance bad{.Bd = Matrix<2, 1>{{0.0}, {runtime_nan()}}};
         const auto                      continuous = design::steady_state_target(mass_spring(), kTs, bad);
         CHECK_FALSE(continuous.success);
         CHECK(continuous.status == design::DesignStatus::bad_weights);
@@ -326,8 +327,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
 
     TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with bad_weights by every filter design, as by the target") {
         //! steady_state_target said bad_weights; the filter designs said whatever the NaN met first.
-        volatile double                            zero = 0.0;
-        const double                               nan = zero / zero; // at run time, so the guard is not folded
+        const double                               nan = runtime_nan(); // at run time, so the guard is not folded
         const design::CustomDisturbance            bad_bd{.Bd = Matrix<2, 1>{{0.0}, {nan}}, .Cd = Matrix<1, 1>{{0.0}}};
         const design::CustomDisturbance            bad_cd{.Bd = Matrix<2, 1>{{0.0}, {1.0}}, .Cd = Matrix<1, 1>{{nan}}};
         const design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 0.1};
@@ -345,7 +345,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
     TEST_CASE("a discrete plant with a non-finite entry is refused, as a continuous one is") {
         //! The discrete plant skipped discretize's check: a NaN A gave success with a finite target,
         //! a NaN B came back singular.
-        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double nan = runtime_nan();
         auto         nan_a = plant_d();
         nan_a.A(0, 0) = nan;
         CHECK(design::steady_state_target(nan_a, design::InputDisturbance{}).status == design::DesignStatus::bad_weights);
