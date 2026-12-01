@@ -5,7 +5,7 @@
 
 /**
  * @file test_offset_free_mpc.cpp
- * @brief Offset-free MPC: design::mpc with a KalmanNoise and a disturbance spec with KalmanNoise and a disturbance spec, run as OFMPC from the
+ * @brief Offset-free MPC: design::mpc with a KalmanNoise and a disturbance model, run as OFMPC from the
  *        output measurement alone.
  */
 
@@ -133,7 +133,7 @@ TEST_CASE("the disturbance limit clamps OFMPC's disturbance estimate, and moves 
     CHECK(controller.estimator.disturbance_estimate()(0) == doctest::Approx(0.05).epsilon(1e-12));
 }
 
-TEST_CASE("OutputLimits index the plant's outputs; a disturbance spec's list is the outputs r holds") {
+TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is the outputs r holds") {
     //! Three readings (two positions and the first axis's speed), the positions held offset-free:
     //! InputDisturbance{{0, 2}} holds readings 0 and 2 at r, and the QP weighs and bounds every
     //! reading, so OutputLimits' index 2 is reading 2. Before the weights covered every output they
@@ -343,7 +343,7 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     const auto refused = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::InputDisturbance{});
     CHECK_FALSE(refused.success);
     CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-    const auto refused_model = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::DisturbanceModel{.Bd = continuous.B});
+    const auto refused_model = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::CustomDisturbance{.Bd = continuous.B});
     CHECK_FALSE(refused_model.success);
     CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
@@ -492,8 +492,8 @@ design::MPCWeights<1, 3> load_weights() {
 
 
 /// The load force where it acts, felt by the accelerometer; the load position (row 2) held.
-design::DisturbanceModel<4, 3, 1, 1> load_force_model(const CompliantDrive& plant) {
-    return design::DisturbanceModel{.Bd = plant.G_load, .Cd = plant.Cd_load, .outputs = {2}};
+design::CustomDisturbance<4, 3, 1, 1> load_force_model(const CompliantDrive& plant) {
+    return design::CustomDisturbance{.Bd = plant.G_load, .Cd = plant.Cd_load, .outputs = {2}};
 }
 
 /// The estimator's noise on the drive: the encoder exact, the accelerometer noisy, the load position unread.
@@ -598,7 +598,7 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
 
 TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = y") {
     const auto by_spec = offset_free<10, 4>(move_weight(0.05));
-    const auto by_model = design::mpc<10, 4>(double_integrator, move_weight(0.05), kUnitNoise, design::DisturbanceModel{.Bd = double_integrator.B});
+    const auto by_model = design::mpc<10, 4>(double_integrator, move_weight(0.05), kUnitNoise, design::CustomDisturbance{.Bd = double_integrator.B});
     static_assert(std::is_same_v<decltype(by_spec), decltype(by_model)>);
     REQUIRE(by_spec.success);
     REQUIRE(by_model.success);
@@ -610,8 +610,8 @@ TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = 
 TEST_CASE("offset-free MPC rejects an undetectable or unsupported general disturbance model") {
     // Two disturbances that both enter exactly as the input does: the sensors cannot tell
     // them apart (rank [A−I, Bd; C, Cd] < NX + ND).
-    const CompliantDrive                 plant;
-    design::DisturbanceModel<4, 3, 2, 1> twins{.outputs = {2}};
+    const CompliantDrive                  plant;
+    design::CustomDisturbance<4, 3, 2, 1> twins{.outputs = {2}};
     twins.Bd.block<4, 1>(0, 0) = plant.sys.B;
     twins.Bd.block<4, 1>(0, 1) = plant.sys.B;
     const auto twins_art = design::mpc<10, 4>(plant.sys, load_weights(), design::KalmanNoise<4, 3, double, 2>{}, twins);

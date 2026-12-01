@@ -12,10 +12,12 @@
 #include <vector>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/state_feedback.hpp"
+#include "damp/design/input_limits.hpp"
 #include "damp/design/minreal.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
@@ -28,6 +30,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -827,6 +830,47 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(from_dlqr.K(0, 1) == doctest::Approx(lqr_result.K(0, 1)));
         const auto from_care = matlab::lqgreg(kf_result, design::continuous_lqr(sys.A, sys.B, Q_lqr, R_lqr));
         CHECK(from_care.status == design::DesignStatus::invalid_sample_time);
+        auto mismatched = lqr_result;
+        mismatched.Ts = 2.0 * sys.Ts;
+        CHECK(matlab::lqgreg(kf_result, mismatched).status == design::DesignStatus::invalid_sample_time);
+    }
+
+    TEST_CASE("lqgreg(kest, k) is design::state_feedback with the noise: the same design and commands") {
+        constexpr StateSpace sys{
+            .A = Matrix{{1.0, 0.1}, {0.0, 1.0}},
+            .B = Matrix{{0.005}, {0.1}},
+            .C = Matrix{{1.0, 0.0}},
+            .G = Matrix<2, 2>::identity(),
+            .H = Matrix<1, 1>::identity(),
+            .Ts = 0.1,
+        };
+        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        constexpr design::InputLimits      bound{.lower = {-2.0}, .upper = {2.0}};
+
+        constexpr auto one = design::state_feedback(sys, w, bound, noise);
+        constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
+        static_assert(std::is_same_v<decltype(one), decltype(halves)>);
+        static_assert(halves.success && halves.Ts == one.Ts && halves.K == one.K && halves.S == one.S && halves.kalman.M == one.kalman.M);
+        static_assert(halves.limits.input.upper(0) == 2.0); // the regulator's limits
+        LQG    a{one};
+        LQG    b{halves};
+        double y = 1.0;
+        for (int k = 0; k < 200; ++k) {
+            const double u = a.step(ColVec{y})(0);
+            CHECK(b.step(ColVec{y})(0) == u);
+            y = (0.95 * y) + (0.01 * u);
+        }
+
+        //! The first failure is kept: a box edited by hand, then the filter's.
+        auto edited = design::state_feedback(sys, w, bound);
+        edited.limits.input = Bounds<1>{.lower = 1.0, .upper = -1.0};
+        const auto refused = matlab::lqgreg(design::kalman(sys, noise), edited);
+        CHECK(refused.status == design::DesignStatus::invalid_parameter);
+        CHECK(refused.limits.input.upper(0) == damp::numeric_limits<double>::max());
+        auto blind = sys;
+        blind.C = Matrix{{0.0, 1.0}}; // the position unobserved
+        CHECK(matlab::lqgreg(design::kalman(blind, noise), design::state_feedback(blind, w)).status == design::DesignStatus::not_detectable);
     }
 
     // Test compile-time design (consteval)

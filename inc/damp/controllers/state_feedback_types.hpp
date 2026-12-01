@@ -330,7 +330,7 @@ struct IntegralDesign {
  * | Member | What it is | Present |
  * | --- | --- | --- |
  * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles), the closed-loop poles | always |
- * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NRU > 0) and on ξ (NI > 0) | always, and as noted |
+ * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NID > 0) and on ξ (NI > 0) | always, and as noted |
  * | success, status, Ts | ok or why not; the law's sample time | always |
  * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (ND > 0, unbounded: the runtime's) | always, default unbounded, the demand limit off |
  * | kalman | the Kalman filter (design::kalman's result), or the filter placed at ObserverPoles in its shape | lqg, lqgi, oflqg |
@@ -345,7 +345,7 @@ struct IntegralDesign {
  * it has no target_r. The filter takes d as a known input after u: its model's B is [B, B_d].
  *
  * A design on a plant whose input arrives late (an InputDelay) is on the law's model
- * [x; v(k−1); …; v(k−NRU)]: K, S, e, the integrated outputs, the filter's model and the target
+ * [x; v(k−1); …; v(k−NID)]: K, S, e, the integrated outputs, the filter's model and the target
  * cover the delay states. A measured-state runtime holds them, a filter carries them.
  *
  * @tparam NX     Plant states
@@ -353,21 +353,21 @@ struct IntegralDesign {
  * @tparam NY     Measured outputs (NX for a law without integrators or estimator)
  * @tparam Kalman The filter's design: KalmanResult, or NoEstimator for a measured state
  * @tparam NZ     Controlled outputs of the target (0: none)
- * @tparam NRU    Delay states per input, the commands still on their way: NRU·NU states after the plant's (0: none)
+ * @tparam NID    Delay states per input, the commands still on their way: NID·NU states after the plant's (0: none)
  * @tparam NM     Measured-disturbance inputs (MeasuredDisturbance; 0: none)
  * @tparam NDU    Inputs with a move limit: NU with an InputRateLimits (0: none)
  * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Kalman = NoEstimator, size_t NZ = 0, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Kalman = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
 struct [[nodiscard]] StateFeedbackResult {
     using Filter = ::damp::detail::estimator_traits<::damp::detail::runtime_estimator_t<Kalman, T>>;
     static constexpr bool   kEstimated = Filter::present;         ///< A Kalman filter estimates the state
     static constexpr bool   kIntegral = NI > 0;                   ///< The law has integral action
     static constexpr bool   kTarget = (NZ > 0) || (NM > 0);       ///< The law has a steady-state target: held outputs, or a measured disturbance
     static constexpr bool   kHandover = HO;                       ///< The law fades the mismatch after a track (Handover)
-    static constexpr size_t NXL = NX + (NRU * NU);                ///< The law's model: the plant, then its delay states
+    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its delay states
     static constexpr size_t NK = NXL + NI;                        ///< The gain's state: the law's model and the integrators
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
@@ -396,13 +396,13 @@ struct [[nodiscard]] StateFeedbackResult {
     [[nodiscard]] constexpr Matrix<NU, NX, T> state_gain() const { return K.template block<NU, NX>(0, 0).to_matrix(); }
 
     /**
-     * @brief K's columns on the delay states v(k−1) … v(k−NRU) of a plant whose input arrives late
-     *        (an InputDelay): the commands sent that have not reached it yet (NU × NRU·NU; NRU > 0).
+     * @brief K's columns on the delay states v(k−1) … v(k−NID) of a plant whose input arrives late
+     *        (an InputDelay): the commands sent that have not reached it yet (NU × NID·NU; NID > 0).
      */
-    [[nodiscard]] constexpr Matrix<NU, NRU * NU, T> delay_gain() const
-        requires(NRU > 0)
+    [[nodiscard]] constexpr Matrix<NU, NID * NU, T> delay_gain() const
+        requires(NID > 0)
     {
-        return K.template block<NU, NRU * NU>(0, NX).to_matrix();
+        return K.template block<NU, NID * NU>(0, NX).to_matrix();
     }
 
     /** @brief K's columns on the integrators ξ (NU × NI; NI > 0). */
@@ -415,7 +415,7 @@ struct [[nodiscard]] StateFeedbackResult {
     /** @brief The same design in the scalar @p U: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Kalman::template as_t<U>, NZ, NRU, NM, NDU, HO>;
+        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Kalman::template as_t<U>, NZ, NID, NM, NDU, HO>;
         Out out{K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), kalman.template as<U>()};
         if constexpr (NI > 0) {
             out.integral = integral.template as<U>();
@@ -613,8 +613,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>> : damp::true_type {};
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
+struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

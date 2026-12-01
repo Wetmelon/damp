@@ -40,7 +40,7 @@ struct InputRateLimits {};     ///< InputRateLimits: the move's limits
 struct DemandLimit {};         ///< DemandLimit: what an LQ gain's outer terms ask of a state
 struct IntegralAction {};      ///< IntegralAction: integrators on r − y
 struct TrackedOutputs {};      ///< TrackedOutputs: the outputs the target holds at r
-struct Disturbance {};         ///< A disturbance spec: InputDisturbance, OutputDisturbance, PlantDisturbance, DisturbanceModel (or NoDisturbance)
+struct Disturbance {};         ///< A disturbance model: InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance (or NoDisturbance)
 struct MeasuredDisturbance {}; ///< MeasuredDisturbance: a disturbance read each tick
 struct KalmanNoise {};         ///< KalmanNoise: a Kalman filter's noise
 struct ObserverPoles {};       ///< ObserverPoles: a placed filter's poles

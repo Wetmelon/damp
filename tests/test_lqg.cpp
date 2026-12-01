@@ -210,20 +210,20 @@ TEST_SUITE("LQG") {
         CHECK(rf.kalman.M(0, 0) == doctest::Approx(static_cast<float>(result.kalman.M(0, 0))));
     }
 
-    TEST_CASE("lqgreg combines independent Kalman and LQR designs") {
-        const auto sys = make_plant();
-        const auto kf = design::kalman(sys, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1});
-        const auto lqr = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
+    TEST_CASE("an LQG design is its halves: the regulator's gain and design::kalman's filter") {
+        const auto                sys = make_plant();
+        const design::KalmanNoise noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        const auto                kf = design::kalman(sys, noise);
+        const auto                lqr = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
         REQUIRE(kf.success);
         REQUIRE(lqr.success);
 
-        const auto combined = design::lqg_from_parts(kf, lqr);
-        CHECK(combined.success);
-        CHECK(combined.status == design::DesignStatus::ok);
-        // The combined result reuses the inputs verbatim.
-        CHECK(combined.K(0, 0) == lqr.K(0, 0));
-        CHECK(combined.kalman.M(0, 0) == kf.M(0, 0));
-        CHECK(combined.Ts == kf.sys.Ts);
+        const auto lqg = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, noise);
+        CHECK(lqg.success);
+        CHECK(lqg.status == design::DesignStatus::ok);
+        CHECK(lqg.K == lqr.K);
+        CHECK(lqg.kalman.M == kf.M);
+        CHECK(lqg.Ts == kf.sys.Ts);
     }
 
     TEST_CASE("LQG uses designed steady-state L (not time-varying P)") {
@@ -404,7 +404,6 @@ TEST_SUITE("LQG status") {
         CHECK_FALSE(undetectable.is_stable()); // a failed design reports no stable closed loop, even when its gain half succeeded
         CHECK_FALSE(undetectable.success);
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
-        CHECK(design::lqg_from_parts(undetectable.kalman, design::state_feedback(blind, {.Q = Matrix<2, 2>::identity(), .R = 1.0})).status == design::DesignStatus::not_detectable);
 
         constexpr auto ok = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
         static_assert(ok.success && ok.status == design::DesignStatus::ok && ok.Ts == 0.1);
@@ -453,35 +452,5 @@ TEST_SUITE("LQG status") {
         CHECK(twice.status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(continuous, 0.0, w, noise).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(continuous, -Ts, w, noise).status == design::DesignStatus::invalid_sample_time);
-    }
-
-    TEST_CASE("lqg_from_parts refuses a continuous LQR or a Ts mismatch") {
-        const auto sys = make_plant();
-        const auto kf = design::kalman(sys, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1});
-        const auto lqr_d = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 1.0});
-        REQUIRE(kf.success);
-        REQUIRE(lqr_d.success);
-
-        const auto ok = design::lqg_from_parts(kf, lqr_d);
-        CHECK(ok.success);
-        CHECK(ok.status == design::DesignStatus::ok);
-
-        constexpr StateSpace continuous{
-            .A = Matrix{{0.0, 1.0}, {0.0, 0.0}},
-            .B = Matrix{{0.0}, {1.0}},
-            .C = Matrix{{1.0, 0.0}},
-        };
-        const auto lqr_c = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0});
-        REQUIRE(lqr_c.success); // CARE can succeed; LQG still cannot take it
-        CHECK(lqr_c.Ts == 0.0);
-        const auto refused_c = design::lqg_from_parts(kf, lqr_c);
-        CHECK_FALSE(refused_c.success);
-        CHECK(refused_c.status == design::DesignStatus::invalid_sample_time);
-
-        auto lqr_mis = lqr_d;
-        lqr_mis.Ts = sys.Ts * 2.0;
-        const auto refused_m = design::lqg_from_parts(kf, lqr_mis);
-        CHECK_FALSE(refused_m.success);
-        CHECK(refused_m.status == design::DesignStatus::invalid_sample_time);
     }
 }

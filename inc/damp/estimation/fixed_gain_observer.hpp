@@ -292,7 +292,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * pairs), singular if C (or C A, on a numerically singular A) is rank-deficient.
  *
  * The bare observer gain. A filter placed the same way on the model design::kalman builds (the
- * delay states and a disturbance spec's states included) is design::observer(sys, [Ts,] {p, …},
+ * delay states and a disturbance model's states included) is design::observer(sys, [Ts,] {p, …},
  * opts…), and a law's is ObserverPoles{…} among design::state_feedback's or design::mpc's options,
  * in place of a KalmanNoise.
  *

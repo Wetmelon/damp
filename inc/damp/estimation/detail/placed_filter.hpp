@@ -43,7 +43,7 @@ template<size_t kPolesExpected, size_t kPolesGiven>
 consteval bool observer_pole_count() {
     static_assert(
         kPolesExpected == kPolesGiven,
-        "ObserverPoles lists one pole per plant state and per state of the disturbance spec (the comparison: that count == the poles listed). "
+        "ObserverPoles lists one pole per plant state and per state of the disturbance model (the comparison: that count == the poles listed). "
         "The delay states of an InputDelay and an OutputDelay take theirs at 0."
     );
     return kPolesExpected == kPolesGiven;
@@ -69,7 +69,7 @@ inline constexpr size_t placed_noise_inputs = (ND > 0) ? ((D == Domain::plant) ?
  * @brief The filter's model a design on @p sys with @p spec and @p delay estimates on, as
  *        kalman_design builds it: the plant, its delay states, then the disturbance's, with the noise
  *        inputs G the Kalman design gives it (none of the noise is read here). On readings that
- *        arrive late, a spec's d reaches each as it was when the reading was taken (on_late_readings).
+ *        arrive late, a disturbance model's d reaches each as it was when the reading was taken (on_late_readings).
  */
 template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto placed_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay) {

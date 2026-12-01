@@ -51,8 +51,8 @@ namespace design {
  *
  * The target is the model's: x* = Nₓ·r, u* = Nᵤ·r. A model error or a constant disturbance
  * leaves an offset; integral action (lqi, lqgi) or a disturbance model (oflqg, an offset-free
- * mpc, whose spec's outputs are the held ones) removes it. An MPC's QP still weighs every output,
- * those it does not list toward C·x*. Beside a disturbance spec it does not compile: the spec's
+ * mpc, whose model's outputs are the held ones) removes it. An MPC's QP still weighs every output,
+ * those it does not list toward C·x*. Beside a disturbance model it does not compile: the model's
  * .outputs are the held ones. Nor does a list longer than the plant's inputs, or TrackedOutputs{}
  * on a plant with more outputs than inputs: a steady state holds at most one output per input.
  *
@@ -85,7 +85,7 @@ struct TrackedOutputs<0> {
  * gives the (x_t, u_t) the law holds under that d.
  *
  * @tparam NX States of the filter's model before the disturbance (the plant)
- * @tparam ND Disturbance columns: the spec's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
+ * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
  * @tparam NZ Controlled outputs (the listed measured outputs, or all of them)
  */
 template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = double>
@@ -110,7 +110,7 @@ struct [[nodiscard]] SteadyStateTargetResult {
 
 namespace detail {
 
-/** @brief The outputs a disturbance spec or TrackedOutputs lists, as an array: none when it lists none (every output). */
+/** @brief The outputs a disturbance model or TrackedOutputs lists, as an array: none when it lists none (every output). */
 template<typename Spec>
 [[nodiscard]] constexpr auto listed_outputs(const Spec& spec) {
     if constexpr (ListsOutputs<Spec>) {
@@ -126,7 +126,7 @@ template<typename Spec>
     }
 }
 
-/** @brief Whether a design's options name its held outputs in one place: no TrackedOutputs beside a disturbance spec, whose .outputs are the held ones. */
+/** @brief Whether a design's options name its held outputs in one place: no TrackedOutputs beside a disturbance model, whose .outputs are the held ones. */
 template<typename... Opts>
 inline constexpr bool held_in_one_place = (option_count<kind::TrackedOutputs, Opts...> == 0) || !(DisturbanceSpec<Opts> || ...);
 
@@ -135,7 +135,7 @@ template<typename Spec, size_t NY>
 inline constexpr size_t target_outputs = (outputs_listed<Spec> == 0) ? NY : outputs_listed<Spec>;
 
 /**
- * @brief The outputs a target under @p Aim (target_spec_of) holds at r: those a disturbance spec or
+ * @brief The outputs a target under @p Aim (target_spec_of) holds at r: those a disturbance model or
  *        a TrackedOutputs lists, every output when it lists none; none for a regulator
  *        (NoDisturbance), which takes no r.
  */
@@ -144,7 +144,7 @@ inline constexpr size_t reference_outputs = damp::is_same_v<Aim, NoDisturbance> 
 
 /**
  * @brief How many outputs the target of a design with @p Opts holds, at r or at 0: those a
- *        disturbance spec lists, else those a TrackedOutputs lists, every one of the NY when its
+ *        disturbance model lists, else those a TrackedOutputs lists, every one of the NY when its
  *        list is empty; with neither the design is a regulator, whose target under a
  *        MeasuredDisturbance holds every output at 0, or an LQI's @p NI integrated ones, and
  *        which has none without one.
@@ -167,12 +167,12 @@ consteval size_t held_count() {
 /**
  * @brief The compile-time check of the outputs a design's target holds, the same in every design
  *        with one (design::state_feedback, design::mpc, design::steady_state_target): no
- *        TrackedOutputs beside a disturbance spec, and at most NU outputs held. One TrackedOutputs
+ *        TrackedOutputs beside a disturbance model, and at most NU outputs held. One TrackedOutputs
  *        at most is the design's option set's check.
  *
  * A steady state holds at most one output per input: with more, none holds them all, and the
  * nearest one in least squares holds none of them, so a design that asks for more does not
- * compile and names the outputs it holds. A regulator (no spec, no TrackedOutputs) has a target
+ * compile and names the outputs it holds. A regulator (no disturbance model, no TrackedOutputs) has a target
  * only under a MeasuredDisturbance, which holds every output at 0, or, on an LQI, its @p NI
  * integrated outputs (0: no IntegralAction).
  */
@@ -180,23 +180,23 @@ template<size_t NU, size_t NY, size_t NI, typename... Opts>
 constexpr void check_held_outputs() {
     static_assert(
         held_in_one_place<Opts...>,
-        "A disturbance spec holds the outputs it lists at r: give them as its .outputs, InputDisturbance{{i, ...}} or "
-        "DisturbanceModel{.Bd = ..., .outputs = {i, ...}}, not as TrackedOutputs."
+        "A disturbance model holds the outputs it lists at r: give them as its .outputs, InputDisturbance{{i, ...}} or "
+        "CustomDisturbance{.Bd = ..., .outputs = {i, ...}}, not as TrackedOutputs."
     );
     static_assert(
         held_count<NU, NY, NI, Opts...>() <= NU,
         "No steady state holds more outputs than the plant has inputs: list the ones the target holds, at most one per input, "
-        "TrackedOutputs{{i, ...}} (r = 0 for a regulator under a MeasuredDisturbance) or a disturbance spec's .outputs = {i, ...}; "
+        "TrackedOutputs{{i, ...}} (r = 0 for a regulator under a MeasuredDisturbance) or a disturbance model's .outputs = {i, ...}; "
         "an LQI under a MeasuredDisturbance holds its IntegralAction's .outputs."
     );
 }
 
 /**
- * @brief The spec a target is designed on, from a design's disturbance spec and TrackedOutputs, the
+ * @brief The option a target is designed on, from a design's disturbance model and TrackedOutputs, the
  *        one pick of every design: the disturbance model, which holds the outputs it lists, else
  *        the outputs a TrackedOutputs @p held lists (every output when it lists none), else
  *        NoDisturbance, a regulator, which holds nothing at r. Anything else in either place (a
- *        NoDisturbance, an IntegralAction, an option left out) is not a spec.
+ *        NoDisturbance, an IntegralAction, an option left out) is neither.
  */
 template<typename Spec, typename Held>
 [[nodiscard]] constexpr auto target_spec_of(const Spec& spec, const Held& held) {
@@ -285,7 +285,7 @@ template<size_t NXE, size_t NU, size_t NZ, typename T>
  * @brief The target maps on the filter's model of @p sys under the options (see
  *        steady_state_target), in the plant's time domain (@p D plant) or sampled at @p Ts,
  *        with the delay states of @p delay. @p measured, a measured disturbance's channel on
- *        the same model (measured_channel), adds its NM columns after the spec's: target_d is
+ *        the same model (measured_channel), adds its NM columns after the disturbance model's: target_d is
  *        then [x_t; u_t] per unit [d̂; d], and the measured d reaches no reading directly.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay, size_t NM = 0>
@@ -361,7 +361,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 /**
  * @brief The target held_target returns for the pick @p Aim on the model of a plant of NX states,
  *        NU inputs, NY outputs and NW noise inputs with @p Delay, under NM measured disturbances:
- *        [x_t; u_t] per unit [d̂; d] (the spec's states, then NM), per unit r on the outputs it holds.
+ *        [x_t; u_t] per unit [d̂; d] (the disturbance model's states, then NM), per unit r on the outputs it holds.
  */
 template<typename Aim, size_t NX, size_t NU, size_t NY, size_t NW, typename Delay, size_t NM, typename T>
 using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, disturbance_states<Aim, NU, NY, NW> + NM, reference_outputs<Aim, NY>, T>;
@@ -369,7 +369,7 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
 /**
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
  *        disturbance's channel on the model of @p sys with @p delay: target_design on a
- *        disturbance spec or a TrackedOutputs; a regulator's (NoDisturbance) the steady state
+ *        disturbance model or a TrackedOutputs; a regulator's (NoDisturbance) the steady state
  *        under d that holds every output at 0 (held_at_zero), or none without a measured d, the
  *        target x = 0, u = 0, with no map at all. design::mpc's and design::steady_state_target's;
  *        design::state_feedback's is the same, an LQI holding its integrated outputs at 0.
@@ -410,11 +410,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief steady_state_target on its options, on the model of @p sys with @p delay: held_target on
- *        the outputs the laws hold (target_spec_of: the disturbance spec's, else the
- *        TrackedOutputs', else a regulator's under a MeasuredDisturbance) and, after the spec's
+ *        the outputs the laws hold (target_spec_of: the disturbance model's, else the
+ *        TrackedOutputs', else a regulator's under a MeasuredDisturbance) and, after the disturbance model's
  *        columns, the MeasuredDisturbance's channel on that model (measured_channel), the target
  *        every design with the same options holds. Without one (NM = 0) the channel has no
- *        columns: the spec's target alone. With neither a spec nor a TrackedOutputs nor a
+ *        columns: the target without it. With neither a disturbance model nor a TrackedOutputs nor a
  *        MeasuredDisturbance there is nothing to hold, and it does not compile.
  * @return refused as the model is (a sample time, a delay), else with DesignStatus::bad_weights
  *         for a non-finite B_d
@@ -429,7 +429,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
     static_assert(
         !damp::is_same_v<damp::remove_cvref_t<decltype(spec)>, NoDisturbance> || NM > 0,
-        "steady_state_target holds the outputs a TrackedOutputs or a disturbance spec lists: TrackedOutputs{} for every output, "
+        "steady_state_target holds the outputs a TrackedOutputs or a disturbance model lists: TrackedOutputs{} for every output, "
         "TrackedOutputs{{i, ...}} for some. With neither it is a regulator's, which holds nothing at r: give it a MeasuredDisturbance "
         "for the steady state under d."
     );
@@ -452,21 +452,21 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * Solves, for unit d and r,
  * [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d d; r − C_{d,z} d] on the filter's model of
  * design::kalman with the same options: C_z and D_z are the rows of the measured outputs the
- * laws hold at r, those the disturbance spec lists, else those a TrackedOutputs lists, all of
- * them when the one given lists none; B_d and C_d the spec's channels, C_{d,z} the same rows of
- * C_d (none without a spec: the target from r alone). With neither a spec nor a TrackedOutputs
+ * laws hold at r, those the disturbance model lists, else those a TrackedOutputs lists, all of
+ * them when the one given lists none; B_d and C_d the disturbance model's channels, C_{d,z} the same rows of
+ * C_d (none without one: the target from r alone). With neither a disturbance model nor a TrackedOutputs
  * it is a regulator's target, as design::state_feedback and design::mpc then are: no map of r,
  * and under a MeasuredDisturbance the steady state that holds every output at 0. Without a
  * MeasuredDisturbance too it would hold nothing, and does not compile: TrackedOutputs{} holds
  * every output at r. With NZ = NU the system is square and
  * solved; with NZ < NU, the minimum-norm solution. With NZ > NU no steady state holds every r,
  * and the design does not compile: a plant with more outputs than inputs lists the ones r
- * holds, at most NU, in a TrackedOutputs or the spec's .outputs.
+ * holds, at most NU, in a TrackedOutputs or the disturbance model's .outputs.
  * Offset-free control needs the steady state to exist and the augment detectable
  * (design::kalman checks it).
  *
  * A MeasuredDisturbance{.Bd} among @p opts, a disturbance read each tick, adds its own B_d to
- * the state rows' right side (none to the outputs'), its NM columns after the spec's: target_d
+ * the state rows' right side (none to the outputs'), its NM columns after the disturbance model's: target_d
  * is then [x_t; u_t] per unit [d̂; d], the target design::state_feedback and design::mpc hold
  * with the same options, and a design without one is the type it was.
  *
@@ -474,7 +474,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * NZ < NU and no steady state holds every r (the system is rank deficient); with
  * DesignStatus::bad_weights for a controlled output out of range or listed twice, or a
  * non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d. An option of
- * a kind given twice, a TrackedOutputs beside a disturbance spec, or more held outputs than
+ * a kind given twice, a TrackedOutputs beside a disturbance model, or more held outputs than
  * inputs does not compile, as in design::state_feedback and design::mpc.
  *
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
@@ -483,7 +483,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *      Badgwell, 2002), Journal of Process Control 12(5)
  *
  * @param sys   Discrete-time plant (Ts > 0)
- * @param opts  The model features of the design, in any order: a disturbance spec or a
+ * @param opts  The model features of the design, in any order: a disturbance model or a
  *              TrackedOutputs, a MeasuredDisturbance (one of the three at least; a KalmanNoise is
  *              accepted and ignored)
  * @return SteadyStateTargetResult with the maps and status
@@ -510,7 +510,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @param sys   Continuous plant (sys.Ts = 0)
  * @param Ts    Sampling time of the law [s]
- * @param opts  The model features of the design, in any order: a disturbance spec or a
+ * @param opts  The model features of the design, in any order: a disturbance model or a
  *              TrackedOutputs, a MeasuredDisturbance, an InputDelay, an OutputDelay
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>

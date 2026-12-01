@@ -40,7 +40,7 @@ consteval bool controller_pole_count() {
     static_assert(
         kPolesExpected == kPolesGiven,
         "Poles lists one pole per plant state and per integrator of an IntegralAction (the comparison: that count == the poles listed). "
-        "An InputDelay's delay states take theirs at 0, and a disturbance spec's states none."
+        "An InputDelay's delay states take theirs at 0, and a disturbance model's states none."
     );
     return kPolesExpected == kPolesGiven;
 }
@@ -66,14 +66,14 @@ consteval bool controller_pole_count() {
  */
 template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NP, typename In>
 [[nodiscard]] constexpr Result placed_law_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const PlacedPoles<NP, T>& placed, const Matrix<NI, NY, T>& Ci, const In& delay) {
-    constexpr size_t NRU = input_delay_states<In>;
-    constexpr size_t NXL = NX + (NRU * NU); // the law's model: the plant, then the delay states
+    constexpr size_t NID = input_delay_states<In>;
+    constexpr size_t NXL = NX + (NID * NU); // the law's model: the plant, then the delay states
     constexpr size_t NK = NXL + NI;
-    static_assert(NP + (NRU * NU) == NK, "The poles listed are the plant's and the integrators'.");
+    static_assert(NP + (NID * NU) == NK, "The poles listed are the plant's and the integrators'.");
     if (!finite_poles(placed.poles)) {
         return refused<Result>(DesignStatus::invalid_parameter); // before z = e^{s·Ts} maps −∞ to 0
     }
-    if constexpr ((D == Domain::plant) && NI == 0 && NRU == 0) {
+    if constexpr ((D == Domain::plant) && NI == 0 && NID == 0) {
         if (sys.is_continuous()) {
             const auto gain = place_on(sys, placed.poles); // the continuous gain, for analysis
             Result     out{};
@@ -98,7 +98,7 @@ template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, 
         law.B = im.B;
         out.integral = IntegralDesign<NI, NXL, NU, NY, T>{Ci, Ci * m.law.C, Ci * m.law.D, h};
     }
-    const auto gain = place_on(law, with_deadbeat<NRU * NU, D>(placed.poles, Ts));
+    const auto gain = place_on(law, with_deadbeat<NID * NU, D>(placed.poles, Ts));
     out.K = gain.K;
     out.e = gain.e;
     return set_status(out, gain.status);

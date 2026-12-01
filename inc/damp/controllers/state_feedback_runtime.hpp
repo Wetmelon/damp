@@ -41,7 +41,7 @@ namespace damp {
  * | IntegralAction | LQI | x | the integrated outputs |
  * | KalmanNoise or ObserverPoles | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
  * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
- * | a filter and a disturbance spec | OFLQG | y | the controlled outputs, held through the target under d̂ |
+ * | a filter and a disturbance model | OFLQG | y | the controlled outputs, held through the target under d̂ |
  *
  * A MeasuredDisturbance, an InputDelay, an OutputDelay (with a filter), InputLimits,
  * InputRateLimits, a DemandLimit or a Handover adds to any kind and leaves it that kind. What the
@@ -92,7 +92,7 @@ namespace damp {
  * taken about (x*, u*). With a measured disturbance the target is the steady state under the d
  * the tick takes too, and a filter takes d as a known input after u.
  *
- * A design with an InputDelay (NRU > 0) runs on [x; v(k−1); …; v(k−NRU)]. On the measured state
+ * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID)]. On the measured state
  * update takes the plant state, and the law holds the delay states: predict shifts the input
  * back_calculate recorded (else the last command) into them, so it runs every tick. A filter carries
  * them as states of its model, shifted by its own predict. x_ref is the plant's; the delay states'
@@ -123,20 +123,20 @@ namespace damp {
  * @tparam Est   The filter: a FixedGainObserver, or NoEstimator for a measured state
  * @tparam NZ    Controlled outputs of the steady-state target: the size of r without integrators (0: none)
  * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>) or constants of the type (Law<kRes, T>::Constant)
- * @tparam NRU   Input delay states per input of the law's model, NRU·NU after the plant's (0: none)
+ * @tparam NID   Input delay states per input of the law's model, NID·NU after the plant's (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
-struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO> {
-    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>; ///< The shared implementation
+template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX, typename Est = NoEstimator, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO> {
+    using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< The shared implementation
 
     constexpr StateFeedback() = default;
 
     /** @brief From a gain K on the measured state. */
     constexpr explicit StateFeedback(const Matrix<NU, NX, T>& K_)
-        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NRU == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
+        requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
         : Core(K_) {}
 
     /**
@@ -347,9 +347,9 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
 };
 
 /** @brief StateFeedback law{res}: the sizes, scalar, filter and target of design::state_feedback's result. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO>
-StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>&)
-    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Kalman, T>, NZ, detail::HeldGains, NRU, NM, NDU, HO>;
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
+StateFeedback(const design::StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>&)
+    -> StateFeedback<NX, NU, T, NI, NY, detail::runtime_estimator_t<Kalman, T>, NZ, detail::HeldGains, NID, NM, NDU, HO>;
 
 /** @brief StateFeedback law{K}: the sizes of a gain matrix, on the measured state. */
 template<size_t NU, size_t NX, typename T>
@@ -366,11 +366,11 @@ template<typename Est>
 concept estimates_disturbance = estimator_traits<Est>::ND > 0;
 
 /** @brief Every LQ design runs as StateFeedback: on dense members, or on a store of the design's nonzeros. */
-template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NRU, size_t NM, size_t NDU, bool HO, typename T>
-struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>, T> {
-    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Kalman, T>, NZ, HeldGains, NRU, NM, NDU, HO>; ///< StateFeedback on dense members
+template<size_t NX, size_t NU, typename U, size_t NI, size_t NY, typename Kalman, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, typename T>
+struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Kalman, NZ, NID, NM, NDU, HO>, T> {
+    using type = StateFeedback<NX, NU, T, NI, NY, runtime_estimator_t<Kalman, T>, NZ, HeldGains, NID, NM, NDU, HO>; ///< StateFeedback on dense members
     template<typename Est, typename Store>
-    using on_store = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>; ///< StateFeedback with the filter @p Est on the store @p Store
+    using on_store = StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< StateFeedback with the filter @p Est on the store @p Store
 };
 
 } // namespace detail

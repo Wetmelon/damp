@@ -191,24 +191,24 @@ struct MHELimits {
  * (bound sentinels convert safely); it refuses (singular) a Hessian that does not factor in float.
  *
  * The window is on the model the design is on: the plant, then the delay states of a late reading
- * (OutputDelay), NXW = NX + NRY·NY states at each window sample, which it estimates. The delay
- * states of an InputDelay, the inputs applied over the last NRU periods, are known: the runtime
- * holds them and the window reads them as inputs after u and the measured d, NUW = NU + NM + NRU·NU
+ * (OutputDelay), NXW = NX + NOD·NY states at each window sample, which it estimates. The delay
+ * states of an InputDelay, the inputs applied over the last NID periods, are known: the runtime
+ * holds them and the window reads them as inputs after u and the measured d, NUW = NU + NM + NID·NU
  * in all, so they cost the QP nothing. MHE::state() is the model's state, [x; v; late readings].
  *
  * @tparam NX  Plant states
  * @tparam NU  Plant inputs u
  * @tparam NH  Estimation horizon (the window holds NH + 1 states)
  * @tparam NXC States with bounds (the design's StateLimits; 0: none, no rows)
- * @tparam NRU Input delay states per input (InputDelay<NRU>; 0: none)
- * @tparam NRY Delay states per output of a late reading (OutputDelay<NRY>; 0: none)
+ * @tparam NID Input delay states per input (InputDelay<NID>; 0: none)
+ * @tparam NOD Delay states per output of a late reading (OutputDelay<NOD>; 0: none)
  * @tparam NM  Measured-disturbance inputs after u (MeasuredDisturbance; 0: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T = double, size_t NXC = 0, size_t NRU = 0, size_t NRY = 0, size_t NM = 0>
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename T = double, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0>
 struct [[nodiscard]] MHEResult {
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = MHEResult<NX, NU, NY, NH, U, NXC, NRU, NRY, NM>;
+    using as_t = MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM>;
 
     using scalar = T;                                 ///< The scalar of its matrices
     static constexpr size_t nx = NX;                  ///< Plant states
@@ -216,11 +216,11 @@ struct [[nodiscard]] MHEResult {
     static constexpr size_t ny = NY;                  ///< Outputs
     static constexpr size_t nh = NH;                  ///< Estimation horizon
     static constexpr size_t nxc = NXC;                ///< Bounded states
-    static constexpr size_t nru = NRU;                ///< Input delay states per input
-    static constexpr size_t nry = NRY;                ///< Delay states per output of a late reading
+    static constexpr size_t nid = NID;                ///< Input delay states per input
+    static constexpr size_t nod = NOD;                ///< Delay states per output of a late reading
     static constexpr size_t nm = NM;                  ///< Measured-disturbance inputs
-    static constexpr size_t nxd = NRU * NU;           ///< Input delay states, the inputs applied over the last NRU periods: held by the runtime
-    static constexpr size_t nxw = NX + (NRY * NY);    ///< States the window estimates at each sample: the plant's, then the late readings'
+    static constexpr size_t nxd = NID * NU;           ///< Input delay states, the inputs applied over the last NID periods: held by the runtime
+    static constexpr size_t nxw = NX + (NOD * NY);    ///< States the window estimates at each sample: the plant's, then the late readings'
     static constexpr size_t nxe = nxw + nxd;          ///< The model's states, [x; v; late readings]: what MHE::state() returns
     static constexpr size_t nut = NU + NM;            ///< Inputs the runtime takes, [u; d]
     static constexpr size_t nuw = nut + nxd;          ///< Inputs the window reads: u, d, then the input delay states
@@ -309,8 +309,8 @@ namespace detail {
  *        the listed states' upper rows, then their lower ones, at every window state. The design
  *        writes the first, set_limits each one after.
  */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NRU, size_t NRY, size_t NM>
-constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>& art, const design::MHELimits<NXC, T>& lim) {
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM>
+constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>& art, const design::MHELimits<NXC, T>& lim) {
     constexpr size_t lower_rows = NXC * (NH + 1);
     for (size_t k = 0; k <= NH; ++k) {
         for (size_t j = 0; j < NXC; ++j) {
@@ -885,21 +885,21 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * @tparam NX     Plant states
  * @tparam NU     Plant inputs u; step() and predict() take [u; d], NU + NM
  * @tparam NXC    States with bounds (the design's StateLimits; 0: none, no rows)
- * @tparam NRU    Input delay states per input (InputDelay<NRU>; 0: none)
- * @tparam NRY    Delay states per output of a late reading (OutputDelay<NRY>; 0: none)
+ * @tparam NID    Input delay states per input (InputDelay<NID>; 0: none)
+ * @tparam NOD    Delay states per output of a late reading (OutputDelay<NOD>; 0: none)
  * @tparam NM     Measured-disturbance inputs after u (0: none)
  * @tparam Solver The QP solver (default: the warm-started active set of the design's QP)
  *
  * @see design::mhe, KalmanFilter for the unconstrained equivalent
  */
 template<
-    size_t NX, size_t NU, size_t NY, size_t NH, typename T = float, size_t NXC = 0, size_t NRU = 0, size_t NRY = 0, size_t NM = 0,
+    size_t NX, size_t NU, size_t NY, size_t NH, typename T = float, size_t NXC = 0, size_t NID = 0, size_t NOD = 0, size_t NM = 0,
     typename Solver = design::WarmStartActiveSetSolver<
-        design::MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>::NZ, design::MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>::NI, T>>
+        design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>::NZ, design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>::NI, T>>
     requires damp::is_floating_point_v<T>
 class MHE {
 public:
-    using Result = design::MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>; ///< The design it runs
+    using Result = design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>; ///< The design it runs
     using Limits = design::MHELimits<NXC, T>;                               ///< What limits() returns and set_limits() takes
     static constexpr size_t NV = Result::NV;                                ///< Window states
     static constexpr size_t NZ = Result::NZ;                                ///< QP decision variables
@@ -1374,8 +1374,8 @@ private:
 };
 
 /** @brief Deduce the runtime from its design: MHE estimator{res}; */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NRU, size_t NRY, size_t NM>
-MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>&) -> MHE<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>;
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM>
+MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>&) -> MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM>;
 
 namespace detail {
 
@@ -1384,9 +1384,9 @@ template<typename R, typename T>
 struct mhe_runtime {};
 
 /** @brief design::mhe runs as MHE, its QP data in members (set_limits rewrites it). */
-template<size_t NX, size_t NU, size_t NY, size_t NH, typename U, size_t NXC, size_t NRU, size_t NRY, size_t NM, typename T>
-struct mhe_runtime<design::MHEResult<NX, NU, NY, NH, U, NXC, NRU, NRY, NM>, T> {
-    using type = MHE<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>; ///< The runtime
+template<size_t NX, size_t NU, size_t NY, size_t NH, typename U, size_t NXC, size_t NID, size_t NOD, size_t NM, typename T>
+struct mhe_runtime<design::MHEResult<NX, NU, NY, NH, U, NXC, NID, NOD, NM>, T> {
+    using type = MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM>; ///< The runtime
 };
 
 /** @brief A design::mhe design. */

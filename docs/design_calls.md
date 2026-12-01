@@ -91,7 +91,7 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 | `InvariantSet` | | | ✓ |
 | `QPIterations` | | | ✓ |
 
-5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `DisturbanceModel`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise` or `ObserverPoles`).
+5. `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`, `NoDisturbance` (one kind, `kind::Disturbance`). On `state_feedback` and `mpc` it needs a filter (`KalmanNoise` or `ObserverPoles`).
 6. Accepted and ignored, so the same option pack fits a law and its target.
 7. On the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 8. Listed by `mpc` only to refuse it with its own message: an MPC hands over from the input `track()` holds.
@@ -130,7 +130,7 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `InputDisturbance<NZ>` | [design/disturbance.hpp](../inc/damp/design/disturbance.hpp) | `size_t outputs[NZ]` (none: every measured output held) | d adds to u: B_d = B, C_d = D, one per input |
 | `OutputDisturbance<NZ>` | same | as above | A bias on each reading: B_d = 0, C_d = I, one per output |
 | `PlantDisturbance<NZ>` | same | as above | B_d = G, C_d = H, one per column of G; needs NV == NW (compile) |
-| `DisturbanceModel<NX, NY, ND, NZ, T>` | same | `Matrix<NX, ND> Bd`, `Matrix<NY, ND> Cd` (left out: NY = 0, C_d = 0), `size_t outputs[NZ]` | Sizes and scalar the plant's (compile); not finite: `bad_weights`. B_d in the plant's time domain |
+| `CustomDisturbance<NX, NY, ND, NZ, T>` | same | `Matrix<NX, ND> Bd`, `Matrix<NY, ND> Cd` (left out: NY = 0, C_d = 0), `size_t outputs[NZ]` | Sizes and scalar the plant's (compile); not finite: `bad_weights`. B_d in the plant's time domain |
 | `NoDisturbance` | same | none | The default: the plain filter on x |
 | `MeasuredDisturbance<NX, NM, T>` | same | `Matrix<NX, NM> Bd` | NX rows, the plant's scalar (compile); not finite: `bad_weights`. B_d in the plant's time domain; it enters the plant, not delay states or readings |
 | `KalmanNoise<NW, NV, T, ND>` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) | `process` (I), `measurement` (I), `disturbance` (I) | `process`: covariance per step on a discrete plant, PSD density on a continuous one (Van Loan over Ts). `measurement`: variance per reading, no Ts scaling, either plant. `disturbance`: d's random walk, plant's time domain. As an option its sizes come from its fields (a scalar is 1 × 1), so with a disturbance model it must carry `.disturbance`; as `kalman`'s or `mhe`'s positional argument it is sized from the plant and options, and a field left out is the identity |
@@ -618,7 +618,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 | `DemandLimit{.state, .outer, .lower, .upper}` | Clamps what the gain's outer terms (plant states 0…NX−1, then integrators NX…NX+NI−1) ask of x_state, as a deviation from the reference point. A heuristic: nothing certifies the loop while it binds. `limits.demand` | M ≥ 1 | Bad state, index, repeat or box → `invalid_parameter` |
 | `IntegralAction{.Q, .outputs, .limits, .tracking_time}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range, repeated, or left out with NI < NY → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged` |
 | `TrackedOutputs{{i…}}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
-| Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `DisturbanceModel` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles); the target's statuses |
+| Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `CustomDisturbance` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles); the target's statuses |
 | `MeasuredDisturbance{.Bd}` | The target is the steady state under d; a filter takes d as a known input after u; the runtime takes d after r. The gain is unchanged | Bd NX × NM in the plant's scalar; a regulator with NY > NU needs a `TrackedOutputs` | Bd not finite → `bad_weights`; no unique steady state → `singular` |
 | `KalmanNoise` | The Kalman filter of the plant (G = I, H = I when the plant names none), on the same discretized model; an LQG | One filter | Noise not finite or not PSD → `bad_weights`; `not_detectable`; `not_converged`; innovation covariance singular → `singular` |
 | `ObserverPoles{p…}` | The filter placed, its error poles eig((I − MC)A); count NX + ND | One filter; the count | Not finite → `invalid_parameter`; `not_placeable`; `singular` |
@@ -628,7 +628,7 @@ Accepted kinds: `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`,
 
 #### Output
 
-`StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NRU, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
+`StateFeedbackResult<NX, NU, T, NI, NY, Kalman, NZ, NID, NM, NDU, HO>` (aliases `LQIResult`, `LQGResult`, `LQGIResult`):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -648,7 +648,7 @@ Constants `kEstimated`, `kIntegral`, `kTarget`, `kHandover`.
 
 #### Runtime
 
-`StateFeedback<NX, NU, T = float, NI, NY, Est, NZ, Store, NRU, NM, NDU, HO>`, CTAD from any LQ result; `explicit StateFeedback(K)` for a bare gain on the measured state. Five aliases name the kinds, each refusing another kind's design by its fixed arguments and `requires`:
+`StateFeedback<NX, NU, T = float, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>`, CTAD from any LQ result; `explicit StateFeedback(K)` for a bare gain on the measured state. Five aliases name the kinds, each refusing another kind's design by its fixed arguments and `requires`:
 
 | Alias | Kind |
 | --- | --- |
@@ -672,10 +672,6 @@ m is the plant state (with its input-delay states) on a measured-state law, y th
 - State: `last_command()`, `applied()` (with integrators, a filter or an `InputDelay`), `state_estimate()` (filter), `disturbance_estimate()` (disturbance model option), `getK()` (by value), `valid()`, `reset()`; public members `estimator`, `integral`, `K`, `target`, `tracking_time`. No `gains()`/`set_gains()`.
 - Gains: `gains()`; `[[nodiscard]] bool set_gains(K)` (recomputes the integrators' unwind map from K) and `set_gains(res)` (a redesign of the same shape, its filter included); false, nothing changed, for a failed design, a non-finite entry, an unwind map that cannot be formed, or on the default `Law` a nonzero where the design has an exact 0. `::Constant` has no `set_gains`.
 - `Law<kRes, T>` of a `constexpr` design: K, the integral maps, the target's maps and the demand terms hold only their nonzeros; `::Constant` holds them as constants; `::Dense` is this `StateFeedback` with dense members.
-
-#### Also
-
-- `design::lqg_from_parts(kest, reg)` ([controllers/lqg.hpp](../inc/damp/controllers/lqg.hpp)): an LQG result from a `KalmanResult` and a discrete `StateFeedbackResult` or `LQRResult`. `invalid_sample_time` when `reg` is not discrete or its `Ts` is not the filter's; `invalid_parameter` for limits that are not boxes; copies only `limits.input` and `limits.demand`.
 
 ### `design::steady_state_target`
 
@@ -769,7 +765,7 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 | `InvariantSet<NT_max>{.target_margin}` | The DARE cost and the maximal positively invariant set of the terminal law (Gilbert–Tan, 32 steps), ≤ NT_max rows reserved; the target box tightened by the margin | NT_max ≥ 1; NC = NP; not with `StateLimits` | Margin outside (0, 1) → `invalid_parameter`; set not found, too many facets, empty → `not_converged` |
 | `QPIterations{n}` | The QP's iteration budget; default 10·(NC·NU + 1 + rows + 1) | | n = 0 → `invalid_parameter` |
 | `KalmanNoise` / `ObserverPoles` | A filter on the plant (G = I, H = I when it names none); the runtime takes y | One filter | The filter's statuses (as `kalman`, `observer`) |
-| Disturbance model option | ND estimated channels in the QP model; the target holds the option's `.outputs` at r; with it the design runs as `OFMPC` | Needs a filter; `DisturbanceModel` sizes; held outputs ≤ NU; not with `TrackedOutputs` | The target's statuses |
+| Disturbance model option | ND estimated channels in the QP model; the target holds the option's `.outputs` at r; with it the design runs as `OFMPC` | Needs a filter; `CustomDisturbance` sizes; held outputs ≤ NU; not with `TrackedOutputs` | The target's statuses |
 | `MeasuredDisturbance{.Bd}` | The QP model and the target take d; held over the horizon | Bd NX × NM, plant scalar; a regulator with NY > NU needs `TrackedOutputs` | Bd not finite → `bad_weights` |
 | `TrackedOutputs{{i…}}` | The outputs r holds; the others are weighted toward the target's values | Not with a disturbance model option; held ≤ NU | Index → `bad_weights`; `singular` |
 | `InputDelay<N>{θ}` | N delay states per input; cost integrated across the switch; on the measured state the runtime holds them | `Ts` form only | θ → `invalid_parameter` |
@@ -777,13 +773,13 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 
 #### Output
 
-`MPCResult<Law, Estimator, Target, NRU, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `kalman` (the filter, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
+`MPCResult<Law, Estimator, Target, NID, NH>`: `mpc` (`MPCArtifacts`: the QP data `H`, `F_x`, `F_r`, `F_ut`, `A_con`, `b_bound`, the scalings, `constraints`, `max_qp_iterations`, the terminal `P`, `K_terminal`, `G_terminal`, `n_terminal`, `Ts`, its own `success`/`status`), `kalman` (the filter, or empty), `target`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U). `Ts` is `res.mpc.Ts`; the starting limits are `res.mpc.constraints.limits`, an `MPCLimits<NU, NXC, NYC, T, 0, NDU>{input, input_rate, output, state, disturbance}`.
 
 `design::suggest_mpc_horizon(sys, settle_time_constants = 4)` and `(settling_time, Ts)` give advisory NP and NC.
 
 #### Runtime
 
-`MPC<NX, NU, NY, NP, NC, ND, T = float, Solver, NT_max, NXC, NYC, NRU, NH, NDU, Estimator>`, CTAD from the result (the solver sized to the design's rows). `OFMPC<…>` is the alias that requires a filter estimating a disturbance. The QP is solved by `WarmStartActiveSetSolver` (Goldfarb–Idnani), warm-started from the previous active set and the cached factor of H; a solve that does not finish applies its iterate when it is safe to, else holds the input, and the command is always clamped.
+`MPC<NX, NU, NY, NP, NC, ND, T = float, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>`, CTAD from the result (the solver sized to the design's rows). `OFMPC<…>` is the alias that requires a filter estimating a disturbance. The QP is solved by `WarmStartActiveSetSolver` (Goldfarb–Idnani), warm-started from the previous active set and the cached factor of H; a solve that does not finish applies its iterate when it is safe to, else holds the input, and the command is always clamped.
 
 | Shape | `control` | `step` | `track` |
 | --- | --- | --- | --- |
@@ -965,11 +961,11 @@ Accepted kinds: `StateLimits`, `QPIterations`, `InputDelay`, `OutputDelay`, `Mea
 
 #### Output
 
-`MHEResult<NX, NU, NY, NH, T, NXC, NRU, NRY, NM>`: the window QP (`H`, `A_con`, `b_bound`), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T> limits{Bounds<NXC> state}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
+`MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM>`: the window QP (`H`, `A_con`, `b_bound`), the gradient and arrival maps (`M_a`, `M_cy`, `M_qu`, `M_aqu`, `Ap_x`, `Ap_y`, `Ap_u`), the window model `A`, `C`, `H_first`, the factors `arrival_factor`, `process_factor`, `reading_factor`, `MHELimits<NXC, T> limits{Bounds<NXC> state}`, `states`, `lower_ecr`, `upper_ecr`, `scale_x`, `max_qp_iterations`, `recursive_arrival`, `success`, `status`; `operator bool`, `.as<U>()` (refuses with `singular` when H does not factor in U).
 
 #### Runtime
 
-`MHE<NX, NU, NY, NH, T = float, NXC, NRU, NRY, NM, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
+`MHE<NX, NU, NY, NH, T = float, NXC, NID, NOD, NM, Solver>`, CTAD from the result (same scalar: `.as<float>()` first). The QP is the warm-started active-set solver's.
 
 - Ticks: `predict(u)`, `[[nodiscard]] bool update(y)`, `step(y, u)` (predict then update), u being [u; d] with a measured disturbance. Low-latency order: update, control, write, predict.
 - Estimate: `state()` (the model's state [x; v; late readings]: after `update` the window's last state, after `predict` its prediction), `window_state(k)`, `state_estimate()`.
@@ -1072,7 +1068,7 @@ Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, 
 - `matlab::lqry(A, B, C, D, Qy, R)` → `design::continuous_lqr` on CᵀQyC; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
 - `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::detail::designed` (the LQI core, not `design::state_feedback`).
 - `matlab::lqg(sys, Q, R, Qn, Rn, N)` → `design::state_feedback(sys, {Q, R, N}, design::KalmanNoise{Qn, Rn})`.
-- `matlab::lqgreg(kest, reg)` → `design::lqg_from_parts`.
+- `matlab::lqgreg(kest, reg)` → `design::state_feedback`'s own steps (`design::detail::with_gain`, `with_limits`) with the filter `kest`: the result of `design::state_feedback(plant, weights, KalmanNoise{…})`; `invalid_sample_time` for a continuous `reg` or one whose `Ts` is not the filter's.
 - `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::detail::designed` with a filter.
 - `matlab::dlqe(A, G, C, Q, R)` → `design::kalman(sys_d, KalmanNoise{Q, R})`.
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
@@ -1088,10 +1084,8 @@ This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178
 
 - [#139](https://github.com/Wetmelon/damp/issues/139): `DareCost` becomes the MPC's default terminal cost.
 - [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.
-- [#167](https://github.com/Wetmelon/damp/issues/167): `DisturbanceModel` becomes `CustomDisturbance`, and the category (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`, `NoDisturbance`) is called a *disturbance model* rather than a disturbance spec.
 - [#177](https://github.com/Wetmelon/damp/issues/177): one filter design call, `design::observer(plant, [Ts,] gain spec, opts…)`, with `design::kalman` as its alias and one result template `ObserverResult<…, Spec>`; `::Recursive` only on the Kalman kind.
 - [#173](https://github.com/Wetmelon/damp/issues/173): `place_observer` and `reduced_order_observer` are deleted.
 - [#171](https://github.com/Wetmelon/damp/issues/171): `design::state_feedback` takes a given K, `Gain{.K}`.
-- [#95](https://github.com/Wetmelon/damp/issues/95), [#106](https://github.com/Wetmelon/damp/issues/106): the delay-state template parameters are renamed, and `lqg_from_parts` is removed.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.

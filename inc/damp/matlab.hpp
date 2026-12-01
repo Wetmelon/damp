@@ -843,6 +843,19 @@ template<size_t NY, typename T, size_t NI>
     return design::detail::output_selector<NI, NY, T>(list);
 }
 
+/**
+ * @brief A gain design is discrete: its @c discrete flag (an LQRResult: dlqr's, or discrete_lqr's),
+ *        else a sample time Ts > 0 (a StateFeedbackResult).
+ */
+template<typename R>
+[[nodiscard]] constexpr bool discrete_gain(const R& r) {
+    if constexpr (requires { r.discrete; }) {
+        return r.discrete;
+    } else {
+        return r.Ts != decltype(r.Ts){0};
+    }
+}
+
 } // namespace detail
 
 /**
@@ -1122,14 +1135,31 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 /**
  * @brief Combine separate Kalman filter and LQR designs into an LQG controller
- * @note Alias for design::lqg_from_parts. Compare with MATLAB®'s lqgreg(kest, k).
+ *
+ * The LQG design of design::state_feedback(plant, weights, KalmanNoise{…}) assembled from its
+ * halves, through the steps state_feedback takes: the gain of @p reg (with_gain), its limits
+ * (with_limits), then the filter @p kest, the status the first failure (the regulator's, its
+ * limits', the filter's). The regulator must be discrete: a continuous one (Ts = 0, not discrete)
+ * or one whose Ts is not the filter's is refused with DesignStatus::invalid_sample_time. A gain
+ * on bare matrices (dlqr) is discrete with no sample time, so the law takes the filter's.
+ *
+ * @note Compare with MATLAB®'s lqgreg(kest, k).
+ * @param kest The steady-state Kalman design (design::kalman, no options)
+ * @param reg  The regulator on the measured state: design::state_feedback's result, or dlqr's
+ * @return The LQG design: deploy with `LQG law{res}`
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, size_t NV = NY, typename Reg>
-[[nodiscard]] constexpr auto lqgreg(
-    const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest,
-    const Reg&                                         reg // design::state_feedback's result, or dlqr's
-) {
-    return design::lqg_from_parts(kest, reg);
+    requires damp::is_same_v<Reg, design::StateFeedbackResult<NX, NU, T>> || damp::is_same_v<Reg, design::LQRResult<NX, NU, T>>
+[[nodiscard]] constexpr design::LQGResult<NX, NU, NY, T, NW, NV> lqgreg(const design::KalmanResult<NX, NU, NY, T, NW, NV>& kest, const Reg& reg) {
+    using Result = design::LQGResult<NX, NU, NY, T, NW, NV>;
+    Result out = design::detail::with_gain(Result{}, design::LQRResult<NX, NU, T>{.K = reg.K, .S = reg.S, .e = reg.e, .status = reg.status});
+    if (out.success && (!detail::discrete_gain(reg) || (reg.Ts != T{0} && reg.Ts != kest.sys.Ts))) {
+        out = ::damp::detail::refused<Result>(design::DesignStatus::invalid_sample_time); // a continuous regulator, or the halves disagree on Ts
+    }
+    out = design::detail::with_limits(out, reg.limits, T{0}, design::detail::Unset{});
+    out.Ts = kest.sys.Ts;
+    out.kalman = kest;
+    return ::damp::detail::set_status(out, out.success ? kest.status : out.status);
 }
 
 /**

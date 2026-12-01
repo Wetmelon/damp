@@ -253,10 +253,10 @@ TEST_SUITE("LQ limits") {
         CHECK(damp::abs(u) == static_cast<T>(kLimit));
         CHECK(regulator.last_command()(0) == u); // what predict moves the filter on
 
-        // An LQG assembled from its halves keeps the regulator's limits.
-        const auto parts = design::lqg_from_parts(design::kalman(plant(), kTs, kNoise), design::state_feedback(plant(), kTs, kFree, kBound));
-        REQUIRE(parts.success);
-        CHECK(parts.limits.input.upper(0) == kLimit);
+        // The LQG is its halves: the regulator's gain and limits, the filter's gain.
+        CHECK(lqg_bound.limits.input.upper(0) == kLimit);
+        CHECK(lqg_bound.K == design::state_feedback(plant(), kTs, kFree, kBound).K);
+        CHECK(lqg_bound.kalman.M == design::kalman(plant(), kTs, kNoise).M);
     }
 
     TEST_CASE_TEMPLATE("the integral action's limits clamp the integral state, and move at run time", T, float, double) {
@@ -694,13 +694,10 @@ TEST_SUITE("LQ limits") {
         CHECK(lqi.limits.input.upper(0) == damp::numeric_limits<double>::max());
         CHECK(lqi.limits.integral.upper(0) == damp::numeric_limits<double>::max());
 
-        //! An LQG assembled from a regulator whose box was edited by hand is refused as the design is.
-        auto reg = design::state_feedback(plant(), kTs, kFree, kBound);
-        REQUIRE(reg.success);
-        reg.limits.input = Bounds<1>{.lower = 1.0, .upper = -1.0};
-        const auto parts = design::lqg_from_parts(design::kalman(plant(), kTs, kNoise), reg);
-        CHECK(parts.status == design::DesignStatus::invalid_parameter);
-        CHECK(parts.limits.input.upper(0) == damp::numeric_limits<double>::max());
+        //! An LQG is refused as the LQR is.
+        const auto lqg = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}, kNoise);
+        CHECK(lqg.status == design::DesignStatus::invalid_parameter);
+        CHECK(lqg.limits.input.upper(0) == damp::numeric_limits<double>::max());
     }
 
     TEST_CASE_TEMPLATE("an integrator limit narrowed while the integrator is held pulls it in", T, float, double) {

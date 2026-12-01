@@ -7,18 +7,18 @@
 
 /**
  * @file disturbance.hpp
- * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or DisturbanceModel, and the channels they enter through; and a MeasuredDisturbance, one it is given
+ * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
- * A disturbance spec is a model feature, recognized by type among design::steady_state_target's
+ * A disturbance model is an option recognized by type among design::steady_state_target's
  * options, and the disturbance option of design::kalman, design::state_feedback and design::mpc with a KalmanNoise: ND integrating
  * disturbances d_{k+1} = d_k enter the filter's model through B_d and the readings through C_d.
- * A spec's .outputs are the ones the target holds at r, every measured output when it lists none,
+ * A disturbance model's .outputs are the ones the target holds at r, every measured output when it lists none,
  * and at most one per input: a longer list, or none on a plant with more outputs than inputs,
  * does not compile. On readings that arrive late (OutputDelay) d is a state of the plant held
  * over the period, so each reading holds d as it was when the reading was taken (held_channel);
  * an InputDisturbance's adds to u, which the model carries there. A MeasuredDisturbance is the other kind, an input the
  * law reads each tick: the option of design::state_feedback, design::mpc, design::kalman and
- * design::steady_state_target, alone or beside a disturbance spec, whose d̂ then estimates only
+ * design::steady_state_target, alone or beside a disturbance model, whose d̂ then estimates only
  * what it does not measure.
  */
 
@@ -108,8 +108,8 @@ struct PlantDisturbance<0> {
 };
 
 /**
- * @brief An explicit disturbance model: d enters the plant's state through B_d and the readings
- *        through C_d.
+ * @brief A custom disturbance model: d enters the plant's state through the B_d and the readings
+ *        through the C_d it gives.
  *
  * B_d is in the plant's time domain (continuous on a continuous plant, discretized with it by
  * ZOH; per step on a discrete one), one row per plant state. On readings that arrive late
@@ -118,14 +118,14 @@ struct PlantDisturbance<0> {
  *
  * @tparam NX Plant states; NY Measured outputs (0: d reaches no reading, C_d = 0); ND Disturbance states
  *
- * @ref outputs is an array, so `DisturbanceModel{.Bd = Bd, .Cd = Cd, .outputs = {0}}` takes NZ from
+ * @ref outputs is an array, so `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}}` takes NZ from
  * its list, and NX, NY and ND from the matrices; left out, every measured output is held. With
- * @ref Cd left out, d does not reach the readings: `DisturbanceModel{.Bd = sys.B}` is
- * DisturbanceModel<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs.
+ * @ref Cd left out, d does not reach the readings: `CustomDisturbance{.Bd = sys.B}` is
+ * CustomDisturbance<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs.
  * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
  */
 template<size_t NX, size_t NY = 0, size_t ND = 1, size_t NZ = 0, typename T = double>
-struct DisturbanceModel {
+struct CustomDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
     static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
     static constexpr size_t nd = ND;       ///< Disturbance states
@@ -136,7 +136,7 @@ struct DisturbanceModel {
 
 /** @brief An explicit disturbance model holding every measured output offset-free: no list. */
 template<size_t NX, size_t NY, size_t ND, typename T>
-struct DisturbanceModel<NX, NY, ND, 0, T> {
+struct CustomDisturbance<NX, NY, ND, 0, T> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
     static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
     static constexpr size_t nd = ND;       ///< Disturbance states
@@ -156,10 +156,10 @@ struct DisturbanceModel<NX, NY, ND, 0, T> {
  * takes it each tick, after the reference and its feedforward: control(r, d),
  * control(r, x_ref, u_ref, d), step(r, d, m), step(r, x_ref, u_ref, d, m). A filter (a
  * KalmanNoise) takes it as a known input after u, its model's B being [B, B_d] and its noise
- * unchanged, so beside a disturbance spec its d̂ estimates only the part of a load that is not
+ * unchanged, so beside a disturbance model its d̂ estimates only the part of a load that is not
  * measured.
  *
- * A regulator (no r: no disturbance spec, TrackedOutputs or IntegralAction) holds every output at
+ * A regulator (no r: no disturbance model, TrackedOutputs or IntegralAction) holds every output at
  * 0 under d, where a steady state can. With as many outputs as inputs and no unique steady state
  * it is refused (DesignStatus::singular). With more outputs than inputs no steady state holds
  * them all (a motor law that reads both speed and current under a load torque), and the design
@@ -170,7 +170,7 @@ struct DisturbanceModel<NX, NY, ND, 0, T> {
  * (d held over the period), per step on a discrete one. On a plant whose input arrives late
  * (InputDelay) d enters the plant, not the delay states: it is not a command. On readings that
  * arrive late (OutputDelay) it reaches them as the plant moved under it until each was taken.
- * Unlike a disturbance spec it is not rescaled and does not reach the readings directly.
+ * Unlike a disturbance model it is not rescaled and does not reach the readings directly.
  *
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take NX, NM and the scalar from
  * the matrix.
@@ -238,7 +238,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Matrix<NY, ND, T>&                 Cd,
     const Delay&                             delay
 ) {
-    constexpr size_t                                                     NRY = output_delay_states<Delay>;
+    constexpr size_t                                                     NOD = output_delay_states<Delay>;
     DisturbanceChannels<NX, NX + delay_states<Delay, NU, NY>, NY, ND, T> out{.Cd = Cd, .Bd_c = Bd};
     const auto                                                           finite = [](T v) { return damp::isfinite(v); };
     if constexpr (ND == 0) {
@@ -253,7 +253,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(Ts);
         static_cast<void>(delay);
         out.Bd.template block<NX, ND>(0, 0) = Bd;
-    } else if constexpr (NRY == 0) {
+    } else if constexpr (NOD == 0) {
         static_cast<void>(delay);
         const auto d = ::damp::discretize(StateSpace<NX, ND, 1, T>{.A = sys.A, .B = Bd}, Ts);
         if (!d) {
@@ -267,7 +267,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         }
         constexpr size_t first = NX + (input_delay_states<Delay> * NU); // the late readings' delay states, after the input's
         out.Bd.template block<NX, ND>(0, 0) = d->B.template block<NX, ND>(0, 0);
-        out.Bd.template block<NRY * NY, ND>(first, 0) = d->B.template block<NRY * NY, ND>(NX, 0);
+        out.Bd.template block<NOD * NY, ND>(first, 0) = d->B.template block<NOD * NY, ND>(NX, 0);
         out.Cd = d->D;
     }
     return out;
@@ -310,23 +310,23 @@ template<size_t R, size_t CL, size_t CR, typename T>
 
 } // namespace detail
 
-/** @brief A disturbance spec with states: InputDisturbance, OutputDisturbance, PlantDisturbance or DisturbanceModel (every spec but NoDisturbance). */
+/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but NoDisturbance). */
 template<typename S>
 concept DisturbanceSpec = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, NoDisturbance>;
 
 namespace detail {
 
-/** @brief Whether a disturbance spec fits a plant of NX states and NY outputs in T: a DisturbanceModel of those sizes (C_d left out or NY rows) and scalar; every other spec. */
+/** @brief Whether a disturbance model fits a plant of NX states and NY outputs in T: a CustomDisturbance of those sizes (C_d left out or NY rows) and scalar; every other one. */
 template<typename Spec, size_t NX, size_t NY, typename T>
 inline constexpr bool disturbance_fits = true;
 
-/** @brief A DisturbanceModel fits a plant of its sizes and scalar (NYD 0: C_d left out). */
+/** @brief A CustomDisturbance fits a plant of its sizes and scalar (NYD 0: C_d left out). */
 template<size_t NXD, size_t NYD, size_t ND, size_t NZ, typename U, size_t NX, size_t NY, typename T>
-inline constexpr bool disturbance_fits<DisturbanceModel<NXD, NYD, ND, NZ, U>, NX, NY, T> = (NXD == NX) && (NYD == NY || NYD == 0) && damp::is_same_v<U, T>;
+inline constexpr bool disturbance_fits<CustomDisturbance<NXD, NYD, ND, NZ, U>, NX, NY, T> = (NXD == NX) && (NYD == NY || NYD == 0) && damp::is_same_v<U, T>;
 
 } // namespace detail
 
-/** @brief A disturbance spec on a plant of NX states and NY outputs in T: a DisturbanceModel of those sizes and scalar, or a spec that takes the plant's own. */
+/** @brief A disturbance model on a plant of NX states and NY outputs in T: a CustomDisturbance of those sizes and scalar, or one that takes the plant's own. */
 template<typename S, size_t NX, size_t NY, typename T>
 concept DisturbanceModelFor = DisturbanceSpec<S> && detail::disturbance_fits<damp::remove_cvref_t<S>, NX, NY, T>;
 
@@ -340,7 +340,7 @@ inline constexpr bool instance_of = false;
 template<size_t N, template<size_t> class Tmpl>
 inline constexpr bool instance_of<Tmpl<N>, Tmpl> = true;
 
-/** @brief A spec that lists outputs: a disturbance spec or TrackedOutputs with an .outputs list (none: every output). */
+/** @brief An option that lists outputs: a disturbance model or TrackedOutputs with an .outputs list (none: every output). */
 template<typename S>
 concept ListsOutputs = requires(const S& spec) { spec.outputs; };
 
@@ -357,7 +357,7 @@ inline constexpr size_t outputs_listed = [] {
 /**
  * @brief The disturbance states of @p Spec on a plant with NU inputs, NY outputs and NW columns of
  *        G: one per input (InputDisturbance), per output (OutputDisturbance), per column of G
- *        (PlantDisturbance) or the model's own (DisturbanceModel); none for NoDisturbance and
+ *        (PlantDisturbance) or the model's own (CustomDisturbance); none for NoDisturbance and
  *        TrackedOutputs.
  */
 template<typename Spec, size_t NU, size_t NY, size_t NW>
@@ -376,7 +376,7 @@ inline constexpr size_t disturbance_states = [] {
 }();
 
 /**
- * @brief The compile-time check of the disturbance spec among @p Opts, the same in every design:
+ * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
  *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor).
  * @return It is
  */
@@ -384,7 +384,7 @@ template<size_t NX, size_t NY, typename T, typename... Opts>
 consteval bool check_disturbance() {
     using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
     constexpr bool fits = !DisturbanceSpec<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
-    static_assert(fits, "The DisturbanceModel is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
+    static_assert(fits, "A CustomDisturbance is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
     return fits;
 }
 
@@ -415,17 +415,17 @@ template<size_t NY, size_t NS>
 }
 
 /**
- * @brief The channels a disturbance spec enters through: into the discrete state update of the
+ * @brief The channels a disturbance model enters through: into the discrete state update of the
  *        filter's @p model (the plant, then its delay states), into the readings, and into the
  *        continuous @p plant (Van Loan of the walk); none without a disturbance model
  *        (NoDisturbance, TrackedOutputs).
  *
- * | Spec | B_d | C_d |
+ * | Disturbance model | B_d | C_d |
  * | --- | --- | --- |
  * | InputDisturbance | the model's B: d adds to u, through any delay states, so on a model with them none of its walk acts within the period (B_d,c = 0) | the model's D |
  * | OutputDisturbance | 0 | I: a bias on each reading |
  * | PlantDisturbance | the model's G, off the delay states | the plant's H |
- * | DisturbanceModel | its B_d on the plant's states, ZOH'd on a continuous plant | its C_d (zero left out) |
+ * | CustomDisturbance | its B_d on the plant's states, ZOH'd on a continuous plant | its C_d (zero left out) |
  */
 template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NXE, size_t NWE, size_t NVE>
 [[nodiscard]] constexpr DisturbanceChannels<NX, NXE, NY, disturbance_states<Spec, NU, NY, NW>, T> disturbance_channels(
@@ -468,8 +468,8 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
 }
 
 /**
- * @brief Whether a spec's d reaches a late reading as it was when the reading was taken, a state of
- *        the plant held over the period (held_channel): with an OutputDelay in @p Delay, every spec
+ * @brief Whether a disturbance model's d reaches a late reading as it was when the reading was taken, a state of
+ *        the plant held over the period (held_channel): with an OutputDelay in @p Delay, every one
  *        with states but InputDisturbance, whose d adds to u and so rides the model's own B and D.
  */
 template<typename Spec, typename Delay>

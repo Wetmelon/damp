@@ -32,9 +32,9 @@ namespace damp {
 
 namespace design {
 
-/** @brief an LQI design's result: the gain on [x; xi] and the integral action; with an input delay, on [x; v(k−1); …; v(k−NRU); xi]. */
-template<size_t NX, size_t NU, size_t NI, typename T = double, size_t NY = NX, size_t NRU = 0>
-using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NRU>;
+/** @brief an LQI design's result: the gain on [x; xi] and the integral action; with an input delay, on [x; v(k−1); …; v(k−NID); xi]. */
+template<size_t NX, size_t NU, size_t NI, typename T = double, size_t NY = NX, size_t NID = 0>
+using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NID>;
 
 } // namespace design
 
@@ -51,7 +51,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NRU>;
  * run time), and predict() holds the integrators against those clamps; back_calculate(u_sat) before it reports a stage that clamps after
  * the law.
  *
- * A design with an InputDelay (NRU > 0) runs on [x; v(k−1); …; v(k−NRU); xi]: update takes the
+ * A design with an InputDelay (NID > 0) runs on [x; v(k−1); …; v(k−NID); xi]: update takes the
  * plant state x, and predict shifts the input back_calculate recorded (else the last command)
  * into the delay states, so it runs every tick. x_ref is the plant's; the delay states' reference is u_ref.
  *
@@ -80,13 +80,13 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NRU>;
  * @tparam T     Scalar
  * @tparam NY    Measured outputs, the ones the integrators read through C
  * @tparam Store Where the matrices live (detail::HeldGains: members)
- * @tparam NRU   Input delay states per input the law holds (0: none)
+ * @tparam NID   Input delay states per input the law holds (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
  */
-template<size_t NX, size_t NU, size_t NI, typename T = float, size_t NY = NX, typename Store = detail::HeldGains, size_t NRU = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NI, typename T = float, size_t NY = NX, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
     requires(NI > 0)
-using LQI = StateFeedback<NX, NU, T, NI, NY, NoEstimator, 0, Store, NRU, NM, NDU, HO>;
+using LQI = StateFeedback<NX, NU, T, NI, NY, NoEstimator, 0, Store, NID, NM, NDU, HO>;
 
 } // namespace damp

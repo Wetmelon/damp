@@ -532,7 +532,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
     }
 }
 
-TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance specs and IntegralAction take their sizes from the fields they set") {
+TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
     using design::LQRWeights;
     //! One input unless a field says otherwise; a single weight is braced.
@@ -553,10 +553,10 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     static_assert(damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
     static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{}), design::OutputDisturbance<0>>);
     static_assert(damp::is_same_v<decltype(design::PlantDisturbance{{1}}), design::PlantDisturbance<1>>);
-    constexpr design::DisturbanceModel load{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}, .outputs = {0}};
-    static_assert(damp::is_same_v<decltype(load), const design::DisturbanceModel<2, 1, 1, 1>> && load.outputs[0] == 0);
-    static_assert(damp::is_same_v<decltype(design::DisturbanceModel{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}}), design::DisturbanceModel<2, 1, 1>>);
-    static_assert(damp::is_same_v<decltype(design::DisturbanceModel{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {0}}), design::DisturbanceModel<2, 0, 1, 1>>); // C_d left out
+    constexpr design::CustomDisturbance load{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}, .outputs = {0}};
+    static_assert(damp::is_same_v<decltype(load), const design::CustomDisturbance<2, 1, 1, 1>> && load.outputs[0] == 0);
+    static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}}), design::CustomDisturbance<2, 1, 1>>);
+    static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {0}}), design::CustomDisturbance<2, 0, 1, 1>>); // C_d left out
     constexpr LQRWeights positional{diag(1.0, 0.1), Matrix<1, 1>{0.5}};
     static_assert(damp::is_same_v<decltype(positional), const LQRWeights<2, 1>>);
 

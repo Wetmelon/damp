@@ -13,7 +13,7 @@
  *
  * design::place_observer places the bare gain on the plant it is given. design::observer builds the
  * model design::kalman would with the same options, the delay states of an InputDelay and an
- * OutputDelay and a disturbance spec's states included, and places the filter's error poles on it:
+ * OutputDelay and a disturbance model's states included, and places the filter's error poles on it:
  *
  * @code
  * using namespace damp;
@@ -53,7 +53,7 @@ namespace design {
  * e[k|k] = (I − M·C)·A·e[k−1|k−1], the same as those of the predictor error (A − L·C), L = A·M.
  * Any weights take it, LQRWeights or Poles.
  *
- * The count is the plant's states plus the disturbance spec's (none without one), refused at
+ * The count is the plant's states plus the disturbance model's (none without one), refused at
  * compile time otherwise. The delay states take theirs at 0: an InputDelay's hold inputs already
  * sent, which the readings do not correct, and a late reading's (OutputDelay) are placed at 0
  * with the rest.
@@ -122,7 +122,7 @@ template<size_t N, typename T>
     return {listed.poles};
 }
 
-/** @brief The options design::observer takes: a disturbance spec, a MeasuredDisturbance, an InputDelay, an OutputDelay (a filter spec only for its message). */
+/** @brief The options design::observer takes: a disturbance model, a MeasuredDisturbance, an InputDelay, an OutputDelay (a filter spec only for its message). */
 using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles>;
 
 /**
@@ -173,14 +173,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * numerically singular A. Without options it is design::place_observer(sys, poles)'s M and L in
  * the Kalman design's type.
  *
- * @p poles lists one pole per plant state and per state of the disturbance spec, its type sized
+ * @p poles lists one pole per plant state and per state of the disturbance model, its type sized
  * from the plant and the options (as design::kalman's noise is), so bare braces take it,
  * `observer(sys, {0.6, 0.65})`, and so does ObserverPoles{…} in any scalar. Real entries convert,
  * complex ones come as adjacent conjugate pairs; another count does not compile.
  *
  * @p opts trail in any order, at most one of each kind:
- * - A disturbance spec (InputDisturbance, OutputDisturbance, PlantDisturbance, DisturbanceModel):
- *   the filter is on [x; d], d after the plant's states, as design::kalman's with the same spec;
+ * - A disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance):
+ *   the filter is on [x; d], d after the plant's states, as design::kalman's with the same disturbance model;
  *   the poles listed are the plant's then d's. ND ≤ NY, or it does not compile; an augment the
  *   readings do not observe is refused with not_placeable.
  * - MeasuredDisturbance{.Bd}: a disturbance read each tick, a known input after u: the model's B is
@@ -205,7 +205,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * @param sys   Discrete plant (Ts > 0)
  * @param poles The error poles, z-plane: the plant's, then the disturbance's
- * @param opts  A disturbance spec and a MeasuredDisturbance, each or none
+ * @param opts  A disturbance model and a MeasuredDisturbance, each or none
  * @return KalmanResult on the filter's model, with M, L and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
@@ -229,9 +229,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * finite, is refused with invalid_sample_time.
  *
  * @p opts trail in any order, at most one of each kind:
- * - A disturbance spec, as on the discrete form: InputDisturbance adds to u, so with an InputDelay
- *   it reaches the plant through the delay states; another spec's d is a state of the plant held
- *   over the period (DisturbanceModel's B_d continuous, ZOH'd with the plant).
+ * - A disturbance model, as on the discrete form: InputDisturbance adds to u, so with an InputDelay
+ *   it reaches the plant through the delay states; another disturbance model's d is a state of the plant held
+ *   over the period (CustomDisturbance's B_d continuous, ZOH'd with the plant).
  * - MeasuredDisturbance{.Bd}: B_d continuous, ZOH'd with the plant, none on the input's delay
  *   states, and on a late reading's what the plant moved under it until the reading was taken.
  * - InputDelay<N>{θ}: the filter is on discretize(plant, Ts, InputDelay<N>{θ}), the plant then
@@ -254,7 +254,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * @param sys   Continuous plant (sys.Ts = 0)
  * @param Ts    [s] Sampling time of the filter
  * @param poles The error poles, s-plane in rad/s: the plant's, then the disturbance's
- * @param opts  A disturbance spec, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
+ * @param opts  A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return KalmanResult on the sampled model, its delay states and d, with M, L and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>

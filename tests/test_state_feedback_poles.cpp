@@ -249,7 +249,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(characteristic_residual((im.A - (im.B * lqi.K)), {zi[0], zi[1], zi[2], Cplx{}}) <= 1e-12);
     }
 
-    TEST_CASE("ObserverPoles place the filter's error dynamics (I − MC)A, without a disturbance spec and with one") {
+    TEST_CASE("ObserverPoles place the filter's error dynamics (I − MC)A, without a disturbance model and with one") {
         //! LQG-shaped: the model is the plant's, M design::place_observer's.
         const auto lqg = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         REQUIRE(lqg.success);
@@ -462,7 +462,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
     TEST_CASE("design::mpc takes ObserverPoles as state_feedback does: the same placed filter, the same runtime") {
         constexpr design::MPCWeights w{.Qy = {{10.0}}, .Rdu = {0.1}};
-        //! Without a disturbance spec: the LQG-shaped filter of the same poles.
+        //! Without a disturbance model: the LQG-shaped filter of the same poles.
         const auto regulator = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::DareCost{});
         REQUIRE(regulator.success);
         const auto lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});

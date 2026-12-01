@@ -1051,7 +1051,7 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
 
 TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveArrival is its MHE") {
     using Res = damp::remove_cvref_t<decltype(kDelayedLawRes)>;
-    static_assert(Res::nxe == 2 && Res::nxw == 1 && Res::nxd == 1 && Res::nru == 1);
+    static_assert(Res::nxe == 2 && Res::nxw == 1 && Res::nxd == 1 && Res::nid == 1);
     static_assert(kDelayedLawRes.success && kDelayedLawRes.recursive_arrival);
     static_assert(damp::is_same_v<Law<kDelayedLawRes, float>::Dense, MHE<1, 1, 1, 4, float, 1, 1>>);
 
