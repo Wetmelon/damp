@@ -51,6 +51,7 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
@@ -339,6 +340,7 @@ static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && 
 static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
 static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
 static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RlsResult<2, float>>);
+static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<EncoderTracker<float>> && damp::constructible_from<EncoderTracker<float>, design::EncoderTrackerResult<float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
 static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
@@ -539,7 +541,7 @@ TEST_SUITE("Runtime contract") {
         const T inf = damp::test::runtime_inf<T>();
 
         // ClassicalDOB: the filters and d̂ hold through the refused sample, and the command is less the d̂ held.
-        const auto dob_design = design::classical_dob(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
+        const auto dob_design = design::detail::classical_dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, damp::array<double, 1>{0.2}, damp::array<double, 2>{1.0, -0.8});
         REQUIRE(dob_design.success);
         ClassicalDOB<1, 2, 1, 2, T> cdob{dob_design.template as<T>()};
         for (int k = 0; k < 10; ++k) {
@@ -582,7 +584,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(no_design.last_status() == UpdateStatus::refused);
 
         // DOB: an innovation that is not finite is refused, d̂ held.
-        DOB<T> dob{design::dob(design::DOBConfig<double>{.gain = 0.5}).template as<T>()};
+        DOB<T> dob{design::dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
         REQUIRE(dob.update(T{0}, T{1}));
         const T held = dob.state().disturbance_hat;
         for (const T bad : {nan, inf}) {

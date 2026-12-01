@@ -228,7 +228,7 @@ struct HeldGains {
  * @tparam T   Scalar
  * @tparam NI  Integrators (0: none)
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
- * @tparam Est Estimator: FixedGainObserver (the fixed Kalman gain of design::kalman), or NoEstimator for a measured state
+ * @tparam Est Estimator: FixedGainObserver (design::observer's fixed gain: Kalman, placed or given), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
  * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>::Tunable: detail::MaskedGains) or as constants of the type (Law<kRes, T>: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
@@ -264,7 +264,7 @@ struct StateFeedbackCore {
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore>, detail::OffSlot::target>;
     using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
-    static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's ::Constant's are constants of the type
+    static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
     using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
     using InputLim = detail::maybe<Store::input_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::input_limit>;                             ///< The box on u, where held as a member

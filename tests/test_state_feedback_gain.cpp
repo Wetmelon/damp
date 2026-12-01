@@ -317,7 +317,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
 
         //! The delay states are in the loop: a gain fast enough for the plant without the delay, with
         //! no action on the commands still on their way, is unstable with it.
-        const auto fast = design::place(kCart, {-150.0, -160.0}, kTs);
+        const auto fast = design::detail::place(kCart, {-150.0, -160.0}, kTs);
         REQUIRE(fast.success);
         CHECK(design::state_feedback(kCart, kTs, design::Gain{.K = fast.K}).success);
         const Matrix<1, 4> blind{{fast.K(0, 0), fast.K(0, 1), 0.0, 0.0}};

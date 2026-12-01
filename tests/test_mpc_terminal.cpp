@@ -211,7 +211,7 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
 TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
     const Matrix Q{{1.0, 0.0}, {0.0, 0.1}};
     const Matrix R{{0.5}};
-    const auto   lqr = design::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
+    const auto   lqr = design::detail::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
     REQUIRE(lqr.success);
 
     design::MPCWeights<1, 2> weights{};

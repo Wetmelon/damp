@@ -7,11 +7,13 @@
 
 /**
  * @file riccati.hpp
- * @brief Algebraic Riccati equation solvers (DARE/CARE) and the LQR built on them:
- *        discrete_lqr, continuous_lqr and the sampled-data cost (discretize_lqr_cost)
+ * @brief Algebraic Riccati equation solvers, dare and care, and the sampled-data cost
+ *        (design::discretize_lqr_cost)
  *
- * The LQ designs on a plant (design::state_feedback, controllers/state_feedback.hpp, its runtimes in
- * controllers/) solve through these.
+ * dare and care are math tools: they return the stabilizing solution X, certified, and no gain.
+ * The LQ law on a plant is design::state_feedback (controllers/state_feedback.hpp, its runtimes in
+ * controllers/), which solves through them; MATLAB®'s bare gains [K, S, e] are matlab::lqr, dlqr
+ * and lqry (design::LQRResult).
  */
 
 
@@ -1260,13 +1262,14 @@ template<size_t NX, size_t NU, typename T>
 } // namespace detail
 
 /**
- * @brief Solve the Discrete Algebraic Riccati Equation (DARE)
+ * @brief Solve the Discrete Algebraic Riccati Equation (DARE): a math tool, X and no gain
  *
  * Finds the unique stabilizing solution X to the control-form equation:
  *
  *     AᵀXA − X − (AᵀXB + N)(R + BᵀXB)⁻¹(BᵀXA + Nᵀ) + Q = 0
  *
- * Used directly by discrete LQR (X = S, B = control input matrix).
+ * The LQ law's own DARE (X = S, B the control input matrix) is design::state_feedback's, which
+ * forms the gain and the law around it; this is the equation alone.
  *
  * Filter / estimator DARE (dual). The steady-state Kalman covariance P
  * satisfies the filter Riccati. It is the same solver on the dual plant:
@@ -1304,7 +1307,7 @@ template<size_t NX, size_t NU, typename T>
  * @see dare_sda() — quadratic convergence, requires R > 0
  * @see dare_rde() — linear convergence, handles R ≥ 0
  * @see design::kalman — filter DARE + steady-state gain L (uses this dual)
- * @see design::discrete_lqr — control DARE + gain K
+ * @see design::state_feedback — the LQ law: the control DARE, its gain K and the runtime
  * @see "Optimal Control" (Anderson & Moore, 1990), Chapter 4
  *
  * @param A       State transition matrix (NX × NX)
@@ -1331,40 +1334,6 @@ template<size_t NX, size_t NU, typename T = double>
         return damp::nullopt;
     }
     return sol.X;
-}
-
-/**
- * @brief Optimal LQR state-feedback gain from a Riccati solution
- *
- * Given the DARE solution @f$ S @f$, computes the gain @f$ K @f$ for @f$ u = -Kx @f$:
- * @f[
- *   K = (R + B^\top S B)^{-1} (B^\top S A + N^\top).
- * @f]
- * @f$ R + B^\top S B @f$ is symmetric positive definite, so the system is solved
- * by Cholesky factorization rather than forming an explicit inverse — the
- * numerically stabler and cheaper route. Shared by discrete_lqr / lqi gain synthesis.
- *
- * @see dare() — produces the Riccati solution S
- * @see "Optimal Control" (Anderson & Moore, 1990), §4.3
- *
- * @param A  State transition matrix (NX × NX)
- * @param B  Input matrix (NX × NU)
- * @param S  DARE solution (NX × NX, symmetric positive semidefinite)
- * @param R  Input cost matrix (NU × NU, positive definite)
- * @param N  Cross-term cost matrix (NX × NU, default: zero)
- * @return Optimal gain K (NU × NX) or damp::nullopt if the Cholesky solve fails
- */
-template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr damp::optional<Matrix<NU, NX, T>> lqr_gain(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NX, NX, T>& S,
-    const Matrix<NU, NU, T>& R,
-    const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
-) {
-    const Matrix<NU, NU, T> denom = R + B.t() * S * B;
-    const Matrix<NU, NX, T> rhs = B.t() * S * A + N.t();
-    return mat::cholesky_solve(denom, rhs);
 }
 
 namespace detail {
@@ -1451,15 +1420,15 @@ template<size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief Solve the Continuous-time Algebraic Riccati Equation (CARE)
+ * @brief Solve the Continuous-time Algebraic Riccati Equation (CARE): a math tool, X and no gain
  *
  * Finds the unique stabilizing solution X to:
  *
  *     AᵀX + XA − (XB + N)R⁻¹(BᵀX + Nᵀ) + Q = 0
  *
- * This is the continuous-time counterpart of dare(). It underpins continuous
- * LQR/LQG design that has not been discretized first; the discrete pipeline
- * (LQR/LQI/LQG/LQGI) discretizes the plant and uses dare() instead.
+ * This is the continuous-time counterpart of dare(). It underpins the continuous gain of
+ * design::state_feedback on a continuous plant with no Ts (and matlab::lqr); the sampled LQ
+ * designs (LQR/LQI/LQG/LQGI) discretize the plant and use dare() instead.
  *
  * Preconditions (checked internally):
  * - Q symmetric positive semidefinite, and Q − N R⁻¹ Nᵀ positive semidefinite
@@ -1505,7 +1474,7 @@ namespace design {
 
 /**
  * @struct LQRResult
- * @brief The LQR gain: design::state_feedback on a plant, discrete_lqr and continuous_lqr on given matrices
+ * @brief The bare LQR gain [K, S, e]: what matlab::lqr, dlqr and lqry return
  *
  * Contains the optimal gain K, Riccati solution S, and closed-loop poles: the bare gain
  * (MATLAB®'s lqr and dlqr). The law of the same weights, which a runtime runs, is
@@ -1521,8 +1490,8 @@ struct [[nodiscard]] LQRResult {
     damp::array<damp::complex<T>, NX> e{};                                 ///< Closed-loop poles (eigenvalues of A − BK)
     bool                              success{false};                      ///< status == DesignStatus::ok
     DesignStatus                      status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    T                                 Ts{0};                               ///< Sample time of the law [s]: the plant's (design::state_feedback); 0 when it has none (continuous, or discrete_lqr on bare matrices)
-    bool                              discrete{false};                     ///< A discrete law (e in the z-plane): discrete_lqr, or design::state_feedback on a discrete plant or with a Ts
+    T                                 Ts{0};                               ///< Sample time of the law [s]: the plant's (design::state_feedback); 0 when it has none (continuous, or matlab::dlqr on bare matrices)
+    bool                              discrete{false};                     ///< A discrete law (e in the z-plane): matlab::dlqr, or design::state_feedback on a discrete plant or with a Ts
     StateFeedbackLimits<NX, NU, T>    limits{};                            ///< The limits the LQR starts with, its limits() (default unbounded, the demand limit off)
 
     /** @brief True when the design succeeded (success). */
@@ -1583,64 +1552,6 @@ struct LQRCost {
     Matrix<NU, NU, T> R{}; ///< Input cost
     Matrix<NX, NU, T> N{}; ///< Cross-term cost
 };
-
-/**
- * @brief Discrete-time Linear-Quadratic Regulator design
- *
- * Computes the optimal state-feedback gain @f$ K @f$ that minimizes
- * @f[
- *   J = \sum_k \bigl( x_k^\top Q x_k + u_k^\top R u_k + 2 x_k^\top N u_k \bigr)
- * @f]
- * subject to the discrete-time dynamics @f$ x_{k+1} = A x_k + B u_k @f$.
- *
- * The gain is applied as @f$ u = -Kx @f$. The solution is found via the Discrete
- * Algebraic Riccati Equation (DARE). Bare matrices carry no sample time: the result is
- * @c discrete with @c Ts = 0; design::state_feedback on a plant sets the plant's Ts.
- *
- * @note Compare with MATLAB®'s dlqr(A, B, Q, R, N).
- *
- * @see dare() for the underlying Riccati solver
- * @see lqr() to design from a plant, continuous or discrete
- * @see "Optimal Control" (Anderson & Moore, 1990), Chapter 4
- *
- * @param A  State transition matrix (NX × NX)
- * @param B  Control input matrix (NX × NU)
- * @param Q  State cost matrix (NX × NX, positive semidefinite)
- * @param R  Input cost matrix (NU × NU, positive definite)
- * @param N  Cross-term cost matrix (NX × NU, default: zero)
- * @return LQRResult with gain K, Riccati solution S, closed-loop poles and status
- */
-template<size_t NX, size_t NU, typename T = double>
-[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(
-    const Matrix<NX, NX, T>& A,
-    const Matrix<NX, NU, T>& B,
-    const Matrix<NX, NX, T>& Q,
-    const Matrix<NU, NU, T>& R,
-    const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
-) {
-    LQRResult<NX, NU, T> out{.discrete = true};
-    if (!mat::cholesky(R).has_value()) {
-        return detail::set_status(out, DesignStatus::bad_weights); // R not positive definite, as continuous_lqr
-    }
-    const auto sol = damp::detail::solve_dare(A, B, Q, R, N, DareMethod::Auto);
-    if (sol.status != DesignStatus::ok) {
-        return detail::set_status(out, sol.status);
-    }
-    const auto K = lqr_gain(A, B, sol.X, R, N);
-    if (!K) {
-        return detail::set_status(out, DesignStatus::singular); // R + BᵀSB not positive definite
-    }
-    out.K = K.value();
-    out.S = sol.X;
-    out.e = stability::closed_loop_poles(A, B, out.K);
-    return detail::set_status(out, DesignStatus::ok);
-}
-
-/** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R and N. */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const LQRCost<NX, NU, T>& cost) {
-    return discrete_lqr(A, B, cost.Q, cost.R, cost.N);
-}
 
 /**
  * @brief Discretize a continuous LQR cost integral over one sample (Van Loan)
@@ -1716,6 +1627,99 @@ template<size_t NX, size_t NU, typename T = double>
     };
 }
 
+namespace detail {
+
+/**
+ * @brief Optimal LQR state-feedback gain from a Riccati solution
+ *
+ * Given the DARE solution @f$ S @f$, computes the gain @f$ K @f$ for @f$ u = -Kx @f$:
+ * @f[
+ *   K = (R + B^\top S B)^{-1} (B^\top S A + N^\top).
+ * @f]
+ * @f$ R + B^\top S B @f$ is symmetric positive definite, so the system is solved
+ * by Cholesky factorization rather than forming an explicit inverse — the
+ * numerically stabler and cheaper route. discrete_lqr's gain.
+ *
+ * @see damp::dare() — produces the Riccati solution S
+ * @see "Optimal Control" (Anderson & Moore, 1990), §4.3
+ *
+ * @param A  State transition matrix (NX × NX)
+ * @param B  Input matrix (NX × NU)
+ * @param S  DARE solution (NX × NX, symmetric positive semidefinite)
+ * @param R  Input cost matrix (NU × NU, positive definite)
+ * @param N  Cross-term cost matrix (NX × NU, default: zero)
+ * @return Optimal gain K (NU × NX) or damp::nullopt if the Cholesky solve fails
+ */
+template<size_t NX, size_t NU, typename T = double>
+[[nodiscard]] constexpr damp::optional<Matrix<NU, NX, T>> lqr_gain(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& S,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
+) {
+    const Matrix<NU, NU, T> denom = R + B.t() * S * B;
+    const Matrix<NU, NX, T> rhs = B.t() * S * A + N.t();
+    return mat::cholesky_solve(denom, rhs);
+}
+
+/**
+ * @brief Discrete-time Linear-Quadratic Regulator design
+ *
+ * Computes the optimal state-feedback gain @f$ K @f$ that minimizes
+ * @f[
+ *   J = \sum_k \bigl( x_k^\top Q x_k + u_k^\top R u_k + 2 x_k^\top N u_k \bigr)
+ * @f]
+ * subject to the discrete-time dynamics @f$ x_{k+1} = A x_k + B u_k @f$.
+ *
+ * The gain is applied as @f$ u = -Kx @f$. The solution is found via the Discrete
+ * Algebraic Riccati Equation (DARE). Bare matrices carry no sample time: the result is
+ * @c discrete with @c Ts = 0; design::state_feedback on a plant sets the plant's Ts. The gain
+ * kernel of design::state_feedback and design::mpc's terminal cost; MATLAB®'s dlqr is
+ * matlab::dlqr, through design::state_feedback.
+ *
+ * @see damp::dare() for the underlying Riccati solver
+ * @see "Optimal Control" (Anderson & Moore, 1990), Chapter 4
+ *
+ * @param A  State transition matrix (NX × NX)
+ * @param B  Control input matrix (NX × NU)
+ * @param Q  State cost matrix (NX × NX, positive semidefinite)
+ * @param R  Input cost matrix (NU × NU, positive definite)
+ * @param N  Cross-term cost matrix (NX × NU, default: zero)
+ * @return LQRResult with gain K, Riccati solution S, closed-loop poles and status
+ */
+template<size_t NX, size_t NU, typename T = double>
+[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const Matrix<NX, NX, T>& Q,
+    const Matrix<NU, NU, T>& R,
+    const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
+) {
+    LQRResult<NX, NU, T> out{.discrete = true};
+    if (!mat::cholesky(R).has_value()) {
+        return set_status(out, DesignStatus::bad_weights); // R not positive definite, as continuous_lqr
+    }
+    const auto sol = damp::detail::solve_dare(A, B, Q, R, N, DareMethod::Auto);
+    if (sol.status != DesignStatus::ok) {
+        return set_status(out, sol.status);
+    }
+    const auto K = lqr_gain(A, B, sol.X, R, N);
+    if (!K) {
+        return set_status(out, DesignStatus::singular); // R + BᵀSB not positive definite
+    }
+    out.K = K.value();
+    out.S = sol.X;
+    out.e = stability::closed_loop_poles(A, B, out.K);
+    return set_status(out, DesignStatus::ok);
+}
+
+/** @brief discrete_lqr on a cost: the DARE with @p cost's Q, R and N. */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr LQRResult<NX, NU, T> discrete_lqr(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const LQRCost<NX, NU, T>& cost) {
+    return discrete_lqr(A, B, cost.Q, cost.R, cost.N);
+}
+
 /**
  * @brief Continuous-time Linear-Quadratic Regulator design
  *
@@ -1728,13 +1732,12 @@ template<size_t NX, size_t NU, typename T = double>
  * the stabilizing @f$ S @f$, then forms the gain via
  * @f$ R K^\top = B^\top S + N^\top @f$ (solve, not explicit @f$ R^{-1} @f$).
  *
- * @note Compare with MATLAB®'s [K,S,e] = lqr(A, B, Q, R, N).
- * @note Unlike @ref discrete_lqr, the returned `e` are continuous-time
- *       (s-plane) closed-loop poles of @f$ (A - BK) @f$ and @c Ts is 0,
- *       so @c is_stable tests @f$ \mathrm{Re}(e) < 0 @f$.
+ * Unlike discrete_lqr, the returned `e` are continuous-time (s-plane) closed-loop poles of
+ * @f$ (A - BK) @f$ and @c Ts is 0, so @c is_stable tests @f$ \mathrm{Re}(e) < 0 @f$. The
+ * continuous gain kernel of design::state_feedback on a continuous plant with no Ts; MATLAB®'s
+ * lqr is matlab::lqr, through design::state_feedback.
  *
- * @see care() for the underlying Riccati solver
- * @see lqr() for the plant form and the sampled-data (digital) design
+ * @see damp::care() for the underlying Riccati solver
  * @see "Optimal Control" (Anderson & Moore, 1990), §3.3
  *
  * @param A  State matrix (NX × NX)
@@ -1755,18 +1758,20 @@ template<size_t NX, size_t NU, typename T = double>
     LQRResult<NX, NU, T> out{};
     const auto           sol = damp::detail::solve_care(A, B, Q, R, N);
     if (sol.status != DesignStatus::ok) {
-        return detail::set_status(out, sol.status);
+        return set_status(out, sol.status);
     }
     // K = R⁻¹(BᵀS + Nᵀ) as the solve R·K = BᵀS + Nᵀ, not an explicit R⁻¹
     const auto K = mat::lu_solve(R, (B.transpose() * sol.X) + N.transpose());
     if (!K) {
-        return detail::set_status(out, DesignStatus::bad_weights); // R singular
+        return set_status(out, DesignStatus::bad_weights); // R singular
     }
     out.K = K.value();
     out.S = sol.X;
     out.e = stability::closed_loop_poles(A, B, out.K);
-    return detail::set_status(out, DesignStatus::ok);
+    return set_status(out, DesignStatus::ok);
 }
+
+} // namespace detail
 
 } // namespace design
 

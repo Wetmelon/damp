@@ -39,7 +39,7 @@ namespace damp {
  * | none | LQR | the plant state x | none: the regulator |
  * | TrackedOutputs | LQR | x | the tracked outputs, held through the steady-state target |
  * | IntegralAction | LQI | x | the integrated outputs |
- * | KalmanNoise or ObserverPoles | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
+ * | a filter (a KalmanNoise, ObserverPoles or an ObserverGain) | LQG | the reading y | none, or the tracked outputs with TrackedOutputs |
  * | a filter and an IntegralAction | LQGI | y | the integrated outputs |
  * | a filter and a disturbance model | OFLQG | y | the controlled outputs, held through the target under d̂ |
  *

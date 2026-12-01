@@ -104,21 +104,21 @@ consteval bool check_gain_spec_size() {
  *
  * The model is the same for both. A placement's listed poles are the plant's and the integrators':
  * s-plane on the sampled form, mapped to z = e^{s·Ts} on the discrete model as
- * design::place(sys, poles, Ts) maps them; z-plane on a discrete plant; s-plane for the continuous
+ * the placement kernel (design::detail::place) maps them; z-plane on a discrete plant; s-plane for the continuous
  * gain of a continuous plant without Ts (analysis, as the LQ design's CARE). The delay states hold
  * the commands still on their way, and the gain empties them (deadbeat): N·NU poles at 0 on top of
- * the list. Placement is design::place's on the law's (A, B): KNV, the Jordan construction and
+ * the list. Placement is design::detail::place_on's on the law's (A, B): KNV, the Jordan construction and
  * Ackermann's gain for one input, certified against the request. With one input the gain is unique
  * and takes any delay; with several, a pole is placed at most NU times, so N ≥ 2 delay states per
  * input (a deadbeat chain, which is defective) is refused with not_placeable.
  *
  * A given gain is the law's K on that model, in its domain, every column (the delay states' and
- * the integrators' included), checked by design::place's given_gain_on: every entry finite, and
+ * the integrators' included), checked by design::detail::given_gain_on: every entry finite, and
  * eig(A − B·K) inside the unit circle (the left half plane for the continuous gain).
  *
  * @return The design's @p Result as law_design fills it for the LQ weights, S zero (no Riccati
  *         equation); status sampled_model's for the plant, then for a placement invalid_parameter
- *         for a pole that is not finite and design::place's (not_placeable, singular), for a given
+ *         for a pole that is not finite and the placement kernel's (not_placeable, singular), for a given
  *         gain given_gain_on's (invalid_parameter, not_stabilizable, not_converged)
  */
 template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename In>

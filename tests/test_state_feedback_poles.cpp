@@ -158,12 +158,12 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         static_assert(p.poles[0].real() == -5.0 && p.poles[0].imag() == 0.0 && p.poles[1].imag() == 2.0);
         constexpr auto in_template = placed_in_template(8.0);
         static_assert(in_template.success);
-        CHECK(in_template.K(0, 0) == doctest::Approx(design::place(kCart, {-8.0, -12.0}, kTs).K(0, 0)).epsilon(1e-12));
+        CHECK(in_template.K(0, 0) == doctest::Approx(design::detail::place(kCart, {-8.0, -12.0}, kTs).K(0, 0)).epsilon(1e-12));
     }
 
     TEST_CASE("a discrete plant takes z-plane poles: eig(A − BK) there, K design::place's") {
         static_assert(kPlacedDiscrete.success && kPlacedDiscrete.Ts == kTs);
-        const auto gain = design::place(kCartD, {0.9, 0.95});
+        const auto gain = design::detail::place(kCartD, {0.9, 0.95});
         REQUIRE(gain.success);
         for (size_t j = 0; j < 2; ++j) {
             CHECK(std::abs(kPlacedDiscrete.K(0, j) - gain.K(0, j)) <= 1e-12 * gain.K.norm());
@@ -174,15 +174,15 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(kPlacedDiscrete.S.norm() == 0.0);                                        // no Riccati equation
     }
 
-    TEST_CASE("the sampled form takes s-plane poles in rad/s, z = e^{s·Ts}: design::place(sys, poles, Ts)'s gain") {
+    TEST_CASE("the sampled form takes s-plane poles in rad/s, z = e^{s·Ts}: design::detail::place(sys, poles, Ts)'s gain") {
         const std::array<Cplx, 2> real{Cplx{-8.0, 0.0}, Cplx{-12.0, 0.0}};
         const std::array<Cplx, 2> pair{Cplx{-6.0, 8.0}, Cplx{-6.0, -8.0}};
         const auto                res = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0});
         const auto                res_pair = design::state_feedback(kCart, kTs, design::Poles{damp::complex{-6.0, 8.0}, damp::complex{-6.0, -8.0}});
         REQUIRE(res.success);
         REQUIRE(res_pair.success);
-        const auto gain = design::place(kCart, {-8.0, -12.0}, kTs);
-        const auto gain_pair = design::place(kCart, {pair[0], pair[1]}, kTs);
+        const auto gain = design::detail::place(kCart, {-8.0, -12.0}, kTs);
+        const auto gain_pair = design::detail::place(kCart, {pair[0], pair[1]}, kTs);
         for (size_t j = 0; j < 2; ++j) {
             CHECK(std::abs(res.K(0, j) - gain.K(0, j)) <= 1e-12 * gain.K.norm());
             CHECK(std::abs(res_pair.K(0, j) - gain_pair.K(0, j)) <= 1e-12 * gain_pair.K.norm());
@@ -192,7 +192,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
         //! Several inputs: KNV, design::place's gain on the same pair.
         const auto two = design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0});
-        const auto two_gain = design::place(kTwoInput, {-2.0, -3.0, -4.0}, kTs);
+        const auto two_gain = design::detail::place(kTwoInput, {-2.0, -3.0, -4.0}, kTs);
         REQUIRE(two.success);
         CHECK((two.K - two_gain.K).norm() <= 1e-12 * two_gain.K.norm());
         const auto two_d = *discretize(kTwoInput, kTs);
@@ -222,7 +222,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         const auto Acl = (im.A - (im.B * res.K));
         const auto z = to_z(std::array<Cplx, 3>{Cplx{-8.0, 0.0}, Cplx{-12.0, 0.0}, Cplx{-4.0, 0.0}}, kTs);
         CHECK(has_spectrum(Acl, z, 1e-12));
-        const auto gain = design::place(StateSpace{.A = im.A, .B = im.B, .C = Matrix<1, 3>{}, .Ts = kTs}, {z[0], z[1], z[2]});
+        const auto gain = design::detail::place(StateSpace{.A = im.A, .B = im.B, .C = Matrix<1, 3>{}, .Ts = kTs}, {z[0], z[1], z[2]});
         CHECK((res.K - gain.K).norm() <= 1e-12 * gain.K.norm());
         CHECK(res.integral.step == kTs);
 
@@ -247,7 +247,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         const std::array<Cplx, 4> want{z[0], z[1], Cplx{}, Cplx{}};
         CHECK(characteristic_residual(Acl, want) <= 1e-12);
         CHECK(has_spectrum(Acl, want, 1e-6)); // a pole at 0 twice, one input: a Jordan chain, its eigenvalues ε^{1/2} apart
-        const auto gain = design::place(StateSpace{.A = model.A, .B = model.B, .C = Matrix<1, 4>{}, .Ts = kTs}, {z[0], z[1], Cplx{}, Cplx{}});
+        const auto gain = design::detail::place(StateSpace{.A = model.A, .B = model.B, .C = Matrix<1, 4>{}, .Ts = kTs}, {z[0], z[1], Cplx{}, Cplx{}});
         CHECK((res.K - gain.K).norm() <= 1e-12 * gain.K.norm());
 
         //! An IntegralAction with the delay: the list is the plant's and the integrator's.
@@ -340,7 +340,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         REQUIRE(placed_kalman.success);
         CHECK(within_ulps(lq_placed.K, lq_kalman.K, 64.0));                       // the LQ gain either way, to the rounding of two instantiations
         CHECK(within_ulps(placed_kalman.observer.M, lq_kalman.observer.M, 64.0)); // the Kalman gain either way
-        CHECK((placed_kalman.K - design::place(kCart, {-8.0, -12.0}, kTs).K).norm() <= 1e-12 * placed_kalman.K.norm());
+        CHECK((placed_kalman.K - design::detail::place(kCart, {-8.0, -12.0}, kTs).K).norm() <= 1e-12 * placed_kalman.K.norm());
         static_assert(same_runtime<decltype(lq_placed), decltype(placed_kalman)>);
 
         //! An LQGI: the poles cover the integrator, the filter is placed.

@@ -697,38 +697,40 @@ template<typename T>
     return tuned(r);
 }
 
-/** @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|. */
+using ::damp::detail::one_minus_exp_neg_over_x;
+
+/**
+ * @brief 1 − z for z = e^{s·Ts}, without the cancellation of 1 − e^{σ} near z = 1:
+ *        (1 − e^{σ}) + 2e^{σ}sin²(ω/2) − j·e^{σ}sin ω, σ + jω = s·Ts
+ */
 template<typename T>
-[[nodiscard]] constexpr T one_minus_exp_neg_over_x(T x) {
-    // Below |x| = 1/16 the series through x⁷/8! is accurate to about 3ε in double, and the
-    // direct form loses at most ε/|x| = 16ε above it.
-    if (damp::abs(x) < static_cast<T>(0.0625)) {
-        // Σ (−x)ᵏ/(k + 1)!, k = 0 … 7.
-        T term = T{1};
-        T sum = T{1};
-        for (int k = 1; k <= 7; ++k) {
-            term *= -x / static_cast<T>(k + 1);
-            sum += term;
-        }
-        return sum;
-    }
-    return (T{1} - damp::exp(-x)) / x;
+[[nodiscard]] constexpr damp::complex<T> one_minus_z(damp::complex<T> s, T Ts) {
+    const T sigma = s.real() * Ts;
+    const T e = damp::exp(sigma);
+    const T half = damp::sin(s.imag() * Ts / T{2});
+    return damp::complex<T>{(-sigma * one_minus_exp_neg_over_x(-sigma)) + (T{2} * e * half * half), -(e * damp::sin(s.imag() * Ts))};
 }
 
 /**
  * @brief The PI (two poles) or PID (three) that places s-plane poles on a first-order plant sampled at Ts
  *
- * The poles are s-plane poles, mapped to z = e^{s·Ts} as place(sys, poles, Ts) maps them. The
+ * The poles are s-plane poles, mapped to z = e^{s·Ts} as design::state_feedback(plant, Ts, Poles{…}) maps them. The
  * plant b₀/(a₁ s + a₀) is ZOH-discretized to G(z) = b/(z − a), a = e^{−x}, x = a₀Ts/a₁,
  * b = (b₀Ts/a₁)(1 − e^{−x})/x (evaluated without cancellation at small x, and b = b₀Ts/a₁ for an
  * integrator). The gains are matched against the runtime's own sampled law, the backward-Euler
  * integral and (Tf = 0) the backward-difference derivative, so the placement is exact at that Ts:
  * - PI: C(z) = K_p + Kᵢ T_s z/(z − 1). (z − a)(z − 1) + b (K_p (z − 1) + Kᵢ T_s z) = z² − σ z + π
- *   gives K_p = (a − π)/b and Kᵢ from 1 + a − σ.
+ *   gives b·K_p = a − π and b·Kᵢ·T_s = 1 + a − σ − b·K_p = (1 − z₁)(1 − z₂).
  * - PID: C(z) = K_p + Kᵢ T_s z/(z − 1) + (K_d/T_s)(z − 1)/z, closed loop of third order, matched
- *   to z³ − σ z² + ρ z − π.
+ *   to z³ − σ z² + ρ z − π: b·K_d/T_s = −π, b·K_p = a − ρ + 2π, b·Kᵢ·T_s = (1 − z₁)(1 − z₂)(1 − z₃).
  *
  * σ, ρ, π are the elementary symmetric functions of the z poles, real for a conjugate-closed set.
+ * At a fast Ts or a slow pole every z and a are near 1, and a − π, 1 + a − σ − b·K_p cancel to
+ * the digits that are left (in float, Kᵢ of a current loop with R·Ts/L = 10⁻³ kept three). The
+ * gains are formed instead in w = 1 − z, each wᵢ = (1 − e^{σᵢ}) + 2e^{σᵢ}sin²(ωᵢ/2) − j·e^{σᵢ}sin ωᵢ
+ * (σᵢ + jωᵢ = sᵢ·Ts) and 1 − a without cancellation (one_minus_exp_neg_over_x): with eₖ the
+ * elementary symmetric functions of w, b·K_p = e₁ − e₂ − (1 − a) and b·Kᵢ·T_s = e₂ for the PI,
+ * b·K_p = e₂ − 2e₃ − (1 − a) and b·Kᵢ·T_s = e₃ for the PID.
  * A pole product above the sampled plant pole (z₁z₂ > a for the PI) needs K_p < 0, and z₁z₂ = a
  * gives K_p = 0, an I-only law. The PID's K_d = −z₁z₂z₃·T_s/b is negative for every s-plane set on a
  * plant with b > 0.
@@ -778,20 +780,35 @@ template<size_t NP, typename T>
     if (damp::abs(sigma.imag()) > tol || damp::abs(rho.imag()) > tol || damp::abs(prod.imag()) > tol) {
         return pid_invalid<T>(); // a complex pole without its conjugate
     }
-    const T x = a0 * Ts / a1;
-    const T a = damp::exp(-x);
+    const T x = a0 * Ts / a1; // the sampled plant's pole is a = e^{−x}
     const T b = (b0 * Ts / a1) * one_minus_exp_neg_over_x(x);
     if (!damp::isfinite(b) || b == T{0}) {
         return refused<PIDTuning<T>>(DesignStatus::singular);
     }
+    //! w = 1 − z and 1 − a, formed without the cancellation near 1, and the symmetric functions of w.
+    Cplx                  e1{};
+    Cplx                  e2{};
+    Cplx                  e3{T{1}};
+    damp::array<Cplx, NP> w{};
+    for (size_t i = 0; i < NP; ++i) {
+        w[i] = one_minus_z(poles[i], Ts);
+    }
+    for (size_t i = 0; i < NP; ++i) {
+        e1 += w[i];
+        e3 *= w[i];
+        for (size_t j = i + 1; j < NP; ++j) {
+            e2 += w[i] * w[j];
+        }
+    }
+    const T one_minus_a = x * one_minus_exp_neg_over_x(x);
     if constexpr (NP == 2) {
-        const T Kp = (a - prod.real()) / b;                             // a − b Kp = π
-        const T Ki = ((T{1} + a) - sigma.real() - (b * Kp)) / (b * Ts); // b Kp + b Ki Ts = 1 + a − σ
+        const T Kp = ((e1.real() - e2.real()) - one_minus_a) / b; // b Kp = a − π
+        const T Ki = e2.real() / (b * Ts);                        // b Ki Ts = 1 + a − σ − b Kp = (1 − z₁)(1 − z₂)
         return tuned(PIDGains<T>{.Kp = Kp, .Ki = Ki});
     } else {
-        const T Kd = -(prod.real() * Ts) / b;                                           // b Kd/Ts = −π
-        const T Kp = (a - rho.real() - (T{2} * b * Kd / Ts)) / b;                       // b Kp + 2 b Kd/Ts = a − ρ
-        const T Ki = ((T{1} + a - sigma.real()) - (b * Kp) - (b * Kd / Ts)) / (b * Ts); // b Kp + b Ki Ts + b Kd/Ts = 1 + a − σ
+        const T Kd = -(prod.real() * Ts) / b;                              // b Kd/Ts = −π
+        const T Kp = ((e2.real() - (T{2} * e3.real())) - one_minus_a) / b; // b Kp = a − ρ + 2π
+        const T Ki = e3.real() / (b * Ts);                                 // b Ki Ts = 1 − σ + ρ − π = (1 − z₁)(1 − z₂)(1 − z₃)
         return tuned(PIDGains<T>{.Kp = Kp, .Ki = Ki, .Kd = Kd});
     }
 }

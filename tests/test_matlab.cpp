@@ -409,7 +409,7 @@ TEST_SUITE("matlab") {
         auto cont = matlab::lqry(A, B, C, D, Qy, R);
         REQUIRE(cont.success);
         const Matrix<2, 2> Qx = C.transpose() * Qy * C;
-        auto               cont_ref = design::continuous_lqr(A, B, Qx, R);
+        auto               cont_ref = design::detail::continuous_lqr(A, B, Qx, R);
         REQUIRE(cont_ref.success);
         CHECK(cont.K(0, 0) == doctest::Approx(cont_ref.K(0, 0)).epsilon(1e-9));
         CHECK(cont.K(0, 1) == doctest::Approx(cont_ref.K(0, 1)).epsilon(1e-9));
@@ -420,7 +420,7 @@ TEST_SUITE("matlab") {
         auto             sys_d = *discretize(sys_c, Ts, DiscretizationMethod::ZOH);
         auto             disc = matlab::lqry(sys_d, Qy, R);
         REQUIRE(disc.success);
-        auto disc_ref = design::discrete_lqr(sys_d.A, sys_d.B, Qx, R);
+        auto disc_ref = design::detail::discrete_lqr(sys_d.A, sys_d.B, Qx, R);
         REQUIRE(disc_ref.success);
         CHECK(disc.K(0, 0) == doctest::Approx(disc_ref.K(0, 0)).epsilon(1e-9));
         CHECK(disc.K(0, 1) == doctest::Approx(disc_ref.K(0, 1)).epsilon(1e-9));
@@ -593,7 +593,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         const Matrix       R{{1.0}};
 
         const auto result = matlab::lqr(A, B, Q, R);
-        const auto ref = design::continuous_lqr(A, B, Q, R);
+        const auto ref = design::detail::continuous_lqr(A, B, Q, R);
         REQUIRE(result.success);
         CHECK(result.status == design::DesignStatus::ok);
         CHECK(result.status == ref.status);
@@ -606,7 +606,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         const Matrix Au{{1.0, 0.0}, {0.0, -1.0}};
         const Matrix Bu{{0.0}, {1.0}};
         const auto   bad = matlab::lqr(Au, Bu, Matrix<2, 2>::identity(), Matrix{{1.0}});
-        const auto   bad_ref = design::continuous_lqr(Au, Bu, Matrix<2, 2>::identity(), Matrix{{1.0}});
+        const auto   bad_ref = design::detail::continuous_lqr(Au, Bu, Matrix<2, 2>::identity(), Matrix{{1.0}});
         CHECK_FALSE(bad.success);
         CHECK(bad.status == bad_ref.status);
         CHECK(bad.status != design::DesignStatus::ok);
@@ -898,7 +898,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(from_dlqr.Ts == kf_result.sys.Ts);
         CHECK(from_dlqr.K(0, 0) == doctest::Approx(lqr_result.K(0, 0)));
         CHECK(from_dlqr.K(0, 1) == doctest::Approx(lqr_result.K(0, 1)));
-        const auto from_care = matlab::lqgreg(kf_result, design::continuous_lqr(sys.A, sys.B, Q_lqr, R_lqr));
+        const auto from_care = matlab::lqgreg(kf_result, design::detail::continuous_lqr(sys.A, sys.B, Q_lqr, R_lqr));
         CHECK(from_care.status == design::DesignStatus::invalid_sample_time);
         auto mismatched = lqr_result;
         mismatched.Ts = 2.0 * sys.Ts;
@@ -994,7 +994,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
 
         // Note: We can't use consteval directly in runtime CHECK, but we can
         // verify the design functions work at compile time by using constexpr
-        constexpr auto result = design::discrete_lqr(Ad, Bd, Q, R);
+        constexpr auto result = design::detail::discrete_lqr(Ad, Bd, Q, R);
 
         // At runtime, verify the compile-time result
         CHECK(result.K(0, 0) != 0.0);

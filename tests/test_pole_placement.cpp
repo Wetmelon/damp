@@ -53,7 +53,7 @@ constexpr std::array<Cplx, NX> poles_of(const std::array<double, NX>& p) {
 // requested real poles.
 template<size_t NX, size_t NU>
 double placement_error(const Matrix<NX, NX>& A, const Matrix<NX, NU>& B, const std::array<double, NX>& poles) {
-    const auto res = design::place(plant(A, B), poles_of(poles));
+    const auto res = design::detail::place(plant(A, B), poles_of(poles));
     REQUIRE(res.success);
     Matrix<NX, NX> ABK = A - (B * res.K);
     auto           r = mat::compute_eigenvalues(ABK);
@@ -115,7 +115,7 @@ TEST_SUITE("pole_placement") {
     TEST_CASE("single-input place matches Ackermann (unique SI gain)") {
         Matrix     A = {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {-1.0, -2.0, -3.0}};
         Matrix     B = {{0.0}, {0.0}, {1.0}};
-        const auto Kp = design::place(plant(A, B), {-2.0, -3.0, -4.0});
+        const auto Kp = design::detail::place(plant(A, B), {-2.0, -3.0, -4.0});
         REQUIRE(Kp.success);
 
         // Ackermann by hand: s³ + 9s² + 26s + 24 on the companion form with a = (1, 2, 3).
@@ -130,13 +130,13 @@ TEST_SUITE("pole_placement") {
 
         SUBCASE("multiplicity exceeding the input count (two inputs, triple pole)") {
             Matrix     B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}};
-            const auto res = design::place(plant(A, B), {-2.0, -2.0, -2.0});
+            const auto res = design::detail::place(plant(A, B), {-2.0, -2.0, -2.0});
             CHECK_FALSE(res.success);
             CHECK(res.status == design::DesignStatus::not_placeable);
         }
         SUBCASE("rank-deficient B") {
             Matrix     B = {{1.0, 2.0}, {1.0, 2.0}, {1.0, 2.0}}; // rank 1
-            const auto res = design::place(plant(A, B), {-1.0, -2.0, -3.0});
+            const auto res = design::detail::place(plant(A, B), {-1.0, -2.0, -3.0});
             CHECK_FALSE(res.success);
             CHECK(res.status == design::DesignStatus::singular);
         }
@@ -149,7 +149,7 @@ TEST_SUITE("pole_placement") {
                                                      const Matrix<NX, NU>&                        B,
                                                      const std::array<damp::complex<double>, NX>& poles
                                                  ) {
-        const auto res = design::place(plant(A, B), poles);
+        const auto res = design::detail::place(plant(A, B), poles);
         REQUIRE(res.success);
         Matrix<NX, NX> ABK = A - (B * res.K);
         auto           r = mat::compute_eigenvalues(ABK);
@@ -203,7 +203,7 @@ TEST_SUITE("pole_placement") {
         Matrix A = {{1.0, 2.0, 0.0}, {0.0, 1.0, 1.0}, {0.0, 0.0, 1.0}};
         Matrix B = {{1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}};
         // -1+2j without its conjugate is not a real closed-loop spectrum.
-        CHECK_FALSE(design::place(plant(A, B), {Cplx(-1, 2), Cplx(-3, 0), Cplx(-4, 0)}).success);
+        CHECK_FALSE(design::detail::place(plant(A, B), {Cplx(-1, 2), Cplx(-3, 0), Cplx(-4, 0)}).success);
     }
 
     TEST_CASE("matlab::place forwards to design::place") {
@@ -212,7 +212,7 @@ TEST_SUITE("pole_placement") {
         std::array<Cplx, 3> poles = {Cplx(-1, 2), Cplx(-1, -2), Cplx(-3, 0)};
 
         const design::PlaceResult<3, 2> Km = matlab::place(A, B, poles); // the design:: result type
-        const auto                      Kd = design::place(plant(A, B), poles);
+        const auto                      Kd = design::detail::place(plant(A, B), poles);
         REQUIRE(Km.success);
         REQUIRE(Kd.success);
         for (size_t i = 0; i < 2; ++i) {
@@ -226,7 +226,7 @@ TEST_SUITE("pole_placement") {
         constexpr bool ok = []() consteval {
             Matrix     A = {{0.0, 1.0}, {0.0, 0.0}};
             Matrix     B = {{0.0}, {1.0}};
-            const auto res = design::place(plant(A, B), {-1.0, -2.0});
+            const auto res = design::detail::place(plant(A, B), {-1.0, -2.0});
             if (!res.success) {
                 return false;
             }
@@ -244,13 +244,13 @@ TEST_SUITE("pole_placement") {
         std::array<Cplx, 2> poles_s{-4.0, -6.0};
         const auto          sys_c = plant(A, B);
 
-        const auto res = design::place(sys_c, poles_s, Ts);
+        const auto res = design::detail::place(sys_c, poles_s, Ts);
         REQUIRE(res.success);
         CHECK(res.Ts == doctest::Approx(Ts));
 
         const auto          sys_d = *discretize(sys_c, Ts, DiscretizationMethod::ZOH);
         std::array<Cplx, 2> poles_z{damp::exp(-4.0 * Ts), damp::exp(-6.0 * Ts)};
-        const auto          manual = design::place(sys_d, poles_z);
+        const auto          manual = design::detail::place(sys_d, poles_z);
         REQUIRE(manual.success);
         for (size_t j = 0; j < 2; ++j) {
             CHECK(res.K(0, j) == doctest::Approx(manual.K(0, j)).epsilon(1e-9));
@@ -263,7 +263,7 @@ TEST_SUITE("pole_placement") {
         CHECK(std::abs(got[1] - poles_z[0].real()) < 1e-8);
         CHECK(res.is_stable());
 
-        const auto bad_ts = design::place(sys_c, poles_s, 0.0);
+        const auto bad_ts = design::detail::place(sys_c, poles_s, 0.0);
         CHECK_FALSE(bad_ts.success);
         CHECK(bad_ts.status == design::DesignStatus::invalid_sample_time);
     }
@@ -277,15 +277,15 @@ TEST_SUITE("pole_placement") {
         const auto   sys_d = *discretize(plant(A, B), Ts, DiscretizationMethod::ZOH);
         REQUIRE(sys_d.Ts == doctest::Approx(Ts));
 
-        const auto res = design::place(sys_d, {-5.0, -7.0}, Ts);
+        const auto res = design::detail::place(sys_d, {-5.0, -7.0}, Ts);
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::invalid_sample_time);
 
-        const auto jordan = design::place_jordan(sys_d, damp::array<design::JordanBlock<>, 1>{{{{-5.0, 0.0}, 2}}}, Ts);
+        const auto jordan = design::detail::place_jordan(sys_d, damp::array<design::detail::JordanBlock<>, 1>{{{{-5.0, 0.0}, 2}}}, Ts);
         CHECK(jordan.status == design::DesignStatus::invalid_sample_time);
 
         // A discrete plant takes z-plane poles directly.
-        const auto z = design::place(sys_d, {damp::exp(-5.0 * Ts), damp::exp(-7.0 * Ts)});
+        const auto z = design::detail::place(sys_d, {damp::exp(-5.0 * Ts), damp::exp(-7.0 * Ts)});
         CHECK(z.success);
         CHECK(z.Ts == doctest::Approx(Ts));
     }
@@ -294,7 +294,7 @@ TEST_SUITE("pole_placement") {
         // Double integrator, double pole at -3: s² + 6s + 9 ⇒ K = [9, 6].
         Matrix     A = {{0.0, 1.0}, {0.0, 0.0}};
         Matrix     B = {{0.0}, {1.0}};
-        const auto res = design::place(plant(A, B), {-3.0, -3.0});
+        const auto res = design::detail::place(plant(A, B), {-3.0, -3.0});
         REQUIRE(res.success);
         CHECK(res.K(0, 0) == doctest::Approx(9.0).epsilon(1e-9));
         CHECK(res.K(0, 1) == doctest::Approx(6.0).epsilon(1e-9));
@@ -302,7 +302,7 @@ TEST_SUITE("pole_placement") {
         // Deadbeat on a discrete triple integrator: all three z-poles at 0.
         Matrix       Ad = {{1.0, 1.0, 0.5}, {0.0, 1.0, 1.0}, {0.0, 0.0, 1.0}};
         Matrix<3, 1> Bd = {{1.0 / 6.0}, {0.5}, {1.0}};
-        const auto   db = design::place(plant(Ad, Bd, 1.0), {0.0, 0.0, 0.0});
+        const auto   db = design::detail::place(plant(Ad, Bd, 1.0), {0.0, 0.0, 0.0});
         REQUIRE(db.success);
         const Matrix<3, 3> Acl = Ad - (Bd * db.K);
         CHECK((Acl * Acl * Acl).norm() < 1e-9); // nilpotent
@@ -313,7 +313,7 @@ TEST_SUITE("pole_placement") {
         Matrix               B = {{0.00005}, {0.01}};
         constexpr StateSpace sys{.A = Matrix{{1.0, 0.01}, {0.0, 1.0}}, .B = Matrix{{0.00005}, {0.01}}, .C = Matrix<2, 2>::identity(), .Ts = 0.01};
         constexpr auto       res = design::state_feedback(sys, design::Poles{0.9, 0.95});
-        constexpr auto       gain = design::place(sys, {0.9, 0.95}); // the bare gain
+        constexpr auto       gain = design::detail::place(sys, {0.9, 0.95}); // the bare gain
         static_assert(res.success && gain.success);
 
         static constinit LQR law{res.as<float>()};
@@ -331,7 +331,7 @@ TEST_SUITE("pole_placement") {
         const Matrix A = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {1.0, 2.0, 3.0, 4.0}};
         const Matrix B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}};
         for (const auto& poles : {std::array<Cplx, 4>{Cplx{-2.0, 0.0}, Cplx{-2.0, 0.0}, Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}}, std::array<Cplx, 4>{Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}, Cplx{-1.0, 1.0}, Cplx{-1.0, -1.0}}}) {
-            const auto res = design::place(plant(A, B), poles);
+            const auto res = design::detail::place(plant(A, B), poles);
             REQUIRE(res.success);
             const auto ev = mat::compute_eigenvalues(A - (B * res.K));
             for (const auto& p : poles) {
@@ -348,7 +348,7 @@ TEST_SUITE("pole_placement") {
         // Two thermal nodes (τ ≈ 2000 s and 200 s) at Ts = 1e-4: the z-plane images of
         // s = −1e-3 and −2e-3 differ by 1e-7, and both were placed at the first.
         const StateSpace th{.A = {{-1.0 / 2000.0, 1.0 / 2000.0}, {1.0 / 200.0, -2.0 / 200.0}}, .B = {{1.0 / 2000.0}, {0.0}}, .C = {{0.0, 1.0}}};
-        const auto       res = design::place(th, {-1e-3, -2e-3}, 1e-4);
+        const auto       res = design::detail::place(th, {-1e-3, -2e-3}, 1e-4);
         REQUIRE(res.success);
         const double s0 = std::log(res.e[0].real()) / 1e-4;
         const double s1 = std::log(res.e[1].real()) / 1e-4;
@@ -356,7 +356,7 @@ TEST_SUITE("pole_placement") {
         CHECK(std::max(s0, s1) == doctest::Approx(-1e-3).epsilon(1e-4));
 
         // Slow s-plane poles on a double integrator are distinct, not a repeated pole.
-        const auto slow = design::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}), {-1e-8, -2e-8});
+        const auto slow = design::detail::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}), {-1e-8, -2e-8});
         REQUIRE(slow.success);
         CHECK(slow.K(0, 0) == doctest::Approx(2e-16).epsilon(1e-6));
         CHECK(slow.K(0, 1) == doctest::Approx(3e-8).epsilon(1e-6));
@@ -367,7 +367,7 @@ TEST_SUITE("pole_placement") {
         // nearly parallel; with one input the gain is unique and Ackermann's formula gives it.
         const Matrix A3 = {{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}};
         const Matrix B3 = {{0.0}, {0.0}, {1.0}};
-        const auto   tri = design::place(plant(A3, B3), {-1.0, -1.0 - 1e-9, -1.0 - 2e-9});
+        const auto   tri = design::detail::place(plant(A3, B3), {-1.0, -1.0 - 1e-9, -1.0 - 2e-9});
         REQUIRE(tri.success);
         CHECK(tri.K(0, 0) == doctest::Approx(1.0).epsilon(1e-6));
         CHECK(tri.K(0, 1) == doctest::Approx(3.0).epsilon(1e-6));
@@ -377,7 +377,7 @@ TEST_SUITE("pole_placement") {
         // chain's, so the certificate counts the cluster's multiplicity, not the 64·ε repeats.
         const Matrix A4 = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 0.0, 0.0}};
         const Matrix B4 = {{0.0}, {0.0}, {0.0}, {1.0}};
-        const auto   quad = design::place(plant(A4, B4), {-1.0, -1.0 - 1e-12, -1.0 - 2e-12, -1.0 - 3e-12});
+        const auto   quad = design::detail::place(plant(A4, B4), {-1.0, -1.0 - 1e-12, -1.0 - 2e-12, -1.0 - 3e-12});
         REQUIRE(quad.success);
         CHECK(quad.K(0, 0) == doctest::Approx(1.0).epsilon(1e-9)); // (s + 1)⁴
         CHECK(quad.K(0, 1) == doctest::Approx(4.0).epsilon(1e-9));
@@ -385,7 +385,7 @@ TEST_SUITE("pole_placement") {
         CHECK(quad.K(0, 3) == doctest::Approx(4.0).epsilon(1e-9));
 
         // A double root as an eigensolver returns it, −2 ± 1e-12j: K = [4, 4].
-        const auto pair = design::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}), {Cplx{-2.0, 1e-12}, Cplx{-2.0, -1e-12}});
+        const auto pair = design::detail::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}), {Cplx{-2.0, 1e-12}, Cplx{-2.0, -1e-12}});
         REQUIRE(pair.success);
         CHECK(pair.K(0, 0) == doctest::Approx(4.0).epsilon(1e-9));
         CHECK(pair.K(0, 1) == doctest::Approx(4.0).epsilon(1e-9));
@@ -394,7 +394,7 @@ TEST_SUITE("pole_placement") {
     TEST_CASE("float poles equal up to rounding are one repeated pole") {
         const StateSpace di{.A = {{0.0f, 1.0f}, {0.0f, 0.0f}}, .B = {{0.0f}, {1.0f}}, .C = {{1.0f, 0.0f}}};
         const float      p = -1005.30969f;
-        const auto       res = design::place(di, {damp::complex<float>{p, 0.0f}, damp::complex<float>{std::nextafter(p, 0.0f), 0.0f}});
+        const auto       res = design::detail::place(di, {damp::complex<float>{p, 0.0f}, damp::complex<float>{std::nextafter(p, 0.0f), 0.0f}});
         REQUIRE(res.success);
         CHECK(res.K(0, 0) == doctest::Approx(p * p).epsilon(1e-5));
         CHECK(res.K(0, 1) == doctest::Approx(-2.0f * p).epsilon(1e-5));
@@ -403,14 +403,14 @@ TEST_SUITE("pole_placement") {
     TEST_CASE("a non-finite pole is refused") {
         const Matrix A = {{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}, {0.0, 0.0, 0.0, 1.0}, {1.0, 2.0, 3.0, 4.0}};
         const Matrix B = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 1.0}};
-        const auto   res = design::place(plant(A, B), {runtime_nan(), -2.0, -3.0, -4.0});
+        const auto   res = design::detail::place(plant(A, B), {runtime_nan(), -2.0, -3.0, -4.0});
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::invalid_parameter);
         CHECK(res.K(0, 0) == 0.0);
     }
 
     TEST_CASE("a failed design is not stable") {
-        const auto res = design::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {0.0}}, 0.01), {0.5, 0.6});
+        const auto res = design::detail::place(plant(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {0.0}}, 0.01), {0.5, 0.6});
         REQUIRE_FALSE(res.success);
         CHECK_FALSE(res.is_stable()); // e is all zeros, inside the unit circle
     }

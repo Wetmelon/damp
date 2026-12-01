@@ -39,6 +39,7 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/encoder/gate.hpp"
+#include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
@@ -470,10 +471,10 @@ TEST_SUITE("NaN guards") {
             .C = {{1.0, 0.0}},
             .Ts = 0.1,
         };
-        const damp::array<design::JordanBlock<double>, 1> blocks{{{{0.5, 0.0}, 2}}};
-        CHECK(design::place_jordan(sys, blocks, design::JordanOptions<double>{.alpha = runtime_nan<double>()}).status == DesignStatus::bad_weights);
-        CHECK(design::place_jordan(sys, blocks, design::JordanOptions<double>{.alpha = runtime_inf<double>()}).status == DesignStatus::bad_weights);
-        CHECK(design::place_jordan(sys, blocks).success);
+        const damp::array<design::detail::JordanBlock<double>, 1> blocks{{{{0.5, 0.0}, 2}}};
+        CHECK(design::detail::place_jordan(sys, blocks, design::detail::JordanOptions<double>{.alpha = runtime_nan<double>()}).status == DesignStatus::bad_weights);
+        CHECK(design::detail::place_jordan(sys, blocks, design::detail::JordanOptions<double>{.alpha = runtime_inf<double>()}).status == DesignStatus::bad_weights);
+        CHECK(design::detail::place_jordan(sys, blocks).success);
     }
 
     TEST_CASE("branch-and-bound floor passes a NaN through instead of casting it") {
@@ -518,23 +519,29 @@ TEST_SUITE("NaN guards") {
         }
     }
 
-    TEST_CASE_TEMPLATE("DOB configs and the classical DOB refuse a non-finite entry", T, float, double) {
+    TEST_CASE_TEMPLATE("the DOB designs and the classical DOB's kernel refuse a non-finite entry", T, float, double) {
+        const T Ts = static_cast<T>(1e-3);
         for (const T bad : non_finite<T>()) {
-            for (T design::DOBConfig<T>::* field : {&design::DOBConfig<T>::gain, &design::DOBConfig<T>::leak, &design::DOBConfig<T>::innovation_deadband, &design::DOBConfig<T>::max_disturbance_magnitude}) {
-                design::DOBConfig<T> cfg{};
-                cfg.gain = static_cast<T>(0.5);
-                REQUIRE(cfg.valid());
-                cfg.*field = bad;
-                CHECK_FALSE(cfg.valid());
-            }
+            REQUIRE(design::dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts).success);
+            CHECK(design::dob<T>({.bandwidth = bad}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::dob<T>({.bandwidth = T{50}, .leak_time = bad}, Ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::dob<T>({.bandwidth = T{50}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
+            const StateSpace<1, 1, 1, T> plant{.A = Matrix<1, 1, T>{{T{-10}}}, .B = Matrix<1, 1, T>{{T{10}}}, .C = Matrix<1, 1, T>{{T{1}}}};
+            REQUIRE(design::classical_dob(plant, Ts, {.q_bandwidth = T{100}}).success);
+            CHECK(design::classical_dob(plant, Ts, {.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
+            auto broken = plant;
+            broken.A(0, 0) = bad;
+            CHECK(design::classical_dob(broken, Ts, {.q_bandwidth = T{100}}).status == DesignStatus::bad_weights);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
             const damp::array<T, 2> Qd{T{1}, static_cast<T>(-0.9)};
-            REQUIRE(design::classical_dob(Bn, An, Qn, Qd).success);
-            CHECK_FALSE(design::classical_dob(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
-            CHECK_FALSE(design::classical_dob(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
-            CHECK_FALSE(design::classical_dob(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
+            REQUIRE(design::detail::classical_dob_from(Bn, An, Qn, Qd).success);
+            CHECK_FALSE(design::detail::classical_dob_from(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
+            CHECK_FALSE(design::detail::classical_dob_from(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
+            CHECK_FALSE(design::detail::classical_dob_from(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
             CHECK_FALSE(::damp::detail::schur_stable(damp::array<T, 3>{T{1}, bad, static_cast<T>(0.25)}));
         }
     }
@@ -592,19 +599,17 @@ TEST_SUITE("NaN guards") {
                 CHECK(design::first_order_plant_estimator(cfg, ts).status == DesignStatus::invalid_parameter);
             }
 
-            for (T design::RelayAutotuneConfig<T>::* field :
-                 {&design::RelayAutotuneConfig<T>::amplitude, &design::RelayAutotuneConfig<T>::amplitude_neg, &design::RelayAutotuneConfig<T>::hysteresis,
-                  &design::RelayAutotuneConfig<T>::u_bias, &design::RelayAutotuneConfig<T>::period_tolerance, &design::RelayAutotuneConfig<T>::max_duration}) {
-                design::RelayAutotuneConfig<T> cfg{};
-                REQUIRE(cfg.valid());
-                cfg.*field = bad;
-                CHECK_FALSE(cfg.valid());
-            }
-            design::RelayAutotuneConfig<T> nan_lim{};
-            nan_lim.u_lim.upper[0] = runtime_nan<T>();
-            CHECK_FALSE(nan_lim.valid());
+            const T relay_ts = static_cast<T>(0.01);
+            REQUIRE(design::relay_test<T>({.amplitude = T{1}}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .amplitude_neg = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .hysteresis = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::OperatingPoint<T>{.bias = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::LimitCycle<T>{.period_tolerance = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::Timeout<T>{.seconds = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::InputLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
 
-            auto relay = design::relay_autotune(design::RelayAutotuneConfig<T>{}, static_cast<T>(0.01));
+            auto relay = design::relay_test<T>({.amplitude = T{1}}, relay_ts);
             REQUIRE(relay.success);
             relay.Ts = bad;
             CHECK(RelayAutotuner<T>{relay}.status() == RelayAutotuneStatus::Failed);
@@ -806,9 +811,9 @@ TEST_SUITE("NaN guards") {
             by_hand.a = bad;
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
-            design::RelayAutotuneConfig<T> relay{};
-            relay.setpoint = bad;
-            CHECK_FALSE(relay.valid());
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint<T>{.setpoint = bad}).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
             RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};
@@ -1016,15 +1021,15 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("designs and conversions refuse a plant with no time domain", T, float, double) {
         using C = damp::complex<T>;
-        StateSpace<2, 1, 1, T>                       plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
-        const damp::array<C, 2>                      poles{C{T{-4}, T{0}}, C{T{-5}, T{0}}};
-        const damp::array<design::JordanBlock<T>, 1> blocks{{{{T{-4}, T{0}}, 2}}};
-        const design::LQRWeights                     weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
-        const T                                      ts{static_cast<T>(0.01)};
+        StateSpace<2, 1, 1, T>                               plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
+        const damp::array<C, 2>                              poles{C{T{-4}, T{0}}, C{T{-5}, T{0}}};
+        const damp::array<design::detail::JordanBlock<T>, 1> blocks{{{{T{-4}, T{0}}, 2}}};
+        const design::LQRWeights                             weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
+        const T                                              ts{static_cast<T>(0.01)};
         REQUIRE(design::to_coeffs(plant, ts).success);
         REQUIRE(design::state_feedback(plant, weights).success);
-        REQUIRE(design::place(plant, poles).success);
-        REQUIRE(design::place_jordan(plant, blocks).success);
+        REQUIRE(design::detail::place(plant, poles).success);
+        REQUIRE(design::detail::place_jordan(plant, blocks).success);
         REQUIRE(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
         REQUIRE(design::balanced_realization(plant).success);
         REQUIRE(design::detail::residualize_states<1>(plant).has_value());
@@ -1034,8 +1039,8 @@ TEST_SUITE("NaN guards") {
             plant.Ts = bad;
             CHECK(design::to_coeffs(plant, ts).status == DesignStatus::invalid_sample_time);
             CHECK(design::state_feedback(plant, weights).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place(plant, poles).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
+            CHECK(design::detail::place(plant, poles).status == DesignStatus::invalid_sample_time);
+            CHECK(design::detail::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
             CHECK(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
             CHECK(design::balanced_realization(plant).status == DesignStatus::invalid_sample_time);
             CHECK_FALSE(design::detail::residualize_states<1>(plant).has_value());

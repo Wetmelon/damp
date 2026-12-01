@@ -278,7 +278,7 @@ TEST_SUITE("Riccati Solvers") {
         const auto P_opt = dare(A, B, Q, R);
         REQUIRE(P_opt.has_value());
 
-        const auto lqr = design::discrete_lqr(A, B, Q, R);
+        const auto lqr = design::detail::discrete_lqr(A, B, Q, R);
         REQUIRE(lqr.success);
 
         const Matrix<2, 2> diff = P_opt.value() - lqr.S;
@@ -375,7 +375,7 @@ TEST_SUITE("DARE: stabilizing certificate") {
         const Matrix<1, 1> A{{2.0}}, B{{1.0}}, Q{{0.0}}, R{{1.0}};
         CHECK_FALSE(dare(A, B, Q, R).has_value());
         CHECK_FALSE(dare(A, B, Q, R, Matrix<1, 1>{}, DareMethod::RDE).has_value());
-        CHECK_FALSE(design::discrete_lqr(A, B, Q, R).success);
+        CHECK_FALSE(design::detail::discrete_lqr(A, B, Q, R).success);
     }
 
     TEST_CASE("a uniformly tiny Q is judged like a unit one") {
@@ -639,7 +639,7 @@ TEST_SUITE("is_stabilizable") {
         sys.B = Matrix<2, 1, T>{{h * h / T{2}}, {h}};
         sys.Ts = h;
         CHECK(stability::is_stabilizable(sys));
-        CHECK(design::discrete_lqr(sys.A, sys.B, Matrix<2, 2, T>::identity(), Matrix<1, 1, T>{{T{1}}}).success);
+        CHECK(design::detail::discrete_lqr(sys.A, sys.B, Matrix<2, 2, T>::identity(), Matrix<1, 1, T>{{T{1}}}).success);
     }
 }
 
@@ -730,12 +730,12 @@ TEST_SUITE("DARE scale invariance") {
         const Matrix<2, 2, T> R0 = Matrix<2, 2, T>::identity() * static_cast<T>(0.1);
         const auto            X0 = dare(A, B, Q0, R0);
         REQUIRE(X0.has_value());
-        const auto K0 = lqr_gain(A, B, *X0, R0);
+        const auto K0 = design::detail::lqr_gain(A, B, *X0, R0);
         REQUIRE(K0.has_value());
         const T    scale = std::is_same_v<T, float> ? static_cast<T>(1e-8) : static_cast<T>(1e-16);
         const auto X = dare(A, B, Matrix<4, 4, T>(Q0 * scale), Matrix<2, 2, T>(R0 * scale));
         REQUIRE(X.has_value());
-        const auto K = lqr_gain(A, B, *X, Matrix<2, 2, T>(R0 * scale));
+        const auto K = design::detail::lqr_gain(A, B, *X, Matrix<2, 2, T>(R0 * scale));
         REQUIRE(K.has_value());
         for (size_t r = 0; r < 2; ++r) {
             for (size_t c = 0; c < 4; ++c) {
@@ -753,7 +753,7 @@ TEST_SUITE("DARE scale invariance") {
             const Matrix<2, 2, float> A{{1.0F, s * Ts}, {0.0F, 1.0F}};
             const Matrix<2, 1, float> B{{s * Ts * Ts / 2.0F}, {Ts}};
             const Matrix<2, 2, float> Q{{1.0F / (s * s), 0.0F}, {0.0F, 0.01F}};
-            return design::discrete_lqr(A, B, Q, Matrix{{1.0F}});
+            return design::detail::discrete_lqr(A, B, Q, Matrix{{1.0F}});
         };
         const auto ref = design_at(1.0F);
         REQUIRE(ref.success);
@@ -907,23 +907,23 @@ TEST_SUITE("real Schur block swap") {
 TEST_SUITE("Riccati refusals") {
     TEST_CASE("a controllable unit-circle mode that Q does not see is refused, not deployed") {
         // A = 1, B = 1, Q = 0: the maximal DARE solution X = 0 leaves the pole at z = 1.
-        const auto scalar = design::discrete_lqr(Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
+        const auto scalar = design::detail::discrete_lqr(Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
         CHECK_FALSE(scalar.success);
         CHECK(scalar.status == design::DesignStatus::bad_weights);
         // A position loop that weights only velocity: position is never regulated.
         const Matrix A{{1.0, 0.1}, {0.0, 1.0}};
         const Matrix B{{0.005}, {0.1}};
         const Matrix Q_vel{{0.0, 0.0}, {0.0, 1.0}};
-        const auto   vel = design::discrete_lqr(A, B, Q_vel, Matrix{{1.0}});
+        const auto   vel = design::detail::discrete_lqr(A, B, Q_vel, Matrix{{1.0}});
         CHECK_FALSE(vel.success);
         CHECK(vel.status == design::DesignStatus::bad_weights);
         CHECK_FALSE(vel.is_stable());
         // The continuous analogue gets the same status.
-        const auto cont = design::continuous_lqr(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}, Q_vel, Matrix{{1.0}});
+        const auto cont = design::detail::continuous_lqr(Matrix{{0.0, 1.0}, {0.0, 0.0}}, Matrix{{0.0}, {1.0}}, Q_vel, Matrix{{1.0}});
         CHECK_FALSE(cont.success);
         CHECK(cont.status == design::DesignStatus::bad_weights);
         // Weighting position as well designs normally.
-        CHECK(design::discrete_lqr(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}}).success);
+        CHECK(design::detail::discrete_lqr(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}}).success);
     }
 
     TEST_CASE("the velocity-only loop is refused in any coordinates, not only where its pole lands on the boundary") {
@@ -938,12 +938,12 @@ TEST_SUITE("Riccati refusals") {
         const Matrix<2, 2> Qs = (Q + Q.t()) * 0.5;
         const Matrix<2, 2> Ad = (T * Matrix<2, 2>{{1.0, h}, {0.0, 1.0}}) * (*Ti);
         const Matrix<2, 1> Bd = T * Matrix<2, 1>{{h * h / 2.0}, {h}};
-        const auto         disc = design::discrete_lqr(Ad, Bd, Qs, Matrix{{1.0}});
+        const auto         disc = design::detail::discrete_lqr(Ad, Bd, Qs, Matrix{{1.0}});
         CHECK_FALSE(disc.success);
         CHECK(disc.status == design::DesignStatus::bad_weights);
         const Matrix<2, 2> Ac = (T * Matrix{{0.0, 1.0}, {0.0, 0.0}}) * (*Ti);
         const Matrix<2, 1> Bc = T * Matrix{{0.0}, {1.0}};
-        const auto         cont = design::continuous_lqr(Ac, Bc, Qs, Matrix{{1.0}});
+        const auto         cont = design::detail::continuous_lqr(Ac, Bc, Qs, Matrix{{1.0}});
         CHECK_FALSE(cont.success);
         CHECK(cont.status == design::DesignStatus::bad_weights);
 
@@ -954,7 +954,7 @@ TEST_SUITE("Riccati refusals") {
         const auto   T2i = mat::solve(T2, Matrix<2, 2>::identity());
         REQUIRE(T2i.has_value());
         const Matrix<2, 2> Q2 = (T2i->t() * Q0) * (*T2i);
-        const auto         rotated = design::continuous_lqr(
+        const auto         rotated = design::detail::continuous_lqr(
             (T2 * Matrix{{0.0, 1.0}, {0.0, 0.0}}) * (*T2i), T2 * Matrix{{0.0}, {1.0}}, (Q2 + Q2.t()) * 0.5, Matrix{{1.0}}
         );
         CHECK_FALSE(rotated.success);
@@ -975,7 +975,7 @@ TEST_SUITE("Riccati refusals") {
             CHECK(stability::is_stabilizable(sys));
         }
         sys.B = Matrix<2, 1, T>{{static_cast<T>(1e-5)}, {T{1}}};
-        CHECK(design::discrete_lqr(sys.A, sys.B, Matrix<2, 2, T>::identity(), Matrix<1, 1, T>{{T{1}}}).success);
+        CHECK(design::detail::discrete_lqr(sys.A, sys.B, Matrix<2, 2, T>::identity(), Matrix<1, 1, T>{{T{1}}}).success);
     }
 
     TEST_CASE_TEMPLATE("a triple integrator whose Q does not see position is bad weights at any sample time", T, float, double) {
@@ -987,7 +987,7 @@ TEST_SUITE("Riccati refusals") {
             const Matrix<3, 3, T> A{{T{1}, h, h * h / T{2}}, {T{0}, T{1}, h}, {T{0}, T{0}, T{1}}};
             const Matrix<3, 1, T> B{{h * h * h / T{6}}, {h * h / T{2}}, {h}};
             const Matrix<3, 3, T> Q{{T{0}, T{0}, T{0}}, {T{0}, T{1}, T{0}}, {T{0}, T{0}, static_cast<T>(0.1)}};
-            const auto            r = design::discrete_lqr(A, B, Q, Matrix<1, 1, T>{{T{1}}});
+            const auto            r = design::detail::discrete_lqr(A, B, Q, Matrix<1, 1, T>{{T{1}}});
             CAPTURE(hd);
             CHECK_FALSE(r.success);
             CHECK(r.status == design::DesignStatus::bad_weights);
@@ -1009,28 +1009,28 @@ TEST_SUITE("Riccati refusals") {
             const Matrix<2, 2, T> Ad = (Matrix<2, 2, T>::identity() * T{0.5}) + (BDinv * C); // A − B R⁻¹ Nᵀ = 0.5·I
             const Matrix<2, 2, T> Ac = (Matrix<2, 2, T>::identity() * T{-0.5}) + (BDinv * C);
             CAPTURE(k);
-            CHECK(design::discrete_lqr(Ad, B, Q, R, N).success);
-            CHECK(design::continuous_lqr(Ac, B, Q, R, N).success);
+            CHECK(design::detail::discrete_lqr(Ad, B, Q, R, N).success);
+            CHECK(design::detail::continuous_lqr(Ac, B, Q, R, N).success);
             const Matrix<2, 1, T> N_over = N * static_cast<T>(1.01); // 1% past PSD: still refused
-            CHECK(design::discrete_lqr(Ad, B, Q, R, N_over).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::discrete_lqr(Ad, B, Q, R, N_over).status == design::DesignStatus::bad_weights);
             // Zero dynamics with a boundary mode (A − B R⁻¹ Nᵀ = diag(1, 0.5), or diag(0, −0.5)): z
             // does not see it, so no stabilizing solution exists. The roundoff left in Q − N R⁻¹ Nᵀ
             // and A − B R⁻¹ Nᵀ read as a weight and a coupling, giving success with a pole 3e-8
             // inside, or not_stabilizable / not_converged.
             const Matrix<2, 2, T> Ad_b = Matrix<2, 2, T>{{T{1}, T{0}}, {T{0}, T{0.5}}} + (BDinv * C);
             const Matrix<2, 2, T> Ac_b = Matrix<2, 2, T>{{T{0}, T{0}}, {T{0}, T{-0.5}}} + (BDinv * C);
-            CHECK(design::discrete_lqr(Ad_b, B, Q, R, N).status == design::DesignStatus::bad_weights);
-            CHECK(design::continuous_lqr(Ac_b, B, Q, R, N).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::discrete_lqr(Ad_b, B, Q, R, N).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::continuous_lqr(Ac_b, B, Q, R, N).status == design::DesignStatus::bad_weights);
         }
     }
 
     TEST_CASE("an unweighted integrator gets the same status in either domain, A = 0 included") {
         // Continuous A = 0 makes the boundary band √ε·‖A‖ zero, with the eigenvalue exactly on it.
-        const auto cont = design::continuous_lqr(Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
-        const auto disc = design::discrete_lqr(Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
+        const auto cont = design::detail::continuous_lqr(Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
+        const auto disc = design::detail::discrete_lqr(Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}});
         CHECK(cont.status == design::DesignStatus::bad_weights);
         CHECK(disc.status == design::DesignStatus::bad_weights);
-        const auto cont2 = design::continuous_lqr(Matrix<2, 2>{}, Matrix<2, 2>::identity(), Matrix{{1.0, 0.0}, {0.0, 0.0}}, Matrix<2, 2>::identity());
+        const auto cont2 = design::detail::continuous_lqr(Matrix<2, 2>{}, Matrix<2, 2>::identity(), Matrix{{1.0, 0.0}, {0.0, 0.0}}, Matrix<2, 2>::identity());
         CHECK(cont2.status == design::DesignStatus::bad_weights);
     }
 
@@ -1048,16 +1048,16 @@ TEST_SUITE("Riccati refusals") {
         for (int k = 0; k < 100; ++k) {
             Matrix<3, 3>       A{{1.0, draw(), draw()}, {0.0, draw(), draw()}, {0.0, draw(), draw()}};
             const Matrix<3, 1> B{{draw()}, {draw()}, {draw()}};
-            CHECK(design::discrete_lqr(A, B, Q, Matrix{{1.0}}).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::discrete_lqr(A, B, Q, Matrix{{1.0}}).status == design::DesignStatus::bad_weights);
             A(0, 0) = 0.0;
-            CHECK(design::continuous_lqr(A, B, Q, Matrix{{1.0}}).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::continuous_lqr(A, B, Q, Matrix{{1.0}}).status == design::DesignStatus::bad_weights);
         }
     }
 
     TEST_CASE("discrete_lqr and design::state_feedback refuse an R that is not positive definite, as continuous_lqr does") {
-        const auto disc = design::discrete_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
+        const auto disc = design::detail::discrete_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
         CHECK(disc.status == design::DesignStatus::bad_weights);
-        const auto cont = design::continuous_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
+        const auto cont = design::detail::continuous_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
         CHECK(cont.status == design::DesignStatus::bad_weights);
         const StateSpace plant{.A = Matrix{{0.95}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
         CHECK(design::state_feedback(plant, {.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
@@ -1069,17 +1069,17 @@ TEST_SUITE("Riccati refusals") {
 
     TEST_CASE("CARE refuses an indefinite joint cost, as the DARE does") {
         // Q − N R⁻¹ Nᵀ = 1 − 4 = −3.
-        const auto stable = design::continuous_lqr(Matrix{{-1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
+        const auto stable = design::detail::continuous_lqr(Matrix{{-1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
         CHECK(stable.status == design::DesignStatus::bad_weights);
-        const auto unstable = design::continuous_lqr(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
+        const auto unstable = design::detail::continuous_lqr(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
         CHECK(unstable.status == design::DesignStatus::bad_weights);
-        const auto disc = design::discrete_lqr(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
+        const auto disc = design::detail::discrete_lqr(Matrix{{0.5}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{2.0}});
         CHECK(disc.status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE("CARE and DARE give the same status for an uncontrollable marginal mode") {
-        const auto cont = design::continuous_lqr(Matrix{{0.0}}, Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{1.0}});
-        const auto disc = design::discrete_lqr(Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{1.0}});
+        const auto cont = design::detail::continuous_lqr(Matrix{{0.0}}, Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{1.0}});
+        const auto disc = design::detail::discrete_lqr(Matrix{{1.0}}, Matrix{{0.0}}, Matrix{{1.0}}, Matrix{{1.0}});
         CHECK(cont.status == design::DesignStatus::not_stabilizable);
         CHECK(disc.status == design::DesignStatus::not_stabilizable);
     }
@@ -1091,7 +1091,7 @@ TEST_SUITE("Riccati refusals") {
 
     TEST_CASE("a failed LQR design is not reported stable") {
         // The unstable mode z = 1.2 has no input.
-        const auto res = design::discrete_lqr(Matrix{{1.2, 0.0}, {0.0, 0.5}}, Matrix{{0.0}, {1.0}}, Matrix<2, 2>::identity(), Matrix{{1.0}});
+        const auto res = design::detail::discrete_lqr(Matrix{{1.2, 0.0}, {0.0, 0.5}}, Matrix{{0.0}, {1.0}}, Matrix<2, 2>::identity(), Matrix{{1.0}});
         CHECK(res.status == design::DesignStatus::not_stabilizable);
         CHECK_FALSE(res.is_stable());
     }

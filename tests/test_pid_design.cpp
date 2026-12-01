@@ -676,6 +676,29 @@ TEST_SUITE("PID Design - Poles sampled at Ts") {
         }
     }
 
+    TEST_CASE("Poles keeps a fast-sampled law's gains in float: the gains are formed in 1 − z") {
+        // 1/(1e-3 s + 0.05), a current loop's R–L, at a fast Ts: every z and the plant's pole are
+        // near 1, where a − π and 1 + a − σ − b·Kp cancelled; in float Kᵢ kept three digits.
+        constexpr double omega = 2.0 * std::numbers::pi * 1000.0;
+        for (const double Ts : {5e-5, 1e-5}) {
+            INFO("Ts = ", Ts);
+            const auto f = design::pid(TransferFunction<1, 2, float>{.num = {1.0f}, .den = {1e-3f, 0.05f}}, static_cast<float>(Ts), design::Poles{static_cast<float>(-omega), -50.0f});
+            const auto d = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {1e-3, 0.05}}, Ts, design::Poles{-omega, -50.0});
+            REQUIRE(f.success);
+            REQUIRE(d.success);
+            CHECK(static_cast<double>(f.gains.Kp) == doctest::Approx(d.gains.Kp).epsilon(1e-5));
+            CHECK(static_cast<double>(f.gains.Ki) == doctest::Approx(d.gains.Ki).epsilon(1e-5));
+
+            const auto f3 = design::pid(TransferFunction<1, 2, float>{.num = {1.0f}, .den = {1e-3f, 0.05f}}, static_cast<float>(Ts), design::Poles{static_cast<float>(-omega), -50.0f, static_cast<float>(-4.0 * omega)});
+            const auto d3 = design::pid(TransferFunction<1, 2>{.num = {1.0}, .den = {1e-3, 0.05}}, Ts, design::Poles{-omega, -50.0, -4.0 * omega});
+            REQUIRE(f3.success);
+            REQUIRE(d3.success);
+            CHECK(static_cast<double>(f3.gains.Kp) == doctest::Approx(d3.gains.Kp).epsilon(1e-5));
+            CHECK(static_cast<double>(f3.gains.Ki) == doctest::Approx(d3.gains.Ki).epsilon(1e-5));
+            CHECK(static_cast<double>(f3.gains.Kd) == doctest::Approx(d3.gains.Kd).epsilon(1e-5));
+        }
+    }
+
     TEST_CASE("Poles refuses K = 0 or Ts = 0 with zero gains") {
         const auto k0 = design::pid(TransferFunction<1, 2>{.num = {0.0}, .den = {1.0, 1.0}}, 0.1, design::Poles{-5.0, -10.0});
         CHECK(k0.status == DesignStatus::invalid_parameter);

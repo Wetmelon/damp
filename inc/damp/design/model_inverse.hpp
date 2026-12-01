@@ -15,8 +15,14 @@
  * controlled outputs' reference y* over a fixed preview and returns the state and input of the
  * model's trajectory through it: the reference point (x*, u*) that the LQ laws and MPC take.
  *
+ * Both designs take the shape of every design: a discrete model, `fn(sys, opts...)`, or a
+ * continuous plant sampled at Ts (ZOH), `fn(plant, Ts, opts...)`, then their options. An
+ * InputDelay<N>{θ} on the sampled form designs on the plant whose input arrives θ late, its N
+ * delay states per input after the plant's, as design::state_feedback does: the inverse then
+ * commands an input the delay will deliver, and its x* carries the inputs still on their way.
+ *
  * @code
- * inline constexpr auto kInverse = design::output_inverse<14>(model, damp::array<size_t, 2>{0, 1});
+ * inline constexpr auto kInverse = design::output_inverse<14>(plant, 0.01, design::TrackedOutputs{{0, 1}});
  * static_assert(kInverse.success);
  *
  * Law<kInverse, float> reference;      // OutputInverse
@@ -26,12 +32,14 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/disturbance.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
-#include "damp/design/steady_state_target.hpp"
+#include "damp/design/steady_state_target.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
@@ -73,6 +81,68 @@ struct [[nodiscard]] StateFeedforwardResult {
     }
 };
 
+namespace detail {
+
+/** @brief The options design::state_feedforward takes: an InputDelay, on its sampled form. */
+using state_feedforward_options = option_set<kind::InputDelay>;
+
+/**
+ * @brief The options design::output_inverse takes: the controlled outputs, a TrackedOutputs (left
+ *        out: every output), and an InputDelay on its sampled form.
+ */
+using output_inverse_options = option_set<kind::TrackedOutputs, kind::InputDelay>;
+
+/**
+ * @brief state_feedforward on the discrete model @p model (the plant's states, then any delay
+ *        states): B⁺ = R⁻¹Qᵀ from the QR of B, and B⁺(A − I)
+ * @return refused with DesignStatus::singular when B loses rank
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr StateFeedforwardResult<NX, NU, T> feedforward_on(const StateSpace<NX, NU, NY, T, NW, NV>& model) {
+    using Result = StateFeedforwardResult<NX, NU, T>;
+    if (mat::rank(model.B) < NU) {
+        return refused<Result>(DesignStatus::singular); // B loses rank: an input does nothing the others cannot
+    }
+    const auto qr = mat::qr_decompose(model.B);
+    const auto B_pinv = mat::solve(qr.R.upper_triangle(), Matrix<NU, NX, T>(qr.Q.transpose()));
+    if (!B_pinv) {
+        return refused<Result>(DesignStatus::singular);
+    }
+    Result out{};
+    out.B_pinv = B_pinv.value();
+    out.drift = out.B_pinv * (model.A - Matrix<NX, NX, T>::identity());
+    return set_status(out, DesignStatus::ok);
+}
+
+/**
+ * @brief design::state_feedforward once its call compiles: the options checked, the model
+ *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), then
+ *        the feedforward on it
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto feedforward_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+    state_feedforward_options::check<Opts...>();
+    constexpr size_t NXM = NX + delay_states<Delay, NU, NY>; // the model's states
+    static_assert(NU <= NXM, "state_feedforward: more inputs than states cannot have a full-column-rank B.");
+    constexpr bool kFits = check_delays<D, Opts...>();
+    using Result = StateFeedforwardResult<NXM, NU, T>;
+    (static_cast<void>(opts), ...);
+    if constexpr (!kFits) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(delay);
+        return Result{}; // the message says why: nothing further
+    } else {
+        const auto m = sampled_model(sys, Ts, D, delay);
+        if (m.status != DesignStatus::ok) {
+            return refused<Result>(m.status);
+        }
+        return feedforward_on(m.law);
+    }
+}
+
+} // namespace detail
+
 /**
  * @brief The plant-inversion feedforward of a discrete model: the input that moves x⁺ = A·x + B·u
  *        along a state reference, u*ₖ the least-squares solution of B·u = x*ₖ₊₁ − A·x*ₖ
@@ -83,42 +153,45 @@ struct [[nodiscard]] StateFeedforwardResult {
  * the state, in the model's units.
  *
  * Refused with DesignStatus::invalid_sample_time for a continuous model (Ts = 0), with
- * DesignStatus::bad_weights when an entry of A or B is not finite, and with
+ * DesignStatus::bad_weights when an entry of the model is not finite, and with
  * DesignStatus::singular when B does not have full column rank (two inputs that act alike).
  * Rank is read from B's singular values (mat::rank), which do not depend on the order of the
  * inputs. The diagonal of an unpivoted QR does: for B = [b₀, b₀ + 10⁻⁴·b₂, b₂] with
  * σ₃/σ₁ = 10⁻¹⁷ every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
  * the same columns in the order [b₀, b₂, b₀ + 10⁻⁴·b₂] lose the last one.
  *
+ * It takes no option on this form: a delay is sampled with the plant, state_feedforward(plant,
+ * Ts, InputDelay<N>{θ}).
+ *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.3 (the full-rank least-squares problem)
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): feedforward from the inverse of the process model
  *
- * @param sys Discrete model (Ts > 0)
+ * @param sys  Discrete model (Ts > 0)
+ * @param opts None: an InputDelay does not compile here
  * @return StateFeedforwardResult: deploy with `StateFeedforward ff{res}`
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr StateFeedforwardResult<NX, NU, T> state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    using Result = StateFeedforwardResult<NX, NU, T>;
-    static_assert(NU <= NX, "state_feedforward: more inputs than states cannot have a full-column-rank B.");
-    if (!damp::finite_positive(sys.Ts)) {
-        return detail::refused<Result>(DesignStatus::invalid_sample_time);
-    }
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    if (!mat::all_of(sys.A, finite) || !mat::all_of(sys.B, finite)) {
-        return detail::refused<Result>(DesignStatus::bad_weights);
-    }
-    if (mat::rank(sys.B) < NU) {
-        return detail::refused<Result>(DesignStatus::singular); // B loses rank: an input does nothing the others cannot
-    }
-    const auto qr = mat::qr_decompose(sys.B);
-    const auto B_pinv = mat::solve(qr.R.upper_triangle(), Matrix<NU, NX, T>(qr.Q.transpose()));
-    if (!B_pinv) {
-        return detail::refused<Result>(DesignStatus::singular);
-    }
-    Result out{};
-    out.B_pinv = B_pinv.value();
-    out.drift = out.B_pinv * (sys.A - Matrix<NX, NX, T>::identity());
-    return detail::set_status(out, DesignStatus::ok);
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+[[nodiscard]] constexpr auto state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
+    return detail::feedforward_with<detail::Domain::plant>(sys, T{0}, detail::NoDelay{}, opts...);
+}
+
+/**
+ * @brief The plant-inversion feedforward of a continuous plant sampled at @p Ts (ZOH), as
+ *        state_feedforward(sys) on discretize(plant, Ts)
+ *
+ * With InputDelay<N>{θ} among @p opts the model is discretize(plant, Ts, InputDelay<N>{θ}): the
+ * state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent, so the reference x*
+ * carries the inputs on their way and u*ₖ is the input that moves that whole state along it. B of
+ * that model has full column rank whatever the plant's (each input loads its own delay state).
+ *
+ * @param plant Continuous plant (plant.Ts = 0)
+ * @param Ts    [s] Sample period (finite, > 0)
+ * @param opts  An InputDelay<N>{θ}, 0 ≤ θ ≤ N·Ts (invalid_parameter otherwise)
+ * @return StateFeedforwardResult on the sampled model, its NX the plant's plus N·NU delay states
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+[[nodiscard]] constexpr auto state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {
+    return detail::feedforward_with<detail::Domain::sampled>(plant, Ts, detail::option<kind::InputDelay>(detail::NoDelay{}, opts...), opts...);
 }
 
 // ---- Output reference → state and input -------------------------------------------------
@@ -633,6 +706,97 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     return set_status(out, DesignStatus::ok);
 }
 
+/**
+ * @brief output_inverse on the discrete model @p model (the plant's states, then any delay states)
+ *        for the controlled outputs @p rows (checked: in range, each once)
+ */
+template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> inverse_on(const StateSpace<NX, NU, NY, T, NW, NV>& model, const damp::array<size_t, NU>& rows) {
+    using Result = OutputInverseResult<NX, NU, NP, T>;
+    Matrix<NU, NX, T> Cz{};
+    Matrix<NU, NU, T> Dz{};
+    for (size_t i = 0; i < NU; ++i) {
+        Cz.template block<1, NX>(i, 0) = model.C.template block<1, NX>(rows[i], 0);
+        Dz.template block<1, NU>(i, 0) = model.D.template block<1, NU>(rows[i], 0);
+    }
+
+    //! The decoupling structure, then the inverse dynamics A_z and its input B·D*⁻¹.
+    const auto dec = decoupling(model.A, model.B, Cz, Dz);
+    if (dec.status != DesignStatus::ok) {
+        return refused<Result>(dec.status);
+    }
+    size_t r_max = 0;
+    for (size_t i = 0; i < NU; ++i) {
+        r_max = damp::max(r_max, dec.r[i]);
+    }
+    if (r_max + 1 > NP) {
+        return refused<Result>(DesignStatus::invalid_parameter); // the preview does not reach the inputs' effect
+    }
+    const auto K_dec = mat::lu_solve(dec.D, dec.C);                          // D*⁻¹·C*
+    const auto Bz_t = mat::lu_solve(dec.D.transpose(), model.B.transpose()); // (B·D*⁻¹)ᵀ
+    if (!K_dec || !Bz_t) {
+        return refused<Result>(DesignStatus::singular);
+    }
+    //! A − B·D*⁻¹C* cancels whole entries to roundoff; balancing would scale that noise up to the
+    //! size of the real entries and spread the exponents over decades, so it is zeroed first, by
+    //! the entrywise bound of the product (as decoupling() bounds C*·B).
+    Matrix<NX, NX, T>       Az = model.A - (model.B * K_dec.value());
+    const Matrix<NX, NX, T> Az_bound = entrywise_abs(model.A) + (entrywise_abs(model.B) * entrywise_abs(K_dec.value()));
+    const T                 cancel_tol = T{16} * static_cast<T>(NX) * eps<T>();
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            if (damp::abs(Az(i, j)) <= cancel_tol * Az_bound(i, j)) {
+                Az(i, j) = T{0};
+            }
+        }
+    }
+    const auto sch = disk_ordered_schur(Az);
+    if (sch.status != DesignStatus::ok) {
+        return refused<Result>(sch.status);
+    }
+    const Matrix<NX, NU, T> B_schur = sch.to_schur(Matrix<NX, NU, T>(Bz_t->transpose()));
+    const auto              anti = anticausal_preview<NP>(sch, B_schur, dec.r);
+    if (!anti) {
+        return refused<Result>(DesignStatus::singular);
+    }
+    return assemble_inverse<NP>(model, Cz, Dz, dec, K_dec.value(), sch, B_schur, anti.value());
+}
+
+/**
+ * @brief design::output_inverse once its call compiles: the options checked, the model
+ *        sampled_model builds (@p sys in its own domain, or sampled at @p Ts with @p delay), the
+ *        controlled outputs a TrackedOutputs lists (every output without one), then the inverse
+ */
+template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
+[[nodiscard]] constexpr auto inverse_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
+    output_inverse_options::check<Opts...>();
+    constexpr size_t NZ = outputs_listed<option_t<kind::TrackedOutputs, TrackedOutputs<0>, Opts...>>; // 0: every output
+    constexpr bool   kSquare = ((NZ == 0) ? NY : NZ) == NU;
+    static_assert(
+        kSquare,
+        "output_inverse inverts as many controlled outputs as the model has inputs: TrackedOutputs{{i, ...}}, one per input, or none on a model with as many outputs as inputs."
+    );
+    constexpr bool kFits = check_delays<D, Opts...>() && kSquare;
+    using Result = OutputInverseResult<NX + delay_states<Delay, NU, NY>, NU, NP, T>;
+    if constexpr (!kFits) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(delay);
+        (static_cast<void>(opts), ...);
+        return Result{}; // the message says why: nothing further
+    } else {
+        const auto m = sampled_model(sys, Ts, D, delay);
+        if (m.status != DesignStatus::ok) {
+            return refused<Result>(m.status);
+        }
+        const auto rows = selected_outputs<NY>(listed_outputs(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)));
+        if (!rows) {
+            return refused<Result>(DesignStatus::bad_weights);
+        }
+        return inverse_on<NP>(m.law, *rows);
+    }
+}
+
 } // namespace detail
 
 /**
@@ -656,8 +820,11 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * The runtime works on the preview's steps y*ₖ₊ₗ − y*ₖ, so in float it spends its digits on
  * the motion, not on the absolute position.
  *
+ * The controlled outputs are a TrackedOutputs{{i, …}} among @p opts, one per input; without one,
+ * every output, on a model with as many outputs as inputs. Any other count does not compile.
+ *
  * Refused with DesignStatus::invalid_sample_time for a continuous model; DesignStatus::bad_weights
- * for a controlled output out of range or listed twice; DesignStatus::singular when an output no
+ * for an entry of the model that is not finite, or a controlled output out of range or listed twice; DesignStatus::singular when an output no
  * input reaches, a singular decoupling matrix (the model has no vector relative degree for these
  * outputs, or is not invertible), or a zero within √ε of the unit circle (the zero at −1 of a
  * sampled double integrator, a zero at 1); DesignStatus::invalid_parameter when NP ≤ max rᵢ;
@@ -675,77 +842,38 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  *      sampling zeros outside the unit circle
  *
  * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1)
- * @param sys     Discrete model (Ts > 0)
- * @param outputs Rows of C (and D) that are the controlled outputs, as many as inputs, each once
+ * @param sys  Discrete model (Ts > 0)
+ * @param opts A TrackedOutputs{{i, …}}: the rows of C (and D) that are the controlled outputs, as
+ *             many as inputs, each once (left out: every output). A delay is sampled with the
+ *             plant, output_inverse<NP>(plant, Ts, InputDelay<N>{θ}), and does not compile here
  * @return OutputInverseResult: deploy with `OutputInverse inverse{res}` or `Law<kRes, float>`
  */
-template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NS>
-[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> output_inverse(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    const damp::array<size_t, NS>&           outputs
-) {
-    static_assert(((NS == 0) ? NY : NS) == NU, "output_inverse: list as many controlled outputs as the model has inputs.");
-    using Result = OutputInverseResult<NX, NU, NP, T>;
-    if (!damp::finite_positive(sys.Ts)) {
-        return detail::refused<Result>(DesignStatus::invalid_sample_time);
-    }
-    const auto rows = detail::selected_outputs<NY>(outputs);
-    if (!rows) {
-        return detail::refused<Result>(DesignStatus::bad_weights);
-    }
-    Matrix<NU, NX, T> Cz{};
-    Matrix<NU, NU, T> Dz{};
-    for (size_t i = 0; i < NU; ++i) {
-        Cz.template block<1, NX>(i, 0) = sys.C.template block<1, NX>((*rows)[i], 0);
-        Dz.template block<1, NU>(i, 0) = sys.D.template block<1, NU>((*rows)[i], 0);
-    }
-
-    //! The decoupling structure, then the inverse dynamics A_z and its input B·D*⁻¹.
-    const auto dec = detail::decoupling(sys.A, sys.B, Cz, Dz);
-    if (dec.status != DesignStatus::ok) {
-        return detail::refused<Result>(dec.status);
-    }
-    size_t r_max = 0;
-    for (size_t i = 0; i < NU; ++i) {
-        r_max = damp::max(r_max, dec.r[i]);
-    }
-    if (r_max + 1 > NP) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter); // the preview does not reach the inputs' effect
-    }
-    const auto K_dec = mat::lu_solve(dec.D, dec.C);                        // D*⁻¹·C*
-    const auto Bz_t = mat::lu_solve(dec.D.transpose(), sys.B.transpose()); // (B·D*⁻¹)ᵀ
-    if (!K_dec || !Bz_t) {
-        return detail::refused<Result>(DesignStatus::singular);
-    }
-    //! A − B·D*⁻¹C* cancels whole entries to roundoff; balancing would scale that noise up to the
-    //! size of the real entries and spread the exponents over decades, so it is zeroed first, by
-    //! the entrywise bound of the product (as decoupling() bounds C*·B).
-    Matrix<NX, NX, T>       Az = sys.A - (sys.B * K_dec.value());
-    const Matrix<NX, NX, T> Az_bound = detail::entrywise_abs(sys.A) + (detail::entrywise_abs(sys.B) * detail::entrywise_abs(K_dec.value()));
-    const T                 cancel_tol = T{16} * static_cast<T>(NX) * eps<T>();
-    for (size_t i = 0; i < NX; ++i) {
-        for (size_t j = 0; j < NX; ++j) {
-            if (damp::abs(Az(i, j)) <= cancel_tol * Az_bound(i, j)) {
-                Az(i, j) = T{0};
-            }
-        }
-    }
-    const auto sch = detail::disk_ordered_schur(Az);
-    if (sch.status != DesignStatus::ok) {
-        return detail::refused<Result>(sch.status);
-    }
-    const Matrix<NX, NU, T> B_schur = sch.to_schur(Matrix<NX, NU, T>(Bz_t->transpose()));
-    const auto              anti = detail::anticausal_preview<NP>(sch, B_schur, dec.r);
-    if (!anti) {
-        return detail::refused<Result>(DesignStatus::singular);
-    }
-    return detail::assemble_inverse<NP>(sys, Cz, Dz, dec, K_dec.value(), sch, B_schur, anti.value());
+template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+[[nodiscard]] constexpr auto output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
+    return detail::inverse_with<NP, detail::Domain::plant>(sys, T{0}, detail::NoDelay{}, opts...);
 }
 
-/** @brief design::output_inverse with every output of @p sys controlled (NY = NU). */
-template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-[[nodiscard]] constexpr OutputInverseResult<NX, NU, NP, T> output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& sys) {
-    return output_inverse<NP>(sys, damp::array<size_t, 0>{});
+/**
+ * @brief The stable inverse of a continuous plant sampled at @p Ts (ZOH), as output_inverse<NP>(sys,
+ *        opts…) on discretize(plant, Ts)
+ *
+ * With InputDelay<N>{θ} among @p opts the model is discretize(plant, Ts, InputDelay<N>{θ}), its
+ * state [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each relative degree
+ * grows by the whole samples of the delay and NP must cover them, and x* carries the inputs still
+ * on their way. A fraction of a sample splits each input over two periods, which moves the zeros
+ * and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half a sample at Ts = 0.125
+ * has one); the preview solves it as any other.
+ *
+ * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1, the delay's samples included)
+ * @param plant Continuous plant (plant.Ts = 0)
+ * @param Ts    [s] Sample period (finite, > 0)
+ * @param opts  A TrackedOutputs{{i, …}} (left out: every output), an InputDelay<N>{θ},
+ *              0 ≤ θ ≤ N·Ts (invalid_parameter otherwise)
+ * @return OutputInverseResult on the sampled model, its NX the plant's plus N·NU delay states
+ */
+template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+[[nodiscard]] constexpr auto output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {
+    return detail::inverse_with<NP, detail::Domain::sampled>(plant, Ts, detail::option<kind::InputDelay>(detail::NoDelay{}, opts...), opts...);
 }
 
 } // namespace design

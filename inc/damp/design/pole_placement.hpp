@@ -7,10 +7,11 @@
 
 /**
  * @file pole_placement.hpp
- * @brief State-feedback pole placement: design::place and design::place_jordan
+ * @brief State-feedback pole placement: the kernels behind design::state_feedback's Poles, the
+ *        placed filter of design::observer, and matlab::place / acker
  *
- * @defgroup pole_placement Robust pole placement (place)
- * @brief Multi-input place (Kautsky–Nichols–Van Dooren) and arbitrary Jordan-structure placement
+ * @defgroup pole_placement Robust pole placement
+ * @brief Multi-input placement (Kautsky–Nichols–Van Dooren) and arbitrary Jordan-structure placement
  *
  * For a controllable pair (A, B) and a desired closed-loop spectrum, find a
  * state-feedback gain K such that the eigenvalues of (A − B·K) equal the desired
@@ -25,27 +26,26 @@
  * how far the conditioning sweep runs (placement correctness depends only on X
  * being invertible); the sweep only improves robustness.
  *
+ * Everything here is design::detail: the gain alone is not a law. A law placed at a spectrum is
+ * design::state_feedback(sys, [Ts,] Poles{…}, opts…), the same placement on the law's model, with
+ * every option of an LQ design (a target, limits, integrators, a filter, a disturbance model,
+ * delays), which runs as LQR, LQI, LQG, LQGI or OFLQG. A filter placed at its error poles is
+ * design::observer(plant, [Ts,] {p, …}). MATLAB®'s bare gain is matlab::place or matlab::acker,
+ * a PlaceResult, which no runtime takes.
+ *
  * ## Time domain
  *
- * Both forms take the plant as a StateSpace, and the domain follows it:
+ * The kernels take the plant as a StateSpace, and the domain follows it:
  *
  * | Call | Plant | Poles | Gain |
  * |------|-------|-------|------|
- * | `place(sys, poles)` | continuous (`sys.Ts == 0`) | s-plane | continuous K for ẋ = (A − BK)x |
- * | `place(sys, poles)` | discrete (`sys.Ts > 0`) | z-plane | discrete K for x⁺ = (A − BK)x |
- * | `place(sys, poles, Ts)` | continuous, sampled at Ts | s-plane | discrete K on the ZOH model, poles mapped by z = e^{s·Ts} |
+ * | `detail::place(sys, poles)` | continuous (`sys.Ts == 0`) | s-plane | continuous K for ẋ = (A − BK)x |
+ * | `detail::place(sys, poles)` | discrete (`sys.Ts > 0`) | z-plane | discrete K for x⁺ = (A − BK)x |
+ * | `detail::place(sys, poles, Ts)` | continuous, sampled at Ts | s-plane | discrete K on the ZOH model, poles mapped by z = e^{s·Ts} |
  *
  * A trailing `Ts` only means "this continuous plant, sampled at Ts". A discrete plant
  * with a trailing `Ts` is refused (DesignStatus::invalid_sample_time), so a discrete
  * model is never discretized a second time.
- *
- * The result is a PlaceResult, the bare gain (MATLAB®'s place and acker). A law placed at the
- * same poles is design::state_feedback(sys, [Ts,] Poles{…}, opts…), the same placement on the
- * law's model, with every option of an LQ design (a target, limits, integrators, a filter, a
- * disturbance model, delays), and it runs as LQR, LQI, LQG, LQGI or OFLQG; no runtime takes a
- * PlaceResult.
- *
- * Observer gains (A − LC) are the dual: design::observer(plant, [Ts,] {p, …}) in estimation/observer.hpp.
  *
  * @see J. Kautsky, N. K. Nichols, P. Van Dooren, "Robust pole assignment in
  *      linear state feedback," Int. J. Control 41(5), 1985,
@@ -472,8 +472,6 @@ template<size_t NX, size_t NU, typename T>
     }
 }
 
-} // namespace detail
-
 /**
  * @brief One Jordan mini-block of a desired closed-loop spectrum.
  *
@@ -489,8 +487,6 @@ struct JordanBlock {
     damp::complex<T> eigenvalue{}; ///< The eigenvalue λ this block places.
     size_t           size{0};      ///< Mini-block order pᵢₖ (chain length); 0 = unused slot.
 };
-
-namespace detail {
 
 /**
  * @brief Precomputed, K-independent data for the Klein–Moore construction.
@@ -1066,8 +1062,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * @struct PlaceResult
  * @brief Pole-placement design result: the gain K, the achieved closed-loop poles e, and Ts
  *
- * The bare gain: a law placed at the same poles, which a runtime runs, is
- * design::state_feedback(sys, [Ts,] Poles{…}, opts…) (`static constinit Law<kRes, float> law;`).
+ * The bare gain, what matlab::place and matlab::acker return: a law placed at the same poles,
+ * which a runtime runs, is design::state_feedback(sys, [Ts,] Poles{…}, opts…)
+ * (`static constinit Law<kRes, float> law;`).
  * `e` holds eig(A − BK) computed from the gain, not the requested poles; `Ts` is the law's
  * sample time (0 for a continuous gain).
  *
@@ -1170,8 +1167,6 @@ template<size_t NX, size_t NU, typename T>
     return set_status(out, DesignStatus::ok);
 }
 
-} // namespace detail
-
 /**
  * @ingroup pole_placement
  * @brief Robust pole placement (KNV): the gain K with eig(A − B·K) at @p poles, in the domain of @p sys
@@ -1180,11 +1175,14 @@ template<size_t NX, size_t NU, typename T>
  * takes z-plane poles and gives a discrete gain. Multi-input (NU ≤ NX): the freedom
  * beyond the spectrum goes to eigenvector conditioning (KNV Method 0 for real spectra).
  * Complex poles come as adjacent conjugate pairs, named as complex values
- * (`design::place(sys, {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}})`); a real pole
- * converts implicitly (`design::place(sys, {-1.0, -2.0})`). A pole repeated more than NU times has no
+ * (`place(sys, {damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}})`); a real pole
+ * converts implicitly (`place(sys, {-1.0, -2.0})`). A pole repeated more than NU times has no
  * independent eigenvectors and is refused, except for a single-input plant, where the
  * repeat forms one Jordan chain and the gain is the unique (Ackermann) gain. Other
  * repeated structures go through place_jordan.
+ *
+ * The bare gain of matlab::place and matlab::acker; a law is design::state_feedback(sys, [Ts,]
+ * Poles{…}, opts…), whose placement is place_on on the law's model.
  *
  * Two poles are the same pole when they agree to 64·ε relative to their magnitude, so
  * distinct poles are never merged, whatever their units. For a single input, nearly
@@ -1199,8 +1197,6 @@ template<size_t NX, size_t NU, typename T>
  * @param poles Desired closed-loop eigenvalues, adjacent conjugate pairs
  * @return PlaceResult with K, e = eig(A − BK) and Ts = sys.Ts
  *
- * @note Compare with MATLAB®'s K = place(A, B, p), and K = acker(A, B, p) for a single input.
- *       The law around the gain is design::state_feedback(sys, Poles{…}, opts…).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr PlaceResult<NX, NU, T> place(
@@ -1286,8 +1282,6 @@ struct [[nodiscard]] JordanPlaceResult : PlaceResult<NX, NU, T> {
         };
     }
 };
-
-namespace detail {
 
 /** @brief The Jordan placement on (A, B): gain, metrics and search state, or nullopt if inadmissible. */
 template<size_t NX, size_t NU, size_t NB, typename T>
@@ -1670,8 +1664,6 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     return out;
 }
 
-} // namespace detail
-
 /**
  * @ingroup pole_placement
  * @brief Exact pole placement with an arbitrary Jordan structure
@@ -1683,6 +1675,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * orders, including fully defective blocks and closed-loop poles that coincide
  * with open-loop ones. It computes a real gain K such that A − B·K has exactly
  * the requested Jordan structure (same A − B·K convention and domain rules as place()).
+ * No design takes a Jordan structure yet (design::state_feedback's Poles place a spectrum through
+ * place_on): this kernel is the bare gain alone.
  *
  * The method builds each Jordan chain from the kernel and Moore–Penrose
  * pseudoinverse of the matrix pencil S(λ) = [A − λI | B]: the chain head is a
@@ -1761,6 +1755,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
     }
     return detail::place_jordan_on(sampled, mapped, opts);
 }
+
+} // namespace detail
 
 } // namespace design
 

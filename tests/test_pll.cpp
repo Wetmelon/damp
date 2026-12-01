@@ -12,6 +12,7 @@
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "ulps.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -20,6 +21,16 @@ using namespace damp;
 
 namespace {
 constexpr double pi = std::numbers::pi_v<double>;
+
+/** The phase loop of Kp = 10, Ki = 100 (the PLLs' gains before design::pll): ω_n = √(200π), ζ = √(π/2). */
+template<typename T>
+constexpr design::PLLSpec<T> kLoop{.bandwidth = static_cast<T>(25.066282746310005), .damping = static_cast<T>(1.2533141373155001)};
+
+/** A PLL design at @p f_nom with kLoop, the loop filter at a 10 kHz rate. */
+template<typename T>
+constexpr design::PLLResult<T> loop_at(T f_nom) {
+    return design::pll(f_nom, static_cast<T>(1e-4), kLoop<T>);
+}
 
 } // namespace
 
@@ -40,17 +51,17 @@ TEST_SUITE("Single-Phase PLL") {
     TEST_CASE("Constructor initializes limits and outputs") {
         constexpr float Fnom = 50.0f;
 
-        constexpr SinglePhasePLL<float> pll(Fnom);
+        constexpr SinglePhasePLL<float> pll{loop_at(Fnom)};
 
         // Loop-filter output (frequency offset about nominal) is clamped to ±50%.
         static_assert(pll.loop_filter.limits().input.upper(0) == Fnom * 0.5f);
         static_assert(pll.loop_filter.limits().input.lower(0) == -Fnom * 0.5f);
-        static_assert(pll.loop_filter.gains().tracking_time == 10.0f / 100.0f); // T_t = T_i = Kp/Ki anti-windup
         static_assert(pll.frequency() == Fnom);
         static_assert(pll.phase() == 0.0f);
 
         CHECK(pll.loop_filter.gains().Kp == doctest::Approx(10.0f));
         CHECK(pll.loop_filter.gains().Ki == doctest::Approx(100.0f));
+        CHECK(pll.loop_filter.gains().tracking_time == doctest::Approx(10.0f / 100.0f)); // T_t = T_i = Kp/Ki anti-windup
         CHECK(pll.frequency() == doctest::Approx(Fnom));
         CHECK(pll.phase() == doctest::Approx(0.0f));
     }
@@ -59,7 +70,7 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr float Fnom = 50.0f;
         constexpr float Ts = 0.0001f;
 
-        SinglePhasePLL<float> pll(Fnom);
+        SinglePhasePLL<float> pll{loop_at(Fnom)};
         const float           two_pi = 2.0f * std::numbers::pi_v<float>;
 
         for (int i = 0; i < 5000; ++i) {
@@ -86,7 +97,7 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr float Ts = 0.001f;
         const float     two_pi = 2.0f * std::numbers::pi_v<float>;
 
-        SinglePhasePLL<float> pll(Fnom);
+        SinglePhasePLL<float> pll{loop_at(Fnom)};
 
         float phase = 0.0f;
         for (int i = 0; i < 30000; ++i) {
@@ -101,7 +112,7 @@ TEST_SUITE("Single-Phase PLL") {
     TEST_CASE("Integrator leak defaults to zero (pure integrator)") {
         constexpr float Fnom = 50.0f;
 
-        constexpr SinglePhasePLL<float> pll(Fnom);
+        constexpr SinglePhasePLL<float> pll{loop_at(Fnom)};
         static_assert(pll.integrator_leak == 0.0f);
     }
 
@@ -111,7 +122,7 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr float Ts = 0.001f;
         const float     two_pi = 2.0f * std::numbers::pi_v<float>;
 
-        SinglePhasePLL<float> pll(Fnom); // gentle default gains (stable for 1-phase)
+        SinglePhasePLL<float> pll{loop_at(Fnom)}; // gentle default gains (stable for 1-phase)
 
         // Phase 1 (no leak): an off-nominal tone drives the estimator away from
         // nominal, parking a frequency offset in the integrator.
@@ -150,7 +161,7 @@ TEST_SUITE("Single-Phase PLL") {
         constexpr float Fnom = 60.0f;
         constexpr float Ts = 0.0001f;
 
-        SinglePhasePLL<float> pll(Fnom);
+        SinglePhasePLL<float> pll{loop_at(Fnom)};
 
         // Drive the estimator away from initial state.
         for (int i = 0; i < 1000; ++i) {
@@ -166,7 +177,7 @@ TEST_SUITE("Single-Phase PLL") {
     TEST_CASE("SinglePhasePLL locks phase, not just frequency") {
         const double Ts = 1e-4;
         for (const double ph0 : {0.0, 1.5, -2.5}) {
-            SinglePhasePLL<double> pll(50.0);
+            SinglePhasePLL<double> pll{loop_at(50.0)};
             double                 th = 0.0;
             for (int k = 0; k < 20000; ++k) {
                 th = 2.0 * pi * 50.0 * k * Ts + ph0;
@@ -185,9 +196,9 @@ TEST_SUITE("Three-Phase PLL") {
         const float     two_pi = 2.0f * std::numbers::pi_v<float>;
         const float     tp = two_pi / 3.0f;
         for (const float A : {1.0f, 325.0f}) {
-            ThreePhasePLL<float>  three(50.0f);
-            DsogiPll<float>       dsogi(50.0f);
-            SinglePhasePLL<float> single(50.0f);
+            ThreePhasePLL<float>  three{loop_at(50.0f)};
+            DsogiPll<float>       dsogi{loop_at(50.0f)};
+            SinglePhasePLL<float> single{loop_at(50.0f)};
             float                 wt = 0.0f;
             for (int i = 0; i < 20000; ++i) {
                 const ColVec<3, float> abc = {A * std::cos(wt), A * std::cos(wt - tp), A * std::cos(wt + tp)};
@@ -212,12 +223,11 @@ TEST_SUITE("Three-Phase PLL") {
         constexpr float two_pi = 2.0f * std::numbers::pi_v<float>;
         constexpr float Fin = 55.0f; // off-nominal, within ±50% lock range
 
-        ThreePhasePLL<float> pll(Fnom);
-        auto                 g = pll.loop_filter.gains();
-        g.Kp = 40.0f;            // PI loop tuned for ~5 Hz natural frequency,
-        g.Ki = 1000.0f;          // ζ≈0.6 (defaults are too slow to pull 5 Hz)
-        g.tracking_time = 0.01f; // what the old Kbc = 10 gave at this Ki: T_t = Kbc/Ki
-        REQUIRE(pll.loop_filter.set_gains(g));
+        ThreePhasePLL<float> pll{loop_at(Fnom)};
+        // A faster loop, Kp = 40 and Ki = 1000 (the defaults are too slow to pull 5 Hz): ω_n = √(2000π), ζ = √(0.8π).
+        REQUIRE(pll.set_gains({.bandwidth = 79.26654595212022f, .damping = 1.5853309190424044f}));
+        CHECK(pll.loop_filter.gains().Kp == doctest::Approx(40.0f));
+        CHECK(pll.loop_filter.gains().Ki == doctest::Approx(1000.0f));
 
         float phase = 0.7f; // arbitrary input phase offset
         for (int i = 0; i < 20000; ++i) {
@@ -241,7 +251,7 @@ TEST_SUITE("Three-Phase PLL") {
         constexpr float Fnom = 60.0f;
         constexpr float Ts = 0.0001f;
 
-        ThreePhasePLL<float> pll(Fnom);
+        ThreePhasePLL<float> pll{loop_at(Fnom)};
         pll.step({1.0f, -0.5f, -0.5f}, Ts);
         pll.reset();
 
@@ -270,7 +280,7 @@ TEST_SUITE("DSOGI-PLL") {
         const float Ts = 1.0f / 10000.0f; // 10 kHz
         const float w = 2.0f * std::numbers::pi_v<float> * f0;
 
-        DsogiPll<float> pll(f0);
+        DsogiPll<float> pll{loop_at(f0)};
 
         // Run for ~0.5 s to settle.
         float wt = 0.0f;
@@ -292,7 +302,7 @@ TEST_SUITE("DSOGI-PLL") {
         const float Ts = 1.0f / 10000.0f;
         const float w = 2.0f * std::numbers::pi_v<float> * f0;
 
-        DsogiPll<float> pll(f0);
+        DsogiPll<float> pll{loop_at(f0)};
 
         // Unbalanced: inject a negative-sequence component by scaling one phase.
         const float tp = 2.0f * std::numbers::pi_v<float> / 3.0f;
@@ -310,3 +320,90 @@ TEST_SUITE("DSOGI-PLL") {
     }
 
 } // TEST_SUITE
+
+TEST_SUITE("design::pll") {
+    TEST_CASE_TEMPLATE("the phase loop's ω_n and ζ give Kp = 2ζω_n/2π, Ki = ω_n²/2π, tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
+        const T    f_nom = T{60};
+        const auto res = design::pll(f_nom, static_cast<T>(1e-4), {.bandwidth = T{100}, .damping = static_cast<T>(0.707)});
+        REQUIRE(res.success);
+        const T two_pi = T{2} * std::numbers::pi_v<T>;
+        CHECK(damp::test::within_ulps(res.loop_filter.gains.Kp, T{2} * static_cast<T>(0.707) * T{100} / two_pi));
+        CHECK(damp::test::within_ulps(res.loop_filter.gains.Ki, T{100} * T{100} / two_pi));
+        CHECK(damp::test::within_ulps(res.loop_filter.gains.tracking_time, res.loop_filter.gains.Kp / res.loop_filter.gains.Ki));
+        CHECK(res.loop_filter.limits.input.upper(0) == T{30});
+        CHECK(res.loop_filter.limits.input.lower(0) == T{-30});
+        CHECK(res.nominal_frequency == f_nom);
+
+        // Three kinds, one call: each runs the same result.
+        ThreePhasePLL<T>  three{res};
+        SinglePhasePLL<T> single{res};
+        DsogiPll<T>       dsogi{res};
+        CHECK((three.valid() && single.valid() && dsogi.valid()));
+        CHECK(three.gains().bandwidth == T{100});
+        CHECK(single.nominal_frequency() == f_nom);
+        CHECK(dsogi.loop_filter.gains().Kp == res.loop_filter.gains.Kp);
+    }
+
+    TEST_CASE("an InputLimits among the options bounds the frequency offset in Hz") {
+        const auto res = design::pll(50.0, 1e-4, kLoop<double>, design::InputLimits{.lower = {-2.0}, .upper = {3.0}});
+        REQUIRE(res.success);
+        CHECK(res.loop_filter.limits.input.lower(0) == -2.0);
+        CHECK(res.loop_filter.limits.input.upper(0) == 3.0);
+        // A 52 Hz input locks inside the box; a 60 Hz one never takes the offset past it.
+        for (const double f_in : {52.0, 60.0}) {
+            ThreePhasePLL<double> pll{res};
+            double                wt = 0.0;
+            double                f_min = 50.0;
+            double                f_max = 50.0;
+            for (int k = 0; k < 20000; ++k) {
+                wt += 2.0 * pi * f_in * 1e-4;
+                pll.step({std::cos(wt), std::cos(wt - (2.0 * pi / 3.0)), std::cos(wt + (2.0 * pi / 3.0))}, 1e-4);
+                f_min = std::min(f_min, pll.frequency());
+                f_max = std::max(f_max, pll.frequency());
+            }
+            CHECK(f_min >= 48.0 - 1e-12);
+            CHECK(f_max <= 53.0 + 1e-12);
+            if (f_in == 52.0) {
+                CHECK(pll.frequency() == doctest::Approx(52.0).epsilon(1e-6));
+            }
+        }
+    }
+
+    TEST_CASE("design::pll refuses what does not run, and a PLL of a failed design is inert") {
+        CHECK(design::pll(50.0, 0.0, kLoop<double>).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::pll(0.0, 1e-4, kLoop<double>).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, {.bandwidth = -1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, {.bandwidth = 25.0, .damping = 0.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, kLoop<double>, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        ThreePhasePLL<double> bad{design::pll(50.0, 1e-4, {.bandwidth = -1.0})};
+        CHECK_FALSE(bad.valid());
+        bad.step({1.0, -0.5, -0.5}, 1e-4);
+        CHECK(bad.phase() == 0.0);
+        CHECK_FALSE(ThreePhasePLL<double>{}.valid());
+    }
+
+    TEST_CASE_TEMPLATE("a loop filter design::pid refuses is design::pll's refusal, an empty result as every refusal", T, float, double) {
+        constexpr auto res = design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}});
+        static_assert(res.status == design::DesignStatus::invalid_parameter);
+        static_assert(!res.success);
+        static_assert(res.nominal_frequency == T{0} && res.Ts == T{0} && res.gains.bandwidth == T{0});
+        static_assert(res.loop_filter.gains.Kp == T{0} && res.loop_filter.gains.Ki == T{0});
+        ThreePhasePLL<T> pll{design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}})};
+        CHECK_FALSE(pll.valid());
+        CHECK(pll.nominal_frequency() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("set_gains retunes the phase loop with the integral kept, all or none", T, float, double) {
+        ThreePhasePLL<T> pll{loop_at(T{50})};
+        for (int k = 0; k < 100; ++k) {
+            pll.step({T{1}, static_cast<T>(-0.4), static_cast<T>(-0.6)}, static_cast<T>(1e-4));
+        }
+        const T held = pll.loop_filter.integral();
+        REQUIRE(pll.set_gains({.bandwidth = T{50}, .damping = T{1}}));
+        CHECK(pll.loop_filter.integral() == held);
+        CHECK(pll.gains().bandwidth == T{50});
+        CHECK(damp::test::within_ulps(pll.loop_filter.gains().Ki, T{2500} / (T{2} * std::numbers::pi_v<T>)));
+        CHECK_FALSE(pll.set_gains({.bandwidth = T{-1}}));
+        CHECK(pll.gains().bandwidth == T{50});
+    }
+}

@@ -522,9 +522,9 @@ struct [[nodiscard]] StateFeedbackResult {
      * | --- | --- | --- | --- |
      * | measured state | none | x | u = −Kx |
      * | measured state, integrators | ξ | [r; x] | u |
-     * | Kalman filter | x̂(k−1\|k−1) | y | u |
-     * | Kalman filter, disturbance model (OFLQG) | [x̂; d̂](k−1\|k−1) | y | u |
-     * | Kalman filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [r; y] | u |
+     * | filter | x̂(k−1\|k−1) | y | u |
+     * | filter, disturbance model (OFLQG) | [x̂; d̂](k−1\|k−1) | y | u |
+     * | filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [r; y] | u |
      *
      * With input delay states, x is the law's model [x; v(k−1); …], the state of the delayed plant the
      * loop closes on. With late readings (an OutputDelay) x̂ is the filter's model, their delay states

@@ -144,7 +144,7 @@ TEST_SUITE("MPC feedforward") {
         const auto                    lq = design::state_feedback(di, {.Q = Q, .R = R}, design::TrackedOutputs{{0}});
         REQUIRE(lq.success);
         const design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
-        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalWeight{.Qy = design::discrete_lqr(di.A, di.B, Q, R).S});
+        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalWeight{.Qy = design::detail::discrete_lqr(di.A, di.B, Q, R).S});
         REQUIRE(art.success);
 
         LQR    lqr{lq};

@@ -33,7 +33,7 @@ SplitReal<double> truth(int k) {
 /// A gate and tracker locked onto the axis, k frames in.
 struct Locked {
     EncoderGate<double>    gate{cfg};
-    EncoderTracker<double> tracker{500.0};
+    EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-4)};
     int                    k{0};
 
     Locked() {
@@ -56,7 +56,7 @@ TEST_SUITE("Encoder gate") {
 
     TEST_CASE("start-up: locks after resync_count consistent readings, then accepts") {
         EncoderGate<double>    gate{cfg};
-        EncoderTracker<double> tracker{500.0};
+        EncoderTracker<double> tracker{design::encoder_tracker({.bandwidth = 500.0}, 1e-4)};
         CHECK_FALSE(gate.locked());
         CHECK(gate.update(tracker, truth(0), dt) == EncoderVerdict::Jump);
         CHECK(gate.update(tracker, truth(1), dt) == EncoderVerdict::Jump); // 2 counts: inside the window at ω = 0
@@ -183,7 +183,7 @@ TEST_SUITE("Encoder gate") {
         // Regression: EncoderTracker defaulted to double while the gate defaulted to float, so
         // gate.update(tracker, ...) did not compile with both written with their defaults.
         EncoderGate<>    gate{};
-        EncoderTracker<> tracker{};
+        EncoderTracker<> tracker{design::encoder_tracker({.bandwidth = 2000.0F}, 1e-4F)};
         static_assert(std::is_same_v<EncoderTracker<>, EncoderTracker<float>>);
         const EncoderVerdict v = gate.update(tracker, SplitReal<float>(1.0F), 1e-3F);
         CHECK(v != EncoderVerdict::Accepted); // the first reading cannot pass an unlocked gate

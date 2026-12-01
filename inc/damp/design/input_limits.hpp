@@ -9,9 +9,9 @@
  * @file input_limits.hpp
  * @brief InputLimits and InputRateLimits, the limits on a law's command and on its move, trailing
  *        options of design::state_feedback, design::mpc and the SISO designs (InputLimits of
- *        design::esc too); DisturbanceLimits, the limits on a disturbance model's estimate, of
- *        design::state_feedback and design::mpc; and StateFeedbackLimits, the limits an LQ law
- *        takes at run time
+ *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
+ *        disturbance estimate, of design::state_feedback, design::mpc, design::dob and
+ *        design::classical_dob; and StateFeedbackLimits, the limits an LQ law takes at run time
  *
  * Both matrix design families read them the same way, input_limits_of<NU, T>(opts...) and
  * input_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -32,7 +32,7 @@ namespace damp::design {
 /**
  * @struct InputLimits
  * @brief The limits on a law's command u, per input: among design::state_feedback's,
- *        design::mpc's and every SISO design's options
+ *        design::mpc's and every SISO design's options, a PLL's and a relay test's
  *
  * Not part of the cost: the weights are the same with or without them, so they are an option,
  * and left out the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
@@ -47,11 +47,14 @@ namespace damp::design {
  * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | the command control returns is clamped into them, per input, and the law's memory holds against that clamp |
  * | design::mpc (MPC, OFMPC) | hard rows on u over the control horizon |
  * | design::pid, pr, lead_lag, smc, stsmc, adrc, esc and smith_predictor (one input) | the command step returns is clamped into them, and the law's memory holds against that clamp (its integral, resonators, sections, ESO or operating point; the Smith predictor's primary) |
+ * | design::pll (SinglePhasePLL, ThreePhasePLL, DsogiPll; one input) | the loop filter's output, the frequency offset Δf [Hz] about nominal, is clamped into them, and its integral holds against that clamp; left out, ±f_nom/2 |
+ * | design::relay_test (RelayAutotuner; one input) | the relay's command is clamped into them; both relay levels, u_bias + d⁺ and u_bias − d⁻, must lie inside |
  *
  * The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input, each SISO
- * family's limits().input), and back_calculate stays for a stage that clamps after the law. Every
- * design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
- * DesignStatus::invalid_parameter.
+ * family's limits().input, a PLL's loop_filter.limits().input, RelayLimits::input), and
+ * back_calculate stays for a stage that clamps after the law. Every design refuses an end that is
+ * NaN or ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and
+ * design::relay_test a box that clips a relay level.
  *
  * The other limits are options of their own: InputRateLimits on the move, a DemandLimit on what
  * an LQ gain's outer terms ask of one state, an IntegralAction's on its integrators, and an MPC's
@@ -89,7 +92,8 @@ struct InputLimits {
  *
  * design::esc refuses it: the extremum-seeking input is an operating point plus a dither, which a
  * move limit would clip, and with it the ripple the gradient is demodulated from. design::repetitive
- * takes no options, as an add-on clamped with the law it adds to.
+ * takes no options, as an add-on clamped with the law it adds to, and design::pll and
+ * design::relay_test take an InputLimits alone (a relay's command jumps between its levels).
  *
  * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
@@ -119,25 +123,29 @@ struct InputRateLimits {
 
 /**
  * @struct DisturbanceLimits
- * @brief The limits on a law's disturbance estimate d̂, per disturbance state, in d's units: among
- *        design::state_feedback's and design::mpc's options, with a disturbance model
+ * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units: among
+ *        design::state_feedback's and design::mpc's options with a disturbance model, and
+ *        design::dob's and design::classical_dob's
  *
  * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
- * fault) does not wind d̂ up, and the target with it, the way an integrator's limits keep ξ in. Not
- * part of the noise: the filter's gain is the same with or without them, so they are an option.
- * The ends are written flat, one entry per column of the disturbance model, as an InputLimits'
- * are per input: `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one disturbance state.
+ * fault, a bad model) does not wind d̂ up, nor the target or the compensation with it, the way an
+ * integrator's limits keep ξ in. Not part of the tuning: the filter's or the observer's gain is the
+ * same with or without them, so they are an option. The ends are written flat, one entry per
+ * disturbance state, as an InputLimits' are per input: `DisturbanceLimits{.lower = {-2.0}, .upper =
+ * {2.0}}` for one.
  *
  * | Design | What the limits are |
  * | --- | --- |
  * | design::state_feedback with a disturbance model (OFLQG) | the filter's d̂ is clamped into them after each update |
  * | design::mpc with a disturbance model (OFMPC) | the same, before the target and the QP read d̂ |
+ * | design::dob, design::classical_dob (one disturbance) | d̂ is clamped into them after each update; DOBLimits::disturbance at run time |
  *
- * Left out, a `constexpr` design's Law and its ::Tunable hold no box and no clamp, and set_limits
- * refuses to add one; the dense runtime, `Law<kRes, T>::Dense`, holds one, unbounded, for
- * set_limits to move (StateFeedbackLimits::disturbance, MPCLimits::disturbance). A design without
- * a disturbance model does not compile with one, and every design refuses an end that is NaN or
- * ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter.
+ * Left out, d̂ is unbounded. A `constexpr` LQ or MPC design's Law and its ::Tunable then hold no
+ * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
+ * holds one, unbounded, for set_limits to move (StateFeedbackLimits::disturbance,
+ * MPCLimits::disturbance). An LQ or MPC design without a disturbance model does not compile with
+ * one, and every design refuses an end that is NaN or ±Inf, or a lower end above its upper one,
+ * with DesignStatus::invalid_parameter.
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {

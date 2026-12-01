@@ -31,14 +31,19 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/encoder/tracker.hpp"
+#include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
+#include "damp/estimation/relay_autotune.hpp"
 #include "damp/estimation/rls.hpp"
+#include "damp/filters/pll.hpp"
 #include "doctest.h"
 
 using namespace damp::design;
@@ -134,6 +139,13 @@ static_assert(takes_exactly<
               kind::OutputDelay>);
 
 // ---------------------------------------------------------------------------------------------
+// Model inverses
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::state_feedforward_options, kind::InputDelay>);
+static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs, kind::InputDelay>); // the controlled outputs, and the delayed plant
+
+// ---------------------------------------------------------------------------------------------
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
@@ -149,6 +161,11 @@ static_assert(takes_exactly<
               kind::MeasuredDisturbance,
               kind::ArrivalCost>);
 static_assert(takes_exactly<detail::eso_options>);
+static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits, kind::InnovationDeadband>);
+static_assert(takes_exactly<detail::classical_dob_options, kind::DisturbanceLimits>);
+static_assert(takes_exactly<detail::encoder_tracker_options, kind::InitialEstimate, kind::InterpolatePosition>);
+static_assert(takes_exactly<detail::relay_test_options, kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>);
+static_assert(takes_exactly<detail::pll_options, kind::InputLimits>); // SinglePhasePLL, ThreePhasePLL, DsogiPll: the bound on the frequency offset
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 

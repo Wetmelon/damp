@@ -29,7 +29,7 @@ namespace damp {
 
 /**
  * @ingroup discrete_controllers
- * @brief Offset-free linear-quadratic Gaussian law, a Kalman filter on [x; d] and the steady-state target: the StateFeedback of a design with a disturbance model
+ * @brief Offset-free linear-quadratic Gaussian law, a filter on [x; d] and the steady-state target: the StateFeedback of a design with a disturbance model
  *
  * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and a disturbance model. The estimator is a FixedGainObserver on [x; d] with the filter's (design::observer's) fixed
  * gain, holding deviations from the target (`estimator`). The target holds the controlled outputs
