@@ -13,6 +13,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -66,7 +67,8 @@ template<typename T = double>
 struct [[nodiscard]] StepResult {
     StepConfig<T> config{};
     bool          success{false};
-    T             Ts{0}; ///< [s] Sample period of the internal step() clock (> 0)
+    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock (> 0)
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -83,6 +85,7 @@ struct [[nodiscard]] StepResult {
             },
             success,
             static_cast<U>(Ts),
+            status,
         };
     }
 };
@@ -96,7 +99,8 @@ struct [[nodiscard]] StepResult {
 template<typename T = double>
 [[nodiscard]] constexpr StepResult<T>
 step(const StepConfig<T>& config, T Ts) {
-    return StepResult<T>{config, config.valid() && (Ts > T{0}) && damp::isfinite(Ts), Ts};
+    StepResult<T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts), config.valid()));
 }
 
 } // namespace design
@@ -125,7 +129,7 @@ public:
     constexpr Step(const design::StepResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 

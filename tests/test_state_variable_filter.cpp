@@ -14,7 +14,7 @@
 #include "doctest.h"
 
 using namespace damp;
-using namespace damp::estimation;
+using damp::design::state_variable_filter;
 
 namespace {
 constexpr double pi = std::numbers::pi_v<double>;
@@ -23,8 +23,9 @@ constexpr double pi = std::numbers::pi_v<double>;
 TEST_SUITE("StateVariableFilter") {
     TEST_CASE("design succeeds and rejects nonsense") {
         static_assert(state_variable_filter(2.0 * pi * 20.0, 1e-3).success);
-        CHECK_FALSE(state_variable_filter(0.0, 1e-3).success);
-        CHECK_FALSE(state_variable_filter(10.0, 0.0).success);
+        CHECK(state_variable_filter(0.0, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(state_variable_filter(10.0, 0.0).status == design::DesignStatus::invalid_sample_time);
+        CHECK_FALSE(StateVariableFilter<2, float>{}.valid());
     }
 
     TEST_CASE("its derivatives are the filtered derivatives, with no differencing") {

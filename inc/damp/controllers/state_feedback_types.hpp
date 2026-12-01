@@ -527,7 +527,8 @@ struct [[nodiscard]] StateFeedbackResult {
      * | Kalman filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [r; y] | u |
      *
      * With input delay states, x is the law's model [x; v(k−1); …], the state of the delayed plant the
-     * loop closes on.
+     * loop closes on. With late readings (an OutputDelay) x̂ is the filter's model, their delay states
+     * after the law's: the filter carries them and the gain reads none of them, as the runtime's.
      *
      * With integrators, @f$ u = -K_x x - K_i \xi @f$ reads the current ξ, then
      * @f$ \xi \leftarrow \xi + h(r - C_i (C x + D u)) @f$ (h = integral.step), the measurement
@@ -579,16 +580,21 @@ private:
         return {.A = Ac, .B = Matrix<NI, NI + NXL, T>(Bc - (hCiD * Dc)), .C = Cc, .D = Dc, .Ts = Ts};
     }
 
-    /** @brief The gain on the filter's state: K, and with a disturbance model −(T_u + K T_x) on d̂, the target's at r = 0 folded in. */
-    [[nodiscard]] constexpr Matrix<NU, NXL + ND, T> filter_gain() const {
-        if constexpr (ND == 0) {
+    /**
+     * @brief The gain on the filter's state [x̂; ŵ; d̂]: K on the law's model, none on the late readings'
+     *        delay states ŵ, and with a disturbance model −(T_u + K T_x) on d̂, the target's at r = 0 folded in.
+     */
+    [[nodiscard]] constexpr Matrix<NU, NXF + ND, T> filter_gain() const {
+        if constexpr (NXF == NXL && ND == 0) {
             return K;
         } else {
-            Matrix<NU, NXL + ND, T> Ks{};
+            Matrix<NU, NXF + ND, T> Ks{};
             Ks.template block<NU, NXL>(0, 0) = K;
-            const Matrix<NXL, ND, T> Tx = target.target_d.template block<NXL, ND>(0, 0);
-            const Matrix<NU, ND, T>  Tu = target.target_d.template block<NU, ND>(NXL, 0);
-            Ks.template block<NU, ND>(0, NXL) = -(Tu + (K * Tx));
+            if constexpr (ND > 0) {
+                const Matrix<NXL, ND, T> Tx = target.target_d.template block<NXL, ND>(0, 0);
+                const Matrix<NU, ND, T>  Tu = target.target_d.template block<NU, ND>(NXF, 0);
+                Ks.template block<NU, ND>(0, NXF) = -(Tu + (K * Tx));
+            }
             return Ks;
         }
     }
@@ -598,7 +604,7 @@ private:
         if constexpr (NM == 0) {
             return (observer.sys);
         } else {
-            constexpr size_t NF = NXL + ND;
+            constexpr size_t NF = NXF + ND;
             return StateSpace<NF, NU, NY, T>{
                 .A = observer.sys.A,
                 .B = observer.sys.B.template block<NF, NU>(0, 0).to_matrix(),
@@ -609,9 +615,12 @@ private:
         }
     }
 
-    /** @brief The current-estimator law: the filter's estimate x̂(k−1|k−1) is the state ([x̂; d̂] with a disturbance model). */
-    [[nodiscard]] constexpr StateSpace<NXL + ND, NY, NU, T> estimator_ss() const {
-        constexpr size_t NF = NXL + ND;
+    /**
+     * @brief The current-estimator law: the filter's estimate x̂(k−1|k−1) is the state, on the filter's
+     *        model (the late readings' delay states after the law's, then d̂ with a disturbance model).
+     */
+    [[nodiscard]] constexpr StateSpace<NXF + ND, NY, NU, T> estimator_ss() const {
+        constexpr size_t NF = NXF + ND;
         const auto&      sys = commanded_model();
         const auto       Kf = filter_gain();
         const auto       ImMC = Matrix<NF, NF, T>::identity() - (observer.M * sys.C);
@@ -619,51 +628,56 @@ private:
         return {.A = Ac, .B = observer.M, .C = -(Kf * Ac), .D = -(Kf * observer.M), .Ts = Ts};
     }
 
-    /** @brief The current-estimator law with integrators: the state is [x̂(k|k−1); ξ; u_prev], the inputs [r; y] (to_ss()). */
-    [[nodiscard]] constexpr StateSpace<NXL + NI + NU, NI + NY, NU, T> integral_estimator_ss() const {
-        constexpr size_t         NS = NXL + NI + NU;
-        const auto&              sys = commanded_model();
-        const auto&              M = observer.M;
-        const Matrix<NU, NXL, T> Kx = K.template block<NU, NXL>(0, 0);
-        const Matrix<NU, NI, T>  Ki = K.template block<NU, NI>(0, NXL);
-        const auto               ImMC = Matrix<NXL, NXL, T>::identity() - (M * sys.C);
-        const auto               MD = M * sys.D;
-        const auto               KxImMC = Kx * ImMC;
-        const auto               AmBKx = sys.A - (sys.B * Kx);
-        const auto               KxM = Kx * M;
-        const T                  h = integral.step;
+    /**
+     * @brief The current-estimator law with integrators: the state is [x̂(k|k−1); ξ; u_prev], x̂ on the
+     *        filter's model (the late readings' delay states after the law's, none of them read by
+     *        the gain), the inputs [r; y] (to_ss()).
+     */
+    [[nodiscard]] constexpr StateSpace<NXF + NI + NU, NI + NY, NU, T> integral_estimator_ss() const {
+        constexpr size_t        NS = NXF + NI + NU;
+        const auto&             sys = commanded_model();
+        const auto&             M = observer.M;
+        Matrix<NU, NXF, T>      Kx{};
+        const Matrix<NU, NI, T> Ki = K.template block<NU, NI>(0, NXL);
+        Kx.template block<NU, NXL>(0, 0) = K.template block<NU, NXL>(0, 0);
+        const auto ImMC = Matrix<NXF, NXF, T>::identity() - (M * sys.C);
+        const auto MD = M * sys.D;
+        const auto KxImMC = Kx * ImMC;
+        const auto AmBKx = sys.A - (sys.B * Kx);
+        const auto KxM = Kx * M;
+        const T    h = integral.step;
 
         Matrix<NS, NS, T> Ac{};
-        Ac.template block<NXL, NXL>(0, 0) = AmBKx * ImMC;
-        Ac.template block<NXL, NI>(0, NXL) = -(sys.B * Ki);
-        Ac.template block<NXL, NU>(0, NXL + NI) = -(AmBKx * MD);
-        Ac.template block<NI, NI>(NXL, NXL) = Matrix<NI, NI, T>::identity();
-        Ac.template block<NU, NXL>(NXL + NI, 0) = -KxImMC;
-        Ac.template block<NU, NI>(NXL + NI, NXL) = -Ki;
-        Ac.template block<NU, NU>(NXL + NI, NXL + NI) = Kx * MD;
+        Ac.template block<NXF, NXF>(0, 0) = AmBKx * ImMC;
+        Ac.template block<NXF, NI>(0, NXF) = -(sys.B * Ki);
+        Ac.template block<NXF, NU>(0, NXF + NI) = -(AmBKx * MD);
+        Ac.template block<NI, NI>(NXF, NXF) = Matrix<NI, NI, T>::identity();
+        Ac.template block<NU, NXF>(NXF + NI, 0) = -KxImMC;
+        Ac.template block<NU, NI>(NXF + NI, NXF) = -Ki;
+        Ac.template block<NU, NU>(NXF + NI, NXF + NI) = Kx * MD;
         Matrix<NS, NI + NY, T> Bc{};
-        Bc.template block<NI, NI>(NXL, 0) = Matrix<NI, NI, T>::identity() * h;
-        Bc.template block<NXL, NY>(0, NI) = AmBKx * M;
-        Bc.template block<NI, NY>(NXL, NI) = -integral.Ci * h;
-        Bc.template block<NU, NY>(NXL + NI, NI) = -KxM;
+        Bc.template block<NI, NI>(NXF, 0) = Matrix<NI, NI, T>::identity() * h;
+        Bc.template block<NXF, NY>(0, NI) = AmBKx * M;
+        Bc.template block<NI, NY>(NXF, NI) = -integral.Ci * h;
+        Bc.template block<NU, NY>(NXF + NI, NI) = -KxM;
         Matrix<NU, NS, T> Cc{};
-        Cc.template block<NU, NXL>(0, 0) = -KxImMC;
-        Cc.template block<NU, NI>(0, NXL) = -Ki;
-        Cc.template block<NU, NU>(0, NXL + NI) = Kx * MD;
+        Cc.template block<NU, NXF>(0, 0) = -KxImMC;
+        Cc.template block<NU, NI>(0, NXF) = -Ki;
+        Cc.template block<NU, NU>(0, NXF + NI) = Kx * MD;
         Matrix<NU, NI + NY, T> Dc{};
         Dc.template block<NU, NY>(0, NI) = -KxM;
         //! ξ ← ξ + h·(r − Ci·y + Ci·D·u_prev − Ci·D·u): the measurement less the feedthrough of the
         //! input it was taken under, then the feedthrough of the input the law applies, u = C_c s + D_c [r; y].
         const Matrix<NI, NU, T> hCiD = integral.Ci_u * h;
-        Ac.template block<NI, NU>(NXL, NXL + NI) = hCiD;
+        Ac.template block<NI, NU>(NXF, NXF + NI) = hCiD;
         const Matrix<NI, NS, T>      fed_a = hCiD * Cc;
         const Matrix<NI, NI + NY, T> fed_b = hCiD * Dc;
         for (size_t i = 0; i < NI; ++i) {
             for (size_t j = 0; j < NS; ++j) {
-                Ac(NXL + i, j) -= fed_a(i, j);
+                Ac(NXF + i, j) -= fed_a(i, j);
             }
             for (size_t j = 0; j < NI + NY; ++j) {
-                Bc(NXL + i, j) -= fed_b(i, j);
+                Bc(NXF + i, j) -= fed_b(i, j);
             }
         }
         return {.A = Ac, .B = Bc, .C = Cc, .D = Dc, .Ts = Ts};

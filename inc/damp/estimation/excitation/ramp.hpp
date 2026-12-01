@@ -13,6 +13,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -61,9 +62,10 @@ struct RampConfig {
  */
 template<typename T = double>
 struct [[nodiscard]] RampResult {
-    RampConfig<T> config{};       ///< Validated ramp configuration
-    bool          success{false}; ///< true if `config.valid()`
-    T             Ts{0};          ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    RampConfig<T> config{};                                ///< Validated ramp configuration
+    bool          success{false};                          ///< status == DesignStatus::ok
+    T             Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    DesignStatus  status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -83,6 +85,7 @@ struct [[nodiscard]] RampResult {
             },
             success,
             static_cast<U>(Ts),
+            status,
         };
     }
 };
@@ -92,12 +95,13 @@ struct [[nodiscard]] RampResult {
  *
  * @param config Ramp configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return RampResult with `success` = `config.valid()` and a valid Ts.
+ * @return RampResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and a valid Ts (else invalid_sample_time).
  */
 template<typename T = double>
 [[nodiscard]] constexpr RampResult<T>
 ramp(const RampConfig<T>& config, T Ts = T{0}) {
-    return RampResult<T>{config, config.valid() && (Ts >= T{0}) && damp::isfinite(Ts), Ts};
+    RampResult<T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));
 }
 
 } // namespace design
@@ -129,7 +133,7 @@ public:
     constexpr Ramp(const design::RampResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 

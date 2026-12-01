@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "damp/analysis/norms.hpp"
 #include "damp/backend.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
@@ -274,6 +275,115 @@ double gap(M& measured, F& filtered, Control control, ColVec<1>& y_end) {
     return worst / scale;
 }
 
+/**
+ * The LQGI @p res in the scalar T, closed on the exact delayed model from rest at r = 0.3 with no
+ * noise, the loop and the law in one function as a SIL has them. @return [y; x̂₀] after 400 ticks
+ */
+template<typename T, typename R>
+ColVec<2> lqgi_run(const R& res) {
+    const auto model = delayed_model();
+    LQGI       law{res.template as<T>()};
+    ColVec<4>  z{};
+    for (int k = 0; k < 400; ++k) {
+        law.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
+        const ColVec<1, T> u = law.control(ColVec<1, T>{static_cast<T>(0.3)});
+        law.back_calculate(u);
+        law.predict();
+        z = ColVec<4>((model.A * z) + (model.B * ColVec<1>{static_cast<double>(u(0))}));
+    }
+    return ColVec<2>{ColVec<1>(model.C * z)(0), static_cast<double>(law.state_estimate()(0))};
+}
+
+/// The late readings: the one that arrives was taken 1.4 periods earlier.
+constexpr double kLateReading = 0.14;
+
+/// The largest gap between two signals over a run, and the larger one's peak.
+struct Gap {
+    double worst = 0.0; ///< max |a − b|
+    double peak = 0.0;  ///< max |a|, |b|
+
+    void take(double a, double b) {
+        worst = std::fmax(worst, std::fabs(a - b));
+        peak = std::fmax(peak, std::fmax(std::fabs(a), std::fabs(b)));
+    }
+
+    /** @brief The gap in ulps of the peak. */
+    [[nodiscard]] double ulps() const { return worst / (damp::eps<double>() * peak); }
+
+    /** @brief Whether the gap is within @p n ulps of the peak. */
+    [[nodiscard]] bool within(double n) const { return within_ulps(worst, 0.0, n, peak); }
+};
+
+/**
+ * The block @p c of a law with a filter, its inputs [r; y] (NR = 1) or y (NR = 0, a regulator),
+ * closed around the plant @p p, z⁺ = A·z + B·(u + w), y = C·z: the state [z; s], the inputs [r; w]
+ * (w a load at the plant's input; r reaches nothing on a regulator), the outputs [y; u].
+ */
+template<size_t NR, typename Block, typename Plant>
+auto closed_on(const Block& c, const Plant& p) {
+    static_assert(NR <= 1, "one reference at most");
+    constexpr size_t          NZ = damp::remove_cvref_t<decltype(p.A)>::rows();
+    constexpr size_t          NS = damp::remove_cvref_t<decltype(c.A)>::rows();
+    const Matrix<1, 1>        Dy = c.D.template block<1, 1>(0, NR).to_matrix();
+    const Matrix<NS, 1>       By = c.B.template block<NS, 1>(0, NR).to_matrix();
+    const Matrix<1, NZ>       DyC = Dy * p.C;
+    StateSpace<NZ + NS, 2, 2> out{.Ts = c.Ts};
+    out.A.template block<NZ, NZ>(0, 0) = p.A + (p.B * DyC);
+    out.A.template block<NZ, NS>(0, NZ) = p.B * c.C;
+    out.A.template block<NS, NZ>(NZ, 0) = By * p.C;
+    out.A.template block<NS, NS>(NZ, NZ) = c.A;
+    if constexpr (NR > 0) {
+        const Matrix<1, 1>  Dr = c.D.template block<1, 1>(0, 0).to_matrix();
+        const Matrix<NS, 1> Br = c.B.template block<NS, 1>(0, 0).to_matrix();
+        out.B.template block<NZ, 1>(0, 0) = p.B * Dr;
+        out.B.template block<NS, 1>(NZ, 0) = Br;
+        out.D(1, 0) = Dr(0, 0);
+    }
+    out.B.template block<NZ, 1>(0, 1) = p.B;
+    out.C.template block<1, NZ>(0, 0) = p.C;
+    out.C.template block<1, NZ>(1, 0) = DyC;
+    out.C.template block<1, NS>(1, NZ) = c.C;
+    return out;
+}
+
+/// The gaps of a run: the readings and the commands.
+struct LoopGap {
+    Gap y{}; ///< The readings
+    Gap u{}; ///< The commands
+};
+
+/**
+ * The closed loop @p cl (closed_on) and the runtime driven side by side on the plant @p p from its
+ * state @p z0, the block at rest, the reference r(k) and the load w(k) from @p input(k):
+ * @p tick(r, y) is the runtime's command on the reading y. The readings and the commands compared.
+ */
+template<typename Closed, typename Plant, size_t NZ, typename Input, typename Tick>
+LoopGap side_by_side(const Closed& cl, const Plant& p, const ColVec<NZ>& z0, Input input, Tick tick) {
+    constexpr size_t NC = damp::remove_cvref_t<decltype(cl.A)>::rows();
+    ColVec<NC>       s{};
+    for (size_t i = 0; i < NZ; ++i) {
+        s(i) = z0(i);
+    }
+    ColVec<NZ> z = z0;
+    LoopGap    gap{};
+    for (int k = 0; k < 300; ++k) {
+        const ColVec<2> rw = input(k);
+        const ColVec<2> out = (cl.C * s) + (cl.D * rw);
+        s = (cl.A * s) + (cl.B * rw);
+        const ColVec<1> y(p.C * z);
+        const double    u = tick(rw(0), y);
+        gap.y.take(out(0), y(0));
+        gap.u.take(out(1), u);
+        z = (p.A * z) + (p.B * ColVec<1>{u + rw(1)});
+    }
+    return gap;
+}
+
+/// The reference and the load of a run: r at 1, then −0.5 from tick 150; a load of 0.3 from tick 80.
+ColVec<2> step_and_load(int k) {
+    return ColVec<2>{(k < 150) ? 1.0 : -0.5, (k < 80) ? 0.0 : 0.3};
+}
+
 } // namespace
 
 TEST_SUITE("Delayed laws with a filter") {
@@ -377,6 +487,60 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(worst <= 1e-9 * scale);
     }
 
+    TEST_CASE("to_ss of an LQG, an LQGI and an OFLQG on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
+        //! The filter carries the late readings' delay states after the law's model, and the gain reads
+        //! none of them. The block sized the filter by the law's model, and did not compile.
+        const OutputDelay<2> late{kLateReading};
+
+        //! An LQG, a regulator: from a displaced plant, under a load.
+        const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, late);
+        REQUIRE(lqg.success);
+        const auto c = lqg.to_ss();
+        static_assert(damp::remove_cvref_t<decltype(c.A)>::rows() == 4); // x̂ on [x; the two readings on their way]
+        const auto plant_late = discretize(noisy(), kTs, late).value();
+        const auto cl = closed_on<0>(c, plant_late);
+        LQG        lqg_law{lqg};
+        const auto lqg_gap = side_by_side(cl, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return lqg_law.step(y)(0); });
+        MESSAGE("LQG, in ulps of the peak: y ", lqg_gap.y.ulps(), ", u ", lqg_gap.u.ulps());
+        CHECK(lqg_gap.y.within(16.0));
+        CHECK(lqg_gap.u.within(16.0));
+
+        //! An LQGI with the input late too: [x̂ on x, v(k−1), v(k−2), the two readings; ξ; u_prev], in [r; y].
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, kIntegral, InputDelay<2>{kTheta}, late);
+        REQUIRE(lqgi.success);
+        const auto ci = lqgi.to_ss();
+        static_assert(damp::remove_cvref_t<decltype(ci.A)>::rows() == 8);
+        const auto both_late = discretize(noisy(), kTs, InputDelay<2>{kTheta}, late).value();
+        const auto cli = closed_on<1>(ci, both_late);
+        LQGI       lqgi_law{lqgi};
+        const auto lqgi_gap = side_by_side(cli, both_late, ColVec<6>{}, step_and_load, [&](double r, const ColVec<1>& y) { return lqgi_law.step(ColVec{r}, y)(0); });
+        MESSAGE("LQGI, in ulps of the peak: y ", lqgi_gap.y.ulps(), ", u ", lqgi_gap.u.ulps());
+        //! The integrator sums each tick's rounding over the run, so u's gap grows past the LQG's:
+        //! 30 to 50 ulps of its peak, with and without fused multiply-adds.
+        CHECK(lqgi_gap.y.within(64.0));
+        CHECK(lqgi_gap.u.within(128.0));
+        const auto dc = analysis::dcgain(cli);
+        REQUIRE(dc.has_value());
+        CHECK(within_ulps((*dc)(0, 0), 1.0, 64.0));      // r held
+        CHECK(within_ulps((*dc)(0, 1), 0.0, 64.0, 1.0)); // the load rejected
+
+        //! An OFLQG at r = 0: d̂ after the readings' delay states, the target's u_t read past them.
+        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
+        const auto                                 of = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{}, late);
+        REQUIRE(of.success);
+        const auto co = of.to_ss();
+        static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
+        const auto clo = closed_on<0>(co, plant_late);
+        OFLQG      of_law{of};
+        const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y)(0); });
+        MESSAGE("OFLQG, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
+        CHECK(of_gap.y.within(16.0));
+        CHECK(of_gap.u.within(16.0));
+        const auto dco = analysis::dcgain(clo);
+        REQUIRE(dco.has_value());
+        CHECK(within_ulps((*dco)(0, 1), 0.0, 64.0, 1.0)); // the load rejected, offset-free
+    }
+
     TEST_CASE("LQG and LQR with an InputDelay hold r alike, the target's delay states at u_t") {
         const auto lqr = design::state_feedback(noisy(), kTs, kW, design::TrackedOutputs{}, InputDelay<2>{kTheta});
         const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, design::TrackedOutputs{}, InputDelay<2>{kTheta});
@@ -405,6 +569,21 @@ TEST_SUITE("Delayed laws with a filter") {
         ColVec<1> y{};
         CHECK(gap(measured, filtered, [](auto& law) { return law.control(ColVec{0.3}); }, y) <= 1e-9);
         CHECK(y(0) == doctest::Approx(0.3).epsilon(1e-6));
+    }
+
+    TEST_CASE("an LQGI with an InputDelay holds r, and its estimate the plant, in double and in float") {
+        // Built for x86-64-v3 as well (tests/build/test_v3.exe): at -O3 -ffast-math there GCC 14
+        // and 15 carried the filter's estimate twice, and the copy that did not form the innovation
+        // ran open loop, by the plant's 1.2 per tick (FixedGainObserver::update). GCC 15 diverged
+        // here and GCC 14 in the case above; in other loops GCC 15 held y while x̂ ran off.
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta}, kIntegral);
+        REQUIRE(lqgi.success);
+        const ColVec<2> d = lqgi_run<double>(lqgi);
+        CHECK(d(0) == doctest::Approx(0.3).epsilon(1e-9));
+        CHECK(d(1) == doctest::Approx(0.3).epsilon(1e-9));
+        const ColVec<2> f = lqgi_run<float>(lqgi);
+        CHECK(f(0) == doctest::Approx(0.3).epsilon(1e-5));
+        CHECK(f(1) == doctest::Approx(0.3).epsilon(1e-5));
     }
 
     TEST_CASE("OFLQG with an InputDelay holds r against a constant disturbance, through the delay or on the plant at once") {

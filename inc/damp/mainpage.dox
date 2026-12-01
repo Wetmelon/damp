@@ -95,14 +95,6 @@
  */
 
 /**
- * @namespace damp::estimation
- * @brief Observers and filters for state estimation.
- *
- * Kalman / EKF / UKF / ESKF, FixedGainObserver, DOB, RLS, excitation generators, and
- * related design entry points used by the estimation DiD path.
- */
-
-/**
  * @namespace damp::io
  * @brief I/O mapping helpers used by toolbox and field interfaces.
  */

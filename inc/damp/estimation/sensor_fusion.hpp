@@ -9,15 +9,19 @@
  * @file sensor_fusion.hpp
  * @brief Orientation estimation filters for IMU sensor fusion
  *
- * Provides several filters of increasing sophistication:
- *   - ComplementaryFilter: simple α-blend of gyro and accelerometer
- *   - MadgwickFilter: gradient-descent AHRS (accel + mag)
- *   - MahonyFilter: nonlinear complementary filter with PI correction
- *   - ESKFOrientationFilter: Tier-3 attitude ESKF (IMU NY=3 or MARG NY=6)
+ * Provides several filters of increasing sophistication, each built from its design:
  *
- * Attitude ESKF design is design::eskf_imu / design::eskf_marg; the
- * runtime tick is ESKFOrientationFilter::step (not free functions that
- * take a bare @c ErrorStateKalmanFilter).
+ * | Runtime | Design | Tuning |
+ * | --- | --- | --- |
+ * | ComplementaryFilter (and ComplementaryFilter<T, T>, one scalar from a reading and its rate) | design::complementary | the crossover τ [s] |
+ * | MadgwickFilter: gradient-descent AHRS (accel + mag) | design::madgwick | the gyro's error [rad/s], or β |
+ * | MahonyFilter: nonlinear complementary filter with PI correction | design::mahony | Kp [rad/s], Ki [rad/s²] |
+ * | ESKFOrientationFilter: Tier-3 attitude ESKF (IMU NY=3 or MARG NY=6) | design::eskf_imu, design::eskf_marg | the sensors' noise |
+ *
+ * Each design checks its tuning and says why it failed (DesignStatus); the runtime refuses a
+ * failed one where it is constant-evaluated and is not valid() at run time. Every step takes its
+ * own dt, so no design holds a sample time. The ESKF's runtime tick is ESKFOrientationFilter::step
+ * (not free functions that take a bare @c ErrorStateKalmanFilter).
  *
  * @see "An efficient orientation filter for inertial and inertial/magnetic
  *      sensor arrays" (Madgwick, 2010)
@@ -29,6 +33,7 @@
 #include "damp/backend.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/geometry.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -37,14 +42,276 @@
 
 namespace damp {
 
+namespace detail {
+
 /**
- * @brief Simple complementary filter for orientation estimation
+ * @brief A complementary filter's blend over one tick: α = τ/(τ + dt), the share the propagated
+ *        estimate keeps; 0 (follow the reading) when τ + dt is not finite and positive
+ */
+template<typename T>
+[[nodiscard]] constexpr T complementary_alpha(T tau, T dt) {
+    const T den = tau + dt;
+    return damp::finite_positive(den) ? (tau / den) : T{0};
+}
+
+} // namespace detail
+
+namespace design {
+
+/**
+ * @struct ComplementarySpec
+ * @brief A complementary filter's crossover: the time constant τ where the rate hands over to the reading
+ *
+ * The rate is trusted above 1/τ and the reading below it. A blend α per tick of a fixed Ts, as
+ * the filter is often written, is τ = α·Ts/(1 − α): α = 0.98 at 100 Hz is τ = 0.49 s.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct ComplementarySpec {
+    T tau{}; ///< [s] Crossover time constant τ (> 0): larger trusts the rate longer
+};
+
+/**
+ * @struct ComplementaryResult
+ * @brief A complementary filter's design: its crossover τ, and whether and why it failed
+ *
+ * For ComplementaryFilter<T> (orientation) and ComplementaryFilter<T, T> (one scalar) alike. A
+ * runtime built from a failed one does not compile when constant-evaluated, the error naming
+ * @c status; at run time it is not valid().
+ */
+template<typename T = double>
+struct [[nodiscard]] ComplementaryResult {
+    T            tau{};                                   ///< [s] Crossover time constant τ
+    bool         success{false};                          ///< status == DesignStatus::ok
+    DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ComplementaryResult<U> as() const {
+        return {static_cast<U>(tau), success, status};
+    }
+};
+
+/**
+ * @brief Design a complementary filter from its crossover: `design::complementary({.tau = 0.5})`
+ *
+ * Each tick blends the propagated estimate toward the reading by 1 − α, α = τ/(τ + dt), so the
+ * crossover is 1/τ whatever the sample rate.
+ *
+ * Refused with invalid_parameter for a τ that is not finite and positive.
+ *
+ * @param spec The crossover τ
+ * @return The design, for ComplementaryFilter<T> or ComplementaryFilter<T, T>
+ *
+ * @see "A Comparison of Complementary and Kalman Filtering" (Higgins, 1975), IEEE Trans. Aerospace and Electronic Systems 11(3)
+ */
+template<typename T = double>
+[[nodiscard]] constexpr ComplementaryResult<T> complementary(const ComplementarySpec<T>& spec) {
+    ComplementaryResult<T> out{.tau = spec.tau};
+    return detail::set_status(out, damp::finite_positive(spec.tau) ? DesignStatus::ok : DesignStatus::invalid_parameter);
+}
+
+/**
+ * @struct MadgwickSpec
+ * @brief A Madgwick filter from its gyroscope's error: β = √(3/4)·ω̃_β
+ *
+ * Madgwick's gain β is the rate at which the gradient step turns the estimate, set from the
+ * gyroscope's mean-zero measurement error on each axis, ω̃_β: β = √(3/4)·ω̃_β (Madgwick, 2010,
+ * §3.6). Larger trusts the accelerometer and the magnetometer more and the gyroscope less.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct MadgwickSpec {
+    T gyro_error{}; ///< [rad/s] ω̃_β, the gyroscope's mean-zero measurement error on each axis (> 0)
+};
+
+/**
+ * @struct MadgwickGains
+ * @brief A Madgwick filter's gain β you have: `design::madgwick({.beta = 0.1})`
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct MadgwickGains {
+    T beta{}; ///< [rad/s] β, the gradient step's rate (> 0)
+
+    /** @brief The same gains in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MadgwickGains<U> as() const {
+        return {static_cast<U>(beta)};
+    }
+};
+
+/**
+ * @struct MadgwickResult
+ * @brief A Madgwick filter's design: its β, and whether and why it failed
+ *
+ * A runtime built from a failed one does not compile when constant-evaluated, the error naming
+ * @c status; at run time it is not valid().
+ */
+template<typename T = double>
+struct [[nodiscard]] MadgwickResult {
+    MadgwickGains<T> gains{};                                 ///< β
+    bool             success{false};                          ///< status == DesignStatus::ok
+    DesignStatus     status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MadgwickResult<U> as() const {
+        return {gains.template as<U>(), success, status};
+    }
+};
+
+/**
+ * @brief Madgwick's β you have, checked: `design::madgwick({.beta = 0.1})`
+ *
+ * Refused with invalid_parameter for a β that is not finite and positive.
+ *
+ * @param gains β
+ * @return The design, for MadgwickFilter
+ */
+template<typename T = double>
+[[nodiscard]] constexpr MadgwickResult<T> madgwick(const MadgwickGains<T>& gains) {
+    MadgwickResult<T> out{.gains = gains};
+    return detail::set_status(out, damp::finite_positive(gains.beta) ? DesignStatus::ok : DesignStatus::invalid_parameter);
+}
+
+/**
+ * @brief Madgwick's β from the gyroscope's error: `design::madgwick({.gyro_error = 0.05})`
+ *
+ * β = √(3/4)·ω̃_β, the paper's rule. Refused with invalid_parameter for an ω̃_β that is not finite
+ * and positive.
+ *
+ * @param spec The gyroscope's mean-zero error ω̃_β
+ * @return The design, for MadgwickFilter
+ *
+ * @see "An efficient orientation filter for inertial and inertial/magnetic sensor arrays"
+ *      (Madgwick, 2010), §3.6 (filter gains)
+ */
+template<typename T = double>
+[[nodiscard]] constexpr MadgwickResult<T> madgwick(const MadgwickSpec<T>& spec) {
+    return madgwick(MadgwickGains<T>{.beta = damp::sqrt(static_cast<T>(0.75)) * spec.gyro_error});
+}
+
+/**
+ * @struct MahonyGains
+ * @brief A Mahony filter's PI gains on the orientation error: `design::mahony({.Kp = 1.0, .Ki = 0.1})`
+ *
+ * Kp is the complementary filter's crossover: below it the vector readings set the orientation,
+ * above it the gyroscope does (with Ki = 0 each axis is ComplementaryFilter's blend, τ = 1/Kp). Ki
+ * integrates the error into an estimate of the gyroscope's bias; on the linearized error,
+ * s² + Kp·s + Ki, so Ki = Kp²/4 is critically damped.
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct MahonyGains {
+    T Kp{}; ///< [rad/s] Proportional gain: the crossover (> 0)
+    T Ki{}; ///< [rad/s²] Integral gain, the gyro bias's estimate (≥ 0; 0 for none)
+
+    /** @brief The same gains in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MahonyGains<U> as() const {
+        return {static_cast<U>(Kp), static_cast<U>(Ki)};
+    }
+};
+
+/**
+ * @struct MahonyResult
+ * @brief A Mahony filter's design: its Kp and Ki, and whether and why it failed
+ *
+ * A runtime built from a failed one does not compile when constant-evaluated, the error naming
+ * @c status; at run time it is not valid().
+ */
+template<typename T = double>
+struct [[nodiscard]] MahonyResult {
+    MahonyGains<T> gains{};                                 ///< Kp, Ki
+    bool           success{false};                          ///< status == DesignStatus::ok
+    DesignStatus   status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr MahonyResult<U> as() const {
+        return {gains.template as<U>(), success, status};
+    }
+};
+
+/**
+ * @brief Check a Mahony filter's gains: `design::mahony({.Kp = 1.0, .Ki = 0.1})`
+ *
+ * Refused with invalid_parameter for a Kp that is not finite and positive, or a Ki that is not
+ * finite and ≥ 0.
+ *
+ * @param gains Kp and Ki
+ * @return The design, for MahonyFilter
+ *
+ * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony, Hamel &
+ *      Pflimlin, 2008), IEEE TAC 53(5)
+ */
+template<typename T = double>
+[[nodiscard]] constexpr MahonyResult<T> mahony(const MahonyGains<T>& gains) {
+    MahonyResult<T> out{.gains = gains};
+    const bool      in_domain = damp::finite_positive(gains.Kp) && damp::finite_non_negative(gains.Ki);
+    return detail::set_status(out, in_domain ? DesignStatus::ok : DesignStatus::invalid_parameter);
+}
+
+} // namespace design
+
+/**
+ * @brief Complementary filter: a fast, drifting rate fused with a slow, absolute reading,
+ *        crossing over at 1/τ
+ *
+ * One law on two kinds of estimate. Each tick propagates the estimate with the rate over dt and
+ * blends it toward what the reading says by 1 − α, α = τ/(τ + dt):
+ *
+ *     x ← α·(x ⊕ rate·dt) + (1 − α)·reading
+ *
+ * so the rate is high-passed and the reading low-passed at the same crossover 1/τ, whatever the
+ * sample rate. Larger τ trusts the rate longer. Both are built from design::complementary:
+ * `ComplementaryFilter<float> f{design::complementary({.tau = 0.5})}`; a failed design does not
+ * compile where the filter is constant-evaluated, and at run time the filter is not valid(). The
+ * first usable reading seeds the estimate (no start-up ramp from zero or the identity), reset()
+ * waits for the next one, and a reading that cannot be used (not finite, or an accelerometer that
+ * reads nothing) skips the blend: the rate alone carries the estimate that tick.
+ *
+ * - `ComplementaryFilter<T>` (Estimate = Quaternion<T>, the default) estimates an orientation
+ *   from an accelerometer's tilt and a gyro's rates: step(accel, gyro, dt), orientation().
+ * - `ComplementaryFilter<T, T>` estimates one scalar from an absolute reading and its rate: a
+ *   tilt angle from an inclinometer and one gyro axis, an altitude from a barometer and a
+ *   vertical speed. step(measurement, rate, dt), value().
+ *
+ * For a gain on the orientation error and a gyro-bias estimate use @ref MahonyFilter (the
+ * nonlinear complementary filter on SO(3)); for a covariance, @ref ESKFOrientationFilter.
+ *
+ * @see "A Comparison of Complementary and Kalman Filtering" (Higgins, 1975), IEEE Trans. Aerospace and Electronic Systems 11(3)
+ * @see "Nonlinear Complementary Filters on the Special Orthogonal Group" (Mahony et al., 2008)
+ *
+ * @tparam T        Scalar type (default: float)
+ * @tparam Estimate What the filter estimates: Quaternion<T> (default) or T
+ */
+template<typename T = float, typename Estimate = Quaternion<T>>
+class ComplementaryFilter;
+
+/**
+ * @brief Complementary filter for orientation: gyro rates fused with the accelerometer's tilt
  *
  * Blends gyroscope integration (high-frequency) with accelerometer tilt
  * (low-frequency), crossing over at 1/τ: each tick slerps toward the accelerometer
- * tilt by dt/(τ + dt), i.e. α = τ/(τ + dt) as in the scalar @ref Complementary, so
+ * tilt by dt/(τ + dt), i.e. 1 − α as in the scalar ComplementaryFilter<T, T>, so
  * the crossover does not depend on the sample rate. Yaw is carried by the gyro
- * alone (the accelerometer does not observe it).
+ * alone (the accelerometer does not observe it). The first usable accelerometer reading sets
+ * the tilt outright, and reset() returns to the identity and waits for the next.
  *
  * Conventions (shared by @ref MadgwickFilter and @ref MahonyFilter):
  * @c orientation() is body → world (@c q.rotate(v_body) is in the world frame,
@@ -55,28 +322,40 @@ namespace damp {
  *
  * @tparam T Scalar type (default: float)
  */
-template<typename T = float>
-class ComplementaryFilter {
-    T             tau{static_cast<T>(0.5)};
+template<typename T>
+class ComplementaryFilter<T, Quaternion<T>> {
+    T             tau{};
     Quaternion<T> q{Quaternion<T>::identity()};
+    bool          seeded{false};
+    UpdateStatus  last_status_{UpdateStatus::ok};
+    bool          valid_{false};
 
 public:
+    /** @brief A filter with no design to run: not valid() until it is assigned one. */
     constexpr ComplementaryFilter() = default;
 
-    /** @param tau_s Crossover time constant τ [s] (larger ⇒ trust the gyro longer; default 0.5 s). */
-    constexpr explicit ComplementaryFilter(T tau_s) : tau(tau_s) {}
+    /** @brief From its design, in any scalar: the crossover τ (larger trusts the gyro longer). */
+    template<typename U>
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : tau(static_cast<T>(design.tau)), valid_(detail::design_runs(design.success, design.status)) {}
 
     /**
      * @brief One tick: integrate @p gyro over @p dt, then blend toward the accelerometer tilt
      *
      * A zero or non-finite @p accel skips the blend (gyro only), as the
-     * @ref ESKFOrientationFilter accel gate does.
+     * @ref ESKFOrientationFilter accel gate does, and last_status() is refused. The first usable
+     * one takes its tilt outright. A filter that is not valid() changes nothing.
      */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
         q = q.integrate_body_rates(gyro, dt);
 
         const T a_mag = accel.norm();
-        if (!(a_mag > T{0}) || !damp::isfinite(a_mag)) {
+        if (!damp::finite_positive(a_mag)) {
+            last_status_ = UpdateStatus::refused;
             return;
         }
 
@@ -91,20 +370,130 @@ public:
         const T             yaw = Euler<T, EulerOrder::ZYX>::from_quaternion(q).yaw();
         const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
 
-        const T den = tau + dt;
-        const T weight = (den > T{0}) ? (dt / den) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
+        const T weight = seeded ? (T{1} - detail::complementary_alpha(tau, dt)) : T{1}; // 1 − α; τ = dt = 0: follow the accelerometer
+        seeded = true;
+        last_status_ = UpdateStatus::ok;
         q = Quaternion<T>::slerp(q, q_accel, weight).normalized();
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief The crossover time constant τ [s] it runs. */
+    [[nodiscard]] constexpr T time_constant() const { return tau; }
+
+    /** @brief True when built from a successful design; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief What the last step did with its accelerometer reading: blended it, or refused one that was zero or not finite (gyro only). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to the identity; the next usable accelerometer reading sets the tilt again. τ stays. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        seeded = false;
+        last_status_ = UpdateStatus::ok;
+    }
 };
+
+/**
+ * @brief Scalar (1-D) complementary filter: an absolute reading fused with its rate
+ *
+ * The classic two-input sensor blend: high-pass an integrated *rate* signal
+ * (low drift, but accumulates error) and low-pass an *absolute* measurement
+ * (no drift, but noisy), crossing them over at `1/τ`:
+ *
+ *   y ← α·(y + rate·dt) + (1−α)·measurement,   α = τ / (τ + dt).
+ *
+ * The textbook example is tilt from a gyro (`rate`) and accelerometer
+ * (`measurement`); also altitude from baro + vertical speed, etc. For full
+ * 3-D orientation use ComplementaryFilter<T> (on a quaternion) or @ref MahonyFilter.
+ *
+ * The first finite measurement seeds the state (no start-up ramp); a measurement that is not
+ * finite skips the blend, so the rate alone carries the estimate that tick, and last_status() is
+ * refused.
+ *
+ * @tparam T Scalar type (default: float)
+ */
+template<typename T>
+class ComplementaryFilter<T, T> {
+public:
+    /** @brief A filter with no design to run: not valid() until it is assigned one. */
+    constexpr ComplementaryFilter() = default;
+
+    /** @brief From its design, in any scalar: the crossover τ (larger trusts the rate longer). */
+    template<typename U>
+    constexpr ComplementaryFilter(const design::ComplementaryResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : tau_(static_cast<T>(design.tau)), valid_(detail::design_runs(design.success, design.status)) {}
+
+    /**
+     * @brief One tick: propagate with @p rate over @p dt and blend toward @p measurement
+     *
+     * A filter that is not valid() changes nothing.
+     *
+     * @param measurement Absolute (slow/noisy) reading
+     * @param rate        Its derivative (fast/low-drift)
+     * @param dt          Sample time [s]
+     */
+    constexpr void step(T measurement, T rate, T dt) {
+        const bool usable = valid() && damp::isfinite(measurement);
+        last_status_ = usable ? UpdateStatus::ok : UpdateStatus::refused;
+        if (!valid()) {
+            return;
+        }
+        if (!init_) {
+            if (usable) {
+                y_ = measurement;
+                init_ = true;
+            }
+            return;
+        }
+        const T predicted = y_ + (rate * dt);
+        if (!usable) {
+            y_ = predicted;
+            return;
+        }
+        const T alpha = detail::complementary_alpha(tau_, dt); // τ = dt = 0: follow the measurement
+        y_ = (alpha * predicted) + ((T{1} - alpha) * measurement);
+    }
+
+    /** @brief The estimate. */
+    [[nodiscard]] constexpr T value() const { return y_; }
+
+    /** @brief The crossover time constant τ [s] it runs. */
+    [[nodiscard]] constexpr T time_constant() const { return tau_; }
+
+    /** @brief True when built from a successful design; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief What the last step did with its measurement: blended it, or refused one that was not finite (the rate alone). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to 0; the next finite measurement seeds the estimate again. τ stays. */
+    constexpr void reset() {
+        y_ = T{0};
+        init_ = false;
+        last_status_ = UpdateStatus::ok;
+    }
+
+private:
+    T            tau_{};
+    T            y_{T{0}};
+    bool         init_{false};
+    UpdateStatus last_status_{UpdateStatus::ok};
+    bool         valid_{false};
+};
+
+/** @brief Deduce the orientation filter from its design, keeping the result's scalar: ComplementaryFilter<T, T> is named. */
+template<typename T>
+ComplementaryFilter(const design::ComplementaryResult<T>&) -> ComplementaryFilter<T>;
 
 namespace detail {
 
 /**
  * Mahony-style field-alignment error (measured × estimated, body frame) for a
  * body→world @p q: up from @p a_norm (unit specific force) and heading from
- * @p m_norm, whose world-frame reference is flattened to north = +Y.
+ * @p m_norm, whose world-frame reference is flattened to north = +Y. A zero
+ * a_norm or m_norm drops its term.
  */
 template<typename T>
 [[nodiscard]] constexpr Vec3<T> attitude_field_error(const Quaternion<T>& q, const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
@@ -113,6 +502,20 @@ template<typename T>
     const Vec3<T>  h = q.rotate(m_norm);
     const Vec3<T>  m_est = q.conjugate().rotate(Vec3<T>{T{0}, damp::hypot(h[0], h[1]), h[2]});
     return up_meas.cross(up_est) + m_norm.cross(m_est);
+}
+
+/** @brief The direction of a field reading, @p v / |v|, or zero (its term left out) when |v| is zero or not finite. */
+template<typename T>
+[[nodiscard]] constexpr Vec3<T> usable_direction(const Vec3<T>& v) {
+    const T n = v.norm();
+    return damp::finite_positive(n) ? Vec3<T>(v / n) : Vec3<T>{};
+}
+
+/** @brief A field-aided orientation step's status: ok when both readings were used, refused when one was left out. */
+template<typename T>
+[[nodiscard]] constexpr UpdateStatus field_readings_status(const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
+    const bool both = damp::finite_positive(a_norm.norm()) && damp::finite_positive(m_norm.norm());
+    return both ? UpdateStatus::ok : UpdateStatus::refused;
 }
 
 } // namespace detail
@@ -124,6 +527,15 @@ template<typename T>
  * algorithm to minimize orientation error. Conventions as
  * @ref ComplementaryFilter (body → world, specific-force accel).
  *
+ * Built from design::madgwick, from the gyroscope's error or a β you have:
+ * `MadgwickFilter<float> f{design::madgwick({.gyro_error = 0.05})}`. A failed design does not
+ * compile where the filter is constant-evaluated; at run time the filter is not valid() and its
+ * step changes nothing.
+ *
+ * A reading that is zero or not finite is left out of the correction (a magnetometer that
+ * drops out leaves the tilt correction, an accelerometer the heading), as ComplementaryFilter
+ * skips one, and last_status() is refused for that step.
+ *
  * @see "An efficient orientation filter for inertial and inertial/magnetic
  *      sensor arrays" (Madgwick, 2010)
  *
@@ -131,15 +543,30 @@ template<typename T>
  */
 template<typename T = float>
 class MadgwickFilter {
-    T             beta;
-    Quaternion<T> q;
+    T             beta{};
+    Quaternion<T> q{Quaternion<T>::identity()};
+    UpdateStatus  last_status_{UpdateStatus::ok};
+    bool          valid_{false};
 
 public:
-    constexpr MadgwickFilter(T beta_gain = static_cast<T>(0.1)) : beta(beta_gain), q(Quaternion<T>::identity()) {}
+    /** @brief A filter with no design to run: not valid() until it is assigned one. */
+    constexpr MadgwickFilter() = default;
+
+    /** @brief From its design, in any scalar: β. */
+    template<typename U>
+    constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : beta(static_cast<T>(design.gains.beta)), valid_(detail::design_runs(design.success, design.status)) {}
 
     /** @brief One tick: gyro rate plus a gradient-descent correction toward the accel/mag fields, integrated over @p dt. */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
-        const Vec3<T> e = detail::attitude_field_error(q, accel.normalized(), mag.normalized());
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
+        const Vec3<T> a_norm = detail::usable_direction(accel);
+        const Vec3<T> m_norm = detail::usable_direction(mag);
+        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const Vec3<T> e = detail::attitude_field_error(q, a_norm, m_norm);
 
         // q̇_gyro = ½ q ⊗ ω
         const Quaternion<T> q_dot_gyro = static_cast<T>(0.5) * q * Quaternion<T>{T{0}, gyro[0], gyro[1], gyro[2]};
@@ -157,7 +584,26 @@ public:
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief The gain β it runs. */
+    [[nodiscard]] constexpr design::MadgwickGains<T> gains() const { return {beta}; }
+
+    /** @brief True when built from a successful design; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief What the last step did with its readings: used both, or refused one that was zero or not finite (left out). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to the identity. β stays. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        last_status_ = UpdateStatus::ok;
+    }
 };
+
+/** @brief Deduce the filter from its design, keeping the result's scalar. */
+template<typename T>
+MadgwickFilter(const design::MadgwickResult<T>&) -> MadgwickFilter<T>;
 
 /**
  * @brief Mahony nonlinear complementary filter with PI correction
@@ -166,6 +612,13 @@ public:
  * to correct gyroscope drift. Conventions as @ref ComplementaryFilter
  * (body → world, specific-force accel).
  *
+ * Built from design::mahony: `MahonyFilter<float> f{design::mahony({.Kp = 1.0, .Ki = 0.1})}`. A
+ * failed design does not compile where the filter is constant-evaluated; at run time the filter
+ * is not valid() and its step changes nothing.
+ *
+ * A reading that is zero or not finite is left out of the correction, as in MadgwickFilter, and
+ * last_status() is refused for that step.
+ *
  * @see "Nonlinear Complementary Filters on the Special Orthogonal Group"
  *      (Mahony et al., 2008)
  *
@@ -173,25 +626,60 @@ public:
  */
 template<typename T = float>
 class MahonyFilter {
-    T             Kp, Ki;
+    T             Kp{};
+    T             Ki{};
     Vec3<T>       integral_error{};
-    Quaternion<T> q;
+    Quaternion<T> q{Quaternion<T>::identity()};
+    UpdateStatus  last_status_{UpdateStatus::ok};
+    bool          valid_{false};
 
 public:
-    constexpr MahonyFilter(T Kp_gain = static_cast<T>(0.5), T Ki_gain = T{0})
-        : Kp(Kp_gain), Ki(Ki_gain), q(Quaternion<T>::identity()) {}
+    /** @brief A filter with no design to run: not valid() until it is assigned one. */
+    constexpr MahonyFilter() = default;
+
+    /** @brief From its design, in any scalar: Kp and Ki. */
+    template<typename U>
+    constexpr MahonyFilter(const design::MahonyResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : Kp(static_cast<T>(design.gains.Kp)), Ki(static_cast<T>(design.gains.Ki)), valid_(detail::design_runs(design.success, design.status)) {}
 
     /** @brief One tick: gyro rate plus the PI correction toward the accel/mag fields, integrated over @p dt. */
     constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused;
+            return;
+        }
         // Without the magnetometer term yaw drift is uncorrected.
-        const Vec3<T> error = detail::attitude_field_error(q, accel.normalized(), mag.normalized());
+        const Vec3<T> a_norm = detail::usable_direction(accel);
+        const Vec3<T> m_norm = detail::usable_direction(mag);
+        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const Vec3<T> error = detail::attitude_field_error(q, a_norm, m_norm);
         integral_error += error * dt;
         const Vec3<T> omega = gyro + Kp * error + Ki * integral_error;
         q = q.integrate_body_rates(omega, dt);
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
+
+    /** @brief The gains Kp and Ki it runs. */
+    [[nodiscard]] constexpr design::MahonyGains<T> gains() const { return {Kp, Ki}; }
+
+    /** @brief True when built from a successful design; an invalid filter's step changes nothing. */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief What the last step did with its readings: used both, or refused one that was zero or not finite (left out). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Back to the identity, the integral of the error cleared. The gains stay. */
+    constexpr void reset() {
+        q = Quaternion<T>::identity();
+        integral_error = Vec3<T>{};
+        last_status_ = UpdateStatus::ok;
+    }
 };
+
+/** @brief Deduce the filter from its design, keeping the result's scalar. */
+template<typename T>
+MahonyFilter(const design::MahonyResult<T>&) -> MahonyFilter<T>;
 
 namespace detail {
 
@@ -224,7 +712,7 @@ constexpr void eskf_attitude_predict(
     F.template at<0, 3>() = -dt;
     F.template at<1, 4>() = -dt;
     F.template at<2, 5>() = -dt;
-    eskf.predict(F);
+    eskf.predict(F, dt);
 }
 
 template<typename T>
@@ -345,7 +833,8 @@ constexpr void eskf_tick_marg(
  *    @f$ P @f$ with
  *    @f$ \delta\theta^+ \approx \bigl(I - [\omega]\times\Delta t\bigr)\delta\theta
  *        - \Delta t\,\delta b_g @f$
- *    (same attitude block as @ref ins_error_jacobian).
+ *    (same attitude block as @ref ins_error_jacobian), the design's density integrated over
+ *    the step's own Δt.
  * 2. Accel (tilt) — specific-force residual
  *    @f$ a_b \approx -R(q)^{\top} g_n @f$ (INS convention; matches
  *    specific_force_at_rest). Jacobian @f$ H = [a_{\mathrm{pred}}]\times @f$.
@@ -357,6 +846,13 @@ constexpr void eskf_tick_marg(
  *    heading can still correct under motion.
  * 4. Inject — @f$ q \leftarrow q \otimes \exp(\delta\theta) @f$, add
  *    @f$ \delta b_g @f$ into @f$ b_g @f$, reset the error state (Solà).
+ *
+ * Its surface is the error-state filter's: valid() is false when it was built from a failed
+ * design (which does not compile where the filter is constant-evaluated) or default-constructed,
+ * with no design to run, as the other orientation filters are; an invalid filter's step changes
+ * nothing, and last_status() is refused for it, as for any estimator handed a reading it cannot
+ * run on. Otherwise last_status() is what the last reading's update did (a reading the
+ * accelerometer gate skips is no update).
  *
  * @tparam T  Scalar (default float on target)
  * @tparam NY 3 = IMU (pitch/roll; yaw free), 6 = MARG (full attitude with mag)
@@ -371,9 +867,9 @@ constexpr void eskf_tick_marg(
  *
  * Example (design-is-deploy):
  * @code
- * static constinit ESKFOrientationFilter<float, 6> filt =
- *     design::eskf_marg(0.003f, 0.03f, 0.3f, 0.0001f, 0.01f);
- * // In loop: filt.step(accel, gyro, mag, dt);
+ * constexpr auto kDesign = design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0});
+ * static constinit ESKFOrientationFilter<float, 6> filt{kDesign.as<float>()};
+ * // In loop: filt.step(accel, gyro, mag, dt); dt the time since the last sample
  * @endcode
  */
 template<typename T = float, size_t NY = 6>
@@ -383,24 +879,8 @@ public:
     static constexpr size_t kNdx = 6;
     static constexpr size_t kNy = NY;
 
-    /**
-     * @brief Default MARG design (NY=6 only)
-     *
-     * Uses modest default noise densities and @c dt = 0.01. Prefer constructing
-     * from design::eskf_marg when tuning for a real sensor.
-     */
-    constexpr ESKFOrientationFilter()
-        requires(NY == 6)
-        : ESKFOrientationFilter(design::eskf_marg(static_cast<T>(0.003), static_cast<T>(0.03), static_cast<T>(0.3), static_cast<T>(0.0001), static_cast<T>(0.01))) {}
-
-    /**
-     * @brief Default IMU design (NY=3 only)
-     *
-     * Prefer constructing from design::eskf_imu when tuning for a real sensor.
-     */
-    constexpr ESKFOrientationFilter()
-        requires(NY == 3)
-        : ESKFOrientationFilter(design::eskf_imu(static_cast<T>(0.003), static_cast<T>(0.03), static_cast<T>(0.0001), static_cast<T>(0.01))) {}
+    /** @brief A filter with no design to run: not valid() until it is assigned one, as the other orientation filters. */
+    constexpr ESKFOrientationFilter() = default;
 
     /**
      * @brief Construct from design payload
@@ -410,23 +890,27 @@ public:
      * static constinit ESKFOrientationFilter<float, 6> filt = design::eskf_marg(...);
      * @endcode
      *
+     * A failed design does not compile when constant-evaluated, the error naming its status; at
+     * run time valid() is false and step changes nothing.
+     *
      * @param design  @ref design::ESKFResult from design::eskf_imu or design::eskf_marg
      */
     template<typename U>
     constexpr ESKFOrientationFilter(const design::ESKFResult<kNdx, kNy, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-    }
+        : eskf_(design), R_(design.R.template as<T>()), q_nom_(Quaternion<T>::identity()), b_g_nom_{} {}
 
-    [[nodiscard]] constexpr const Quaternion<T>&         orientation() const { return q_nom_; } ///< body→world
-    [[nodiscard]] constexpr const Vec3<T>&               gyro_bias() const { return b_g_nom_; } ///< [rad/s]
+    [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q_nom_; } ///< body→world
+    [[nodiscard]] constexpr const Vec3<T>&       gyro_bias() const { return b_g_nom_; } ///< [rad/s]
+    /** @brief True when the filter runs: built from a successful design (not default-constructed), with a covariance that is one. */
+    [[nodiscard]] constexpr bool valid() const { return eskf_.valid(); }
+    /** @brief What the last step did with its readings: taken, or refused (a filter that is not valid(), S not positive definite, a reading that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus                 last_status() const { return last_status_; }
     [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& covariance() const {
         return eskf_.covariance();
     } ///< error-state P
-    [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& process_noise() const {
-        return eskf_.process_noise_covariance();
+    /** @brief The process-noise density Q_c on δẋ, which each step integrates over its dt. */
+    [[nodiscard]] constexpr const Matrix<kNdx, kNdx, T>& process_noise_density() const {
+        return eskf_.process_noise_density();
     }
     [[nodiscard]] constexpr const Matrix<kNy, kNy, T>& measurement_noise() const {
         return R_;
@@ -447,20 +931,24 @@ public:
      */
     constexpr void set_accel_gate(T gate) { accel_gate_ = gate; }
 
-    /** @brief Replace the error covariance; the error state is kept. */
-    constexpr void set_covariance(const Matrix<kNdx, kNdx, T>& P) { eskf_.reset(eskf_.error_state(), P); }
+    /** @brief Replace the error covariance; the error state is kept and the last status forgotten. */
+    constexpr void set_covariance(const Matrix<kNdx, kNdx, T>& P) {
+        eskf_.reset(eskf_.error_state(), P);
+        last_status_ = UpdateStatus::ok;
+    }
     /** @brief Replace the accel (and mag) measurement covariance. */
     constexpr void set_measurement_noise(const Matrix<kNy, kNy, T>& R) { R_ = R; }
 
     /**
      * @brief Re-initialize nominal orientation, gyro bias, and error covariance
      *
-     * Clears the ESKF error state. Q/R and the accel gate are kept.
+     * Clears the ESKF error state and forgets the last status. Q_c, R and the accel gate are kept.
      */
     constexpr void reset(const Quaternion<T>& q0, const Vec3<T>& b_g0, const Matrix<kNdx, kNdx, T>& P0) {
         q_nom_ = q0.normalized();
         b_g_nom_ = b_g0;
         eskf_.reset(ColVec<kNdx, T>{}, P0);
+        last_status_ = UpdateStatus::ok;
     }
 
     /**
@@ -482,7 +970,12 @@ public:
     )
         requires(NY == 3)
     {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
+            return;
+        }
         detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
+        last_status_ = eskf_.last_status();
     }
 
     /**
@@ -509,7 +1002,12 @@ public:
     )
         requires(NY == 6)
     {
+        if (!valid()) {
+            last_status_ = UpdateStatus::refused; // no design to run: changes nothing
+            return;
+        }
         detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
+        last_status_ = eskf_.last_status();
     }
 
 private:
@@ -519,6 +1017,7 @@ private:
     Quaternion<T> q_nom_{Quaternion<T>::identity()};
     Vec3<T>       b_g_nom_{};
     T             accel_gate_{T{0}};
+    UpdateStatus  last_status_{UpdateStatus::ok}; ///< What the last step did: refused when not valid(), else the error filter's last update
 };
 
 template<typename T>

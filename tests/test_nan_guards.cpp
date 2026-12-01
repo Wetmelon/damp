@@ -520,8 +520,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("DOB configs and the classical DOB refuse a non-finite entry", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            for (T estimation::DOBConfig<T>::* field : {&estimation::DOBConfig<T>::gain, &estimation::DOBConfig<T>::leak, &estimation::DOBConfig<T>::innovation_deadband, &estimation::DOBConfig<T>::max_disturbance_magnitude}) {
-                estimation::DOBConfig<T> cfg{};
+            for (T design::DOBConfig<T>::* field : {&design::DOBConfig<T>::gain, &design::DOBConfig<T>::leak, &design::DOBConfig<T>::innovation_deadband, &design::DOBConfig<T>::max_disturbance_magnitude}) {
+                design::DOBConfig<T> cfg{};
                 cfg.gain = static_cast<T>(0.5);
                 REQUIRE(cfg.valid());
                 cfg.*field = bad;
@@ -531,10 +531,10 @@ TEST_SUITE("NaN guards") {
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
             const damp::array<T, 2> Qd{T{1}, static_cast<T>(-0.9)};
-            REQUIRE(estimation::classical_dob(Bn, An, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
-            CHECK_FALSE(estimation::classical_dob(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
+            REQUIRE(design::classical_dob(Bn, An, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(damp::array<T, 2>{bad, static_cast<T>(0.5)}, An, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(Bn, damp::array<T, 2>{bad, static_cast<T>(-0.9)}, Qn, Qd).success);
+            CHECK_FALSE(design::classical_dob(Bn, An, Qn, damp::array<T, 2>{T{1}, bad}).success);
             CHECK_FALSE(::damp::detail::schur_stable(damp::array<T, 3>{T{1}, bad, static_cast<T>(0.25)}));
         }
     }
@@ -566,7 +566,7 @@ TEST_SUITE("NaN guards") {
             CHECK(F(0, 0) == T{1}); // the identity
             CHECK(F(3, 6) == T{0});
 
-            ErrorStateKalmanFilter<6, T> eskf{{.Q = Matrix<6, 6, T>::identity(), .P0 = Matrix<6, 6, T>::identity()}};
+            ErrorStateKalmanFilter<6, T> eskf{{.Qc = Matrix<6, 6, T>::identity(), .P0 = Matrix<6, 6, T>::identity()}};
             Quaternion<T>                q = Quaternion<T>::identity();
             Vec3<T>                      b_g{};
             detail::eskf_attitude_predict(eskf, q, b_g, omega, bad);
@@ -623,8 +623,8 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("state-variable filter, PRBS and UKF weights refuse a non-finite parameter", T, float, double) {
         for (const T bad : non_finite<T>()) {
-            CHECK_FALSE(estimation::state_variable_filter(bad, static_cast<T>(0.01)).success);
-            CHECK_FALSE(estimation::state_variable_filter(T{10}, bad).success);
+            CHECK_FALSE(design::state_variable_filter(bad, static_cast<T>(0.01)).success);
+            CHECK_FALSE(design::state_variable_filter(T{10}, bad).success);
 
             const design::PRBSConfig<T> cfg{.amplitude = T{1}, .lfsr_order = 5, .clock_period_s = static_cast<T>(0.1), .seed = 0x1u};
             auto                        prbs = design::prbs(cfg, static_cast<T>(0.1));
@@ -644,8 +644,9 @@ TEST_SUITE("NaN guards") {
         struct First {
             [[nodiscard]] ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = static_cast<T>(0.01), .Q = Matrix<2, 2, T>::identity() * static_cast<T>(0.01), .x0 = ColVec<2, T>{T{1}, T{2}}, .unscented = p}};
-        CHECK(ukf.predict({}));
+        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+        ukf.predict({});
+        CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
         CHECK(damp::isfinite(ukf.state()[0]));
         CHECK(damp::isfinite(ukf.state()[1]));
@@ -954,8 +955,9 @@ TEST_SUITE("NaN guards") {
         for (int which = 0; which < 2; ++which) {
             UnscentedParams<T> p{};
             (which == 0 ? p.alpha : p.beta) = runtime_nan<T>();
-            UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = static_cast<T>(0.01), .Q = Matrix<2, 2, T>::identity() * static_cast<T>(0.01), .x0 = ColVec<2, T>{T{1}, T{2}}, .unscented = p}};
-            CHECK(ukf.predict({}));
+            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+            ukf.predict({});
+            CHECK(ukf.valid());
             CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
             CHECK(damp::isfinite(ukf.state()[0]));
             CHECK(damp::isfinite(ukf.covariance()(0, 0)));

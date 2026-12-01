@@ -32,7 +32,9 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::eso`](#designeso)
     - [`design::rls`](#designrls)
     - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
-    - [Nonlinear filters (runtime only)](#nonlinear-filters-runtime-only)
+    - [Nonlinear filters](#nonlinear-filters)
+    - [Orientation filters](#orientation-filters)
+    - [Simple estimators](#simple-estimators)
   - [MATLAB® shims](#matlab-shims)
   - [Pending in v0.4](#pending-in-v04)
 
@@ -1087,62 +1089,77 @@ static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.upd
 
 Options: `design::rls`'s, on θ = (a, b): a `ParameterLimits` that keeps the pole a in (0, 1), an `InitialEstimate` from a nameplate (a = e^{−Ts/τ₀}, b = K₀(1 − a)). Output `FirstOrderPlantEstimatorResult<T>`: `rls` (`RlsResult<2, T>`), `confidence_scale`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `FirstOrderPlantEstimator<T = float>` (CTAD from the result): `update(y, u)` (a y or u not finite is refused and drops the pair), `last_status()`, `pole()`, `gain()`, `time_constant()`, `parameters()`, `valid()` (a successful design, data, and a pole in (0, 1)), `confidence()`, `residual()`, `reset()`; `gains()`/`set_gains()` and `limits()`/`set_limits()` are its RLS's.
 
-### Nonlinear filters (runtime only)
+### Nonlinear filters
 
-These have no `design::` call on the design shape yet; [#152](https://github.com/Wetmelon/damp/issues/152) brings them onto it. No `Law` specialization.
+The EKF and UKF are built from their model, with no `design::` call: the model is the design. The error-state filters take a design from their noise. No `Law` specialization. Every one reports `valid()` and `last_status()`, and refuses a non-finite reading or innovation.
 
 #### `ExtendedKalmanFilter<Model, T>`
 
-[estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp) · `ExtendedKalmanFilter(model, config)`, CTAD from both.
+[estimation/ekf.hpp](../inc/damp/estimation/ekf.hpp) · `ExtendedKalmanFilter(model, Ts, noise, x0 = 0, P0 = I)`, CTAD from all of them.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
 | `model` | `Dynamics` callable `f(x, u)` | Continuous ẋ = f(x, u); NX, NU from its call operator; an optional `jacobian(x, u)` (else central differences) |
-| `config.Ts` | `T` | [s] predict's integration step, finite > 0 (else predict holds) |
-| `config.Q` | `Matrix<NX, NX>` (I) | Process-noise covariance per step, PSD |
-| `config.x0` | `ColVec<NX>` (0) | Initial estimate |
-| `config.P0` | `Matrix<NX, NX>` (I) | Initial covariance, PSD |
+| `Ts` | `T` | [s] predict's integration step, finite > 0 (else not `valid()`) |
+| `noise` | `KalmanNoise{.process}` | Process noise, a density on ẋ (NX × NX, PSD), integrated over each step |
+| `x0`, `P0` | `ColVec<NX>` (0), `Matrix<NX, NX>` (I) | Initial estimate and covariance, P₀ PSD |
 
-Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)` (`h` a `Measurement`, R PSD).
+Carries the covariance factor S (P = S Sᵀ). Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)` (`h` a `Measurement`, R PSD). A model or Jacobian that isn't finite at predict keeps the estimate and the factor, and the filter stops (not `valid()`).
 
 #### `UnscentedKalmanFilter<Model, T>` (`UKF`)
 
-[estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp) · `UnscentedKalmanFilter(model, config)`.
+[estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp) · `UnscentedKalmanFilter(model, Ts, noise, x0 = 0, P0 = I, unscented = {})`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `model`, `config.Ts`, `config.Q`, `config.x0`, `config.P0` | as the EKF | Only `Ts` is validated |
-| `config.unscented.alpha` | `T` (0.5 in float, 1e-3 in double) | Sigma-point spread |
-| `config.unscented.beta` | `T` (2) | Prior knowledge (2: Gaussian) |
-| `config.unscented.kappa` | `T` (0) | Secondary scaling; λ = α²(n + κ) − n |
+| `model`, `Ts`, `noise`, `x0`, `P0` | as the EKF | |
+| `unscented.alpha` | `T` (0.5 in float, 1e-3 in double) | Sigma-point spread |
+| `unscented.beta` | `T` (2) | Prior knowledge (2: Gaussian) |
+| `unscented.kappa` | `T` (0) | Secondary scaling; λ = α²(n + κ) − n |
 
-Ticks: `[[nodiscard]] bool predict(u)`, `[[nodiscard]] bool update(h, y, R)`.
+A square-root UKF: it carries the factor S. `covariance()` forms P from it, and `covariance_factor()` returns S. With β ≥ α² (the defaults) no step needs a downdate. Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)`. A model that isn't finite at a sigma point stops the filter (not `valid()`).
 
 #### `ErrorStateKalmanFilter<NDX, T>`
 
-[estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp) · from a config, or from an `ESKFResult`.
+[estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp) · from a config `{.Qc, .P0}`, or from an `ESKFResult`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `config.Q` | `Matrix<NDX, NDX>` (I) | Process-noise covariance per step, through G |
+| `config.Qc` | `Matrix<NDX, NDX>` (I) | Process-noise density on δẋ, through G, PSD |
 | `config.P0` | `Matrix<NDX, NDX>` (I) | Initial error covariance |
-| `design::eskf_imu(gyro_noise_density, accel_noise_density, gyro_bias_rw, dt, initial_attitude_uncertainty = 0.1, initial_bias_uncertainty = 0.01)` | → `ESKFResult<6, 3, T>{Q, R, P0, success}` | Densities [rad/s/√Hz], [m/s²/√Hz], [rad/s^{3/2}]; dt [s] > 0; no `status` |
-| `design::eskf_marg(gyro, accel, mag_noise_density, gyro_bias_rw, dt, …)` | → `ESKFResult<6, 6, T>` | As `eskf_imu`, plus the magnetometer |
+| `design::eskf_imu(AttitudeNoise{.gyro_density, .gyro_bias_walk, .accel_std, .initial_attitude_std, .initial_gyro_bias_std})` | → `ESKFResult<6, 3, T>{Qc, R, P0, success, status}` | Densities [rad/s/√Hz] and [rad/s/√s], the accelerometer as a 1σ per reading; no `Ts` |
+| `design::eskf_marg(AttitudeNoise{…, .mag_std})` | → `ESKFResult<6, 6, T>` | As `eskf_imu`, plus the magnetometer's 1σ |
 
-Ticks: `predict(propagate_nominal, dt)` or `predict(F)`, `[[nodiscard]] bool update_innovation(ν, H, R)`, `reset_error_state(G)`. `ESKFOrientationFilter<T, NY>` ([estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp)) also takes these results.
+Both refuse only with `bad_weights`. Ticks: `predict(fn, dt)` or `predict(F, dt)`, integrating Q_c over the tick's dt by the trapezoidal rule (dt finite and > 0, else the tick is held); `[[nodiscard]] bool update_innovation(ν, H, R)`, which refuses a non-finite ν; `reset_error_state(G)`. `ESKFOrientationFilter<T, NY>` ([estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp)) wraps it for IMU and MARG attitude; default-constructed, it is not `valid()` until assigned a design.
 
 #### `InsNavigator<T>`
 
-[estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) · from an `ESKFResult<15, 3>` or from `(P0, Q, R)`, each with `NavFrame frame = NED`, `T g = 9.80665`.
+[estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) · from an `ESKFResult<15, 3>` or from `(ErrorStateKalmanFilterConfig{.Qc, .P0}, R_position, frame = NED, g = 9.80665)`.
 
 | Input | Type (default) | Meaning, constraints |
 | --- | --- | --- |
-| `design::ins_eskf_design(gyro_noise_density, accel_noise_density, gyro_bias_rw, accel_bias_rw, dt, pos_noise_std = 1, init_att_std = 0.1, init_vel_std = 1, init_pos_std = 10, init_bg_std = 0.01, init_ba_std = 0.1)` | → `ESKFResult<15, 3, T>` | [rad/s/√Hz], [m/s²/√Hz], [rad/s^{3/2}], [m/s^{5/2}], dt [s] > 0, [m], [rad], [m/s], [m], [rad/s], [m/s²]; R = pos_noise_std²·I |
-| `P0`, `Q`, `R` | `Matrix<15, 15>`, `Matrix<15, 15>`, `Matrix<3, 3>` | Initial covariance, process noise, default position noise |
+| `design::ins_eskf(InsNoise{.gyro_density, .accel_density, .gyro_bias_walk, .accel_bias_walk, .position_std, .initial_*_std})` | → `ESKFResult<15, 3, T>` | Q_c = diag(σ_g², σ_a², 0, σ_bg², σ_ba²); no `Ts` |
 | `frame` | `NavFrame` (`NED`) | NED or ENU |
 | `g` | `T` (9.80665) | [m/s²] |
 
-Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, `update_heading`, `update_orientation`, `update_pose`, `update_pose_heading`.
+Ticks: `predict(imu, dt)`, `update_position`, `update_velocity`, `update_zupt`, `update_heading(ψ, R_ψ)`, `update_orientation`, `update_pose`, `update_pose_heading`. Each update records `last_status()`, `refused` while not `valid()`.
+
+### Orientation filters
+
+[estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp). Each takes a design call with a status and `.as<U>()`, and its runtime is built from the result. None takes options, a `Ts` or a `Law`: each step takes its own dt. A default-constructed filter is not `valid()` until assigned a design.
+
+| Design | Result → runtime | Inputs, refusals |
+| --- | --- | --- |
+| `design::complementary(ComplementarySpec{.tau})` | `ComplementaryResult{tau}` → `ComplementaryFilter<T>`, `ComplementaryFilter<T, T>` | [s] the crossover time constant, > 0 |
+| `design::madgwick(MadgwickSpec{.gyro_error})` | `MadgwickResult{gains}` → `MadgwickFilter` | [rad/s] the gyro's error ω̃; β = √(3/4)·ω̃ (Madgwick 2010, §3.6) |
+| `design::madgwick(MadgwickGains{.beta})` | as above | [rad/s] a β you have |
+| `design::mahony(MahonyGains{.Kp, .Ki})` | `MahonyResult{gains}` → `MahonyFilter` | Kp [rad/s] > 0, Ki [rad/s²] ≥ 0 |
+
+All refuse with `invalid_parameter`.
+
+### Simple estimators
+
+- `ClassicalDOB` and `StateVariableFilter` report `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
 
 ---
 
