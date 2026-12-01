@@ -35,6 +35,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
@@ -154,6 +155,8 @@ static_assert(takes_exactly<
               kind::MeasuredDisturbance,
               kind::ArrivalCost>);
 static_assert(takes_exactly<detail::eso_options>);
+static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits, kind::InnovationDeadband>);
+static_assert(takes_exactly<detail::classical_dob_options, kind::DisturbanceLimits>);
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 

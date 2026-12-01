@@ -697,23 +697,7 @@ template<typename T>
     return tuned(r);
 }
 
-/** @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|. */
-template<typename T>
-[[nodiscard]] constexpr T one_minus_exp_neg_over_x(T x) {
-    // Below |x| = 1/16 the series through x⁷/8! is accurate to about 3ε in double, and the
-    // direct form loses at most ε/|x| = 16ε above it.
-    if (damp::abs(x) < static_cast<T>(0.0625)) {
-        // Σ (−x)ᵏ/(k + 1)!, k = 0 … 7.
-        T term = T{1};
-        T sum = T{1};
-        for (int k = 1; k <= 7; ++k) {
-            term *= -x / static_cast<T>(k + 1);
-            sum += term;
-        }
-        return sum;
-    }
-    return (T{1} - damp::exp(-x)) / x;
-}
+using ::damp::detail::one_minus_exp_neg_over_x;
 
 /**
  * @brief 1 − z for z = e^{s·Ts}, without the cancellation of 1 − e^{σ} near z = 1:

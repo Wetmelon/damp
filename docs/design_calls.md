@@ -36,6 +36,7 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::eso`](#designeso)
     - [`design::rls`](#designrls)
     - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
+    - [`design::dob`, `classical_dob`](#designdob-classical_dob)
     - [Nonlinear filters](#nonlinear-filters)
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
@@ -154,18 +155,20 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -209,6 +212,8 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
 | `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
 | `InitialEstimate<NP, T>` | same | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
+| `DisturbanceLimits<ND, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[ND]`, `T upper[ND]` (an end left out: unbounded) | As `InputLimits`, one entry per disturbance (a DOB has one). An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box a DOB clamps d̂ into (`DOBLimits::disturbance` at run time) |
+| `InnovationDeadband<T>` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) | `T threshold` (0: none) | Finite ≥ 0, else `invalid_parameter`. An innovation smaller in magnitude is taken as 0 |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -1186,6 +1191,38 @@ static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.upd
 
 Options: `design::rls`'s, on θ = (a, b): a `ParameterLimits` that keeps the pole a in (0, 1), an `InitialEstimate` from a nameplate (a = e^{−Ts/τ₀}, b = K₀(1 − a)). Output `FirstOrderPlantEstimatorResult<T>`: `rls` (`RlsResult<2, T>`), `confidence_scale`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `FirstOrderPlantEstimator<T = float>` (CTAD from the result): `update(y, u)` (a y or u not finite is refused and drops the pair), `last_status()`, `pole()`, `gain()`, `time_constant()`, `parameters()`, `valid()` (a successful design, data, and a pole in (0, 1)), `confidence()`, `residual()`, `reset()`; `gains()`/`set_gains()` and `limits()`/`set_limits()` are its RLS's.
 
+### `design::dob`, `classical_dob`
+
+[estimation/dob.hpp](../inc/damp/estimation/dob.hpp)
+
+```cpp
+design::dob(const DOBSpec<T>& spec, T Ts, opts...);                             // → DOBResult<T> → DOB<T>
+design::classical_dob<NQ = 1>(plant, Ts, const ClassicalDobSpec<T>& spec, opts...); // continuous plant, sampled at Ts → ClassicalDobResult → ClassicalDOB
+design::classical_dob<NQ = 1>(sys_d, const ClassicalDobSpec<T>& spec, opts...);     // discrete plant
+```
+
+```cpp
+constexpr auto dob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+constexpr auto cdob = design::classical_dob<2>(plant, 1e-3, {.q_bandwidth = 200.0});
+```
+
+`dob`: d̂ ← (1 − leak)·d̂ + gain·ν, the innovation ν = y − ŷ the caller forms; gain = 1 − e^{−ω_b·Ts}, so with ŷ carrying d̂ it follows d as a first-order lag at ω_b, and leak = 1 − e^{−Ts/τ}. `classical_dob`: the Pₙ⁻¹·Q observer on the ZOH model with its one-sample delay removed, Q = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}.
+
+| Parameter | Type | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `spec.bandwidth` | `T` | [rad/s] ω_b | Finite > 0 → `invalid_parameter` |
+| `spec.leak_time` | `T` (0) | [s] τ; 0 or `max()`: no leak | Finite ≥ 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time` |
+| `plant` / `sys_d` | `StateSpace<NX, 1, 1, T, NW, NV>` | The nominal plant, strictly proper | Wrong domain → `invalid_sample_time`; an entry not finite → `bad_weights`; D ≠ 0 → `invalid_parameter`; no causal inverse → `singular`; a sampled zero on or outside the unit circle → `not_stabilizable` |
+| `spec.q_bandwidth` | `T` | [rad/s] ω_q, each section's corner | Finite > 0 → `invalid_parameter` |
+| `NQ` | `size_t` (1) | Q's sections | ≥ 1 (compile) |
+
+Options: the [estimators' matrix](#estimators). `DisturbanceLimits` (both) clamps d̂ after each update; `InnovationDeadband` (`dob`) takes a small ν as 0.
+
+Output: `DOBResult<T>`: `gains` (`DOBSpec`), `gain`, `leak`, `Ts`, `deadband`, `limits` (`DOBLimits{.disturbance}`), `steady_state_gain` (gain/leak; 0 for an integrator), `success`, `status`; `ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>`: `fy_num`, `fy_den`, `fu_num`, `fu_den`, `Ts`, `limits`, `success`, `status`, `q_tf()`, `fy_tf()`. Both `.as<U>()`.
+
+Runtimes: `DOB<T>`: `update(ŷ, y)`, `compensate(u)`, `gains()`/`set_gains(spec)` (the per-sample gain and leak recomputed at the design's Ts, d̂ kept, refused as the design would), `limits()`/`set_limits(lim)` (d̂ clamped at once), `gain()`, `leak()`, `deadband()`, `sample_time()`, `state()`, `valid()`, `last_status()`, `reset()`. `ClassicalDOB<…>`: `step(y, u_command)`, `back_calculate(u_sat)`, `disturbance()`, `limits()`/`set_limits(lim)`, `valid()`, `last_status()`, `reset()`. No `Law` specialization.
+
 ### Nonlinear filters
 
 The EKF and UKF are built from their model, with no `design::` call: the model is the design. The error-state filters take a design from their noise. No `Law` specialization. Every one reports `valid()` and `last_status()`, and refuses a non-finite reading or innovation.
@@ -1256,7 +1293,7 @@ All refuse with `invalid_parameter`.
 
 ### Simple estimators
 
-- `ClassicalDOB` and `StateVariableFilter` report `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
+- `StateVariableFilter` reports `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
 
 ---
 

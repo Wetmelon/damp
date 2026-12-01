@@ -5,147 +5,160 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include "damp/backend.hpp"
 #include "damp/estimation/dob.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
-using design::DOBConfig;
-
+using design::DesignStatus;
 
 // The disturbance observer is a lightweight SISO estimator:
 //   innovation = y_measured − y_predicted
 //   d_hat[k+1] = (1 − leak)·d_hat[k] + gain·innovation
-// with optional innovation deadband and output-magnitude clamp. It is the
-// estimator core for the planned DOB control law. These tests cover config
-// validation, the recursion's steady state, the deadband, the clamp, and the
-// compensate()/reset() runtime surface.
+// with gain = 1 − e^(−ω_b·Ts) and leak = 1 − e^(−Ts/τ), an optional innovation deadband and a box
+// on d̂. These tests cover the design, the recursion's tracking and steady state, the deadband,
+// the box and the runtime's gains and limits.
 //
 // @see Li et al., "Disturbance Observer-Based Control" (CRC Press, 2016).
 
 TEST_SUITE("Disturbance Observer") {
-    TEST_CASE("config validation rejects out-of-range parameters") {
-        // Valid baseline.
-        CHECK(DOBConfig<double>{0.1, 0.0, 0.0, 0.0, false}.valid());
+    TEST_CASE_TEMPLATE("design::dob turns a bandwidth and a leak time into the per-sample gain and leak", T, float, double) {
+        const T    Ts = static_cast<T>(1e-3);
+        const auto res = design::dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts);
+        REQUIRE(res.success);
+        CHECK(damp::test::within_ulps(res.gain, static_cast<T>(-std::expm1(-50.0 * 1e-3)), T{16}));
+        CHECK(damp::test::within_ulps(res.leak, static_cast<T>(-std::expm1(-1e-3 / 2.0)), T{16}));
+        CHECK(damp::test::within_ulps(res.steady_state_gain, res.gain / res.leak));
+        CHECK(res.Ts == Ts);
 
-        // gain must be in [0, 1].
-        CHECK_FALSE(DOBConfig<double>{-0.1}.valid());
-        CHECK_FALSE(DOBConfig<double>{1.5}.valid());
+        // A slow observer at a fast rate keeps its digits in float: 1 − e^(−x) without the cancellation.
+        const auto slow = design::dob<T>({.bandwidth = static_cast<T>(0.01)}, static_cast<T>(1e-5));
+        REQUIRE(slow.success);
+        CHECK(damp::test::within_ulps(slow.gain, static_cast<T>(-std::expm1(-1e-7)), T{16}));
 
-        // leak must be in [0, 1).
-        CHECK_FALSE(DOBConfig<double>{0.1, -0.1}.valid());
-        CHECK_FALSE(DOBConfig<double>{0.1, 1.0}.valid());
-
-        // negative deadband / magnitude are invalid.
-        CHECK_FALSE(DOBConfig<double>{0.1, 0.0, -1.0}.valid());
-        CHECK_FALSE(DOBConfig<double>{0.1, 0.0, 0.0, -1.0}.valid());
+        // No leak: 0 (the default) or unbounded; an integrator has no steady-state gain.
+        CHECK(design::dob<T>({.bandwidth = T{50}}, Ts).leak == T{0});
+        CHECK(design::dob<T>({.bandwidth = T{50}, .leak_time = std::numeric_limits<T>::max()}, Ts).leak == T{0});
+        CHECK(design::dob<T>({.bandwidth = T{50}}, Ts).steady_state_gain == T{0});
     }
 
-    TEST_CASE("synthesize reports steady-state gain and rejects bad config") {
-        constexpr DOBConfig<double> good{0.2, 0.1, 0.0, 0.0, false};
-        constexpr auto              res = design::dob(good);
-        static_assert(res.success);
-        // Constant-innovation steady state: d_hat_ss = gain/leak · innovation.
-        CHECK(res.steady_state_gain == doctest::Approx(0.2 / 0.1));
-
-        constexpr DOBConfig<double> bad{2.0}; // gain > 1
-        constexpr auto              res_bad = design::dob(bad);
-        static_assert(!res_bad.success);
-        static_assert(res_bad.status == design::DesignStatus::invalid_parameter);
+    TEST_CASE("design::dob refuses what does not run") {
+        CHECK(design::dob({.bandwidth = 50.0}, 0.0).status == DesignStatus::invalid_sample_time);
+        CHECK(design::dob({.bandwidth = 0.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob({.bandwidth = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob({.bandwidth = 50.0, .leak_time = -1.0}, 1e-3).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob({.bandwidth = 50.0}, 1e-3, design::InnovationDeadband{.threshold = -0.1}).status == DesignStatus::invalid_parameter);
+        CHECK(design::dob({.bandwidth = 50.0}, 1e-3, design::DisturbanceLimits{.lower = {1.0}, .upper = {-1.0}}).status == DesignStatus::invalid_parameter);
+        constexpr auto bad = design::dob({.bandwidth = -1.0}, 1e-3);
+        static_assert(!bad.success && bad.status == DesignStatus::invalid_parameter);
         CHECK_FALSE(DOB<double>{}.valid()); // default-constructed: no design to run
     }
 
-    TEST_CASE("leaky integrator settles at (gain/leak)·innovation") {
-        // The recursion d_hat[k+1] = (1−leak)·d_hat[k] + gain·innovation is a
-        // leaky integrator: with a constant innovation it settles at
-        // (gain/leak)·innovation. Choosing gain = leak gives unity DC gain, so
-        // the estimate converges to the innovation itself. (With leak = 0 it is a
-        // pure integrator and would diverge on a constant innovation — that is
-        // the intended physics, not a settling estimator.)
-        DOB<double> dob{design::dob(DOBConfig<double>{0.25, 0.25, 0.0, 0.0, false})};
-
-        const double d_true = 3.0;
-        for (int k = 0; k < 500; ++k) {
-            // y_predicted = 0, y_measured = d_true → innovation = d_true each tick.
-            REQUIRE(dob.update(0.0, d_true));
+    TEST_CASE_TEMPLATE("with the prediction carrying d̂, d̂ follows d at the bandwidth: d(1 − e^(−ω·k·Ts))", T, float, double) {
+        const T Ts = static_cast<T>(1e-3);
+        const T omega = T{50};
+        DOB<T>  dob{design::dob<T>({.bandwidth = omega}, Ts)};
+        const T d = T{3};
+        T       worst = T{0};
+        for (int k = 1; k <= 200; ++k) {
+            REQUIRE(dob.update(dob.state().disturbance_hat, d)); // ŷ = d̂ on a model whose output is the disturbance
+            const T expected = static_cast<T>(-3.0 * std::expm1(-50.0 * 1e-3 * k));
+            worst = std::max(worst, std::abs(dob.state().disturbance_hat - expected));
         }
-        CHECK(dob.state().disturbance_hat == doctest::Approx(d_true).epsilon(1e-3));
+        CHECK(worst <= T{64} * std::numeric_limits<T>::epsilon() * d);
+    }
+
+    TEST_CASE("a leaky integrator settles at (gain/leak)·innovation") {
+        // With a constant innovation not fed back, d̂ settles at gain/leak times it.
+        const auto  res = design::dob({.bandwidth = 20.0, .leak_time = 0.05}, 1e-3);
+        DOB<double> dob{res};
+        for (int k = 0; k < 2000; ++k) {
+            REQUIRE(dob.update(0.0, 1.0));
+        }
+        CHECK(dob.state().disturbance_hat == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
     }
 
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
-        // gain = leak ⇒ unity-DC-gain leaky integrator settles d_hat at the
-        // constant innovation (here 2.0).
-        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.5, 0.0, 0.0, false})};
+        DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3)};
         for (int k = 0; k < 200; ++k) {
-            REQUIRE(dob.update(0.0, 2.0)); // drive estimate toward +2
+            REQUIRE(dob.update(dob.state().disturbance_hat, 2.0));
         }
-        // u_compensated = u_nominal − d_hat ≈ 10 − 2 = 8.
-        CHECK(dob.compensate(10.0) == doctest::Approx(8.0).epsilon(1e-2));
+        CHECK(dob.compensate(10.0) == doctest::Approx(8.0).epsilon(1e-6));
     }
 
-    TEST_CASE("innovation deadband freezes the estimate for small errors") {
-        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.1, 0.0, false})};
-        // Innovation of 0.05 is below the 0.1 deadband → estimate stays put.
+    TEST_CASE("an innovation inside the deadband leaves the estimate") {
+        DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3, design::InnovationDeadband{.threshold = 0.1})};
+        CHECK(dob.deadband() == 0.1);
         for (int k = 0; k < 50; ++k) {
             REQUIRE(dob.update(0.0, 0.05));
         }
-        CHECK(dob.state().disturbance_hat == doctest::Approx(0.0));
-
-        // Innovation above the deadband moves the estimate.
+        CHECK(dob.state().disturbance_hat == 0.0);
         REQUIRE(dob.update(0.0, 1.0));
         CHECK(dob.state().disturbance_hat > 0.0);
     }
 
-    TEST_CASE("magnitude clamp bounds the estimate") {
-        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.0, 1.0, true})};
+    TEST_CASE_TEMPLATE("DisturbanceLimits clamp the estimate, and set_limits moves the box", T, float, double) {
+        DOB<T> dob{design::dob<T>({.bandwidth = T{200}}, static_cast<T>(1e-3), design::DisturbanceLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
         for (int k = 0; k < 200; ++k) {
-            REQUIRE(dob.update(0.0, 100.0)); // would blow past the clamp
+            REQUIRE(dob.update(T{0}, T{100}));
         }
-        CHECK(dob.state().disturbance_hat <= doctest::Approx(1.0));
-        CHECK(dob.state().disturbance_hat > 0.0);
+        CHECK(dob.state().disturbance_hat == T{1});
+        CHECK(dob.limits().disturbance.upper(0) == T{1});
+
+        auto lim = dob.limits();
+        lim.disturbance.upper(0) = static_cast<T>(0.5);
+        REQUIRE(dob.set_limits(lim));
+        CHECK(dob.state().disturbance_hat == static_cast<T>(0.5)); // clamped at once
+
+        lim.disturbance.lower(0) = T{2}; // not a box
+        CHECK_FALSE(dob.set_limits(lim));
+        CHECK(dob.limits().disturbance.upper(0) == static_cast<T>(0.5));
     }
 
-    TEST_CASE("reset clears state") {
-        DOB<double> dob{design::dob(DOBConfig<double>{0.5, 0.0, 0.0, 0.0, false})};
+    TEST_CASE("gains() and set_gains() retune the bandwidth at the design's Ts, all or none") {
+        DOB<double> dob{design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3)};
+        REQUIRE(dob.update(0.0, 1.0));
+        const double held = dob.state().disturbance_hat;
+        CHECK(dob.gains().bandwidth == 50.0);
+        REQUIRE(dob.set_gains({.bandwidth = 100.0, .leak_time = 2.0}));
+        CHECK(dob.gain() == doctest::Approx(-std::expm1(-0.1)).epsilon(1e-15));
+        CHECK(dob.state().disturbance_hat == held); // d̂ kept
+        CHECK_FALSE(dob.set_gains({.bandwidth = -1.0}));
+        CHECK(dob.gains().bandwidth == 100.0);
+        CHECK(dob.sample_time() == 1e-3);
+    }
+
+    TEST_CASE("reset clears state; a failed design stays inert") {
+        DOB<double> dob{design::dob({.bandwidth = 500.0}, 1e-3)};
         REQUIRE(dob.update(0.0, 5.0));
         REQUIRE(dob.state().disturbance_hat != 0.0);
-
         dob.reset();
-        CHECK(dob.state().disturbance_hat == doctest::Approx(0.0));
+        CHECK(dob.state().disturbance_hat == 0.0);
         CHECK_FALSE(dob.state().initialized);
+
+        DOB<double> bad{design::dob({.bandwidth = -1.0}, 1e-3)};
+        CHECK_FALSE(bad.valid());
+        CHECK_FALSE(bad.update(0.0, 1.0));
+        CHECK(bad.last_status() == UpdateStatus::refused);
+        bad.reset();
+        CHECK_FALSE(bad.update(0.0, 1.0));
     }
 
-    TEST_CASE("a failed design stays inert after reset") {
-        DOB<double> dob{design::dob(DOBConfig<double>{2.0})}; // gain > 1
-        CHECK_FALSE(dob.valid());
-        CHECK_FALSE(dob.update(0.0, 1.0));
-        CHECK(dob.last_status() == UpdateStatus::refused);
-        dob.reset();
-        CHECK_FALSE(dob.valid());
-        CHECK_FALSE(dob.update(0.0, 1.0));
-    }
-
-    TEST_CASE("constructing from a design result carries the config") {
-        constexpr DOBConfig<double> cfg{0.3, 0.05, 0.0, 0.0, false};
-        const auto                  design = design::dob(cfg);
-        REQUIRE(design.success);
-
-        DOB<double> dob{design};
-        CHECK(dob.valid());
-        CHECK(dob.config().gain == doctest::Approx(0.3));
-        CHECK(dob.config().leak == doctest::Approx(0.05));
-    }
-
-    TEST_CASE("as<float>() converts the design result") {
-        constexpr DOBConfig<double> cfg{0.2, 0.1, 0.01, 5.0, true};
-        const auto                  res = design::dob(cfg);
-        const auto                  rf = res.as<float>();
-        CHECK(rf.success == res.success);
-        CHECK(rf.config.gain == doctest::Approx(0.2));
-        CHECK(rf.config.clamp_enabled);
+    TEST_CASE("as<float>() converts the design result, an unbounded leak time staying unbounded") {
+        const auto res = design::dob({.bandwidth = 50.0, .leak_time = std::numeric_limits<double>::max()}, 1e-3, design::InnovationDeadband{.threshold = 0.01}, design::DisturbanceLimits{.upper = {5.0}});
+        const auto rf = res.as<float>();
+        CHECK(rf.success);
+        CHECK(rf.gain == doctest::Approx(res.gain));
+        CHECK(rf.deadband == doctest::Approx(0.01f));
+        CHECK(rf.limits.disturbance.upper(0) == doctest::Approx(5.0f));
+        CHECK(rf.gains.leak_time >= std::numeric_limits<float>::max() / 4.0f);
+        static constinit DOB<float> deployed{design::dob({.bandwidth = 50.0}, 1e-3).as<float>()};
+        CHECK(deployed.valid());
     }
 }
 
@@ -153,93 +166,87 @@ TEST_SUITE("Disturbance Observer") {
 // Classical Pn^-1 * Q disturbance observer
 // ---------------------------------------------------------------------------
 
-using design::classical_dob;
-
-
 namespace {
 // First-order discrete plant y[k] = alpha*y[k-1] + beta*(u[k] + d[k]).
 // As a z^-1 transfer function from (u+d) to y:  Pn = beta / (1 - alpha z^-1).
 constexpr double alpha = 0.9;
 constexpr double beta = 0.1;
-// 1st-order low-pass Q = (1 - rho) / (1 - rho z^-1)  (unity DC gain).
+// 1st-order low-pass Q = (1 - rho) / (1 - rho z^-1)  (unity DC gain), rho = e^(−ω_q·Ts).
 constexpr double rho = 0.85;
 
-constexpr auto make_dob() {
-    const damp::array<double, 1> Bn{beta};
-    const damp::array<double, 2> An{1.0, -alpha};
-    const damp::array<double, 1> Qn{1.0 - rho};
-    const damp::array<double, 2> Qd{1.0, -rho};
-    return classical_dob(Bn, An, Qn, Qd);
+/** The discrete plant x⁺ = αx + βu, y = x, at Ts = 1 s. */
+constexpr StateSpace<1, 1, 1> discrete_plant() {
+    return StateSpace{.A = Matrix{{alpha}}, .B = Matrix{{beta}}, .C = Matrix{{1.0}}, .Ts = 1.0};
+}
+
+auto make_dob() {
+    return design::classical_dob(discrete_plant(), {.q_bandwidth = -std::log(rho)});
 }
 } // namespace
 
 TEST_SUITE("Classical DOB") {
-    TEST_CASE("synthesize forms Q*Pn^-1 and validates realizability") {
+    TEST_CASE("the discrete form forms Q*Pn^-1 from the plant and Q's bandwidth") {
         const auto d = make_dob();
         REQUIRE(d.success);
+        CHECK(d.Ts == 1.0);
         // Fy = Q*Pn^-1 = (Qn * An)/(Qd * Bn). Numerator = (1-rho)*[1,-alpha].
         CHECK(d.fy_num[0] == doctest::Approx((1.0 - rho)));
         CHECK(d.fy_num[1] == doctest::Approx(-(1.0 - rho) * alpha));
         CHECK(d.fy_den[0] == doctest::Approx(beta));        // Qd[0]*Bn[0] = 1*beta
         CHECK(d.fy_den[1] == doctest::Approx(-rho * beta)); // Qd[1]*Bn[0]
         CHECK(d.fu_num[0] == doctest::Approx(1.0 - rho));   // Fu = Q
+        CHECK(d.fu_den[1] == doctest::Approx(-rho));
         CHECK(d.q_tf().num[0] == doctest::Approx(d.fu_num[0]));
-        CHECK(d.q_tf().den[1] == doctest::Approx(d.fu_den[1]));
-        CHECK(d.fy_tf().num[0] == doctest::Approx(d.fy_num[0]));
         CHECK(d.fy_tf().den[0] == doctest::Approx(d.fy_den[0]));
+    }
 
-        // In z, Q = (1 - rho) z / (z - rho): Qn is zero-padded at the end and the pole is the IIR's, z = rho.
-        const auto q = d.q_tf();
-        CHECK(q.num[1] == doctest::Approx(0.0));
-        const auto q_ss = q.to_state_space();
-        REQUIRE(q_ss.has_value());
-        CHECK(q_ss->A(0, 0) == doctest::Approx(rho));
-
-        // Non-invertible nominal plant (Bn[0] == 0) is rejected.
-        const damp::array<double, 2> Bn_delay{0.0, beta};
-        const damp::array<double, 2> An{1.0, -alpha};
-        const damp::array<double, 1> Qn{1.0 - rho};
-        const damp::array<double, 2> Qd{1.0, -rho};
-        CHECK_FALSE(classical_dob(Bn_delay, An, Qn, Qd).success);
+    TEST_CASE_TEMPLATE("the sampled form is the discrete form on discretize(plant, Ts)", T, float, double) {
+        const T                      Ts = static_cast<T>(1e-3);
+        const StateSpace<2, 1, 1, T> plant{.A = Matrix<2, 2, T>{{T{0}, T{1}}, {T{-100}, T{-20}}}, .B = Matrix<2, 1, T>{{T{0}}, {T{100}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
+        const auto                   sampled = design::classical_dob<2>(plant, Ts, {.q_bandwidth = T{200}});
+        const auto                   discrete = design::classical_dob<2>(*discretize(plant, Ts), {.q_bandwidth = T{200}});
+        REQUIRE(sampled.success);
+        REQUIRE(discrete.success);
+        for (size_t i = 0; i < sampled.fy_num.size(); ++i) {
+            CHECK(damp::test::within_ulps(sampled.fy_num[i], discrete.fy_num[i], T{64}));
+        }
+        // Q has unity DC gain: Qn = Σ Qd.
+        T sum = T{0};
+        for (const T c : sampled.fu_den) {
+            sum += c;
+        }
+        CHECK(damp::test::within_ulps(sampled.fu_num[0], sum, T{64}));
     }
 
     TEST_CASE("rejects a step load disturbance (nominal model matches plant)") {
-        ClassicalDOB<1, 2, 1, 2, double> dob(make_dob());
+        ClassicalDOB dob{make_dob()};
         REQUIRE(dob.valid());
-
-        // Closed loop: base command 0, constant input-referred disturbance d = 1.
-        // The DOB should drive y back to 0 and estimate d_hat -> 1.
         double       y = 0.0;
         const double d = 1.0;
-        double       u = 0.0;
         for (int k = 0; k < 400; ++k) {
-            u = dob.step(y, 0.0);           // u = -d_hat
-            y = alpha * y + beta * (u + d); // plant
+            const double u = dob.step(y, 0.0); // u = -d_hat
+            y = alpha * y + beta * (u + d);
         }
-        CHECK(std::abs(y) < 1e-3);                                      // disturbance rejected
-        CHECK(dob.disturbance() == doctest::Approx(1.0).epsilon(1e-2)); // d_hat -> d
+        CHECK(std::abs(y) < 1e-3);
+        CHECK(dob.disturbance() == doctest::Approx(1.0).epsilon(1e-2));
     }
 
     TEST_CASE("still rejects a DC disturbance under model mismatch") {
-        // Actual plant gain 20% higher than the nominal model used to design.
-        ClassicalDOB<1, 2, 1, 2, double> dob(make_dob());
-        const double                     alpha_act = 0.88;
-        const double                     beta_act = 0.12;
-        double                           y = 0.0;
-        const double                     d = 1.0;
+        ClassicalDOB dob{make_dob()};
+        const double alpha_act = 0.88;
+        const double beta_act = 0.12;
+        double       y = 0.0;
         for (int k = 0; k < 1500; ++k) {
             const double u = dob.step(y, 0.0);
-            y = alpha_act * y + beta_act * (u + d);
+            y = alpha_act * y + beta_act * (u + 1.0);
         }
-        CHECK(std::abs(y) < 5e-2); // DC rejection survives the mismatch
+        CHECK(std::abs(y) < 5e-2);
     }
 
     TEST_CASE("step() estimates the disturbance under a varying command") {
-        // The Q·u path takes the command step() returned last tick, which is the input the plant's
-        // one-sample delay acts on: d_hat = Q·d exactly, whatever the command does.
-        ClassicalDOB<1, 2, 1, 2, double> dob(make_dob());
-        const double                     d = 0.5;
-        double                           y = 0.0;
+        ClassicalDOB dob{make_dob()};
+        const double d = 0.5;
+        double       y = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u = dob.step(y, std::sin(0.2 * k));
             y = alpha * y + beta * (u + d);
@@ -247,69 +254,92 @@ TEST_SUITE("Classical DOB") {
         CHECK(dob.disturbance() == doctest::Approx(d).epsilon(1e-9));
     }
 
-    TEST_CASE("classical_dob refuses an unstable inverse or Q-filter") {
-        constexpr double             Ts = 1e-3;
+    TEST_CASE("DisturbanceLimits clamp the estimate, and set_limits moves the box") {
+        ClassicalDOB dob{design::classical_dob(discrete_plant(), {.q_bandwidth = -std::log(rho)}, design::DisturbanceLimits{.lower = {-0.3}, .upper = {0.3}})};
+        double       y = 0.0;
+        for (int k = 0; k < 400; ++k) {
+            const double u = dob.step(y, 0.0);
+            y = alpha * y + beta * (u + 1.0);
+        }
+        CHECK(dob.disturbance() == 0.3);
+        auto lim = dob.limits();
+        lim.disturbance.upper(0) = 0.2;
+        REQUIRE(dob.set_limits(lim));
+        CHECK(dob.disturbance() == 0.2);
+        lim.disturbance.lower(0) = 1.0;
+        CHECK_FALSE(dob.set_limits(lim));
+    }
+
+    TEST_CASE("classical_dob refuses a sampled plant whose inverse is unstable, and what does not run") {
+        constexpr double Ts = 1e-3;
+        // ZOH double integrator, delay removed: Bn = Ts²/2·(1 + z⁻¹), a zero at z = −1.
+        const StateSpace<2, 1, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        CHECK_FALSE(design::classical_dob(di, Ts, {.q_bandwidth = 100.0}).success);
+        // ZOH triple integrator: a zero at z ≈ −3.73.
+        const StateSpace<3, 1, 1> ti{.A = Matrix{{0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}}, .B = Matrix{{0.0}, {0.0}, {1.0}}, .C = Matrix{{1.0, 0.0, 0.0}}};
+        CHECK(design::classical_dob(ti, Ts, {.q_bandwidth = 100.0}).status == DesignStatus::not_stabilizable);
+        // 1/(s(s+1)) at Ts = 0.01: the sampling zero sits just inside, at z ≈ −0.997, and passes.
+        const StateSpace<2, 1, 1> rd2{.A = Matrix{{0.0, 1.0}, {0.0, -1.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        CHECK(design::classical_dob<2>(rd2, 0.01, {.q_bandwidth = 20.0}).success);
+        // The domain: a Ts, a continuous plant on the discrete form, a feedthrough, a Q bandwidth.
+        CHECK(design::classical_dob(rd2, 0.0, {.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::classical_dob(rd2, {.q_bandwidth = 20.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::classical_dob(rd2, 0.01, {.q_bandwidth = 0.0}).status == DesignStatus::invalid_parameter);
+        auto through = rd2;
+        through.D(0, 0) = 1.0;
+        CHECK(design::classical_dob(through, 0.01, {.q_bandwidth = 20.0}).status == DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE("the coefficient kernel refuses an unstable inverse or Q, and reads realizability scale-free") {
         const damp::array<double, 1> Qn{0.1};
         const damp::array<double, 2> Qd{1.0, -0.9};
-        // ZOH double integrator, delay removed: Bn = Ts²/2·(1 + z⁻¹), a zero at z = −1.
-        CHECK_FALSE(classical_dob(damp::array<double, 2>{Ts * Ts / 2, Ts * Ts / 2}, damp::array<double, 3>{1.0, -2.0, 1.0}, Qn, Qd)
-                        .success);
-        // ZOH triple integrator: Bn = Ts³/6·(1 + 4z⁻¹ + z⁻²), a zero at z ≈ −3.73.
-        const double c3 = Ts * Ts * Ts / 6;
-        CHECK_FALSE(classical_dob(damp::array<double, 3>{c3, 4 * c3, c3}, damp::array<double, 4>{1.0, -3.0, 3.0, -1.0}, Qn, Qd)
-                        .success);
-        // ZOH 1/(s(s+1)) at Ts = 0.01: the sampling zero sits just inside, at z ≈ −0.997, and passes
-        // (Fy then rings near Nyquist); the DC-equivalent single coefficient {b₀ + b₁} is the stable inverse.
-        const double                 p = std::exp(-0.01);
-        const damp::array<double, 2> Bn_rd2{0.01 - 1.0 + p, 1.0 - p - 0.01 * p};
-        const damp::array<double, 3> An_rd2{1.0, -(1.0 + p), p};
-        CHECK(classical_dob(Bn_rd2, An_rd2, Qn, Qd).success);
-        CHECK(classical_dob(damp::array<double, 1>{Bn_rd2[0] + Bn_rd2[1]}, An_rd2, Qn, Qd).success);
         // A zero inside the unit circle (z = −0.5) is invertible.
-        CHECK(classical_dob(damp::array<double, 2>{0.1, 0.05}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK(design::detail::classical_dob_from(damp::array<double, 2>{0.1, 0.05}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
         // Complex zeros at radius √0.8 pass; on the unit circle they are refused.
-        CHECK(classical_dob(damp::array<double, 3>{1.0, -1.6, 0.8}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
-        CHECK_FALSE(classical_dob(damp::array<double, 3>{1.0, -1.6, 1.0}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK(design::detail::classical_dob_from(damp::array<double, 3>{1.0, -1.6, 0.8}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 3>{1.0, -1.6, 1.0}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
         // An unstable Q-filter is refused.
-        CHECK_FALSE(classical_dob(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, Qn, damp::array<double, 2>{1.0, -1.1})
-                        .success);
+        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 1>{0.1}, damp::array<double, 2>{1.0, -0.9}, Qn, damp::array<double, 2>{1.0, -1.1}).success);
+        // Same plant, input in different units: Bn[0] ≠ 0 either way; a true input delay is refused.
+        CHECK(design::detail::classical_dob_from(damp::array<double, 1>{1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
+        CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 2>{0.0, 1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
     }
 
     TEST_CASE("classical DOB deploys with static constinit") {
-        static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{make_dob()};
+        static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{design::classical_dob(discrete_plant(), {.q_bandwidth = 0.1625})};
         CHECK(cdob.valid());
     }
 
     TEST_CASE("invalid design is inert; reset clears filter state") {
-        const damp::array<double, 1>     Bad{0.0}; // Bn[0] == 0 -> invalid
-        const damp::array<double, 2>     An{1.0, -alpha};
-        const damp::array<double, 1>     Qn{1.0 - rho};
-        const damp::array<double, 2>     Qd{1.0, -rho};
-        ClassicalDOB<1, 2, 1, 2, double> bad(classical_dob(Bad, An, Qn, Qd));
+        ClassicalDOB bad{design::classical_dob(discrete_plant(), {.q_bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 3.0) == doctest::Approx(3.0)); // pass-through
 
-        ClassicalDOB<1, 2, 1, 2, double> dob(make_dob());
+        ClassicalDOB dob{make_dob()};
         (void)dob.step(1.0, 0.0);
         dob.reset();
         CHECK(dob.disturbance() == doctest::Approx(0.0));
     }
 
-    TEST_CASE("float deployment via as<float>()") {
-        ClassicalDOB<1, 2, 1, 2, float> dob(make_dob().as<float>());
+    TEST_CASE("float deployment via as<float>() of a sampled design") {
+        // 10/(s + 10) at Ts = 0.01: a = e^(−0.1), the DOB on its ZOH model, in float.
+        const StateSpace<1, 1, 1> plant{.A = Matrix{{-10.0}}, .B = Matrix{{10.0}}, .C = Matrix{{1.0}}};
+        ClassicalDOB              dob{design::classical_dob(plant, 0.01, {.q_bandwidth = 30.0}).as<float>()};
         REQUIRE(dob.valid());
-        float y = 0.0f;
-        for (int k = 0; k < 400; ++k) {
+        const float a = std::exp(-0.1f);
+        float       y = 0.0f;
+        for (int k = 0; k < 600; ++k) {
             const float u = dob.step(y, 0.0f);
-            y = 0.9f * y + 0.1f * (u + 1.0f);
+            y = (a * y) + ((1.0f - a) * (u + 1.0f));
         }
-        CHECK(std::abs(y) < 1e-2f);
+        CHECK(std::abs(y) < 1e-3f);
+        CHECK(dob.disturbance() == doctest::Approx(1.0f).epsilon(1e-3));
     }
 
     TEST_CASE("classical DOB is constexpr-evaluable") {
         constexpr double y_final = []() consteval {
-            ClassicalDOB<1, 2, 1, 2, double> dob(make_dob());
-            double                           y = 0.0;
+            ClassicalDOB dob{design::classical_dob(discrete_plant(), {.q_bandwidth = 0.1625})};
+            double       y = 0.0;
             for (int k = 0; k < 400; ++k) {
                 const double u = dob.step(y, 0.0);
                 y = 0.9 * y + 0.1 * (u + 1.0);
@@ -320,26 +350,13 @@ TEST_SUITE("Classical DOB") {
         CHECK(y_final == doctest::Approx(0.0).epsilon(1e-3));
     }
 
-    TEST_CASE("classical_dob realizability check is invariant to plant gain units") {
-        // Same plant, input in different units: gain 0.1 → 1e-13. Bn[0] ≠ 0 either way.
-        const damp::array<double, 2> An{1.0, -0.9};
-        const damp::array<double, 1> Qn{0.15};
-        const damp::array<double, 2> Qd{1.0, -0.85};
-        CHECK(design::classical_dob(damp::array<double, 1>{0.1}, An, Qn, Qd).success);
-        CHECK(design::classical_dob(damp::array<double, 1>{1e-13}, An, Qn, Qd).success);
-        // A true input delay (leading zero) is still rejected.
-        CHECK_FALSE(design::classical_dob(damp::array<double, 2>{0.0, 1e-13}, An, Qn, Qd).success);
-    }
-
     TEST_CASE("back_calculate: the estimate does not absorb what a clamp cut off") {
-        //! The Q·u path took the command the observer returned. Behind a clamp it could not be
-        //! told of, d̂ = d + (what the clamp cut off) fed back on itself and ran away.
-        ClassicalDOB<1, 2, 1, 2, double> told(make_dob());
-        ClassicalDOB<1, 2, 1, 2, double> untold(make_dob());
-        const double                     d = 1.0; // a load the ±0.5 actuator cannot cancel
-        const double                     rail = 0.5;
-        double                           y_t = 0.0;
-        double                           y_u = 0.0;
+        ClassicalDOB told{make_dob()};
+        ClassicalDOB untold{make_dob()};
+        const double d = 1.0; // a load the ±0.5 actuator cannot cancel
+        const double rail = 0.5;
+        double       y_t = 0.0;
+        double       y_u = 0.0;
         for (int k = 0; k < 400; ++k) {
             const double u_t = damp::clamp(told.step(y_t, 0.0), -rail, rail);
             told.back_calculate(u_t);
@@ -347,7 +364,7 @@ TEST_SUITE("Classical DOB") {
             y_t = (alpha * y_t) + (beta * (u_t + d));
             y_u = (alpha * y_u) + (beta * (u_u + d));
         }
-        CHECK(told.disturbance() == doctest::Approx(d).epsilon(1e-3)); // the load itself, though it cannot be cancelled
+        CHECK(told.disturbance() == doctest::Approx(d).epsilon(1e-3));
         CHECK(untold.disturbance() > 5.0 * d);
     }
 }

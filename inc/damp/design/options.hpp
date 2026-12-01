@@ -49,6 +49,7 @@ namespace kind {
 
 struct InputLimits {};         ///< InputLimits: the command's limits
 struct InputRateLimits {};     ///< InputRateLimits: the move's limits
+struct DisturbanceLimits {};   ///< DisturbanceLimits: the disturbance estimate's limits
 struct DemandLimit {};         ///< DemandLimit: what an LQ gain's outer terms ask of a state
 struct IntegralAction {};      ///< IntegralAction: integrators on r − y
 struct TrackedOutputs {};      ///< TrackedOutputs: the outputs the target holds at r
@@ -73,6 +74,7 @@ struct Harmonics {};           ///< Harmonics: a PR law's resonances, at harmoni
 struct ArrivalCost {};         ///< RecursiveArrival: an MHE's arrival weight propagated each tick
 struct ParameterLimits {};     ///< ParameterLimits: the box an RLS projects its estimate into
 struct InitialEstimate {};     ///< InitialEstimate: the estimate an RLS starts from
+struct InnovationDeadband {};  ///< InnovationDeadband: an innovation a DOB takes as 0
 
 } // namespace kind
 
@@ -186,6 +188,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One InputLimits bounds every input: InputLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InputRateLimits>) {
         static_assert(N <= 1, "One InputRateLimits bounds every input's move: InputRateLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
+        static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
         static_assert(N <= 1, "One OutputLimits lists every bounded output: OutputLimits{.outputs = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
