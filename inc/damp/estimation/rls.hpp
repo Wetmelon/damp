@@ -92,22 +92,6 @@ struct ParameterLimits {
 };
 
 /**
- * @struct InitialEstimate
- * @brief The estimate an RLS starts from, θ₀, one entry per parameter: among design::rls's and
- *        design::first_order_plant_estimator's options
- *
- * `InitialEstimate{{1.25, -0.5}}`; left out, θ₀ = 0. A prior from a nameplate starts the estimate
- * near the answer, and p₀ says how far the data may move it. Projected into the ParameterLimits.
- * The design refuses an entry that is not finite with invalid_parameter.
- */
-template<size_t NP = 1, typename T = double>
-struct InitialEstimate {
-    static constexpr size_t parameters = NP;   ///< The parameters it gives
-    using option_kind = kind::InitialEstimate; ///< Its kind of design option
-    T values[NP] = {};                         ///< θ₀, one entry per parameter
-};
-
-/**
  * @brief The limits an RLS takes at run time: the box it projects its estimate into
  *
  * `auto l = rls.limits(); l.parameters.upper(0) = …; rls.set_limits(l);`. A design's result holds

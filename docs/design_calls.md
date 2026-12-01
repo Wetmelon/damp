@@ -38,6 +38,8 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
     - [`design::dob`, `classical_dob`](#designdob-classical_dob)
     - [`design::pll`](#designpll)
+    - [`design::encoder_tracker`](#designencoder_tracker)
+    - [`design::relay_test`](#designrelay_test)
     - [Nonlinear filters](#nonlinear-filters)
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
@@ -156,21 +158,25 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob pll -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` | `pll` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `InputLimits` |  |  |  |  |  |  |  |  | ✓ |
-| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob pll encoder_tracker relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` | `pll` | `encoder_tracker` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `InputLimits` |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  | ✓ |  |
+| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `OperatingPoint` |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -213,9 +219,13 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
 | `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
-| `InitialEstimate<NP, T>` | same | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
+| `InitialEstimate<NP, T>` | [design/options.hpp](../inc/damp/design/options.hpp) | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
 | `DisturbanceLimits<ND, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[ND]`, `T upper[ND]` (an end left out: unbounded) | As `InputLimits`, one entry per disturbance (a DOB has one). An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box a DOB clamps d̂ into (`DOBLimits::disturbance` at run time) |
 | `InnovationDeadband<T>` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) | `T threshold` (0: none) | Finite ≥ 0, else `invalid_parameter`. An innovation smaller in magnitude is taken as 0 |
+| `InterpolatePosition` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) | none | An EncoderTracker's `position()` is its loop's sub-count estimate |
+| `OperatingPoint<T>` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) | `T setpoint` (0), `T bias` (0) | Finite, else `invalid_parameter` |
+| `LimitCycle<T>` | same | `size_t warmup` (2), `size_t measure` (6), `T period_tolerance` (0.05) | measure ≥ 2, tolerance finite > 0, else `invalid_parameter` |
+| `Timeout<T>` | same | `T seconds` (30) | Finite > 0, else `invalid_parameter` |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -1250,6 +1260,36 @@ The loop filter is a PI from the per-unit phase error sin(θ − θ̂) to the fr
 Options: an `InputLimits` on the frequency offset [Hz] (left out: ±f_nom/2), a box or `invalid_parameter`.
 
 Output `PLLResult<T>`: `gains` (`PLLSpec`), `nominal_frequency`, `Ts`, `loop_filter` (the `design::pid` result of the PI, its limits and tracking time), `success`, `status`; `operator bool`, `.as<U>()`. Runtimes: `step(…, Ts)` at the measured period (nothing while not `valid()`), `frequency()`, `phase()`, `reset()`, `valid()`, `nominal_frequency()`, `gains()`/`set_gains(spec)` (Kp, Kᵢ and the tracking time from a new ω_n and ζ, the integral kept, refused as the design would), and the public `loop_filter` (a `PIController`, its `limits()`/`set_limits()`). `SinglePhasePLL` keeps `integrator_leak`, `DsogiPll` `sogi_gain` and the sequences. No `Law` specialization.
+
+### `design::encoder_tracker`
+
+[encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp)
+
+```cpp
+design::encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, opts...); // → EncoderTrackerResult<T> → EncoderTracker<T>
+```
+
+```cpp
+constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, 1e-4, design::InitialEstimate{{0.0, 0.0}});
+static constinit EncoderTracker<float> tracker{trk.as<float>()}; // tick: tracker.predict(Ts); reading: (void)tracker.update(counts, dt);
+```
+
+The encoder PLL: kₚ = 2ω_bw, kᵢ = ω_bw², critically damped. Refused with `invalid_sample_time` (Ts), `invalid_parameter` (ω_bw not finite > 0, a starting state not finite) and `not_stabilizable` for ω_bw·Ts ≥ 2√2 − 2 ≈ 0.83, where the loop with a reading every Ts goes unstable. Options: an `InitialEstimate{{p₀, ω₀}}` ([counts, counts/s]) and `InterpolatePosition`. Output `EncoderTrackerResult<T>`: `gains`, `kp`, `ki`, `Ts`, `x0`, `interpolate_position`, `success`, `status`; `.as<U>()`. Runtime: `predict(dt)`, `update(counts, dt)` (false, nothing changed, on a failed design, a reading not finite or a dt not finite and positive; `last_status()`), `position()`, `omega()`, `reset(…)`, `gains()`/`set_gains(spec)` (refused at the design's Ts as the design would), `sample_time()`, `valid()`. No `Law` specialization.
+
+### `design::relay_test`
+
+[estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp)
+
+```cpp
+design::relay_test(const RelayTestSpec<T>& spec, T Ts, opts...); // → RelayTestResult<T> → RelayAutotuner<T>
+```
+
+```cpp
+constexpr auto test = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, 0.02, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+static constinit RelayAutotuner<float> tuner{test.as<float>()}; // tick: const auto out = tuner.step(y); apply out.u
+```
+
+The relay: `amplitude` d⁺ (> 0), `hysteresis` ε (≥ 0) and `amplitude_neg` d⁻ (≥ 0; 0: symmetric). Options: `InputLimits` (the command's box, which must hold both levels u_bias + d⁺ and u_bias − d⁻), `OperatingPoint{.setpoint, .bias}`, `LimitCycle{.warmup, .measure, .period_tolerance}` and `Timeout{.seconds}`. All refusals `invalid_parameter`, a Ts `invalid_sample_time`. Output `RelayTestResult<T>`: `relay`, `operating_point`, `cycle`, `timeout`, `limits` (`RelayLimits{.input}`), `Ts`, `success`, `status`; `.as<U>()`. Runtime: `step(y)` → `{u, status, Ku, Tu, Ks}`, `reset()`, `status()`, `Ku()`, `Tu()`, `Ks()`, `limits()`/`set_limits(lim)` (refused for a box that clips a level). Its result is `design::Ultimate{.Ku, .Tu[, .K = Ks]}` for `design::pid`.
 
 ### Nonlinear filters
 
