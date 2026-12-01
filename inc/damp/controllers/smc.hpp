@@ -258,7 +258,9 @@ class SMCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SMCGainSet<T>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                ///< The gains are members: set_gains changes them
     static constexpr bool kLayer = GainSet::boundary_layer;                                          ///< A boundary layer is held: the runtime's, or a design's with φ > 0
-    using Command = detail::SisoCommand<T, GainSet::siso>;                                           ///< The command's limits held, and its record
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                   ///< void, the limits members; or the constants of the type they are (::Constant)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                    ///< The command's limits held, and its record
 
     template<typename, typename>
     friend class SMCController; // cross-precision converting ctor
@@ -387,8 +389,12 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds something (`::Dense` takes any). */
-    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law, a limit its design left out bounds something (`::Dense` takes any). Absent on its ::Constant, whose limits are constants of the type. */
+    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.input, lim.input_rate, k_.Ts);
+    }
 
     /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
     static constexpr bool holds_input_limit = Command::holds_input;

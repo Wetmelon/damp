@@ -30,10 +30,14 @@ namespace damp::detail {
  * @f$ \hat x_b @f$ on a plant with an unstable pole diverges (g++ 14 and 15, an LQGI with an input
  * delay at `-O3 -ffast-math -march=x86-64-v3`, the gap growing by the plant's 1.2 per tick).
  *
- * The empty asm takes @p xhat in memory and emits no instruction: the compiler stores one value of
+ * The empty asm takes x̂ in memory and emits no instruction: the compiler stores one value of
  * x̂ before it and every read after it reloads that value, so a gap opened in a prediction lasts
  * until the next update. It names x̂ alone (no `"memory"` clobber): the cost is a store and a load
- * per entry where x̂ was in registers. Constant evaluation is unaffected. The callable captures
+ * per entry where x̂ was in registers. Constant evaluation is unaffected. Under Clang the asm takes
+ * a local copy of x̂, corrected there and stored back, so that the address of @p xhat does not
+ * escape: LLVM's GlobalOpt then still splits a law at namespace scope into one global per field
+ * and drops the fields only ever written (an LQG's Law on a Cortex-M: 12 bytes of RAM, not 76).
+ * g++ splits no global, and there the copy would cost a stack frame, so it fences @p xhat itself. The callable captures
  * its readings by value: one it holds by reference, a reading built at the call, g++ keeps in a
  * stack slot across the asm (Cortex-M4, g++ 14: a store and an 8-byte frame per tick). So
  * captured, an ESO<2> tick on a global object costs three reloads and a KalmanFilter's none.
@@ -63,15 +67,30 @@ namespace damp::detail {
  * A (I − M C) x̄ is precomputed. Neither does a DOB, whose innovation its caller forms.
  *
  * @param xhat The filter's stored estimate, or the part of it the innovation reads
- * @param correct Callable taking x̂ by reference: forms the innovation from it and adds the correction
+ * @param correct Callable taking x̂ by reference: forms the innovation from it and adds the correction, reading x̂ through its argument alone (under Clang a local copy)
  * @return What @p correct returns
  */
 template<typename V, typename Correct>
-constexpr decltype(auto) correct_estimate(V& xhat, const Correct& correct) {
-    if (!damp::is_constant_evaluated()) {
-        asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
+constexpr auto correct_estimate(V& xhat, const Correct& correct) {
+    if (damp::is_constant_evaluated()) {
+        return correct(xhat);
     }
+#if defined(__clang__)
+    // A local: only its address escapes, so a global law stays one LLVM's GlobalOpt splits into its fields.
+    V x = xhat;
+    asm volatile("" : "+m"(x)); // no instruction: x̂ is stored once here and reloaded after
+    if constexpr (damp::is_same_v<decltype(correct(x)), void>) {
+        correct(x);
+        xhat = x;
+    } else {
+        const auto out = correct(x);
+        xhat = x;
+        return out;
+    }
+#else
+    asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
     return correct(xhat);
+#endif
 }
 
 } // namespace damp::detail

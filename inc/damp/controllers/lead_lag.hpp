@@ -392,7 +392,9 @@ class LeadLagController {
     static_assert(NS >= 1, "A lead-lag law has at least one section.");
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::LeadLagGainSet<T, NS>, Gains>; ///< The sections' storage
     static constexpr bool kHeld = !GainSet::constant;                                                        ///< The sections are members: set_gains changes them
-    using Command = detail::SisoCommand<T, GainSet::siso>;                                                   ///< The output's limits held, and its record
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                           ///< void, the limits members; or the constants of the type they are (::Constant)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                        ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                            ///< The output's limits held, and its record
 
     template<typename, size_t, typename>
     friend class LeadLagController;
@@ -544,10 +546,14 @@ public:
      * @brief Change the limits at run time; the next tick clamps into them
      *
      * Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper
-     * one, or, on a `constexpr` design's Law and ::Constant, a limit its design left out bounds
-     * something (`::Dense` takes any).
+     * one, or, on a `constexpr` design's Law, a limit its design left out bounds something
+     * (`::Dense` takes any). Absent on its ::Constant, whose limits are constants of the type.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
+    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
+        requires kLimitsHeld
+    {
+        return cmd_.set(lim.input, lim.input_rate, k_.Ts);
+    }
 
     /** @brief Whether the law holds a limit on its command: the runtime does; a `constexpr` design's Law only where its design gives an InputLimits. */
     static constexpr bool holds_input_limit = Command::holds_input;

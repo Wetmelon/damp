@@ -420,15 +420,16 @@ TEST_CASE("step with the applied input: a downstream clamp reaches the held inpu
         split.back_calculate(split.last_command());
         const auto u_req = split.step(r, y);
         CHECK(u_req(0) == doctest::Approx(u_fused(0)));
-        CHECK(split.applied()(0) != doctest::Approx(u_req(0))); // not held until the next predict
+        CHECK(split.applied()(0) == u_req(0)); // the command is the input applied until a back_calculate says otherwise
         x = plant_step(x, u_fused(0));
     }
 
     // A tighter downstream clamp: the next step predicts with the applied input, and its move starts from it.
     const ColVec<1> y{x(0)};
     split.back_calculate(ColVec{0.01});
-    (void)split.step(ColVec{5.0}, y);
     CHECK(split.applied()(0) == 0.01);
+    const auto u_next = split.step(ColVec{5.0}, y);
+    CHECK(split.applied()(0) == u_next(0));
 }
 
 namespace {

@@ -326,6 +326,7 @@ struct ConstantPRGains {
     static constexpr bool      tracking = Res.gains.tracking_time != U{0};            ///< The design unwinds by back-calculation
     static constexpr bool      resonant_limit = bounds_anything(Res.limits.resonant); ///< The design bounds the resonant terms' sum
     static constexpr SisoShape siso = siso_shape_of(Res.limits);                      ///< The limits the design gives, checked
+    using Limits = ConstantSisoLimits<Res, T>;                                        ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto design = Res.template as<T>();                                                                                                                            ///< The design, in the runtime's scalar
     static constexpr auto opt = pr_gain_set<tracking>(design.gains.Kp, design.gains.Ki, design.gains.w0, design.gains.wc, design.gains.tracking_time, design.Ts, design.harmonics); ///< The gains at T_s, if they are in their domain

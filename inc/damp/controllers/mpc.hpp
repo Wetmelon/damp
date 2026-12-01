@@ -1731,7 +1731,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  * | mpc | the condensed QP on the law's model (MPCArtifacts), its rows built for the limits |
  * | observer | the filter (design::observer's result of the spec's kind), or nothing on the measured state |
  * | target | the steady-state target's maps of r and d |
- * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), output (OutputLimits), state (StateLimits), disturbance (ND > 0, unbounded: the runtime's); unbounded on a refused design |
+ * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), output (OutputLimits), state (StateLimits), disturbance (DisturbanceLimits, ND > 0); unbounded on a refused design |
  * | success, status | ok or why not |
  * | to_ss() | the law while no limit is active, an LTI block on [r; d; x] with the target folded into its r and d gains (MATLAB®'s ss(mpcobj)) |
  *
@@ -1864,12 +1864,19 @@ struct [[nodiscard]] MPCResult {
 
 namespace detail {
 
-/** @brief @p out with the limits its law starts with, its QP's (the disturbance's unbounded: the runtime's); a refused design ships none. */
-template<typename Result>
-[[nodiscard]] constexpr Result with_mpc_limits(Result out) {
+/**
+ * @brief @p out with the limits its law starts with: its QP's, and @p disturbance on d̂ (a
+ *        DisturbanceLimits; unbounded without one); a refused design ships none, and one whose
+ *        disturbance limits are not a box is refused with DesignStatus::invalid_parameter
+ */
+template<typename Result, size_t ND, typename T>
+[[nodiscard]] constexpr Result with_mpc_limits(Result out, const Bounds<ND, T>& disturbance) {
     if (out.success) {
+        if (!disturbance.valid()) {
+            return refused<Result>(DesignStatus::invalid_parameter); // an end NaN or ±Inf, or a lower end above its upper one
+        }
         const auto& c = out.mpc.constraints.limits;
-        out.limits = typename Result::Limits{c.input, c.input_rate, c.output, c.state, {}};
+        out.limits = typename Result::Limits{c.input, c.input_rate, c.output, c.state, disturbance};
     }
     return out;
 }
@@ -1877,7 +1884,7 @@ template<typename Result>
 /** @brief The options design::mpc takes after the weights. A Handover is an LQ law's: check_mpc_options refuses it with its own message. */
 using mpc_options = option_set<
     kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
-    kind::StateLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
+    kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -2020,7 +2027,7 @@ template<
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints, terminal, budget, cost);
     out.target = held_target<D>(sys, Ts, held, delay, *Bd);
-    return with_mpc_limits(set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_weights)));
+    return with_mpc_limits(set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_weights)), Bounds<0, T>{});
 }
 
 /**
@@ -2031,11 +2038,12 @@ template<
  *        holding the outputs it lists, else on the outputs a TrackedOutputs @p held lists, else a
  *        regulator's. A @p measured disturbance (NM > 0) is the filter's known input after u, and
  *        the QP's and the target's channels after the estimated ones: [d̂; d], so d̂ estimates
- *        what d does not account for.
+ *        what d does not account for. d̂ runs within @p disturbance_limits (a DisturbanceLimits;
+ *        Unset for none).
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
-    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Delay = NoDelay>
+    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Delay = NoDelay, typename DisturbanceBox = Unset>
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
@@ -2047,7 +2055,8 @@ template<
     const Spec&                                   spec,
     const Held&                                   held,
     const MeasuredDisturbance<NX, NM, T>&         measured,
-    const Delay&                                  delay = Delay{}
+    const Delay&                                  delay = Delay{},
+    const DisturbanceBox&                         disturbance_limits = DisturbanceBox{}
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;   // a KalmanNoise's NDN, sized by noise_of
     constexpr size_t NXL = NX + (input_delay_states<Delay> * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
@@ -2079,7 +2088,10 @@ template<
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
     out.target = held_target<D>(sys, Ts, aim, delay, *Bm);
-    return with_mpc_limits(set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights)));
+    return with_mpc_limits(
+        set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights)),
+        disturbance_limits_of<ND, T>(disturbance_limits)
+    );
 }
 
 /**
@@ -2099,6 +2111,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       budget = qp_budget_of(opts...);
     const auto       held = option<kind::TrackedOutputs>(NoDisturbance{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
+    const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
         if constexpr (kModelFits) {
             static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
@@ -2107,9 +2120,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, delays_of(opts...)
+            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, delays_of(opts...), disturbance_limits
         );
     } else {
+        static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, option<kind::InputDelay>(NoDelay{}, opts...));
     }
 }
@@ -2323,7 +2337,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *                 without a disturbance model, the outputs r holds through the target (TrackedOutputs{}:
  *                 every output; neither it nor a disturbance model: a regulator, no r);
  *                 OutputLimits{.outputs, .lower, .upper}, limits on the outputs it lists;
- *                 StateLimits{.states, .lower, .upper}, limits on states the QP does not track; the terminal
+ *                 StateLimits{.states, .lower, .upper}, limits on states the QP does not track;
+ *                 DisturbanceLimits{.lower, .upper} with a disturbance model, the limits d̂ is clamped
+ *                 into after each update, one entry per disturbance state; the terminal
  *                 ingredient, InvariantSet<NT_max>{.target_margin} (the DARE cost's set), TerminalWeight{.Qy}
  *                 (the plain cost) or DareCost{} (the default, spelled); and QPIterations{n}, the QP's budget
  * @return MPCResult: deploy with `MPC law{res}`
@@ -2543,11 +2559,12 @@ inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
 struct mpc_estimator_traits {
-    static constexpr bool   estimated = false; ///< Whether there is a filter
-    static constexpr size_t states = 0;        ///< NXK: the filter's states
-    static constexpr size_t inputs = 0;        ///< Its inputs: u, then a measured disturbance's
-    static constexpr size_t outputs = 0;       ///< NY: the readings it takes
-    static constexpr size_t disturbances = 0;  ///< ND: its disturbance states
+    static constexpr bool   estimated = false;           ///< Whether there is a filter
+    static constexpr size_t states = 0;                  ///< NXK: the filter's states
+    static constexpr size_t inputs = 0;                  ///< Its inputs: u, then a measured disturbance's
+    static constexpr size_t outputs = 0;                 ///< NY: the readings it takes
+    static constexpr size_t disturbances = 0;            ///< ND: its disturbance states
+    static constexpr bool   disturbance_limited = false; ///< Whether the law holds a box on d̂: none without a filter
 
     /** @brief The design results it is built from: none. */
     template<typename Design>
@@ -2557,11 +2574,12 @@ struct mpc_estimator_traits {
 /** @brief A FixedGainObserver: its sizes, and the design::observer results it runs (any noise inputs, any kind). */
 template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
 struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
-    static constexpr bool   estimated = true;  ///< Whether there is a filter
-    static constexpr size_t states = NXK;      ///< NXK: the filter's states
-    static constexpr size_t inputs = NU;       ///< Its inputs: u, then a measured disturbance's
-    static constexpr size_t outputs = NY;      ///< NY: the readings it takes
-    static constexpr size_t disturbances = ND; ///< ND: its disturbance states
+    static constexpr bool   estimated = true;                                 ///< Whether there is a filter
+    static constexpr size_t states = NXK;                                     ///< NXK: the filter's states
+    static constexpr size_t inputs = NU;                                      ///< Its inputs: u, then a measured disturbance's
+    static constexpr size_t outputs = NY;                                     ///< NY: the readings it takes
+    static constexpr size_t disturbances = ND;                                ///< ND: its disturbance states
+    static constexpr bool   disturbance_limited = Store::disturbance_limited; ///< Whether the law holds a box on d̂: the runtime's, or a `constexpr` design's DisturbanceLimits
 
     /** @brief The design results it is built from: design::observer's, of its sizes and scalar. */
     template<typename Design>
@@ -2668,10 +2686,11 @@ public:
     static constexpr bool   kTarget = (NH + NDE + ND) > 0; ///< A steady-state target to store: of r, or under a disturbance
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
 
-    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU>; ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T>;                ///< The target per unit [d̂; d] and r
-    using DisturbanceLim = detail::maybe<(NDE > 0), Bounds<NDE, T>, detail::OffSlot::disturbance_lim>;
-    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>; ///< What limits() returns and set_limits() takes
+    using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU>;           ///< The QP: its disturbance channels [d̂; d]
+    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T>;                          ///< The target per unit [d̂; d] and r
+    static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                        ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
+    using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::OffSlot::disturbance_lim>; ///< d̂'s box, where held
+    using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                               ///< What limits() returns and set_limits() takes
 
     /** @brief The filter and its anchor, as the LQ laws' estimator: restart it with estimator.reset(x0, d0) (no storage on the measured state). */
     [[no_unique_address]] Estimator estimator{};
@@ -2701,6 +2720,7 @@ public:
     constexpr explicit MPCCore(const ResultWith<Observer>& result)
         : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
+        take_disturbance_limits(result.limits.disturbance);
     }
 
     /** @brief Construct with a specific solver instance (for stateful solver policies) */
@@ -2709,6 +2729,7 @@ public:
     constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
         : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
+        take_disturbance_limits(result.limits.disturbance);
     }
 
     /**
@@ -2772,7 +2793,6 @@ public:
      *        else the last command): the base of the next Δu and the estimator's predict.
      */
     constexpr void predict() {
-        applied_.take();
         if constexpr (estimated && ND > 0) {
             estimator.predict(::damp::detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
         } else if constexpr (estimated) {
@@ -2797,7 +2817,7 @@ public:
     constexpr void update(const ColVec<NYM, T>& y) {
         if constexpr (estimated) {
             estimator.update(y);
-            if constexpr (NDE > 0) {
+            if constexpr (kDisturbanceLimit) {
                 estimator.limit_disturbance(disturbance_lim_);
             }
         } else if constexpr (NID == 0) {
@@ -2999,28 +3019,27 @@ public:
      * The QP keeps its Hessian, constraint matrix, scaling and softness; the bound vector and the
      * fallback clamp take the new limits from the next control, and the next update clamps d̂
      * into disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf or a
-     * lower end is above its upper one, and on a design with a terminal invariant set, which was
+     * lower end is above its upper one, on a design with a terminal invariant set, which was
      * built for the design's u, Δu, output and state limits, when one of those is not the one in
-     * force.
+     * force, and on a `constexpr` design's Law and ::Constant for a disturbance limit that bounds
+     * something where the design gave no DisturbanceLimits: they hold no clamp for it.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.disturbance.valid() || !take_limits(art, lim)) {
+        if (!lim.disturbance.valid() || (NDE > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !take_limits(art, lim)) {
             return false;
         }
         move_ = move_of(art);
-        if constexpr (NDE > 0) {
-            disturbance_lim_ = lim.disturbance;
-        }
+        take_disturbance_limits(lim.disturbance);
         return true;
     }
 
     /** @brief The limits in force (the design's, or the last set_limits). */
     [[nodiscard]] constexpr Limits limits() const {
         const auto& c = art.constraints.limits;
-        if constexpr (NDE > 0) {
+        if constexpr (kDisturbanceLimit) {
             return {c.input, c.input_rate, c.output, c.state, disturbance_lim_};
         } else {
-            return {c.input, c.input_rate, c.output, c.state, Bounds<0, T>{}};
+            return {c.input, c.input_rate, c.output, c.state, Bounds<NDE, T>{}};
         }
     }
 
@@ -3028,7 +3047,7 @@ public:
     [[nodiscard]] constexpr Solver&       qp_solver() { return qp_solver_; }
     [[nodiscard]] constexpr const Solver& qp_solver() const { return qp_solver_; }
 
-    /** @brief The input the last predict held: the base of the next Δu (back_calculate's, else the command before it). */
+    /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it. */
     [[nodiscard]] constexpr const ColVec<NU, T>& applied() const { return applied_.applied; }
     /** @brief The command the last control returned: the input a predict without back_calculate holds. */
     [[nodiscard]] constexpr const ColVec<NU, T>& last_command() const { return applied_.command; }
@@ -3258,8 +3277,18 @@ private:
         }
     }
 
+    /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
+    /** @brief d̂'s box @p lim, where held (built, then moved in: see StateFeedbackCore::set_limits). */
+    constexpr void take_disturbance_limits(const Bounds<NDE, T>& lim) {
+        if constexpr (kDisturbanceLimit) {
+            disturbance_lim_ = Bounds<NDE, T>(lim);
+        } else {
+            static_cast<void>(lim);
+        }
+    }
+
     [[nodiscard]] constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
-        applied_.command = u;
+        applied_.emit(u);
         return u;
     }
 
@@ -3480,7 +3509,7 @@ private:
  *   model the QP is posed about the target of the reference, as on the measured state.
  * - With a filter and a disturbance model (OFMPC), the filter is on [x; d], holding
  *   deviations from the steady-state target under d̂, and the law is offset-free. update() clamps
- *   d̂ into MPCLimits::disturbance (the runtime's alone; unbounded by default), in d's units, as
+ *   d̂ into MPCLimits::disturbance (a DisturbanceLimits among the design's options; unbounded by default), in d's units, as
  *   OFLQG's: limits() reads it and set_limits() moves it at run time, with the QP's limits.
  *   disturbance_estimate() reads d̂.
  *

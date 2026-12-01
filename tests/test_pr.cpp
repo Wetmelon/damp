@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -946,10 +947,9 @@ TEST_SUITE("PR Law") {
             const auto  b = same.step(e);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
-        //! A limit its design leaves out is refused on constants too (#221).
-        auto lim = law.limits();
-        lim.input.upper(0) = 0.5f;
-        CHECK_FALSE(law.set_limits(lim));
+        //! Its limits are constants of the type, as its gains are: read, and not set.
+        static_assert(ReadsLimits<Law<kGrid, float>::Constant> && !HoldsLimits<Law<kGrid, float>::Constant>);
+        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kGrid, float>::Dense copied{law};

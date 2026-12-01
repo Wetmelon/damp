@@ -687,12 +687,10 @@ TEST_SUITE("Smith Law") {
             xb = (delayed->A * xb) + (delayed->B * ColVec<1, double>{static_cast<double>(ub)});
         }
         CHECK((delayed->C * xa)(0, 0) == doctest::Approx(0.3).epsilon(0.02)); // the loop holds the reference
-        //! Its limits, the primary's, stay settable at run time.
-        auto lim = law.limits();
-        CHECK(lim.input.upper(0) == 2.0f);
-        lim.input.upper(0) = 0.5f;
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.step(10.0f, 0.0f) == 0.5f);
+        //! Its limits, the primary's, are constants of the type, as its gains are: read, and not set.
+        static_assert(ReadsLimits<Law<kLate, float>::Constant> && !HoldsLimits<Law<kLate, float>::Constant>);
+        CHECK(law.limits().input.upper(0) == 2.0f);
+        CHECK(law.step(10.0f, 0.0f) == 2.0f);
         // law = Law<kLate, float>::Dense{kLate}; // ill-formed: nothing replaces the type's model and gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense: the commands in flight, both models and the PI's integral.
         Law<kLate, float>::Dense copied{law};

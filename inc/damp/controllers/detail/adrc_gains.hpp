@@ -55,6 +55,7 @@ template<const auto& Res, typename T>
 struct ConstantADRCGains {
     static constexpr bool      constant = true;                  ///< The gains are the type's: set_gains is absent
     static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
+    using Limits = ConstantSisoLimits<Res, T>;                   ///< The limits are the type's too: set_limits is absent
     using Eso = ConstantEso<Res, T>;                             ///< The ESO's maps: constants of the type
 
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar

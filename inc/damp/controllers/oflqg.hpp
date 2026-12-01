@@ -40,7 +40,7 @@ namespace damp {
  * command is clamped into the design's InputLimits and its move into an InputRateLimits (unbounded
  * by default), and predict() moves the filter with it, so the clamp is not taken for a disturbance;
  * back_calculate(u_sat) before it reports a stage that clamps after the law. update() clamps d̂
- * into StateFeedbackLimits::disturbance (the runtime's alone; unbounded by default), in d's units:
+ * into StateFeedbackLimits::disturbance (a DisturbanceLimits among the design's options; unbounded by default), in d's units:
  * the most of a load the law leans against, as the integrators' limits on LQI. limits() reads them and set_limits() moves them at run time.
  *
  * A design with an InputDelay (NID > 0) has its filter on [x; v(k−1); …; v(k−NID); d]: predict

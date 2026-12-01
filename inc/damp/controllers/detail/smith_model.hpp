@@ -14,6 +14,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/discretization.hpp"
@@ -33,31 +34,42 @@ namespace detail {
 /**
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
  *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T>::Constant (ConstantSmithGains)
+ *
+ * @tparam Checked A `constexpr` design's, checked where its Law is declared
+ * @tparam Stale   Whether it holds the gain on the command before the switch: the runtime does; a
+ *                 `constexpr` design's Law only for a delay that is not a whole number of samples
+ *                 (b_stale ≠ 0), so a whole one is no term and no RAM
  */
-template<typename T, bool Checked = false>
+template<typename T, bool Checked = false, bool Stale = true>
 struct SmithGainSet {
     static constexpr bool constant = false;  ///< Members of the runtime
     static constexpr bool checked = Checked; ///< A `constexpr` design's, checked where its Law is declared: valid() is true
+    static constexpr bool stale = Stale;     ///< The gain on u_{k−d−1} is held
 
-    T      a{T{0}};          ///< e^{−T_s/τ}
-    T      b{T{0}};          ///< The delay-free model's gain on u_k
-    T      b_fresh{T{0}};    ///< The delayed model's gain on u_{k−d}
-    T      b_stale{T{0}};    ///< Its gain on u_{k−d−1} (0 for a delay of whole samples)
-    size_t delay_samples{0}; ///< d, the delay's whole periods
+    T                                                           a{T{0}};          ///< e^{−T_s/τ}
+    T                                                           b{T{0}};          ///< The delay-free model's gain on u_k
+    T                                                           b_fresh{T{0}};    ///< The delayed model's gain on u_{k−d}
+    [[no_unique_address]] maybe<Stale, T, OffSlot::smith_stale> b_stale{};        ///< Its gain on u_{k−d−1} (0 for a delay of whole samples): none where the structure leaves it out
+    size_t                                                      delay_samples{0}; ///< d, the delay's whole periods
 };
 
 /**
  * @brief The model of pole @p a, gains @p b, @p b_fresh, @p b_stale and @p d whole periods, or
- *        nullopt when it does not run in N delay states: an entry not finite, b = 0, d > N, or
- *        d = N with a gain on the command before the oldest held
+ *        nullopt when it does not run in N delay states: an entry not finite, b = 0, d > N, d = N
+ *        with a gain on the command before the oldest held, or b_stale ≠ 0 where @p Stale leaves
+ *        that gain out
  */
-template<size_t N, bool Checked = false, typename T>
-[[nodiscard]] constexpr damp::optional<SmithGainSet<T, Checked>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
+template<size_t N, bool Checked = false, bool Stale = true, typename T>
+[[nodiscard]] constexpr damp::optional<SmithGainSet<T, Checked, Stale>> smith_gain_set(T a, T b, T b_fresh, T b_stale, size_t d) {
     const bool finite = damp::isfinite(a) && damp::isfinite(b) && damp::isfinite(b_fresh) && damp::isfinite(b_stale);
-    if (!finite || (b == T{0}) || (d > N) || (d == N && b_stale != T{0})) {
+    if (!finite || (b == T{0}) || (d > N) || (d == N && b_stale != T{0}) || (!Stale && b_stale != T{0})) {
         return damp::nullopt;
     }
-    return SmithGainSet<T, Checked>{.a = a, .b = b, .b_fresh = b_fresh, .b_stale = b_stale, .delay_samples = d};
+    SmithGainSet<T, Checked, Stale> set{.a = a, .b = b, .b_fresh = b_fresh, .delay_samples = d};
+    if constexpr (Stale) {
+        set.b_stale = b_stale;
+    }
+    return set;
 }
 
 /**
@@ -73,18 +85,19 @@ template<size_t N, bool Checked = false, typename T>
  */
 template<const auto& Res, typename T, size_t N>
 struct ConstantSmithGains {
-    static constexpr bool constant = true; ///< The model is the type's
-    static constexpr bool checked = true;  ///< Checked where the Law is declared: valid() is true
+    static constexpr bool constant = true;                ///< The model is the type's
+    static constexpr bool checked = true;                 ///< Checked where the Law is declared: valid() is true
+    static constexpr auto design = Res.template as<T>();  ///< The design, in the runtime's scalar
+    static constexpr bool stale = design.b_stale != T{0}; ///< The delay is not a whole number of samples: the gain on u_{k−d−1} is a term
 
-    static constexpr auto design = Res.template as<T>();                                                                     ///< The design, in the runtime's scalar
-    static constexpr auto opt = smith_gain_set<N>(design.a, design.b, design.b_fresh, design.b_stale, design.delay_samples); ///< The model, if it runs in N delay states
-    static constexpr bool ok = opt.has_value();                                                                              ///< The model runs
-    static constexpr auto set = ok ? *opt : SmithGainSet<T>{};                                                               ///< The model
+    static constexpr auto opt = smith_gain_set<N, true, stale>(design.a, design.b, design.b_fresh, design.b_stale, design.delay_samples); ///< The model, if it runs in N delay states
+    static constexpr bool ok = opt.has_value();                                                                                           ///< The model runs
+    static constexpr auto set = ok ? *opt : SmithGainSet<T, true, stale>{};                                                               ///< The model
 
     static constexpr T      a = set.a;                         ///< e^{−T_s/τ}
     static constexpr T      b = set.b;                         ///< The delay-free model's gain on u_k
     static constexpr T      b_fresh = set.b_fresh;             ///< The delayed model's gain on u_{k−d}
-    static constexpr T      b_stale = set.b_stale;             ///< Its gain on u_{k−d−1}
+    static constexpr auto   b_stale = set.b_stale;             ///< Its gain on u_{k−d−1} (empty for a delay of whole samples)
     static constexpr size_t delay_samples = set.delay_samples; ///< d, the delay's whole periods
 };
 

@@ -90,6 +90,7 @@ struct ConstantSMCGains {
     static constexpr bool      constant = true;                                                                    ///< The gains are the type's: set_gains is absent
     static constexpr bool      boundary_layer = Res.gains.phi != damp::remove_cvref_t<decltype(Res.gains.phi)>{0}; ///< The design has a boundary layer
     static constexpr SisoShape siso = siso_shape_of(Res.limits);                                                   ///< The limits the design gives, checked
+    using Limits = ConstantSisoLimits<Res, T>;                                                                     ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto design = Res.template as<T>();                                                                                         ///< The design, in the runtime's scalar
     static constexpr auto opt = smc_gain_set<boundary_layer>(design.gains.lambda, design.gains.k, design.gains.b0, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain
@@ -170,6 +171,7 @@ struct ConstantSTSMCGains {
     static constexpr bool      linear = Res.gains.k_lin != U{0}; ///< The design runs the generalized algorithm
     static constexpr bool      smoothed = Res.gains.phi != U{0}; ///< The design smooths the sign
     static constexpr SisoShape siso = siso_shape_of(Res.limits); ///< The limits the design gives, checked
+    using Limits = ConstantSisoLimits<Res, T>;                   ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto design = Res.template as<T>();                                                                                                                  ///< The design, in the runtime's scalar
     static constexpr auto opt = stsmc_gain_set<linear, smoothed>(design.gains.k1, design.gains.k2, design.gains.lambda, design.gains.k_lin, design.gains.phi, design.Ts); ///< The gains at the design's T_s, if they are in their domain

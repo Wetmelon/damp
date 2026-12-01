@@ -205,13 +205,19 @@ the repo root.
   `InputLimits` among its design's options and refused when it is not a box. Every
   law, LQ, MPC, PID and the other SISO laws, reads its run-time limits with
   `limits()` and sets them with `set_limits(lim)`, which refuses one that is not a
-  box (false, nothing changed), and, on a `constexpr` design's `Law` and `::Constant`, a
+  box (false, nothing changed), and, on a `constexpr` design's `Law`, a
   limit its design left out: that holds no code and no RAM for it, and reads it back
-  unbounded (`::Dense` takes any; #221). The struct starts with `input`, and a design result
+  unbounded (`::Dense` takes any; #221). A `constexpr` design's `::Constant` reads its
+  limits and has no `set_limits`: they are constants of the type, as its gains are
+  (`ReadsLimits`, `HoldsLimits`; an MPC's `::Constant` keeps its QP data, and so its
+  limits, in members). Every limit a law clamps into is a design option, so its `Law` holds
+  only the ones given: `InputLimits`, `InputRateLimits`, an `IntegralAction`'s and an
+  `AntiWindup`'s `.limits`, a `DemandLimit`, `DisturbanceLimits` on an OFLQG's or an OFMPC's
+  d̂, an ESC's `OperatingPointLimits` (#228). The struct starts with `input`, and a design result
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
-  `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
+  `input_rate`, …, `disturbance`, from `DisturbanceLimits`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
   on the I term in u's units, from `AntiWindup`), and one per SISO family (`input`,
-  `input_rate`; PR's `resonant`, its resonant sum in u's units, from `AntiWindup` too; ESC's `input`, `operating_point`). The MHE reads and
+  `input_rate`; PR's `resonant`, its resonant sum in u's units, from `AntiWindup` too; ESC's `input`, `operating_point`, from `OperatingPointLimits`). The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
   its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
   its `disturbance` those of d̂, hard rows of the window. An RLS (`design::rls`) reads and sets
@@ -253,7 +259,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 Plant builders and host sim are not this ladder.
 
-A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0, which options and limits it gives) and holds its values as members, which `set_gains` and `set_limits` retune within that structure, refusing a gain that needs a term or a nonzero the design does not have, or a limit it left out; an option a design leaves out costs no code and no RAM, and `checks/pay_for_use.cpp` fails `make` where it does; its design is checked where it is declared, so `valid()` is true with no flag; `Law<kRes, T>::Constant` has the same structure with the values constants of the type and no `set_gains`; `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
+A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every family but MHE (a follow-up to #153): `Law<kRes, T>`, the default, takes its structure from the design (which terms exist, the sizes, which matrix entries are exactly 0, which options and limits it gives) and holds its values as members, which `set_gains` and `set_limits` retune within that structure, refusing a gain that needs a term or a nonzero the design does not have, or a limit it left out; an option a design leaves out costs no code and no RAM, and `checks/pay_for_use.cpp` fails `make` where it does; its design is checked where it is declared, so `valid()` is true with no flag; `Law<kRes, T>::Constant` has the same structure with the values, gains and limits, constants of the type and no `set_gains` or `set_limits` (an MPC keeps its QP data and limits in members, #227); `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits. Assigning to the first two does not compile. A design made at start-up has no structure: its `Law` derives from the dense runtime, its `::Dense`, takes one of the same shape assigned, and its `::Constant` does not compile. Every product with a matrix of a `constexpr` design's Law goes through one masked product, `detail::sparse_mul` (`controllers/detail/masked_gains.hpp`), expanded over the design's nonzeros, so an exact 0 is no code by construction, whatever the floating-point flags. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
 
 ### Naming
 

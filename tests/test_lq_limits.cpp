@@ -12,6 +12,7 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
@@ -659,24 +660,29 @@ TEST_SUITE("LQ limits") {
         }
     }
 
-    TEST_CASE("a constexpr design's Law with an InputRateLimits is the runtime's law, and set_limits moves its move limit") {
+    TEST_CASE("a constexpr design's Law with an InputRateLimits is the runtime's law, its ::Constant's move limit the type's, and set_limits moves a Law's") {
         static constexpr auto             kRes = design::state_feedback(plant(), kTs, kFree, kBound, kRate, kIntegral);
         static constinit Law<kRes, float> at_start{};
         Law<kRes, float>::Constant        constant{};
         LQI                               held{kRes.as<float>()};
         CHECK(at_start.limits().input_rate.upper(0) == static_cast<float>(kStep / kTs));
+        static_assert(ReadsLimits<Law<kRes, float>::Constant> && !HoldsLimits<Law<kRes, float>::Constant>); // the type's, as its gains are
+        CHECK(constant.limits().input_rate.upper(0) == static_cast<float>(kStep / kTs));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
-        auto lim = constant.limits();
+        Law<kRes, float> law{};
+        LQI              fresh{kRes.as<float>()};
+        auto             lim = law.limits();
         lim.input_rate = {.lower = -1.0f, .upper = 1.0f}; // 0.01 a tick
-        REQUIRE(constant.set_limits(lim));
-        REQUIRE(held.set_limits(lim));
+        REQUIRE(law.set_limits(lim));
+        REQUIRE(fresh.set_limits(lim));
         for (int k = 0; k < 50; ++k) {
             const ColVec           x{-4.0f, 0.0f};
-            const ColVec<1, float> u = constant.step(ColVec{1.0f}, x);
-            CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f));
+            const ColVec<1, float> u = law.step(ColVec{1.0f}, x);
+            CHECK(within_ulps(u, fresh.step(ColVec{1.0f}, x), 64.0f, 1.0f));
+            CHECK(damp::abs(u(0)) <= (0.01f * static_cast<float>(k + 1)) * 1.0001f); // from 0, at most 0.01 a tick
         }
     }
 
@@ -917,46 +923,51 @@ TEST_SUITE("LQ limits") {
         CHECK(of.limits().disturbance.upper(0) == 0.2);
     }
 
-    TEST_CASE("a constexpr design's Law sets its limits as the runtime does, its demand limit a constant it reports and keeps") {
+    TEST_CASE("a constexpr design's Law sets its limits as the runtime does, within its structure; its ::Constant's are the type's, its demand limit among them") {
         static constexpr StateSpace  kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
         static constexpr DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3};
         static constexpr auto        kRes = design::state_feedback(kMass, kTs, kFree, kBound, kSpeed, design::IntegralAction{.Q = 80.0});
         static_assert(kRes.success);
-        static constinit Law<kRes, float> at_start{}; // set_limits in the constructor, constant-evaluated
+        static constinit Law<kRes, float> at_start{}; // its limits taken in the constructor, constant-evaluated
+        Law<kRes, float>                  law{};
         Law<kRes, float>::Constant        constant{};
         LQI                               held{kRes.as<float>()};
         CHECK(at_start.limits().input.upper(0) == static_cast<float>(kLimit));
         CHECK(at_start.limits().integral.upper(0) == damp::numeric_limits<float>::max());
-        auto lim = constant.limits();
-        CHECK(lim.demand.same(held.limits().demand));
-        CHECK(lim.demand.state == 1);
+        //! ::Constant's limits are the type's, as its gains are: it reports the design's, demand limit and all.
+        static_assert(ReadsLimits<Law<kRes, float>::Constant> && !HoldsLimits<Law<kRes, float>::Constant>);
+        CHECK(constant.limits().demand.same(held.limits().demand));
+        CHECK(constant.limits().demand.state == 1);
+        CHECK(constant.limits().input.upper(0) == static_cast<float>(kLimit));
+        auto lim = law.limits();
         lim.input = {.lower = -0.5f, .upper = 0.5f};
-        //! The design gives no IntegralAction::limits: ::Constant holds none, reads them back
+        //! The design gives no IntegralAction::limits: its Law holds none, reads them back
         //! unbounded and refuses to add them (nothing changed); the runtime with members takes them.
         auto integral = lim;
         integral.integral = {.lower = -0.2f, .upper = 0.2f};
-        CHECK_FALSE(constant.set_limits(integral));
-        CHECK(constant.limits().input.upper(0) == static_cast<float>(kLimit));
+        CHECK_FALSE(law.set_limits(integral));
+        CHECK(law.limits().input.upper(0) == static_cast<float>(kLimit));
         CHECK(held.set_limits(integral));
         REQUIRE(held.set_limits(lim));
-        REQUIRE(constant.set_limits(lim));
-        CHECK(constant.limits().input.upper(0) == 0.5f);
-        CHECK(constant.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
+        REQUIRE(law.set_limits(lim));
+        CHECK(law.limits().input.upper(0) == 0.5f);
+        CHECK(law.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
-            const ColVec<1, float> u = constant.step(ColVec{1.0f}, x);
+            const ColVec<1, float> u = law.step(ColVec{1.0f}, x);
             CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f));
             CHECK(damp::abs(u(0)) <= 0.5f);
         }
 
-        //! Another demand limit, or none, is refused on constants (nothing changed); the runtime with members takes it.
+        //! The design gives a demand limit, so its Law holds one: another, or none, is taken as the runtime takes it.
         auto other = lim;
         other.input = {.lower = -0.1f, .upper = 0.1f};
         other.demand = DemandLimit{.state = 1, .outer = {0}, .lower = -0.3f, .upper = 0.3f};
-        CHECK_FALSE(constant.set_limits(other));
+        CHECK(law.set_limits(other));
+        CHECK(law.limits().demand.same(other.demand));
         other.demand = {};
-        CHECK_FALSE(constant.set_limits(other));
-        CHECK(constant.limits().input.upper(0) == 0.5f);
+        CHECK(law.set_limits(other));
+        CHECK(law.limits().demand.state == detail::DemandTerms<3, float>::none);
         CHECK(held.set_limits(other));
         CHECK(held.limits().demand.state == detail::DemandTerms<3, float>::none);
     }
@@ -965,7 +976,9 @@ TEST_SUITE("LQ limits") {
         //! Recorded on x86-64 with the limits public members: limits() and set_limits() read and
         //! write the same members, and the per-tick work is the same. A ::Constant of a design with no
         //! InputLimits holds no box on u, and its design is checked where it is declared, so it holds
-        //! no flag either (#221): a bare LQR's is its measured state alone.
+        //! no flag either (#221): a bare LQR's is its measured state alone. A law that keeps a record of
+        //! its command keeps no flag in it (8 bytes with the padding), and the feedforward only for its
+        //! integrators or a move limit; its filter holds no input for a feedthrough its D does not have.
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
@@ -975,19 +988,19 @@ TEST_SUITE("LQ limits") {
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48);
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128);
+            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120);
             CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 224);
+            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216);
             CHECK(sizeof(LQR{kLqr}) == 88);
-            CHECK(sizeof(LQI{kLqi}) == 216);
-            CHECK(sizeof(LQG{kLqg}) == 240);
+            CHECK(sizeof(LQI{kLqi}) == 208);
+            CHECK(sizeof(LQG{kLqg}) == 232);
             CHECK(sizeof(LQGI{kLqgi}) == 336);
-            CHECK(sizeof(OFLQG{kOflqg}) == 424);
+            CHECK(sizeof(OFLQG{kOflqg}) == 416);
             CHECK(sizeof(Law<kLqr, float>::Constant) == 8);  // 20 with the box on u and the flag
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 44); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 36);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 60);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 72);
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 40); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 28);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 56);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 56); // 72 with the box on d̂, which it holds only with a DisturbanceLimits
         }
     }
 
@@ -997,7 +1010,9 @@ TEST_SUITE("LQ limits") {
         //! tick at that period, a second box formed where the limit or the period is set, so no
         //! tick converts the rate (#219), and an LQR,
         //! which keeps no record of its command, the base of its next move too; the others read it
-        //! from the record they keep for their integrators, filter or delay states.
+        //! from the record they keep for their integrators, filter or delay states, and keep the
+        //! feedforward in it for the move. On ::Constant the box and the move are the type's: it
+        //! holds only that base.
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree, kRate);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
@@ -1008,19 +1023,19 @@ TEST_SUITE("LQ limits") {
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 24);
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 24);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128 + 24);
+            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120 + 32); // and the feedforward
             CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 24);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 224 + 16);
+            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216 + 24);
             CHECK(sizeof(LQR{kLqr}) == 88 + 48);
-            CHECK(sizeof(LQI{kLqi}) == 216 + 40);
-            CHECK(sizeof(LQG{kLqg}) == 240 + 40);
+            CHECK(sizeof(LQI{kLqi}) == 208 + 40);
+            CHECK(sizeof(LQG{kLqg}) == 232 + 48);
             CHECK(sizeof(LQGI{kLqgi}) == 336 + 40);
-            CHECK(sizeof(OFLQG{kOflqg}) == 424 + 40);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 8 + 24); // the sizes above, which hold no box on u or ξ (#221)
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 44 + 20);
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 36 + 20);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 60 + 20);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 72 + 20);
+            CHECK(sizeof(OFLQG{kOflqg}) == 416 + 48);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 8 + 4); // the sizes above, which hold no box on u or ξ (#221): the base of the next move alone
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 40);    // its record already holds the feedforward
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 28 + 4);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 56);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 56 + 4);
         }
     }
 

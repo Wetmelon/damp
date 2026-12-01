@@ -7,6 +7,7 @@
 #include <cmath>
 #include <type_traits>
 
+#include "damp/concepts.hpp"
 #include "damp/controllers/smc.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -250,10 +251,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(within_ulps(fixed.step(1.0f, 0.0f), ref.step(1.0f, 0.0f), 8.0f, 1.0f)); // two laws, one formula: to rounding
         CHECK(fixed.step(1.0f, 0.0f) == 2.0f);
         CHECK(fixed.gains().k == 5.0f);
-        auto lim = fixed.limits();
-        lim.input.upper(0) = 1.0f;
-        REQUIRE(fixed.set_limits(lim));
-        CHECK(fixed.step(1.0f, 0.0f) == 1.0f);
+        static_assert(ReadsLimits<Law<kSmc, float>::Constant> && !HoldsLimits<Law<kSmc, float>::Constant>); // its limits are the type's, as its gains are
         Law<kSmc, float>::Dense retunable{kSmc.as<float>()};
         CHECK(retunable.set_gains(retunable.gains()));
     }

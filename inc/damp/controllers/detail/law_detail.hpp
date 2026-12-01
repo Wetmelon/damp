@@ -26,51 +26,12 @@ namespace damp {
 namespace detail {
 
 /**
- * @brief A law's memory of its last command and of the input back_calculate recorded since the
- *        last predict: what its time update predicts with.
- *
- * Back-calculation in the sense of anti-windup: the law learns the input that actually went
- * out (after the actuator's clamp, with any feedforward added outside it), and its own last
- * command gives the input it asked for, so the excess u_sat − (u_cmd + u_ff) is the clamp's.
- *
- * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
- * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
- *      applied input
- */
-template<size_t NU, typename T>
-struct AppliedRecord {
-    ColVec<NU, T> command{};       ///< The last command the law returned
-    ColVec<NU, T> applied{};       ///< The input back_calculate recorded, then the one the last predict used
-    ColVec<NU, T> feedforward{};   ///< The feedforward added outside the law with it
-    bool          recorded{false}; ///< Whether back_calculate has recorded an input since the last predict
-
-    /** @brief Record the input that went out and the feedforward added to the command. */
-    constexpr void record(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff) {
-        applied = u_sat;
-        feedforward = u_ff;
-        recorded = true;
-    }
-
-    /** @brief The input the plant received: the recorded one, else the last command (no clamp, no feedforward); clears the record. */
-    constexpr void take() {
-        if (!recorded) {
-            applied = command;
-            feedforward = ColVec<NU, T>{};
-        }
-        recorded = false;
-    }
-};
-
-/**
  * @brief The slot after @p i in a ring of @p last + 1 slots (i ≤ last): a compare and a wrap, no
  *        division. SmithPredictor's ring of commands advances with it.
  */
 [[nodiscard]] constexpr size_t ring_next(size_t i, size_t last) {
     return (i < last) ? (i + 1) : 0;
 }
-
-/** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
-struct NoAppliedRecord {};
 
 /**
  * @brief Which optional member an Off stands in for. Two `[[no_unique_address]]` empty members of
@@ -120,6 +81,12 @@ enum class OffSlot : uint8_t {
     filter_process_noise,  ///< ObserverResult::Q (a gain placed or given: no noise)
     filter_reading_noise,  ///< ObserverResult::R (a gain placed or given: no noise)
     filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
+    applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no integrators, no move limit)
+    observer_input,        ///< FixedGainObserver's held input (a design whose D is 0)
+    esc_operating_limit,   ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
+    esc_low_pass,          ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
+    esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
+    smith_stale,           ///< SmithGainSet's gain on the command before the switch (a delay of whole samples)
 };
 
 /**
@@ -137,6 +104,56 @@ struct Off {};
  */
 template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
+
+/**
+ * @brief A law's memory of its last command and of the input applied this period: what its time
+ *        update predicts with, and the base of its next move.
+ *
+ * The command is the input applied until a back_calculate says otherwise: each command writes
+ * both, and a back_calculate after it overwrites the applied input, so the time update takes it
+ * with no flag to test. Back-calculation in the sense of anti-windup: the law learns the input
+ * that actually went out (after the actuator's clamp, with any feedforward added outside it), and
+ * its own last command gives the input it asked for, so the excess u_sat − (u_cmd + u_ff) is the
+ * clamp's. A command is once a period: a second one moves from the first.
+ *
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
+ * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
+ *      applied input
+ *
+ * @tparam NU Inputs
+ * @tparam T  Scalar
+ * @tparam Feedforward Whether the law reads the feedforward back (its integrators, its move's base): kept only then
+ */
+template<size_t NU, typename T, bool Feedforward = true>
+struct AppliedRecord {
+    using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, OffSlot::applied_feedforward>; ///< u_ff, where the law reads it
+
+    ColVec<NU, T>                         command{};     ///< The last command the law returned
+    ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
+    [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
+
+    /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
+    constexpr void emit(const ColVec<NU, T>& u) {
+        command = u;
+        applied = u;
+        if constexpr (Feedforward) {
+            feedforward = ColVec<NU, T>{};
+        }
+    }
+
+    /** @brief Record the input that went out and the feedforward added to the command. */
+    constexpr void record(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff) {
+        applied = u_sat;
+        if constexpr (Feedforward) {
+            feedforward = u_ff;
+        } else {
+            static_cast<void>(u_ff);
+        }
+    }
+};
+
+/** @brief The applied-input record of a law that keeps none (no filter or integrators to feed): an empty type. */
+struct NoAppliedRecord {};
 
 /**
  * @brief Whether a law runs, as its tick tests it: a flag the runtime sets from its design, or,
@@ -489,13 +506,14 @@ template<const auto& Res>
  * ConstantPRGains, …, and for the matrix families the design's nonzeros as constants,
  * detail::ConstantGains, ConstantObserver, ConstantEso: detail::ConstantMasked): they take no RAM,
  * sit in flash and fold into the tick, and its set_gains is absent because there is nothing to set.
- * Its memory and its limits are members, the limits settable at run time. The design's checks are
+ * So are its limits, read with limits() and with no set_limits (an MPC's, whose QP data are
+ * members, excepted). Its memory is members. The design's checks are
  * those of Law<kRes, T>, which naming `Law<kRes, T>::Constant` instantiates first, so a failed
  * design does not compile.
  */
 template<const auto& Res, typename Base>
 struct ConstantLaw : Base {
-    /** @brief The design's law: its gains the type's, its memory and limits members. */
+    /** @brief The design's law: its gains and limits the type's, its memory members. */
     constexpr ConstantLaw() : Base{Res} {}
 
     /** @brief There is nothing to replace: the gains are in the type. */

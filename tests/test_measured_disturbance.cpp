@@ -502,20 +502,21 @@ TEST_SUITE("MeasuredDisturbance") {
         //! The sizes on the base this was built on (x86-64): no member, no padding for d. The MPCs'
         //! are those without Δu rows (2992, 3184 and 3504 with them, before InputRateLimits), and the
         //! results' hold their limits as one StateFeedbackLimits, with a two-byte empty box for each
-        //! limit the law lacks (144 and 752 before); the filter holds its error poles (776 before).
+        //! limit the law lacks (144 and 752 before); the filter holds its error poles (776 before). A
+        //! law's record of its command keeps no flag (8 bytes with its padding).
         if constexpr (sizeof(size_t) == 8) {
             CHECK(sizeof(LQR{lqr}) == 88);
             CHECK(sizeof(LQR{lqr.as<float>()}) == 48);
             CHECK(sizeof(LQR{lqrt}) == 120);
-            CHECK(sizeof(LQI{lqi}) == 288);
-            CHECK(sizeof(LQG{lqg}) == 288);
-            CHECK(sizeof(LQG{lqgt}) == 320);
+            CHECK(sizeof(LQI{lqi}) == 280);
+            CHECK(sizeof(LQG{lqg}) == 280);
+            CHECK(sizeof(LQG{lqgt}) == 312);
             CHECK(sizeof(LQGI{lqgi}) == 472);
-            CHECK(sizeof(OFLQG{oflqg}) == 488);
-            CHECK(sizeof(OFLQG{oflqg.as<float>()}) == 256);
-            CHECK(sizeof(MPC{mpc}) == 2368); // one output held, TrackedOutputs{{1}}: 2376 holding both
-            CHECK(sizeof(MPC{mpcm}) == 2496);
-            CHECK(sizeof(OFMPC{ofmpc}) == 2824);
+            CHECK(sizeof(OFLQG{oflqg}) == 480);
+            CHECK(sizeof(OFLQG{oflqg.as<float>()}) == 248);
+            CHECK(sizeof(MPC{mpc}) == 2360); // one output held, TrackedOutputs{{1}}: 2368 holding both
+            CHECK(sizeof(MPC{mpcm}) == 2488);
+            CHECK(sizeof(OFMPC{ofmpc}) == 2816);
             CHECK(sizeof(oflqg) == 824);
             CHECK(sizeof(lqr) == 160);
         }

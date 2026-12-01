@@ -9,6 +9,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -531,18 +532,16 @@ TEST_SUITE("ESC Law") {
             us = same.step(static_cast<float>(peaked(static_cast<double>(us))));
             CHECK(ul == doctest::Approx(us).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and û integrates it
         }
-        //! Its operating point's limit stays settable at run time; the input's, which kSeek leaves
-        //! out, is refused (#221), and the runtime with members takes it.
+        //! Its limits are constants of the type, as its gains are: read, and not set. kSeek gives
+        //! none, so it reads them unbounded and clamps nothing; the runtime with members takes them.
+        static_assert(ReadsLimits<Law<kSeek, float>::Constant> && !HoldsLimits<Law<kSeek, float>::Constant>);
         auto lim = law.limits();
+        CHECK(lim.input.upper(0) == damp::numeric_limits<float>::max());
+        CHECK(lim.operating_point.upper(0) == damp::numeric_limits<float>::max());
         lim.input.upper(0) = 1.5f;
-        CHECK_FALSE(law.set_limits(lim));
-        CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max());
+        lim.operating_point.upper(0) = 1.5f;
         ExtremumSeekingController<float> held{kSeek};
         CHECK(held.set_limits(lim));
-        lim = law.limits();
-        lim.operating_point.upper(0) = 1.5f;
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.operating_point() <= 1.5f);
         // law = ExtremumSeekingController<float>{kSeek}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kSeek, float>::Dense copied{law};

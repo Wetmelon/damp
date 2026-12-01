@@ -119,6 +119,7 @@ using state_feedback_options = option_set<
     kind::ObserverGain,
     kind::InputLimits,
     kind::InputRateLimits,
+    kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover>;
 
@@ -178,6 +179,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const auto                                 measured = measured_of<NX, T>(opts...);
     const auto                                 delay = delays_of(opts...);
     const auto                                 handover = option<kind::Handover>(Unset{}, opts...);
+    const auto                                 disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     StateFeedbackLimits<NX, NU, T, NI, 0, NDU> limits{
         .input = input_limits_of<NU, T>(opts...),
         .demand = demand_terms_of<::damp::detail::DemandTerms<NX + NI, T>>(opts...), // its outer terms may be the integrators
@@ -187,9 +189,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto design = [&](const Integrators<NI, NY, T>& integ) {
         if constexpr (kFilter) {
-            return designed<D>(noise_model(sys), Ts, weights, integ, limits, filter, offset_free, track, measured, delay, gain, handover);
+            return designed<D>(noise_model(sys), Ts, weights, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits);
         } else {
-            return designed<D>(sys, Ts, weights, integ, limits, filter, offset_free, track, measured, delay, gain, handover);
+            return designed<D>(sys, Ts, weights, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits);
         }
     };
     if constexpr (option_count<kind::IntegralAction, Opts...> > 0) { // there without a .Q too: integrators_of refuses it
@@ -323,6 +325,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a disturbance model that lists
  *   none, on a plant with more outputs than inputs) does not compile. An IntegralAction and a
  *   disturbance model are two offset-free choices, refused together.
+ * - DisturbanceLimits{.lower, .upper}, with a disturbance model: the limits d̂ is clamped into
+ *   after each update, one entry per disturbance state (DisturbanceLimits). The filter's gain is
+ *   the same without them; without a disturbance model it does not compile.
  * - MeasuredDisturbance{.Bd}: a disturbance the law reads each tick, entering the plant's state
  *   through B_d (continuous with Ts, ZOH'd with the plant: d held over the period). The gain is the
  *   same; the target is the steady state under d, so the law is u = u_t(r, d) − K·(x − x_t(r, d)),

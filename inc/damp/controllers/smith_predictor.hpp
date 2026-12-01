@@ -361,8 +361,10 @@ class SmithPredictor {
         ring_[head_] = u;
         y_hat_ = (k_.a * y_hat_) + (k_.b * u);
         T delayed = (k_.a * y_delayed_) + (k_.b_fresh * ring_[::damp::detail::ring_back(head_, k_.delay_samples, N)]);
-        if (k_.delay_samples < N) {
-            delayed += k_.b_stale * ring_[::damp::detail::ring_back(head_, k_.delay_samples + 1, N)];
+        if constexpr (GainSet::stale) { // a delay of whole samples on a `constexpr` design's Law: no term
+            if (k_.delay_samples < N) {
+                delayed += k_.b_stale * ring_[::damp::detail::ring_back(head_, k_.delay_samples + 1, N)];
+            }
         }
         y_delayed_ = delayed;
     }
@@ -373,7 +375,7 @@ class SmithPredictor {
      *        the type's, whether it does
      */
     [[nodiscard]] constexpr bool take(T a, T b, T b_fresh, T b_stale, size_t d) {
-        const auto set = detail::smith_gain_set<N, GainSet::checked>(a, b, b_fresh, b_stale, d);
+        const auto set = detail::smith_gain_set<N, GainSet::checked, GainSet::stale>(a, b, b_fresh, b_stale, d);
         if (!set) {
             return false;
         }
@@ -577,7 +579,13 @@ public:
     };
 
     /** @brief The delayed model's gains on u_{k−d} and u_{k−d−1}. */
-    [[nodiscard]] constexpr DelayedGains model_gains() const { return {k_.b_fresh, k_.b_stale}; }
+    [[nodiscard]] constexpr DelayedGains model_gains() const {
+        if constexpr (GainSet::stale) {
+            return {k_.b_fresh, k_.b_stale};
+        } else {
+            return {k_.b_fresh, T{0}};
+        }
+    }
     /** @brief Delay d in whole samples. */
     [[nodiscard]] constexpr size_t delay_samples() const { return k_.delay_samples; }
     /** @brief The commands in flight: the last N + 1, the newest at ring_head(). */
@@ -649,13 +657,13 @@ namespace detail {
  */
 template<const auto& Res, typename T>
 struct smith_runtime {
-    static constexpr size_t N = smith_delay_states<design_t<Res>>;                          ///< The delay states
-    using Primary = pid_runtime<Res.pid, T>;                                                ///< The primary's mode and structure
-    using PrimaryGains = Primary::Gains;                                                    ///< The primary's gains, the type's
-    using ModelGains = ConstantSmithGains<Res, T, N>;                                       ///< The model, the type's
-    using on_constants = SmithPredictor<N, T, typename Primary::constants, ModelGains>;     ///< The model and the primary's gains on constants
-    using of_mode = SmithPredictor<N, T, typename Primary::members, SmithGainSet<T, true>>; ///< The primary of the design's mode and structure, the model and the gains members
-    using type = SmithPredictor<N, T, PIDController<T>>;                                    ///< The full PID primary, which any Smith design of N delay states fits
+    static constexpr size_t N = smith_delay_states<design_t<Res>>;                                             ///< The delay states
+    using Primary = pid_runtime<Res.pid, T>;                                                                   ///< The primary's mode and structure
+    using PrimaryGains = Primary::Gains;                                                                       ///< The primary's gains, the type's
+    using ModelGains = ConstantSmithGains<Res, T, N>;                                                          ///< The model, the type's
+    using on_constants = SmithPredictor<N, T, typename Primary::constants, ModelGains>;                        ///< The model and the primary's gains on constants
+    using of_mode = SmithPredictor<N, T, typename Primary::members, SmithGainSet<T, true, ModelGains::stale>>; ///< The primary of the design's mode and structure, the model (its stale gain where the delay is not whole samples) and the gains members
+    using type = SmithPredictor<N, T, PIDController<T>>;                                                       ///< The full PID primary, which any Smith design of N delay states fits
 };
 
 } // namespace detail
@@ -665,7 +673,8 @@ struct smith_runtime {
  *        the design's PID in the narrowest mode its gains need, the model and the gains members
  *
  * The structure is the design's: its delay states and its PID's mode, as that PID's own Law<kRes,
- * T> runs it (SIMC's PI is a PIController). The model's pole, gains and whole samples of delay are
+ * T> runs it (SIMC's PI is a PIController), and a delay of whole samples has no term on the
+ * command before the switch (b_stale = 0: no code and no RAM). The model's pole, gains and whole samples of delay are
  * members, and so are the primary's gains, which `primary().set_gains(g)` retunes within its mode.
  * The commands in flight, both models' outputs, the primary's memory and its limits are members,
  * the limits settable at run time. A failed design, or one whose model or PID its runtime refuses,

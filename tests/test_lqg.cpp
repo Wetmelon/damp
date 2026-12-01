@@ -138,8 +138,9 @@ TEST_SUITE("LQG") {
         for (int k = 0; k < 50; ++k) {
             const ColVec<1> y{x[0]};
             controller.back_calculate(u_applied);
+            CHECK(controller.applied()[0] == u_applied[0]); // the next predict takes last tick's clamped input
             ColVec<1> u = controller.step(y);
-            CHECK(controller.applied()[0] == u_applied[0]); // predicted with last tick's clamped input
+            CHECK(controller.applied()[0] == u[0]); // then the command, until a back_calculate reports another
             if (u[0] > u_max) {
                 u[0] = u_max;
             }

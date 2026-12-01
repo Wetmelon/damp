@@ -471,12 +471,14 @@ template<typename T = double, typename... Opts>
 template<typename T = float, size_t NH = 1, typename Gains = void>
 class PRController {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PRGainSet<T, NH>, Gains>;    ///< The gains' storage
-    static constexpr bool kHeld = !GainSet::constant;                                                      ///< The gains are members: set_gains changes them
-    static constexpr bool kTracking = GainSet::tracking;                                                   ///< A tracking time is held: the runtime's, or a design's with T_t > 0
-    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                        ///< A limit on the resonant terms' sum is held
-    using Command = detail::SisoCommand<T, GainSet::siso>;                                                 ///< The command's limits held, and its record
-    using ResonantLimit = detail::maybe<kResonantLimit, Bounds<1, T>, detail::OffSlot::pr_resonant_limit>; ///< The resonant terms' limit, where held
+    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PRGainSet<T, NH>, Gains>;                   ///< The gains' storage
+    static constexpr bool kHeld = !GainSet::constant;                                                                     ///< The gains are members: set_gains changes them
+    static constexpr bool kTracking = GainSet::tracking;                                                                  ///< A tracking time is held: the runtime's, or a design's with T_t > 0
+    static constexpr bool kResonantLimit = GainSet::resonant_limit;                                                       ///< A limit on the resonant terms' sum is held
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                                        ///< void, the limits members; or the constants of the type they are (::Constant)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                     ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                                         ///< The command's limits held, and its record
+    using ResonantLimit = detail::maybe<kResonantLimit && kLimitsHeld, Bounds<1, T>, detail::OffSlot::pr_resonant_limit>; ///< The resonant terms' limit, where held as a member
 
     template<typename, size_t, typename>
     friend class PRController;
@@ -656,11 +658,7 @@ public:
 
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::PRLimits<T> limits() const {
-        design::PRLimits<T> lim{.input = cmd_.input(), .input_rate = cmd_.input_rate()};
-        if constexpr (kResonantLimit) {
-            lim.resonant = res_lim_;
-        }
-        return lim;
+        return {.input = cmd_.input(), .input_rate = cmd_.input_rate(), .resonant = resonant_limits()};
     }
 
     /**
@@ -668,10 +666,13 @@ public:
      *
      * The resonant terms' sum is clamped into the new resonant limits at once. Refused (false,
      * nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, the
-     * resonant limits do not hold 0, or, on a `constexpr` design's Law and ::Constant, a limit its
-     * design left out bounds something (`::Dense` takes any).
+     * resonant limits do not hold 0, or, on a `constexpr` design's Law, a limit its design left
+     * out bounds something (`::Dense` takes any). Absent on a `constexpr` design's ::Constant,
+     * whose limits are constants of the type, as its gains are.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim) {
+    [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim)
+        requires kLimitsHeld
+    {
         if (!admits(lim) || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
@@ -729,6 +730,17 @@ private:
         }
     }
 
+    /** @brief The resonant terms' sum's limits: the member, a `constexpr` design's ::Constant's constants, or unbounded where none is held. */
+    [[nodiscard]] constexpr Bounds<1, T> resonant_limits() const {
+        if constexpr (!kResonantLimit) {
+            return Bounds<1, T>{};
+        } else if constexpr (kLimitsHeld) {
+            return res_lim_;
+        } else {
+            return Fixed::resonant;
+        }
+    }
+
     /**
      * @brief Whether the limits @p lim fit the law: each a box, the resonant one holding 0, and none
      *        bounding something where its structure leaves the limit out (a `constexpr` design's Law)
@@ -773,11 +785,12 @@ private:
         if constexpr (!kResonantLimit) {
             return T{0}; // the design bounds nothing: no code
         } else {
-            const T sum = resonant();
-            if (res_lim_.contains(sum)) {
+            const T            sum = resonant();
+            const Bounds<1, T> lim = resonant_limits();
+            if (lim.contains(sum)) {
                 return T{0};
             }
-            const T excess = res_lim_.saturate(sum) - sum;
+            const T excess = lim.saturate(sum) - sum;
             T       left = excess;
             for (size_t i = 0; i < NH; ++i) {
                 left -= res_[i].hold_against_clamp(left);

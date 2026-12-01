@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/lead_lag.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
@@ -600,11 +601,9 @@ TEST_SUITE("Lead-Lag Law") {
             const auto  b = same.step(e);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
-        //! Its limits stay settable at run time.
-        auto lim = law.limits();
-        lim.input.upper(0) = 0.25f;
-        REQUIRE(law.set_limits(lim));
-        CHECK(law.step(10.0f) == 0.25f);
+        //! Its limits are constants of the type, as its gains are: read, and not set.
+        static_assert(ReadsLimits<Law<kLeadLag, float>::Constant> && !HoldsLimits<Law<kLeadLag, float>::Constant>);
+        CHECK(law.step(10.0f) == 2.0f);
         // law = LeadLagController<float, 2>{kLeadLag}; // ill-formed: nothing replaces the type's sections (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kLeadLag, float>::Dense copied{law};

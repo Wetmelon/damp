@@ -74,10 +74,12 @@ namespace detail {
 /** @brief Where a FixedGainObserver keeps its model and gain: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
 template<size_t NX, size_t NU, size_t NY, typename T>
 struct HeldObserver {
-    static constexpr bool constant = false;  ///< The matrices are members
-    static constexpr bool checked = false;   ///< The design is checked at run time: valid() reports it
-    using Model = StateSpace<NX, NU, NY, T>; ///< A, B, C, D and Ts
-    using Gain = Matrix<NX, NY, T>;          ///< M
+    static constexpr bool constant = false;           ///< The matrices are members
+    static constexpr bool checked = false;            ///< The design is checked at run time: valid() reports it
+    static constexpr bool feedthrough = true;         ///< D is held, any value: the observer holds the input for it
+    static constexpr bool disturbance_limited = true; ///< A law on it holds a box on d̂, unbounded by default (set_limits)
+    using Model = StateSpace<NX, NU, NY, T>;          ///< A, B, C, D and Ts
+    using Gain = Matrix<NX, NY, T>;                   ///< M
 };
 
 /** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs: none but an ObserverResult. */
@@ -208,7 +210,7 @@ public:
           M_(other.gain().template as<T>()),
           x_(other.x_.template as<T>()),
           innov_(other.innov_.template as<T>()),
-          u_prev_(other.u_prev_.template as<T>()),
+          u_prev_(other.held_input().template as<T>()),
           last_status_(other.last_status_),
           valid_(other.valid_) {
         if constexpr (ND > 0) {
@@ -221,7 +223,9 @@ public:
 
     /** @brief Time update with the input the plant received over the last period (absolute units): x̂ ← A x̂ + B u. */
     constexpr void predict(const ColVec<NU, T>& u_applied) {
-        u_prev_ = u_applied;
+        if constexpr (Store::feedthrough) {
+            u_prev_ = u_applied;
+        }
         x_ = (sys_.A * x_) + (sys_.B * deviation(u_applied));
         if constexpr (ND > 0) {
             x_.template segment<NXE>(0) += anchor_.drift; // the reference point's motion over the period
@@ -229,7 +233,7 @@ public:
     }
 
     /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. last_status() says whether it was taken. */
-    constexpr void update(const ColVec<NY, T>& y) { update(y, u_prev_); }
+    constexpr void update(const ColVec<NY, T>& y) { update(y, held_input()); }
 
     /**
      * @brief Measurement update with an explicit feedthrough input (absolute units):
@@ -425,7 +429,7 @@ public:
 
     /** @brief Forget the applied input and the last status; the estimate and its anchor are left in place. */
     constexpr void reset() {
-        u_prev_ = ColVec<NU, T>{};
+        u_prev_ = HeldInput{};
         last_status_ = UpdateStatus::ok;
     }
 
@@ -443,13 +447,24 @@ public:
             x_ = x0;
         }
         innov_ = ColVec<NY, T>{};
-        u_prev_ = ColVec<NU, T>{};
+        u_prev_ = HeldInput{};
         last_status_ = UpdateStatus::ok;
     }
 
 private:
     template<size_t, size_t, size_t, typename, size_t, typename>
     friend class FixedGainObserver;
+
+    using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::OffSlot::observer_input>; ///< The input the plant holds, where D reads it
+
+    /** @brief The input the plant holds, for the feedthrough: 0 where the design's D is 0 and none is held. */
+    [[nodiscard]] constexpr ColVec<NU, T> held_input() const {
+        if constexpr (Store::feedthrough) {
+            return u_prev_;
+        } else {
+            return ColVec<NU, T>{};
+        }
+    }
 
     /** @brief Whether every entry of @p model has a place in the model's store: finite, and on a masked store zero off its masks. */
     [[nodiscard]] static constexpr bool model_admits(const StateSpace<NX, NU, NY, T>& model) {
@@ -515,7 +530,7 @@ private:
     [[no_unique_address]] typename Store::Gain                            M_{};                           ///< The innovation gain (zero when !valid_)
     ColVec<NX, T>                                                         x_{};                           ///< Estimate (a deviation from the anchor when ND > 0)
     ColVec<NY, T>                                                         innov_{};                       ///< y − C x̂ − D u
-    ColVec<NU, T>                                                         u_prev_{};                      ///< The input the plant holds, for the feedthrough
+    [[no_unique_address]] HeldInput                                       u_prev_{};                      ///< The input the plant holds, for the feedthrough: none where the design's D is 0
     [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
     UpdateStatus                                                          last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     [[no_unique_address]] detail::Validity<Store::checked>                valid_{Store::constant};        ///< Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Constant
@@ -579,11 +594,19 @@ struct ObserverMatrices {
             return design;
         }
     }(); ///< The observer's half of it
-    static constexpr auto   kA = filter.sys.A;         ///< A
-    static constexpr auto   kB = filter.sys.B;         ///< B
-    static constexpr auto   kC = filter.sys.C;         ///< C
-    static constexpr auto   kD = filter.sys.D;         ///< D
-    static constexpr auto   kM = filter.M;             ///< M
+    static constexpr auto kA = filter.sys.A;                          ///< A
+    static constexpr auto kB = filter.sys.B;                          ///< B
+    static constexpr auto kC = filter.sys.C;                          ///< C
+    static constexpr auto kD = filter.sys.D;                          ///< D
+    static constexpr auto kM = filter.M;                              ///< M
+    static constexpr bool feedthrough = nonzero_mask<kD>.count() > 0; ///< D has a nonzero: the observer holds the input for it
+    static constexpr bool disturbance_limited = [] {
+        if constexpr (requires { design.limits.disturbance; }) {
+            return bounds_anything(design.limits.disturbance);
+        } else {
+            return false;
+        }
+    }(); ///< A law on it holds a box on d̂: its design gave a DisturbanceLimits that bounds something
     static constexpr size_t NX = decltype(kA)::rows(); ///< States
     static constexpr size_t NU = decltype(kB)::cols(); ///< Inputs
     static constexpr size_t NY = decltype(kC)::rows(); ///< Outputs

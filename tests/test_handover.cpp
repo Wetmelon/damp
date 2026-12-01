@@ -161,8 +161,8 @@ TEST_SUITE("Handover") {
             settled.track(ColVec<1>{u}, ColVec<1>{u}, kSampled.C * x);
             x = advance(x, u);
         }
+        CHECK(settled.applied()(0) == u); // the input the step's predict takes: the tracked one
         CHECK(settled.step(ColVec<1>{u}, kSampled.C * x)(0) == doctest::Approx(u).epsilon(1e-12));
-        CHECK(settled.applied()(0) == u); // the input the step's predict took: the tracked one
     }
 
     TEST_CASE("with fewer integrators than inputs the preload is the least-squares one, and a Handover fades what it leaves without the integrators reading it as saturation") {
@@ -328,10 +328,10 @@ TEST_SUITE("Handover") {
             boxed.track(ColVec<1>{u}, ColVec{0.0}, x);
             x = advance(x, u);
         }
+        CHECK(fast.applied()(0) == u); // the base of the first move
         const double first_fast = fast.step(ColVec{0.0}, x)(0);
         const double first_slow = slow.step(ColVec{0.0}, x)(0);
         const double first_boxed = boxed.step(ColVec{0.0}, x)(0);
-        CHECK(fast.applied()(0) == u); // the base of the first move
         CHECK(damp::abs(first_slow - u) < damp::abs(first_fast - u));
         CHECK(damp::abs(first_boxed - u) <= 0.02 + 1e-12);
         CHECK(damp::abs(untracked.step(ColVec{0.0}, x)(0) - first_fast) > 0.1); // from u_prev = 0 instead
@@ -440,8 +440,8 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, x);
                 x = advance(x, u);
             }
-            const ColVec<1> first = a.step(x);
             CHECK(a.applied()(0) == u); // the base of the first move
+            const ColVec<1> first = a.step(x);
             same(first, b.step(r0, x));
             same(af.step(x_ref, u_ref, x), bf.step(r0, x_ref, u_ref, x));
             CHECK(damp::abs(untracked.step(x)(0) - first(0)) > 0.1); // from u_prev = 0 instead
@@ -466,8 +466,8 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, d, x);
                 x = advance(x, u, w);
             }
-            same(a.step(d, x), b.step(r0, d, x));
             CHECK(a.applied()(0) == u);
+            same(a.step(d, x), b.step(r0, d, x));
             same(af.step(x_ref, u_ref, d, x), bf.step(r0, x_ref, u_ref, d, x));
         }
     }
@@ -529,8 +529,8 @@ TEST_SUITE("Handover") {
                 x = advance(x, u);
             }
             CHECK(b.step(x_ref, u_ref, x)(0) == doctest::Approx(u).epsilon(1e-12));
-            static_cast<void>(c.step(ColVec{0.0}, x_ref, u_ref, x));
             CHECK(c.applied()(0) == u);
+            static_cast<void>(c.step(ColVec{0.0}, x_ref, u_ref, x));
         }
     }
 
@@ -597,12 +597,12 @@ TEST_SUITE("Handover") {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
             CHECK(sizeof(Law<kLqr, float>::Constant) == 8);  // no box on u its design leaves out, no flag (#221)
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 44); // the same, and no box on ξ; ::Constant folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 40); // the same, and no box on ξ; ::Constant folds the 1×1 unwind map
             //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
             CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
             CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 112 + (2 * sizeof(float)));
             CHECK(sizeof(Law<kLqrFaded, float>::Constant) == 8 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqiFaded, float>::Constant) == 44 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqiFaded, float>::Constant) == 40 + (2 * sizeof(float)));
         }
     }
 
