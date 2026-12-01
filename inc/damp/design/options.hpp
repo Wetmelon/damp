@@ -68,7 +68,7 @@ struct QPIterations {};        ///< QPIterations: a QP's iteration budget
 struct Rule {};                ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
 struct DerivativeFilter {};    ///< DerivativeFilter: a PID's derivative filter
 struct SetpointWeights {};     ///< SetpointWeights: a PID's setpoint weights
-struct AntiWindup {};          ///< AntiWindup: a PID's tracking time and integral clamp
+struct AntiWindup {};          ///< AntiWindup: a PID's or a PR's tracking time and the clamp on its memory
 struct Harmonics {};           ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
 struct ArrivalCost {};         ///< RecursiveArrival: an MHE's arrival weight propagated each tick
 
@@ -203,7 +203,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::SetpointWeights>) {
         static_assert(N <= 1, "One SetpointWeights carries both weights: SetpointWeights{.b = ..., .c = ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::AntiWindup>) {
-        static_assert(N <= 1, "One AntiWindup carries the tracking time and the integral's clamp: AntiWindup{.tracking_time = ..., .limits = {...}}.");
+        static_assert(N <= 1, "One AntiWindup carries the tracking time and the clamp on the law's memory: AntiWindup{.tracking_time = ..., .limits = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Harmonics>) {
         static_assert(N <= 1, "One Harmonics lists every resonance: Harmonics{{1, 5, 7}}.");
     } else {

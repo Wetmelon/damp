@@ -44,7 +44,8 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/controllers/pid.hpp" // IWYU pragma: export
+#include "damp/controllers/pid.hpp"    // IWYU pragma: export
+#include "damp/design/anti_windup.hpp" // IWYU pragma: export
 #include "damp/design/detail/pid_rules.hpp"
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
@@ -55,7 +56,6 @@
 #include "damp/math/math.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
-#include "damp/toolbox/bounds.hpp"
 
 // Arduino.h defines PI as a macro, which would rewrite PIDMode::PI: set aside for this header.
 #pragma push_macro("PI")
@@ -260,45 +260,12 @@ struct SetpointWeights {
     damp::type_identity_t<T> c{T{1}};          ///< Derivative setpoint weight (1: on the error, 0: on the measurement)
 };
 
-/**
- * @struct AntiWindup
- * @brief How the integral meets a clamp: the tracking time, and the integral term's own limits, among design::pid's options
- *
- * Without it, as with a tracking time of 0, the integral holds where integrating would push a
- * clamped command further (conditional integration): it keeps what it carries, which is why that
- * is the default, as on the LQ laws (IntegralAction). A tracking time T_t > 0 unwinds it by
- * back-calculation instead, min(T_s/T_t, 1) of the clamp's excess each tick. `.limits` clamps the
- * integral term I itself.
- *
- * Not IntegralAction, which an LQ design takes: its `.limits` bound ξ ≈ ∫e dt, which a gain row
- * turns into u, while a PID holds its integral as the I term, already in u's units, so a clamp on
- * it is in u's units too (PIDLimits::integral). A tracking time below 0 or not finite, or limits
- * that are not a box, are refused with DesignStatus::invalid_parameter.
- *
- * The same T_t governs the law's own clamp and a clamp after it, reported with back_calculate(u_sat,
- * u_ff), and holding suits both: a clamp is a clamp wherever it sits. An input from another source
- * (an operator, another law) is not a clamp; that is what track(u, r, y) is for.
- *
- * @note Compare with MATLAB®'s PID Controller block, whose back-calculation coefficient Kb (its own
- *       saturation) and tracking coefficient Kt (the TR input, which back_calculate takes here) are
- *       both ≈ 1/T_t. Damp has one T_t for the two, and its 0 is the block's clamping method.
- *
- * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
- *      integration
- * @tparam T The scalar (converted to the design's)
- */
-template<typename T = double>
-struct AntiWindup {
-    using option_kind = kind::AntiWindup;                ///< Its kind of design option
-    T                                   tracking_time{}; ///< [s] Back-calculation tracking time T_t (0: conditional integration)
-    damp::type_identity_t<Bounds<1, T>> limits{};        ///< The integral term I's limits, in u's units (default unbounded)
-};
-
 namespace detail {
 
 /**
  * @brief The options design::pid takes. A rule or Poles among them is the rule given twice, and an
- *        IntegralAction is an LQ design's: check_pid_options refuses each with its own message.
+ *        IntegralAction is an LQ design's: check_pid_options and check_siso_options refuse each with
+ *        its own message.
  */
 using pid_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
@@ -336,29 +303,23 @@ template<typename T, typename... Opts>
         o.c = static_cast<T>(w.c);
         o.weighted = true;
     }
-    if constexpr (option_count<kind::AntiWindup, Opts...> > 0) {
-        const auto aw = the<kind::AntiWindup>(opts...);
-        o.tracking_time = static_cast<T>(aw.tracking_time);
-        o.limits.integral = aw.limits.template as<T>();
-    }
+    const AntiWindup<T> aw = anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
+    o.tracking_time = aw.tracking_time;
+    o.limits.integral = aw.limits;
     (static_cast<void>(opts), ...);
     return o;
 }
 
 /**
- * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, and
- *        no rule among them (@p kGains: the call took gains, Parallel or Standard, which take none)
+ * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, no
+ *        IntegralAction (check_siso_options names AntiWindup in its place), and no rule among them
+ *        (@p kGains: the call took gains, Parallel or Standard, which take none)
  */
 template<bool kGains, typename... Opts>
 consteval void check_pid_options() {
-    constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
-    static_assert(
-        !kIntegral,
-        "A PID's integral is its I term, in u's units: AntiWindup{.tracking_time = ..., .limits = {...}} sets how it meets a clamp. IntegralAction is an LQ design's."
-    );
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::Weights>) || ...);
-    if constexpr (!kIntegral && !kRule) {
-        check_siso_options<pid_options, Opts...>(); // the rest, once those are refused with their own messages
+    if constexpr (!kRule) {
+        check_siso_options<pid_options, Opts...>(); // the rest, once a rule is refused with its own message
     }
     if constexpr (kGains) {
         static_assert(

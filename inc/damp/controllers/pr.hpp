@@ -7,7 +7,7 @@
 
 /**
  * @file pr.hpp
- * @brief The proportional-resonant law: design::pr(gains, Ts, opts...) → design::PRResult →
+ * @brief The proportional-resonant law: design::pr(spec, Ts, opts...) → design::PRResult →
  *        PRController, one resonance or a bank of them at harmonics of a fundamental
  *
  * @defgroup pr_controller Proportional-Resonant Controller
@@ -39,7 +39,7 @@
  * Infinite gain exactly at @f$\omega_0@f$; fragile to grid-frequency drift, so non-ideal PR with
  * a few rad/s of @f$\omega_c@f$ is preferred in practice.
  *
- * A bank, `design::pr(gains, Ts, design::Harmonics{{1, 5, 7}})`, adds one resonant term per
+ * A bank, `design::pr(spec, Ts, design::Harmonics{{1, 5, 7}})`, adds one resonant term per
  * harmonic h, of gain @f$K_i/h@f$ at @f$h\omega_0@f$, with the proportional term once:
  * @f$C(s) = K_p + \sum_h R_h(s)@f$. It targets a specific, sparse set of harmonics with
  * independent resonators. Repetitive control (controllers/repetitive.hpp) rejects every harmonic
@@ -64,7 +64,8 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/pr_resonator.hpp"
 #include "damp/controllers/detail/siso_command.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/controllers/law.hpp"    // IWYU pragma: export
+#include "damp/design/anti_windup.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
@@ -87,13 +88,36 @@ using ::damp::detail::pr_prewarped_w0;
 } // namespace detail
 
 /**
- * @struct PRGains
- * @brief The gains and frequency of a proportional-resonant law: what design::pr takes, the result
- *        holds and the runtime retunes (PRController::gains, PRController::set_gains)
+ * @struct PRSpec
+ * @brief The linear law design::pr takes: the proportional gain, the resonant gain, the resonance
+ *        and its bandwidth
  *
  * The caller names every number: `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, Ts)`.
  * With design::Harmonics among the options they describe the fundamental: each harmonic h gets
- * Kᵢ/h at h·ω₀ (@ref harmonic), and Kp is applied once.
+ * Kᵢ/h at h·ω₀, and Kp is applied once. How the resonant terms meet a clamp is not part of the
+ * linear law: it is an AntiWindup among the options, as on design::pid, and the result's PRGains
+ * holds its tracking time beside these four.
+ *
+ * @tparam T The scalar (deduced from Kp, or from Ts in `design::pr({…}, Ts)`)
+ */
+template<typename T = double>
+struct PRSpec {
+    static_assert(damp::is_floating_point_v<T>, "PRSpec's gains are floating-point: PRSpec{.Kp = 1.0, .Ki = 200.0, .w0 = 314.0, .wc = 10.0}.");
+    T                        Kp{}; ///< Proportional gain (finite)
+    damp::type_identity_t<T> Ki{}; ///< Resonant (integral) gain (finite): the resonant term's gain at ω₀
+    damp::type_identity_t<T> w0{}; ///< [rad/s] Resonant frequency, the fundamental's in a bank, e.g. 2π·50 for a 50 Hz grid (> 0)
+    damp::type_identity_t<T> wc{}; ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
+};
+
+/**
+ * @struct PRGains
+ * @brief The gains, frequency and tracking time of a proportional-resonant law: what the result
+ *        holds and the runtime retunes (PRController::gains, PRController::set_gains)
+ *
+ * design::pr fills it from its PRSpec and the tracking time of an AntiWindup among its options (0
+ * without one), as design::pid fills PIDGains from Parallel or Standard and its options. With
+ * design::Harmonics the gains are the fundamental's: each harmonic h gets Kᵢ/h at h·ω₀
+ * (@ref harmonic), and Kp is applied once.
  */
 template<typename T = double>
 struct PRGains {
@@ -101,7 +125,7 @@ struct PRGains {
     T Ki{};            ///< Resonant (integral) gain (finite): the resonant term's gain at ω₀
     T w0{};            ///< [rad/s] Resonant frequency, the fundamental's in a bank, e.g. 2π·50 for a 50 Hz grid (> 0)
     T wc{};            ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
-    T tracking_time{}; ///< [s] Back-calculation tracking time T_t (≥ 0): ΔR = min(Ts/T_t, 1)(u_sat − (u + u_ff)); 0: the resonant terms hold against a clamp
+    T tracking_time{}; ///< [s] Back-calculation tracking time T_t (≥ 0; AntiWindup::tracking_time): ΔR = min(Ts/T_t, 1)(u_sat − (u + u_ff)); 0: the resonant terms hold against a clamp
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -178,22 +202,32 @@ struct Harmonics {
 
 /**
  * @struct PRLimits
- * @brief The limits of a PR law: on its command and on the command's move
+ * @brief The limits of a PR law: on its command, on the command's move and on its resonant terms
  *
  * Unbounded by default. design::pr sets the ones a law starts with from its options (InputLimits,
- * InputRateLimits), and the law reads and changes them at run time with PRController::limits and
- * PRController::set_limits.
+ * InputRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
+ * PRController::limits and PRController::set_limits.
+ *
+ * @p resonant bounds the resonant terms' sum, PRController::resonant, which enters u with unit
+ * gain, so it is in u's units, as PIDLimits::integral bounds a PID's I term. A resonant term
+ * oscillates about 0 and has no constant part, so the box holds 0. A bound the oscillation reaches
+ * clips it, as a clamp on the command does: it is a guard against the resonators winding up (an
+ * open loop, a fault), set beyond the amplitude the law needs in steady state.
  */
 template<typename T = double>
 struct PRLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]
     Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
+    Bounds<1, T> resonant{};   ///< The resonant terms' sum, in u's units [lower ≤ 0 ≤ upper]
 
     /** @brief The same limits in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr PRLimits<U> as() const {
-        return PRLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>()};
+        return PRLimits<U>{.input = input.template as<U>(), .input_rate = input_rate.template as<U>(), .resonant = resonant.template as<U>()};
     }
+
+    /** @brief Each is a box (every end finite, no lower end above its upper one), and the resonant one holds 0. */
+    [[nodiscard]] constexpr bool valid() const { return input.valid() && input_rate.valid() && resonant.valid() && resonant.contains(T{0}); }
 };
 
 /**
@@ -290,8 +324,8 @@ private:
 
 namespace detail {
 
-/** @brief The options design::pr takes. */
-using pr_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::Harmonics>;
+/** @brief The options design::pr takes. An IntegralAction is an LQ design's: check_siso_options refuses it with its own message. */
+using pr_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::AntiWindup, kind::Harmonics>;
 
 /** @brief The resonators a PR design's options give: as many as a Harmonics lists, else 1. */
 template<typename... Opts>
@@ -316,46 +350,52 @@ template<size_t NH, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A proportional-resonant law from its gains, deployed at @p Ts
+ * @brief A proportional-resonant law from its linear law, deployed at @p Ts
  *
  * The scalar follows @p Ts, so a braced spec needs no template argument:
  * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, 1e-4)`. The options trail in any
  * order, at most one of each kind: InputLimits{.lower, .upper} (the command, one input),
- * InputRateLimits{.lower, .upper} (its move per tick) and Harmonics{{h, …}} (a bank at harmonics
- * of ω₀).
+ * InputRateLimits{.lower, .upper} (its move per tick), AntiWindup{.tracking_time, .limits} (how the
+ * resonant terms meet a clamp, and their sum's own limits) and Harmonics{{h, …}} (a bank at
+ * harmonics of ω₀).
  *
  * @code
- * // 50 Hz grid current regulator at 10 kHz, clamped to the bus
+ * // 50 Hz grid current regulator at 10 kHz, clamped to the bus, unwinding over 2 ms
  * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, 1e-4,
- *                                      design::InputLimits{.lower = {-400.0}, .upper = {400.0}});
+ *                                      design::InputLimits{.lower = {-400.0}, .upper = {400.0}},
+ *                                      design::AntiWindup{.tracking_time = 2e-3});
  * // The fundamental and the 5th and 7th line harmonics, Kᵢ/h at h·ω₀
  * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, 1e-4,
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
- * @param gains Kp and Kᵢ finite, ω₀ > 0, ω_c ≥ 0 (0 = ideal PR), tracking_time ≥ 0 (0 = the
- *              resonant terms hold against a clamp)
- * @param Ts    [s] The law's sample period (finite and positive)
- * @param opts  InputLimits, InputRateLimits, Harmonics
- * @return The design, for PRController or Law; refused, with zero gains, with invalid_sample_time
- *         for a Ts that is not finite and positive, and with invalid_parameter for a gain out of
- *         its domain, an order of 0, orders listed twice or out of increasing order, a resonance at
- *         or above Nyquist π/Ts, or a limit that is not a box
+ * @param spec Kp and Kᵢ finite, ω₀ > 0, ω_c ≥ 0 (0 = ideal PR)
+ * @param Ts   [s] The law's sample period (finite and positive)
+ * @param opts InputLimits, InputRateLimits, AntiWindup, Harmonics
+ * @return The design, for PRController or Law, its PRGains the spec's with the AntiWindup's tracking
+ *         time (0 without one); refused, with zero gains, with invalid_sample_time for a Ts that is
+ *         not finite and positive, and with invalid_parameter for a gain out of its domain, a
+ *         tracking time below 0 or not finite, an order of 0, orders listed twice or out of
+ *         increasing order, a resonance at or above Nyquist π/Ts, a limit that is not a box, or
+ *         resonant limits that do not hold 0
  */
 template<typename T = double, typename... Opts>
-[[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRGains<T>& gains, T Ts, const Opts&... opts) {
+[[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::check_siso_options<detail::pr_options, Opts...>();
     using Result = PRResult<T, detail::pr_resonators<Opts...>>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
+    const AntiWindup<T> windup = detail::anti_windup_of<T>(opts...); // T_t = 0 and unbounded without one
+
     Result out{
-        .gains = gains,
+        .gains = {.Kp = spec.Kp, .Ki = spec.Ki, .w0 = spec.w0, .wc = spec.wc, .tracking_time = windup.tracking_time},
         .harmonics = detail::pr_harmonics_of<Result::resonators>(opts...),
-        .limits = {.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...)},
+        .limits = {.input = detail::siso_input_limits_of<T>(opts...), .input_rate = detail::siso_input_rate_limits_of<T>(opts...), .resonant = windup.limits},
         .Ts = Ts,
     };
-    if (!out.limits.input.valid() || !out.limits.input_rate.valid() || !detail::pr_bank_coefficients(gains.Kp, gains.Ki, gains.w0, gains.wc, gains.tracking_time, Ts, out.harmonics)) {
+    const PRGains<T>& g = out.gains;
+    if (!out.limits.valid() || !detail::pr_bank_coefficients(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, out.harmonics)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     detail::set_status(out, DesignStatus::ok);
@@ -385,13 +425,14 @@ template<typename T = double, typename... Opts>
  * | track(u, e), track(u, r, y) | in place of each step while another source drives the plant |
  * | back_calculate(u_sat, u_ff) | a clamp after the law: the input the plant received |
  * | gains(), set_gains(g), set_frequency(w0) | the gains in force (design::PRGains); change them, or ω₀ alone, at run time |
- * | limits(), set_limits(lim) | the command's and its move's limits (design::PRLimits); change them at run time |
+ * | limits(), set_limits(lim) | the command's, its move's and the resonant terms' limits (design::PRLimits); change them at run time |
  * | resonant(), harmonics(), sample_time() | the resonant terms' sum in the last command; the orders; T_s |
  * | last_command(), valid(), reset() | the last command; whether the design ran; clear the resonators |
  *
- * A failed design, a T_s that is not positive, a gain out of its domain or a limit that is not a
- * box is refused at construction: ill-formed under constant evaluation (`constinit` deploy); at
- * run time it leaves the controller invalid (valid() false, output 0).
+ * A failed design, a T_s that is not positive, a gain out of its domain, a limit that is not a box
+ * or resonant limits that do not hold 0 are refused at construction: ill-formed under constant
+ * evaluation (`constinit` deploy); at run time it leaves the controller invalid (valid() false,
+ * output 0).
  *
  * The command's move from the last one is clamped into limits().input_rate, then the command into
  * limits().input. Against those clamps, and one reported with back_calculate, the resonators give
@@ -400,6 +441,12 @@ template<typename T = double, typename... Opts>
  * T_t, a share min(T_s/T_t, 1) of the excess: never more in all than the clamp cut off. The move is
  * from the law's share of the input applied last tick: its last command, u_sat − u_ff after a
  * back_calculate, or the u a track handed over from (0 after construction and reset).
+ *
+ * The resonant terms' sum is clamped into limits().resonant (AntiWindup::limits; unbounded by
+ * default) before the command is formed, as a PID's I term is into its integral limits: the
+ * resonators give back what the tick added, in the order listed, and the first one what is left,
+ * so the sum lands on the limit. It stays there after a back-calculation, a track and a
+ * set_limits, which clamps it at once.
  *
  * Gains, ω₀ and limits are tunable at run time and take effect at the next tick; each setter
  * refuses a value out of its domain and changes nothing. A retune keeps each resonator's output
@@ -439,25 +486,28 @@ public:
     constexpr PRController(const design::PRResult<U, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : PRController(result.template as<T>()) {}
 
-    /** @brief From a design result. Non-explicit for assign-from-design: `PRController<float> pr = design::pr(gains, Ts).as<float>();` */
+    /** @brief From a design result. Non-explicit for assign-from-design: `PRController<float> pr = design::pr(spec, Ts).as<float>();` */
     constexpr PRController(const design::PRResult<T, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate) {
+        : cmd_(result.limits.input, result.limits.input_rate),
+          res_lim_(result.limits.resonant) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!damp::finite_positive(result.Ts) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design::DesignStatus::invalid_sample_time);
         }
-        valid_ = result.success && damp::finite_positive(result.Ts) && cmd_.valid() && take(result.gains, result.Ts, result.harmonics);
+        valid_ = result.success && damp::finite_positive(result.Ts) && result.limits.valid() && take(result.gains, result.Ts, result.harmonics);
         if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain out of its domain, or a limit that is not a box
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a gain out of its domain, a limit that is not a box, or resonant limits without 0
         }
     }
 
     /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>::Constant's gains, onto members). */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit PRController(const PRController<U, NH, G>& o) : cmd_(o.cmd_) {
+    constexpr explicit PRController(const PRController<U, NH, G>& o)
+        : cmd_(o.cmd_),
+          res_lim_(o.res_lim_.template as<T>()) {
         for (size_t i = 0; i < NH; ++i) {
             res_[i] = detail::PRResonator<T>(o.res_[i]);
         }
@@ -467,7 +517,11 @@ public:
     /** @brief False when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief One tick on the error @p e = r − y: Kp·e plus the resonant terms, its move clamped into limits().input_rate, then into limits().input (0 if invalid). */
+    /**
+     * @brief One tick on the error @p e = r − y: Kp·e plus the resonant terms, their sum clamped into
+     *        limits().resonant, the command's move into limits().input_rate, then the command into
+     *        limits().input (0 if invalid)
+     */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
             return T{0};
@@ -476,6 +530,7 @@ public:
         for (size_t i = 0; i < NH; ++i) {
             u += res_[i](e, k_.res[i]);
         }
+        u += bound_resonant();
         const T out = cmd_.emit(u);
         wind_back(out - u);
         return out;
@@ -489,9 +544,10 @@ public:
      *
      * The resonators run on e, so their input memory is current, then the first one's output is
      * shifted so that this tick's command, Kp·e plus the resonant terms, is u clamped into the input
-     * limits: the resonant memory is the applied input's history less the proportional term. @p u
-     * is recorded as the command applied, so a back_calculate of it finds no excess, and the first
-     * step's move is from it.
+     * limits: the resonant memory is the applied input's history less the proportional term. The
+     * resonant limits then clamp that memory, which leaves the command short of u by what they took,
+     * as a PID's integral limits do. @p u is recorded as the command applied, so a back_calculate of
+     * it finds no excess, and the first step's move is from it.
      *
      * A resonator holds no constant (it has zeros at z = ±1), so this is not a preload of the next
      * command: the step after a track continues from that memory. For a u at the resonance, the
@@ -509,6 +565,7 @@ public:
         }
         if (k_.Ki != T{0}) {
             res_[0].shift_last_output(cmd_.saturate(u) - v);
+            static_cast<void>(bound_resonant());
         }
         cmd_.hand_over(u);
     }
@@ -589,14 +646,25 @@ public:
     }
 
     /** @brief The limits in force: the design's, or the last set_limits. */
-    [[nodiscard]] constexpr design::PRLimits<T> limits() const { return design::PRLimits<T>{.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
+    [[nodiscard]] constexpr design::PRLimits<T> limits() const {
+        return design::PRLimits<T>{.input = cmd_.input(), .input_rate = cmd_.input_rate(), .resonant = res_lim_};
+    }
 
     /**
      * @brief Change the limits at run time; the next tick clamps into them
      *
-     * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one.
+     * The resonant terms' sum is clamped into the new resonant limits at once. Refused (false,
+     * nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or the
+     * resonant limits do not hold 0.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim) {
+        if (!lim.valid() || !cmd_.set(lim.input, lim.input_rate)) {
+            return false;
+        }
+        res_lim_ = lim.resonant;
+        static_cast<void>(bound_resonant());
+        return true;
+    }
 
     /** @brief The resonant terms' sum in the last command (u's units): the resonators' most recent outputs. */
     [[nodiscard]] constexpr T resonant() const {
@@ -635,7 +703,11 @@ private:
         }
     }
 
-    /** @brief Take a clamp's @p excess (u_sat − u_asked) back from the resonators in turn, each from what is left: hold (tracking_time = 0) or a share min(T_s/T_t, 1). */
+    /**
+     * @brief Take a clamp's @p excess (u_sat − u_asked) back from the resonators in turn, each from
+     *        what is left: hold (tracking_time = 0) or a share min(T_s/T_t, 1); then the resonant
+     *        limits, which win, as a PID's integral limits do
+     */
     constexpr void wind_back(T excess) {
         for (size_t i = 0; i < NH; ++i) {
             if (k_.tracking_time == T{0}) {
@@ -646,11 +718,39 @@ private:
                 excess -= shift;
             }
         }
+        static_cast<void>(bound_resonant());
+    }
+
+    /**
+     * @brief Clamp the resonant terms' sum into limits().resonant: the resonators give back what the
+     *        tick added, in the order listed, as against the command's clamp, and the first one what
+     *        is left, so the sum lands on the limit
+     *
+     * Each tick, back-calculation and track ends with the sum inside the limits, so what moved it
+     * out since covers the excess, and the first resonator takes the rest only when set_limits
+     * moves the limits past the sum, or a rounding's worth. The sum enters u with unit gain, as a
+     * PID's I term does.
+     *
+     * @return How far the sum moved: 0 inside the limits
+     */
+    constexpr T bound_resonant() {
+        const T sum = resonant();
+        if (res_lim_.contains(sum)) {
+            return T{0};
+        }
+        const T excess = res_lim_.saturate(sum) - sum;
+        T       left = excess;
+        for (size_t i = 0; i < NH; ++i) {
+            left -= res_[i].hold_against_clamp(left);
+        }
+        res_[0].shift_last_output(left);
+        return excess;
     }
 
     damp::array<detail::PRResonator<T>, NH> res_{};        ///< One resonant section's memory per harmonic
     [[no_unique_address]] GainSet           k_{};          ///< The gains, harmonics, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>::Constant
     detail::SisoCommand<T>                  cmd_{};        ///< The command's limits and its move's, the last command step() returned or track() recorded, and the next move's base
+    Bounds<1, T>                            res_lim_{};    ///< The resonant terms' sum's limits, in u's units (AntiWindup::limits; unbounded by default)
     bool                                    valid_{false}; ///< False when built from a design it refuses: step() returns 0
 };
 

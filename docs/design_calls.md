@@ -93,7 +93,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `InputRateLimits` | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  | ✓ |
 | `DerivativeFilter` | ✓ |  |  |  |  |  |  |  | ✓ |
 | `SetpointWeights` | ✓ |  |  |  |  |  |  |  | ✓ |
-| `AntiWindup` | ✓ |  |  |  |  |  |  |  | ✓ |
+| `AntiWindup` | ✓ | ✓ |  |  |  |  |  |  | ✓ |
 | `Harmonics` |  | ✓ |  |  |  |  |  |  |  |
 <!-- /option-matrix -->
 
@@ -182,7 +182,7 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `RecursiveArrival` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) | none | Kind `kind::ArrivalCost` |
 | `DerivativeFilter<T>` | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp) | `T Tf` (0: unfiltered) [s] | Finite ≥ 0, else `invalid_parameter` |
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
-| `AntiWindup<T>` | same | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the I term in u's units | tracking_time finite ≥ 0; limits a box. Else `invalid_parameter` |
+| `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -243,7 +243,7 @@ static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
 | `SetpointWeights{.b, .c}` | u = Kp(b·r − y) + I + K_d d/dt(c·r − y). Replaces PolePlacement's c = 0; LoopShape raises ωc to keep the 1-DOF bandwidth | Not finite → `invalid_parameter` |
 | `AntiWindup{.tracking_time, .limits}` | T_t > 0: back-calculation, min(T_s/T_t, 1) of the clamp's excess per tick; 0: conditional integration. `.limits` clamps the I term (`PIDLimits::integral`) | See above |
 
-`IntegralAction` does not compile here ("A PID's integral is its I term…"). With `Parallel` or `Standard`, a rule among the options does not compile.
+`IntegralAction` does not compile here ("This law's memory is a term of its command…"). With `Parallel` or `Standard`, a rule among the options does not compile.
 
 #### Output
 
@@ -271,12 +271,12 @@ Refusals beyond the inputs: a gain not finite, or a per-tick coefficient (Kᵢ·
 [controllers/pr.hpp](../inc/damp/controllers/pr.hpp)
 
 ```cpp
-design::pr(const PRGains<T>& gains, T Ts, opts...); // → PRResult<T, NH>, NH the Harmonics' count, else 1
+design::pr(const PRSpec<T>& spec, T Ts, opts...); // → PRResult<T, NH>, NH the Harmonics' count, else 1
 ```
 
 ```cpp
 constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, 1e-4,
-                                     design::InputLimits{.lower = {-400.0}, .upper = {400.0}});
+                                     design::InputLimits{.lower = {-400.0}, .upper = {400.0}}, design::AntiWindup{.tracking_time = 2e-3});
 constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 ```
 
@@ -284,11 +284,10 @@ constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0
 
 | Parameter | Type | Meaning, units | Required | Constraints → refusal |
 | --- | --- | --- | --- | --- |
-| `gains.Kp` | `T` | Proportional gain | ✓ | Finite → `invalid_parameter` |
-| `gains.Ki` | `T` | Resonant gain at ω₀ | ✓ | Finite |
-| `gains.w0` | `T` | [rad/s] Resonant frequency (the fundamental in a bank) | ✓ | > 0; h·ω₀·Ts < π for each harmonic h |
-| `gains.wc` | `T` | [rad/s] Resonant bandwidth (0: ideal PR) | | ≥ 0 |
-| `gains.tracking_time` | `T` | [s] Back-calculation T_t (0: the resonant terms hold) | | ≥ 0 |
+| `spec.Kp` | `T` | Proportional gain | ✓ | Finite → `invalid_parameter` |
+| `spec.Ki` | `T` | Resonant gain at ω₀ | ✓ | Finite |
+| `spec.w0` | `T` | [rad/s] Resonant frequency (the fundamental in a bank) | ✓ | > 0; h·ω₀·Ts < π for each harmonic h |
+| `spec.wc` | `T` | [rad/s] Resonant bandwidth (0: ideal PR) | | ≥ 0 |
 | `Ts` | `T` | [s] | ✓ | Finite > 0 → `invalid_sample_time` |
 
 Coefficients not finite → `invalid_parameter`.
@@ -299,11 +298,12 @@ Coefficients not finite → `invalid_parameter`.
 | --- | --- | --- |
 | `InputLimits` | `PRLimits::input` | One input (compile); not a box → `invalid_parameter` |
 | `InputRateLimits` | `PRLimits::input_rate`: the command's move per tick; the resonators hold against it | As `InputLimits` |
+| `AntiWindup{.tracking_time, .limits}` | T_t > 0 (`PRGains::tracking_time`): back-calculation, min(T_s/T_t, 1) of a clamp's excess per tick; 0: the resonant terms hold. `.limits` clamps the resonant terms' sum, in u's units (`PRLimits::resonant`) | T_t not finite or < 0, `.limits` not a box or without 0 → `invalid_parameter` |
 | `Harmonics{{h…}}` | A bank of resonators at h·ω₀, sizing NH | Order 0 or h·ω₀·Ts ≥ π → `invalid_parameter` |
 
 #### Output
 
-`PRResult<T = double, size_t NH = 1>`: `PRGains<T> gains`, `array<size_t, NH> harmonics` ({1} without `Harmonics`), `PRLimits<T> limits{Bounds<1> input, Bounds<1> input_rate}`, `T Ts`, `success`, `status`; `operator bool`, `.as<U>()`, `resonator(i)`, `to_ss()`, `to_tf()`, `to_discrete_ss()` (Tustin, pre-warped). `static constexpr size_t resonators = NH`.
+`PRResult<T = double, size_t NH = 1>`: `PRGains<T> gains{Kp, Ki, w0, wc, tracking_time}` (the spec's, and the `AntiWindup`'s T_t, 0 without one), `array<size_t, NH> harmonics` ({1} without `Harmonics`), `PRLimits<T> limits{Bounds<1> input, Bounds<1> input_rate, Bounds<1> resonant}`, `T Ts`, `success`, `status`; `operator bool`, `.as<U>()`, `resonator(i)`, `to_ss()`, `to_tf()`, `to_discrete_ss()` (Tustin, pre-warped). `static constexpr size_t resonators = NH`.
 
 #### Runtime
 
@@ -311,7 +311,7 @@ Coefficients not finite → `invalid_parameter`.
 
 - Ticks: `step(e)`, `step(r, y)`; `track(u, e)`, `track(u, r, y)`; `back_calculate(u_sat, u_ff = 0)`.
 - State: `last_command()`, `resonant()`, `harmonics()`, `sample_time()`, `valid()`, `reset()`.
-- Tuning: `gains()`, `set_gains(g)`, `set_frequency(w0)`, `limits()`, `set_limits(lim)`.
+- Tuning: `gains()`, `set_gains(g)` (`PRGains`, its `tracking_time` too), `set_frequency(w0)`, `limits()`, `set_limits(lim)`.
 
 `Law` spellings as the SISO row; `::Constant` has no `set_gains` and no `set_frequency`.
 

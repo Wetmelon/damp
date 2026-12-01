@@ -224,7 +224,7 @@ TEST_SUITE("harmonic_suppression") {
     TEST_CASE("the fold: a bank is Kp·e plus a single-resonator PR at each harmonic, Ki/h at h·ω₀") {
         const double            w0 = 2.0 * pi * 50.0;
         const double            Ts = 1.0 / 10000.0;
-        const auto              gains = design::PRGains<double>{.Kp = 0.8, .Ki = 120.0, .w0 = w0, .wc = 6.0};
+        const auto              gains = design::PRSpec<double>{.Kp = 0.8, .Ki = 120.0, .w0 = w0, .wc = 6.0};
         PRController<double, 3> bank(design::pr(gains, Ts, design::Harmonics{{1, 5, 7}}));
         PRController<double>    first(design::pr(gains, Ts));                                                     // Kp and the fundamental
         PRController<double>    fifth(design::pr({.Kp = 0.0, .Ki = 120.0 / 5.0, .w0 = 5.0 * w0, .wc = 6.0}, Ts)); // the 5th alone

@@ -206,7 +206,7 @@ the repo root.
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
   `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
   on the I term in u's units, from `AntiWindup`), and one per SISO family (`input`,
-  `input_rate`; ESC's `input`, `operating_point`). The MHE reads and
+  `input_rate`; PR's `resonant`, its resonant sum in u's units, from `AntiWindup` too; ESC's `input`, `operating_point`). The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
   its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
   its `disturbance` those of d̂, hard rows of the window. Laws with gains a user retunes take them with `gains()` /
