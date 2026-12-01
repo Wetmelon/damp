@@ -116,7 +116,8 @@ the repo root.
   `fn(plant, Ts, config, …, InputDelay<N>{θ})`, and design on that model, the
   cost and the noise discretized exactly; a measured-state law holds the delay
   states (`update` takes the plant state), a filter carries them (an `MHE`
-  holds them and its window reads them as inputs). `observer` (and `kalman`) and
+  holds them and its window reads them as inputs, or estimates them when an
+  `InputDisturbance` rides u through them). `observer` (and `kalman`) and
   `mhe`, and a `state_feedback` or `mpc` with a filter (a `KalmanNoise`,
   `ObserverPoles` or `ObserverGain`), take `OutputDelay<M>{θ}` the same way: the filter carries
   the late readings' delay states, the gain and the QP read none of them. Many
@@ -199,7 +200,8 @@ the repo root.
   `input_rate`, …, `disturbance`), `design::PIDLimits` (`input`, `integral`, on the
   I term in u's units, from `AntiWindup`), and one per SISO family. The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
-  its `StateLimits` lists. Laws with gains a user retunes take them with `gains()` /
+  its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
+  its `disturbance` those of d̂, hard rows of the window. Laws with gains a user retunes take them with `gains()` /
   `set_gains(g)`. `Cascade` and `SmithPredictor` forward to the law they hold, and
   `SwitchedController` sets every law's. The
   tick returns a command inside its limits, and with nothing else set the law's

@@ -102,8 +102,8 @@ template<typename Kind, typename... Opts>
     static_assert(option_count<Kind, Opts...> > 0, "the<Kind>(opts...) reads an option the call holds: test option_count<Kind, Opts...> first.");
     const option_t<Kind, void, Opts...>* found = nullptr;
     ([&] {
-        if constexpr (OptionOf<Opts, Kind>) {
-            found = (found == nullptr) ? &opts : found;
+        if constexpr (damp::is_same_v<damp::remove_cvref_t<Opts>, option_t<Kind, void, Opts...>>) {
+            found = (found == nullptr) ? &opts : found; // the first's type: a second of another type is at_most_one's to refuse, not a second error here
         }
     }(), ...);
     return *found;
@@ -178,6 +178,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::TrackedOutputs>) {
         static_assert(N <= 1, "One TrackedOutputs lists every output the target holds at r: TrackedOutputs{{i, ...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::Disturbance>) {
+        static_assert(N <= 1, "One disturbance model: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance{.Bd = ..., .Cd = ...}, a column per disturbance.");
     } else if constexpr (damp::is_same_v<Kind, kind::MeasuredDisturbance>) {
         static_assert(N <= 1, "One MeasuredDisturbance carries every measured input: MeasuredDisturbance{.Bd = Bd}, a column of Bd per input.");
     } else if constexpr (damp::is_same_v<Kind, kind::DerivativeFilter>) {

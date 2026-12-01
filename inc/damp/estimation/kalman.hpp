@@ -652,6 +652,110 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
 }
 
 /**
+ * @brief The model and the noise of the Kalman design on [x; d]: the filter's model (the plant, its
+ *        delay states when @p delay has any, then the ND disturbance states of @p spec), in the
+ *        plant's own time domain (@p D plant) or sampled at @p Ts, and the process noise on it, d's
+ *        random walk with it: what kalman_design() designs the filter on, and design::mhe its
+ *        window, as sampled_filter_model() is without a disturbance.
+ *
+ * On a discrete plant the process noise enters through G and d's walk through I on d (G on
+ * [x; d] is [G 0; 0 I], the noise blkdiag(Q, Q_d)). On a continuous one it is one period of
+ * ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included), on a late reading what the plant
+ * and d moved up to when it was taken (late_reading_noise), so G on the model is I.
+ *
+ * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts or the delay,
+ *         bad_weights for an entry that is not finite, not_detectable when the augment is not
+ *         (augment_detectable), bad_weights for a walk of d that is not positive definite (a d
+ *         that never moves, whose mode the filter DARE cannot stabilize; an MHE's window, which
+ *         regularizes its noise, would hold d̂ fixed), invalid_parameter for a late reading's delay
+ *         it cannot split
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, typename Delay = NoDelay>
+[[nodiscard]] constexpr auto disturbance_filter_model(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        Ts,
+    const KalmanNoise<NW, NV, T, ND>&        noise,
+    const Spec&                              spec,
+    const Delay&                             delay = Delay{}
+) {
+    static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
+    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
+    constexpr size_t NXK = NXE + ND;
+    constexpr size_t NWK = (D == Domain::plant) ? (NW + ND) : NXK;
+    using Model = FilterModel<NXK, NU, NY, T, NWK, NV>;
+    const auto m = sampled_model(sys, Ts, D, delay);
+    if (m.status != DesignStatus::ok) {
+        return Model{.status = m.status};
+    }
+    if (!finite_filter_model(m.law, noise.process, noise.measurement)) {
+        return Model{.status = DesignStatus::bad_weights}; // before the detectability test reads C
+    }
+    const auto given = disturbance_channels(spec, sys, m.law, Ts);
+    const auto ch = on_late_readings(spec, given, sys, Ts, delay); // d on a late reading as it was when taken
+    if (!augment_detectable(m.law.A, m.law.C, ch.Bd, ch.Cd)) {
+        return Model{.status = DesignStatus::not_detectable};
+    }
+    if (!mat::all_of(noise.disturbance, [](T v) { return damp::isfinite(v); }) || !mat::cholesky(noise.disturbance)) {
+        return Model{.status = DesignStatus::bad_weights}; // a d with no walk: its mode on the unit circle unexcited, which no filter learns
+    }
+    auto                aug = disturbance_augment<NWK>(m.law, ch.Bd, ch.Cd, (D == Domain::plant) ? sys.Ts : Ts);
+    Matrix<NWK, NWK, T> Q{};
+    if constexpr (D == Domain::plant) {
+        //! The process noise through G, the disturbance's random walk on d
+        aug.G.template block<NXE, NW>(0, 0) = m.law.G;
+        aug.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
+        Q.template block<NW, NW>(0, 0) = noise.process;
+        Q.template block<ND, ND>(NW, NW) = noise.disturbance;
+    } else {
+        //! One period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan): the walk of d moves x within
+        //! the period.
+        constexpr size_t            NA = NX + ND;
+        Matrix<NA, NA, T>           Ac{};
+        Matrix<NA, NW + ND, T>      Gc{};
+        Matrix<NW + ND, NW + ND, T> Qc{};
+        Ac.template block<NX, NX>(0, 0) = sys.A;
+        Ac.template block<NX, ND>(0, NX) = ch.Bd_c;
+        Gc.template block<NX, NW>(0, 0) = sys.G;
+        Gc.template block<ND, ND>(NX, NW) = Matrix<ND, ND, T>::identity();
+        Qc.template block<NW, NW>(0, 0) = noise.process;
+        Qc.template block<ND, ND>(NW, NW) = noise.disturbance;
+        const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
+        if (!Qd) {
+            return Model{.status = DesignStatus::bad_weights}; // a non-finite noise or channel entry
+        }
+        aug.G = Matrix<NXK, NXK, T>::identity();
+        for (size_t i = 0; i < NA; ++i) {
+            for (size_t j = 0; j < NA; ++j) {
+                Q((i < NX) ? i : (i - NX + NXE), (j < NX) ? j : (j - NX + NXE)) = (*Qd)(i, j);
+            }
+        }
+        if constexpr (output_delay_states<Delay> > 0) {
+            //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
+            //! readings on x, and on d through C_d where d is held (an InputDisturbance's rides u).
+            const auto outputs = ::damp::detail::channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
+            if (!outputs) {
+                return Model{.status = DesignStatus::invalid_parameter};
+            }
+            Matrix<NY, NA, T> R{};
+            R.template block<NY, NX>(0, 0) = sys.C;
+            if constexpr (held_on_late_readings<Spec, Delay>) {
+                R.template block<NY, ND>(0, NX) = given.Cd;
+            }
+            damp::array<size_t, NA> row{};
+            for (size_t i = 0; i < NA; ++i) {
+                row[i] = (i < NX) ? i : (i - NX + NXE);
+            }
+            const auto Ql = late_reading_noise<NXK>(Ac, Gc, Qc, R, *outputs, Ts, row, NX + (input_delay_states<Delay> * NU));
+            if (!Ql) {
+                return Model{.status = DesignStatus::bad_weights};
+            }
+            Q = *Ql;
+        }
+    }
+    return Model{.sys = aug, .noise = {.process = Q, .measurement = noise.measurement}};
+}
+
+/**
  * @brief The Kalman design, plain or on [x; d]: the filter's model (the plant, its input delay states
  *        when @p delay is an InputDelay, then the disturbance), in the plant's own time domain
  *        (@p D plant) or sampled at @p Ts.
@@ -664,8 +768,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Spec&                              spec,
     const Delay&                             delay = Delay{}
 ) {
-    constexpr size_t NXE = NX + delay_states<Delay, NU, NY>;
-    constexpr size_t NXK = NXE + ND;
     if constexpr (ND == 0) {
         static_cast<void>(spec);
         if constexpr (D == Domain::plant) {
@@ -675,76 +777,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return kalman_sampled(sys, Ts, noise, delay);
         }
     } else {
-        static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
-        constexpr size_t NWK = (D == Domain::plant) ? (NW + ND) : NXK;
-        using Result = KalmanResult<NXK, NU, NY, T, NWK, NV, ND>;
-        const auto m = sampled_model(sys, Ts, D, delay);
+        const auto m = disturbance_filter_model<D>(sys, Ts, noise, spec, delay);
+        using Result = decltype(with_disturbance_states<ND>(kalman_plain(m.sys, m.noise)));
         if (m.status != DesignStatus::ok) {
             return refused<Result>(m.status);
         }
-        if (!finite_filter_model(m.law, noise.process, noise.measurement)) {
-            return refused<Result>(DesignStatus::bad_weights); // before the detectability test reads C
-        }
-        const auto given = disturbance_channels(spec, sys, m.law, Ts);
-        const auto ch = on_late_readings(spec, given, sys, Ts, delay); // d on a late reading as it was when taken
-        if (!augment_detectable(m.law.A, m.law.C, ch.Bd, ch.Cd)) {
-            return refused<Result>(DesignStatus::not_detectable);
-        }
-        auto                aug = disturbance_augment<NWK>(m.law, ch.Bd, ch.Cd, (D == Domain::plant) ? sys.Ts : Ts);
-        Matrix<NWK, NWK, T> Q{};
-        if constexpr (D == Domain::plant) {
-            //! The process noise through G, the disturbance's random walk on d
-            aug.G.template block<NXE, NW>(0, 0) = m.law.G;
-            aug.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
-            Q.template block<NW, NW>(0, 0) = noise.process;
-            Q.template block<ND, ND>(NW, NW) = noise.disturbance;
-        } else {
-            //! One period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan): the walk of d moves x within
-            //! the period.
-            constexpr size_t            NA = NX + ND;
-            Matrix<NA, NA, T>           Ac{};
-            Matrix<NA, NW + ND, T>      Gc{};
-            Matrix<NW + ND, NW + ND, T> Qc{};
-            Ac.template block<NX, NX>(0, 0) = sys.A;
-            Ac.template block<NX, ND>(0, NX) = ch.Bd_c;
-            Gc.template block<NX, NW>(0, 0) = sys.G;
-            Gc.template block<ND, ND>(NX, NW) = Matrix<ND, ND, T>::identity();
-            Qc.template block<NW, NW>(0, 0) = noise.process;
-            Qc.template block<ND, ND>(NW, NW) = noise.disturbance;
-            const auto Qd = discretize_process_noise(Ac, Gc, Qc, Ts);
-            if (!Qd) {
-                return refused<Result>(DesignStatus::bad_weights); // a non-finite noise or channel entry
-            }
-            aug.G = Matrix<NXK, NXK, T>::identity();
-            for (size_t i = 0; i < NA; ++i) {
-                for (size_t j = 0; j < NA; ++j) {
-                    Q((i < NX) ? i : (i - NX + NXE), (j < NX) ? j : (j - NX + NXE)) = (*Qd)(i, j);
-                }
-            }
-            if constexpr (output_delay_states<Delay> > 0) {
-                //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
-                //! readings on x, and on d through C_d where d is held (an InputDisturbance's rides u).
-                const auto outputs = ::damp::detail::channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
-                if (!outputs) {
-                    return refused<Result>(DesignStatus::invalid_parameter);
-                }
-                Matrix<NY, NA, T> R{};
-                R.template block<NY, NX>(0, 0) = sys.C;
-                if constexpr (held_on_late_readings<Spec, Delay>) {
-                    R.template block<NY, ND>(0, NX) = given.Cd;
-                }
-                damp::array<size_t, NA> row{};
-                for (size_t i = 0; i < NA; ++i) {
-                    row[i] = (i < NX) ? i : (i - NX + NXE);
-                }
-                const auto Ql = late_reading_noise<NXK>(Ac, Gc, Qc, R, *outputs, Ts, row, NX + (input_delay_states<Delay> * NU));
-                if (!Ql) {
-                    return refused<Result>(DesignStatus::bad_weights);
-                }
-                Q = *Ql;
-            }
-        }
-        return with_disturbance_states<ND>(kalman_plain(aug, KalmanNoise<NWK, NV, T>{.process = Q, .measurement = noise.measurement}));
+        return with_disturbance_states<ND>(kalman_plain(m.sys, m.noise));
     }
 }
 
