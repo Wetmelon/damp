@@ -67,18 +67,23 @@ struct InputLimits {
 
 /**
  * @struct InputRateLimits
- * @brief The limits on a law's move Δu = u_k − u_{k−1} per period, per input: among
+ * @brief The limits on a law's rate u̇, per input, in the input's units per second: among
  *        design::state_feedback's, design::mpc's and the SISO designs' options
  *
- * In the input's units per period, as MATLAB®'s RateMin/RateMax are (a SlewLimiter's rates are
- * per second): `InputRateLimits{.lower = {-0.2}, .upper = {0.2}}` moves one input at most 0.2 a
- * tick either way. It deduces as InputLimits does, and an end left out is unbounded.
+ * A rate, as the designs' weights and noise densities are continuous and a SlewLimiter's rates
+ * are: `InputRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input move at most 20 a second
+ * either way. Each runtime bounds one tick's move Δu = u_k − u_{k−1} by it over the tick's period,
+ * Δu ∈ [lower, upper]·T_s on a fixed-rate tick and [lower, upper]·dt on a
+ * PIDController::step(r, y, dt) (detail::move_bound): at T_s = 0.01 s that example moves at most 0.2
+ * a tick. It deduces as InputLimits does, and an end left out is unbounded over any period: an
+ * end at or past max()/4, or one whose product with the period would reach it, stays unbounded,
+ * and no product overflows.
  *
  * | Design | What the limits are |
  * | --- | --- |
- * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | a clamp on the command's move: each tick the command is clamped into u_prev + [lower, upper] and the InputLimits, u_prev the law's share of the input applied last tick (back_calculate's u_sat − u_ff, else the last command); the law's memory holds against that clamp as against the InputLimits' |
- * | design::mpc (MPC, OFMPC) | hard rows on Δu over the control horizon, so the plan is one a slew-limited actuator can make, and a clamp on the applied move |
- * | design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input) | the same clamp as an LQ law's, per tick (step(r, y, dt) too), u_prev the law's last command, back_calculate's u_sat − u_ff or track's u (detail::SisoCommand); the memory holds against it as against the InputLimits' (the integral, resonators, last section, ESO or integral state; the Smith predictor's primary, its models on the clamped command) |
+ * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | a clamp on the command's move: each tick the command is clamped into u_prev + [lower, upper]·T_s and the InputLimits, u_prev the law's share of the input applied last tick (back_calculate's u_sat − u_ff, else the last command); the law's memory holds against that clamp as against the InputLimits' |
+ * | design::mpc (MPC, OFMPC) | hard rows Δu ∈ [lower, upper]·T_s over the control horizon, so the plan is one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the rows the same way |
+ * | design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input) | the same clamp as an LQ law's, over T_s, or over dt on step(r, y, dt), u_prev the law's last command, back_calculate's u_sat − u_ff or track's u (detail::SisoCommand); the memory holds against it as against the InputLimits' (the integral, resonators, last section, ESO or integral state; the Smith predictor's primary, its models on the clamped command) |
  *
  * design::esc refuses it: the extremum-seeking input is an operating point plus a dither, which a
  * move limit would clip, and with it the ripple the gradient is demodulated from. design::repetitive
@@ -87,25 +92,26 @@ struct InputLimits {
  * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
  * MPCWeights::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
- * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate). A SISO law holds its move
- * limit always, unbounded without one, as it does its InputLimits: two comparisons a tick, and
- * the box and u_prev in RAM (PIDLimits::input_rate, PRLimits::input_rate, …). Every design refuses
- * an end that is NaN or ±Inf, or a lower end above its upper one, with
- * DesignStatus::invalid_parameter.
+ * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate), in the same units per
+ * second, which limits() reads back. A SISO law holds its move limit always, unbounded without
+ * one, as it does its InputLimits: a product and two comparisons a tick, and the box and u_prev in
+ * RAM (PIDLimits::input_rate, PRLimits::input_rate, …). Every design refuses an end that is NaN or
+ * ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and so does
+ * every set_limits.
  *
  * Where u_prev sits outside the InputLimits (after a limit change), the two boxes do not meet and
  * the InputLimits win: the command is their end nearest the move's box, as the MPC's clamp gives. After construction and reset() u_prev is 0, as an MPC's held input is, until
  * back_calculate records another (a bumpless takeover).
  *
  * @note Mirrors the MATLAB® mpc object's ManipulatedVariables RateMin/RateMax, hard as they are by
- *       default.
+ *       default. Those are per sample period: a RateMax of r there is r/T_s here.
  */
 template<size_t NU = 1, typename T = double>
 struct InputRateLimits {
     static constexpr size_t inputs = NU;             ///< The inputs whose move it bounds
     using option_kind = kind::InputRateLimits;       ///< Its kind of design option
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest move per period, per input (left out: unbounded, detail::end_left_out)
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest move per period, per input (left out: unbounded, detail::end_left_out)
+    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest rate per input, in its units per second (left out: unbounded, detail::end_left_out)
+    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest rate per input, in its units per second (left out: unbounded, detail::end_left_out)
 };
 
 /**
@@ -127,7 +133,7 @@ struct InputRateLimits {
 template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t ND = 0, size_t NDU = 0>
 struct StateFeedbackLimits {
     Bounds<NU, T>                           input{};       ///< Limits on the command (InputLimits)
-    Bounds<NDU, T>                          input_rate{};  ///< Limits on the command's move per period (InputRateLimits; NDU > 0)
+    Bounds<NDU, T>                          input_rate{};  ///< Limits on the command's rate, per second (InputRateLimits; NDU > 0)
     Bounds<NI, T>                           integral{};    ///< Limits on the integrators ξ (IntegralAction::limits; NI > 0)
     ::damp::detail::DemandTerms<NX + NI, T> demand{};      ///< A limit on what the outer terms ask of one state (a DemandLimit; default off)
     Bounds<ND, T>                           disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)

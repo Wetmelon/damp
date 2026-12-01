@@ -45,10 +45,10 @@ namespace damp {
  * of the last tick that went out uncut: back_calculate of it. Its memory holds as against a clamp
  * of its own (an outer PI's integral gives back what each tick added past it), where it ran on for
  * as long as the inner loop could not follow and overshot when it could. The inner law's output
- * limit is its limits().input, and its move limit its limits().input_rate, a move from the input
- * applied last tick (the last command, u_sat − u_ff after a back_calculate, the u of a track)
- * that reaches either end, to a few ulps; an inner law without limits() tells only through
- * back_calculate.
+ * limit is its limits().input, and its move limit its limits().input_rate times its sample_time(),
+ * a move from the input applied last tick (the last command, u_sat − u_ff after a back_calculate,
+ * the u of a track) that reaches either end, to a few ulps; an inner law without limits() tells
+ * only through back_calculate.
  *
  * | Member | What it is |
  * | --- | --- |
@@ -111,7 +111,8 @@ public:
             }
         }
         if constexpr (requires { inner_.limits().input_rate.lower(0); }) {
-            if (!cut_ && on_move_limit(inner_.limits().input_rate, from)) {
+            static_assert(requires(const Inner& in) { in.sample_time(); }, "A move limit is a rate per second: the Cascade reads the inner law's move over its sample_time().");
+            if (!cut_ && on_move_limit(detail::move_box(inner_.limits().input_rate, static_cast<T>(inner_.sample_time())), from)) {
                 hold_outer(); // the inner command's move is on its limit
             }
         }
@@ -195,11 +196,11 @@ private:
         outer_.back_calculate(r_held_, T{0});
     }
 
-    /** @brief Whether this tick's command moved from @p from to an end of the move limit @p rate, to a few ulps: an unbounded end, ±max(), is never reached. */
-    [[nodiscard]] constexpr bool on_move_limit(const Bounds<1, T>& rate, T from) const {
+    /** @brief Whether this tick's command moved from @p from to an end of the tick's move box @p moves (the inner law's rate times its T_s), to a few ulps: an unbounded end, ±max(), is never reached. */
+    [[nodiscard]] constexpr bool on_move_limit(const Bounds<1, T>& moves, T from) const {
         const T move = u_cmd_ - from;
         const T tol = T{4} * eps<T>() * (damp::abs(u_cmd_) + damp::abs(from));
-        return move >= rate.upper(0) - tol || move <= rate.lower(0) + tol;
+        return move >= moves.upper(0) - tol || move <= moves.lower(0) + tol;
     }
 
     /** @brief Whether @p law runs: its valid(), or true for a law without one. */
@@ -246,7 +247,7 @@ enum class SwitchMode : uint8_t {
 template<typename T = float>
 struct SwitchedLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>

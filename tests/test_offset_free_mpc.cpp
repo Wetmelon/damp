@@ -386,7 +386,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
     //! ended Degenerate on 18 of the 600 ticks from 1.5 and on 22 from 5: a row met through the
     //! slack alone lies at a sine of 2·10⁻⁴ from the active normals (qp.hpp).
     design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
     const auto                 art = offset_free<30, 10>(move_weight(0.01), limits, kUnitNoise, moves, design::OutputLimits{.outputs = {0}, .lower = {-0.5}, .upper = {0.5}});
     REQUIRE(art.success);
     constexpr double load = 0.3; // unknown to the controller
@@ -540,7 +540,7 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
 TEST_CASE("offset-free MPC with a general disturbance model honours the input and rate limits") {
     const CompliantDrive       plant;
     design::InputLimits<1>     limits{.lower = {-1.0}, .upper = {1.0}};
-    design::InputRateLimits<1> moves{.lower = {-0.05}, .upper = {0.05}};
+    design::InputRateLimits<1> moves{.lower = {-0.05 / CompliantDrive::Ts}, .upper = {0.05 / CompliantDrive::Ts}}; // 0.05 a tick
     const auto                 art = design::mpc<40, 8>(plant.sys, load_weights(), limits, moves, drive_noise(), load_force_model(plant));
     REQUIRE(art.success);
 
@@ -567,7 +567,7 @@ TEST_CASE("offset-free MPC with a general disturbance model honours the input an
 TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like the active-set default") {
     // A held input of 2.0 outside |u| <= 0.5, which |Δu| <= 0.1 cannot reach in one move.
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.1}, .upper = {0.1}};
+    design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
     const auto                 art = offset_free<15, 5>(move_weight(0.05), limits, kUnitNoise, moves, design::QPIterations{20000});
     REQUIRE(art.success);
 

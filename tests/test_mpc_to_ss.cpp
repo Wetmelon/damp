@@ -55,7 +55,7 @@ constexpr StateSpace kDampedMass{.A = {{0.0, 1.0}, {-2.0, -0.6}}, .B = {{0.0}, {
 constexpr design::InputLimits kLoose{.lower = {-50.0}, .upper = {50.0}};
 
 /// Move limits as loose: the QP carries their rows, never active.
-constexpr design::InputRateLimits kLooseMoves{.lower = {-20.0}, .upper = {20.0}};
+constexpr design::InputRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper = {20.0 / kTs}}; // 20 a tick
 
 /// The weights act on u / S_u (MPCWeights): S_u² puts them on u itself.
 constexpr double kOnU = 100.0 * 100.0;

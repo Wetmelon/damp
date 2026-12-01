@@ -65,6 +65,16 @@ struct HandoverFade {
 };
 
 /**
+ * @brief A move limit as an LQ law holds it: the InputRateLimits' box, per second, and the period
+ *        each tick moves over. The tick bounds the move by move_bound of each end, rate·T_s.
+ */
+template<size_t N, typename T>
+struct RateLimit {
+    Bounds<N, T> rate{};       ///< The limits on the command's rate, in u's units per second (default unbounded)
+    T            period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
+};
+
+/**
  * @brief Where a state-feedback law keeps its matrices: in the object, dense, any value at run
  *        time. The store of `Law<kRes, T>::Dense` and of a law built from a design at run time;
  *        its products are the full mask's (detail::full_mask).
@@ -102,7 +112,7 @@ struct HeldGains {
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
  * | limits on the command and on the integrators | @ref limits and @ref set_limits: input, integral | unbounded |
- * | a limit on the command's move per period (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
+ * | a limit on the command's rate, per second (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
  * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and @ref set_limits: disturbance | unbounded |
  * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and @ref set_limits: demand | off |
@@ -176,9 +186,10 @@ struct HeldGains {
  * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
  *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
  *   recorded another. With a move limit (NDU > 0) the command is first clamped into
- *   u_prev + input_rate, u_prev the law's share of the input applied last tick (back_calculate's,
- *   else the last command; 0 after construction and @ref reset, as an MPC's held input), and where
- *   the two boxes do not meet the input box wins. The integrators compare the applied input with
+ *   u_prev + input_rate·Ts, input_rate in u's units per second (move_bound), u_prev the law's
+ *   share of the input applied last tick (back_calculate's, else the last command; 0 after
+ *   construction and @ref reset, as an MPC's held input), and where the two boxes do not meet the
+ *   input box wins. The integrators compare the applied input with
  *   the command before either clamp, so they hold against the law's own limits as against a clamp
  *   downstream, and a filter and the delay states move on the clamped command. @ref limits
  *   reads the limits and @ref set_limits moves them at run time, for a rail that moves, and
@@ -245,7 +256,7 @@ struct StateFeedbackCore {
     using IntegralLim = detail::maybe<(NI > 0), Bounds<NI, T>, detail::OffSlot::integral_lim>;
     using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::tracking_time>;
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
-    using RateLim = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>;
+    using RateLim = detail::maybe<(NDU > 0), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>;
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>; ///< The base of the move limit where no record keeps it
     using Demand = Store::template Demand<NX + NI, T>;                                                      ///< The demand limit as the store holds it: a member, or constants of the type
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
@@ -304,13 +315,14 @@ public:
                 tracking_time_ = static_cast<T>(result.tracking_time);
             }
             if constexpr (NDU > 0) {
-                rate_lim_ = result.limits.input_rate.template as<T>();
+                rate_lim_.rate = result.limits.input_rate.template as<T>();
+                rate_lim_.period = static_cast<T>(result.Ts);
             }
             u_lim_ = result.limits.input.template as<T>();
             if constexpr (!Store::constant) {
                 demand_lim_ = result.limits.demand.template as<T>();
             }
-            const bool boxes = u_lim_.valid() && held_bounds<NDU>(rate_lim_).valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
+            const bool boxes = u_lim_.valid() && held_rate().valid() && held_bounds<NI>(integral_lim_).valid() && held_demand().template valid<NX>() && tracking_time_usable(tracking_time_);
             if (!boxes && damp::is_constant_evaluated()) {
                 detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // a result whose limits or tracking time were edited by hand
             }
@@ -523,7 +535,7 @@ public:
         // the design's limits here).
         u_lim_ = Bounds<NU, T>(lim.input);
         if constexpr (NDU > 0) {
-            rate_lim_ = Bounds<NDU, T>(lim.input_rate);
+            rate_lim_.rate = Bounds<NDU, T>(lim.input_rate);
         }
         if constexpr (NI > 0) {
             integral_lim_ = Bounds<NI, T>(lim.integral);
@@ -536,7 +548,7 @@ public:
 
     /** @brief The limits in force (the design's, or the last set_limits). */
     [[nodiscard]] constexpr Limits limits() const {
-        return Limits{u_lim_, held_bounds<NDU>(rate_lim_), held_bounds<NI>(integral_lim_), held_demand(), held_bounds<ND>(disturbance_lim_)};
+        return Limits{u_lim_, held_rate(), held_bounds<NI>(integral_lim_), held_demand(), held_bounds<ND>(disturbance_lim_)};
     }
 
     // ---- state ---------------------------------------------------------------------------
@@ -630,7 +642,8 @@ public:
      * integrators' tracking time (IntegralAction::tracking_time), the target's maps, the handover's
      * fade factor, and the filter's model and gain (FixedGainObserver::set_gains). The limits
      * (set_limits) and the law's memory (the integrators, the filter's estimate and its anchor, the
-     * input record) stay. The law runs at the result's Ts from then on.
+     * input record) stay. The law runs at the result's Ts from then on, its move limit's rate over
+     * that period too.
      *
      * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
      * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
@@ -689,7 +702,7 @@ public:
 
 private:
     Bounds<NU, T>                        u_lim_{};           ///< Limits on the command control returns (default unbounded)
-    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's move per period (NDU > 0; default unbounded)
+    [[no_unique_address]] RateLim        rate_lim_{};        ///< Limits on the command's rate per second, and the period it moves over (NDU > 0; default unbounded)
     [[no_unique_address]] HeldCommand    last_{};            ///< The base of the next move where no record keeps it: the last command, or back_calculate's share (NDU > 0)
     [[no_unique_address]] IntegralLim    integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
@@ -717,6 +730,15 @@ private:
             return held;
         } else {
             static_cast<void>(held);
+            return Bounds<0, T>{};
+        }
+    }
+
+    /** @brief The move limit as limits() reports it, per second (NDU > 0), or the empty box of a law without one. */
+    [[nodiscard]] constexpr Bounds<NDU, T> held_rate() const {
+        if constexpr (NDU > 0) {
+            return rate_lim_.rate;
+        } else {
             return Bounds<0, T>{};
         }
     }
@@ -790,6 +812,9 @@ private:
         }
         if constexpr (HO) {
             handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // admits(): fade_time > 0
+        }
+        if constexpr (NDU > 0) {
+            rate_lim_.period = static_cast<T>(result.Ts); // the rate moves over the redesign's period
         }
     }
 
@@ -968,10 +993,12 @@ private:
                     base = last_(j);
                 }
                 const T move = u(j) - base; // an unbounded end is never passed, so no sum with ±max() is formed
-                if (move > rate_lim_.upper(j)) {
-                    out(j) = base + rate_lim_.upper(j);
-                } else if (move < rate_lim_.lower(j)) {
-                    out(j) = base + rate_lim_.lower(j);
+                const T up = move_bound(rate_lim_.rate.upper(j), rate_lim_.period);
+                const T down = move_bound(rate_lim_.rate.lower(j), rate_lim_.period);
+                if (move > up) {
+                    out(j) = base + up;
+                } else if (move < down) {
+                    out(j) = base + down;
                 }
             }
             return out;

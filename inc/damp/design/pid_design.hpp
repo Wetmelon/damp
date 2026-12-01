@@ -27,7 +27,7 @@
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
  * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its
- * move per tick), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
+ * rate, per second), DerivativeFilter{.Tf}, SetpointWeights{.b, .c} and AntiWindup{.tracking_time,
  * .limits}. A rule that cannot use a model,
  * an option twice or of another design, and a rule among the options do not compile.
  *

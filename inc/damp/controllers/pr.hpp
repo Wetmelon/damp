@@ -217,7 +217,7 @@ struct Harmonics {
 template<typename T = double>
 struct PRLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
     Bounds<1, T> resonant{};   ///< The resonant terms' sum, in u's units [lower ≤ 0 ≤ upper]
 
     /** @brief The same limits in another scalar. */
@@ -355,7 +355,7 @@ template<size_t NH, typename... Opts>
  * The scalar follows @p Ts, so a braced spec needs no template argument:
  * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, 1e-4)`. The options trail in any
  * order, at most one of each kind: InputLimits{.lower, .upper} (the command, one input),
- * InputRateLimits{.lower, .upper} (its move per tick), AntiWindup{.tracking_time, .limits} (how the
+ * InputRateLimits{.lower, .upper} (its rate, per second), AntiWindup{.tracking_time, .limits} (how the
  * resonant terms meet a clamp, and their sum's own limits) and Harmonics{{h, …}} (a bank at
  * harmonics of ω₀).
  *
@@ -434,8 +434,8 @@ template<typename T = double, typename... Opts>
  * evaluation (`constinit` deploy); at run time it leaves the controller invalid (valid() false,
  * output 0).
  *
- * The command's move from the last one is clamped into limits().input_rate, then the command into
- * limits().input. Against those clamps, and one reported with back_calculate, the resonators give
+ * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
+ * into limits().input. Against those clamps, and one reported with back_calculate, the resonators give
  * back what the tick added to their outputs, in the order listed, until the command meets the clamp
  * (conditional integration, tracking_time = 0), or unwind by back-calculation with the tracking time
  * T_t, a share min(T_s/T_t, 1) of the excess: never more in all than the clamp cut off. The move is
@@ -519,7 +519,7 @@ public:
 
     /**
      * @brief One tick on the error @p e = r − y: Kp·e plus the resonant terms, their sum clamped into
-     *        limits().resonant, the command's move into limits().input_rate, then the command into
+     *        limits().resonant, the command's move into limits().input_rate·T_s, then the command into
      *        limits().input (0 if invalid)
      */
     [[nodiscard]] constexpr T step(T e) {
@@ -531,7 +531,7 @@ public:
             u += res_[i](e, k_.res[i]);
         }
         u += bound_resonant();
-        const T out = cmd_.emit(u);
+        const T out = cmd_.emit(u, k_.Ts);
         wind_back(out - u);
         return out;
     }

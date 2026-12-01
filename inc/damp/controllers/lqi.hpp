@@ -68,7 +68,7 @@ using LQIResult = StateFeedbackResult<NX, NU, T, NI, NY, NoEstimator, 0, NID>;
  * state, the delay states take u, and ξ is preloaded through (∂u/∂ξ)⁺ so that control here would
  * return u (u clamped into its input limits): exactly with NI ≥ NU, the least-squares ξ with fewer,
  * then clamped into the integrators' limits. The first step after it moves from u by what the
- * period changed, at most an InputRateLimits' rate. A design::Handover fades what the preload
+ * period changed, at most an InputRateLimits' rate times T_s. A design::Handover fades what the preload
  * leaves.
  *
  * The alias takes integrators (NI > 0) on the measured state, so `LQI law{res}` refuses a design

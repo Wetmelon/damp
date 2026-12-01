@@ -682,7 +682,7 @@ TEST_SUITE("MeasuredDisturbance") {
         const InputDelay<1>               late{0.05};
         const OutputDelay<1>              reading{0.04};
         const design::InputLimits         u_lim{.lower = {-2.0}, .upper = {2.0}};
-        const design::InputRateLimits     du_lim{.lower = {-5.0}, .upper = {5.0}};
+        const design::InputRateLimits     du_lim{.lower = {-5.0 / kTs}, .upper = {5.0 / kTs}};                     // 5 a tick
         const auto                        own = design::steady_state_target(kLagsC, kTs, dm, load, late, reading); // the target's options alone
         REQUIRE(own.success);
 

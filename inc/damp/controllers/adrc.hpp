@@ -73,7 +73,7 @@ struct ADRCGains {
 template<typename T = double>
 struct ADRCLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]: the ESO runs on the clamped command
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]: the ESO runs on that clamp too
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second: the ESO runs on that clamp too
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -256,7 +256,7 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  *
  * @param gains ω_c, ω_o and b₀
  * @param Ts    [s] Sample period of the runtime (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (the move per tick)
+ * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
  *
  * @return ADRCResult with computed gains
  *
@@ -426,7 +426,7 @@ public:
      * bandwidths `wc`/`wo` (see @ref design::adrc); there is no separate
      * integrator gain.
      *
-     * The command's move from the last one is clamped into limits().input_rate, then the command
+     * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
      * into limits().input, and the ESO takes that clamped command as the input applied, so its
      * disturbance estimate does not absorb what the limits cut off. If a stage after this law
      * clamps further, follow up with `back_calculate(u_sat)` so the next ESO tick uses what was
@@ -448,7 +448,7 @@ public:
 
         // --- Control law: PD on the estimated state, minus the disturbance.
         const T u0 = (k_.Kp * (r - z[0])) - (k_.Kd * z[1]); // Kd == 0 for NX == 1
-        const T u = cmd_.emit((u0 - z[NX]) / k_.b0);        // cancel f̂ = z_{NX+1}; the move's box, then the input's
+        const T u = cmd_.emit((u0 - z[NX]) / k_.b0, k_.Ts); // cancel f̂ = z_{NX+1}; the move's box, then the input's
 
         eso_.back_calculate(u);
         return u;

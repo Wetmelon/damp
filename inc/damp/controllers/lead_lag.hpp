@@ -138,7 +138,7 @@ struct LeadLagSpec {
 template<typename T = double>
 struct LeadLagLimits {
     Bounds<1, T> input{};      ///< The output u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The output's move per tick [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The output's rate [lower, upper], in its units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -363,7 +363,7 @@ template<typename T = double, typename... Opts>
  * box is refused at construction: ill-formed under constant evaluation; at run time it constructs
  * an invalid controller that emits zero and holds state (fail-closed).
  *
- * The output's move from the last one is clamped into limits().input_rate, then the output into
+ * The output's move from the last one is clamped into limits().input_rate·T_s, then the output into
  * limits().input, and the last section's recursion runs on that clamped output: a lag section's
  * slow pole then holds against the clamp where it kept charging towards its DC gain behind it. For
  * a stage that clamps after this one, back_calculate(u_sat) puts the recursion on the output that
@@ -437,7 +437,7 @@ public:
 
     /**
      * @brief One tick on the compensator's input @p e (typically the tracking error)
-     * @return The output, its move clamped into limits().input_rate, then into limits().input (zero if the design was invalid)
+     * @return The output, its move clamped into limits().input_rate·T_s, then into limits().input (zero if the design was invalid)
      */
     [[nodiscard]] constexpr T step(T e) {
         if (!valid_) {
@@ -445,7 +445,7 @@ public:
         }
         const T v = into_last(e);
         auto&   last = stages_[NS - 1];
-        const T u = cmd_.emit(last.raw(v, k_.sections[NS - 1].k));
+        const T u = cmd_.emit(last.raw(v, k_.sections[NS - 1].k), k_.Ts);
         last.e_prev = v;
         last.u_prev = u;
         return u;

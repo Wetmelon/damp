@@ -134,7 +134,7 @@ the repo root.
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
   `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
-  option, not a weight: the limits on u and on Δu are `InputLimits{.lower, .upper}` and
+  option, not a weight: the limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries
   rows for each, the Δu rows only with an `InputRateLimits`), and an LQ design bounds what its outer terms ask of a
   state with a `DemandLimit{.state, .outer, .lower, .upper}`; an MPC's output and state limits, its terminal ingredient and its QP budget are
@@ -215,8 +215,10 @@ the repo root.
   tick returns a command inside its limits, and with nothing else set the law's
   memory holds against that clamp (conditional integration, an observer or
   internal model on the clamped command). A clamp after the law is reported with
-  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, per
-  tick: rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
+  `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, a rate
+  in u's units per second that each runtime multiplies by its period (T_s, or a
+  measured dt; `detail::move_bound`, never overflowing, an unbounded end kept
+  unbounded): rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
   dither it would clip) a clamp of the move from the input applied last tick, before
   the command's, which the memory holds against as against the command's (a SISO
   law's is `detail::SisoCommand`, which `back_calculate` and `track` move); state and output limits are

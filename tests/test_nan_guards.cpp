@@ -1067,11 +1067,11 @@ TEST_SUITE("NaN guards") {
         constexpr StateSpace     plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
         const auto               weights = design::LQRWeights<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto               noise = design::KalmanNoise<2, 1, double, 1>{.process = Matrix<2, 2>::identity() * 1e-3, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
-        const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-0.5}, .upper = {0.5}});
+        const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
         const auto               oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{});
         design::MPCWeights<1, 1> mpc_weights{};
         mpc_weights.Rdu = 0.05;
-        const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-0.5}, .upper = {0.5}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
+        const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
         const auto ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{});
         REQUIRE(lqi.success);
         REQUIRE(oflqg.success);
@@ -1124,12 +1124,12 @@ TEST_SUITE("NaN guards") {
             }
         }
         CHECK(lq.limits().input.upper(0) == lq_before.input.upper(0));
-        CHECK(lq.limits().input_rate.lower(0) == T{-0.5});
+        CHECK(lq.limits().input_rate.lower(0) == T{-5});
         CHECK(lq.limits().integral.upper(0) == lq_before.integral.upper(0));
         CHECK(lq.limits().demand.state == lq_before.demand.state);
         CHECK(of.limits().disturbance.lower(0) == of_before.disturbance.lower(0));
         CHECK(law.limits().input.upper(0) == T{1});
-        CHECK(law.limits().input_rate.lower(0) == T{-0.5});
+        CHECK(law.limits().input_rate.lower(0) == T{-5});
         CHECK(law.limits().output.upper(0) == T{2});
         CHECK(of_law.limits().disturbance.upper(0) == ofmpc_before.disturbance.upper(0));
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));

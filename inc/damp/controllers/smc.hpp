@@ -69,7 +69,7 @@ struct SMCGains {
 template<typename T = double>
 struct SMCLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -145,7 +145,7 @@ struct [[nodiscard]] SMCResult {
  *
  * @param gains λ, k, b₀, φ
  * @param Ts    [s] The law's sample period (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (the move per tick)
+ * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
  * @return The design: the gains, the limits and Ts, for SMCController or Law
  */
 template<typename T, typename... Opts>
@@ -222,8 +222,8 @@ template<typename T, typename... Opts>
  * | limits(), set_limits(lim) | the command's and its move's limits (design::SMCLimits); change them at run time |
  * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear the rate's memory |
  *
- * The command's move from the last one is clamped into limits().input_rate, then the command into
- * limits().input. The law keeps only the last error, for the backward difference ė, so a clamp
+ * The command's move from the last one is clamped into limits().input_rate·T_s, then the command
+ * into limits().input. The law keeps only the last error, for the backward difference ė, so a clamp
  * winds nothing up: back_calculate records only the input applied, u_sat − u_ff, the base of the
  * next move. There is nothing to preload: track(u, r, y) keeps the last error current, so the step
  * after it at this r and y has ė = 0, no derivative kick, and records u as the command applied,
@@ -302,7 +302,7 @@ public:
     }
 
     /**
-     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().input_rate, then into limits().input
+     * @brief One tick: u = (k/b₀)·sign(λe + ė), e = r − y, its move clamped into limits().input_rate·T_s, then into limits().input
      *
      * The rate is the backward difference `ė = (e − e_prev)/Ts` over the design's Ts, zero on the
      * first tick (no derivative kick); the boundary layer φ > 0 softens the relay to sat(s/φ)
@@ -320,7 +320,7 @@ public:
         const T s = (k_.lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
         const T relay = (k_.inv_phi == T{0}) ? static_cast<T>(damp::sgn(s)) : damp::clamp(s * k_.inv_phi, T{-1}, T{1});
-        return cmd_.emit(k_.relay * relay);
+        return cmd_.emit(k_.relay * relay, k_.Ts);
     }
 
     /**

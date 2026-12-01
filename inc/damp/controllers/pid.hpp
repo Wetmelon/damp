@@ -182,15 +182,16 @@ namespace design {
  * InputRateLimits, AntiWindup::limits), and the law reads and changes them at run time with
  * PIDController::limits and PIDController::set_limits.
  *
- * @p input_rate bounds the move u_k − u_{k−1} per tick, in u's units, as StateFeedbackLimits'
- * does. @p integral clamps the integral term I, which enters u with unit gain, so it is in u's
+ * @p input_rate bounds the command's rate, in u's units per second, as StateFeedbackLimits'
+ * does: each tick's move u_k − u_{k−1} is at most input_rate·T_s, or input_rate·dt on
+ * step(r, y, dt). @p integral clamps the integral term I, which enters u with unit gain, so it is in u's
  * units. That differs from StateFeedbackLimits::integral, which bounds the LQ integrators ξ ≈ ∫e dt
  * in the units of e times seconds.
  */
 template<typename T = double>
 struct PIDLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second
     Bounds<1, T> integral{};   ///< The integral term I, in u's units
 
     /** @brief The same limits in another scalar. */
@@ -464,13 +465,14 @@ using ::damp::detail::pid_gain_set;
  *   u = \mathrm{sat}\big(K_p(b r - y) + I + D\big)
  * @f]
  * The first tick seeds Δ with zero (no derivative kick). The integral is clamped into
- * limits().integral, the command's move from the last one into limits().input_rate, then the
+ * limits().integral, the command's move from the last one into limits().input_rate·T_s, then the
  * command into limits().input, and the integral holds against those clamps (it gives back what
  * the tick added, up to what they cut off: conditional integration), or with a tracking time
  * T_t > 0 unwinds by back-calculation, ΔI = min(T_s/T_t, 1)·(u − u_unsat). The move is from the
  * law's share of the input applied last tick: its last command, or u_sat − u_ff after a
- * back_calculate, or the u a track handed over from (0 after construction and reset). It is per
- * tick, step(r, y, dt)'s too.
+ * back_calculate, or the u a track handed over from (0 after construction and reset). The move
+ * limit is a rate, in u's units per second: the move is at most input_rate·T_s on step(r, y), and
+ * input_rate·dt on step(r, y, dt).
  * The fixed-rate tick divides by nothing: its coefficients are computed when the gains are set,
  * and 1/T_t with them. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative,
  * and none without one.
@@ -502,7 +504,7 @@ using ::damp::detail::pid_gain_set;
  *
  * A law only ever ticked by step(r, y, dt) needs no T_s: default-construct it and set_gains,
  * set_limits. Its step(r, y) then has no period to integrate or differentiate over: the
- * integral and the derivative hold.
+ * integral and the derivative hold, and a bounded move limit allows no move.
  *
  * Angle input: pass r′ = y + wrap_pi(r − y), the reference nearest the measurement,
  * `pid.step(y + wrap_pi(r - y), y)`, so P and I see the short-way error. With c ≠ 1
@@ -606,7 +608,7 @@ public:
      * Kᵢ·dt and the derivative's coefficients for this dt, one reciprocal 1/(dt + T_f) shared by
      * both (none without a derivative). A @p dt that is not finite and positive holds the state
      * and returns the last command; a back_calculate after it is a no-op. A back_calculate after
-     * a measured tick charges that tick's dt. The move limit is per tick, whatever its dt.
+     * a measured tick charges that tick's dt. The move is clamped into limits().input_rate·dt.
      */
     [[nodiscard]] constexpr T step(T r, T y, T dt) {
         if (!valid_) {
@@ -891,7 +893,7 @@ private:
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const T u = cmd_.emit(u_unsat); // the move's box, then the input's
+        const T u = cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
         h_ = h;
         if constexpr (kI) {
             wind_back(u, u_unsat);

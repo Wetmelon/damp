@@ -91,7 +91,7 @@ struct STSMCSpec {
 template<typename T = double>
 struct STSMCLimits {
     Bounds<1, T> input{};      ///< The command u [lower, upper]: the integral state holds against it
-    Bounds<1, T> input_rate{}; ///< The command's move per tick [lower, upper]: the integral state holds against it too
+    Bounds<1, T> input_rate{}; ///< The command's rate [lower, upper], in u's units per second: the integral state holds against it too
 
     /** @brief The same limits in another scalar. */
     template<typename U>
@@ -187,7 +187,7 @@ template<typename T, typename... Opts>
  *
  * @param spec L, λ, k_lin, φ and the margin
  * @param Ts   [s] The law's sample period (> 0)
- * @param opts InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (the move per tick)
+ * @param opts InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
  * @return The design: the gains, the limits and Ts, for STSMCController or Law
  *
  * @see "Sliding order and sliding accuracy in sliding mode control" (Levant, 2003)
@@ -258,7 +258,7 @@ template<typename T, typename... Opts>
  *
  * The integral state is updated by explicit Euler. The output is the
  * sliding-mode control contribution; add any equivalent/feedforward control
- * separately. The command's move from the last one is clamped into limits().input_rate, then the
+ * separately. The command's move from the last one is clamped into limits().input_rate·T_s, then the
  * command into limits().input, and v holds against those clamps (conditional integration), as
  * against one reported with back_calculate. The move is from the law's share of the input applied
  * last tick: its last command, u_sat − u_ff after a back_calculate, or the u a track handed over
@@ -339,7 +339,7 @@ public:
      *
      * Named distinctly from step(r, y) because both would otherwise be two-scalar overloads.
      * The integral state advances by one explicit-Euler step of the design's Ts. The command's
-     * move is clamped into limits().input_rate, then the command into limits().input, and a step
+     * move is clamped into limits().input_rate·T_s, then the command into limits().input, and a step
      * of the integral state that pushes the command further past a limit it is on is taken back
      * (conditional integration): v holds against the
      * clamp where it ran on while s could not reach 0. The step enters the next command, so v
@@ -359,7 +359,7 @@ public:
         const T sqrt_s = damp::sqrt(abs_s);
 
         const T u_unsat = -(k_.k1 * proportional(s, sign_s, sqrt_s)) + v_;
-        const T u = cmd_.emit(u_unsat); // the move's box, then the input's
+        const T u = cmd_.emit(u_unsat, k_.Ts); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
         // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.

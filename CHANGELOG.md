@@ -61,6 +61,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `InputRateLimits` is a rate in u's units per second on every law, LQ, MPC and SISO, not a move per tick: divide an old value by Ts. Each tick moves at most the rate times Ts, or times the measured dt on `PIDController::step(r, y, dt)`, and `limits().input_rate` reads it back per second.
 - Breaking: `matlab::lqr`, `dlqr`, `lqry`, `lqi` and `lqgtrack` call `design::state_feedback`, as aliases should: they refuse what it refuses, and `lqi`'s and `lqgtrack`'s integrators are an `IntegralAction`'s (a `Ci` must pick one output per row).
 - Breaking: `IntegralAction::outputs` is a C array, last among its fields (`{.Q, .limits, .tracking_time, .outputs}`), whose length is deduced from its braces, as `TrackedOutputs`' is, so an integral action that lists no outputs with fewer integrators than outputs, or lists other than one per integrator, does not compile where it was refused at run time.
 - Breaking: an LQ law reads its tracking time with `tracking_time()` and takes a new one through `set_gains(res)`, which refuses one negative or not finite; it was a public member that nothing checked.

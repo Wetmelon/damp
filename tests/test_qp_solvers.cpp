@@ -126,7 +126,7 @@ TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
     design::MPCWeights<1, 1> weights{};
     weights.Rdu = 0.05;
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.2}, .upper = {0.2}};
+    design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, moves, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -318,7 +318,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     design::MPCWeights<1, 1> weights{};
     weights.Rdu = 0.05;
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
-    design::InputRateLimits<1> moves{.lower = {-0.1}, .upper = {0.1}};
+    design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, moves, design::QPIterations{20000}, design::TrackedOutputs{});
     REQUIRE(art.success);

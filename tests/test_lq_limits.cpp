@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The limits of the LQ laws: the InputLimits clamp the command control returns, an InputRateLimits its
-// move, the IntegralAction's limits the integral state. The oracle for each is the same design without limits, clamped outside the law and
+// move (a rate per second, times T_s a tick), the IntegralAction's limits the integral state. The oracle for each is the same design without limits, clamped outside the law and
 // told with back_calculate: the two are one tick, on every runtime, so the integrators hold against
 // the law's own clamp and a filter or the delay states move on the input that went out.
 
@@ -60,9 +60,9 @@ constexpr Matrix                    Q{{10.0, 0.0}, {0.0, 1.0}};
 constexpr design::KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
 constexpr design::LQRWeights<2, 1>  kFree{.Q = Q, .R = 1.0};
 constexpr design::InputLimits       kBound{.lower = {-kLimit}, .upper = {kLimit}};
-constexpr design::IntegralAction    kIntegral{.Q = 80.0}; // on kFree, with kBound or without, the LQI of each
-constexpr double                    kStep = 0.002;        // a move limit that binds on a step of r: 0.2 a second
-constexpr design::InputRateLimits   kRate{.lower = {-kStep}, .upper = {kStep}};
+constexpr design::IntegralAction    kIntegral{.Q = 80.0};                                   // on kFree, with kBound or without, the LQI of each
+constexpr double                    kStep = 0.002;                                          // a move limit that binds on a step of r, a tick: 0.2 a second
+constexpr design::InputRateLimits   kRate{.lower = {-kStep / kTs}, .upper = {kStep / kTs}}; // per second
 
 // The weights have no integrators to weight or limit, and no limits; the integral action carries its own.
 template<typename C>
@@ -509,7 +509,7 @@ TEST_SUITE("LQ limits") {
         REQUIRE(rated.success);
         static_assert(std::is_same_v<decltype(rated.limits.input_rate), Bounds<1>> && std::is_same_v<decltype(plain.limits.input_rate), Bounds<0>>);
         CHECK((rated.K - plain.K).norm() <= 4.0 * eps<double>() * plain.K.norm()); // the gain is the same
-        CHECK(rated.limits.input_rate.upper(0) == kStep);
+        CHECK(rated.limits.input_rate.upper(0) == kStep / kTs);                    // per second, as given
         const auto d = discretize(plant(), kTs).value();
         //! @p pass: the share of the command a stage after the law lets through, reported to the
         //! rated law with back_calculate when @p report (else its base is its last command).
@@ -547,8 +547,8 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("an LQ law clamps its move into the InputLimits as well; where the boxes do not meet, the InputLimits win") {
-        constexpr double step = 0.1;
-        LQR              law{design::state_feedback(plant(), kTs, kFree, kBound, design::InputRateLimits{.lower = {-step}, .upper = {step}})};
+        constexpr double step = 0.1; // a tick: 10 a second
+        LQR              law{design::state_feedback(plant(), kTs, kFree, kBound, design::InputRateLimits{.lower = {-step / kTs}, .upper = {step / kTs}})};
         law.update(ColVec{-100.0, 0.0});
         double prev = 0.0;
         for (int k = 0; k < 20; ++k) { // up by a step a tick until the input box stops it
@@ -613,19 +613,20 @@ TEST_SUITE("LQ limits") {
         LQR plain{design::state_feedback(plant(), kTs, kFree)};
         static_assert(std::is_same_v<decltype(rated.limits().input_rate), Bounds<1>> && std::is_same_v<decltype(plain.limits().input_rate), Bounds<0>>);
         auto lim = rated.limits();
-        CHECK(lim.input_rate.lower(0) == -kStep);
-        lim.input_rate = {.lower = -0.25, .upper = 0.5};
+        CHECK(lim.input_rate.lower(0) == -kStep / kTs);
+        lim.input_rate = {.lower = -25.0, .upper = 50.0}; // per second: −0.25 and 0.5 a tick
         REQUIRE(rated.set_limits(lim));
+        CHECK(rated.limits().input_rate.upper(0) == 50.0); // read back as set
         rated.update(ColVec{-100.0, 0.0});
-        CHECK(rated.control()(0) == 0.5);
+        CHECK(within_ulps(rated.control()(0), 0.5));
         rated.update(ColVec{100.0, 0.0});
-        CHECK(rated.control()(0) == 0.25);
+        CHECK(within_ulps(rated.control()(0), 0.25));
         const double nan = runtime_nan();
         for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
             auto refused = rated.limits();
             refused.input_rate = bad;
             CHECK_FALSE(rated.set_limits(refused));
-            CHECK(rated.limits().input_rate.upper(0) == 0.5); // nothing changed
+            CHECK(rated.limits().input_rate.upper(0) == 50.0); // nothing changed
         }
     }
 
@@ -662,13 +663,13 @@ TEST_SUITE("LQ limits") {
         static constinit Law<kRes, float> at_start{};
         Law<kRes, float>::Constant        constant{};
         LQI                               held{kRes.as<float>()};
-        CHECK(at_start.limits().input_rate.upper(0) == static_cast<float>(kStep));
+        CHECK(at_start.limits().input_rate.upper(0) == static_cast<float>(kStep / kTs));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
             CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
         auto lim = constant.limits();
-        lim.input_rate = {.lower = -0.01f, .upper = 0.01f};
+        lim.input_rate = {.lower = -1.0f, .upper = 1.0f}; // 0.01 a tick
         REQUIRE(constant.set_limits(lim));
         REQUIRE(held.set_limits(lim));
         for (int k = 0; k < 50; ++k) {
@@ -983,9 +984,9 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("an InputRateLimits costs an LQ law its box, and the last command where it keeps no record; a law without one is the size it was") {
         //! The sizes without the option are the test above's, recorded before InputRateLimits. With
-        //! it a law holds the box (NU ends a side), and an LQR, which keeps no record of its
-        //! command, the base of its next move too; the others read it from the record they keep
-        //! for their integrators, filter or delay states.
+        //! it a law holds the box (NU ends a side) and the period its rate moves over, and an LQR,
+        //! which keeps no record of its command, the base of its next move too; the others read it
+        //! from the record they keep for their integrators, filter or delay states.
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree, kRate);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
@@ -995,20 +996,20 @@ TEST_SUITE("LQ limits") {
         static_assert(std::is_same_v<decltype(LQR{design::state_feedback(plant(), kTs, kFree)}), LQR<2, 1, double>>); // without: the type it was
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 16);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 8);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128 + 8);
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 8);
+            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 16);
+            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128 + 16);
+            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 16);
             CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 224 + 8);
-            CHECK(sizeof(LQR{kLqr}) == 88 + 24);
-            CHECK(sizeof(LQI{kLqi}) == 216 + 16);
-            CHECK(sizeof(LQG{kLqg}) == 240 + 16);
-            CHECK(sizeof(LQGI{kLqgi}) == 336 + 16);
-            CHECK(sizeof(OFLQG{kOflqg}) == 424 + 16);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 12);
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 8); // the unwind map folded, as above
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 8);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 8);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 8);
+            CHECK(sizeof(LQR{kLqr}) == 88 + 32);
+            CHECK(sizeof(LQI{kLqi}) == 216 + 24);
+            CHECK(sizeof(LQG{kLqg}) == 240 + 24);
+            CHECK(sizeof(LQGI{kLqgi}) == 336 + 24);
+            CHECK(sizeof(OFLQG{kOflqg}) == 424 + 24);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 16);
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 12); // the unwind map folded, as above
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 12);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 12);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 12);
         }
     }
 
