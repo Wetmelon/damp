@@ -390,8 +390,10 @@ TEST_SUITE("Delay per channel and on the measurement") {
         constexpr auto           model = discretize(lag, kTs, OutputDelay<5>{5.0 * kTs}).value();
         design::MPCWeights<1, 1> w{};
         w.Rdu = 0.05;
-        CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}).success);
+        //! The reach check is the plain cost's (TerminalWeight); the terminal cost, the default, sees past NP.
+        CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}, design::TerminalWeight{}).success);
+        CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}).success);
         constexpr auto h = design::suggest_mpc_horizon(model);
         static_assert(h.success);
         CHECK(h.prediction_horizon == 43); // 4τ = 3.80 s and the 0.5 s delay, as for an input delay

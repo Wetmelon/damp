@@ -52,7 +52,6 @@ constexpr Matrix<2, 1> kLoadOnX2{{0.0}, {kTs}};
 /// Both outputs weighed, the second the more; Ru damps the input.
 design::MPCWeights<1, 2> both_weighed(double ru = 0.5) {
     design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = ru};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -64,7 +63,6 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w = 0.0) {
 /// Both readings of the two-input lags weighed, the second the more; a move and an input weight on each input.
 design::MPCWeights<2, 2> two_weighed() {
     design::MPCWeights<2, 2> w{.Qy = diag(1.0, 10.0), .Rdu = Matrix<2, 2>::identity() * 0.1, .Ru = Matrix<2, 2>::identity() * 0.2};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -126,8 +124,7 @@ TEST_SUITE("MPC held outputs") {
         //! One lag, y = x, gain 2: r = 1 takes u = 0.5. Ru on u − 0 would pull the plant short of r.
         constexpr auto           lag = discretize(StateSpace<1, 1, 1>{.A = {{-1.0}}, .B = {{2.0}}, .C = {{1.0}}}, kTs);
         design::MPCWeights<1, 1> w{.Qy = 1.0, .Rdu = 0.1, .Ru = 1.0};
-        w.Qy_terminal = w.Qy;
-        const auto art = design::mpc<20, 5>(*lag, w, design::TrackedOutputs{});
+        const auto               art = design::mpc<20, 5>(*lag, w, design::TrackedOutputs{});
         REQUIRE(art.success);
         const double u_t = art.target.target_r(1, 0);
         CHECK(u_t == doctest::Approx(0.5).epsilon(1e-12));
@@ -326,8 +323,8 @@ TEST_SUITE("MPC held outputs") {
     TEST_CASE("at r = 0 the list does not move an MPC: the commands it gave holding both outputs") {
         //! Regulated to 0 the target is 0 whichever outputs it holds, so listing one gives the
         //! commands of the design that held both, recorded on the base before it was refused.
-        const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}});
-        const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}});
+        const auto first = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{0}}, design::TerminalWeight{}); // the plain cost they were recorded on
+        const auto second = design::mpc<20, 5>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::TerminalWeight{});
         REQUIRE(first.success);
         REQUIRE(second.success);
         MPC    a{first};
@@ -367,7 +364,6 @@ TEST_SUITE("MPC held outputs") {
         auto through = *kLags;
         through.D(1, 0) = 0.5;
         design::MPCWeights<1, 2> first_only{.Qy = diag(1.0, 0.0), .Rdu = 0.1};
-        first_only.Qy_terminal = first_only.Qy;
         CHECK(design::mpc<10, 4>(through, first_only, design::TrackedOutputs{{0}}).success);
         CHECK(design::mpc<10, 4>(through, both_weighed(), design::TrackedOutputs{{0}}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<10, 4>(through, first_only, design::TrackedOutputs{{0}}, design::OutputLimits{.outputs = {1}, .upper = {1.0}}).status == design::DesignStatus::bad_weights);

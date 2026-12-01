@@ -73,7 +73,6 @@ constexpr design::KalmanNoise kLoadNoise{.process = Matrix<2, 2>::identity() * 1
 /// Both outputs weighed, the second the more; Ru damps the input.
 constexpr design::MPCWeights<1, 2> both_weighed() {
     design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -303,9 +302,8 @@ TEST_SUITE("MeasuredDisturbance") {
         const design::MeasuredDisturbance load{.Bd = di.B};
         const auto                        lq = design::state_feedback(di, {.Q = Q, .R = R}, design::TrackedOutputs{{0}}, load);
         REQUIRE(lq.success);
-        design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
-        w.Qy_terminal = design::discrete_lqr(di.A, di.B, Q, R).S;
-        const auto art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, load);
+        const design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
+        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, load, design::TerminalWeight{.Qy = design::discrete_lqr(di.A, di.B, Q, R).S});
         REQUIRE(art.success);
         LQR    lqr{lq};
         MPC    mpc{art};

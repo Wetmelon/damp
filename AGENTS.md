@@ -131,14 +131,15 @@ the repo root.
   Kalman kind, the only one with Q, R and P, and with a `Law<kRes, T>::Recursive`); the rest is a
   trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
-  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
+  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
   option, not a weight: the limits on u and on Δu are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries
   rows for each, the Δu rows only with an `InputRateLimits`), and an LQ design bounds what its outer terms ask of a
   state with a `DemandLimit{.state, .outer, .lower, .upper}`; an MPC's output and state limits, its terminal ingredient and its QP budget are
-  `OutputLimits{.outputs, .lower, .upper}`, `StateLimits{.states, .lower, .upper}`, `DareCost` or `InvariantSet` and
-  `QPIterations`, and an operating
+  `OutputLimits{.outputs, .lower, .upper}`, `StateLimits{.states, .lower, .upper}`, an `InvariantSet` or a
+  `TerminalWeight{.Qy}` (none: the DARE terminal cost, `DareCost` spelled; the unconstrained loop certified
+  Schur stable whichever) and `QPIterations`, and an operating
   point is the runtime's (`set_input_target`; Ru is measured from the target's input otherwise).
   Both families hold r through one target, `steady_state_target`'s: on the outputs a disturbance
   model's `.outputs` lists, or without one a `TrackedOutputs`, every output when the one given

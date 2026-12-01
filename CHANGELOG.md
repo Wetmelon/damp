@@ -57,6 +57,9 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- Breaking: `design::mpc` with no terminal option uses the DARE terminal cost, the cost-to-go of its own stage cost solved at design time (`DareCost{}` spells it), so a short horizon no longer designs a loop that diverges; it needs RΔu + Ru positive definite, and nothing is added to the tick.
+- Breaking: `MPCWeights::Qy_terminal` is gone: the plain finite-horizon cost, MATLAB®'s default, is the option `design::TerminalWeight{.Qy = …}`, and `TerminalWeight{}` weighs the last step by `Qy`.
+- Breaking: `design::mpc` certifies the loop its law closes with no limit active, whatever the terminal option and NC, and refuses one that is not Schur stable with `not_stabilizable`.
 - Breaking: `design::observer(plant, [Ts,] spec, opts…)` is the one filter design call, its gain spec positional: designated braces a noise (the steady-state Kalman gain), plain braces error poles, or an `ObserverGain`; `design::kalman` is its name for a noise and refuses any other spec.
 - Breaking: a filter design returns `ObserverResult<…, Spec>`, the kind of its gain spec in the type; `KalmanResult` is the Kalman kind, the only one that holds Q, R and P.
 - Breaking: a state-feedback or MPC design's filter is `.observer`, in place of `.kalman`.

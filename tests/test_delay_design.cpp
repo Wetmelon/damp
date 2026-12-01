@@ -927,7 +927,6 @@ TEST_SUITE("Design on the delayed model") {
 
         design::MPCWeights<2, 2> w{};
         w.Qy = Matrix<2, 2>::identity() * 1e3;
-        w.Qy_terminal = w.Qy;
         w.Rdu = Matrix<2, 2>::identity() * 1e-2;
         const auto mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{});
         REQUIRE(mpc.success);

@@ -94,6 +94,7 @@ One matrix per family, since most options belong to one. ✓ means accepted as a
 | `OutputLimits` | | | ✓ |
 | `StateLimits` | | | ✓ |
 | `DareCost` | | | ✓ |
+| `TerminalWeight` | | | ✓ |
 | `InvariantSet` | | | ✓ |
 | `QPIterations` | | | ✓ |
 
@@ -148,7 +149,8 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `Handover` | [controllers/state_feedback_types.hpp](../inc/damp/controllers/state_feedback_types.hpp) | `double fade_time` (0) | Finite and > 0, else `invalid_parameter` (so `Handover{}` is refused) |
 | `OutputLimits<NYC, T>` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) | `size_t outputs[NYC]`, `ColVec lower` (−max), `upper` (+max), `lower_ecr` (1), `upper_ecr` (1) | NYC ≥ 1 (compile). Index < NY, once; box valid: `invalid_parameter`. ECR finite ≥ 0: `bad_weights`. ECR 0 makes that side hard |
 | `StateLimits<NXC, T>` | [design/state_limits.hpp](../inc/damp/design/state_limits.hpp) | `size_t states[NXC]`, `lower`, `upper`, `lower_ecr` (1), `upper_ecr` (1) | As `OutputLimits`, on states |
-| `DareCost` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) | none | Terminal kind |
+| `DareCost` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) | none | Terminal kind: what no terminal option gives, spelled |
+| `TerminalWeight<TQ>` | same | `TQ Qy` (left out: `MPCWeights::Qy`) | Terminal kind. A scalar on one output or NY × NY, from its value (compile); symmetric PSD, else `bad_weights` |
 | `InvariantSet<NT_max, T>` | same | `T target_margin` (0.05) | NT_max ≥ 1 (compile): the room for the set's rows. 0 < margin < 1, else `invalid_parameter` |
 | `QPIterations` | [design/qp.hpp](../inc/damp/design/qp.hpp) | `size_t budget` (0) | 0 (also `QPIterations{}`): `invalid_parameter` |
 | `RecursiveArrival` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) | none | Kind `kind::ArrivalCost` |
@@ -734,7 +736,7 @@ constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
 constexpr design::InputRateLimits moves{.lower = {-0.2}, .upper = {0.2}};
 constexpr auto art = design::mpc<15, 5>(sys, {}, limits, moves, design::TrackedOutputs{}); // r on every output
 constexpr auto capped = design::mpc<15, 15>(sys, {}, limits, moves, design::TrackedOutputs{},
-                                            design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}}, design::DareCost{});
+                                            design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
 static constinit MPC controller{art.as<float>()}; // each tick: u = controller.step(ColVec<1, float>{r}, x);
 
 constexpr auto of = design::mpc<15, 5>(plant, {}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
@@ -751,21 +753,20 @@ One runtime, `MPC`: on the measured state, or through a filter (`KalmanNoise`, `
 | `NP`, `NC` | `size_t` template | Prediction and control horizons | ✓ | NP ≥ 1, 1 ≤ NC ≤ NP (compile); NC = NP with an `InvariantSet` |
 | `plant` / `sys_d` | `StateSpace<NX, NU, NY, T, NW, NV>` | As `state_feedback` | ✓ | Wrong domain → `invalid_sample_time`; entries not finite → `bad_weights`; D ≠ 0 on an output the QP uses (weighted or bounded) → `bad_weights` |
 | `Ts` | `type_identity_t<T>` | [s] | `Ts` form | Finite > 0 → `invalid_sample_time` |
-| `weights` | `MPCWeights<NU, NY, T>` | See below. Not deduced: `{}` and `{.Qy = …}` are sized from the plant | ✓ | A weight not symmetric PSD, `ecr_weight` not finite > 0 → `bad_weights`; the Hessian does not factor → `singular` |
+| `weights` | `MPCWeights<NU, NY, T>` | See below. Not deduced: `{}` and `{.Qy = …}` are sized from the plant | ✓ | A weight not symmetric PSD, `ecr_weight` not finite > 0 → `bad_weights`; the Hessian does not factor → `singular`; the loop with no limit active not Schur stable → `not_stabilizable` |
 
 | `MPCWeights` field | Default | Meaning |
 | --- | --- | --- |
-| `Qy` | I (NY × NY) | Output weight, steps 1…NP−1 (per second on a continuous plant, the period's integral) |
+| `Qy` | I (NY × NY) | Output weight, steps 1…NP−1, and NP with a `TerminalWeight{}` (per second on a continuous plant, the period's integral) |
 | `Rdu` | I (NU × NU) | Move weight on Δu (on Δu/Ts on a continuous plant) |
 | `Ru` | 0 | Weight on u − u_t, the target's input or the runtime's input target |
-| `Qy_terminal` | `Qy` | Output weight on step NP |
 | `ecr_weight` | 1e5 | Slack penalty ρ_ε of the soft rows (not rescaled on a continuous plant) |
 
-Without a terminal option, an input with no `Ru` that reaches no output within NP steps → `invalid_parameter`.
+With a `TerminalWeight`, an input with no `Ru` that reaches no output within NP steps → `invalid_parameter`. Every design certifies the loop it closes with no limit active, eig(A_z − B_z·K) on the law's model in the Δu form (the filter's poles its own): one not Schur stable → `not_stabilizable`.
 
 #### Options
 
-Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, disturbance model option, `MeasuredDisturbance`, `TrackedOutputs`, `OutputLimits`, `StateLimits`, `DareCost`/`InvariantSet`, `QPIterations`, `InputDelay`, `OutputDelay`. A `Handover` does not compile ("Handover is an LQ law's…").
+Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`, `ObserverGain`, disturbance model option, `MeasuredDisturbance`, `TrackedOutputs`, `OutputLimits`, `StateLimits`, `DareCost`/`InvariantSet`/`TerminalWeight`, `QPIterations`, `InputDelay`, `OutputDelay`. A `Handover` does not compile ("Handover is an LQ law's…").
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
@@ -773,7 +774,8 @@ Accepted kinds: `InputLimits`, `InputRateLimits`, `KalmanNoise`, `ObserverPoles`
 | `InputRateLimits` | 2·NC·NU hard rows on Δu and a clamp on the applied move; without it, `Rdu` alone shapes the moves. `MPCLimits::input_rate` | NU entries | Not a box → `invalid_parameter` |
 | `OutputLimits{.outputs, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NYC rows on the listed outputs, soft through one slack (ECR 0: hard); only these outputs are bounded. `MPCLimits::output` | NYC ≥ 1 | Index, repeat, box → `invalid_parameter`; ECR → `bad_weights` |
 | `StateLimits{.states, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NXC rows on the law's model states (input-delay states indexable), soft as above. `MPCLimits::state` | NXC ≥ 1; not with an `InvariantSet` | As `OutputLimits` |
-| `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status; closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
+| none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
+| `TerminalWeight{.Qy}` | The plain finite-horizon cost, MATLAB®'s default: the last step (period) weighed by `Qy`, left out `MPCWeights::Qy`, nothing past it | `Qy` NY × NY (a scalar on one output) | Not symmetric PSD, or a mode on the unit circle no weight sees → `bad_weights` |
 | `InvariantSet<NT_max>{.target_margin}` | The DARE cost and the maximal positively invariant set of the terminal law (Gilbert–Tan, 32 steps), ≤ NT_max rows reserved; the target box tightened by the margin | NT_max ≥ 1; NC = NP; not with `StateLimits` | Margin outside (0, 1) → `invalid_parameter`; set not found, too many facets, empty → `not_converged` |
 | `QPIterations{n}` | The QP's iteration budget; default 10·(NC·NU + 1 + rows + 1) | | n = 0 → `invalid_parameter` |
 | `KalmanNoise` / `ObserverPoles` / `ObserverGain` | A filter on the plant (G = I, H = I when it names none); the runtime takes y | One filter; the poles' count, the gain's size | The filter's statuses (`observer`'s) |
@@ -1071,9 +1073,8 @@ No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adr
 
 ## Pending in v0.4
 
-This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), and [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted), with [#171](https://github.com/Wetmelon/damp/issues/171) (`Gain{.K}`, a given gain in `state_feedback`'s weights slot). Changes queued for v0.4.0 that will change it:
+This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted), [#171](https://github.com/Wetmelon/damp/issues/171) (`Gain{.K}`, a given gain in `state_feedback`'s weights slot), and [#139](https://github.com/Wetmelon/damp/issues/139) (`design::mpc`'s DARE terminal cost by default, `TerminalWeight` for the plain cost, the unconstrained loop certified). Changes queued for v0.4.0 that will change it:
 
-- [#139](https://github.com/Wetmelon/damp/issues/139): `DareCost` becomes the MPC's default terminal cost.
 - [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.
 - MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.

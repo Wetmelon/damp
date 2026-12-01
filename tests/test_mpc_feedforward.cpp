@@ -51,7 +51,6 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w = 0.0) {
 /// Both outputs weighed, the second the more; Ru damps the input.
 design::MPCWeights<1, 2> both_weighed() {
     design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5};
-    w.Qy_terminal = w.Qy;
     return w;
 }
 
@@ -144,9 +143,8 @@ TEST_SUITE("MPC feedforward") {
         const Matrix                  R{{0.5}};
         const auto                    lq = design::state_feedback(di, {.Q = Q, .R = R}, design::TrackedOutputs{{0}});
         REQUIRE(lq.success);
-        design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
-        w.Qy_terminal = design::discrete_lqr(di.A, di.B, Q, R).S;
-        const auto art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}});
+        const design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
+        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalWeight{.Qy = design::discrete_lqr(di.A, di.B, Q, R).S});
         REQUIRE(art.success);
 
         LQR    lqr{lq};
@@ -176,9 +174,8 @@ TEST_SUITE("MPC feedforward") {
         const auto                    truth = discretize(cart, kTs).value();
         const design::KalmanNoise     noise{.process = diag(1e-4, 1e-2), .measurement = Matrix{{1e-6}}, .disturbance = Matrix{{1e-1}}};
         design::MPCWeights<1, 1>      w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
-        w.Qy_terminal = w.Qy;
-        const auto ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{});
-        const auto oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{});
+        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{});
+        const auto                    oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{});
         REQUIRE(ofmpc.success);
         REQUIRE(oflqg.success);
 

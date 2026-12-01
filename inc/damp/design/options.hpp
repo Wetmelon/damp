@@ -51,7 +51,7 @@ struct Handover {};            ///< Handover: an LQ law's fade after track()
 struct Weights {};             ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
 struct OutputLimits {};        ///< OutputLimits: an MPC's bounded outputs
 struct StateLimits {};         ///< StateLimits: an MPC's bounded states
-struct Terminal {};            ///< DareCost or InvariantSet: an MPC's terminal ingredient
+struct Terminal {};            ///< DareCost, InvariantSet or TerminalWeight: an MPC's terminal ingredient (none: the DARE cost)
 struct QPIterations {};        ///< QPIterations: a QP's iteration budget
 struct Rule {};                ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
 struct DerivativeFilter {};    ///< DerivativeFilter: a PID's derivative filter
@@ -173,7 +173,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
         static_assert(N <= 1, "One StateLimits lists every bounded state: StateLimits{.states = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Terminal>) {
-        static_assert(N <= 1, "One terminal ingredient: DareCost{} for the cost, or InvariantSet<N>{.target_margin = ...} for the cost and the set, not both.");
+        static_assert(N <= 1, "One terminal option: none or DareCost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or TerminalWeight{.Qy = ...} for the plain cost.");
     } else if constexpr (damp::is_same_v<Kind, kind::QPIterations>) {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::TrackedOutputs>) {
