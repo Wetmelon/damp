@@ -387,7 +387,7 @@ public:
      */
     constexpr ADRCController(const design::ADRCResult<NX, T>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : k_(gains_of(result)),
-          cmd_(result.limits.input, result.limits.input_rate),
+          cmd_(result.limits.input, result.limits.input_rate, result.Ts),
           eso_(observer_of(result)),
           valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && cmd_.valid()) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
@@ -408,7 +408,7 @@ public:
              .Kp = static_cast<T>(other.k_.Kp),
              .Kd = static_cast<T>(other.k_.Kd),
              .Ts = static_cast<T>(other.k_.Ts)},
-          cmd_(other.cmd_),
+          cmd_(other.cmd_, static_cast<T>(other.k_.Ts)),
           eso_(other.eso_),
           valid_(other.valid_) {}
 
@@ -448,7 +448,7 @@ public:
 
         // --- Control law: PD on the estimated state, minus the disturbance.
         const T u0 = (k_.Kp * (r - z[0])) - (k_.Kd * z[1]); // Kd == 0 for NX == 1
-        const T u = cmd_.emit((u0 - z[NX]) / k_.b0, k_.Ts); // cancel f̂ = z_{NX+1}; the move's box, then the input's
+        const T u = cmd_.emit((u0 - z[NX]) / k_.b0);        // cancel f̂ = z_{NX+1}; the move's box, then the input's
 
         eso_.back_calculate(u);
         return u;
@@ -541,7 +541,7 @@ public:
     [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
     /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }

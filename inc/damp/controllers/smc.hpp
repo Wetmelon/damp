@@ -278,7 +278,7 @@ public:
      * controller invalid (valid() false, output 0).
      */
     constexpr SMCController(const design::SMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate) {
+        : cmd_(result.limits.input, result.limits.input_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -295,7 +295,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit SMCController(const SMCController<U, G>& other)
-        : cmd_(other.cmd_),
+        : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
         valid_ = other.valid_ && take(other.gains().template as<T>(), static_cast<T>(other.sample_time()));
@@ -320,7 +320,7 @@ public:
         const T s = (k_.lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
         const T relay = (k_.inv_phi == T{0}) ? static_cast<T>(damp::sgn(s)) : damp::clamp(s * k_.inv_phi, T{-1}, T{1});
-        return cmd_.emit(k_.relay * relay, k_.Ts);
+        return cmd_.emit(k_.relay * relay);
     }
 
     /**
@@ -374,7 +374,7 @@ public:
     [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
     /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }

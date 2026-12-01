@@ -91,7 +91,7 @@ enum class OffSlot : uint8_t {
     mpc_target,           ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)
     mpc_target_r,         ///< MPC's target per unit r (a regulator: no r)
     held_measured,        ///< The measured disturbance a filter's next predict holds (no filter, or no MeasuredDisturbance)
-    input_rate,           ///< StateFeedbackCore's move limit (no InputRateLimits)
+    input_rate,           ///< A law's move limit (no InputRateLimits): StateFeedbackCore's, the MPC's move box
     held_command,         ///< StateFeedbackCore's base of the move limit on a law that keeps no applied record (no InputRateLimits, or a record kept)
     handover,             ///< StateFeedbackCore's handover fade (no Handover)
     design_fade_time,     ///< StateFeedbackResult::fade_time (no Handover)

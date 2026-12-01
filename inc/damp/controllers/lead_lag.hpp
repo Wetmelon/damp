@@ -407,7 +407,7 @@ public:
 
     /** @brief From a design result. Non-explicit for assign-from-design: `LeadLagController<float> c = design::lead(spec, Ts).as<float>();` */
     constexpr LeadLagController(const design::LeadLagResult<T, NS>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate) {
+        : cmd_(result.limits.input, result.limits.input_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -423,7 +423,7 @@ public:
     /** @brief The same law, with its live memory, in another scalar (or off a Law<kRes, T>::Constant's sections, onto members). */
     template<typename U, typename G>
         requires kHeld
-    constexpr explicit LeadLagController(const LeadLagController<U, NS, G>& o) : cmd_(o.cmd_) {
+    constexpr explicit LeadLagController(const LeadLagController<U, NS, G>& o) : cmd_(o.cmd_, static_cast<T>(o.sample_time())) {
         damp::array<design::LeadLagGains<T>, NS> g{};
         for (size_t i = 0; i < NS; ++i) {
             stages_[i] = detail::LeadLagStage<T>(o.stages_[i]);
@@ -445,7 +445,7 @@ public:
         }
         const T v = into_last(e);
         auto&   last = stages_[NS - 1];
-        const T u = cmd_.emit(last.raw(v, k_.sections[NS - 1].k), k_.Ts);
+        const T u = cmd_.emit(last.raw(v, k_.sections[NS - 1].k));
         last.e_prev = v;
         last.u_prev = u;
         return u;
@@ -544,7 +544,7 @@ public:
      *
      * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }

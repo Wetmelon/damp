@@ -2699,7 +2699,7 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr explicit MPCCore(const ResultWith<Observer>& result)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
     }
 
@@ -2707,7 +2707,7 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
     }
 
@@ -3007,6 +3007,7 @@ public:
         if (!lim.disturbance.valid() || !take_limits(art, lim)) {
             return false;
         }
+        move_ = move_of(art);
         if constexpr (NDE > 0) {
             disturbance_lim_ = lim.disturbance;
         }
@@ -3086,6 +3087,17 @@ private:
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
     using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
     using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
+    using InputMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>; ///< The fallback clamp's box on Δu (none without an InputRateLimits)
+
+    /** @brief The fallback clamp's box on Δu for the QP @p a: its limits' rate per second times its T_s, formed with the limits (none without an InputRateLimits). */
+    [[nodiscard]] static constexpr InputMove move_of(const Artifacts& a) {
+        if constexpr (NDU > 0) {
+            return detail::move_box(a.constraints.limits.input_rate, a.Ts);
+        } else {
+            static_cast<void>(a);
+            return InputMove{};
+        }
+    }
 
     /** @brief Keep the measured disturbance @p d for the filter's next predict (nothing on the measured state, which has no filter to move). */
     constexpr void hold_measured(const ColVec<ND, T>& d) {
@@ -3386,7 +3398,7 @@ private:
         // input; a feedforward recorded with it is added outside the law, so the command is the
         // law's share.
         if constexpr (NDU > 0) {
-            du = detail::move_box(art.constraints.limits.input_rate, art.Ts).saturate(du); // the rate over the design's Ts
+            du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
         }
         return ColVec<NU, T>(art.constraints.limits.input.saturate(applied_.applied + du) - applied_.feedforward);
     }
@@ -3433,6 +3445,7 @@ private:
 
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as OFLQG's (NDE > 0; default unbounded)
     Artifacts                            art{};
+    [[no_unique_address]] InputMove      move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     Solver                               qp_solver_{};
     [[no_unique_address]] MeasuredState  x_{};                 ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)

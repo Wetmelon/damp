@@ -246,6 +246,23 @@ void check_move_contract() {
     CHECK(Case::make(design::InputRateLimits<1, T>{}).limits().input_rate.lower(0) == -damp::numeric_limits<T>::max());
 }
 
+/**
+ * @brief @p Case's law in double, converted to float: its move a tick formed again at its T_s in
+ *        float, a whole move from 0 on the first tick, and its rate read back as the double's
+ */
+template<template<typename> class Case>
+void check_converted_move() {
+    INFO(std::string(Case<double>::name));
+    auto wide = Case<double>::make(moves(0.05, Case<double>::Ts));
+    using Narrow = decltype(Case<float>::make());
+    Narrow narrow{wide};
+    REQUIRE(narrow.valid());
+    CHECK(narrow.limits().input_rate.upper(0) == static_cast<float>(wide.limits().input_rate.upper(0)));
+    CHECK(narrow.limits().input_rate.lower(0) == static_cast<float>(wide.limits().input_rate.lower(0)));
+    CHECK(within_ulps(narrow.step(100.0f, 0.0f), 0.05f));
+    CHECK(within_ulps(wide.step(100.0, 0.0), 0.05));
+}
+
 inline constexpr auto kSlewed = design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, design::InputLimits{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits{.lower = {-10.0}, .upper = {5.0}}); // 0.1 and 0.05 a tick
 
 } // namespace
@@ -281,6 +298,16 @@ TEST_SUITE("SISO move limits") {
         check_move_contract<Stsmc<T>, T>();
         check_move_contract<Adrc<T>, T>();
         check_move_contract<Smith<T>, T>();
+    }
+
+    TEST_CASE("each SISO law converted to another scalar forms its move a tick again, at its T_s in that scalar") {
+        check_converted_move<Pid>();
+        check_converted_move<Pr>();
+        check_converted_move<LeadLag>();
+        check_converted_move<Smc>();
+        check_converted_move<Stsmc>();
+        check_converted_move<Adrc>();
+        check_converted_move<Smith>();
     }
 
     TEST_CASE_TEMPLATE("a PI's integral holds while its move limit binds; slewed outside and not told, it winds up and the loop overshoots", T, float, double) {

@@ -218,7 +218,8 @@ the repo root.
   `back_calculate`, to the same effect. A move limit is an `InputRateLimits`, a rate
   in u's units per second that each runtime multiplies by its period (T_s, or a
   measured dt; `detail::move_bound`, never overflowing, an unbounded end kept
-  unbounded): rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
+  unbounded), at T_s once where the limit or the period is set (`detail::MoveLimit`),
+  never on a fixed-rate tick: rows of an MPC's QP, and on an LQ law and every SISO law but ESC (whose
   dither it would clip) a clamp of the move from the input applied last tick, before
   the command's, which the memory holds against as against the command's (a SISO
   law's is `detail::SisoCommand`, which `back_calculate` and `track` move); state and output limits are

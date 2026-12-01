@@ -248,9 +248,10 @@ namespace detail {
  * @brief The move a rate allows over @p h seconds, @p rate·h: an end of an InputRateLimits, in u's
  *        units per second, as the bound on one tick's move
  *
- * The one conversion of a rate into a move: the LQ laws and the MPC take it at their T_s (an MPC's
- * Δu rows too), a SISO law at its T_s or at step(r, y, dt)'s dt (detail::SisoCommand), and a
- * SlewLimiter at its dt.
+ * The one conversion of a rate into a move: the LQ laws, the SISO laws and the MPC take it at their
+ * T_s once, where the limit or the period is set (MoveLimit; an MPC's Δu rows and its clamp), and a
+ * tick over a measured period at its dt: PIDController::step(r, y, dt) (detail::SisoCommand) and a
+ * SlewLimiter.
  *
  * An unbounded end, at or past max()/4 as Bounds::as reads one (∓max() left out), stays as it is
  * over any period. A finite end whose product would reach max()/4 is unbounded too, ±max(): it is
@@ -286,6 +287,29 @@ template<size_t N, typename T>
     }
     return out;
 }
+
+/**
+ * @brief A move limit as a law holds it: the rate box per second, as its InputRateLimits gave it
+ *        and limits() reads it back, and the box of one tick's move at the law's period
+ *
+ * The move box is move_box(rate, T_s), formed where the rate or the period changes: at design, in
+ * set_limits, and where a law's period changes (an LQ law's redesign through set_gains, a law
+ * converted to another scalar). The fixed-rate tick compares with it and adds it, with no product
+ * and no guard; a tick over a measured period (PIDController::step(r, y, dt)) forms its own with
+ * move_bound. Both boxes are held, so limits() returns the rate exactly as it was set: the move box
+ * is two values per input more than the rate alone. The SISO laws hold one in detail::SisoCommand,
+ * the LQ laws in StateFeedbackCore.
+ */
+template<size_t N, typename T>
+struct MoveLimit {
+    Bounds<N, T> rate{}; ///< The limits on the command's rate, in u's units per second (default unbounded)
+    Bounds<N, T> move{}; ///< The limits on one tick's move at the law's period, move_box(rate, T_s) (default unbounded)
+
+    constexpr MoveLimit() = default;
+
+    /** @brief The rate box @p per_second, and its move over the period @p Ts [s]. */
+    constexpr MoveLimit(const Bounds<N, T>& per_second, T Ts) : rate(per_second), move(move_box(per_second, Ts)) {}
+};
 
 /**
  * @brief A DemandLimit as a law holds it: one flag per term of the gain, the plant states then the
