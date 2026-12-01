@@ -238,7 +238,7 @@ constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0
 static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
 ```
 
-The motor pack's current loop is this call: `motor::current_loop_pi(L, R, ω_c, Ts, opts...)` ([motor/foc.hpp](../inc/damp/motor/foc.hpp), opt-in) is `design::pid` on `TransferFunction{.num = {1}, .den = {L, R}}` with `Poles{−ω_c, −R/L}`, the internal-model loop exact at Ts, its options `design::pid`'s, and `FOController` takes each axis's result.
+The motor pack's current loop is this call: `motor::current_loop_pi(L, R, ω_c, Ts, opts...)` ([motor/foc.hpp](../inc/damp/motor/foc.hpp), opt-in) is `design::pid(Parallel{.Kp = ω_c·L, .Ki = ω_c·R}, Ts, opts...)`, the internal-model gains on 1/(L s + R) (ODrive's) at every bandwidth, its options `design::pid`'s, and `FOController` takes each axis's result.
 
 #### Inputs
 
