@@ -2,6 +2,39 @@
 
 The inputs, outputs and options of every `design::` call that builds a law or an estimator, as the code on `main` has them (d2e57f7). Starting point for the reference pages of [#102](https://github.com/Wetmelon/damp/issues/102). Where this page and a header's prose disagree, the code is what is written here.
 
+- [Design calls](#design-calls)
+  - [The shape](#the-shape)
+    - [Law spellings](#law-spellings)
+  - [Option matrices](#option-matrices)
+    - [SISO laws](#siso-laws)
+    - [LQ and MPC](#lq-and-mpc)
+    - [Estimators](#estimators)
+  - [Shared options](#shared-options)
+  - [SISO laws](#siso-laws-1)
+    - [`design::pid`](#designpid)
+    - [`design::pr`](#designpr)
+    - [`design::lead`, `lag`, `lead_lag`, `lead_lag_direct`](#designlead-lag-lead_lag-lead_lag_direct)
+    - [`design::repetitive`, `repetitive_binomial`](#designrepetitive-repetitive_binomial)
+    - [`design::smc`](#designsmc)
+    - [`design::stsmc`](#designstsmc)
+    - [`design::adrc`](#designadrc)
+    - [`design::esc`, `esc_mppt`](#designesc-esc_mppt)
+    - [`design::smith_predictor`](#designsmith_predictor)
+  - [LQ family](#lq-family)
+    - [`design::state_feedback`](#designstate_feedback)
+    - [`design::steady_state_target`](#designsteady_state_target)
+  - [MPC](#mpc)
+    - [`design::mpc`](#designmpc)
+  - [Estimators](#estimators-1)
+    - [`design::observer`](#designobserver)
+    - [`design::kalman`](#designkalman)
+    - [`design::mhe`](#designmhe)
+    - [`design::eso`](#designeso)
+    - [Nonlinear filters (runtime only)](#nonlinear-filters-runtime-only)
+  - [MATLAB® shims](#matlab-shims)
+  - [Pending in v0.4](#pending-in-v04)
+
+
 ## The shape
 
 Every law goes through three steps, the same objects at design time and on the target:
