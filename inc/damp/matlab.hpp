@@ -18,7 +18,7 @@
  * | `ss`, `tf`, `zpk` | `matlab::ss` / `tf` / `zpk` → `StateSpace`, `TransferFunction`, `ZPK` |
  * | `c2d`, `d2d` | `matlab::c2d` / `d2d` → `discretize`; `c2d` of a PID's gains → `design::pid` |
  * | `lqr`, `dlqr`, `lqrd`, `lqi`, `lqg` | `matlab::lqr` … → `design::state_feedback` |
- * | `place`, `acker` | `matlab::place` / `acker` → `design::place` |
+ * | `place`, `acker` | `matlab::place` / `acker` → the placement kernel, `design::detail::place` |
  * | `pid`, `pidstd`, `pidtune` | `matlab::pid` / `pidstd` / `pidtune` → continuous `design::PIDGains`, deployed by `c2d` |
  * | `kalmd`, `dlqe` | `matlab::kalmd` / `dlqe` → `design::kalman` |
  * | `bode`, `nyquist`, `margin` | `matlab::bode` … → `analysis::` |
@@ -823,7 +823,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 
 namespace detail {
 
-/** @brief MATLAB®-shaped (A, B, p) as the design::place arguments: a continuous plant and complex poles. */
+/** @brief MATLAB®-shaped (A, B, p) as the placement kernel's arguments (design::detail::place): a continuous plant and complex poles. */
 template<size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr StateSpace<NX, NU, NX, T> place_plant(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B) {
     return StateSpace{.A = A, .B = B, .C = Matrix<NX, NX, T>::identity()};
@@ -933,7 +933,7 @@ template<size_t NX, size_t NU, typename T, size_t NY>
 }
 
 /**
- * @brief A gain design is discrete: its @c discrete flag (an LQRResult: dlqr's, or discrete_lqr's),
+ * @brief A gain design is discrete: its @c discrete flag (an LQRResult: dlqr's),
  *        else a sample time Ts > 0 (a StateFeedbackResult).
  */
 template<typename R>
@@ -950,10 +950,10 @@ template<typename R>
 /**
  * @brief Single-input pole placement (MATLAB®'s acker)
  *
- * Forwards to design::place, which gives the unique single-input gain and assigns
+ * Forwards to the placement kernel, design::detail::place, which gives the unique single-input gain and assigns
  * repeated poles as one Jordan chain, the case Ackermann's formula covers. The
  * eigenvalues are read as continuous (MATLAB® place / acker carry no time domain);
- * for a discrete law call design::place on the discrete StateSpace.
+ * for a discrete law use design::state_feedback(sys_d, Poles{…}) on the discrete StateSpace.
  *
  * @param A State matrix
  * @param B Input matrix (one column)
@@ -969,13 +969,13 @@ template<size_t NX, size_t NU, typename T = double>
     const auto&              p
 ) {
     static_assert(NU == 1, "acker is single-input only; use place for multi-input systems");
-    return design::place(detail::place_plant(A, B), detail::place_poles<NX, T>(p));
+    return design::detail::place(detail::place_plant(A, B), detail::place_poles<NX, T>(p));
 }
 
 /**
  * @brief Robust multi-input pole placement (MATLAB®'s place)
  *
- * Forwards to design::place: Kautsky–Nichols–Van Dooren robust eigenvalue assignment,
+ * Forwards to the placement kernel, design::detail::place: Kautsky–Nichols–Van Dooren robust eigenvalue assignment,
  * spending the multi-input freedom to minimize eigenvector conditioning. The
  * eigenvalues are read as continuous, as for acker.
  *
@@ -992,7 +992,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NU, T>& B,
     const auto&              p
 ) {
-    return design::place(detail::place_plant(A, B), detail::place_poles<NX, T>(p));
+    return design::detail::place(detail::place_plant(A, B), detail::place_poles<NX, T>(p));
 }
 
 /**
@@ -1268,7 +1268,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = NX, s
  * @brief Combine a Kalman filter design and a gain given as a bare matrix into an LQG controller
  *
  * MATLAB®'s own form, K from any source. The gain is checked as design::state_feedback checks a
- * Gain{.K} (design::place's given_gain_on), on the filter's model at its Ts: refused with
+ * Gain{.K} (design::detail::given_gain_on), on the filter's model at its Ts: refused with
  * DesignStatus::invalid_parameter for an entry that is not finite and with not_stabilizable when
  * A − B·K is not Schur stable, its eigenvalues the result's closed-loop poles e, S zero; a
  * refused filter's status is the result's. The rest is lqgreg(kest, reg)'s, the law at the

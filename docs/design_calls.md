@@ -8,6 +8,7 @@ The inputs, outputs and options of every `design::` call that builds a law or an
   - [Option matrices](#option-matrices)
     - [SISO laws](#siso-laws)
     - [LQ and MPC](#lq-and-mpc)
+    - [Model inverses](#model-inverses)
     - [Estimators](#estimators)
   - [Shared options](#shared-options)
   - [SISO laws](#siso-laws-1)
@@ -25,6 +26,9 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::steady_state_target`](#designsteady_state_target)
   - [MPC](#mpc)
     - [`design::mpc`](#designmpc)
+  - [Model inverses](#model-inverses-1)
+    - [`design::state_feedforward`](#designstate_feedforward)
+    - [`design::output_inverse`](#designoutput_inverse)
   - [Estimators](#estimators-1)
     - [`design::observer`](#designobserver)
     - [`design::kalman`](#designkalman)
@@ -32,6 +36,10 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::eso`](#designeso)
     - [`design::rls`](#designrls)
     - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
+    - [`design::dob`, `classical_dob`](#designdob-classical_dob)
+    - [`design::pll`](#designpll)
+    - [`design::encoder_tracker`](#designencoder_tracker)
+    - [`design::relay_test`](#designrelay_test)
     - [Nonlinear filters](#nonlinear-filters)
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
@@ -138,20 +146,39 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 - `mpc` refuses a `Handover` with a message of its own: an MPC hands over from the input `track()` holds.
 
+### Model inverses
+
+<!-- option-matrix: state_feedforward output_inverse -->
+| Option | `state_feedforward` | `output_inverse` |
+| --- | --- | --- |
+| `TrackedOutputs` |  | ✓ |
+| `InputDelay` | ✓ | ✓ |
+<!-- /option-matrix -->
+
+- The delay is an option of the `(plant, Ts, …)` form only: the inverse is the delayed model's, its state the plant's then N delay states per input.
+- `output_inverse`'s controlled outputs are a `TrackedOutputs`, one per input; left out, every output, on a plant with as many outputs as inputs.
+
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob pll encoder_tracker relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` | `pll` | `encoder_tracker` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `InputLimits` |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  | ✓ |  |
+| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `OperatingPoint` |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -194,7 +221,13 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
 | `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
-| `InitialEstimate<NP, T>` | same | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
+| `InitialEstimate<NP, T>` | [design/options.hpp](../inc/damp/design/options.hpp) | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
+| `DisturbanceLimits<ND, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[ND]`, `T upper[ND]` (an end left out: unbounded) | As `InputLimits`, one entry per disturbance (a DOB has one). An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box a DOB clamps d̂ into (`DOBLimits::disturbance` at run time) |
+| `InnovationDeadband<T>` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) | `T threshold` (0: none) | Finite ≥ 0, else `invalid_parameter`. An innovation smaller in magnitude is taken as 0 |
+| `InterpolatePosition` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) | none | An EncoderTracker's `position()` is its loop's sub-count estimate |
+| `OperatingPoint<T>` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) | `T setpoint` (0), `T bias` (0) | Finite, else `invalid_parameter` |
+| `LimitCycle<T>` | same | `size_t warmup` (2), `size_t measure` (6), `T period_tolerance` (0.05) | measure ≥ 2, tolerance finite > 0, else `invalid_parameter` |
+| `Timeout<T>` | same | `T seconds` (30) | Finite > 0, else `invalid_parameter` |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -223,6 +256,8 @@ constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0
                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
 static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
 ```
+
+The motor pack's current loop is this call: `motor::current_loop_pi(L, R, ω_c, Ts, opts...)` ([motor/foc.hpp](../inc/damp/motor/foc.hpp), opt-in) is `design::pid(Parallel{.Kp = ω_c·L, .Ki = ω_c·R}, Ts, opts...)`, the internal-model gains on 1/(L s + R) (ODrive's) at every bandwidth, its options `design::pid`'s, and `FOController` takes each axis's result.
 
 #### Inputs
 
@@ -816,7 +851,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc). A `Handover` does not comp
 | `InputRateLimits` | A rate per second: 2·NC·NU hard rows on Δu, the rate times Ts, and a clamp on the applied move; `set_limits` rewrites the rows the same way. Without it, `Rdu` alone shapes the moves. `MPCLimits::input_rate`, per second | NU entries | Not a box → `invalid_parameter` |
 | `OutputLimits{.outputs, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NYC rows on the listed outputs, soft through one slack (ECR 0: hard); only these outputs are bounded. `MPCLimits::output` | NYC ≥ 1 | Index, repeat, box → `invalid_parameter`; ECR → `bad_weights` |
 | `StateLimits{.states, .lower, .upper, .lower_ecr, .upper_ecr}` | 2·NP·NXC rows on the law's model states (input-delay states indexable), soft as above. `MPCLimits::state` | NXC ≥ 1; not with an `InvariantSet` | As `OutputLimits` |
-| none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | `discrete_lqr`'s status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
+| none, or `DareCost{}` | Terminal cost z_NᵀPz_N from the DARE of the stage cost, the default; on a discrete plant the last step's output weight is dropped, on a continuous one the last period keeps `Qy` | | the DARE's status (a mode on the unit circle no weight sees → `bad_weights`); closed loop not stable → `not_stabilizable`; chol(Rdu + Ru) fails → `bad_weights` |
 | `TerminalWeight{.Qy}` | The plain finite-horizon cost, MATLAB®'s default: the last step (period) weighed by `Qy`, left out `MPCWeights::Qy`, nothing past it | `Qy` NY × NY (a scalar on one output) | Not symmetric PSD, or a mode on the unit circle no weight sees → `bad_weights` |
 | `InvariantSet<NT_max>{.target_margin}` | The DARE cost and the maximal positively invariant set of the terminal law (Gilbert–Tan, 32 steps), ≤ NT_max rows reserved; the target box tightened by the margin | NT_max ≥ 1; NC = NP; not with `StateLimits` | Margin outside (0, 1) → `invalid_parameter`; set not found, too many facets, empty → `not_converged` |
 | `QPIterations{n}` | The QP's iteration budget; default 10·(NC·NU + 1 + rows + 1) | | n = 0 → `invalid_parameter` |
@@ -852,6 +887,83 @@ r is a `ColVec`, a scalar with one reference, or a `Preview` of NP of them; m is
 - Limits: `limits()`, `set_limits(lim)` (with an `InvariantSet`, refuses a change of the boxes the set was built for).
 - Input target: `set_input_target(u_t)` (a `ColVec`, a scalar, or an `InputPreview` of NC), `clear_input_target()`, `input_target()`, `input_target_preview()`.
 - State: `last_command()`, `applied()`, `last_status()`, `last_iterations()`, `last_slack()`, `last_cost()`, `qp_solver()`, `state_estimate()` (filter), `disturbance_estimate()`, public `estimator`, `valid()`, `reset()`.
+
+---
+
+## Model inverses
+
+### `design::state_feedforward`
+
+[design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp)
+
+```cpp
+design::state_feedforward(sys_d, opts...);     // discrete model
+design::state_feedforward(plant, Ts, opts...); // continuous plant, sampled at Ts (ZOH)
+```
+
+```cpp
+constexpr auto ff = design::state_feedforward(plant, 0.01, InputDelay{0.004});
+static constinit Law<ff, float> feedforward; // u* = feedforward.control(x_ref, x_ref_next)
+```
+
+The input that moves the model along a state reference, u*ₖ the least-squares solution of B·u = x*ₖ₊₁ − A·x*ₖ, from the QR of B. No weights.
+
+#### Inputs
+
+| Parameter | Type | Required | Constraints → refusal |
+| --- | --- | --- | --- |
+| `sys_d` / `plant` | `StateSpace<NX, NU, NY, T, NW, NV>` | ✓ | Discrete on the first form, continuous on the second (else `invalid_sample_time`); an entry not finite → `bad_weights`; NU ≤ the model's states (compile); B of the model not of full column rank → `singular` |
+| `Ts` | `type_identity_t<T>` | `Ts` form | Finite > 0 → `invalid_sample_time` |
+
+#### Options
+
+Accepted kinds: the [model inverses' matrix](#model-inverses).
+
+| Option | Effect | Compile-time refusals | `DesignStatus` refusals |
+| --- | --- | --- | --- |
+| `InputDelay<N>{θ}` | The model is `discretize(plant, Ts, InputDelay<N>{θ})`, its state [x; v(k−1); …; v(k−N)]: the reference carries the inputs on their way, and B has full column rank whatever the plant's | `Ts` form only | θ outside [0, N·Ts] → `invalid_parameter` |
+
+#### Output and runtime
+
+`StateFeedforwardResult<NX, NU, T>` (NX the model's states, delay states included): `B_pinv` (B⁺), `drift` (B⁺(A − I)), `success`, `status`; `operator bool`, `.as<U>()`. Runtime `StateFeedforward<NX, NU, T = float, Store>`, CTAD from the result: `control(x_ref, x_ref_next)`, two matrix–vector products, no state; `set_gains(res)`. `Law<kRes, T>`, `::Constant` and `::Dense` as the observers'.
+
+### `design::output_inverse`
+
+[design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp)
+
+```cpp
+design::output_inverse<NP>(sys_d, opts...);     // discrete model
+design::output_inverse<NP>(plant, Ts, opts...); // continuous plant, sampled at Ts (ZOH)
+```
+
+```cpp
+constexpr auto inv = design::output_inverse<14>(plant, 0.01, TrackedOutputs{{0, 1}}, InputDelay<2>{0.015});
+static constinit Law<inv, float> reference;
+// each tick: const auto p = reference.step(preview); u = law.control({}, p.x, p.u);
+```
+
+The stable inverse: the state and input of the model's trajectory through a reference y* on the controlled outputs, from a preview of NP samples y*ₖ … y*ₖ₊NP₋₁. Causal on the zeros inside the unit circle, anticausal over the preview on those outside; `truncation` reports how much the reference held past the preview weighs. No weights.
+
+#### Inputs
+
+| Parameter | Type | Required | Constraints → refusal |
+| --- | --- | --- | --- |
+| `NP` | `size_t` (template) | ✓ | ≥ 2 (compile); ≤ max rᵢ, the inputs' effect past the preview → `invalid_parameter` |
+| `sys_d` / `plant` | `StateSpace<NX, NU, NY, T, NW, NV>` | ✓ | Discrete on the first form, continuous on the second (else `invalid_sample_time`); an entry not finite → `bad_weights`; an output no input reaches, a singular decoupling matrix or a zero within √ε of the unit circle → `singular`; the Schur form or the steady-state certificate fails → `not_converged` |
+| `Ts` | `type_identity_t<T>` | `Ts` form | Finite > 0 → `invalid_sample_time` |
+
+#### Options
+
+Accepted kinds: the [model inverses' matrix](#model-inverses).
+
+| Option | Effect | Compile-time refusals | `DesignStatus` refusals |
+| --- | --- | --- | --- |
+| `TrackedOutputs{{i…}}` | The controlled outputs, the rows of C and D the reference is on; left out, every output | One per input; none listed needs NY = NU | Index out of range or repeated → `bad_weights` |
+| `InputDelay<N>{θ}` | The model is `discretize(plant, Ts, InputDelay<N>{θ})`: each relative degree grows by the delay's whole samples, a fraction moves the zeros (one may leave the unit circle, solved over the preview), and x* carries the inputs on their way | `Ts` form only | θ outside [0, N·Ts] → `invalid_parameter` |
+
+#### Output and runtime
+
+`OutputInverseResult<NX, NU, NP, T>` (NX the model's states, delay states included): the maps `x_hold`, `u_hold`, `x_preview`, `u_preview`, `zero_dynamics`, `zero_preview`, `u_zero`, and `relative_degree`, `unstable_zeros`, `truncation`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `OutputInverse<NX, NU, NP, T = float, Store>`, CTAD from the result: `step(preview)` returns the `TargetPoint{x, u}` now and advances the zero dynamics; `reset()`; `set_gains(res)`. `Law<kRes, T>`, `::Constant` and `::Dense` as the observers'. An LQ law or an MPC takes the point as its reference, `control(r, x_ref, u_ref)`, `x_ref` on the plant's states: with an `InputDelay` the leading entries of `p.x`, the law putting `u_ref` in its own delay states, which is exact at a steady state and not in a transient.
 
 ---
 
@@ -1093,6 +1205,94 @@ static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.upd
 
 Options: `design::rls`'s, on θ = (a, b): a `ParameterLimits` that keeps the pole a in (0, 1), an `InitialEstimate` from a nameplate (a = e^{−Ts/τ₀}, b = K₀(1 − a)). Output `FirstOrderPlantEstimatorResult<T>`: `rls` (`RlsResult<2, T>`), `confidence_scale`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `FirstOrderPlantEstimator<T = float>` (CTAD from the result): `update(y, u)` (a y or u not finite is refused and drops the pair), `last_status()`, `pole()`, `gain()`, `time_constant()`, `parameters()`, `valid()` (a successful design, data, and a pole in (0, 1)), `confidence()`, `residual()`, `reset()`; `gains()`/`set_gains()` and `limits()`/`set_limits()` are its RLS's.
 
+### `design::dob`, `classical_dob`
+
+[estimation/dob.hpp](../inc/damp/estimation/dob.hpp)
+
+```cpp
+design::dob(const DOBSpec<T>& spec, T Ts, opts...);                             // → DOBResult<T> → DOB<T>
+design::classical_dob<NQ = 1>(plant, Ts, const ClassicalDobSpec<T>& spec, opts...); // continuous plant, sampled at Ts → ClassicalDobResult → ClassicalDOB
+design::classical_dob<NQ = 1>(sys_d, const ClassicalDobSpec<T>& spec, opts...);     // discrete plant
+```
+
+```cpp
+constexpr auto dob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+constexpr auto cdob = design::classical_dob<2>(plant, 1e-3, {.q_bandwidth = 200.0});
+```
+
+`dob`: d̂ ← (1 − leak)·d̂ + gain·ν, the innovation ν = y − ŷ the caller forms; gain = 1 − e^{−ω_b·Ts}, so with ŷ carrying d̂ it follows d as a first-order lag at ω_b, and leak = 1 − e^{−Ts/τ}. `classical_dob`: the Pₙ⁻¹·Q observer on the ZOH model with its one-sample delay removed, Q = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}.
+
+| Parameter | Type | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `spec.bandwidth` | `T` | [rad/s] ω_b | Finite > 0 → `invalid_parameter` |
+| `spec.leak_time` | `T` (0) | [s] τ; 0 or `max()`: no leak | Finite ≥ 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time` |
+| `plant` / `sys_d` | `StateSpace<NX, 1, 1, T, NW, NV>` | The nominal plant, strictly proper | Wrong domain → `invalid_sample_time`; an entry not finite → `bad_weights`; D ≠ 0 → `invalid_parameter`; no causal inverse → `singular`; a sampled zero on or outside the unit circle → `not_stabilizable` |
+| `spec.q_bandwidth` | `T` | [rad/s] ω_q, each section's corner | Finite > 0 → `invalid_parameter` |
+| `NQ` | `size_t` (1) | Q's sections | ≥ 1 (compile) |
+
+Options: the [estimators' matrix](#estimators). `DisturbanceLimits` (both) clamps d̂ after each update; `InnovationDeadband` (`dob`) takes a small ν as 0.
+
+Output: `DOBResult<T>`: `gains` (`DOBSpec`), `gain`, `leak`, `Ts`, `deadband`, `limits` (`DOBLimits{.disturbance}`), `steady_state_gain` (gain/leak; 0 for an integrator), `success`, `status`; `ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>`: `fy_num`, `fy_den`, `fu_num`, `fu_den`, `Ts`, `limits`, `success`, `status`, `q_tf()`, `fy_tf()`. Both `.as<U>()`.
+
+Runtimes: `DOB<T>`: `update(ŷ, y)`, `compensate(u)`, `gains()`/`set_gains(spec)` (the per-sample gain and leak recomputed at the design's Ts, d̂ kept, refused as the design would), `limits()`/`set_limits(lim)` (d̂ clamped at once), `gain()`, `leak()`, `deadband()`, `sample_time()`, `state()`, `valid()`, `last_status()`, `reset()`. `ClassicalDOB<…>`: `step(y, u_command)`, `back_calculate(u_sat)`, `disturbance()`, `limits()`/`set_limits(lim)`, `valid()`, `last_status()`, `reset()`. No `Law` specialization.
+
+### `design::pll`
+
+[filters/pll.hpp](../inc/damp/filters/pll.hpp)
+
+```cpp
+design::pll(T f_nom, type_identity_t<T> Ts, const PLLSpec<T>& spec, opts...); // → PLLResult<T> → SinglePhasePLL, ThreePhasePLL, DsogiPll
+```
+
+```cpp
+constexpr auto pll = design::pll(50.0, 1e-4, {.bandwidth = 2.0 * pi * 10.0, .damping = 0.707});
+static constinit ThreePhasePLL<float> grid{pll.as<float>()}; // each tick: grid.step(v_abc, Ts);
+```
+
+The loop filter is a PI from the per-unit phase error sin(θ − θ̂) to the frequency offset [Hz] about f_nom; linearized, the phase loop is s² + 2ζω_n s + ω_n², so Kp = 2ζω_n/(2π) and Kᵢ = ω_n²/(2π), with the tracking time Kp/Kᵢ. A continuous design: it holds while ω_n·Ts is small. The three kinds take the same result; the SOGI and MSTOGI front ends keep their α.
+
+| Parameter | Type | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `f_nom` | `T` | [Hz] Nominal frequency | Finite > 0 → `invalid_parameter` |
+| `Ts` | `type_identity_t<T>` | [s] The loop filter's period | Finite > 0 → `invalid_sample_time` |
+| `spec.bandwidth` | `T` | [rad/s] ω_n | Finite > 0 → `invalid_parameter` |
+| `spec.damping` | `T` (1) | ζ | Finite > 0 → `invalid_parameter` |
+
+Options: an `InputLimits` on the frequency offset [Hz] (left out: ±f_nom/2), a box or `invalid_parameter`.
+
+Output `PLLResult<T>`: `gains` (`PLLSpec`), `nominal_frequency`, `Ts`, `loop_filter` (the `design::pid` result of the PI, its limits and tracking time), `success`, `status`; `operator bool`, `.as<U>()`. Runtimes: `step(…, Ts)` at the measured period (nothing while not `valid()`), `frequency()`, `phase()`, `reset()`, `valid()`, `nominal_frequency()`, `gains()`/`set_gains(spec)` (Kp, Kᵢ and the tracking time from a new ω_n and ζ, the integral kept, refused as the design would), and the public `loop_filter` (a `PIController`, its `limits()`/`set_limits()`). `SinglePhasePLL` keeps `integrator_leak`, `DsogiPll` `sogi_gain` and the sequences. No `Law` specialization.
+
+### `design::encoder_tracker`
+
+[encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp)
+
+```cpp
+design::encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, opts...); // → EncoderTrackerResult<T> → EncoderTracker<T>
+```
+
+```cpp
+constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, 1e-4, design::InitialEstimate{{0.0, 0.0}});
+static constinit EncoderTracker<float> tracker{trk.as<float>()}; // tick: tracker.predict(Ts); reading: (void)tracker.update(counts, dt);
+```
+
+The encoder PLL: kₚ = 2ω_bw, kᵢ = ω_bw², critically damped. Refused with `invalid_sample_time` (Ts), `invalid_parameter` (ω_bw not finite > 0, a starting state not finite) and `not_stabilizable` for ω_bw·Ts ≥ 2√2 − 2 ≈ 0.83, where the loop with a reading every Ts goes unstable. Options: an `InitialEstimate{{p₀, ω₀}}` ([counts, counts/s]) and `InterpolatePosition`. Output `EncoderTrackerResult<T>`: `gains`, `kp`, `ki`, `Ts`, `x0`, `interpolate_position`, `success`, `status`; `.as<U>()`. Runtime: `predict(dt)`, `update(counts, dt)` (false, nothing changed, on a failed design, a reading not finite or a dt not finite and positive; `last_status()`), `position()`, `omega()`, `reset(…)`, `gains()`/`set_gains(spec)` (refused at the design's Ts as the design would), `sample_time()`, `valid()`. No `Law` specialization.
+
+### `design::relay_test`
+
+[estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp)
+
+```cpp
+design::relay_test(const RelayTestSpec<T>& spec, T Ts, opts...); // → RelayTestResult<T> → RelayAutotuner<T>
+```
+
+```cpp
+constexpr auto test = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, 0.02, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+static constinit RelayAutotuner<float> tuner{test.as<float>()}; // tick: const auto out = tuner.step(y); apply out.u
+```
+
+The relay: `amplitude` d⁺ (> 0), `hysteresis` ε (≥ 0) and `amplitude_neg` d⁻ (≥ 0; 0: symmetric). Options: `InputLimits` (the command's box, which must hold both levels u_bias + d⁺ and u_bias − d⁻), `OperatingPoint{.setpoint, .bias}`, `LimitCycle{.warmup, .measure, .period_tolerance}` and `Timeout{.seconds}`. All refusals `invalid_parameter`, a Ts `invalid_sample_time`. Output `RelayTestResult<T>`: `relay`, `operating_point`, `cycle`, `timeout`, `limits` (`RelayLimits{.input}`), `Ts`, `success`, `status`; `.as<U>()`. Runtime: `step(y)` → `{u, status, Ku, Tu, Ks}`, `reset()`, `status()`, `Ku()`, `Tu()`, `Ks()`, `limits()`/`set_limits(lim)` (refused for a box that clips a level). Its result is `design::Ultimate{.Ku, .Tu[, .K = Ks]}` for `design::pid`.
+
 ### Nonlinear filters
 
 The EKF and UKF are built from their model, with no `design::` call: the model is the design. The error-state filters take a design from their noise. No `Law` specialization. Every one reports `valid()` and `last_status()`, and refuses a non-finite reading or innovation.
@@ -1163,7 +1363,7 @@ All refuse with `invalid_parameter`.
 
 ### Simple estimators
 
-- `ClassicalDOB` and `StateVariableFilter` report `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
+- `StateVariableFilter` reports `last_status()`: a non-finite measurement (or any while not `valid()`) is refused and the state holds.
 
 ---
 
@@ -1174,18 +1374,18 @@ All refuse with `invalid_parameter`.
 - `matlab::pid(Kp, Ki, Kd, Tf)`, `pidstd(Kp, Ti, Td, N)`, `pidstd2`, `make1DOF`, `make2DOF` → no design call; continuous `design::PIDGains`.
 - `matlab::pidtune(sys, wc)` → `design::detail::loop_shape` (LoopShape's fit, not `design::pid`); `optional<design::PIDGains>`.
 - `matlab::c2d(gains, Ts)` → `design::pid(design::Parallel{…}, Ts, DerivativeFilter, SetpointWeights, AntiWindup)`.
-- `matlab::lqr(A, B, Q, R, N)` → `design::continuous_lqr`; `LQRResult`, the bare gain.
-- `matlab::dlqr(A, B, Q, R, N)` → `design::discrete_lqr`; `LQRResult`.
+- `matlab::lqr(A, B, Q, R, N)` → `design::state_feedback(StateSpace{A, B}, {Q, R, N})` on the continuous plant, the CARE's gain; `LQRResult`, the bare gain.
+- `matlab::dlqr(A, B, Q, R, N)` → `design::state_feedback` on the discrete (A, B), the DARE's gain; `LQRResult`.
 - `matlab::lqrd(A, B, Q, R, Ts, N)`, `lqrd(sys, Q, R, Ts, N)` → `design::state_feedback(plant, Ts, {Q, R, N})`.
-- `matlab::lqry(A, B, C, D, Qy, R)` → `design::continuous_lqr` on CᵀQyC; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
-- `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::detail::designed` (the LQI core, not `design::state_feedback`).
+- `matlab::lqry(A, B, C, D, Qy, R)` → `design::state_feedback` on the continuous plant with {CᵀQyC, R + DᵀQyD, CᵀQyD}; `lqry(sys, Qy, R)` → `design::state_feedback(sys, {Qx, Ru, N})`.
+- `matlab::lqi(sys, Q, R[, Ci or {i…}])` → `design::state_feedback` with an `IntegralAction`, MATLAB®'s Q on [x; xi] split into the plant's and the integrators' (x–xi cross weights → `bad_weights`).
 - `matlab::lqg(sys, Q, R, Qn, Rn, N)` → `design::state_feedback(sys, {Q, R, N}, design::KalmanNoise{Qn, Rn})`.
 - `matlab::lqgreg(kest, reg)` → `design::state_feedback`'s own steps (`design::detail::with_gain`, `with_limits`) with the filter `kest`: the result of `design::state_feedback(plant, weights, KalmanNoise{…})`; `invalid_sample_time` for a continuous `reg` or one whose `Ts` is not the filter's.
 - `matlab::lqgreg(kest, K)`, MATLAB®'s bare gain → `design::detail::given_gain_on` on the filter's model (the check `Gain{.K}` takes: `invalid_parameter`, `not_stabilizable`), then `lqgreg(kest, reg)`.
-- `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::detail::designed` with a filter.
+- `matlab::lqgtrack(sys, Q, R, Qn, Rn[, Ci or {i…}])` → `design::state_feedback` with an `IntegralAction` and a `KalmanNoise`.
 - `matlab::dlqe(A, G, C, Q, R)` → `design::kalman(sys_d, KalmanNoise{Q, R})`.
 - `matlab::kalmd(sys, Qn, Rn, Ts)` → `design::kalman(plant, Ts, KalmanNoise{Qn, Rn/Ts})`.
-- `matlab::place(A, B, p)`, `acker(A, B, p)` → `design::place` (the bare gain).
+- `matlab::place(A, B, p)`, `acker(A, B, p)` → `design::detail::place`, the placement kernel `state_feedback`'s `Poles` and `observer`'s poles use; `PlaceResult`, the bare gain.
 
 No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adrc`, `esc`, `smith_predictor`, `steady_state_target`, `mpc`, `observer`, `mhe` or `eso`.
 

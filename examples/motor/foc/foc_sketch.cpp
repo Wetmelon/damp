@@ -28,7 +28,7 @@ static void delayMicroseconds(int) {}
 #endif
 
 // Create Field Oriented (current) Controller
-static constinit FOController<T> foc = {Ldq, Rs, lambda_pm, bw};
+static constinit FOController<T> foc{Ldq, Rs, lambda_pm, kLoopD, kLoopQ};
 
 void setup() {
 }

@@ -228,7 +228,7 @@ struct HeldGains {
  * @tparam T   Scalar
  * @tparam NI  Integrators (0: none)
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
- * @tparam Est Estimator: FixedGainObserver (the fixed Kalman gain of design::kalman), or NoEstimator for a measured state
+ * @tparam Est Estimator: FixedGainObserver (design::observer's fixed gain: Kalman, placed or given), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
  * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>: detail::MaskedGains) or as constants of the type (Law<kRes, T>::Constant: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)

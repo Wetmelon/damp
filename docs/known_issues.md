@@ -56,7 +56,7 @@ GCC 15.1 and 15.2 drop a whole product term from a hand-written complex multiply
 
 - Compilers: GCC 15.1 and 15.2, on x86-64 and x86_64-w64-mingw32. Fixed in 15.3; 14.x and 16.x are correct. Other targets were not checked.
 - Clean with GCC 15.2: `-O2`, `-fno-tree-loop-vectorize`, or `-march=x86-64-v3`.
-- Damp: `design::place_jordan` hit it while building eigenvector chains. They are `Matrix` products now, which compile correctly.
+- Damp: `design::detail::place_jordan` hit it while building eigenvector chains. They are `Matrix` products now, which compile correctly.
 - Your code: use GCC 15.3 or later, or add `-fno-tree-loop-vectorize` on 15.1 and 15.2.
 
 ## Fused multiply-add and fast-math folds

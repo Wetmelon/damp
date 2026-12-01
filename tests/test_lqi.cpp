@@ -307,7 +307,7 @@ TEST_CASE("LQI weights: the cross term N reaches the augmented DARE") {
     Matrix<3, 1> B_aug{};
     B_aug.block<2, 1>(0, 0) = sys.B;
 
-    const auto by_hand = design::discrete_lqr(A_aug, B_aug, Q, R, N_aug);
+    const auto by_hand = design::detail::discrete_lqr(A_aug, B_aug, Q, R, N_aug);
     const auto got = design::state_feedback(sys, {.Q = Qx, .R = R, .N = N}, design::IntegralAction{.Q = Qi});
     REQUIRE(by_hand.success);
     REQUIRE(got.success);

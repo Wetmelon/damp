@@ -13,6 +13,7 @@
 #include "damp/backend.hpp"
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -255,12 +256,13 @@ public:
             },
         };
 
-        const auto u = (in - x(1)) * alpha;
-
-        const ColVec<2, T> y = sys.C * x;
-        x = (sys.A * x) + (sys.B * u);
-
-        return {y(0), y(1)};
+        // The error and the step read one stored x (detail::correct_estimate).
+        return detail::correct_estimate(x, [sys, in, alpha](ColVec<2, T>& xs) {
+            const T            u = (in - xs(1)) * alpha;
+            const ColVec<2, T> y = sys.C * xs;
+            xs = (sys.A * xs) + (sys.B * u);
+            return damp::pair<T, T>{y(0), y(1)};
+        });
     }
 
     /** @brief Clear the resonator state. */
@@ -328,17 +330,17 @@ public:
             },
         };
 
-        // Update outputs
-        const T u = (in - x(1)) * alpha;
+        // The error and the step read one stored x (detail::correct_estimate).
+        return detail::correct_estimate(x, [this, sys, in, alpha, wT](ColVec<2, T>& xs) {
+            const T u = (in - xs(1)) * alpha;
 
-        // Washout of DC offset in quadrature output
-        togi_state += (u - togi_state) * wT;
+            // Washout of DC offset in quadrature output
+            togi_state += (u - togi_state) * wT;
 
-        // Update internal state
-        const ColVec<2, T> y = sys.C * x;
-        x = (sys.A * x) + (sys.B * u);
-
-        return {y(0), y(1) - togi_state};
+            const ColVec<2, T> y = sys.C * xs;
+            xs = (sys.A * xs) + (sys.B * u);
+            return damp::pair<T, T>{y(0), y(1) - togi_state};
+        });
     }
 
     /** @brief Clear the resonator and washout state. */
@@ -435,25 +437,28 @@ public:
         const T wt = omega_ * Ts_;
         const auto [s, c] = damp::sincos(wt);
 
-        const T bandpass = x1_; // in-phase v′
-        const T quad = x0_;     // quadrature qv′
-        const T err = in - bandpass;
-        const T u = err * k_;
+        // The errors, the resonator step and the FLL read one stored x (detail::correct_estimate).
+        detail::correct_estimate(x_, [this, in, s, c](ColVec<2, T>& x) {
+            const T quad = x(0);     // quadrature qv′
+            const T bandpass = x(1); // in-phase v′
+            const T err = in - bandpass;
+            const T u = err * k_;
 
-        // Exact discrete SOGI resonator step (same A,B as the fixed-ω SOGI).
-        const T x0n = (c * x0_) + (s * x1_) + ((T{1} - c) * u);
-        const T x1n = (-s * x0_) + (c * x1_) + (s * u);
-        x0_ = x0n;
-        x1_ = x1n;
+            // Exact discrete SOGI resonator step (same A,B as the fixed-ω SOGI).
+            const T x0n = (c * quad) + (s * bandpass) + ((T{1} - c) * u);
+            const T x1n = (-s * quad) + (c * bandpass) + (s * u);
+            x(0) = x0n;
+            x(1) = x1n;
 
-        // Amplitude-normalized FLL: ω̇ = −Γ·ω·(ε·qv′)/(v′²+qv′²). The ratio is
-        // scale-free; skip only the exact-zero state (no signal yet, 0/0).
-        const T amp_sq = (bandpass * bandpass) + (quad * quad);
-        if (amp_sq > T{0}) {
-            const T eps_f = err * quad;
-            omega_ -= Ts_ * gamma_ * omega_ * eps_f / amp_sq;
-            omega_ = damp::clamp(omega_, omega_min_, omega_max_);
-        }
+            // Amplitude-normalized FLL: ω̇ = −Γ·ω·(ε·qv′)/(v′²+qv′²). The ratio is
+            // scale-free; skip only the exact-zero state (no signal yet, 0/0).
+            const T amp_sq = (bandpass * bandpass) + (quad * quad);
+            if (amp_sq > T{0}) {
+                const T eps_f = err * quad;
+                omega_ -= Ts_ * gamma_ * omega_ * eps_f / amp_sq;
+                omega_ = damp::clamp(omega_, omega_min_, omega_max_);
+            }
+        });
     }
 
     /** @brief Locked frequency [Hz]. */
@@ -463,22 +468,21 @@ public:
     [[nodiscard]] constexpr T frequency_rad() const { return omega_; }
 
     /** @brief In-phase (band-pass) output — the input filtered to the locked frequency. */
-    [[nodiscard]] constexpr T in_phase() const { return x1_; }
+    [[nodiscard]] constexpr T in_phase() const { return x_(1); }
 
     /** @brief Quadrature output (90° lag). */
-    [[nodiscard]] constexpr T quadrature() const { return x0_; }
+    [[nodiscard]] constexpr T quadrature() const { return x_(0); }
 
     /** @brief Estimated amplitude of the tracked tone. */
-    [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x0_, x1_); }
+    [[nodiscard]] constexpr T amplitude() const { return damp::hypot(x_(0), x_(1)); }
 
     /** @brief Estimated phase of the tracked tone [rad]. */
-    [[nodiscard]] constexpr T    phase() const { return damp::atan2(x0_, x1_); }
+    [[nodiscard]] constexpr T    phase() const { return damp::atan2(x_(0), x_(1)); }
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Clear the resonator and re-seed the frequency, clamped to the band. */
     constexpr void reset(T initial_freq_hz) {
-        x0_ = T{0};
-        x1_ = T{0};
+        x_ = ColVec<2, T>{};
         omega_ = two_pi() * initial_freq_hz;
         if (valid_) {
             omega_ = damp::clamp(omega_, omega_min_, omega_max_);
@@ -497,15 +501,14 @@ private:
         return (damp::finite_positive(hi) && hi < cap) ? hi : cap;
     }
 
-    T    Ts_{T{1}};
-    T    k_{damp::numbers::sqrt2_v<T>};
-    T    gamma_{T{2}};
-    T    omega_{T{0}};
-    T    omega_min_{T{0}};
-    T    omega_max_{T{0}};
-    T    x0_{T{0}}; // quadrature state
-    T    x1_{T{0}}; // in-phase state
-    bool valid_{false};
+    T            Ts_{T{1}};
+    T            k_{damp::numbers::sqrt2_v<T>};
+    T            gamma_{T{2}};
+    T            omega_{T{0}};
+    T            omega_min_{T{0}};
+    T            omega_max_{T{0}};
+    ColVec<2, T> x_{}; // [quadrature qv′; in-phase v′]
+    bool         valid_{false};
 };
 
 } // namespace damp

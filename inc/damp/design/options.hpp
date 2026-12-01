@@ -74,9 +74,31 @@ struct AntiWindup {};           ///< AntiWindup: a PID's or a PR's tracking time
 struct Harmonics {};            ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
 struct ArrivalCost {};          ///< RecursiveArrival: an MHE's arrival weight propagated each tick
 struct ParameterLimits {};      ///< ParameterLimits: the box an RLS projects its estimate into
-struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS starts from
+struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
+struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
+struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
+struct OperatingPoint {};       ///< OperatingPoint: the setpoint and the bias a relay test oscillates about
+struct LimitCycle {};           ///< LimitCycle: the half-periods a relay test discards and measures, and their spread
+struct Timeout {};              ///< Timeout: how long an experiment may run before it fails
 
 } // namespace kind
+
+/**
+ * @struct InitialEstimate
+ * @brief The estimate a recursive estimator starts from, one entry per state or parameter: among
+ *        design::rls's, design::first_order_plant_estimator's and design::encoder_tracker's options
+ *
+ * `InitialEstimate{{1.25, -0.5}}`; left out, 0. For an RLS, θ₀: a prior from a nameplate starts the
+ * estimate near the answer, and p₀ says how far the data may move it, projected into the
+ * ParameterLimits. For an EncoderTracker, [position (counts), speed (counts/s)]. The design refuses
+ * an entry that is not finite with invalid_parameter.
+ */
+template<size_t NP = 1, typename T = double>
+struct InitialEstimate {
+    static constexpr size_t parameters = NP;   ///< The parameters it gives
+    using option_kind = kind::InitialEstimate; ///< Its kind of design option
+    T values[NP] = {};                         ///< The starting estimate, one entry per state or parameter
+};
 
 /** @brief An option of the kind @p Kind: a type that names it, `using option_kind = Kind;`. */
 template<typename O, typename Kind>

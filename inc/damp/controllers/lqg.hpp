@@ -37,7 +37,7 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
 
 /**
  * @ingroup discrete_controllers
- * @brief Linear-quadratic Gaussian law, LQR on the Kalman filter's estimate: the StateFeedback of a design with a filter and no integrators or disturbance model
+ * @brief Linear-quadratic Gaussian law, LQR on a filter's estimate: the StateFeedback of a design with a filter and no integrators or disturbance model
  *
  * Runs design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain). The estimator is a FixedGainObserver with the filter's fixed gain (design::observer's)
  * (`estimator`). The tick is step(y), or update(y), control(), back_calculate, predict()

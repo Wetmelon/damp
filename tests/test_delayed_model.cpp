@@ -255,7 +255,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         MESSAGE("delay-blind: ", sign_changes, " sign changes in 20 steps, |x| ", last_turn, " over the last turn; on the model: ", std::abs(prev));
 
         // the same on a two-state plant: dlqr's gain on the plant, times [Φ Γ]
-        const auto lq0 = design::discrete_lqr(kPlantD.A, kPlantD.B, kQ, kR);
+        const auto lq0 = design::detail::discrete_lqr(kPlantD.A, kPlantD.B, kQ, kR);
         REQUIRE(lq0.success);
         Matrix<3, 3> Q3{};
         Q3.block<2, 2>(0, 0) = kQ; // on the plant states, not the delay state

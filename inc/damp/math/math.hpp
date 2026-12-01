@@ -655,4 +655,30 @@ template<typename T = double>
     return wrap(theta, T{0}, T{2} * damp::numbers::pi_v<T>);
 }
 
+namespace detail {
+
+/**
+ * @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|: x·f(x) is a
+ *        first-order lag's step over a period, 1 − e^{−ω·Ts}, to working precision (design::pid's
+ *        sampled placement, the DOB's and the PLL's per-sample gains)
+ */
+template<typename T>
+[[nodiscard]] constexpr T one_minus_exp_neg_over_x(T x) {
+    // Below |x| = 1/16 the series through x⁷/8! is accurate to about 3ε in double, and the
+    // direct form loses at most ε/|x| = 16ε above it.
+    if (damp::abs(x) < static_cast<T>(0.0625)) {
+        // Σ (−x)ᵏ/(k + 1)!, k = 0 … 7.
+        T term = T{1};
+        T sum = T{1};
+        for (int k = 1; k <= 7; ++k) {
+            term *= -x / static_cast<T>(k + 1);
+            sum += term;
+        }
+        return sum;
+    }
+    return (T{1} - damp::exp(-x)) / x;
+}
+
+} // namespace detail
+
 } // namespace damp

@@ -25,7 +25,7 @@
  * else by central differences. The same f and h are the model of ExtendedKalmanFilter and
  * UnscentedKalmanFilter and the plant of the continuous sim::simulate* functions.
  *
- * Primary API: @c damp::design::linearize (same pattern as @c design::pid, @c design::place).
+ * Primary API: @c damp::design::linearize (same pattern as @c design::pid, @c design::state_feedback).
  */
 
 #include "damp/backend.hpp"

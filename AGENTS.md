@@ -212,7 +212,7 @@ the repo root.
   (`ReadsLimits`, `HoldsLimits`; an MPC's `::Constant` keeps its QP data, and so its
   limits, in members). Every limit a law clamps into is a design option, so its `Law` holds
   only the ones given: `InputLimits`, `InputRateLimits`, an `IntegralAction`'s and an
-  `AntiWindup`'s `.limits`, a `DemandLimit`, `DisturbanceLimits` on an OFLQG's or an OFMPC's
+  `AntiWindup`'s `.limits`, a `DemandLimit`, `DisturbanceLimits` on an OFLQG's, an OFMPC's or a DOB's
   d̂, an ESC's `OperatingPointLimits` (#228). The struct starts with `input`, and a design result
   holds the same one as `limits`: `StateFeedbackLimits` and `MPCLimits` (then
   `input_rate`, …, `disturbance`, from `DisturbanceLimits`), `design::PIDLimits` (`input`, `input_rate`, `integral`,
@@ -360,7 +360,7 @@ a guard builds its NaN from bits at run time (through a volatile), as
 
 The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
-A runtime that corrects its estimate with an innovation formed from it (a filter's measurement update, a PLL's phase detector, a tracker's or RLS's residual) runs it through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂; its Doxygen lists the users. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174).
+A runtime that corrects its estimate with an innovation formed from it (a filter's measurement update, a PLL's phase detector, a quadrature generator's error, a tracker's or RLS's residual) runs it through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂; its Doxygen lists the users. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174).
 
 ### Safety profile
 

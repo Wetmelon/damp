@@ -59,7 +59,7 @@ if tup.getconfig('TUP_ARCH') == 'x86_64' then
         'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp',
         'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp',
         'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
-        'test_pll.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
+        'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',
     }
     local v3_objs = tup.foreach_rule(v3_sources, CXX..' -c %f '..TEST_CXXFLAGS..' '..v3_flags..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/v3/%B.o')
     v3_objs += 'build/objs/test_runner.o'
