@@ -58,7 +58,7 @@ TEST_SUITE("StateVariableFilter") {
         constexpr double               count = 4.8e-9; // [m]
         constexpr auto                 svf = state_variable_filter(2.0 * pi * 30.0, Ts);
         StateVariableFilter<2, double> f{svf};
-        RlsVector<2, double>           rls{rls_vector(RlsConfig<double, 2>{.lambda = 1.0, .p0 = 1.0e6})};
+        RLS<2, double>                 rls{design::rls<2>({.p0 = 1.0e6}, Ts)};
         std::uint32_t                  seed = 7u;
         for (int k = 0; k < 20000; ++k) {
             const double t = k * Ts;
@@ -89,7 +89,7 @@ TEST_SUITE("StateVariableFilter") {
         constexpr double              count = 50e-9; // [m]
         constexpr double              mm = 1e3;
         StateVariableFilter<2, float> f{state_variable_filter(2.0 * pi * 30.0, Ts)};
-        RlsVector<2, float>           rls{rls_vector(RlsConfig<float, 2>{.lambda = 1.0f, .p0 = 1.0f})};
+        RLS<2, float>                 rls{design::rls<2>({.p0 = 1.0}, Ts)};
         for (int k = 0; k < 20000; ++k) {
             const double t = k * Ts;
             const double w1 = 2.0 * pi * 2.0;

@@ -440,7 +440,7 @@ public:
 #if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 12)
     // GCC 11 crashes (an internal compiler error in build_data_member_initialization) on a copy
     // constructor that branches on is_constant_evaluated, reached from a member's default
-    // initializer in a local of a `constexpr` constructor, as RlsConfig's Bounds is. It copies the
+    // initializer in a local of a `constexpr` constructor, as RlsLimits' Bounds is. It copies the
     // array whole instead.
     constexpr Matrix(const Matrix& other) : data_(other.data_) {}
 #else

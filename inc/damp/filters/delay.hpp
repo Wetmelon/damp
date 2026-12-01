@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/systems/detail/delay_split.hpp" // split_delay
 
 namespace damp {
 /**
@@ -41,6 +42,28 @@ public:
         constexpr size_t max_d = MaxDelay - 1;
         delay_samples_ = delay_samples > max_d ? max_d : delay_samples;
         reset();
+    }
+
+    /**
+     * @brief Initialize the delay from a time: @p seconds at the sample time @p Ts, a whole number
+     *        of samples
+     *
+     * A delay within 16·eps·max(θ, Ts) of a whole number of samples is that number, as an
+     * InputDelay's θ is read (0.003 s at 1 kHz is 3 samples). A fractional delay is refused, never
+     * rounded: a fraction of a sample is a fractional_delay's (Thiran) or an InputDelay's.
+     *
+     * @return false, nothing changed, for a delay that is not a whole number of samples, negative,
+     *         not finite or past MaxDelay − 1 samples, or a Ts that is not finite and positive
+     */
+    template<typename S>
+        requires damp::floating_point<S>
+    [[nodiscard]] constexpr bool init(S seconds, S Ts) {
+        const auto split = detail::split_delay(seconds, Ts, MaxDelay - 1);
+        if (!split || split->fraction > S{0}) {
+            return false;
+        }
+        init(split->whole);
+        return true;
     }
 
     /**

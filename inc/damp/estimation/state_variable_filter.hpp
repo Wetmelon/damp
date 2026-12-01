@@ -11,7 +11,7 @@
  *
  * Physical parameters usually sit in an equation with derivatives in it, e.g. a belt
  * @f$ F = k\,\delta + c\,\dot\delta @f$ or a mass @f$ F = m\,\ddot x + b\,\dot x @f$. It is
- * linear in the parameters, so recursive least squares (RlsVector) can fit it online,
+ * linear in the parameters, so recursive least squares (RLS) can fit it online,
  * but the derivatives of quantized encoder signals are mostly noise.
  *
  * The state-variable filter passes every signal of the regression through the same
@@ -48,7 +48,7 @@
  * @see "Parameter estimation for continuous-time models — a survey" (Young, 1981),
  *      Automatica 17(1), §3 (the state-variable filter method)
  * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2 (RLS)
- * @see rls.hpp (RlsVector), parameter_estimation.hpp (ParameterDriftMonitor, AdaptationGate)
+ * @see rls.hpp (RLS, design::rls), parameter_estimation.hpp (ParameterDriftMonitor, AdaptationGate)
  */
 
 

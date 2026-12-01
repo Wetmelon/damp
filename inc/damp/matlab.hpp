@@ -22,6 +22,7 @@
  * | `pid`, `pidstd`, `pidtune` | `matlab::pid` / `pidstd` / `pidtune` → continuous `design::PIDGains`, deployed by `c2d` |
  * | `kalmd`, `dlqe` | `matlab::kalmd` / `dlqe` → `design::kalman` |
  * | `bode`, `nyquist`, `margin` | `matlab::bode` … → `analysis::` |
+ * | `fir1` | `matlab::fir1` (the order, Wn with 1 = Nyquist) → `design::fir` (the taps, f_c in Hz and Ts) |
  *
  * Include via `damp/workbench.hpp`. Each alias calls its primary; what it returns is the
  * primary's, except where MATLAB®'s own shape differs, which stays here. Constructors (`ss`, `tf`,
@@ -65,6 +66,7 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/filters/biquad.hpp"
+#include "damp/filters/fir.hpp"
 #include "damp/filters/pade.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -213,6 +215,45 @@ template<typename TB, size_t NB, typename TA, size_t NA>
         aa[i] = static_cast<T>(a[i]);
     }
     return tf2sos(bb, aa);
+}
+
+/**
+ * @brief MATLAB®'s fir1(n, Wn): a window-method FIR of order @p n, n + 1 taps, at the cutoff
+ *        @p Wn on (0, 1), 1 the Nyquist frequency
+ *
+ * MATLAB®'s convention for design::fir: the order, not the taps, and the cutoff over Nyquist,
+ * 2·f_c·Ts, not in Hz. A Highpass of odd order takes the next even one when it fits MaxTaps, as
+ * MATLAB® does (one fewer otherwise). The taps are scaled to unit gain at the passband centre,
+ * MATLAB®'s default 'scale'.
+ *
+ * @note Compare with MATLAB®'s b = fir1(n, Wn, ftype, window), its window one of
+ *       design::FirWindow (Hamming, MATLAB®'s default).
+ * @return design::fir's FirDesignResult, refused as it is
+ */
+template<size_t MaxTaps, typename T = double>
+[[nodiscard]] constexpr design::FirDesignResult<MaxTaps, T> fir1(
+    size_t            n,
+    T                 Wn,
+    design::FirType   type = design::FirType::Lowpass,
+    design::FirWindow window = design::FirWindow::Hamming
+) {
+    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn / T{2}, type, window);
+}
+
+/**
+ * @brief MATLAB®'s fir1(n, [Wn_lo Wn_hi]): a Bandpass or Bandstop of order @p n, the band on
+ *        (0, 1) with 1 the Nyquist frequency; a Bandstop of odd order takes the next even one
+ * @note Compare with MATLAB®'s b = fir1(n, [w1 w2], ftype, window).
+ */
+template<size_t MaxTaps, typename T = double>
+[[nodiscard]] constexpr design::FirDesignResult<MaxTaps, T> fir1(
+    size_t            n,
+    T                 Wn_lo,
+    T                 Wn_hi,
+    design::FirType   type = design::FirType::Bandpass,
+    design::FirWindow window = design::FirWindow::Hamming
+) {
+    return design::detail::fir_cycles<MaxTaps, T>(n + 1, Wn_lo / T{2}, Wn_hi / T{2}, type, window);
 }
 
 /**

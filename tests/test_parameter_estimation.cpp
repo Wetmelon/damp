@@ -9,6 +9,7 @@
 #include "damp/estimation/parameter_estimation.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "nonfinite.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 
@@ -49,10 +50,7 @@ TEST_CASE("first-order gain and time constant are recovered from noiseless data"
     const double     a = damp::exp(-Ts / tau);
     const double     b = K * (1.0 - a);
 
-    design::FirstOrderPlantEstimatorConfig<double> cfg{};
-    cfg.Ts = Ts;
-    cfg.initial_covariance = 1e4; // weak prior: don't bias the near-unit pole
-    FirstOrderPlantEstimator estimator{cfg};
+    FirstOrderPlantEstimator estimator{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)}; // weak prior: don't bias the near-unit pole
 
     double y = 0.0;
     double u_prev = 0.0;
@@ -82,10 +80,7 @@ TEST_CASE("recovery holds within 10% under measurement noise") {
     const double     a = damp::exp(-Ts / tau);
     const double     b = K * (1.0 - a);
 
-    design::FirstOrderPlantEstimatorConfig<double> cfg{};
-    cfg.Ts = Ts;
-    cfg.initial_covariance = 1e4;
-    FirstOrderPlantEstimator estimator{cfg};
+    FirstOrderPlantEstimator estimator{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)};
 
     double y = 0.0;
     double u_prev = 0.0;
@@ -103,9 +98,7 @@ TEST_CASE("recovery holds within 10% under measurement noise") {
 }
 
 TEST_CASE("without excitation the estimator honestly refuses to vouch") {
-    design::FirstOrderPlantEstimatorConfig<double> cfg{};
-    cfg.Ts = 0.01;
-    FirstOrderPlantEstimator estimator{cfg};
+    FirstOrderPlantEstimator estimator{design::first_order_plant_estimator({.memory = 10.0}, 0.01)};
 
     CHECK(!estimator.valid()); // no data at all
     CHECK(estimator.confidence() == doctest::Approx(0.0));
@@ -130,10 +123,7 @@ TEST_CASE("first-order FO plant maps to mechanical J, b on a servo axis") {
     const double     a = damp::exp(-b_damp * Ts / J); // tau_mech = J/b = 0.2 s
     const double     b_d = (1.0 / b_damp) * (1.0 - a);
 
-    design::FirstOrderPlantEstimatorConfig<double> cfg{};
-    cfg.Ts = Ts;
-    cfg.initial_covariance = 1e4;
-    FirstOrderPlantEstimator estimator{cfg};
+    FirstOrderPlantEstimator estimator{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)};
 
     double omega = 0.0;
     double torque_prev = 0.0;
@@ -219,10 +209,7 @@ TEST_CASE("grey-box estimation is constexpr") {
         constexpr double a = 0.98;       // tau ~ 0.495 s
         constexpr double b = 2.0 * 0.02; // K = 2
 
-        design::FirstOrderPlantEstimatorConfig<double> cfg{};
-        cfg.Ts = Ts;
-        cfg.initial_covariance = 1e4;
-        FirstOrderPlantEstimator<double> estimator{cfg};
+        FirstOrderPlantEstimator<double> estimator{design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)};
 
         double y = 0.0;
         double u_prev = 0.0;
@@ -235,4 +222,44 @@ TEST_CASE("grey-box estimation is constexpr") {
         return estimator.gain();
     }();
     static_assert(recovered_gain > 1.9 && recovered_gain < 2.1);
+}
+
+TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its runtime says what an update did") {
+    constexpr double Ts = 0.01;
+    CHECK(design::first_order_plant_estimator({.memory = 10.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::first_order_plant_estimator({.memory = -1.0}, Ts).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::first_order_plant_estimator({.memory = 10.0, .p0 = 0.0}, Ts).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::first_order_plant_estimator({.memory = 10.0, .confidence_scale = 0.0}, Ts).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::first_order_plant_estimator({.memory = 10.0}, Ts, design::ParameterLimits{.lower = {1.0, 0.0}, .upper = {0.0, 0.0}}).status == design::DesignStatus::invalid_parameter);
+
+    // Its RLS is design::rls's on θ = (a, b), the memory in seconds.
+    constexpr auto kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts, design::ParameterLimits{.lower = {0.0, -100.0}, .upper = {1.0, 100.0}});
+    static_assert(kEst.success);
+    CHECK(kEst.rls.lambda == doctest::Approx(damp::exp(-Ts / 10.0)));
+    static constinit FirstOrderPlantEstimator<float> est{kEst};
+    CHECK(est.limits().parameters.upper(0) == 1.0f);
+    CHECK(est.gains().memory == 10.0f);
+
+    // A sample that is not finite is refused, and drops the pair it would have started.
+    const float nan = damp::test::runtime_nan<float>();
+    CHECK(est.update(0.0f, 1.0f));
+    CHECK(est.last_status() == UpdateStatus::ok);
+    CHECK_FALSE(est.update(nan, 1.0f));
+    CHECK(est.last_status() == UpdateStatus::refused);
+    CHECK_FALSE(est.update(0.0f, nan));
+    CHECK(est.update(0.5f, 1.0f)); // the first of a new pair: stored, no regression yet
+    CHECK(est.last_status() == UpdateStatus::ok);
+    CHECK(est.update(0.6f, 1.0f));
+
+    // gains() and set_gains() are its RLS's, all or none.
+    CHECK(est.set_gains({.memory = 2.0f, .p0 = 1e4f}));
+    CHECK(est.gains().memory == 2.0f);
+    CHECK_FALSE(est.set_gains({.memory = -2.0f, .p0 = 1e4f}));
+    CHECK(est.gains().memory == 2.0f);
+
+    // A failed design is inert.
+    FirstOrderPlantEstimator<double> inert{design::first_order_plant_estimator({.memory = -1.0}, Ts)};
+    CHECK_FALSE(inert.update(1.0, 1.0));
+    CHECK(inert.last_status() == UpdateStatus::refused);
+    CHECK_FALSE(inert.valid());
 }
