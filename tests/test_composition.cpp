@@ -10,6 +10,7 @@
 #include "damp/controllers/smc.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/math/math.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

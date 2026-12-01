@@ -70,11 +70,12 @@ namespace damp {
  *   lqg.hpp, lqgi.hpp and oflqg.hpp include): K, the integrated outputs, the target's maps and
  *   the filter on the design's nonzeros; set_gains(K) retunes the gain (the integrators'
  *   back-calculation map recomputed), set_gains(res) installs a redesign of the same shape.
- * - The observers (estimation/fixed_gain_observer.hpp): FixedGainObserver's A, B, C, D and M,
- *   set_gain(M) and set_gains(res); ReducedOrderObserver's maps, set_gains(res). design::kalman's
- *   Law also names its recursive filter, `Law<kRes, float>::Recursive` (and `::Constant::Recursive`,
- *   the same type): the KalmanFilter of the same model and noise, on the design's constants, as it
- *   has no gain to set.
+ * - The observers (estimation/fixed_gain_observer.hpp), design::observer's of any kind:
+ *   FixedGainObserver's A, B, C, D and M, set_gain(M) and set_gains(res). A filter designed from a
+ *   noise (design::kalman's) also names its recursive filter, `Law<kRes, float>::Recursive` (and
+ *   `::Constant::Recursive`, the same type): the KalmanFilter of the same model and noise, on the
+ *   design's constants, as it has no gain to set. On a gain placed or given, `::Recursive` does not
+ *   compile and says why.
  * - design::eso's ESO (estimation/eso.hpp): Φ, Γ and L, set_gains(res).
  * - The model inverses (design/model_inverse.hpp: StateFeedforward, OutputInverse): their maps,
  *   set_gains(res).

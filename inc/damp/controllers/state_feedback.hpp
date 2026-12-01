@@ -13,9 +13,10 @@
  * StateFeedback (`Law<kRes, T>`, or `StateFeedback law{res}`) of the kind its options name, each
  * kind's name an alias of it that takes only that kind's design (`LQI law{res}`). The weights are LQRWeights
  * {.Q, .R, .N}, the LQ gain, or Poles{…}, the gain placed there; a KalmanNoise among the options
- * gives the law a Kalman filter, ObserverPoles{…} a placed one, any of them with any weights:
+ * gives the law a Kalman filter, ObserverPoles{…} a placed one and ObserverGain{.M} one given,
+ * any of them with any weights:
  *
- * | KalmanNoise (or ObserverPoles) among the options | Other options | Kind |
+ * | KalmanNoise (or ObserverPoles, ObserverGain) among the options | Other options | Kind |
  * | --- | --- | --- |
  * | — | none | LQR on the measured state (MATLAB®'s lqr, lqrd) |
  * | — | IntegralAction{.Q[, .outputs = {i, …}]}: its own cost, every output unless it lists them | LQI (lqi) |
@@ -97,8 +98,8 @@ template<size_t NY, typename T, typename TQ, typename TI>
 }
 
 /**
- * @brief The options of a state-feedback design: a filter spec (a KalmanNoise or ObserverPoles)
- *        makes it estimate the state. Weights among them are the weights given twice.
+ * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles or an
+ *        ObserverGain) makes it estimate the state. Weights among them are the weights given twice.
  */
 using state_feedback_options = option_set<
     kind::InputDelay,
@@ -109,6 +110,7 @@ using state_feedback_options = option_set<
     kind::MeasuredDisturbance,
     kind::KalmanNoise,
     kind::ObserverPoles,
+    kind::ObserverGain,
     kind::InputLimits,
     kind::InputRateLimits,
     kind::DemandLimit,
@@ -196,7 +198,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 /**
  * @brief design::state_feedback in the plant's own domain (@p D plant) or at @p Ts: the LQ
  *        gain of @p lq (@p weights LQRWeights) or placed at Poles, on the measured state, or on a
- *        filter's estimate with a KalmanNoise or ObserverPoles among @p opts.
+ *        filter's estimate with a KalmanNoise, ObserverPoles or an ObserverGain among @p opts.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Gain, typename... Opts>
 [[nodiscard]] constexpr auto state_feedback_design_of(
@@ -212,10 +214,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         !(GainSpec<Opts> || ...),
         "The weights given twice: LQRWeights{...} or Poles{...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] weights, opts...)."
     );
-    static_assert(
-        option_count<kind::KalmanNoise, Opts...> + option_count<kind::ObserverPoles, Opts...> <= 1,
-        "One filter: a KalmanNoise for the Kalman gain, or ObserverPoles for a placed one, not both."
-    );
+    check_one_filter<Opts...>();
     constexpr bool kFilter = (FilterSpec<Opts> || ...);
     constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
     constexpr bool kDisturbance = option_count<kind::Disturbance, Opts...> > 0;
@@ -224,16 +223,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && !(kIntegral && (kDisturbance || kTracked));
-    constexpr size_t NK = NX + integrator_count<Opts...>();                     // the poles Poles lists
-    constexpr size_t NKF = NX + disturbance_states_in<NX, NU, NY, NW, Opts...>; // and ObserverPoles
-    constexpr size_t NF = listed_by<kind::ObserverPoles, Opts...>;
-    constexpr bool   kGainCount = damp::is_same_v<Gain, LQGain> || (listed_by<kind::Weights, Gain> == NK);
-    constexpr bool   kFilterCount = (option_count<kind::ObserverPoles, Opts...> == 0) || (NF == NKF);
+    constexpr size_t NK = NX + integrator_count<Opts...>(); // the poles Poles lists
+    using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
+    constexpr bool kGainCount = damp::is_same_v<Gain, LQGain> || (listed_by<kind::Weights, Gain> == NK);
+    constexpr bool kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     if constexpr (!kGainCount || !kFilterCount || !kOptionsFit) {
         if constexpr (!kGainCount) {
             static_cast<void>(controller_pole_count<NK, listed_by<kind::Weights, Gain>>());
         } else if constexpr (!kFilterCount) {
-            static_cast<void>(observer_pole_count<NKF, NF>());
+            static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
         }
         static_cast<void>(weights);
         static_cast<void>(sys);
@@ -280,6 +278,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay
  *   states take theirs at 0. Mixed with either weights: LQRWeights with ObserverPoles, Poles with
  *   a KalmanNoise.
+ * - ObserverGain{.M}, in place of the KalmanNoise: the same filter on the same model, its gain M
+ *   given, one row per state of the filter's model (the plant's, the delay states', the
+ *   disturbance's) and one column per reading; refused with invalid_parameter for an entry that
+ *   is not finite and with not_stabilizable when (I − M·C)·A is not Schur stable (design::observer's
+ *   check).
  * - A disturbance model, with a KalmanNoise: runs as OFLQG, the filter on [x; d] and the target under
  *   d̂. It says where d enters: InputDisturbance (B_d = B), OutputDisturbance (a bias on each
  *   reading), PlantDisturbance (the plant's own G and H) or CustomDisturbance (B_d and C_d given, with the
@@ -380,7 +383,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * IntegralAction, z-plane on a discrete plant (s-plane, a continuous gain for analysis, on a
  * continuous one with no option that samples it); a wrong count does not compile. The options
  * are the LQ design's and mean the same: the target, the limits, the integrators (their .Q, a cost,
- * is not read: it sizes them), a filter (a KalmanNoise, or ObserverPoles for a placed one), a
+ * is not read: it sizes them), a filter (a KalmanNoise, ObserverPoles for a placed one, an ObserverGain for one given), a
  * disturbance model, a MeasuredDisturbance. The result is the LQ design's type, S zero, and runs
  * on the same runtime.
  *

@@ -22,7 +22,6 @@
 #include "damp/design/status.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
-#include "damp/math/complex.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -400,9 +399,8 @@ TEST_SUITE("Delay per channel and on the measurement") {
     }
 
     TEST_CASE("a placed observer on the output delay states: one pole per output pinned at 0, the error gone") {
-        const auto                      model = discretize(mass_spring(), kTsSpring, OutputDelay<2>{2.0 * kTsSpring}).value();
-        damp::array<complex<double>, 4> poles{complex<double>{0.9, 0.0}, complex<double>{0.92, 0.0}, complex<double>{0.0, 0.0}, complex<double>{1e-3, 0.0}};
-        const auto                      placed = design::place_observer(model, poles);
+        const auto model = discretize(mass_spring(), kTsSpring, OutputDelay<2>{2.0 * kTsSpring}).value();
+        const auto placed = design::observer(model, {0.9, 0.92, 0.0, 1e-3});
         REQUIRE(placed.success);
         CHECK(placed.is_stable());
         FixedGainObserver observer{placed};

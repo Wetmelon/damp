@@ -334,7 +334,7 @@ TEST_CASE("offset-free mpc is constexpr") {
     constexpr auto art = offset_free<3, 3>({});
     static_assert(art.success);
     static_assert(art.status == design::DesignStatus::ok);
-    static_assert(art.kalman.sys.Ts == Ts); // the plant's, not an invented sample time
+    static_assert(art.observer.sys.Ts == Ts); // the plant's, not an invented sample time
 }
 
 TEST_CASE("a continuous plant is refused by the discrete form; continuous plant + Ts designs at Ts") {
@@ -352,7 +352,7 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     const auto                                  sampled = design::mpc<10, 4>(di, 0.1, {}, kUnitNoise, design::InputDisturbance{});
     CHECK(sampled.success);
     CHECK(sampled.status == design::DesignStatus::ok);
-    CHECK(sampled.kalman.sys.Ts == 0.1);
+    CHECK(sampled.observer.sys.Ts == 0.1);
     StateSpace<2, 1, 1, double, 2, 1> discrete{};
     discrete.A = discretize(di, 0.1)->A;
     discrete.B = discretize(di, 0.1)->B;
@@ -604,7 +604,7 @@ TEST_CASE("offset-free MPC: InputDisturbance is the explicit model B_d = B, z = 
     REQUIRE(by_model.success);
     CHECK((by_spec.mpc.H - by_model.mpc.H).norm() == 0.0);
     CHECK((by_spec.mpc.F_x - by_model.mpc.F_x).norm() == 0.0);
-    CHECK((by_spec.kalman.M - by_model.kalman.M).norm() == 0.0);
+    CHECK((by_spec.observer.M - by_model.observer.M).norm() == 0.0);
 }
 
 TEST_CASE("offset-free MPC rejects an undetectable or unsupported general disturbance model") {
@@ -736,7 +736,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         ColVec<1, T>                  u_prev{};
         template<typename Art>
         AbsoluteReplica(const Art& a, double u_max)
-            : mpc(law_design(u_max).template as<T>()), kf(a.kalman) {}
+            : mpc(law_design(u_max).template as<T>()), kf(a.observer) {}
         T tick(T r, T y) {
             kf.predict(u_prev);
             kf.update(ColVec<1, T>{y}, u_prev);
@@ -925,7 +925,7 @@ TEST_CASE("ofmpc reads a plant with no noise inputs as noise on every state and 
     const auto by_bare = design::mpc<10, 3>(bare, w, kUnitNoise, design::InputDisturbance{});
     const auto by_full = offset_free<10, 3>(w);
     REQUIRE(by_bare.success);
-    CHECK((by_bare.kalman.M - by_full.kalman.M).norm() <= 1e-12 * by_full.kalman.M.norm());
+    CHECK((by_bare.observer.M - by_full.observer.M).norm() <= 1e-12 * by_full.observer.M.norm());
     CHECK((by_bare.mpc.H - by_full.mpc.H).norm() <= 1e-12 * by_full.mpc.H.norm());
 
     //! From the continuous plant, the noise braced at the call.

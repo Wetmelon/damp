@@ -268,9 +268,9 @@ TEST_SUITE("Law of a constexpr design") {
         for (size_t j = 0; j < 3; ++j) {
             CHECK(law.K(0, j) == kLqgDelayed.K(0, j));
             CHECK(law.getK()(0, j) == kLqgDelayed.K(0, j));
-            CHECK(law.estimator.gain()(j, 0) == kLqgDelayed.kalman.M(j, 0));
+            CHECK(law.estimator.gain()(j, 0) == kLqgDelayed.observer.M(j, 0));
         }
-        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.kalman.sys.A(0, 1));
+        CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.observer.sys.A(0, 1));
         CHECK(law.estimator.valid());
     }
 
@@ -344,7 +344,7 @@ TEST_SUITE("Law of a constexpr design") {
 
     TEST_CASE("an observer design: the same estimate as FixedGainObserver, a Kalman gain and a placed one") {
         static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-        static constexpr auto kPlaced = design::place_observer(kPlant, {0.9, 0.92});
+        static constexpr auto kPlaced = design::observer(kPlant, {0.9, 0.92});
         static constexpr auto kAnchored = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
         static_assert(sizeof(Law<kKalman, float>::Constant) < sizeof(Law<kKalman, float>::Dense) / 2);
         static_assert(sizeof(Law<kKalman, float>) < sizeof(Law<kKalman, float>::Dense));
@@ -519,26 +519,6 @@ TEST_SUITE("The other runtimes on a constexpr design") {
             worst = std::max(worst, std::abs(held.step(second(k), reading(k)) - fixed.step(second(k), reading(k))));
         }
         CHECK(worst < 1e-8);
-        CHECK(fixed.valid());
-    }
-
-    TEST_CASE("ReducedOrderObserver: the same estimate") {
-        static constexpr auto kReduced = design::reduced_order_observer(kPlant, {0.5});
-        REQUIRE(kReduced.success);
-        static_assert(sizeof(Law<kReduced, float>::Constant) < sizeof(Law<kReduced, float>));
-        static_assert(sizeof(Law<kReduced, float>) < sizeof(Law<kReduced, float>::Dense));
-        Law<kReduced, double>::Dense    held{kReduced};
-        Law<kReduced, double>           fixed;
-        Law<kReduced, double>::Constant folded;
-        double                          worst = 0.0;
-        for (int k = 0; k < 2000; ++k) {
-            const ColVec<1> u{second(k)};
-            const auto      a = held.step(reading(k), u);
-            const auto      b = fixed.step(reading(k), u);
-            const auto      c = folded.step(reading(k), u);
-            worst = std::max({worst, (a - b).norm(), (a - c).norm()});
-        }
-        CHECK(worst < 1e-10);
         CHECK(fixed.valid());
     }
 

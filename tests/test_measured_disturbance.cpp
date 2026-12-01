@@ -210,10 +210,10 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(md.success);
         REQUIRE(plain.success);
         //! The filter's model: B = [B, B_d], D = [D, 0]; its gain the one without d, which is not noise.
-        static_assert(std::is_same_v<decltype(md.kalman.sys.B), Matrix<2, 2>>);
-        CHECK(same_map(md.kalman.M, plain.kalman.M));
-        CHECK(md.kalman.sys.B(1, 1) == kLoadOnX2(1, 0));
-        CHECK(md.kalman.sys.B(0, 0) == plain.kalman.sys.B(0, 0));
+        static_assert(std::is_same_v<decltype(md.observer.sys.B), Matrix<2, 2>>);
+        CHECK(same_map(md.observer.M, plain.observer.M));
+        CHECK(md.observer.sys.B(1, 1) == kLoadOnX2(1, 0));
+        CHECK(md.observer.sys.B(0, 0) == plain.observer.sys.B(0, 0));
         LQG          law{md};
         LQG          blind{plain};
         ColVec<2>    x{};
@@ -328,7 +328,7 @@ TEST_SUITE("MeasuredDisturbance") {
         REQUIRE(md.success);
         LQG                                law{md};
         LQG                                split{md};
-        FixedGainObserver<2, 2, 2, double> obs{md.kalman};
+        FixedGainObserver<2, 2, 2, double> obs{md.observer};
         ColVec                             x{0.2, -0.1};
         double                             u_prev = 0.0;
         double                             d_prev = 0.0;
@@ -403,11 +403,11 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto       d = discretize(StateSpace<2, 1, 1>{.A = kLagsC.A, .B = load_c}, kTs).value();
         const auto       lqg = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, InputDelay<2>{0.15});
         REQUIRE(lqg.success);
-        static_assert(std::is_same_v<decltype(lqg.kalman.sys.B), Matrix<4, 2>>); // [x; v(k−1); v(k−2)], then [u, d]
-        CHECK(lqg.kalman.sys.B(0, 1) == doctest::Approx(d.B(0, 0)).epsilon(1e-14));
-        CHECK(lqg.kalman.sys.B(1, 1) == doctest::Approx(d.B(1, 0)).epsilon(1e-14));
-        CHECK(lqg.kalman.sys.B(2, 1) == 0.0);
-        CHECK(lqg.kalman.sys.B(3, 1) == 0.0);
+        static_assert(std::is_same_v<decltype(lqg.observer.sys.B), Matrix<4, 2>>); // [x; v(k−1); v(k−2)], then [u, d]
+        CHECK(lqg.observer.sys.B(0, 1) == doctest::Approx(d.B(0, 0)).epsilon(1e-14));
+        CHECK(lqg.observer.sys.B(1, 1) == doctest::Approx(d.B(1, 0)).epsilon(1e-14));
+        CHECK(lqg.observer.sys.B(2, 1) == 0.0);
+        CHECK(lqg.observer.sys.B(3, 1) == 0.0);
         //! At the target under d each delay state holds u_t.
         CHECK(lqg.target.target_d(2, 0) == doctest::Approx(lqg.target.target_d(4, 0)).epsilon(1e-12));
         CHECK(lqg.target.target_d(3, 0) == doctest::Approx(lqg.target.target_d(4, 0)).epsilon(1e-12));
@@ -499,12 +499,12 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>>>); // no input column for d
-        static_assert(std::is_same_v<decltype(oflqg.kalman), design::KalmanResult<3, 1, 2, double, 3, 2, 1>>);
+        static_assert(std::is_same_v<decltype(oflqg.observer), design::KalmanResult<3, 1, 2, double, 3, 2, 1>>);
         static_assert(decltype(OFMPC{ofmpc})::NM == 0);
         //! The sizes on the base this was built on (x86-64): no member, no padding for d. The MPCs'
         //! are those without Δu rows (2992, 3184 and 3504 with them, before InputRateLimits), and the
         //! results' hold their limits as one StateFeedbackLimits, with a two-byte empty box for each
-        //! limit the law lacks (144 and 752 before).
+        //! limit the law lacks (144 and 752 before); the filter holds its error poles (776 before).
         if constexpr (sizeof(size_t) == 8) {
             CHECK(sizeof(LQR{lqr}) == 88);
             CHECK(sizeof(LQR{lqr.as<float>()}) == 48);
@@ -518,7 +518,7 @@ TEST_SUITE("MeasuredDisturbance") {
             CHECK(sizeof(MPC{mpc}) == 2368); // one output held, TrackedOutputs{{1}}: 2376 holding both
             CHECK(sizeof(MPC{mpcm}) == 2496);
             CHECK(sizeof(OFMPC{ofmpc}) == 2824);
-            CHECK(sizeof(oflqg) == 776);
+            CHECK(sizeof(oflqg) == 824);
             CHECK(sizeof(lqr) == 160);
         }
         //! A measured d on a measured state adds the target's map of it and nothing to keep between ticks.
@@ -684,7 +684,7 @@ TEST_SUITE("MeasuredDisturbance") {
         using Targets = design::detail::target_options;
         static_assert(Targets::known<M, Held, InputDelay<>, OutputDelay<>>);
         static_assert(!Targets::unique<M, M> && !Targets::unique<Held, Held>);
-        static_assert(!design::detail::state_feedback_options::unique<M, M> && !design::detail::mpc_options::unique<M, M> && !design::detail::kalman_options::unique<M, M>);
+        static_assert(!design::detail::state_feedback_options::unique<M, M> && !design::detail::mpc_options::unique<M, M> && !design::detail::filter_options::unique<M, M>);
         //! The held outputs in one place, in every design that holds r: a disturbance model's .outputs, or a TrackedOutputs without one.
         static_assert(!design::detail::held_in_one_place<design::InputDisturbance<1>, Held>);
         static_assert(!design::detail::held_in_one_place<Held, design::CustomDisturbance<2, 0, 1, 1>, M>);

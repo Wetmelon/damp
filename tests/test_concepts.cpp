@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/esc.hpp"
@@ -172,11 +173,10 @@ static_assert(requires(const KalmanFilter<2, 1, 1, double, 2, 1>& f) {
 static_assert(StateEstimator<FixedGainObserver<2, 1, 1, double>, 2, 1, 1, double>);    // fixed gain
 static_assert(StateEstimator<FixedGainObserver<3, 1, 1, double, 1>, 3, 1, 1, double>); // fixed gain, anchored
 static_assert(StateEstimator<MHE<1, 1, 1, 4, double>, 1, 1, 1, double>);
-static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>);         // a StateLimits on one state
-static_assert(StateEstimator<ReducedOrderObserver<3, 1, double>, 3, 1, 1, double>); // reduced order
-static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);                     // 1st-order plant, z = [ŷ, f̂]
-static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);                     // 2nd-order plant, z = [ŷ, ẏ, f̂]
-struct ConstantVelocityModel {                                                      // ẋ = [v, 0]
+static_assert(StateEstimator<MHE<1, 1, 1, 4, double, 1>, 1, 1, 1, double>); // a StateLimits on one state
+static_assert(StateEstimator<ESO<1, double>, 2, 1, 1, double>);             // 1st-order plant, z = [ŷ, f̂]
+static_assert(StateEstimator<ESO<2, double>, 3, 1, 1, double>);             // 2nd-order plant, z = [ŷ, ẏ, f̂]
+struct ConstantVelocityModel {                                              // ẋ = [v, 0]
     [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{x[1], 0.0}; }
 };
 static_assert(!StateEstimator<ExtendedKalmanFilter<ConstantVelocityModel, double>, 2, 1, 1, double>); // update(h, y, R): no step
@@ -243,7 +243,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     }
 
     SUBCASE("FixedGainObserver") {
-        const auto ld = design::place_observer(sys, {0.5, 0.6});
+        const auto ld = design::observer(sys, {0.5, 0.6});
         REQUIRE(ld.success);
         FixedGainObserver<2, 1, 1, double> fused{ld};
         FixedGainObserver<2, 1, 1, double> manual{ld};

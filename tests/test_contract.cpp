@@ -21,8 +21,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <type_traits>
 
+#include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
@@ -45,8 +47,11 @@
 #include "damp/design/pid_design.hpp"
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/state_space.hpp"
 #include "doctest.h"
 #include "nonfinite.hpp"
 
@@ -259,7 +264,10 @@ TEST_SUITE("Runtime contract") {
         // A few ulps a tick, which a recursion near the unit circle (a resonance, a lag's slow pole,
         // an integrator) carries on: PR's bank and the Smith predictor's PI drift furthest, up to about
         // 2⁷ ulps of the command over the run, in float and in double, with fused multiply-adds or without.
+        // ADRC closes its ESO through its PD, a double pole at e^(−ω_c·Ts) = 0.99, which carries a
+        // rounding for about 1/(ω_c·Ts)² = 10⁴ ticks: about 2¹¹ ulps in float under clang, 2¹⁰ in double.
         const double tol = 1024.0 * static_cast<double>(eps<T>());
+        const double adrc_tol = 16.0 * tol;
         const int    n = 2000;
         const double pid = worst_of_three<kPid, T>(by_r_y, n);
         const double pi = worst_of_three<kPiLoop, T>(by_r_y, n);
@@ -278,7 +286,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(repetitive <= tol);
         CHECK(smc <= tol);
         CHECK(stsmc <= tol);
-        CHECK(adrc <= tol);
+        CHECK(adrc <= adrc_tol);
         CHECK(esc <= tol);
         CHECK(smith <= tol);
     }
@@ -289,9 +297,10 @@ TEST_SUITE("Runtime contract") {
 // nonzeros of the design's matrices as members, every product masked by its zeros
 // (detail::sparse_mul); ::Constant holds the same nonzeros as constants of the type; ::Dense holds
 // every entry. RAM is ::Constant ≤ Law ≤ ::Dense. The default Law and ::Dense retune (an LQ law's
-// set_gains(K) and set_gains(res), an observer's set_gain(M) and set_gains(res), an ESO's and a
-// reduced observer's set_gains(res), an MPC's filter through its estimator), ::Constant never, and
-// the default Law refuses a gain that needs a nonzero where the design has an exact 0.
+// set_gains(K) and set_gains(res), an observer's set_gain(M) and set_gains(res), an ESO's
+// set_gains(res), an MPC's filter through its estimator), ::Constant never, and the default Law
+// refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
+// spellings are the same for every kind of gain spec: a noise, poles, a gain given.
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -334,8 +343,8 @@ inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, {.Q = 
 inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::IntegralAction{.Q = 1e2});
 inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-inline constexpr auto kPlacedSpring = design::place_observer(kSpring, {0.9, 0.92});
-inline constexpr auto kReducedSpring = design::reduced_order_observer(kSpring, {0.5});
+inline constexpr auto kPlacedSpring = design::observer(kSpring, {0.9, 0.92});
+inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
 inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
 
@@ -374,7 +383,7 @@ template<const auto& Res>
 inline constexpr bool observer_retunes = FilterRetunable<Law<Res, float>> && FilterRetunable<typename Law<Res, float>::Dense> && !FilterRetunable<typename Law<Res, float>::Constant>
                                       && Redesignable<Law<Res, float>, result_t<Res>> && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
 
-/** @brief A design whose Law installs a redesign with set_gains(res) (an ESO, a reduced observer), on the default Law and ::Dense, not on ::Constant. */
+/** @brief A design whose Law installs a redesign with set_gains(res) (an ESO), on the default Law and ::Dense, not on ::Constant. */
 template<const auto& Res>
 inline constexpr bool redesign_retunes = Redesignable<Law<Res, float>, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
                                       && !Redesignable<typename Law<Res, float>::Constant, result_t<Res>>;
@@ -382,10 +391,10 @@ inline constexpr bool redesign_retunes = Redesignable<Law<Res, float>, result_t<
 } // namespace
 
 static_assert(ram_within<kLqrAxes> && ram_within<kLqrSpring> && ram_within<kLqiSpring> && ram_within<kLqgSpring> && ram_within<kLqgiSpring> && ram_within<kOflqgSpring>);
-static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_within<kReducedSpring> && ram_within<kEsoChain> && ram_within<kOfmpcSpring>);
+static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_within<kGivenSpring> && ram_within<kEsoChain> && ram_within<kOfmpcSpring>);
 static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kOflqgSpring>);
-static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring>);
-static_assert(redesign_retunes<kEsoChain> && redesign_retunes<kReducedSpring>);
+static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
+static_assert(redesign_retunes<kEsoChain>);
 static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>::Constant>);
 
 // The issue's two-axis LQR: the default Law holds K's 4 nonzeros, ::Dense all 8, ::Constant none
@@ -449,7 +458,6 @@ TEST_SUITE("Runtime contract") {
             o.update(C1{matrix_reading<T>(k)});
             return o.state()[0] + o.state()[1];
         };
-        const auto reduced = [](auto& o, int k) { return o.step(matrix_reading<T>(k), C1{matrix_second<T>(k)})[1]; };
         const auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
         const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)})[0]; };
         // A few ulps a tick, which the filters' and the integrators' memory carries on.
@@ -462,7 +470,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(worst_of_three_matrices<kOflqgSpring, T>(lqgi, 2000) <= tol);
         CHECK(worst_of_three_matrices<kKalmanSpring, T>(observe, 2000) <= tol);
         CHECK(worst_of_three_matrices<kPlacedSpring, T>(observe, 2000) <= tol);
-        CHECK(worst_of_three_matrices<kReducedSpring, T>(reduced, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kGivenSpring, T>(observe, 2000) <= tol);
         CHECK(worst_of_three_matrices<kEsoChain, T>(eso, 2000) <= tol);
         CHECK(worst_of_three_matrices<kOfmpcSpring, T>(mpc, 400) <= tol);
     }
@@ -493,9 +501,9 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
-        CHECK(lqgi.estimator.gain()(0, 0) == doctest::Approx(heavier.kalman.M(0, 0)));
+        CHECK(lqgi.estimator.gain()(0, 0) == doctest::Approx(heavier.observer.M(0, 0)));
         auto unfit = heavier;
-        unfit.kalman.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
+        unfit.observer.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
         CHECK(!lqgi.set_gains(unfit));
         CHECK(lqgi.estimator.gain()(2, 0) == 0.0);
         auto failed = heavier;
@@ -509,7 +517,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(lqi.integral.unwind(0, 0) == doctest::Approx(kLqiSpring.integral.unwind(0, 0) / 2.0));
     }
 
-    TEST_CASE("an observer's, an ESO's and a reduced observer's Law keep the design's zeros on a retune") {
+    TEST_CASE("an observer's and an ESO's Law keep the design's zeros on a retune") {
         Law<kKalmanSpring, float> kf;
         Matrix<3, 1, float>       M = kf.gain();
         CHECK(M(2, 0) == 0.0F); // the delay state's row
@@ -533,16 +541,15 @@ TEST_SUITE("Runtime contract") {
         unfit.L[0] = damp::test::runtime_nan<double>();
         CHECK(!eso.set_gains(unfit));
 
-        Law<kReducedSpring, float> reduced;
-        CHECK(reduced.set_gains(design::reduced_order_observer(kSpring, {0.6})));
-        auto off = design::reduced_order_observer(kSpring, {0.6});
-        off.Tinv(0, 1) = 0.5; // C = [1 0]: the reconstruction reads y alone into x₀
-        CHECK(!reduced.set_gains(off));
+        // A placed filter's Law takes a gain given on the same model, and the other way round.
+        Law<kPlacedSpring, float> placed;
+        CHECK(placed.set_gains(design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M * 0.5})));
+        CHECK(placed.valid());
 
         // An MPC's filter retunes through its estimator, within the same zeros.
         Law<kOfmpcSpring, float> mpc;
         CHECK(mpc.estimator.set_gain(mpc.estimator.gain() * 0.5F));
-        auto   unfit_filter = kOfmpcSpring.kalman;
+        auto   unfit_filter = kOfmpcSpring.observer;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
         for (size_t i = 0; i < 16; ++i) {
             zero = (zero == 16 && unfit_filter.sys.A(i / 4, i % 4) == 0.0) ? i : zero;
@@ -550,6 +557,83 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(zero < 16);
         unfit_filter.sys.A(zero / 4, zero % 4) = 0.5;
         CHECK(!mpc.estimator.set_gains(unfit_filter));
-        CHECK(mpc.estimator.set_gains(kOfmpcSpring.kalman));
+        CHECK(mpc.estimator.set_gains(kOfmpcSpring.observer));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The estimators' last_status() (#182): a fixed gain says what its last measurement update did, as
+// the recursive filters do. A reading it cannot use (a NaN or ±Inf in it, or any reading on an
+// observer that is not valid()) is refused, and the estimate stays where predict left it.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+/** @brief An estimator that says what its last measurement update did: taken, or refused. */
+template<typename E>
+concept ReportsLastUpdate = requires(const E& e) {
+    { e.last_status() } -> damp::convertible_to<UpdateStatus>;
+};
+
+} // namespace
+
+static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<2, 1, 1, float>>);
+static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Constant> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
+static_assert(ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Constant> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
+static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>&>().estimator)>>); // the filter an LQ law holds
+
+TEST_SUITE("Runtime contract") {
+    TEST_CASE_TEMPLATE("a fixed-gain observer and an ESO refuse a reading that is not finite, and say so", T, float, double) {
+        using C1 = ColVec<1, T>;
+        const T nan = damp::test::runtime_nan<T>();
+        const T inf = damp::test::runtime_inf<T>();
+
+        Law<kPlacedSpring, T> observer;
+        Law<kEsoChain, T>     eso;
+        for (int k = 0; k < 20; ++k) {
+            observer.predict(C1{matrix_second<T>(k)});
+            observer.update(C1{matrix_reading<T>(k)});
+            (void)eso.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)});
+        }
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+
+        for (const T bad : {nan, inf}) {
+            observer.predict(C1{T{0}});
+            const auto predicted = observer.state();
+            const auto innovation = observer.innovation();
+            observer.update(C1{bad});
+            CHECK(observer.last_status() == UpdateStatus::refused);
+            CHECK((observer.state() - predicted).norm() == T{0}); // where predict left it
+            CHECK((observer.innovation() - innovation).norm() == T{0});
+
+            eso.predict(C1{T{0}});
+            const auto eso_predicted = eso.state();
+            eso.update(C1{bad});
+            CHECK(eso.last_status() == UpdateStatus::refused);
+            CHECK((eso.state() - eso_predicted).norm() == T{0});
+        }
+
+        // The next finite reading is taken; reset() forgets the status.
+        observer.update(C1{T{0}});
+        eso.update(C1{T{0}});
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+        observer.update(C1{nan});
+        eso.update(C1{nan});
+        observer.reset();
+        eso.reset();
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        CHECK(eso.last_status() == UpdateStatus::ok);
+
+        // An observer that cannot run refuses every reading.
+        FixedGainObserver<2, 1, 1, T> inert{};
+        CHECK_FALSE(inert.valid());
+        inert.update(C1{T{1}});
+        CHECK(inert.last_status() == UpdateStatus::refused);
+        ESO<2, T> inert_eso{};
+        CHECK_FALSE(inert_eso.valid());
+        inert_eso.update(C1{T{1}});
+        CHECK(inert_eso.last_status() == UpdateStatus::refused);
     }
 }

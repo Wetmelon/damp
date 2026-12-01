@@ -281,11 +281,11 @@ TEST_SUITE("Delayed laws with a filter") {
         REQUIRE(res.success);
         CHECK((res.K - lqr.K).norm() == 0.0);
         const auto model = delayed_model();
-        CHECK((res.kalman.sys.A - model.A).norm() == 0.0);
-        CHECK((res.kalman.sys.B - model.B).norm() == 0.0);
+        CHECK((res.observer.sys.A - model.A).norm() == 0.0);
+        CHECK((res.observer.sys.B - model.B).norm() == 0.0);
         for (size_t i = 2; i < 4; ++i) { // the delay states hold the inputs applied: no error, no reading moves them
-            CHECK(damp::abs(res.kalman.P(i, i)) <= 1e-10 * res.kalman.P.norm());
-            CHECK(damp::abs(res.kalman.M(i, 0)) <= 1e-10 * res.kalman.M.norm());
+            CHECK(damp::abs(res.observer.P(i, i)) <= 1e-10 * res.observer.P.norm());
+            CHECK(damp::abs(res.observer.M(i, 0)) <= 1e-10 * res.observer.M.norm());
         }
 
         // With no delay the plant's block is the filter without one: the noise is the plant's.
@@ -503,7 +503,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     static_assert(design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d == design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d);
     constexpr auto ab = design::state_feedback(plant(), kTs, lq, noise, design::InputDisturbance{}, late);
     constexpr auto ba = design::state_feedback(plant(), kTs, lq, noise, late, design::InputDisturbance{});
-    static_assert(ab.success && ab.K == ba.K && ab.kalman.M == ba.kalman.M);
+    static_assert(ab.success && ab.K == ba.K && ab.observer.M == ba.observer.M);
 
     //! One result type, whatever the options: the regulator's has no integrators and no filter.
     static_assert(decltype(design::state_feedback(plant(), kTs, lq))::NK == 2 && decltype(design::state_feedback(plant(), kTs, lq, late))::NK == 4); // K on x, then on x and its 2 delay states

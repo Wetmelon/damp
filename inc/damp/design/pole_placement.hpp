@@ -45,7 +45,7 @@
  * disturbance model, delays), and it runs as LQR, LQI, LQG, LQGI or OFLQG; no runtime takes a
  * PlaceResult.
  *
- * Observer gains (A − LC) are the dual: design::place_observer in estimation/fixed_gain_observer.hpp.
+ * Observer gains (A − LC) are the dual: design::observer(plant, [Ts,] {p, …}) in estimation/observer.hpp.
  *
  * @see J. Kautsky, N. K. Nichols, P. Van Dooren, "Robust pole assignment in
  *      linear state feedback," Int. J. Control 41(5), 1985,
@@ -972,7 +972,7 @@ template<size_t NX, typename T>
 }
 
 /**
- * @brief The placement kernel behind place() and place_observer(): K with eig(A − B·K) = poles.
+ * @brief The placement kernel behind place() and design::observer's placed gain: K with eig(A − B·K) = poles.
  *
  * KNV for a non-defective spectrum; a single-input pair with repeated poles, or a repeated
  * pole in a spectrum with complex pairs, goes through the Klein–Moore construction instead.
@@ -1124,6 +1124,41 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     }
     set_status(out, status);
     return out;
+}
+
+/**
+ * @brief A gain given rather than placed, checked as a design checks its own: K with its poles
+ *        eig(A − B·K), refused unless the loop it closes is stable
+ *
+ * The check a given gain takes in place of a placement's certificate (placement_matches): every
+ * entry of A, B and K finite, then the eigenvalues of A − B·K inside the stability region of
+ * the domain, |λ| < 1 at @p Ts > 0 (Schur), Re λ < 0 at @p Ts = 0 (Hurwitz). A filter's given
+ * innovation gain M is the dual, (A, B, K) = (Aᵀ, (C·A)ᵀ, Mᵀ): eig(Aᵀ − (C·A)ᵀ·Mᵀ) are the
+ * eigenvalues of (I − M·C)·A, the error dynamics of the current form.
+ *
+ * @return K, e = eig(A − B·K) and Ts; status invalid_parameter for an entry that is not finite
+ *         (e zero), not_converged when the eigenvalues do not converge, not_stabilizable for a
+ *         pole outside the stability region (e the poles found)
+ */
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr PlaceResult<NX, NU, T> given_gain_on(const Matrix<NX, NX, T>& A, const Matrix<NX, NU, T>& B, const Matrix<NU, NX, T>& K, T Ts) {
+    PlaceResult<NX, NU, T> out{.K = K, .Ts = Ts};
+    const auto             finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(A, finite) || !mat::all_of(B, finite) || !mat::all_of(K, finite) || !damp::finite_non_negative(Ts)) {
+        return set_status(out, DesignStatus::invalid_parameter);
+    }
+    const auto eigen = mat::compute_eigenvalues(Matrix<NX, NX, T>(A - (B * K)));
+    if (!eigen.success) {
+        return set_status(out, DesignStatus::not_converged); // poles not known: not certified
+    }
+    out.e = eigen.values;
+    const bool discrete = Ts > T{0};
+    for (size_t i = 0; i < NX; ++i) {
+        if (discrete ? !(out.e[i].abs() < T{1}) : !(out.e[i].real() < T{0})) {
+            return set_status(out, DesignStatus::not_stabilizable);
+        }
+    }
+    return set_status(out, DesignStatus::ok);
 }
 
 } // namespace detail

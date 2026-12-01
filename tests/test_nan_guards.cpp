@@ -512,12 +512,7 @@ TEST_SUITE("NaN guards") {
                 .C = {{T{1}, T{0}}},
                 .Ts = static_cast<T>(0.1),
             };
-            auto reduced = design::reduced_order_observer(sys, {static_cast<T>(0.5)});
-            REQUIRE(reduced.success);
-            reduced.Ts = bad;
-            CHECK_FALSE(ReducedOrderObserver<2, 1, T>(reduced).valid());
-
-            auto placed = design::place_observer(sys, {static_cast<T>(0.3), static_cast<T>(0.4)});
+            auto placed = design::observer(sys, {static_cast<T>(0.3), static_cast<T>(0.4)});
             REQUIRE(placed.success);
             CHECK(FixedGainObserver<2, 1, 1, T>{placed}.valid());
             placed.sys.Ts = bad;
@@ -1024,8 +1019,7 @@ TEST_SUITE("NaN guards") {
         REQUIRE(design::state_feedback(plant, weights).success);
         REQUIRE(design::place(plant, poles).success);
         REQUIRE(design::place_jordan(plant, blocks).success);
-        REQUIRE(design::place_observer(plant, poles).success);
-        REQUIRE(design::reduced_order_observer(plant, {C{T{-6}, T{0}}}).success);
+        REQUIRE(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
         REQUIRE(design::balanced_realization(plant).success);
         REQUIRE(design::detail::residualize_states<1>(plant).has_value());
         auto discrete = design::state_feedback(plant, ts, weights);
@@ -1036,8 +1030,7 @@ TEST_SUITE("NaN guards") {
             CHECK(design::state_feedback(plant, weights).status == DesignStatus::invalid_sample_time);
             CHECK(design::place(plant, poles).status == DesignStatus::invalid_sample_time);
             CHECK(design::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place_observer(plant, poles).status == DesignStatus::invalid_sample_time);
-            CHECK(design::reduced_order_observer(plant, {C{T{-6}, T{0}}}).status == DesignStatus::invalid_sample_time);
+            CHECK(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
             CHECK(design::balanced_realization(plant).status == DesignStatus::invalid_sample_time);
             CHECK_FALSE(design::detail::residualize_states<1>(plant).has_value());
             auto broken = discrete;

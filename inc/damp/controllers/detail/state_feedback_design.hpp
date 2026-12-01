@@ -24,6 +24,7 @@
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/estimation/observer.hpp" // filter_design
 #include "damp/math/math.hpp"
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -269,7 +270,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  * @brief The state-feedback design: the law (the LQ gain of @p w, or placed at @p gain's poles,
  *        LQGain or PlacedPoles) with the integrators @p integ (NI > 0) and its @p limits
  *        (with_limits), then the filter of @p filter (a KalmanNoise, the PlacedPoles of
- *        ObserverPoles, or Unset for none) and the target its options ask for: under the
+ *        ObserverPoles, an ObserverGain's GivenGain, or Unset for none) and the target its options ask for: under the
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay. NoDisturbance is the
@@ -312,7 +313,7 @@ template<
 
     Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain), limits, integ.tracking_time, handover);
     DesignStatus status = out.status;
-    out.kalman = estimator;
+    out.observer = estimator;
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;
     }
