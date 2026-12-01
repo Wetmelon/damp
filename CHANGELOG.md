@@ -166,6 +166,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- A law through a `FixedGainObserver` (LQG, LQGI, OFLQG, an MPC with a filter) no longer diverges where g++ vectorizes its loop under `-ffast-math`: g++ 14 and 15 at `-march=x86-64-v3` carried the estimate twice, formed the innovation from one copy and corrected the other, which then ran open loop, so a delayed LQGI on an unstable plant ran away in double and in float. `update` now reads one stored estimate, and `make` also runs the filtered LQ suites built for x86-64-v3.
 - Breaking: an MPC's block is `res.to_ss()` on the design's result, the steady-state target folded into its r and d gains, so closed around the plant it is the runtime's loop with the terminal cost and Ru, the held outputs' DC gain from r 1; `res.mpc.to_ss()`, which left the target's pull out of those gains, is removed.
 - A DPWM mode no longer reports `is_clipped` in its linear range where multiply-adds fuse (x86-64-v3, Cortex-M4F/M7): the duty it puts on a rail lands an ulp past it there, and a duty now counts as clipped only past a rail by more than its roundoff.
 - `design::esc` refuses a dither faster than its Ts allows with an empty result, as every refusal; it returned the gains filled in.

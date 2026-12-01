@@ -346,6 +346,8 @@ a guard builds its NaN from bits at run time (through a volatile), as
 
 The same code must also hold where multiply-adds fuse (Cortex-M4F/M7, x86-64-v3) and under GCC 15, which folds more of fast-math. Two rules follow. A decision never waits for a cancellation to round to exactly 0: test the operands, or a tolerance scaled to them. A test never expects two inlined copies of the same formula to agree bit for bit: compare to a few ulps of the operands (`damp::test::within_ulps`, `tests/ulps.hpp`). Check a change with `-march=x86-64-v3` on the host.
 
+A filter's measurement update runs through `detail::correct_estimate` (`estimation/detail/estimate.hpp`), which forms the innovation and adds the correction on one stored x̂. Under fast-math the compiler may otherwise carry x̂ twice, correct one copy from the other's innovation, and leave the second to the open-loop model: on an unstable plant it diverges (#174).
+
 ### Safety profile
 
 Inspired by MISRA C++, AUTOSAR C++14, JSF AV C++ and the C++ Core Guidelines;

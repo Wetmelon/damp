@@ -59,6 +59,7 @@
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp"          // design::ObserverResult, the designs the observer runs; KalmanFilter, Law<kRes, T>::Recursive
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
@@ -231,21 +232,23 @@ public:
 
     /**
      * @brief Measurement update with an explicit feedthrough input (absolute units):
-     *        x̂ ← x̂ + M (y − C x̂ − D u).
+     *        x̂ ← x̂ + M (y − C x̂ − D u), on one stored x̂ (detail::correct_estimate).
      *
      * Refused, the estimate and the innovation left as they were, on an observer that is not
      * valid() and for an innovation that is not finite (a NaN or ±Inf in the reading or in u):
      * last_status() says which happened.
      */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-        const ColVec<NY, T> innovation = reading_deviation(y) - ((sys_.C * x_) + (sys_.D * deviation(u)));
-        if (!valid_ || !mat::all_of(innovation, [](T v) { return damp::isfinite(v); })) {
-            last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
-            return;
-        }
-        innov_ = innovation;
-        x_ += M_ * innov_;
-        last_status_ = UpdateStatus::ok;
+        detail::correct_estimate(x_, [&](ColVec<NX, T>& xhat) {
+            const ColVec<NY, T> innovation = reading_deviation(y) - ((sys_.C * xhat) + (sys_.D * deviation(u)));
+            if (!valid_ || !mat::all_of(innovation, [](T v) { return damp::isfinite(v); })) {
+                last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
+                return;
+            }
+            innov_ = innovation;
+            xhat += M_ * innov_;
+            last_status_ = UpdateStatus::ok;
+        });
     }
 
     /**
