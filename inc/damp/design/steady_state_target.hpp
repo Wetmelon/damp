@@ -211,8 +211,48 @@ template<typename Spec, typename Held>
     }
 }
 
-/** @brief The options steady_state_target takes: the model features of the design (a filter spec, KalmanNoise, ObserverPoles or ObserverGain, is ignored). */
-using steady_state_target_options = option_set<kind::Disturbance, kind::TrackedOutputs, kind::MeasuredDisturbance, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::InputDelay, kind::OutputDelay>;
+/**
+ * @brief The compile-time check of an IntegralAction among a design's options, the same in
+ *        design::state_feedback and design::steady_state_target: its integrators hold r, so
+ *        neither a disturbance model nor a TrackedOutputs goes beside it.
+ * @return Whether the options pass
+ */
+template<typename... Opts>
+consteval bool check_integral_alone() {
+    constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
+    constexpr bool kDisturbance = option_count<kind::Disturbance, Opts...> > 0;
+    constexpr bool kTracked = option_count<kind::TrackedOutputs, Opts...> > 0;
+    static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
+    static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
+    return !(kIntegral && (kDisturbance || kTracked));
+}
+
+/**
+ * @brief The options steady_state_target takes: every option of design::state_feedback and
+ *        design::mpc, so a law's pack fits its target. The model features (a disturbance model,
+ *        TrackedOutputs, MeasuredDisturbance, the delays) make the target, and so does an
+ *        IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a measured d;
+ *        the rest (a filter spec, the limits, DemandLimit, Handover, an MPC's terminal option and
+ *        QP budget) leave it as it is and are ignored.
+ */
+using steady_state_target_options = option_set<
+    kind::InputDelay,
+    kind::OutputDelay,
+    kind::IntegralAction,
+    kind::TrackedOutputs,
+    kind::Disturbance,
+    kind::MeasuredDisturbance,
+    kind::KalmanNoise,
+    kind::ObserverPoles,
+    kind::ObserverGain,
+    kind::InputLimits,
+    kind::InputRateLimits,
+    kind::DemandLimit,
+    kind::Handover,
+    kind::OutputLimits,
+    kind::StateLimits,
+    kind::Terminal,
+    kind::QPIterations>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}·d]
@@ -358,6 +398,20 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     return set_status(out, full.status);
 }
 
+/** @brief Ci of the integrators on the listed outputs, one row each; nullopt for an index out of range or listed twice. */
+template<size_t NI, size_t NY, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<NI, NY, T>> output_selector(const damp::array<size_t, NI>& outputs) {
+    const auto rows = selected_outputs<NY>(outputs);
+    if (!rows) {
+        return damp::nullopt;
+    }
+    Matrix<NI, NY, T> Ci{};
+    for (size_t i = 0; i < NI; ++i) {
+        Ci(i, (*rows)[i]) = T{1};
+    }
+    return Ci;
+}
+
 /**
  * @brief The target held_target returns for the pick @p Aim on the model of a plant of NX states,
  *        NU inputs, NY outputs and NW noise inputs with @p Delay, under NM measured disturbances:
@@ -370,67 +424,86 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
  *        disturbance's channel on the model of @p sys with @p delay: target_design on a
  *        disturbance model or a TrackedOutputs; a regulator's (NoDisturbance) the steady state
- *        under d that holds every output at 0 (held_at_zero), or none without a measured d, the
- *        target x = 0, u = 0, with no map at all. design::mpc's and design::steady_state_target's;
- *        design::state_feedback's is the same, an LQI holding its integrated outputs at 0.
+ *        under d that holds at 0 the outputs @p held selects, an LQI's integrated outputs Ci (NS >
+ *        0), else every output (held_at_zero), or none without a measured d, the target x = 0,
+ *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
+ *        design::steady_state_target's.
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM>
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
 [[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
     const StateSpace<NX, NU, NY, T, NW, NV>&               sys,
     T                                                      Ts,
     const Aim&                                             aim,
     const Delay&                                           delay,
-    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured
+    const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured,
+    const Matrix<NS, NY, T>&                               held = Matrix<NS, NY, T>{}
 ) {
     if constexpr (!damp::is_same_v<Aim, NoDisturbance>) {
+        static_cast<void>(held);
         return target_design<D>(sys, Ts, aim, delay, measured);
+    } else if constexpr (NM > 0 && NS > 0) {
+        return held_at_zero<D>(sys, Ts, held, delay, measured);
     } else if constexpr (NM > 0) {
+        static_cast<void>(held);
         return held_at_zero<D>(sys, Ts, Matrix<NY, NY, T>::identity(), delay, measured);
     } else {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(delay);
         static_cast<void>(measured);
+        static_cast<void>(held);
         SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, NU, 0, 0, T> none{};
         return set_status(none, DesignStatus::ok);
     }
 }
 
-/** @brief target_with once its options fit: held_target under the measured disturbance's channel on the model of @p sys with @p delay. */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay, size_t NM>
-[[nodiscard]] constexpr auto held_target_under(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay, const MeasuredDisturbance<NX, NM, T>& measured) {
+/**
+ * @brief target_with once its options fit: held_target under the measured disturbance's channel on
+ *        the model of @p sys with @p delay, a regulator's holding at 0 the outputs @p held selects
+ *        (an LQI's; none: every output), nullopt for an output listed out of range or twice.
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay, size_t NM, size_t NS>
+[[nodiscard]] constexpr auto held_target_under(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    T                                        Ts,
+    const Spec&                              spec,
+    const Delay&                             delay,
+    const MeasuredDisturbance<NX, NM, T>&    measured,
+    const damp::optional<Matrix<NS, NY, T>>& held
+) {
     const auto channel = measured_channel<D>(sys, Ts, measured, delay);
     using Result = held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>;
-    if (!channel) {
+    if (!channel || !held) {
         const auto m = sampled_model(sys, Ts, D, delay);
-        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::bad_weights); // the model's refusal first, as the designs'; else a non-finite B_d
+        return refused<Result>((m.status != DesignStatus::ok) ? m.status : DesignStatus::bad_weights); // the model's refusal first, as the designs'; else a non-finite B_d or a bad list
     }
-    return held_target<D>(sys, Ts, spec, delay, *channel);
+    return held_target<D>(sys, Ts, spec, delay, *channel, *held);
 }
 
 /**
  * @brief steady_state_target on its options, on the model of @p sys with @p delay: held_target on
  *        the outputs the laws hold (target_spec_of: the disturbance model's, else the
- *        TrackedOutputs', else a regulator's under a MeasuredDisturbance) and, after the disturbance model's
+ *        TrackedOutputs', else a regulator's or an LQI's under a MeasuredDisturbance) and, after the disturbance model's
  *        columns, the MeasuredDisturbance's channel on that model (measured_channel), the target
  *        every design with the same options holds. Without one (NM = 0) the channel has no
  *        columns: the target without it. With neither a disturbance model nor a TrackedOutputs nor a
  *        MeasuredDisturbance there is nothing to hold, and it does not compile.
  * @return refused as the model is (a sample time, a delay), else with DesignStatus::bad_weights
- *         for a non-finite B_d
+ *         for a non-finite B_d or an IntegralAction's output out of range or listed twice
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
     steady_state_target_options::check<Opts...>();
-    check_held_outputs<NU, NY, 0, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
+    constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed (0: every output)
+    check_held_outputs<NU, NY, NL, Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>() && check_integral_alone<Opts...>();
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
     static_assert(
         !damp::is_same_v<damp::remove_cvref_t<decltype(spec)>, NoDisturbance> || NM > 0,
         "steady_state_target holds the outputs a TrackedOutputs or a disturbance model lists: TrackedOutputs{} for every output, "
-        "TrackedOutputs{{i, ...}} for some. With neither it is a regulator's, which holds nothing at r: give it a MeasuredDisturbance "
+        "TrackedOutputs{{i, ...}} for some. With neither it is a regulator's or an LQI's, which holds nothing at r: give it a MeasuredDisturbance "
         "for the steady state under d."
     );
     if constexpr (!kModelFits) {
@@ -439,7 +512,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(delay);
         return SteadyStateTargetResult<NX, NU, 0, 0, T>{}; // the message says why: nothing further
     } else {
-        return held_target_under<D>(sys, Ts, spec, delay, measured);
+        const auto held = output_selector<NL, NY, T>(listed_outputs(option<kind::IntegralAction>(NoDisturbance{}, opts...))); // the outputs an LQI's target holds at 0
+        return held_target_under<D>(sys, Ts, spec, delay, measured, held);
     }
 }
 
@@ -456,9 +530,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * them when the one given lists none; B_d and C_d the disturbance model's channels, C_{d,z} the same rows of
  * C_d (none without one: the target from r alone). With neither a disturbance model nor a TrackedOutputs
  * it is a regulator's target, as design::state_feedback and design::mpc then are: no map of r,
- * and under a MeasuredDisturbance the steady state that holds every output at 0. Without a
- * MeasuredDisturbance too it would hold nothing, and does not compile: TrackedOutputs{} holds
- * every output at r. With NZ = NU the system is square and
+ * and under a MeasuredDisturbance the steady state that holds every output at 0, or with an
+ * IntegralAction an LQI's, which holds at 0 the outputs it integrates (its integrators hold r).
+ * Without a MeasuredDisturbance too it would hold nothing, and does not compile: TrackedOutputs{}
+ * holds every output at r. With NZ = NU the system is square and
  * solved; with NZ < NU, the minimum-norm solution. With NZ > NU no steady state holds every r,
  * and the design does not compile: a plant with more outputs than inputs lists the ones r
  * holds, at most NU, in a TrackedOutputs or the disturbance model's .outputs.
@@ -470,12 +545,20 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * is then [x_t; u_t] per unit [d̂; d], the target design::state_feedback and design::mpc hold
  * with the same options, and a design without one is the type it was.
  *
+ * It takes every option design::state_feedback and design::mpc take, so a law's option pack fits
+ * its target unchanged and gives the target the law holds. The options that do not move the
+ * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles, ObserverGain), the
+ * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DemandLimit), a Handover, an
+ * MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
+ * its command, or its QP its plan, about the target.
+ *
  * Refused with DesignStatus::singular when NZ = NU and the steady state is not unique, or
  * NZ < NU and no steady state holds every r (the system is rank deficient); with
- * DesignStatus::bad_weights for a controlled output out of range or listed twice, or a
- * non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d. An option of
- * a kind given twice, a TrackedOutputs beside a disturbance model, or more held outputs than
- * inputs does not compile, as in design::state_feedback and design::mpc.
+ * DesignStatus::bad_weights for a controlled or integrated output out of range or listed twice,
+ * or a non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d. An option of
+ * a kind given twice, a TrackedOutputs beside a disturbance model, an IntegralAction beside
+ * either, or more held outputs than inputs does not compile, as in design::state_feedback and
+ * design::mpc.
  *
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
@@ -483,9 +566,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *      Badgwell, 2002), Journal of Process Control 12(5)
  *
  * @param sys   Discrete-time plant (Ts > 0)
- * @param opts  The model features of the design, in any order: a disturbance model or a
- *              TrackedOutputs, a MeasuredDisturbance (one of the three at least; a filter spec,
- *              a KalmanNoise, ObserverPoles or an ObserverGain, is accepted and ignored)
+ * @param opts  A law's options, in any order: a disturbance model or a TrackedOutputs, a
+ *              MeasuredDisturbance (one of the three at least), an IntegralAction; the rest are
+ *              accepted and ignored
  * @return SteadyStateTargetResult with the maps and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
@@ -510,8 +593,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @param sys   Continuous plant (sys.Ts = 0)
  * @param Ts    Sampling time of the law [s]
- * @param opts  The model features of the design, in any order: a disturbance model or a
- *              TrackedOutputs, a MeasuredDisturbance, an InputDelay, an OutputDelay
+ * @param opts  A law's options, in any order: a disturbance model or a TrackedOutputs, a
+ *              MeasuredDisturbance, an IntegralAction, an InputDelay, an OutputDelay; the rest
+ *              are accepted and ignored
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto steady_state_target(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Opts&... opts) {

@@ -147,6 +147,9 @@ and [known limitations](docs/known_limitations.md)).
 - Every example SIL checks what it prints and returns nonzero when a result leaves its band, so `make` fails on a change in behavior, not only on a crash. Before, 2 of 18 did.
 - `StateSpace::is_discrete()` and `is_continuous()` are both false for a `Ts` that is NaN, ±Inf or negative: such a model has no time domain, and every design, conversion and analysis that reads one refuses it (`invalid_sample_time`, or an empty result). Under `-ffast-math` a NaN `Ts` read as continuous.
 - A design given an option it does not take says which it takes: the error names the kinds of the one list its call checks, which `docs/design_calls.md`'s option matrices are printed from, and `design::repetitive` and `design::eso` refuse an option the same way.
+- `design::steady_state_target` takes every option of `design::state_feedback` and `design::mpc`, so a law's pack gives its target unchanged: an `IntegralAction` holds an LQI's integrated outputs at 0 under a measured d, as the law's target does, and the limits, `DemandLimit`, `Handover`, the terminal option and `QPIterations` are ignored.
+- `design::pid`, `design::pr` and the lead-lag designs refuse an `InputLimits` on more than one input with the message every other SISO law gives ("This law has one input"); lead-lag's said "one output".
+- `design::smith_predictor` with an option, or a rule other than SIMC, where its primary goes says what that place takes, a rule or gains before the options, rather than `design::pid`'s message about its rule.
 
 ### Removed
 

@@ -11,9 +11,10 @@
  * @brief The options a one-input law's design reads, an InputLimits on its one command: the check
  *        that refuses anything else at compile time, and the box in the design's scalar
  *
- * design::smc, design::stsmc, design::adrc and design::esc take `InputLimits{.lower = {lo},
- * .upper = {hi}}` among their trailing options, as design::pid does, and nothing else: each lists
- * it in its own option_set (smc_options, …), which check_siso_options checks.
+ * Every SISO law's design (design::pid, pr, the lead-lag designs, smc, stsmc, adrc and esc) takes
+ * `InputLimits{.lower = {lo}, .upper = {hi}}` among its trailing options, with the options of its
+ * own its option_set lists (pid_options, pr_options, …), and check_siso_options checks a call
+ * against that list: the same message for an InputLimits on more than one input in each.
  */
 
 #include "damp/design/input_limits.hpp"
@@ -37,7 +38,7 @@ consteval void check_siso_options() {
     }
 }
 
-/** @brief The InputLimits among @p opts on the law's one command, in its scalar @p T (none: unbounded). */
+/** @brief The InputLimits among @p opts on the law's one command, in its scalar @p T (none, or one on more inputs, which check_siso_options refuses: unbounded, with no second message). */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<1, T> siso_input_limits_of(const Opts&... opts) {
     if constexpr (option_count<kind::InputLimits, Opts...> > 0) {

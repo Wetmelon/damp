@@ -51,6 +51,7 @@
 #include "damp/controllers/detail/lead_lag_stage.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/lead_lag_rules.hpp"
+#include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -234,18 +235,13 @@ using lead_lag_options = option_set<kind::InputLimits>;
  */
 template<typename T, size_t NS, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, NS> lead_lag_deployed(const damp::array<ZeroPoleGain<T>, NS>& sections, T Ts, const Opts&... opts) {
-    lead_lag_options::check<Opts...>();
+    check_siso_options<lead_lag_options, Opts...>();
     using Result = LeadLagResult<T, NS>;
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "A lead-lag law has one output: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
-    }
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
     Result out{.Ts = Ts};
-    if constexpr (option_t<kind::InputLimits, InputLimits<1, T>, Opts...>::inputs == 1) {
-        out.limits.input = input_limits_of<1, T>(opts...); // unbounded without one
-    }
+    out.limits.input = siso_input_limits_of<T>(opts...); // unbounded without one
     for (size_t i = 0; i < NS; ++i) {
         out.gains[i] = LeadLagGains<T>{.K = sections[i].K, .z = sections[i].z, .p = sections[i].p};
         const bool in_domain = sections[i].ok && lead_lag_section_ok(sections[i].K, sections[i].z, sections[i].p);

@@ -223,7 +223,9 @@ template<size_t N, typename T>
  * is exact for a fraction of a sample. The primary is `design::pid` on the delay-free model at
  * @p Ts: a rule (SIMC; AMIGO needs L > 0 and does not compile here) with the PID's options
  * (InputLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
- * or Standard, with the same options.
+ * or Standard, with the same options. Anything else in the primary's place, an option given
+ * without a primary or a rule that does not tune an FOPDT, does not compile, and says what the
+ * place takes.
  *
  * @code
  * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<20>{2.0},
@@ -263,8 +265,15 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
         "AMIGO tunes on the dead time L > 0, and a Smith predictor's primary sees the delay-free plant (L = 0): "
         "SIMC{.tau_c = ...} tunes it, or give the gains you have, Parallel{...} or Standard{...}."
     );
+    constexpr bool kPrimary = kAmigo || detail::is_simc<Primary> || detail::is_pid_gain_form<Primary>;
+    static_assert(
+        kPrimary,
+        "A Smith predictor's primary is the argument after the model, Ts and the delay: SIMC{.tau_c = ...} on the delay-free plant, "
+        "or the gains you have, Parallel{...} or Standard{...}. Its options follow it, smith_predictor(model, Ts, delay, primary, opts...); "
+        "the form without a primary (SIMC's PI, tau_c = tau) takes none."
+    );
     const T seconds = detail::channel_seconds<T>(delay.seconds, 0);
-    if constexpr (kAmigo) {
+    if constexpr (kAmigo || !kPrimary) {
         static_cast<void>(primary); // the message says why: nothing further
         (static_cast<void>(opts), ...);
         return SmithPredictorResult<T, N>{};
@@ -279,7 +288,8 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
  * @brief A Smith predictor for a first-order plant whose input arrives @p delay late, its primary
  *        SIMC's PI on the delay-free model with τ_c = τ
  *
- * smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau}).
+ * smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau}). It takes no options: with
+ * them, the primary comes first, smith_predictor(model, Ts, delay, primary, opts...).
  */
 template<typename T, size_t N, typename S>
 [[nodiscard]] constexpr SmithPredictorResult<T, N> smith_predictor(const FOPDT<T>& model, damp::type_identity_t<T> Ts, const InputDelay<N, S>& delay) {

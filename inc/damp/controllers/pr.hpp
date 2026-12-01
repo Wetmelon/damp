@@ -63,7 +63,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/pr_resonator.hpp"
-#include "damp/controllers/law.hpp"     // IWYU pragma: export
+#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
@@ -294,15 +295,6 @@ using pr_options = option_set<kind::InputLimits, kind::Harmonics>;
 template<typename... Opts>
 inline constexpr size_t pr_resonators = (option_count<kind::Harmonics, Opts...> > 0) ? listed_by<kind::Harmonics, Opts...> : size_t{1};
 
-/** @brief The compile-time check of design::pr's options: their kinds, one of each, and one input. */
-template<typename... Opts>
-consteval void check_pr_options() {
-    pr_options::check<Opts...>();
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "A PR law has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
-    }
-}
-
 /** @brief The harmonic orders among @p opts: a Harmonics' list, else the fundamental alone. */
 template<size_t NH, typename... Opts>
 [[nodiscard]] constexpr damp::array<size_t, NH> pr_harmonics_of(const Opts&... opts) {
@@ -317,17 +309,6 @@ template<size_t NH, typename... Opts>
         out[0] = 1;
     }
     return out;
-}
-
-/** @brief The InputLimits among @p opts in the scalar @p T (none, or one of more inputs, which check_pr_options refuses: unbounded, with no second message). */
-template<typename T, typename... Opts>
-[[nodiscard]] constexpr Bounds<1, T> pr_input_limits(const Opts&... opts) {
-    if constexpr (option_t<kind::InputLimits, InputLimits<1, T>, Opts...>::inputs == 1) {
-        return input_limits_of<1, T>(opts...); // unbounded without one
-    } else {
-        (static_cast<void>(opts), ...);
-        return Bounds<1, T>{};
-    }
 }
 
 } // namespace detail
@@ -360,7 +341,7 @@ template<typename T, typename... Opts>
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRGains<T>& gains, T Ts, const Opts&... opts) {
-    detail::check_pr_options<Opts...>();
+    detail::check_siso_options<detail::pr_options, Opts...>();
     using Result = PRResult<T, detail::pr_resonators<Opts...>>;
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
@@ -368,7 +349,7 @@ template<typename T = double, typename... Opts>
     Result out{
         .gains = gains,
         .harmonics = detail::pr_harmonics_of<Result::resonators>(opts...),
-        .limits = {.input = detail::pr_input_limits<T>(opts...)},
+        .limits = {.input = detail::siso_input_limits_of<T>(opts...)},
         .Ts = Ts,
     };
     if (!out.limits.input.valid() || !detail::pr_bank_coefficients(gains.Kp, gains.Ki, gains.w0, gains.wc, gains.tracking_time, Ts, out.harmonics)) {
