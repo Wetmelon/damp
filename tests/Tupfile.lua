@@ -25,7 +25,7 @@ INCLUDES += '-isystem../libs/json/single_include'
 TEST_CXXFLAGS = CXXFLAGS..' -ffast-math'
 TEST_LDFLAGS = LDFLAGS
 
--- clang's constexpr budget and finite-math-only: CLANG_TEST_CXXFLAGS in Tuprules.lua.
+-- clang's constexpr budget: CLANG_TEST_CXXFLAGS in Tuprules.lua.
 if string.find(CXX, 'clang', 1, true) then
     TEST_CXXFLAGS = TEST_CXXFLAGS..' '..CLANG_TEST_CXXFLAGS
 end

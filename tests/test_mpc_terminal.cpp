@@ -23,6 +23,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 using namespace damp;
@@ -400,6 +401,22 @@ TEST_CASE("maximal_invariant_set reports empty on inconsistent G0 h0") {
     const auto   set = design::maximal_invariant_set<8>(A, G0, h0);
     CHECK_FALSE(set.success);
     CHECK(set.status == design::DesignStatus::not_converged);
+}
+
+TEST_CASE_TEMPLATE("maximal_invariant_set refuses a NaN or ±Inf in A, G0 or h0", T, float, double) {
+    //! hᵢ ≥ max/4 marks a row without a bound: under -ffinite-math-only that test may read a NaN hᵢ as
+    //! one, and the set came back without the row.
+    const Matrix<1, 1, T> A{{T{0.5}}};
+    const Matrix<2, 1, T> G0{{T{1}}, {T{-1}}};
+    const ColVec<2, T>    h0{T{1}, T{1}};
+    for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>(), -damp::test::runtime_inf<T>()}) {
+        CHECK(design::maximal_invariant_set<8>(Matrix<1, 1, T>{{bad}}, G0, h0).status == design::DesignStatus::bad_weights);
+        CHECK(design::maximal_invariant_set<8>(A, Matrix<2, 1, T>{{bad}, {T{-1}}}, h0).status == design::DesignStatus::bad_weights);
+        const auto set = design::maximal_invariant_set<8>(A, G0, ColVec<2, T>{bad, T{1}});
+        CHECK(set.status == design::DesignStatus::bad_weights);
+        CHECK_FALSE(set.success);
+    }
+    CHECK(design::maximal_invariant_set<8>(A, G0, h0).success);
 }
 
 TEST_CASE("float conversion keeps terminal rows and the float tick stays in budget") {

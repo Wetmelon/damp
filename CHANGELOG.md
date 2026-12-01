@@ -184,6 +184,11 @@ and [known limitations](docs/known_limitations.md)).
 - The FOC SIL reported a 98% rise time one tick short (0 ms for the PI), and the LPF SIL called its first-order filter second-order Butterworth. The workflow SIL ran 2 s, before its 1 Hz PR mode settled; it runs 20 s and ends at r.
 - The docs listed `/` as `StateSpace` feedback, which no operator defines (`a / b` did not compile). `feedback()` is the one spelling: in MATLAB®, ControlSystems.jl and python-control `/` is right division, a·inv(b).
 - `design::mpc` and `design::steady_state_target` refuse a `CustomDisturbance` off the plant's sizes with its message, as `kalman` and `state_feedback` do, where they failed on a missing overload; every design says a number is not an option.
+- `mat::svd` of a matrix with a NaN or ±Inf entry returns zeros with `success` false, as every refusal does ([#211](https://github.com/Wetmelon/damp/issues/211)); it filled a `quiet_NaN()` constant, which read as 0 under clang's `-ffinite-math-only`.
+- Every QP solver (`solve_qp`, the warm-start, ADMM, interior-point and MIQP solvers) refuses a NaN or ±Inf in H, f, A or b with `NonFinite` and reports no solution, x zero ([#211](https://github.com/Wetmelon/damp/issues/211)); under `-ffast-math`, `solve_qp` read a NaN bᵢ as an unbounded row, dropped it and reported `Success`.
+- `sim::CachedZoh` reports `success`, and a failed one holds the state (Ad = I, Bd = 0) where it filled NaN; the cached-ZOH simulations then return the initial sample with `success` false, as they now do for a period that is not finite and positive.
+- `maximal_invariant_set` refuses a NaN or ±Inf in A, G₀ or h₀ (`bad_weights`), and `ActionGovernor::as<U>()` keeps a NaN or ±Inf bound one for the solve to refuse, as `Bounds::as` does: under `-ffast-math` either could read a NaN as an unbounded row.
+- `plot::XyPlotOpts`' axis ends are `std::optional`, left out for an automatic axis, where a NaN default marked one.
 
 ## [0.3.1] — 2026-11-17
 

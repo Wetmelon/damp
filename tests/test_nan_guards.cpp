@@ -768,9 +768,24 @@ TEST_SUITE("NaN guards") {
             CHECK(sim::quantize(static_cast<T>(0.3), bad, T{-1}, T{1}) == static_cast<T>(0.3));
             CHECK(sim::detail::step_count(T{0}, T{1}, bad) == 0);
             const auto zoh = sim::CachedZoh<1, 1, T>::from(sys.A, sys.B, bad);
+            CHECK_FALSE(zoh.success);
             CHECK(zoh.Ad(0, 0) == T{1}); // identity: the state holds
             CHECK(zoh.Bd(0, 0) == T{0});
+
+            //! A plant the exponential refuses gave NaN maps from a quiet_NaN() constant, which clang
+            //! makes poison under -ffinite-math-only. Now the maps hold the state and success says why.
+            const StateSpace<1, 1, 1, T> nan_plant{.A = {{bad}}, .B = {{T{1}}}, .C = {{T{1}}}};
+            const auto                   failed = sim::CachedZoh<1, 1, T>::from(nan_plant, static_cast<T>(0.1));
+            CHECK_FALSE(failed.success);
+            CHECK(failed.Ad(0, 0) == T{1});
+            CHECK(failed.Bd(0, 0) == T{0});
+            const auto run = sim::simulate_cached_zoh(nan_plant, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, static_cast<T>(0.1), 10);
+            CHECK_FALSE(run.success);
+            CHECK(run.t.size() == 1);
+            CHECK_FALSE(sim::simulate_cached_zoh(sys, ColVec<1, T>{T{1}}, ColVec<1, T>{T{1}}, {T{0}, T{1}}, bad).success);
+            CHECK_FALSE(sim::simulate_cached_zoh_multirate(nan_plant, ColVec<1, T>{T{1}}, {ColVec<1, T>{T{1}}}, static_cast<T>(0.1), 2).success);
         }
+        CHECK(sim::CachedZoh<1, 1, T>::from(StateSpace<1, 1, 1, T>{.A = {{T{-1}}}, .B = {{T{1}}}, .C = {{T{1}}}}, static_cast<T>(0.1)).success);
         CHECK(analysis::arange(T{0}, T{1}, static_cast<T>(0.25)).size() == 4);
         CHECK(sim::detail::step_count(T{0}, T{1}, static_cast<T>(0.25)) == 4);
     }
