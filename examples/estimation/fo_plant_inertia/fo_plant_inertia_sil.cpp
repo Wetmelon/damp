@@ -25,7 +25,7 @@ int main() {
     const double a = discrete_a();
     const double b_disc = discrete_b();
 
-    FirstOrderPlantEstimator est{kCfg};
+    FirstOrderPlantEstimator est{kEst};
 
     double omega = 0.0;
     double torque_prev = 0.0;

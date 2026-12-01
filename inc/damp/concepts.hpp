@@ -20,6 +20,7 @@
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(r)`, `step(r, m)`, `track(u, r, m)` | LQI, LQGI, OFLQG, OFMPC, LQR/LQG/MPC with TrackedOutputs |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
+ * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter (tests/test_contract.cpp) |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
  * | ParameterEstimator       | `parameters()`, `valid()`,        | FirstOrderPlantEstimator          |
  * |                          | `confidence()`                    |                                   |
@@ -49,7 +50,8 @@
  *   controller-switch consumer exists.
  * - EKF/UKF/ESKF: predict(u) and one update per reading (update(h, y, R),
  *   update_innovation(ν, H, R)), with no fused step(y, u): one filter fuses
- *   readings of several sizes, so there is no single y.
+ *   readings of several sizes, so there is no single y. The EKF and UKF are
+ *   RecursiveEstimators all the same; the ESKF's predict takes the error transition.
  *
  * Nonlinear models have one shape, written once: Dynamics ẋ = f(x, u) and
  * Measurement y = h(x, u). The same objects drive design::linearize, the
@@ -137,6 +139,46 @@ concept ReportsValidity = requires(const C& c) {
  */
 template<typename C, typename T>
 concept SisoLaw = SisoController<C, T> && HoldsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;
+
+/**
+ * @brief An estimator that reports what its last measurement update did: last_status()
+ *
+ * UpdateStatus on the recursive filters (taken, or refused with the estimate unchanged), the QP's
+ * status on MHE. An update that returns false says the same at the call; last_status() keeps it
+ * for a tick that drops the return (step(y, u)).
+ */
+template<typename E>
+concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
+
+/**
+ * @brief An estimator restarted from an estimate and its covariance: reset(x0, P0), the covariance
+ *        checked as at construction (valid() false until one that is a covariance)
+ */
+template<typename E, size_t NX, typename T>
+concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) { e.reset(x0, P0); };
+
+/**
+ * @brief The recursive filter contract: KalmanFilter's surface
+ *
+ * The filter says whether it runs (valid(): false for a failed design, or a model, noise or P₀
+ * that cannot run, and an invalid filter changes nothing), reports its last update
+ * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
+ * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or forgets the held
+ * input and status with reset(). Its measurement update returns whether the reading was taken;
+ * its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
+ * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
+ *
+ * KalmanFilter, ExtendedKalmanFilter and UnscentedKalmanFilter are on it. The error-state
+ * filters share its valid(), last_status(), covariance and reset(δx₀, P₀), with a predict that
+ * takes the error transition F and the step's dt; tests/test_contract.cpp lists each estimator and its gaps.
+ */
+template<typename E, size_t NX, size_t NU, typename T>
+concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NU, T>& u) {
+    { ce.state() } -> damp::convertible_to<ColVec<NX, T>>;
+    { ce.covariance() } -> damp::convertible_to<Matrix<NX, NX, T>>;
+    e.predict(u);
+    e.reset();
+};
 
 /**
  * @brief Shared lifecycle of an LQ or MPC runtime: measurement, time update, applied input.

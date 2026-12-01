@@ -15,6 +15,7 @@
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/delay_split.hpp" // DelaySplit, split_delay
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
 
@@ -597,38 +598,6 @@ template<typename S>
 OutputDelay(S) -> OutputDelay<1, S>;
 
 namespace detail {
-
-/** @brief A delay written as d·Ts + τ. */
-template<typename T>
-struct DelaySplit {
-    size_t whole{0};       ///< d, the whole periods
-    T      fraction{T{0}}; ///< [s] τ, 0 ≤ τ < Ts: when the held input switches within the period
-};
-
-/**
- * @brief A delay of @p seconds as whole periods and a remainder, the remainder snapped to 0 or Ts
- *        within 16·eps·max(θ, Ts).
- * @return The split, or nullopt if the delay is negative, not finite or longer than @p capacity
- *         samples, or Ts is not finite and positive.
- */
-template<typename T>
-[[nodiscard]] constexpr damp::optional<DelaySplit<T>> split_delay(T seconds, T sampling_time, size_t capacity) {
-    if (!damp::isfinite(seconds) || !(seconds >= T{0}) || !damp::finite_positive(sampling_time)) {
-        return damp::nullopt;
-    }
-    const T tol = T{16} * eps<T>() * damp::max(seconds, sampling_time);
-    if (seconds > (static_cast<T>(capacity) * sampling_time) + tol) {
-        return damp::nullopt;
-    }
-    DelaySplit<T> out{static_cast<size_t>(seconds / sampling_time), T{0}}; // at most capacity: checked above
-    const T       rest = seconds - (static_cast<T>(out.whole) * sampling_time);
-    if (rest > sampling_time - tol) {
-        ++out.whole;
-    } else if (rest > tol && out.whole < capacity) {
-        out.fraction = rest;
-    }
-    return out;
-}
 
 /** @brief Whether @p S gives a delay to each of NC channels: a scalar for all of them, or a ColVec<NC>. */
 template<typename S, size_t NC>

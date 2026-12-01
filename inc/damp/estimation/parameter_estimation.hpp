@@ -53,13 +53,13 @@
  *      Control," 2nd ed., 1995, ch. 2 (real-time parameter estimation)
  *
  * @code
- * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em):
- * design::FirstOrderPlantEstimatorConfig<float> cfg{.Ts = 1e-3f};
- * FirstOrderPlantEstimator estimator{cfg};
- * // each tick: estimator.update(u, y);
+ * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
+ * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, 1e-3);
+ * static constinit FirstOrderPlantEstimator<float> estimator{kEst};
+ * // each tick: estimator.update(y, u);
  * // when estimator.valid() && estimator.confidence() is high enough:
  * //   K = estimator.gain(); tau = estimator.time_constant();
- * // Mechanics map (example only — not a separate type): for J*w' + b*w = tau,
+ * // Mechanics map (example only, not a separate type): for J*w' + b*w = tau,
  * //   b = 1/K,  J = tau/K  (require K > 0).
  * @endcode
  *
@@ -67,7 +67,9 @@
  */
 
 #include "damp/backend.hpp"
-#include "damp/estimation/rls.hpp"
+#include "damp/design/status.hpp"
+#include "damp/estimation/rls.hpp"             // IWYU pragma: export
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 
@@ -77,25 +79,86 @@ namespace design {
 
 /**
  * @struct FirstOrderPlantEstimatorConfig
- * @brief Configuration for the first-order grey-box estimator
+ * @brief What design::first_order_plant_estimator takes: the RLS's memory and prior, and the
+ *        covariance trace its confidence() reads against; Ts is passed beside it
+ *
+ * `design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, Ts)`.
+ *
+ * @tparam T Scalar type (deduced from memory when the type is named)
  */
 template<typename T = double>
 struct FirstOrderPlantEstimatorConfig {
-    T Ts{};                                    ///< Sample time [s] (required > 0)
-    T forgetting{static_cast<T>(0.999)};       ///< RLS forgetting factor λ ∈ (0, 1]
-    T initial_covariance{static_cast<T>(100)}; ///< RLS P₀ (large = weak prior)
-    T confidence_scale{static_cast<T>(1e-3)};  ///< Covariance trace at which confidence() reads 0.5
+    T                        memory{damp::numeric_limits<T>::max()}; ///< [s] τ, the RLS's memory: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RlsGains::memory
+    damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior), as RlsGains::p0
+    damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0)
+};
 
-    [[nodiscard]] constexpr bool valid() const {
-        return damp::finite_positive(Ts) && damp::finite_positive(forgetting) && forgetting <= T{1} && damp::finite_positive(initial_covariance)
-            && damp::finite_positive(confidence_scale);
+/**
+ * @brief A first-order plant estimator's design: the RLS it runs on the regression
+ *        y_k = a·y_{k−1} + b·u_{k−1}, its confidence scale, and whether and why it failed
+ */
+template<typename T = double>
+struct [[nodiscard]] FirstOrderPlantEstimatorResult {
+    RlsResult<2, T> rls{};                                   ///< The RLS on θ = (a, b), its Ts the plant's sample time
+    T               confidence_scale{static_cast<T>(1e-3)};  ///< Covariance trace at which confidence() reads 0.5
+    bool            success{false};                          ///< status == DesignStatus::ok
+    DesignStatus    status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar; refused as its RLS's is (RlsResult::as). */
+    template<typename U>
+    [[nodiscard]] constexpr FirstOrderPlantEstimatorResult<damp::remove_const_t<U>> as() const {
+        using out_t = damp::remove_const_t<U>;
+        FirstOrderPlantEstimatorResult<out_t> out{.rls = rls.template as<out_t>(), .confidence_scale = static_cast<out_t>(confidence_scale)};
+        return detail::set_status(out, (status == DesignStatus::ok) ? out.rls.status : status);
     }
 };
+
+namespace detail {
+
+/** @brief The options design::first_order_plant_estimator takes: design::rls's, on θ = (a, b). */
+using first_order_plant_estimator_options = rls_options;
+
+} // namespace detail
+
+/**
+ * @brief Design an online estimator of a first-order plant's gain K and time constant τ from
+ *        (y, u) sampled every @p Ts
+ *
+ * The RLS of design::rls on the exact ZOH-discrete form y_k = a·y_{k−1} + b·u_{k−1}, its memory
+ * and prior the config's. Its options are design::rls's, on θ = (a, b): a ParameterLimits that
+ * keeps the pole a in (0, 1), an InitialEstimate from a nameplate, a = e^{−Ts/τ₀} and
+ * b = K₀·(1 − a).
+ *
+ * @param config The RLS's memory τ [s] and prior p₀, and the confidence scale (> 0)
+ * @param Ts     [s] The sample time (finite and positive)
+ * @param opts   ParameterLimits and InitialEstimate on (a, b), as design::rls's
+ * @return The design; refused as design::rls's (invalid_sample_time, invalid_parameter), and with
+ *         invalid_parameter for a confidence scale that is not finite and positive
+ */
+template<typename T, typename... Opts>
+    requires damp::floating_point<T>
+[[nodiscard]] constexpr FirstOrderPlantEstimatorResult<T> first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, const Opts&... opts) {
+    using Result = FirstOrderPlantEstimatorResult<T>;
+    detail::first_order_plant_estimator_options::check<Opts...>();
+    const auto rls = detail::rls_design<2>(RlsGains<T>{config.memory, config.p0}, Ts, opts...);
+    if (!rls.success) {
+        return detail::refused<Result>(rls.status);
+    }
+    if (!damp::finite_positive(config.confidence_scale)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    Result out{.rls = rls, .confidence_scale = config.confidence_scale};
+    return detail::set_status(out, DesignStatus::ok);
+}
 
 } // namespace design
 
 /**
- * @brief Online estimator for a first-order plant's gain and time constant
+ * @brief Online estimator for a first-order plant's gain and time constant, from
+ *        design::first_order_plant_estimator
  *
  * Identifies @f$ \tau \dot y + y = K u @f$ from streaming (u, y) samples.
  * Internally: recursive least squares on the exact ZOH-discrete form
@@ -106,8 +169,8 @@ struct FirstOrderPlantEstimatorConfig {
  * (the motor calibrator's R/L math, generalized to any first-order physics:
  * velocity loops, thermal paths, hydraulic flow, RC stages).
  *
- * valid() is the physical-plausibility gate: the RLS must have data and the
- * estimated pole must be strictly inside (0, 1) — a stable plant with a finite
+ * valid() is the physical-plausibility gate: the design must have succeeded, the RLS must have
+ * data and the estimated pole must be strictly inside (0, 1) — a stable plant with a finite
  * time constant. confidence() maps the RLS covariance trace through
  * scale/(scale + trace): near 0 before excitation, toward 1 as persistent
  * excitation shrinks the covariance. It is a monotone gating heuristic, not a
@@ -118,28 +181,47 @@ struct FirstOrderPlantEstimatorConfig {
  * low — which is exactly the honest answer). Pair with a PRBS or chirp from
  * estimation/excitation.hpp during commissioning.
  *
- * @see design::FirstOrderPlantEstimatorConfig, ParameterEstimator (concepts.hpp)
+ * A failed design does not compile when constant-evaluated; at run time valid() is false and
+ * every update is refused. gains()/set_gains() and limits()/set_limits() are its RLS's, on
+ * θ = (a, b).
+ *
+ * @see design::first_order_plant_estimator, ParameterEstimator (concepts.hpp)
  */
 template<typename T = float>
     requires damp::is_floating_point_v<T>
 class FirstOrderPlantEstimator {
 public:
+    /** @brief An estimator with no design to run: not valid() until it is assigned one. */
     constexpr FirstOrderPlantEstimator() = default;
 
-    constexpr explicit FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorConfig<T>& config)
-        : rls_(estimation::rls_vector(estimation::RlsConfig<T, 2>{config.forgetting, config.initial_covariance})),
-          Ts_(config.Ts),
-          confidence_scale_(config.confidence_scale),
-          config_valid_(config.valid()) {}
+    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : FirstOrderPlantEstimator(result.template as<T>()) {}
+
+    /** @brief From its design. */
+    constexpr FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : rls_(design.success ? RLS<2, T>{design.rls} : RLS<2, T>{}), confidence_scale_(design.confidence_scale), design_ok_(design.success) {
+        if (!design.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        }
+    }
 
     /**
      * @brief Feed one sample pair: the measurement and the input applied this tick
      *
      * @param y Output measured this tick
      * @param u Input applied this tick
-     * @return false if the regression update was rejected (degenerate regressor)
+     * @return false if the update was refused: a failed design, a y or u that is not finite (the
+     *         pair is dropped, and the next one starts a new regression pair), or the RLS's
+     *         refusal; last_status() says so
      */
     constexpr bool update(T y, T u) {
+        if (!design_ok_ || !damp::isfinite(y) || !damp::isfinite(u)) {
+            has_prev_ = false;
+            return record(false);
+        }
         bool accepted = true;
         if (has_prev_) {
             const ColVec<2, T> phi{y_prev_, u_prev_};
@@ -148,7 +230,7 @@ public:
         u_prev_ = u;
         y_prev_ = y;
         has_prev_ = true;
-        return accepted;
+        return record(accepted);
     }
 
     /** @brief Discrete pole estimate a (y_k = a·y_{k-1} + b·u_{k-1}); raw RLS theta, not PE-gated */
@@ -179,14 +261,14 @@ public:
         if (!valid()) {
             return T{0};
         }
-        return -Ts_ / damp::log(rls_.state().theta(0));
+        return -rls_.sample_time() / damp::log(rls_.state().theta(0));
     }
 
     /** @brief {K, τ} — the ParameterEstimator concept readout (physical units; zeros if !valid) */
     [[nodiscard]] constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{gain(), time_constant()}; }
 
     /**
-     * @brief Physical-plausibility gate: initialized RLS and a stable pole in (0, 1)
+     * @brief Physical-plausibility gate: a successful design, an initialized RLS and a stable pole in (0, 1)
      *
      * This is not a PE certificate. Flat or non-exciting (u, y) can still leave
      * @c valid true with a weak prior after a lucky first sample — check
@@ -195,7 +277,7 @@ public:
     [[nodiscard]] constexpr bool valid() const {
         constexpr T edge = static_cast<T>(1e-6);
         const T     a = rls_.state().theta(0);
-        return config_valid_ && rls_.valid() && rls_.state().initialized && damp::isfinite(a) && a > edge && a < T{1} - edge;
+        return design_ok_ && rls_.state().initialized && damp::isfinite(a) && a > edge && a < T{1} - edge;
     }
 
     /**
@@ -215,22 +297,49 @@ public:
     /** @brief Latest one-step prediction residual (drives ParameterDriftMonitor) */
     [[nodiscard]] constexpr T residual() const { return rls_.state().residual; }
 
+    /** @brief What the last update did: taken (or the first sample of a pair stored), or refused. */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief The RLS's memory τ and prior p₀ in force (design::RlsGains). */
+    [[nodiscard]] constexpr design::RlsGains<T> gains() const { return rls_.gains(); }
+
+    /** @brief Retune the RLS's memory τ and prior p₀, as RLS::set_gains: false, nothing changed, for one it refuses. */
+    [[nodiscard]] constexpr bool set_gains(const design::RlsGains<T>& g) { return rls_.set_gains(g); }
+
+    /** @brief The box the RLS projects θ = (a, b) into (design::RlsLimits). */
+    [[nodiscard]] constexpr design::RlsLimits<2, T> limits() const { return rls_.limits(); }
+
+    /** @brief Move the box on θ = (a, b), as RLS::set_limits: false, nothing changed, for one that is not a box. */
+    [[nodiscard]] constexpr bool set_limits(const design::RlsLimits<2, T>& lim) { return rls_.set_limits(lim); }
+
+    /** @brief Restart: the RLS from the design's θ₀ and p₀·I, and no sample stored. */
     constexpr void reset() {
         rls_.reset();
         u_prev_ = T{0};
         y_prev_ = T{0};
         has_prev_ = false;
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
-    estimation::RlsVector<2, T> rls_{};
-    T                           Ts_{};
-    T                           confidence_scale_{static_cast<T>(1e-3)};
-    T                           u_prev_{};
-    T                           y_prev_{};
-    bool                        has_prev_{false};
-    bool                        config_valid_{false};
+    /** @brief Keep an update's outcome for last_status(), and pass it on. */
+    constexpr bool record(bool taken) {
+        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+        return taken;
+    }
+
+    RLS<2, T>    rls_{};
+    T            confidence_scale_{static_cast<T>(1e-3)};
+    T            u_prev_{};
+    T            y_prev_{};
+    bool         has_prev_{false};
+    bool         design_ok_{false};              ///< Built from a successful design
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last update did
 };
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>&) -> FirstOrderPlantEstimator<T>;
 
 /**
  * @brief Residual-based drift detector: has the plant moved away from the model?

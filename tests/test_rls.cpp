@@ -5,22 +5,34 @@
 
 
 #include "damp/estimation/rls.hpp"
+#include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "nonfinite.hpp"
+#include "ulps.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 
 using namespace damp;
-using namespace damp::estimation;
+using design::DesignStatus;
+using design::InitialEstimate;
+using design::ParameterLimits;
+
+namespace {
+
+constexpr double kTs = 1e-3;
+
+/** @brief The memory τ whose forgetting factor at kTs is @p lambda: λ = e^{−Ts/τ}. */
+constexpr double memory_for(double lambda) {
+    return -kTs / damp::log(lambda);
+}
+
+} // namespace
 
 TEST_SUITE("Recursive Least Squares") {
     TEST_CASE("Scalar RLS converges to the true parameter") {
-        RlsConfig<double> cfg{};
-        cfg.lambda = 1.0;
-        cfg.p0 = 1000.0; // large prior covariance: trust the data
-
-        RlsVector<1, double> rls(rls_vector(cfg));
+        RLS<1, double> rls(design::rls<1>({.p0 = 1000.0}, kTs)); // never forgets; a large prior trusts the data
 
         // y = theta_true * phi, theta_true = 3
         constexpr double theta_true = 3.0;
@@ -32,45 +44,131 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.state().theta[0] == doctest::Approx(theta_true).epsilon(1e-4));
         CHECK(rls.predict(2.0) == doctest::Approx(2.0 * theta_true).epsilon(1e-4));
         CHECK(rls.valid());
+        CHECK(rls.last_status() == UpdateStatus::ok);
     }
 
-    TEST_CASE("Scalar RLS rejects an invalid configuration") {
-        RlsConfig<double> cfg{};
-        cfg.lambda = 1.5; // > 1 is invalid
-        CHECK_FALSE(cfg.valid());
+    TEST_CASE("The forgetting factor is e^(−Ts/τ): the same memory at any sample rate") {
+        // A memory left out never forgets, exactly.
+        static_assert(design::rls<1>({.p0 = 10.0}, kTs).lambda == 1.0);
+        static_assert(design::rls<2>({.p0 = 10.0}, kTs).success);
 
-        RlsVector<1, double> rls(rls_vector(cfg));
-        CHECK_FALSE(rls.valid());
-        CHECK_FALSE(rls.update(1.0, 1.0));
-        rls.reset();
-        CHECK_FALSE(rls.valid()); // reset keeps the failed design inert
-        CHECK_FALSE(rls.update(1.0, 1.0));
+        constexpr double tau = 0.25;
+        const auto       fast = design::rls<1>({.memory = tau}, 1e-3);
+        const auto       slow = design::rls<1>({.memory = tau}, 1e-2);
+        REQUIRE(fast.success);
+        REQUIRE(slow.success);
+        CHECK(test::within_ulps(fast.lambda, damp::exp(-1e-3 / tau)));
+        // After 0.1 s the past weighs e^(−0.1/τ) at either rate: 100 updates at 1 kHz, 10 at 100 Hz.
+        CHECK(test::within_ulps(damp::pow(fast.lambda, 100.0), damp::pow(slow.lambda, 10.0), 256.0));
+        CHECK(test::within_ulps(damp::pow(fast.lambda, 100.0), damp::exp(-0.1 / tau), 256.0));
+        CHECK(fast.Ts == kTs);
+        CHECK(fast.gains.memory == tau);
     }
 
-    TEST_CASE("Scalar RLS projection clamps the estimate") {
-        RlsConfig<double> cfg{};
-        cfg.lambda = 1.0;
-        cfg.p0 = 1000.0;
-        cfg.projection_enabled = true;
-        cfg.theta_lim = {
-            .lower = 0.0,
-            .upper = 1.0,
-        };
+    TEST_CASE("design::rls refuses what it cannot run, and its runtime is inert") {
+        CHECK(design::rls<1>({.memory = 1.0}, 0.0).status == DesignStatus::invalid_sample_time);
+        CHECK(design::rls<1>({.memory = 1.0}, -kTs).status == DesignStatus::invalid_sample_time);
+        CHECK(design::rls<1>({.memory = 0.0}, kTs).status == DesignStatus::invalid_parameter);
+        CHECK(design::rls<1>({.memory = -1.0}, kTs).status == DesignStatus::invalid_parameter);
+        CHECK(design::rls<1>({.memory = 1.0, .p0 = 0.0}, kTs).status == DesignStatus::invalid_parameter);
+        CHECK(design::rls<1>({.memory = kTs / 1000.0}, kTs).status == DesignStatus::invalid_parameter); // λ = e^(−1000) underflows
+        CHECK(design::rls<1>({.memory = 1.0}, kTs, ParameterLimits{.lower = {1.0}, .upper = {0.0}}).status == DesignStatus::invalid_parameter);
 
-        RlsVector<1, double> rls(rls_vector(cfg));
-        // True parameter (5) is well above theta.upper → estimate must be clamped.
+        const auto refused = design::rls<1>({.memory = -1.0}, kTs);
+        CHECK_FALSE(refused.success);
+        CHECK_FALSE(static_cast<bool>(refused));
+        RLS<1, double> inert(refused);
+        CHECK_FALSE(inert.valid());
+        CHECK_FALSE(inert.update(1.0, 1.0));
+        CHECK(inert.last_status() == UpdateStatus::refused);
+        CHECK_FALSE(inert.set_gains({.memory = 1.0, .p0 = 1.0}));
+        inert.reset();
+        CHECK_FALSE(inert.valid()); // reset keeps the failed design inert
+        CHECK_FALSE(inert.update(1.0, 1.0));
+
+        CHECK_FALSE(RLS<2, float>{}.valid()); // no design to run
+    }
+
+    TEST_CASE_TEMPLATE("design::rls refuses a value that is not finite, by its bits", T, float, double) {
+        const T nan = test::runtime_nan<T>();
+        const T inf = test::runtime_inf<T>();
+        const T ts = static_cast<T>(kTs);
+        for (const T bad : {nan, inf, -inf}) {
+            CHECK(design::rls<1>({.memory = T{1}}, bad).status == DesignStatus::invalid_sample_time);
+            CHECK(design::rls<1>({.memory = bad}, ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::rls<1>({.memory = T{1}, .p0 = bad}, ts).status == DesignStatus::invalid_parameter);
+            CHECK(design::rls<1>({.memory = T{1}}, ts, InitialEstimate<1, T>{{bad}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::rls<1>({.memory = T{1}}, ts, ParameterLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("An update with a regressor or reading that is not finite is refused, θ and P left as they were", T, float, double) {
+        const T   nan = test::runtime_nan<T>();
+        const T   inf = test::runtime_inf<T>();
+        RLS<2, T> rls(design::rls<2>({.memory = T{1}, .p0 = T{10}}, static_cast<T>(kTs)));
+        REQUIRE(rls.update(ColVec{T{1}, T{0.5}}, T{2}));
+        const auto before = rls.state();
+        for (const T bad : {nan, inf}) {
+            CHECK_FALSE(rls.update(ColVec{T{1}, T{0.5}}, bad));
+            CHECK(rls.last_status() == UpdateStatus::refused);
+            CHECK_FALSE(rls.update(ColVec{bad, T{0.5}}, T{2}));
+            CHECK((rls.state().theta - before.theta).norm() == T{0});
+            CHECK((rls.state().covariance - before.covariance).norm() == T{0});
+        }
+        CHECK(rls.update(ColVec{T{1}, T{0.5}}, T{2})); // the next finite sample is taken
+        CHECK(rls.last_status() == UpdateStatus::ok);
+    }
+
+    TEST_CASE("ParameterLimits projects the estimate, and limits() / set_limits() move the box") {
+        const auto res = design::rls<1>({.p0 = 1000.0}, kTs, ParameterLimits{.lower = {0.0}, .upper = {1.0}});
+        REQUIRE(res.success);
+        CHECK(res.limits.parameters.upper(0) == 1.0);
+        RLS<1, double> rls(res);
+        // True parameter (5) is well above the box → the estimate is clamped.
         for (int k = 1; k <= 50; ++k) {
             const double phi = 0.1 * k;
             REQUIRE(rls.update(phi, 5.0 * phi));
         }
-        CHECK(rls.state().theta[0] <= 1.0);
-        CHECK(rls.state().theta[0] >= 0.0);
+        CHECK(rls.state().theta[0] == 1.0);
+
+        auto lim = rls.limits();
+        lim.parameters.upper(0) = 10.0;
+        REQUIRE(rls.set_limits(lim));
+        for (int k = 1; k <= 200; ++k) {
+            const double phi = 0.1 * k;
+            REQUIRE(rls.update(phi, 5.0 * phi));
+        }
+        CHECK(rls.state().theta[0] > 1.0); // free to move past the old bound, toward 5
+        CHECK(rls.state().theta[0] <= 5.0);
+
+        auto bad = rls.limits();
+        bad.parameters.lower(0) = 20.0; // above its upper end
+        CHECK_FALSE(rls.set_limits(bad));
+        CHECK(rls.limits().parameters.upper(0) == 10.0); // nothing changed
+        bad.parameters.lower(0) = test::runtime_nan<double>();
+        CHECK_FALSE(rls.set_limits(bad));
+    }
+
+    TEST_CASE("InitialEstimate starts the estimate, projected into the box, and reset() returns to it") {
+        const auto res = design::rls<2>({.p0 = 10.0}, kTs, InitialEstimate{{2.0, 7.0}}, ParameterLimits{.upper = {5.0, 5.0}});
+        REQUIRE(res.success);
+        CHECK(res.theta0[0] == 2.0);
+        CHECK(res.theta0[1] == 5.0); // projected
+        RLS<2, double> rls(res);
+        CHECK(rls.state().theta[1] == 5.0);
+        REQUIRE(rls.update(ColVec{1.0, 1.0}, 0.0));
+        rls.reset();
+        CHECK(rls.state().theta[0] == 2.0);
+        CHECK(rls.state().theta[1] == 5.0);
+        CHECK(rls.state().covariance(0, 0) == 10.0);
+        CHECK_FALSE(rls.state().initialized);
+        rls.reset(ColVec{-1.0, 9.0});
+        CHECK(rls.state().theta[0] == -1.0);
+        CHECK(rls.state().theta[1] == 5.0);
     }
 
     TEST_CASE("Scalar RLS reset restores the prior") {
-        RlsConfig<double> cfg{};
-        cfg.p0 = 10.0;
-        RlsVector<1, double> rls(rls_vector(cfg));
+        RLS<1, double> rls(design::rls<1>({.p0 = 10.0}, kTs));
 
         REQUIRE(rls.update(1.0, 2.0));
         rls.reset(0.5);
@@ -79,11 +177,7 @@ TEST_SUITE("Recursive Least Squares") {
     }
 
     TEST_CASE("Vector RLS converges to the true parameter vector") {
-        RlsConfig<double, 2> cfg{};
-        cfg.lambda = 1.0;
-        cfg.p0 = 1000.0;
-
-        RlsVector<2, double> rls(rls_vector(cfg));
+        RLS<2, double> rls(design::rls<2>({.p0 = 1000.0}, kTs));
 
         const ColVec theta_true{2.0, -1.0};
         // Persistently exciting regressors.
@@ -104,11 +198,7 @@ TEST_SUITE("Recursive Least Squares") {
     }
 
     TEST_CASE("Vector RLS with forgetting tracks a parameter jump") {
-        RlsConfig<double, 2> cfg{};
-        cfg.lambda = 0.9; // forgetting factor: discount old data
-        cfg.p0 = 100.0;
-
-        RlsVector<2, double> rls(rls_vector(cfg));
+        RLS<2, double> rls(design::rls<2>({.memory = memory_for(0.9), .p0 = 100.0}, kTs)); // λ = 0.9: discount old data
 
         ColVec theta{1.0, 1.0};
         for (int k = 0; k < 400; ++k) {
@@ -124,25 +214,59 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(rls.state().theta[1] == doctest::Approx(3.0).epsilon(1e-3));
     }
 
-    TEST_CASE("RLS design payload round-trips through as<float>()") {
-        RlsConfig<double> cfg{};
-        cfg.lambda = 0.98;
-        cfg.p0 = 50.0;
-        const auto design = rls_vector(cfg, ColVec{1.25});
-        REQUIRE(design.success);
+    TEST_CASE("gains() and set_gains() retune the memory, all or none") {
+        RLS<2, double> rls(design::rls<2>({.p0 = 100.0}, kTs)); // never forgets
+        CHECK(rls.forgetting_factor() == 1.0);
+        CHECK(rls.sample_time() == kTs);
 
-        const auto          design_f = design.as<float>();
-        RlsVector<1, float> rls(design_f);
+        auto g = rls.gains();
+        CHECK(g.p0 == 100.0);
+        g.memory = memory_for(0.9);
+        REQUIRE(rls.set_gains(g));
+        CHECK(test::within_ulps(rls.forgetting_factor(), 0.9));
+        CHECK(rls.gains().memory == g.memory);
+
+        // With the shorter memory it tracks a jump it could not follow before.
+        ColVec theta{1.0, 1.0};
+        for (int k = 0; k < 400; ++k) {
+            if (k == 200) {
+                theta = ColVec{-2.0, 3.0};
+            }
+            ColVec<2, double> phi{damp::sin(0.3 * k), damp::cos(0.11 * k)};
+            REQUIRE(rls.update(phi, dot(phi, theta)));
+        }
+        CHECK(rls.state().theta[0] == doctest::Approx(-2.0).epsilon(1e-3));
+
+        const auto kept = rls.gains();
+        CHECK_FALSE(rls.set_gains({.memory = -1.0, .p0 = 100.0}));
+        CHECK_FALSE(rls.set_gains({.memory = 1.0, .p0 = 0.0}));
+        CHECK_FALSE(rls.set_gains({.memory = test::runtime_nan<double>(), .p0 = 1.0}));
+        CHECK(rls.gains().memory == kept.memory); // nothing changed
+        CHECK(test::within_ulps(rls.forgetting_factor(), 0.9));
+    }
+
+    TEST_CASE("RLS design payload round-trips through as<float>()") {
+        const auto res = design::rls<1>({.memory = memory_for(0.98), .p0 = 50.0}, kTs, InitialEstimate{{1.25}});
+        REQUIRE(res.success);
+
+        const auto    design_f = res.as<float>();
+        RLS<1, float> rls(design_f);
         CHECK(rls.state().theta[0] == doctest::Approx(1.25f));
         CHECK(rls.state().covariance(0, 0) == doctest::Approx(50.0f));
+        CHECK(test::within_ulps(rls.forgetting_factor(), 0.98f));
         CHECK(rls.valid());
+
+        // An unbounded memory stays unbounded in float; a tuning whose covariance one update would
+        // overflow in float is refused there.
+        CHECK(design::rls<1>({.p0 = 1.0}, kTs).as<float>().gains.memory == damp::numeric_limits<float>::max());
+        CHECK(design::rls<1>({.p0 = 1.0}, kTs).as<float>().lambda == 1.0f);
+        const auto wide = design::rls<1>({.memory = kTs / 50.0, .p0 = 1e30}, kTs); // NP·p₀/λ ≈ 5e51
+        REQUIRE(wide.success);
+        CHECK(wide.as<float>().status == DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("Scalar RLS zero regressor does not move theta") {
-        RlsConfig<double> cfg{};
-        cfg.lambda = 1.0;
-        cfg.p0 = 1.0;
-        RlsVector<1, double> rls(rls_vector(cfg));
+        RLS<1, double> rls(design::rls<1>({.p0 = 1.0}, kTs));
         rls.reset(3.0);
         // phi = 0 ⇒ gain = 0; denom = λ > 0 so the sample is accepted but is not PE.
         REQUIRE(rls.update(0.0, 99.0));
@@ -151,10 +275,7 @@ TEST_SUITE("Recursive Least Squares") {
     }
 
     TEST_CASE("Vector RLS zero regressor leaves theta unchanged") {
-        RlsConfig<double, 2> cfg{};
-        cfg.lambda = 1.0;
-        cfg.p0 = 10.0;
-        RlsVector<2, double> rls(rls_vector(cfg));
+        RLS<2, double> rls(design::rls<2>({.p0 = 10.0}, kTs));
         REQUIRE(rls.update(ColVec{1.0, 0.0}, 1.0));
         const auto theta0 = rls.state().theta;
         REQUIRE(rls.update(ColVec{0.0, 0.0}, 99.0)); // no PE this sample
@@ -165,17 +286,16 @@ TEST_SUITE("Recursive Least Squares") {
     TEST_CASE("RLS forgetting does not wind the covariance up without excitation") {
         // λ < 1 with no information divides P by λ every sample: unbounded growth
         // (inf in float after a few hundred samples, then NaN gains).
-        estimation::RlsConfig<float> cfg{};
-        cfg.lambda = 0.9f;
-        cfg.p0 = 10.0f;
-        estimation::RlsVector<1, float> rls(rls_vector(cfg));
-        estimation::RlsVector<2, float> rlsv(rls_vector(RlsConfig<float, 2>{.lambda = cfg.lambda, .p0 = cfg.p0}));
+        const float   p0 = 10.0f;
+        const auto    gains = design::RlsGains<float>{.memory = static_cast<float>(memory_for(0.9)), .p0 = p0};
+        RLS<1, float> rls(design::rls<1>(gains, static_cast<float>(kTs)));
+        RLS<2, float> rlsv(design::rls<2>(gains, static_cast<float>(kTs)));
         for (int k = 0; k < 1000; ++k) {
             REQUIRE(rls.update(0.0f, 1.0f));
             REQUIRE(rlsv.update(ColVec{0.0f, 0.0f}, 1.0f));
         }
-        CHECK(rls.state().covariance(0, 0) <= cfg.p0 * (1.0f + 1e-6f));
-        CHECK(rlsv.state().covariance.trace() <= 2.0f * cfg.p0 * (1.0f + 1e-6f));
+        CHECK(rls.state().covariance(0, 0) <= p0 * (1.0f + 1e-6f));
+        CHECK(rlsv.state().covariance.trace() <= 2.0f * p0 * (1.0f + 1e-6f));
         // Still able to learn afterwards.
         for (int k = 0; k < 50; ++k) {
             REQUIRE(rls.update(1.0f, 2.0f));
@@ -184,20 +304,33 @@ TEST_SUITE("Recursive Least Squares") {
     }
 
     TEST_CASE("RLS accepts a valid tiny forgetting factor") {
-        // λ + φᵀPφ ≥ λ > 0 for any valid config; an absolute threshold rejected it.
-        estimation::RlsConfig<double> cfg{};
-        cfg.lambda = 1e-13;
-        cfg.p0 = 1.0;
-        estimation::RlsVector<1, double> rls(rls_vector(cfg));
+        // λ + φᵀPφ ≥ λ > 0 for any valid design; an absolute threshold rejected it.
+        const auto res = design::rls<1>({.memory = memory_for(1e-13), .p0 = 1.0}, kTs);
+        REQUIRE(res.success);
+        RLS<1, double> rls(res);
         CHECK(rls.update(0.0, 1.0));
     }
 
-    TEST_CASE("RlsVector deploys with static constinit") {
+    TEST_CASE("A complex regression runs on a real design converted with as<>()") {
+        using C = damp::complex<double>;
+        RLS<1, C> rls(design::rls<1>({.p0 = 1e6}, kTs)); // the converting constructor: .as<C>()
+        const C   theta_true{2.0, -0.5};
+        for (int k = 1; k <= 40; ++k) {
+            const C phi{damp::cos(0.3 * k), damp::sin(0.3 * k)};
+            REQUIRE(rls.update(ColVec<1, C>{phi}, damp::conj(phi) * theta_true)); // y = φᴴθ
+        }
+        CHECK(damp::abs(rls.state().theta[0] - theta_true) < 1e-4); // the prior θ₀ = 0 weighs 1/(1 + 40·p₀)
+        CHECK(rls.last_status() == UpdateStatus::ok);
+    }
+
+    TEST_CASE("RLS deploys with static constinit") {
         // The state is built in the member-initializer list: an assignment there compared the
         // constinit object's address with the design's, which g++ rejects as non-constant.
-        static constexpr auto                             design = rls_vector(RlsConfig<double, 2>{.lambda = 0.99, .p0 = 100.0});
-        static constinit estimation::RlsVector<2, double> r{design};
-        static constinit estimation::RlsVector<2, float>  rf{design};
+        static constexpr auto           res = design::rls<2>({.memory = memory_for(0.99), .p0 = 100.0}, kTs);
+        static constinit RLS<2, double> r{res};
+        static constinit RLS<2, float>  rf{res};
+        static constinit RLS            deduced{res};
+        static_assert(damp::is_same_v<decltype(deduced), RLS<2, double>>);
         CHECK(r.valid());
         CHECK(r.state().covariance(1, 1) == doctest::Approx(100.0));
         CHECK(rf.state().covariance(0, 0) == doctest::Approx(100.0f));

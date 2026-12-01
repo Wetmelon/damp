@@ -22,7 +22,7 @@ using namespace damp::examples_eskf;
 
 int main() {
     fmt::print("===== MARG ESKF (host finite-tick SIL) =====\n\n");
-    fmt::print("dt={:.0f} Hz, gyro_nd={:.4f}, accel_nd={:.3f}, mag_nd={:.2f}\n\n", 1.0f / dt, kGyroNd, kAccelNd, kMagNd);
+    fmt::print("dt={:.0f} Hz, gyro_nd={:.4f}, accel_std={:.3f}, mag_std={:.2f}\n\n", 1.0f / dt, kGyroNd, kAccelStd, kMagStd);
 
     // Same design as sketch; double for host numerics
     ESKFOrientationFilter<double, 6> filt{kDesign.as<double>()};

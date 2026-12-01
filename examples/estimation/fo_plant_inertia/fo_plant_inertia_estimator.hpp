@@ -33,11 +33,8 @@ inline constexpr double Ts = 0.01;
 inline constexpr double J_true = 0.01; // kg·m²
 inline constexpr double b_true = 0.05; // N·m·s/rad
 
-inline constexpr design::FirstOrderPlantEstimatorConfig<double> kCfg{
-    .Ts = Ts,
-    .forgetting = 0.999,
-    .initial_covariance = 1e4,
-};
+// The RLS remembers about 10 s (λ = e^(−Ts/τ) ≈ 0.999 per sample) and starts from a weak prior.
+inline constexpr auto kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts);
 
 // Short PRBS-like levels (hold long enough to see the mechanical pole).
 inline constexpr damp::array<double, 8> kPattern{1, -1, 1, 1, -1, -1, 1, -1};

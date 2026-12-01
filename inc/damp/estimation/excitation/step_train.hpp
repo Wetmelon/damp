@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -60,9 +61,10 @@ struct StepTrainConfig {
  */
 template<typename T = double>
 struct [[nodiscard]] StepTrainResult {
-    StepTrainConfig<T> config{};       ///< Validated step-train configuration
-    bool               success{false}; ///< true if `config.valid()`
-    T                  Ts{0};          ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    StepTrainConfig<T> config{};                                ///< Validated step-train configuration
+    bool               success{false};                          ///< status == DesignStatus::ok
+    T                  Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    DesignStatus       status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -82,6 +84,7 @@ struct [[nodiscard]] StepTrainResult {
             },
             success,
             static_cast<U>(Ts),
+            status,
         };
     }
 };
@@ -91,12 +94,13 @@ struct [[nodiscard]] StepTrainResult {
  *
  * @param config Step-train configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return StepTrainResult with `success` = `config.valid()` and a valid Ts.
+ * @return StepTrainResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter) and a valid Ts (else invalid_sample_time).
  */
 template<typename T = double>
 [[nodiscard]] constexpr StepTrainResult<T>
 step_train(const StepTrainConfig<T>& config, T Ts = T{0}) {
-    return StepTrainResult<T>{config, config.valid() && (Ts >= T{0}) && damp::isfinite(Ts), Ts};
+    StepTrainResult<T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid()));
 }
 
 } // namespace design
@@ -128,7 +132,7 @@ public:
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 
