@@ -7,7 +7,7 @@
  * @file foc_controller.hpp
  * @brief PMSM FOC current-loop setup (host teaching; prefer foc_switching for DiD)
  *
- * Shared nameplate + FOController factory used by foc_sil (PI vs I-P plots)
+ * Shared nameplate + current-loop designs used by foc_sil (PI vs I-P plots)
  * and foc_sketch (thin smoke). Not the product Design-Is-Deploy path —
  * see motor/foc_switching/.
  */
@@ -37,8 +37,8 @@ inline constexpr T   Ts = 1.0 / fsw; // [s]  control period
 inline constexpr int substeps = 100; // plant Euler sub-steps per control tick
 inline constexpr T   t_end = 6.0e-3; // [s]
 
-// omega_bw ~ fsw/13 keeps the continuous design of the current loop, ω/(s + ω), close to the
-// sampled loop at fsw (FOController::tune: Kp = ω·L, Ki = ω·R).
+// The current loops' bandwidth, ω·Ts ≈ 0.48: current_loop_pi places the sampled loop at Ts, so its
+// step is first order at ω whatever ω·Ts (the continuous Kp = ω·L, Ki = ω·R would drift from it).
 inline constexpr T bw = 2.0 * numbers::pi_v<T> * fsw / 13.0;
 
 // ---- Scenario --------------------------------------------------------------
@@ -53,5 +53,10 @@ inline constexpr T Vmax = damp::motor::voltage_circle_radius(Vdc);
 
 // Inductance in DQ frame
 inline constexpr DirectQuadrature<T> Ldq{Ls, Ls};
+
+// Each axis's current-loop PI: design::pid on 1/(L s + R) at the bandwidth bw, sampled at Ts.
+inline constexpr auto kLoopD = current_loop_pi(Ldq.d, Rs, bw, Ts);
+inline constexpr auto kLoopQ = current_loop_pi(Ldq.q, Rs, bw, Ts);
+static_assert(kLoopD.success && kLoopQ.success);
 
 } // namespace damp::examples_foc

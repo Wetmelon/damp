@@ -7,9 +7,10 @@
 
 /**
  * @file foc.hpp
- * @brief Machine-agnostic dq current regulator and related closed-form helpers.
+ * @brief Machine-agnostic dq current regulator, its current-loop design and related closed-form helpers.
  *
- * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq.
+ * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is
+ * design::pid on 1/(L s + R), current_loop_pi's internal-model loop or any rule.
  * Frame transforms and modulation belong to the machine adapter. Plant torque /
  * capability maps live in kit headers (spm.hpp; the IPM one is not yet public), not here.
  */
@@ -17,44 +18,61 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
+#include "damp/design/pid_design.hpp" // IWYU pragma: export
+#include "damp/design/poles.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
+#include "damp/systems/transfer_function.hpp"
 
 namespace damp::motor {
 
-namespace detail {
-
 /**
- * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω: Kp = ω·L, Kᵢ = ω·R
+ * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, sampled at @p Ts:
+ *        design::pid on that plant with the rule Poles{−ω_c, −R/L}
  *
- * The PI's zero at −Kᵢ/Kp = −R/L cancels the plant's pole, so the loop is ω/s and the closed loop
- * from the reference, with b = 1, is ω/(s + ω): one pole at −ω, whatever ω is against R/L. It is
- * the internal-model current controller of Harnefors and Nee, and the formula ODrive tunes its
- * current loop with. The cancelled pole stays in the response to a voltage disturbance, which
- * decays at R/L; a law that places it with the pair is design::pid(plant, Ts,
- * PolePlacement{.omega, .zeta}). With b = 0 (I-P) the reference sees the pole too: ω·(R/L)/((s +
- * R/L)(s + ω)).
+ * The internal-model current controller of Harnefors and Nee: the PI's zero cancels the plant's
+ * pole, so the loop is ω_c/s and the closed loop from the reference, with b = 1, is first order at
+ * ω_c. design::pid's Poles rule places that exactly at Ts on the ZOH model b/(z − a),
+ * a = e^{−R·Ts/L}: the closed-loop poles are e^{−ω_c·Ts} and a, the PI's zero sits on a, and the
+ * reference loop is the one z-plane pole e^{−ω_c·Ts}, the samples of 1 − e^{−ω_c·t}, at any ω_c·Ts.
+ * As ω_c·Ts → 0 the gains tend to the continuous Kp = ω_c·L, Kᵢ = ω_c·R (the formula ODrive tunes
+ * its current loop with), whose sampled loop drifts from first order as ω_c·Ts grows. The
+ * cancelled pole stays in the response to a voltage disturbance, which decays at R/L; a law that
+ * places it with the pair is design::pid(plant, Ts, PolePlacement{.omega, .zeta}).
  *
- * @param L     [H] inductance (finite, > 0)
- * @param R     [Ω] resistance (finite, ≥ 0; 0 gives Kᵢ = 0, the loop ω/s on a pure inductance)
- * @param omega [rad/s] closed-loop bandwidth ω (finite, > 0)
- * @param b     [-] proportional setpoint weight (1 = PI, 0 = I-P)
- * @return The gains (tracking time 0: the integral holds against a clamp), or nullopt for a number
- *         outside its domain
+ * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the poles and moves the
+ * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)) in the limit;
+ * InputLimits, InputRateLimits and AntiWindup as for any PID. The rule places an unfiltered law, so
+ * a DerivativeFilter does not compile. With none, the integral holds against a clamp (tracking
+ * time 0).
+ *
+ * @code
+ * constexpr auto kLoopD = motor::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, 1.0 / 20000.0);
+ * static constinit PIController<float> id_loop{kLoopD.as<float>()};
+ * @endcode
  *
  * @see "Model-based current control of AC machines using the internal model control method"
  *      (Harnefors & Nee, 1998), IEEE Trans. Ind. Appl. 34(1)
+ *
+ * @param L       [H] inductance (finite, > 0)
+ * @param R       [Ω] resistance (finite, > 0: a pure inductance has no pole to cancel)
+ * @param omega_c [rad/s] closed-loop bandwidth ω_c (finite, > 0)
+ * @param Ts      [s] sample period of the current loop (finite, > 0)
+ * @param opts    design::pid's options
+ * @return design::pid's PIDResult; refused with invalid_parameter for an L, R or ω_c outside its
+ *         domain, invalid_sample_time for a Ts, and design::pid's statuses otherwise
  */
-template<typename T>
-[[nodiscard]] constexpr damp::optional<design::PIDGains<T>> current_loop_pi(T L, T R, T omega, T b) {
-    if (!damp::finite_positive(L) || !damp::finite_non_negative(R) || !damp::finite_positive(omega) || !damp::isfinite(b)) {
-        return damp::nullopt;
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr design::PIDResult<T>
+current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_c, damp::type_identity_t<T> Ts, const Opts&... opts) {
+    if (!damp::finite_positive(L) || !damp::finite_positive(R)) {
+        design::PIDResult<T> refused{};
+        refused.status = design::DesignStatus::invalid_parameter; // R/L, the pole to cancel, is not one
+        return refused;
     }
-    return design::PIDGains<T>{.Kp = omega * L, .Ki = omega * R, .b = b};
+    return design::pid(TransferFunction<1, 2, T>{.num = {T{1}}, .den = {L, R}}, Ts, design::Poles{-omega_c, -(R / L)}, opts...);
 }
-
-} // namespace detail
 
 /**
  * @defgroup foc_design Field-Oriented Control Design
@@ -122,8 +140,16 @@ struct DqCommand {
 /**
  * @brief dq current regulator: PI + decoupling FF → clamped Vdq.
  *
- * Park / inv-Park and modulation stay on the machine adapter. @ref tune sets both PIs to the
- * bandwidth ω: Kp = ω·L, Kᵢ = ω·R, the closed loop ω/(s + ω) (detail::current_loop_pi).
+ * Park / inv-Park and modulation stay on the machine adapter. Each axis's PI is a design::pid
+ * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule, and set_gains
+ * retunes both from new designs.
+ *
+ * @code
+ * constexpr float kTs = 1.0f / 20000.0f;
+ * constexpr float kWc = 2.0f * damp::numbers::pi_v<float> * 1000.0f;
+ * static constinit FOController<float> foc{Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
+ * // each tick: const auto cmd = foc.current_controller(Idq_ref, Idq, omega_e, kTs, Vmax);
+ * @endcode
  *
  * @tparam T Scalar type (embedded default float)
  */
@@ -138,52 +164,45 @@ struct FOController {
     /** @brief Optional R·i + L·Δi/Ts feedforward; retune PI if enabled (off by default). */
     bool plant_inversion_ff = false;
 
-    PIController<T> dctrl = {}; ///< d-axis current PI, ticked at the measured Ts (gains from @ref tune; set_gains / set_limits to change them)
+    PIController<T> dctrl = {}; ///< d-axis current PI, ticked at the measured Ts (its design's gains; set_gains / set_limits to change them)
     PIController<T> qctrl = {}; ///< q-axis current PI, the same
 
     constexpr FOController() noexcept = default;
 
     /**
-     * @brief Construct from R–L–λ and seed current-loop bandwidth.
-     * @param Ldq_in     [H] dq inductances
-     * @param R_in       [ohm] phase resistance
-     * @param lambda_in  [Wb] FF flux
-     * @param current_bw [rad/s] closed-loop current bandwidth for @ref tune
-     * @param b          [-] PI setpoint weight (1 = PI, 0 = I-P)
+     * @brief Construct from R–L–λ and each axis's current-loop design
+     *
+     * A failed design leaves its PI invalid (it commands 0), and does not compile when
+     * constant-evaluated (constinit / constexpr).
+     *
+     * @param Ldq_in    [H] dq inductances
+     * @param R_in      [ohm] phase resistance
+     * @param lambda_in [Wb] FF flux
+     * @param d         The d axis's PI: current_loop_pi(Ldq_in.d, R_in, ω_c, Ts), or any design::pid PI
+     * @param q         The q axis's PI, the same on Ldq_in.q
      */
-    constexpr FOController(DQ Ldq_in, T R_in, T lambda_in, T current_bw = T{1000}, T b = T{1}) noexcept
-        : Ldq(Ldq_in), R(R_in), lambda(lambda_in) {
-        tune(current_bw, b);
-    }
+    template<typename U>
+    constexpr FOController(DQ Ldq_in, T R_in, T lambda_in, const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept
+        : Ldq(Ldq_in), R(R_in), lambda(lambda_in), dctrl(d), qctrl(q) {}
 
     /**
-     * @brief Set both dq PI loops to the bandwidth ω on the R–L plant: Kp = ω·L, Kᵢ = ω·R
+     * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
+     *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
+     *        limits kept
      *
-     * Each PI's zero cancels its axis's R/L pole, so each closed loop is ω/(s + ω) at any ω
-     * (detail::current_loop_pi). Each loop takes the gains with set_gains, its integral and limits
-     * kept. A refused input (L ≤ 0, R < 0, ω ≤ 0 or a number not finite) keeps the previous gains
-     * and returns false; under constant evaluation it does not compile.
+     * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
+     * (PIController::set_gains), changes neither axis and returns false.
      *
-     * @param omega_bw [rad/s] closed-loop bandwidth ω
-     * @param b        [-] setpoint weight: 1 = PI, 0 = I-P
-     * @return true if both loops were set
+     * @return true if both axes took their gains
      */
-    constexpr bool tune(T omega_bw, T b = T{1}) noexcept {
-        const auto d = detail::current_loop_pi(Ldq.d, R, omega_bw, b);
-        const auto q = detail::current_loop_pi(Ldq.q, R, omega_bw, b);
-        if (!d || !q) {
-            if (damp::is_constant_evaluated()) {
-                ::damp::detail::refuse_failed_design(::damp::design::DesignStatus::invalid_parameter); // constant-evaluated (constinit / constexpr): a refused input does not compile
-            }
+    template<typename U>
+    [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept {
+        if (!d.success || !q.success) {
             return false;
         }
-
         PIController<T> dn = dctrl; // both or neither
         PIController<T> qn = qctrl;
-        if (!dn.set_gains(*d) || !qn.set_gains(*q)) {
-            if (damp::is_constant_evaluated()) {
-                ::damp::detail::refuse_failed_design(::damp::design::DesignStatus::invalid_parameter); // a coefficient overflows
-            }
+        if (!dn.set_gains(d.gains.template as<T>()) || !qn.set_gains(q.gains.template as<T>())) {
             return false;
         }
         dctrl = damp::move(dn);
