@@ -222,7 +222,7 @@ template<size_t N, typename T>
  * InputDelay's, θ ≤ N·T_s, which sizes the runtime (N delay states, deduced by SmithPredictor) and
  * is exact for a fraction of a sample. The primary is `design::pid` on the delay-free model at
  * @p Ts: a rule (SIMC; AMIGO needs L > 0 and does not compile here) with the PID's options
- * (InputLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
+ * (InputLimits, InputRateLimits, DerivativeFilter, SetpointWeights, AntiWindup), or the gains you have, Parallel
  * or Standard, with the same options. Anything else in the primary's place, an option given
  * without a primary or a rule that does not tune an FOPDT, does not compile, and says what the
  * place takes.
@@ -319,8 +319,9 @@ template<typename T, size_t N, typename S>
  * @c primary.step(r, y_pred); the primary type is a template parameter.
  *
  * The limits are the primary's (limits() and set_limits() forward to it): the predictor's
- * command is the primary's, clamped where the primary clamps, and the models run on that
- * clamped command. While another source drives the plant, track(u, r, y) takes the place of
+ * command is the primary's, clamped where the primary clamps (its InputLimits, and its move into
+ * an InputRateLimits), and the models run on that clamped command. back_calculate tells the
+ * primary too, so its next move is from the input applied. While another source drives the plant, track(u, r, y) takes the place of
  * step(r, y): both models step on u, then the primary tracks u at the prediction the next
  * step forms from y, so step(r, y) at this r and y returns what the primary's own track lands on
  * (u clamped, for a PID primary). u is recorded as the command applied.
