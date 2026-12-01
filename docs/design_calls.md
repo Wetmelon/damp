@@ -104,10 +104,10 @@ One matrix per family, printed from each design's option list by [tools/option_t
 <!-- option-matrix: state_feedback steady_state_target mpc -->
 | Option | `state_feedback` | `steady_state_target` | `mpc` |
 | --- | --- | --- | --- |
-| `InputLimits` | ✓ |  | ✓ |
-| `InputRateLimits` | ✓ |  | ✓ |
-| `DemandLimit` | ✓ |  |  |
-| `IntegralAction` | ✓ |  |  |
+| `InputLimits` | ✓ | ✓ | ✓ |
+| `InputRateLimits` | ✓ | ✓ | ✓ |
+| `DemandLimit` | ✓ | ✓ |  |
+| `IntegralAction` | ✓ | ✓ |  |
 | `TrackedOutputs` | ✓ | ✓ | ✓ |
 | `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
@@ -116,16 +116,16 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ObserverGain` | ✓ | ✓ | ✓ |
 | `InputDelay` | ✓ | ✓ | ✓ |
 | `OutputDelay` | ✓ | ✓ | ✓ |
-| `Handover` | ✓ |  |  |
-| `OutputLimits` |  |  | ✓ |
-| `StateLimits` |  |  | ✓ |
-| `DareCost`, `InvariantSet` or `TerminalWeight` |  |  | ✓ |
-| `QPIterations` |  |  | ✓ |
+| `Handover` | ✓ | ✓ |  |
+| `OutputLimits` |  | ✓ | ✓ |
+| `StateLimits` |  | ✓ | ✓ |
+| `DareCost`, `InvariantSet` or `TerminalWeight` |  | ✓ | ✓ |
+| `QPIterations` |  | ✓ | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: `state_feedback`'s weights (`LQRWeights`, `Poles` or `Gain`) and `mpc`'s `MPCWeights`.
 - A disturbance model on `state_feedback` and `mpc` needs a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`).
-- `steady_state_target` accepts a filter spec and ignores it, so the same option pack fits a law and its target.
+- `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack fits its target and gives the target the law holds. An `IntegralAction` is read: an LQI's target under a `MeasuredDisturbance` holds the outputs it integrates at 0. The rest leave the target as it is and are ignored: a filter spec, the limits, `DemandLimit`, `Handover`, the terminal option and `QPIterations` (a limit bounds the command or the plan about the target, not the target).
 - The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
 - `mpc` refuses a `Handover` with a message of its own: an MPC hands over from the input `track()` holds.
 
@@ -738,7 +738,7 @@ The steady state [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}�
 
 #### Options
 
-Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc); a filter spec is ignored. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
+Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc), every option of `state_feedback` and `mpc`, so a law's pack passes unchanged. The target reads the disturbance model, `TrackedOutputs`, `MeasuredDisturbance`, the delays and an `IntegralAction`'s outputs (an LQI's target under a measured d holds them at 0); it ignores the rest. At least one of a disturbance model option, `TrackedOutputs` or `MeasuredDisturbance` (compile). No filter is needed. The same compile-time and run-time refusals as in `state_feedback`: a `TrackedOutputs` beside a disturbance model option, an `IntegralAction` beside either, more held outputs than inputs, a delay on the discrete form; `bad_weights` (index, B_d/C_d not finite), `singular`, `not_converged`.
 
 #### Output
 

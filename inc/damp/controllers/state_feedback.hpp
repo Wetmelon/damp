@@ -230,14 +230,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         state_feedback_options::check<Opts...>(); // the rest, once the weights are refused with their own message
     }
     check_one_filter<Opts...>();
-    constexpr bool kFilter = (FilterSpec<Opts> || ...);
-    constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
-    constexpr bool kDisturbance = option_count<kind::Disturbance, Opts...> > 0;
-    constexpr bool kTracked = option_count<kind::TrackedOutputs, Opts...> > 0;
-    static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
-    static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
+    constexpr bool   kFilter = (FilterSpec<Opts> || ...);
+    constexpr bool   kIntegralAlone = check_integral_alone<Opts...>(); // the target's: no disturbance model or TrackedOutputs beside an IntegralAction
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
-    constexpr bool   kOptionsFit = kModelFits && !(kIntegral && (kDisturbance || kTracked));
+    constexpr bool   kOptionsFit = kModelFits && kIntegralAlone;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool kGainCount = gain_spec_sized<Weights, NX, NU, NI, Opts...>;              // Poles' count, a Gain's size

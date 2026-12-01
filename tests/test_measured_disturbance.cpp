@@ -676,6 +676,53 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_target(dm_tg, ofm.target));
     }
 
+    TEST_CASE("steady_state_target takes a law's whole pack: what does not move the target is ignored, the law's target the same") {
+        const design::InputDisturbance    dm{{1}};
+        const design::MeasuredDisturbance load{kLoadOnX2C};
+        const InputDelay<1>               late{0.05};
+        const OutputDelay<1>              reading{0.04};
+        const design::InputLimits         u_lim{.lower = {-2.0}, .upper = {2.0}};
+        const design::InputRateLimits     du_lim{.lower = {-5.0}, .upper = {5.0}};
+        const auto                        own = design::steady_state_target(kLagsC, kTs, dm, load, late, reading); // the target's options alone
+        REQUIRE(own.success);
+
+        //! An OFLQG's pack: its filter, its limits, a demand limit and a handover beside the target's options.
+        const DemandLimit      demand{.state = 1, .outer = {0}, .lower = -1.0, .upper = 1.0};
+        const design::Handover fade{.fade_time = 0.2};
+        const auto             of_tg = design::steady_state_target(kLagsC, kTs, kLoadNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        const auto             of = design::state_feedback(kLagsC, kTs, kWeights, kLoadNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        REQUIRE(of_tg.success);
+        REQUIRE(of.success);
+        static_assert(std::is_same_v<decltype(of_tg), decltype(own)>);
+        CHECK(same_target(of_tg, own));
+        CHECK(same_target(of_tg, of.target));
+
+        //! An OFMPC's: its filter, its limits on u, Δu, an output and a state, its terminal cost and its QP budget.
+        const design::OutputLimits y_lim{.outputs = {1}, .lower = {-3.0}, .upper = {3.0}};
+        const design::StateLimits  x_lim{.states = {0}, .lower = {-5.0}, .upper = {5.0}};
+        const auto                 ofm_tg = design::steady_state_target(kLagsC, kTs, design::QPIterations{60}, kLoadNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
+        const auto                 ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), design::QPIterations{60}, kLoadNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
+        REQUIRE(ofm_tg.success);
+        REQUIRE(ofm.success);
+        static_assert(std::is_same_v<decltype(ofm_tg), decltype(own)>);
+        CHECK(same_target(ofm_tg, own));
+        CHECK(same_target(ofm_tg, ofm.target));
+
+        //! An LQI's pack: under a measured d its target holds the outputs it integrates at 0, here x₂ of the two, so its
+        //! IntegralAction moves the target as a TrackedOutputs would and is read, not ignored. Without it the plant's two
+        //! outputs are more than its one input: steady_state_target(kLagsC, kTs, load, late) does not compile.
+        const design::IntegralAction action{.Q = 10.0, .tracking_time = 0.1, .outputs = {1}};
+        const auto                   lqi_tg = design::steady_state_target(kLagsC, kTs, action, load, late, u_lim, du_lim, demand);
+        const auto                   lqi = design::state_feedback(kLagsC, kTs, kWeights, action, load, late, u_lim, du_lim, demand);
+        REQUIRE(lqi_tg.success);
+        REQUIRE(lqi.success);
+        static_assert(std::is_same_v<decltype(lqi_tg), const decltype(lqi.target)>);
+        CHECK(same_target(lqi_tg, lqi.target));
+        CHECK(same_map(lqi_tg.target_d, design::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}}, load, late).target_d)); // x₂ held at r = 0 under d
+        CHECK(design::steady_state_target(kLagsC, kTs, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(kLagsC, kTs, kWeights, design::IntegralAction{.Q = 10.0, .outputs = {2}}, load).status == design::DesignStatus::bad_weights);
+    }
+
     TEST_CASE("steady_state_target refuses what the designs refuse: an option twice, a TrackedOutputs beside a disturbance model, a bad list, a non-finite B_d") {
         using M = design::MeasuredDisturbance<2, 1>;
         using Held = design::TrackedOutputs<1>;

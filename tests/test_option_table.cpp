@@ -46,6 +46,14 @@ namespace {
 template<typename Set, typename... Kinds>
 inline constexpr bool takes_exactly = Set::size == sizeof...(Kinds) && (Set::template takes<Kinds> && ...);
 
+/** @brief The design whose list is @p Set takes every kind the list @p Of takes. */
+template<typename Set, typename Of>
+inline constexpr bool takes_all = false;
+
+/** @brief Of is an option_set. */
+template<typename Set, typename... Kinds>
+inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (Set::template takes<Kinds> && ...);
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -83,14 +91,25 @@ static_assert(takes_exactly<
               kind::Handover>);
 static_assert(takes_exactly<
               detail::steady_state_target_options,
-              kind::Disturbance,
+              kind::InputDelay,
+              kind::OutputDelay,
+              kind::IntegralAction, // an LQI's target holds its integrated outputs at 0 under a measured d
               kind::TrackedOutputs,
+              kind::Disturbance,
               kind::MeasuredDisturbance,
-              kind::KalmanNoise, // a filter spec, ignored: the law's pack fits its target
+              kind::KalmanNoise, // from here on, ignored: the law's pack fits its target
               kind::ObserverPoles,
               kind::ObserverGain,
-              kind::InputDelay,
-              kind::OutputDelay>);
+              kind::InputLimits,
+              kind::InputRateLimits,
+              kind::DemandLimit,
+              kind::Handover,
+              kind::OutputLimits,
+              kind::StateLimits,
+              kind::Terminal,
+              kind::QPIterations>);
+static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // a law's pack fits its target
+static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
 static_assert(takes_exactly<
               detail::mpc_options,
               kind::InputLimits,
