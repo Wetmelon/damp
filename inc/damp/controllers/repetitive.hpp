@@ -43,7 +43,8 @@
  * loop's map from u_rc to y: where Q rolls off, the plant-uncertainty term drops out.
  *
  * The integer phase-lead m pre-applies the correction a few samples early to
- * offset plant transport lag.
+ * offset plant transport lag. The design takes it as a time, the spec's lead in seconds, and
+ * rounds it to whole samples, m = round(lead/Ts), reported as RepetitiveConfig::lead_samples.
  *
  * @see S. Hara, Y. Yamamoto, T. Omata, M. Nakano, "Repetitive Control System: A
  *      New Type Servo System for Periodic Exogenous Signals," IEEE TAC 33(7),
@@ -57,8 +58,9 @@
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
-#include "damp/math/math.hpp"            // damp::finite_positive
-#include "damp/matrix/matrix_traits.hpp" // scalar_type_t
+#include "damp/math/math.hpp"                  // damp::finite_positive
+#include "damp/matrix/matrix_traits.hpp"       // scalar_type_t
+#include "damp/systems/detail/delay_split.hpp" // nearest_samples
 
 namespace damp {
 
@@ -68,15 +70,15 @@ namespace design {
  * @brief What design::repetitive takes: the fundamental of the periodic signal, the learning gain,
  *        the robustness filter's DC gain and the phase lead; Ts is passed beside it
  *
- * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1}, 1e-3)`: a 50 Hz
- * period at 1 kHz, N = 20 samples.
+ * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, 1e-3)`: a
+ * 50 Hz period at 1 kHz, N = 20 samples, the correction one sample early.
  */
 template<typename T = double>
 struct RepetitiveSpec {
-    T      w0{};       ///< [rad/s] Fundamental of the periodic reference or disturbance (> 0): N = round(2π/(ω₀·Ts)) samples per period
-    T      gain{T{1}}; ///< k_rc, the repetitive (learning) gain, in (0, 2] (plant-dependent)
-    T      q{T{1}};    ///< The robustness filter's DC gain, in (0, 1]: the scalar Q, or the scale of a binomial filter's taps
-    size_t lead{0};    ///< m, phase-lead samples to offset plant lag (m + the filter's half-width < N)
+    T w0{};       ///< [rad/s] Fundamental of the periodic reference or disturbance (> 0): N = round(2π/(ω₀·Ts)) samples per period
+    T gain{T{1}}; ///< k_rc, the repetitive (learning) gain, in (0, 2] (plant-dependent)
+    T q{T{1}};    ///< The robustness filter's DC gain, in (0, 1]: the scalar Q, or the scale of a binomial filter's taps
+    T lead{};     ///< [s] Phase lead to offset plant lag (≥ 0): m = round(lead/Ts) samples, a time within roundoff of a whole number of samples read as that number, as an InputDelay's θ is (m + the filter's half-width < N)
 };
 
 /**
@@ -97,7 +99,7 @@ struct RepetitiveConfig {
     size_t                        period{0};           ///< N = round(2π/(ω₀·Ts)), samples per fundamental period
     scalar                        gain{scalar{1}};     ///< k_rc, repetitive (learning) gain in (0, 2]; how much of that range is stable is the plant's
     scalar                        q_filter{scalar{1}}; ///< Q center tap q_0 (== scalar Q when q_half = 0)
-    size_t                        lead{0};             ///< m, phase-lead samples to offset plant lag (m + q_half < N)
+    size_t                        lead_samples{0};     ///< m, the phase lead in whole samples (the spec's lead rounded at Ts; m + q_half < N)
     size_t                        q_half{0};           ///< FIR Q half-width M (0 = scalar); symmetric side taps below
     damp::array<scalar, MaxQHalf> q_side{};            ///< q_1 … q_M (each side; q_side[i-1] = q_i)
 
@@ -121,7 +123,7 @@ struct RepetitiveConfig {
         if (!damp::finite_positive(q_filter)) {
             return false;
         }
-        if (q_half > MaxQHalf || lead + q_half >= period) {
+        if (q_half > MaxQHalf || lead_samples + q_half >= period) {
             return false; // the output tap's window w[k−N+m−M … k−N+m+M] must be in the past (m + M < N)
         }
         const scalar dc = q_dc_gain();
@@ -141,7 +143,7 @@ struct RepetitiveConfig {
         out.period = period;
         out.gain = static_cast<out_scalar>(gain);
         out.q_filter = static_cast<out_scalar>(q_filter);
-        out.lead = lead;
+        out.lead_samples = lead_samples;
         out.q_half = q_half;
         for (size_t i = 0; i < MaxQHalf; ++i) {
             out.q_side[i] = static_cast<out_scalar>(q_side[i]);
@@ -163,7 +165,7 @@ struct [[nodiscard]] RepetitiveResult {
     static constexpr size_t q_half_max = MaxQHalf;  ///< The robustness filter's largest half-width
     static constexpr size_t period_max = MaxPeriod; ///< The buffer a design made at start-up runs on (0: none named)
 
-    RepetitiveConfig<T, MaxQHalf> config{};                            ///< The period, the gain, the robustness filter and the lead
+    RepetitiveConfig<T, MaxQHalf> config{};                            ///< The period, the gain, the robustness filter and the lead in whole samples
     bool                          success{false};                      ///< status == DesignStatus::ok
     DesignStatus                  status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -181,16 +183,17 @@ namespace detail {
 
 /**
  * @brief The result for @p config at @p Ts: invalid_sample_time for a Ts that is not finite and
- *        positive, invalid_parameter for a tuning that does not run or, with a MaxPeriod, a period
- *        and filter that do not fit that buffer; else ok.
+ *        positive, invalid_parameter for a lead that is not a time (@p lead_ok false), a tuning
+ *        that does not run or, with a MaxPeriod, a period and filter that do not fit that buffer;
+ *        else ok.
  */
 template<size_t MaxPeriod, typename T, size_t MaxQHalf>
-[[nodiscard]] constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const RepetitiveConfig<T, MaxQHalf>& config, T Ts) {
+[[nodiscard]] constexpr RepetitiveResult<T, MaxQHalf, MaxPeriod> repetitive_result(const RepetitiveConfig<T, MaxQHalf>& config, T Ts, bool lead_ok) {
     using Result = RepetitiveResult<T, MaxQHalf, MaxPeriod>;
     if (!damp::finite_positive(Ts)) {
         return refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!config.valid() || (MaxPeriod > 0 && config.period + config.q_half > MaxPeriod)) {
+    if (!lead_ok || !config.valid() || (MaxPeriod > 0 && config.period + config.q_half > MaxPeriod)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
     Result out{.config = config};
@@ -228,25 +231,28 @@ using repetitive_options = option_set<>;
  *
  * @tparam MaxPeriod The buffer the Law of a design made at start-up runs on (0: a `constexpr`
  *                   design's, its own period)
- * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1], the lead m < N
+ * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1], the lead [s] ≥ 0, m = round(lead/Ts) < N samples
  * @param Ts   [s] The sample period (finite and positive)
  * @param opts None: an option does not compile, as the law it adds to holds the limits
- * @return The tuning; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec out of its domain, a period below 2 samples or,
- *         with a MaxPeriod, one past it
+ * @return The tuning, the lead in whole samples (RepetitiveConfig::lead_samples); refused with
+ *         invalid_sample_time for a Ts that is not finite and positive, and with invalid_parameter
+ *         for a spec out of its domain (a lead negative, not finite or of N samples or more), a
+ *         period below 2 samples or, with a MaxPeriod, one past it
  */
 template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
 [[nodiscard]] constexpr RepetitiveResult<T, 0, MaxPeriod> repetitive(const RepetitiveSpec<T>& spec, T Ts, const Opts&... opts) {
     detail::repetitive_options::check<Opts...>();
     (static_cast<void>(opts), ...);
+    const size_t                 period = detail::repetitive_period(spec.w0, Ts);
+    const auto                   lead = detail::nearest_samples(spec.lead, Ts, period);
     const RepetitiveConfig<T, 0> config{
-        .period = detail::repetitive_period(spec.w0, Ts),
+        .period = period,
         .gain = static_cast<scalar_type_t<T>>(spec.gain),
         .q_filter = static_cast<scalar_type_t<T>>(spec.q),
-        .lead = spec.lead,
+        .lead_samples = lead ? *lead : size_t{0},
         .q_half = 0,
     };
-    return detail::repetitive_result<MaxPeriod>(config, Ts);
+    return detail::repetitive_result<MaxPeriod>(config, Ts, lead.has_value());
 }
 
 /**
@@ -259,7 +265,7 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
  *
  * @tparam M         FIR Q half-width (the binomial order); MaxQHalf of the result
  * @tparam MaxPeriod As design::repetitive's: the buffer of a design made at start-up, N + M at most
- * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1] (1: the binomial filter itself), the lead m with m + M < N
+ * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1] (1: the binomial filter itself), the lead [s] ≥ 0, m = round(lead/Ts) with m + M < N
  * @param Ts   [s] The sample period (finite and positive)
  * @param opts None, as design::repetitive's
  * @return The tuning; refused as design::repetitive's
@@ -270,17 +276,19 @@ template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
     (static_cast<void>(opts), ...);
     using scalar = scalar_type_t<T>;
     const auto             q = static_cast<scalar>(spec.q);
+    const size_t           period = detail::repetitive_period(spec.w0, Ts);
+    const auto             lead = detail::nearest_samples(spec.lead, Ts, period);
     RepetitiveConfig<T, M> config{
-        .period = detail::repetitive_period(spec.w0, Ts),
+        .period = period,
         .gain = static_cast<scalar>(spec.gain),
         .q_filter = q * static_cast<scalar>(detail::binomial_tap(M, 0)),
-        .lead = spec.lead,
+        .lead_samples = lead ? *lead : size_t{0},
         .q_half = M,
     };
     for (size_t i = 1; i <= M; ++i) {
         config.q_side[i - 1] = q * static_cast<scalar>(detail::binomial_tap(M, i));
     }
-    return detail::repetitive_result<MaxPeriod>(config, Ts);
+    return detail::repetitive_result<MaxPeriod>(config, Ts, lead.has_value());
 }
 
 } // namespace design
@@ -370,13 +378,13 @@ public:
         const size_t n = k_.config.period;
 
         // Phase-advanced output through the same zero-phase FIR: u_rc = k_rc·Q·w[k-N+lead].
-        const T u_rc = static_cast<T>(k_.config.gain) * filtered(n - k_.config.lead);
+        const T u_rc = static_cast<T>(k_.config.gain) * filtered(n - k_.config.lead_samples);
 
         //! w[k] = Q·w[k-N] + e[k], unless the command that read w[k-N] (m ticks ago, the lead) was
         //! cut off by a clamp and this error would push the next period's further past it. With no
         //! lead that command is this tick's, and back_calculate takes the error back: the slot here
         //! still holds the flag of the tick a ring ago.
-        e_last_ = (k_.config.lead > 0 && winds_up(e, clamp_[(write_idx_ + MaxPeriod - k_.config.lead) % MaxPeriod])) ? T{0} : e;
+        e_last_ = (k_.config.lead_samples > 0 && winds_up(e, clamp_[(write_idx_ + MaxPeriod - k_.config.lead_samples) % MaxPeriod])) ? T{0} : e;
         mem_[write_idx_] = filtered(n) + e_last_;
         clamp_[write_idx_] = 0;
         write_idx_ = (write_idx_ + 1) % MaxPeriod;
@@ -409,7 +417,7 @@ public:
         const T      tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked));
         const size_t last = (write_idx_ + MaxPeriod - 1) % MaxPeriod; // this tick's slot
         clamp_[last] = (damp::abs(diff) > tol) ? ((diff < T{0}) ? static_cast<signed char>(-1) : static_cast<signed char>(1)) : static_cast<signed char>(0);
-        if (k_.config.lead == 0 && winds_up(e_last_, clamp_[last])) {
+        if (k_.config.lead_samples == 0 && winds_up(e_last_, clamp_[last])) {
             mem_[last] -= e_last_; // no lead: this tick's own command is the one the error answers
             e_last_ = T{0};
         }

@@ -63,7 +63,7 @@ a\,\omega[k-1] + b_d\,\tau[k-1]
 ## Estimator model (`FirstOrderPlantEstimator`)
 
 Identifies the grey-box continuous parameters of $`\tau_m\,\dot y + y = K\, u`$
-via RLS. Config in the header: `kCfg` (forgetting $`0.999`$, initial covariance $`10^4`$).
+via RLS. Design in the header: `kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts)`, a memory of $`\tau = 10`$ s ($`\lambda = e^{-T_s/\tau} \approx 0.999`$ per sample at $`T_s = 0.01`$ s) and an initial covariance of $`10^4`$.
 
 ### Excitation
 

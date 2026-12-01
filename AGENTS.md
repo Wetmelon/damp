@@ -86,7 +86,10 @@ tup --quiet compiledb
 `py -3 tools/...` or `make refs`.
 
 **Toolchains:** g++ 11.3+ (tested with 14) and clang++ 19+ (C++20); MSVC is not
-supported. Flags live in `Tuprules.lua`. Format runs via `make` / `clang-format`.
+supported. Clang 19 is the first with class template argument deduction for alias
+templates (P1814), which the named runtimes rely on: `LQR law{res}` deduces through
+the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs via
+`make` / `clang-format`.
 
 **Golden data** for the oracle tests: `tools/gen_oracle.py` writes
 `tests/oracle_cases.hpp` (SciPy; run by hand, `make` never calls Python for it).
@@ -132,7 +135,7 @@ the repo root.
   Kalman kind, the only one with Q, R and P, and with a `Law<kRes, T>::Recursive`); the rest is a
   trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
-  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, …),
+  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
   option, not a weight: the limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries
@@ -211,7 +214,9 @@ the repo root.
   `input_rate`; PR's `resonant`, its resonant sum in u's units, from `AntiWindup` too; ESC's `input`, `operating_point`). The MHE reads and
   sets its state limits the same way, `MHELimits`, its `state` the bounds of the states
   its `StateLimits` lists and, with a disturbance model (`design::mhe` takes `kalman`'s),
-  its `disturbance` those of d̂, hard rows of the window. Laws with gains a user retunes take them with `gains()` /
+  its `disturbance` those of d̂, hard rows of the window. An RLS (`design::rls`) reads and sets
+  its `RlsLimits` too, its `parameters` the box its `ParameterLimits` gives, and retunes its memory
+  τ with `gains()` / `set_gains(g)`. Laws with gains a user retunes take them with `gains()` /
   `set_gains(g)`. `Cascade` and `SmithPredictor` forward to the law they hold, and
   `SwitchedController` sets every law's. The
   tick returns a command inside its limits, and with nothing else set the law's

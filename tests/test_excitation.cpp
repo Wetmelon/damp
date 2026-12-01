@@ -11,6 +11,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/estimation/excitation.hpp"
+#include "nonfinite.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
@@ -277,11 +278,15 @@ TEST_SUITE("Excitation Runtime") {
 
 TEST_SUITE("Excitation Impulse / Step / Schroeder") {
     TEST_CASE("Impulse emits width samples then done") {
-        constexpr auto d = design::impulse(design::ImpulseConfig<double>{
-            .amplitude = 3.0,
-            .width_samples = 2,
-        });
+        constexpr auto d = design::impulse(
+            design::ImpulseConfig<double>{
+                .amplitude = 3.0,
+                .width_s = 2e-3,
+            },
+            1e-3
+        );
         static_assert(d.success);
+        static_assert(d.width_samples == 2);
         Impulse<double> imp(d);
         CHECK(imp.step() == doctest::Approx(3.0));
         CHECK(imp.step() == doctest::Approx(3.0));
@@ -290,6 +295,23 @@ TEST_SUITE("Excitation Impulse / Step / Schroeder") {
         imp.reset();
         CHECK_FALSE(imp.done());
         CHECK(imp.step() == doctest::Approx(3.0));
+    }
+
+    TEST_CASE("Impulse width is a time, rounded to whole samples, at least one") {
+        const auto width = [](double w, double ts) { return design::impulse(design::ImpulseConfig<double>{.width_s = w}, ts); };
+        CHECK(width(3e-3, 1e-3).width_samples == 3); // 3e-3/1e-3 rounds below 3 in double: read as 3
+        CHECK(width(3e-3, 0.5e-3).width_samples == 6);
+        CHECK(width(1.4e-3, 1e-3).width_samples == 1);
+        CHECK(width(1.6e-3, 1e-3).width_samples == 2);
+        CHECK(width(0.0, 1e-3).width_samples == 1); // the default: a unit sample pulse
+        CHECK(width(0.2e-3, 1e-3).width_samples == 1);
+        CHECK(width(-1e-3, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(width(1e-3, 0.0).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::impulse(design::ImpulseConfig<double>{.amplitude = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::impulse(design::ImpulseConfig<double>{.width_s = damp::test::runtime_nan<double>()}, 1e-3).status == design::DesignStatus::invalid_parameter);
+        const auto f = width(2e-3, 1e-3).as<float>();
+        CHECK(f.width_samples == 2);
+        CHECK(f.Ts == 1e-3f);
     }
 
     TEST_CASE("timed Step ends after min_hold") {

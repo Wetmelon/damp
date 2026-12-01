@@ -27,8 +27,8 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/qp.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/sensor_fusion.hpp"
 #include "damp/estimation/ukf.hpp"
-#include "damp/filters/complementary.hpp"
 #include "damp/filters/moving_average.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/trig.hpp"
@@ -127,13 +127,15 @@ TEST_SUITE("NaN/Inf policy") {
         CHECK_FALSE(damp::isfinite(detail::fast_sin(zd / zd)));
     }
 
-    TEST_CASE("scalar complementary filter with zero tau and zero dt follows the measurement") {
-        Complementary<float> f{0.0f};
-        (void)f(1.0f, 0.0f, 0.01f);
-        CHECK(f(2.0f, 5.0f, 0.0f) == 2.0f);
-        Complementary<float> g{0.5f};
-        (void)g(1.0f, 0.0f, 0.01f);
-        CHECK(g(2.0f, 5.0f, 0.0f) == 1.0f); // dt = 0: hold
+    TEST_CASE("scalar complementary filter whose tau + dt is not positive follows the measurement") {
+        ComplementaryFilter<float, float> f{design::complementary({.tau = 0.5})};
+        f.step(1.0f, 0.0f, 0.01f);
+        f.step(2.0f, 5.0f, -0.5f); // tau + dt = 0: no blend to divide
+        CHECK(f.value() == 2.0f);
+        ComplementaryFilter<float, float> g{design::complementary({.tau = 0.5})};
+        g.step(1.0f, 0.0f, 0.01f);
+        g.step(2.0f, 5.0f, 0.0f);
+        CHECK(g.value() == 1.0f); // dt = 0: hold
     }
 
     TEST_CASE("thermistor past its hot end reads the largest finite temperature") {
@@ -177,8 +179,9 @@ TEST_SUITE("NaN/Inf policy") {
         struct First {
             [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, {.Ts = 0.01f, .Q = Matrix<2, 2, float>::identity() * 0.01f, .x0 = ColVec{1.0f, 2.0f}, .unscented = p}};
-        CHECK(ukf.predict({}));
+        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.process = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
+        ukf.predict({});
+        CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec{1.5f}, 0.1f));
         CHECK(all_finite(ukf.state()));
         CHECK(ukf.state()[0] == doctest::Approx(1.45f).epsilon(0.05));

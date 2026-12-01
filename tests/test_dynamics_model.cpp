@@ -132,12 +132,12 @@ TEST_SUITE("Dynamics model") {
 
         // Estimators on the same model; the bob position is read with 1 cm noise.
         const double       sigma = 0.01;
-        const Matrix<2, 2> Q = Matrix<2, 2>::diagonal({1e-8, 1e-6});
+        const Matrix<2, 2> Qc = Matrix<2, 2>::diagonal({1e-6, 1e-4}); // a density on ẋ
         const Matrix<2, 2> P0 = Matrix<2, 2>::diagonal({0.1, 0.1});
 
-        ExtendedKalmanFilter<Pendulum, double>                  ekf{pendulum, {.Ts = Ts, .Q = Q, .P0 = P0}};
-        ExtendedKalmanFilter<WithoutJacobian<Pendulum>, double> ekf_fd{WithoutJacobian<Pendulum>{pendulum}, {.Ts = Ts, .Q = Q, .P0 = P0}}; // central differences
-        UnscentedKalmanFilter<Pendulum, double>                 ukf{pendulum, {.Ts = Ts, .Q = Q, .P0 = P0}};
+        ExtendedKalmanFilter<Pendulum, double>                  ekf{pendulum, Ts, {.process = Qc}, ColVec<2>{}, P0};
+        ExtendedKalmanFilter<WithoutJacobian<Pendulum>, double> ekf_fd{WithoutJacobian<Pendulum>{pendulum}, Ts, {.process = Qc}, ColVec<2>{}, P0}; // central differences
+        UnscentedKalmanFilter<Pendulum, double>                 ukf{pendulum, Ts, {.process = Qc}, ColVec<2>{}, P0};
         const Matrix<1, 1>                                      R{sigma * sigma};
         const WithoutJacobian<BobPosition>                      h_fd{sensor};
 
@@ -166,7 +166,7 @@ TEST_SUITE("Dynamics model") {
             u_held = law.step(ekf.state());
             ekf.predict(u_held);
             ekf_fd.predict(u_held);
-            REQUIRE(ukf.predict(u_held));
+            ukf.predict(u_held);
             return u_held;
         };
 

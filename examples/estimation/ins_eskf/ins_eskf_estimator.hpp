@@ -9,7 +9,7 @@
  *
  * Folder layout:
  *
- *   ins_eskf_estimator.hpp  — this file (sensor densities, design::ins_eskf_design)
+ *   ins_eskf_estimator.hpp  — this file (sensor densities, design::ins_eskf)
  *   ins_eskf_sketch.cpp     — thin navigator smoke (same design, float deploy)
  *   ins_eskf_sil.cpp        — primary host 3D animation (truth / free-run / aided)
  *   ins_eskf_derivation.md  — plant / filter notes
@@ -35,7 +35,7 @@ inline constexpr double   kBaRw = 0.001;
 inline constexpr double   kPosStd = 1.0;
 inline constexpr double   kHeadingStd = 0.02; // 1-σ ~1°; R_ψ = kHeadingStd² at call site
 
-inline constexpr auto kInsDesign = design::ins_eskf_design(kGyroNd, kAccelNd, kBgRw, kBaRw, kTs, kPosStd);
+inline constexpr auto kInsDesign = design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd});
 
 inline constexpr Vec3<double> kBaselineBody{1.0, 0.0, 0.0};
 
