@@ -9,8 +9,9 @@
  * @file foc.hpp
  * @brief Machine-agnostic dq current regulator, its current-loop design and related closed-form helpers.
  *
- * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is
- * design::pid on 1/(L s + R), current_loop_pi's internal-model loop or any rule.
+ * Stage-2 electrical pipeline primitive: PI + decoupling FF → clamped Vdq. Each axis's PI is a
+ * design::pid design, current_loop_pi's internal-model gains Kp = ω_c·L, Kᵢ = ω_c·R or any rule
+ * on 1/(L s + R).
  * Frame transforms and modulation belong to the machine adapter. Plant torque /
  * capability maps live in kit headers (spm.hpp; the IPM one is not yet public), not here.
  */
@@ -19,33 +20,28 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
-#include "damp/design/poles.hpp"
-#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"
-#include "damp/systems/transfer_function.hpp"
 
 namespace damp::motor {
 
 /**
- * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, sampled at @p Ts:
- *        design::pid on that plant with the rule Poles{−ω_c, −R/L}
+ * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, deployed at @p Ts:
+ *        design::pid of the gains Kp = ω_c·L, Kᵢ = ω_c·R
  *
- * The internal-model current controller of Harnefors and Nee: the PI's zero cancels the plant's
- * pole, so the loop is ω_c/s and the closed loop from the reference, with b = 1, is first order at
- * ω_c. design::pid's Poles rule places that exactly at Ts on the ZOH model b/(z − a),
- * a = e^{−R·Ts/L}: the closed-loop poles are e^{−ω_c·Ts} and a, the PI's zero sits on a, and the
- * reference loop is the one z-plane pole e^{−ω_c·Ts}, the samples of 1 − e^{−ω_c·t}, at any ω_c·Ts.
- * As ω_c·Ts → 0 the gains tend to the continuous Kp = ω_c·L, Kᵢ = ω_c·R (the formula ODrive tunes
- * its current loop with), whose sampled loop drifts from first order as ω_c·Ts grows. The
- * cancelled pole stays in the response to a voltage disturbance, which decays at R/L; a law that
- * places it with the pair is design::pid(plant, Ts, PolePlacement{.omega, .zeta}).
+ * The internal-model current controller of Harnefors and Nee, and the formula ODrive tunes its
+ * current loop with, at every bandwidth: the PI's zero at −Kᵢ/Kp = −R/L cancels the plant's pole,
+ * so the loop is ω_c/s and the closed loop from the reference, with b = 1, is ω_c/(s + ω_c), one
+ * pole at −ω_c whatever ω_c is against R/L. That is the continuous loop; the sampled one stays near
+ * it while ω_c·Ts is small (the FOC example runs at ω_c·Ts ≈ 0.48). The cancelled pole stays in the
+ * response to a voltage disturbance, which decays at R/L; a law that places it with the pair is
+ * design::pid(plant, Ts, PolePlacement{.omega, .zeta}), and one placed exactly at Ts on the ZOH
+ * model is design::pid(plant, Ts, Poles{−ω_c, −R/L}).
  *
- * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the poles and moves the
- * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)) in the limit;
- * InputLimits, InputRateLimits and AntiWindup as for any PID. The rule places an unfiltered law, so
- * a DerivativeFilter does not compile. With none, the integral holds against a clamp (tracking
- * time 0).
+ * @p opts are design::pid's options: a SetpointWeights{.b = 0} (I-P) keeps the gains and moves the
+ * zero, so the reference sees the plant's pole too, ω_c·(R/L)/((s + R/L)(s + ω_c)); InputLimits,
+ * InputRateLimits, DerivativeFilter and AntiWindup as for any PID. With none, the integral holds
+ * against a clamp (tracking time 0). R = 0, a pure inductance, gives Kᵢ = 0 and the loop ω_c/s.
  *
  * @code
  * constexpr auto kLoopD = motor::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, 1.0 / 20000.0);
@@ -55,23 +51,19 @@ namespace damp::motor {
  * @see "Model-based current control of AC machines using the internal model control method"
  *      (Harnefors & Nee, 1998), IEEE Trans. Ind. Appl. 34(1)
  *
- * @param L       [H] inductance (finite, > 0)
- * @param R       [Ω] resistance (finite, > 0: a pure inductance has no pole to cancel)
- * @param omega_c [rad/s] closed-loop bandwidth ω_c (finite, > 0)
+ * @param L       [H] inductance
+ * @param R       [Ω] resistance
+ * @param omega_c [rad/s] closed-loop bandwidth ω_c
  * @param Ts      [s] sample period of the current loop (finite, > 0)
  * @param opts    design::pid's options
- * @return design::pid's PIDResult; refused with invalid_parameter for an L, R or ω_c outside its
- *         domain, invalid_sample_time for a Ts, and design::pid's statuses otherwise
+ * @return design::pid(Parallel{.Kp = ω_c·L, .Ki = ω_c·R}, Ts, opts…): refused as it refuses,
+ *         invalid_parameter for a gain that is not finite or an option outside its domain,
+ *         invalid_sample_time for a Ts
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr design::PIDResult<T>
 current_loop_pi(T L, damp::type_identity_t<T> R, damp::type_identity_t<T> omega_c, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    if (!damp::finite_positive(L) || !damp::finite_positive(R)) {
-        design::PIDResult<T> refused{};
-        refused.status = design::DesignStatus::invalid_parameter; // R/L, the pole to cancel, is not one
-        return refused;
-    }
-    return design::pid(TransferFunction<1, 2, T>{.num = {T{1}}, .den = {L, R}}, Ts, design::Poles{-omega_c, -(R / L)}, opts...);
+    return design::pid(design::Parallel<T>{.Kp = omega_c * L, .Ki = omega_c * R}, Ts, opts...);
 }
 
 /**

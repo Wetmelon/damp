@@ -16,6 +16,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 #include "ulps.hpp"
 
 namespace {
@@ -32,36 +33,36 @@ damp::motor::FOController<T> tuned_foc(damp::DirectQuadrature<T> Ldq, T R, T lam
 TEST_SUITE("FOC Controller") {
     constexpr float Ts = 1.0f / 8000.0f;
 
-    TEST_CASE_TEMPLATE("current_loop_pi is design::pid on 1/(L s + R): the PI's zero on the sampled plant pole", T, float, double) {
+    TEST_CASE_TEMPLATE("current_loop_pi is design::pid of Kp = ωL, Ki = ωR at every bandwidth", T, float, double) {
         const T Ld = T(200e-6);
         const T Lq = T(350e-6); // salient: Lq != Ld -> distinct gains
         const T R = T(0.5);
-        const T omega = T(2) * std::numbers::pi_v<T> * T(1000); // 1 kHz, above R/Ld = 2500 rad/s
         const T Ts_ = T(1) / T(8000);
 
+        for (const T omega : {T(2) * std::numbers::pi_v<T> * T(1000), T(10)}) { // above R/Ld = 2500 rad/s, and below it
+            INFO("omega = ", omega);
+            const auto d = damp::motor::current_loop_pi(Ld, R, omega, Ts_);
+            const auto q = damp::motor::current_loop_pi(Lq, R, omega, Ts_);
+            REQUIRE(d.success);
+            REQUIRE(q.success);
+            CHECK(d.Ts == Ts_);
+            CHECK(d.gains.Kp == omega * Ld); // Kp = ω·L, Ki = ω·R per axis, exactly
+            CHECK(d.gains.Ki == omega * R);
+            CHECK(q.gains.Kp == omega * Lq);
+            CHECK(q.gains.Ki == omega * R);
+            CHECK(d.gains.Kd == T(0));
+            CHECK(d.gains.tracking_time == T(0)); // the integral holds against the voltage circle
+            // The PI zero at −Ki/Kp = −R/L cancels the plant pole.
+            CHECK(damp::test::within_ulps(d.gains.Ki / d.gains.Kp, R / Ld));
+            CHECK(damp::test::within_ulps(q.gains.Ki / q.gains.Kp, R / Lq));
+        }
+
+        // The same design as design::pid of the gains spelled out.
+        const T    omega = T(6000);
+        const auto spelled = damp::design::pid(damp::design::Parallel<T>{.Kp = omega * Ld, .Ki = omega * R}, Ts_);
         const auto d = damp::motor::current_loop_pi(Ld, R, omega, Ts_);
-        const auto q = damp::motor::current_loop_pi(Lq, R, omega, Ts_);
-        REQUIRE(d.success);
-        REQUIRE(q.success);
-        CHECK(d.Ts == Ts_);
-        CHECK(d.gains.Kd == T(0));
-        CHECK(d.gains.tracking_time == T(0)); // the integral holds against the voltage circle
-
-        // The rule spelled out: the closed-loop poles at −ω and at the plant's own −R/L.
-        const auto spelled = damp::design::pid(damp::TransferFunction<1, 2, T>{.num = {T(1)}, .den = {Ld, R}}, Ts_, damp::design::Poles{-omega, -(R / Ld)});
-        CHECK(damp::test::within_ulps(d.gains.Kp, spelled.gains.Kp));
-        CHECK(damp::test::within_ulps(d.gains.Ki, spelled.gains.Ki));
-
-        // The PI's zero Kp/(Kp + Ki·Ts) is the sampled plant pole e^(−R·Ts/L) on each axis.
-        CHECK(damp::test::within_ulps(d.gains.Kp / (d.gains.Kp + (d.gains.Ki * Ts_)), std::exp(-R * Ts_ / Ld), T(64)));
-        CHECK(damp::test::within_ulps(q.gains.Kp / (q.gains.Kp + (q.gains.Ki * Ts_)), std::exp(-R * Ts_ / Lq), T(64)));
-        CHECK(q.gains.Kp > d.gains.Kp); // the q axis's larger inductance
-
-        // As ω·Ts → 0 the gains are the continuous internal-model ones, Kp = ω·L, Ki = ω·R.
-        const auto fine = damp::motor::current_loop_pi(Ld, R, omega, T(1e-7));
-        REQUIRE(fine.success);
-        CHECK(fine.gains.Kp == doctest::Approx(omega * Ld).epsilon(1e-3));
-        CHECK(fine.gains.Ki == doctest::Approx(omega * R).epsilon(1e-3));
+        CHECK(d.gains.Kp == spelled.gains.Kp);
+        CHECK(d.gains.Ki == spelled.gains.Ki);
 
         // Its options are design::pid's: an I-P keeps the gains and moves b.
         const auto ip = damp::motor::current_loop_pi(Ld, R, omega, Ts_, damp::design::SetpointWeights<T>{.b = T(0)});
@@ -69,10 +70,13 @@ TEST_SUITE("FOC Controller") {
         CHECK(ip.gains.Kp == d.gains.Kp);
         CHECK(ip.gains.Ki == d.gains.Ki);
 
-        // Refused: no pole to cancel, no bandwidth, no period.
-        CHECK(damp::motor::current_loop_pi(T(0), R, omega, Ts_).status == damp::design::DesignStatus::invalid_parameter);
-        CHECK(damp::motor::current_loop_pi(Ld, T(0), omega, Ts_).status == damp::design::DesignStatus::invalid_parameter);
-        CHECK(damp::motor::current_loop_pi(Ld, R, T(-1), Ts_).status == damp::design::DesignStatus::invalid_parameter);
+        // A pure inductance: Ki = 0, the loop ω/s.
+        const auto bare = damp::motor::current_loop_pi(Ld, T(0), omega, Ts_);
+        REQUIRE(bare.success);
+        CHECK(bare.gains.Ki == T(0));
+
+        // Refused as design::pid refuses: a gain that is not finite, a Ts that is not a period.
+        CHECK(damp::motor::current_loop_pi(damp::test::runtime_nan<T>(), R, omega, Ts_).status == damp::design::DesignStatus::invalid_parameter);
         CHECK(damp::motor::current_loop_pi(Ld, R, omega, T(0)).status == damp::design::DesignStatus::invalid_sample_time);
     }
 
@@ -97,28 +101,25 @@ TEST_SUITE("FOC Controller") {
         // A refused design changes neither axis.
         const float Kp_d = foc.dctrl.gains().Kp;
         const float Kp_q = foc.qctrl.gains().Kp;
-        CHECK_FALSE(foc.set_gains(d2, damp::motor::current_loop_pi(Lq, R, -1.0f, Ts)));
+        CHECK_FALSE(foc.set_gains(d2, damp::motor::current_loop_pi(Lq, R, damp::test::runtime_nan<float>(), Ts)));
         CHECK(foc.dctrl.gains().Kp == Kp_d);
         CHECK(foc.qctrl.gains().Kp == Kp_q);
     }
 
-    TEST_CASE_TEMPLATE("the sampled current loop is first order: the step's samples are 1 − e^(−ω·k·Ts)", T, float, double) {
-        // L di/dt = v − R i held over each period, exact: i⁺ = a·i + (1 − a)·v/R, a = e^(−R·Ts/L).
-        // ω·Ts = 0.75, where the continuous gains ω·L, ω·R would leave the sampled loop second order.
+    TEST_CASE_TEMPLATE("the current loop is ω/(s + ω): a step reaches 1 − e^(−1) at t = 1/ω", T, float, double) {
+        // L di/dt = v − R i under the PI on the measured period, sub-stepped: the closed loop is first order.
         const T    L = T(200e-6);
         const T    R = T(0.5);
-        const T    omega = T(6000);
-        const T    Ts_ = T(1) / T(8000);
-        auto       foc = tuned_foc<T>({.d = L, .q = L}, R, T(0), omega, Ts_);
-        const auto a = static_cast<T>(std::exp(-static_cast<double>(R * Ts_ / L)));
+        const T    omega = T(6000); // above R/L = 2500 rad/s
+        const T    dt = T(1e-7);
+        auto       foc = tuned_foc<T>({.d = L, .q = L}, R, T(0), omega, dt);
         T          iq = T(0);
-        T          worst = T(0);
-        for (int k = 1; k <= 40; ++k) {
-            const auto cmd = foc.current_controller({.d = T(0), .q = T(1)}, {.d = T(0), .q = iq}, T(0), Ts_);
-            iq = (a * iq) + ((T(1) - a) * cmd.Vdq.q / R);
-            worst = std::max(worst, std::abs(iq - static_cast<T>(-std::expm1(-static_cast<double>(omega * Ts_) * k))));
+        const auto n = static_cast<int>(std::lround(1.0 / static_cast<double>(omega * dt)));
+        for (int k = 0; k < n; ++k) {
+            const auto cmd = foc.current_controller({.d = T(0), .q = T(1)}, {.d = T(0), .q = iq}, T(0), dt);
+            iq += dt * (cmd.Vdq.q - (R * iq)) / L;
         }
-        CHECK(worst <= T(256) * std::numeric_limits<T>::epsilon());
+        CHECK(static_cast<double>(iq) == doctest::Approx(1.0 - std::exp(-1.0)).epsilon(2e-3));
     }
 
     TEST_CASE("the damped pair of the old tuning is design::pid's PolePlacement on 1/(L s + R)") {

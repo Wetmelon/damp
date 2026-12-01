@@ -43,7 +43,7 @@ struct RunLog {
     double              final_iq = 0.0;           // iq at end (post-disturbance recovery)
 };
 
-// Run the full scenario with proportional setpoint weight b (1 = PI, 0 = I-P): the same poles, b moves the zero.
+// Run the full scenario with proportional setpoint weight b (1 = PI, 0 = I-P): the same gains, b moves the zero.
 RunLog run(T b) {
     const design::SetpointWeights<T> w{.b = b};
     FOController<T>                  foc{Ldq, Rs, lambda_pm, current_loop_pi(Ldq.d, Rs, bw, Ts, w), current_loop_pi(Ldq.q, Rs, bw, Ts, w)};

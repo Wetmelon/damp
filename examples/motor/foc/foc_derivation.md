@@ -133,7 +133,7 @@ A = -\frac{R}{L},\qquad B = \frac{1}{L},\qquad C = 1,\qquad D = 0
 ```
 
 Transfer function $`G(s) = C(sI-A)^{-1}B + D = 1/(L s + R)`$. That is the plant
-`current_loop_pi` designs each axis's PI on, through `design::pid`.
+`current_loop_pi`'s gains are set on, through `design::pid`.
 
 ---
 
@@ -194,14 +194,14 @@ so they do not wind up against the rail.
 
 ## Gain placement
 
-`current_loop_pi(L, R, ω_bw, Ts, opts…)` is `design::pid` on $`G(s) = 1/(L s + R)`$ with the rule `Poles{−ω_bw, −R/L}`: the internal-model current controller (Harnefors and Nee), placed exactly at $`T_s`$. On the ZOH model $`b/(z - a)`$, $`a = e^{-R T_s/L}`$, the closed-loop poles are $`e^{-\omega_{\mathrm{bw}} T_s}`$ and $`a`$, and the PI's zero $`K_p/(K_p + K_i T_s)`$ sits on $`a`$, so the loop is $`\omega_{\mathrm{bw}}/s`$ in the limit and the PI's reference response has the samples of $`1 - e^{-\omega_{\mathrm{bw}} t}`$ at any $`\omega_{\mathrm{bw}} T_s`$. As $`\omega_{\mathrm{bw}} T_s \to 0`$ the gains tend to the continuous ones (ODrive's formula):
+`current_loop_pi(L, R, ω_bw, Ts, opts…)` is `design::pid` of the gains below, deployed at $`T_s`$. On each axis's $`G(s) = 1/(L s + R)`$ they are the internal-model current controller (Harnefors and Nee) at the bandwidth $`\omega_{\mathrm{bw}}`$, ODrive's formula:
 
 ```math
 K_p = \omega_{\mathrm{bw}} L,\qquad
 K_i = \omega_{\mathrm{bw}} R
 ```
 
-whose sampled loop drifts from first order as $`\omega_{\mathrm{bw}} T_s`$ grows; here $`\omega_{\mathrm{bw}} T_s \approx 0.48`$. The I-P's response is $`\omega_{\mathrm{bw}}(R/L)/((s + R/L)(s + \omega_{\mathrm{bw}}))`$ in the limit, slowed by the plant pole it no longer cancels. The integrator holds against the voltage circle (conditional integration; no tracking time). `FOController` takes the two axes' designs, and `set_gains(d, q)` retunes both from new ones.
+The PI zero at $`-K_i/K_p = -R/L`$ cancels the plant pole, so the loop is $`\omega_{\mathrm{bw}}/s`$ and the PI's reference response is $`\omega_{\mathrm{bw}}/(s + \omega_{\mathrm{bw}})`$: first order, no overshoot in the continuous loop. The I-P's is $`\omega_{\mathrm{bw}}(R/L)/((s + R/L)(s + \omega_{\mathrm{bw}}))`$, slowed by the plant pole it no longer cancels. The integrator holds against the voltage circle (conditional integration; no tracking time). $`\omega_{\mathrm{bw}} \approx 2\pi f_{\mathrm{sw}}/13`$ keeps the continuous design close to the sampled loop. `FOController` takes the two axes' designs, and `set_gains(d, q)` retunes both from new ones.
 
 Same loop for PI and I-P; only $`b`$ differs (`SetpointWeights{.b}` among the options): identical linear disturbance rejection. The step response differs: PI applies a full $`K_p \Delta r`$ kick; I-P ramps only through the integral.
 
