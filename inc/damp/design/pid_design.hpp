@@ -45,6 +45,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/pid.hpp" // IWYU pragma: export
 #include "damp/design/detail/pid_rules.hpp"
+#include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
@@ -322,11 +323,7 @@ struct PIDOptions {
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr PIDOptions<T> pid_options_of(const Opts&... opts) {
     PIDOptions<T> o{};
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        if constexpr (option_t<kind::InputLimits, void, Opts...>::inputs == 1) { // more is refused at compile time
-            o.limits.input = input_limits_of<1, T>(opts...);
-        }
-    }
+    o.limits.input = siso_input_limits_of<T>(opts...); // unbounded without one
     if constexpr (option_count<kind::DerivativeFilter, Opts...> > 0) {
         o.Tf = static_cast<T>(the<kind::DerivativeFilter>(opts...).Tf);
         o.filtered = true;
@@ -359,7 +356,7 @@ consteval void check_pid_options() {
     );
     constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::Weights>) || ...);
     if constexpr (!kIntegral && !kRule) {
-        pid_options::check<Opts...>(); // the rest, once those are refused with their own messages
+        check_siso_options<pid_options, Opts...>(); // the rest, once those are refused with their own messages
     }
     if constexpr (kGains) {
         static_assert(
@@ -371,9 +368,6 @@ consteval void check_pid_options() {
             !kRule,
             "The rule given twice: SIMC{...}, AMIGO{}, LoopShape{...}, PolePlacement{...} or Poles{...} is the one argument after the model and Ts, pid(model, Ts, rule, opts...)."
         );
-    }
-    if constexpr (option_count<kind::InputLimits, Opts...> > 0) {
-        static_assert(option_t<kind::InputLimits, void, Opts...>::inputs == 1, "A PID has one input: InputLimits{.lower = {lo}, .upper = {hi}}, one entry at each end.");
     }
 }
 
