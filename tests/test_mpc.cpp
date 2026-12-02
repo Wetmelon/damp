@@ -1152,10 +1152,10 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(MPC{kCapped.as<float>()}) == 2840);
         CHECK(sizeof(OFMPC{kOf.as<float>()}) == 1592);
         CHECK(sizeof(OFMPC{kOfCapped.as<float>()}) == 2416);
-        CHECK(sizeof(MPC{kMpc}) == 2608);
-        CHECK(sizeof(MPC{kCapped}) == 5560);
-        CHECK(sizeof(OFMPC{kOf}) == 3056);
-        CHECK(sizeof(OFMPC{kOfCapped}) == 4696);
+        CHECK(sizeof(MPC{kMpc}) == 2600); // 2608 with the last command beside the input applied
+        CHECK(sizeof(MPC{kCapped}) == 5552);
+        CHECK(sizeof(OFMPC{kOf}) == 3048);
+        CHECK(sizeof(OFMPC{kOfCapped}) == 4688);
         CHECK(sizeof(Law<kMpc, float>::Tunable) == 1360);
         CHECK(sizeof(Law<kCapped, float>::Tunable) == 2840);
         CHECK(sizeof(Law<kOf, float>) == 1496);
@@ -1165,10 +1165,10 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2536);
         CHECK(sizeof(OFMPC{kFreeOf.as<float>()}) == 1256);
         CHECK(sizeof(OFMPC{kFreeOfCapped.as<float>()}) == 2080);
-        CHECK(sizeof(MPC{kFree}) == 2000);
-        CHECK(sizeof(MPC{kFreeCapped}) == 4960);
-        CHECK(sizeof(OFMPC{kFreeOf}) == 2384);
-        CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4032);
+        CHECK(sizeof(MPC{kFree}) == 1992);
+        CHECK(sizeof(MPC{kFreeCapped}) == 4952);
+        CHECK(sizeof(OFMPC{kFreeOf}) == 2376);
+        CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4024);
         CHECK(sizeof(Law<kFree, float>::Tunable) == 1056);
         CHECK(sizeof(Law<kFreeCapped, float>::Tunable) == 2536);
         CHECK(sizeof(Law<kFreeOf, float>) == 1160);
@@ -1474,7 +1474,7 @@ TEST_CASE("MPC step is predict, update, then control; the no-input step holds th
     ColVec<2> xe{};
     for (int k = 0; k < 40; ++k) {
         const ColVec<1> ui = implicit.step(r, xi);
-        explicit_u.back_calculate(explicit_u.last_command());
+        explicit_u.back_calculate(explicit_u.applied());
         const ColVec<1> ue = explicit_u.step(r, xe);
         CHECK(ui(0) == doctest::Approx(ue(0)).epsilon(1e-12));
         xi = plant_step(xi, ui(0));

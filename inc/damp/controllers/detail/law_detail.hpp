@@ -107,15 +107,16 @@ template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
 
 /**
- * @brief A law's memory of its last command and of the input applied this period: what its time
- *        update predicts with, and the base of its next move.
+ * @brief A law's memory of the input applied this period: what its time update predicts with, and
+ *        the base of its next move.
  *
- * The command is the input applied until a back_calculate says otherwise: each command writes
- * both, and a back_calculate after it overwrites the applied input, so the time update takes it
- * with no flag to test. Back-calculation in the sense of anti-windup: the law learns the input
- * that actually went out (after the actuator's clamp, with any feedforward added outside it), and
- * its own last command gives the input it asked for, so the excess u_sat − (u_cmd + u_ff) is the
- * clamp's. A command is once a period: a second one moves from the first.
+ * The command is the input applied until a back_calculate says otherwise: each command writes it,
+ * and a back_calculate after it overwrites it, so the time update takes it with no flag to test.
+ * Back-calculation in the sense of anti-windup: the law learns the input that actually went out
+ * (after the actuator's clamp, with any feedforward added outside it); its integrators compare it
+ * with what they asked for, which they hold themselves (IntegralAction::asked). The command itself
+ * is not kept: no tick reads it once the applied input has replaced it. A command is once a
+ * period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -129,13 +130,11 @@ template<size_t NU, typename T, bool Feedforward = true>
 struct AppliedRecord {
     using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, OffSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
-    ColVec<NU, T>                         command{};     ///< The last command the law returned
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
 
     /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
     constexpr void emit(const ColVec<NU, T>& u) {
-        command = u;
         applied = u;
         if constexpr (Feedforward) {
             feedforward = ColVec<NU, T>{};

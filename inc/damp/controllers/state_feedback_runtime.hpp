@@ -61,7 +61,7 @@ namespace damp {
  * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K | always |
  * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T> |
  * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
- * | last_command(), applied() | the last command; the input the last predict used | the law keeps them: integrators, a filter or delay states |
+ * | applied() | the input the next predict uses: the last command, or back_calculate's after it (no last_command(): no tick reads the command once applied() holds it) | the law keeps it: integrators, a filter or delay states |
  * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
  * | estimator, state_estimate() | the FixedGainObserver with the design's fixed gain; x̂ | a filter: LQG, LQGI, OFLQG |
  * | target | the steady-state target | NZ > 0 (TrackedOutputs, OFLQG) or NM > 0 |
@@ -336,7 +336,6 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     using Core::disturbance_estimate;
     using Core::gains;
     using Core::getK;
-    using Core::last_command;
     using Core::limits;
     using Core::predict;
     using Core::reset;
