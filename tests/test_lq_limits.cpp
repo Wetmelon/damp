@@ -997,9 +997,9 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQGI{kLqgi}) == 336);
             CHECK(sizeof(OFLQG{kOflqg}) == 416);
             CHECK(sizeof(Law<kLqr, float>) == 8);  // 20 with the box on u and the flag
-            CHECK(sizeof(Law<kLqi, float>) == 40); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member
+            CHECK(sizeof(Law<kLqi, float>) == 32); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member; 40 with the step and the tracking time
             CHECK(sizeof(Law<kLqg, float>) == 28);
-            CHECK(sizeof(Law<kLqgi, float>) == 56);
+            CHECK(sizeof(Law<kLqgi, float>) == 48);
             CHECK(sizeof(Law<kOflqg, float>) == 56); // 72 with the box on d̂, which it holds only with a DisturbanceLimits
         }
     }
@@ -1032,9 +1032,9 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(LQGI{kLqgi}) == 336 + 40);
             CHECK(sizeof(OFLQG{kOflqg}) == 416 + 48);
             CHECK(sizeof(Law<kLqr, float>) == 8 + 4); // the sizes above, which hold no box on u or ξ (#221): the base of the next move alone
-            CHECK(sizeof(Law<kLqi, float>) == 40);    // its record already holds the feedforward
+            CHECK(sizeof(Law<kLqi, float>) == 32);    // its record already holds the feedforward
             CHECK(sizeof(Law<kLqg, float>) == 28 + 4);
-            CHECK(sizeof(Law<kLqgi, float>) == 56);
+            CHECK(sizeof(Law<kLqgi, float>) == 48);
             CHECK(sizeof(Law<kOflqg, float>) == 56 + 4);
         }
     }

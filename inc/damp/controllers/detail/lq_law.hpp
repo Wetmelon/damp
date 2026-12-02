@@ -126,6 +126,20 @@ struct LqMatrices {
         }
     }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
     static constexpr bool kDisturbanceLimited = bounds_anything(design.limits.disturbance); ///< The design bounds d̂: a DisturbanceLimits that bounds something
+    static constexpr T    kIntegratorStep = [] {
+        if constexpr (Design::kIntegral) {
+            return static_cast<T>(design.integral.step);
+        } else {
+            return T{1};
+        }
+    }(); ///< The integrators' per-sample gain, the design's Ts (1 without integrators)
+    static constexpr T kTrackingTime = [] {
+        if constexpr (Design::kIntegral) {
+            return static_cast<T>(design.tracking_time);
+        } else {
+            return T{0};
+        }
+    }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
     static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);            ///< The box on one tick's move at T_s (empty without an InputRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
