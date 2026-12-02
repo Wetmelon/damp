@@ -389,7 +389,7 @@ struct ThreePhasePLL : detail::PllLoop<T> {
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
     /**
-     * @brief One synchronization step.
+     * @brief One synchronization step; nothing on a PLL that is not valid().
      *
      * @param abc [V] Phase voltages (balanced)
      * @param Ts  [s] Sample time

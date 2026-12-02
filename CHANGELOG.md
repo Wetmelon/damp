@@ -20,6 +20,7 @@ and [known limitations](docs/known_limitations.md)).
 - `make` names, on its last lines, each check that passed without running because its tool is missing (clang++ 19+, `arm-none-eabi-g++`, an AVX2 and FMA CPU), and the option-table check fails on a design list it can't read instead of leaving it out.
 - The README and the guide deploy a `constexpr` design as `Law<kRes, float>`, `::Tunable` or `::Dense`, and a design made at start-up as its runtime, `LQR law{res.as<float>()}`.
 - `docs/known_limitations.md` gives the constexpr budget each kind of design needs, measured on g++ and clang: every example fits both compilers' defaults, and an `InvariantSet` MPC needs 185 M g++ operations.
+- `docs/design_calls.md` is down to the rules every design call shares, the option matrices and one line per design: each design's inputs, refusals and runtime are in its header's Doxygen, which now holds what only the page said.
 
 ### Fixed
 

@@ -78,7 +78,10 @@ namespace design {
  * .measurement = 0.01})`. design::state_feedback and design::mpc take it among their trailing
  * options, where it picks the law, and there the noise deduces its sizes from its fields: a
  * matrix gives its own, a scalar is 1 × 1 (`KalmanNoise{.process = diag(1e-6, 1e-2),
- * .measurement = 0.01}` is KalmanNoise<2, 1>). A design refuses one not sized to its plant.
+ * .measurement = 0.01}` is KalmanNoise<2, 1>). As an option without .disturbance its ND is 0, so
+ * with a disturbance model the option names .disturbance. As design::kalman's, design::observer's
+ * or design::mhe's argument a field left out is the identity, of the size the plant and the
+ * options give it. A design refuses a noise not sized to its plant at compile time.
  *
  * @code
  * design::kalman(continuous_sys, Ts, {.process = Qc, .measurement = sigma2});
@@ -236,7 +239,8 @@ using ::damp::detail::plant_noise;
  * `constexpr` design's Law<kRes, T> and ::Tunable hold none (NY scalars less) and innovation() does
  * not compile on them. ::Dense, which any design of the shape fits, and so a design made at
  * start-up, keeps it whatever the options. Ask for it where something reads the innovation: a
- * residual test of the readings, or a log of them against the model.
+ * residual test of the readings, or a log of them against the model. design::state_feedback and
+ * design::mpc without a filter among their options refuse it at compile time.
  *
  * `design::kalman(plant, Ts, noise, design::InnovationRecord{})`.
  */
@@ -270,6 +274,9 @@ struct InnovationRecord {
  * (`Law<kRes, T>::Recursive`). A gain placed or given has no noise: Q, R and P are empty slots
  * (`[[no_unique_address]]`), no storage and no zero covariances. Use .as<float>() to convert for
  * embedded deployment.
+ *
+ * The sizes are the filter model's: NX counts the plant's states, its delay states and the
+ * disturbance states, and NU the inputs, u then a MeasuredDisturbance's known inputs.
  *
  * @tparam ND   Disturbance states, last in the filter's state (0: none)
  * @tparam Spec The kind of the gain spec: kind::KalmanNoise, kind::ObserverPoles or kind::ObserverGain
@@ -1007,9 +1014,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * both. A dual DARE that cannot be stabilized means (A, C) is not detectable and is reported
  * as DesignStatus::not_detectable. Process noise that leaves a mode on the unit circle
  * unexcited (GQGᵀ does not reach it, e.g. a constant bias with no noise on it) has no
- * stabilizing filter and is refused with DesignStatus::bad_weights.
+ * stabilizing filter and is refused with DesignStatus::bad_weights. A DARE that does not
+ * converge is refused with DesignStatus::not_converged.
  *
- * @p opts trail in any order: a disturbance model puts the filter on [x; d], ND integrating
+ * @p opts trail in any order. A gain spec among them (a KalmanNoise, ObserverPoles or an
+ * ObserverGain) does not compile, with a message of its own: the noise is the argument after the
+ * plant. A disturbance model puts the filter on [x; d], ND integrating
  * disturbances after the plant state; without one it is the plain filter on x. A
  * MeasuredDisturbance{.Bd} adds known inputs after u, B on the model [B, B_d] and D [D, 0], the
  * gain unchanged (see kalman(sys, Ts, noise, opts…)). The disturbance model says
@@ -1298,8 +1308,9 @@ struct ConstantKalman {
  *
  * On a `constexpr` design::kalman, `Law<kRes, float>::Recursive` is this filter with the design's
  * model and noise as constants of the type (@p Store): no RAM for them, and the products A S and
- * C S have no term for an exact zero, a delay state's. The factor starts at the design's
- * steady state. A reading of another C, D or R (update(y, C, R)) runs dense, as with members.
+ * C S have no term for an exact zero, a delay state's. It is default-constructed only, at x̂ = 0
+ * with the factor of the design's steady state P∞. A reading of another C, D or R
+ * (update(y, C, R)) runs dense, as with members.
  *
  * @tparam NX Filter states: the model's, then ND disturbance states
  * @tparam NW Process-noise inputs of the filter's model (columns of G)

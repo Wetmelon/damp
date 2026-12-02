@@ -242,14 +242,15 @@ template<size_t N, typename T>
  *       for @f$G(s)@f$ only; the delay is restored by the parallel model path.
  *
  * @param model   The delay-free plant K/(τs + 1): K finite and non-zero, τ finite and positive, L = 0
- * @param Ts      Sample period [s] (finite, > 0)
- * @param delay   The input delay θ in N delay states, 0 ≤ θ ≤ N·T_s
+ * @param Ts      Sample period [s] (finite, > 0), in the model's scalar
+ * @param delay   The input delay θ in N delay states, 0 ≤ θ ≤ N·T_s, a scalar (one input: a ColVec
+ *                does not compile)
  * @param primary The PID's rule on the delay-free model, or its gains (Parallel, Standard)
  * @param opts    The PID's options
  * @return SmithPredictorResult with the PID design, the model's coefficients and the delay's
  *         whole samples; refused with invalid_sample_time for a bad Ts, invalid_parameter for a
- *         bad plant, an L other than 0 or a delay outside [0, N·T_s], and the PID design's status
- *         when it fails
+ *         bad plant, an L other than 0, a delay outside [0, N·T_s] or a sampled model with a gain
+ *         that is not finite or b = 0, and the PID design's status when it fails
  *
  * @see design::SIMC — delay-free SIMC tuning (L = 0)
  * @see O.J.M. Smith (1957); Åström & Hägglund (2006), §7.5
@@ -324,8 +325,10 @@ template<typename T, size_t N, typename S>
  *
  * The limits are the primary's (limits() and set_limits() forward to it): the predictor's
  * command is the primary's, clamped where the primary clamps (its InputLimits, and its move into
- * an InputRateLimits), and the models run on that clamped command. back_calculate tells the
- * primary too, so its next move is from the input applied. While another source drives the plant, track(u, r, y) takes the place of
+ * an InputRateLimits), and the models run on that clamped command. It has no gains() or
+ * set_gains() of its own: the primary's are retuned through primary().set_gains(g).
+ * back_calculate tells the primary too, so its next move is from the input applied. While another
+ * source drives the plant, track(u, r, y) takes the place of
  * step(r, y): both models step on u, then the primary tracks u at the prediction the next
  * step forms from y, so step(r, y) at this r and y returns what the primary's own track lands on
  * (u clamped, for a PID primary). u is recorded as the command applied.

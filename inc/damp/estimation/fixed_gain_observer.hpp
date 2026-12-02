@@ -791,7 +791,9 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::observer_runtime<R
  * FixedGainObserver on dense members, which any design of the shape fits. On a design with a
  * KalmanNoise (design::kalman's), `Law<kRes, T>::Recursive` (and `::Tunable::Recursive`) is the
  * KalmanFilter of the same model and noise, on the design's constants; on a gain placed or given it
- * does not compile, and says why (detail::NoRecursiveFilter).
+ * does not compile, and says why (detail::NoRecursiveFilter). The name is there for every kind, so
+ * `requires { typename Law<kRes, T>::Recursive; }` is true on any: a test of the kind reads
+ * `decltype(kRes)::kKalman`.
  */
 template<const auto& Res, typename T>
     requires(detail::observer_design<Res, T> && detail::constant_design<Res>)

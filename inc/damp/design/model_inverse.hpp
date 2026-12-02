@@ -155,7 +155,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * Refused with DesignStatus::invalid_sample_time for a continuous model (Ts = 0), with
  * DesignStatus::bad_weights when an entry of the model is not finite, and with
- * DesignStatus::singular when B does not have full column rank (two inputs that act alike).
+ * DesignStatus::singular when B does not have full column rank (two inputs that act alike). More
+ * inputs than the model's states do not compile: no such B has full column rank.
  * Rank is read from B's singular values (mat::rank), which do not depend on the order of the
  * inputs. The diagonal of an unpivoted QR does: for B = [b₀, b₀ + 10⁻⁴·b₂, b₂] with
  * σ₃/σ₁ = 10⁻¹⁷ every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
@@ -184,6 +185,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent, so the reference x*
  * carries the inputs on their way and u*ₖ is the input that moves that whole state along it. B of
  * that model has full column rank whatever the plant's (each input loads its own delay state).
+ *
+ * Refused as state_feedforward(sys) is, and with DesignStatus::invalid_sample_time for a discrete
+ * plant or a Ts that is not finite and positive.
  *
  * @param plant Continuous plant (plant.Ts = 0)
  * @param Ts    [s] Sample period (finite, > 0)
@@ -842,7 +846,7 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
  * @see "Zeros of sampled systems" (Åström, Hagander & Sternby, 1984), Automatica 20(1): the
  *      sampling zeros outside the unit circle
  *
- * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1)
+ * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1; below 2 it does not compile)
  * @param sys  Discrete model (Ts > 0)
  * @param opts A TrackedOutputs{{i, …}}: the rows of C (and D) that are the controlled outputs, as
  *             many as inputs, each once (left out: every output). A delay is sampled with the
@@ -864,6 +868,9 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * on their way. A fraction of a sample splits each input over two periods, which moves the zeros
  * and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half a sample at Ts = 0.125
  * has one); the preview solves it as any other.
+ *
+ * Refused as output_inverse<NP>(sys) is, and with DesignStatus::invalid_sample_time for a discrete
+ * plant or a Ts that is not finite and positive.
  *
  * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1, the delay's samples included)
  * @param plant Continuous plant (plant.Ts = 0)
@@ -1053,6 +1060,10 @@ StateFeedforward(const design::StateFeedforwardResult<NX, NU, T>&) -> StateFeedf
  * reference point: `law.control({}, p.x, p.u)` for a law with a target (OFLQG), whose r is then
  * zero. The preview advances one sample per tick. The zero dynamics start at rest, and reset()
  * returns them there.
+ *
+ * With an InputDelay, x* is the model's state, the plant's then its delay states. A law's x_ref is
+ * the plant's: it takes the leading entries of p.x and puts u_ref in its own delay states, which
+ * is exact at a steady state and not in a transient, where the inputs on their way are not u*.
  *
  * @tparam NX States of the model; NU Inputs and controlled outputs; NP Preview samples
  */

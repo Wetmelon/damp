@@ -149,7 +149,9 @@ PlantDisturbance(size_t (&&)[NZ]) -> PlantDisturbance<NZ>;
  * @ref outputs is an array, so `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}}` takes NZ from
  * its list, and NX, NY and ND from the matrices; left out, every measured output is held. With
  * @ref Cd left out, d does not reach the readings: `CustomDisturbance{.Bd = sys.B}` is
- * CustomDisturbance<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs.
+ * CustomDisturbance<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs. Its sizes
+ * and scalar are the plant's (C_d left out or NY rows): another does not compile. A B_d or C_d entry
+ * that is not finite is refused with DesignStatus::bad_weights.
  * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
  */
 template<size_t NX, size_t NY = 0, size_t ND = 1, size_t NZ = 0, typename T = double>
@@ -202,7 +204,9 @@ struct CustomDisturbance<NX, NY, ND, 0, T> {
  * Unlike a disturbance model it is not rescaled and does not reach the readings directly.
  *
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take NX, NM and the scalar from
- * the matrix, and a scalar is one state's, one input's: `MeasuredDisturbance{.Bd = 0.5}`.
+ * the matrix, and a scalar is one state's, one input's: `MeasuredDisturbance{.Bd = 0.5}`. B_d has a
+ * row per plant state, in the plant's scalar: another does not compile. An entry that is not finite
+ * is refused with DesignStatus::bad_weights.
  *
  * @note Compare with MATLAB®'s measured-disturbance channels (setmpcsignals 'MD').
  * @tparam NX Plant states; NM Measured-disturbance inputs

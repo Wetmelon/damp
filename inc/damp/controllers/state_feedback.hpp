@@ -291,18 +291,23 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   xi += Ts·(r − Ci·y).
  * - TrackedOutputs{{i, …}}: the listed outputs held at r through the model's steady-state target
  *   (x* = Nₓ·r, u* = Nᵤ·r): step(r, x). Refused with DesignStatus::singular when the steady state is
- *   not unique (NZ = NU) or none holds every r (NZ < NU), and with not_converged when the target's
- *   least-squares solve does not converge (design::steady_state_target's); more tracked outputs than inputs does not
- *   compile, as no steady state holds them all. A model error or a constant disturbance leaves an
+ *   not unique (NZ = NU) or none holds every r (NZ < NU), with not_converged when the target's
+ *   least-squares solve does not converge (design::steady_state_target's), and with bad_weights for
+ *   an index past the plant's outputs or listed twice; more tracked outputs than inputs does not
+ *   compile, as no steady state holds them all, nor does a TrackedOutputs beside an IntegralAction,
+ *   whose integrators hold r. A model error or a constant disturbance leaves an
  *   offset: an IntegralAction removes it.
  * - KalmanNoise{.process, .measurement[, .disturbance]}: the law runs on a steady-state Kalman
  *   filter's estimate of the state (design::kalman's): LQG, LQGI with an IntegralAction. The noise is
- *   sized to the plant: NX × NX process noise (the columns of G when it names them), NY × NY readings.
+ *   sized to the plant: NX × NX process noise (the columns of G when it names them), NY × NY readings,
+ *   and with a disturbance model the ND × ND .disturbance it must then carry; a noise of another size
+ *   does not compile.
  * - ObserverPoles{…}, in place of the KalmanNoise: the same filter on the same model, its gain
  *   placed. The poles are those of its error dynamics, (I − M·C)·A in the current form it runs
  *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay
- *   states take theirs at 0. Mixed with any weights: LQRWeights with ObserverPoles, Poles or a Gain
- *   with a KalmanNoise.
+ *   states take theirs at 0. Refused as design::observer refuses them: invalid_parameter for a pole
+ *   that is not finite, not_placeable or singular when the placement fails. Mixed with any weights:
+ *   LQRWeights with ObserverPoles, Poles or a Gain with a KalmanNoise.
  * - ObserverGain{.M}, in place of the KalmanNoise: the same filter on the same model, its gain M
  *   given, one row per state of the filter's model (the plant's, the delay states', the
  *   disturbance's) and one column per reading; refused with invalid_parameter for an entry that
@@ -329,7 +334,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   ObserverGain whose error dynamics are not stable with not_stabilizable. A target needs a unique steady state
  *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a disturbance model that lists
  *   none, on a plant with more outputs than inputs) does not compile. An IntegralAction and a
- *   disturbance model are two offset-free choices, refused together.
+ *   disturbance model are two offset-free choices, refused together. Without a filter a disturbance
+ *   model does not compile: the filter is what estimates d.
  * - DisturbanceLimits{.lower, .upper}, with a disturbance model: the limits d̂ is clamped into
  *   after each update, one entry per disturbance state (DisturbanceLimits). The filter's gain is
  *   the same without them; without a disturbance model it does not compile.
@@ -359,7 +365,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   discretized exactly on the delayed model; a law on the measured state holds the inputs still on
  *   their way, a filter carries them. An InputDisturbance adds to u, so it reaches the plant through
  *   the delay states; a load on the plant itself, which acts at once, is CustomDisturbance{.Bd =
- *   sys.B, .Cd = sys.D}.
+ *   sys.B, .Cd = sys.D}. A cross term N on a delayed input is refused with bad_weights: it pairs x(t)
+ *   with a delay state that carries no input cost (N on an input with no delay is exact). On the
+ *   discrete form a delay, input or output, does not compile: it is sampled with the plant.
  * - OutputDelay<M>{θ}, on the sampled form with a filter (LQG, LQGI, OFLQG): the readings
  *   arrive θ late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which
  *   carries the delay states of the readings already taken, so the estimate is the current
@@ -369,7 +377,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   with the gain's model at a steady state, not in a transient. A law on the measured state has
  *   no filter to carry the late readings and is refused at compile time.
  * - InnovationRecord{}, with a filter: it keeps its last innovation for estimator.innovation();
- *   without it a `constexpr` design's Law and ::Tunable hold none (InnovationRecord).
+ *   without it a `constexpr` design's Law and ::Tunable hold none (InnovationRecord). Without a
+ *   filter it does not compile.
+ *
+ * The LQ gain is refused with DesignStatus::bad_weights for an R that is not positive definite, a Q
+ * or a joint cost [Q, N; Nᵀ, R] that is not positive semidefinite, or a mode on the stability
+ * boundary the cost does not see; with not_stabilizable when (A, B) is not stabilizable; with
+ * not_converged when the Riccati solve does not converge; and the discrete gain with singular when
+ * R + BᵀSB is not positive definite. A discrete plant with an entry of A, B, C, D, G or H that is
+ * not finite is refused with bad_weights.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -397,6 +413,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 
 /**
  * @brief The sampled-data linear-quadratic state-feedback law: the continuous plant, cost and noise densities, the law at @p Ts (ZOH, Van Loan), with the options of state_feedback(sys, weights, opts…).
+ *
+ * Refused with DesignStatus::invalid_sample_time when @p sys is already discrete or @p Ts is not
+ * finite and positive, with bad_weights for an entry of A, B, C, D, G or H that is not finite, with
+ * not_converged for a model that overflows within one period, and otherwise as
+ * state_feedback(sys, weights, opts…).
  * @note Compare with MATLAB®'s lqrd(sys, Q, R, Ts) (matlab::lqrd).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>

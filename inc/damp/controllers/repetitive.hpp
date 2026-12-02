@@ -112,7 +112,7 @@ struct RepetitiveConfig {
         return dc;
     }
 
-    /** @brief Whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window in the past, and a filter that does not amplify. */
+    /** @brief Whether the tuning runs: N ≥ 2, 0 < k_rc ≤ 2, q₀ > 0, the output tap's window in the past, and a filter that does not amplify (DC gain ≤ 1, to the rounding of its taps' sum). */
     [[nodiscard]] constexpr bool valid() const {
         if (period < 2) {
             return false;
@@ -156,9 +156,10 @@ struct RepetitiveConfig {
  * @brief Design result for the repetitive controller.
  *
  * @tparam MaxQHalf  The robustness filter's largest half-width
- * @tparam MaxPeriod The buffer the Law of a design made at start-up runs on, the largest period
- *                   plus filter half-width it may have (design::repetitive<MaxPeriod>(spec, Ts));
- *                   0: none, as a `constexpr` design's Law sizes its buffer from its own period
+ * @tparam MaxPeriod The buffer the runtime of a design made at start-up runs on (its Law's
+ *                   ::Dense), the largest period plus filter half-width it may have
+ *                   (design::repetitive<MaxPeriod>(spec, Ts)); 0: none, as a `constexpr` design's
+ *                   Law sizes its buffer from its own period
  */
 template<typename T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>
 struct [[nodiscard]] RepetitiveResult {
@@ -210,7 +211,8 @@ using repetitive_options = option_set<>;
  * @brief Synthesize a repetitive controller with a scalar robustness filter Q = q.
  *
  * Computes the period N = round(2π/(ω₀·Ts)) and validates the tuning. Refuses an invalid spec
- * with a status (rather than asserting) so it composes in `constexpr` design code.
+ * with a status (rather than asserting) so it composes in `constexpr` design code. The scalar
+ * follows Ts, so a braced spec needs no template argument.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -219,10 +221,11 @@ using repetitive_options = option_set<>;
  * float u = base.step(r, y) + rc.step(r - y);                                // plug-in correction
  * @endcode
  *
- * A design made at start-up (the grid's frequency measured at init) names the buffer its Law runs
- * on, the largest N it may have, as @p MaxPeriod: `static const auto kRep =
- * design::repetitive<256>({.w0 = w_measured}, kTs);` and `Law<kRep, float> rc;`. A period that
- * does not fit it is refused with invalid_parameter.
+ * A design made at start-up (the grid's frequency measured at init) names the buffer its runtime
+ * runs on, the largest N it may have, as @p MaxPeriod: `static const auto kRep =
+ * design::repetitive<256>({.w0 = w_measured}, kTs);` and `Law<kRep, float>::Dense
+ * rc{kRep.as<float>()};`, a RepetitiveController<256, float>. A period that does not fit it is
+ * refused with invalid_parameter.
  *
  * MATLAB® equivalent (no single builtin — the internal model is a delay loop):
  * @code{.m}
@@ -230,8 +233,8 @@ using repetitive_options = option_set<>;
  *   % w(k) = q*w(k-N) + e(k);   u_rc(k) = k_rc * q * w(k-N+m);
  * @endcode
  *
- * @tparam MaxPeriod The buffer the Law of a design made at start-up runs on (0: a `constexpr`
- *                   design's, its own period)
+ * @tparam MaxPeriod The buffer the runtime of a design made at start-up runs on, its Law's ::Dense
+ *                   (0: a `constexpr` design's, its own period)
  * @param spec ω₀ > 0, k_rc in (0, 2], q in (0, 1], the lead [s] ≥ 0, m = round(lead/Ts) < N samples
  * @param Ts   [s] The sample period (finite and positive)
  * @param opts None: an option does not compile, as the law it adds to holds the limits
@@ -304,8 +307,9 @@ template<size_t M, size_t MaxPeriod = 0, typename T = double, typename... Opts>
  * controller's command. `MaxQHalf` bounds the optional zero-phase FIR Q half-width (0 = scalar Q).
  * A failed design, or one whose period + q_half exceeds MaxPeriod, does not compile under constant
  * evaluation; at run time it leaves the controller invalid (zero correction).
- * `Law<kRes, T>` of a `constexpr` design sizes the buffer to N + q_half itself, and of one made at
- * start-up to the MaxPeriod its design call names.
+ * `Law<kRes, T>` of a `constexpr` design sizes the buffer to N + q_half itself, and the
+ * `Law<kRes, T>::Dense` of one made at start-up to the MaxPeriod its design call names. MaxPeriod is
+ * not deduced from a design (no CTAD): name it, or take the Law's.
  *
  * It is an add-on, clamped with the law it adds to: it has no limits of its own, and
  * back_calculate takes that law's command as the feedforward u_ff. While another source drives
@@ -537,7 +541,9 @@ template<const auto& Res>
  *        that names `Law<kRes, T>::Dense`, the runtime it runs as
  *
  * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
- * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`, the RepetitiveController of the MaxPeriod its design
+ * call names, design::repetitive<MaxPeriod>(…). A call that names none has no ::Dense: it does not
+ * compile, and says so.
  */
 template<const auto& Res, typename T>
     requires detail::repetitive_design<Res>
@@ -561,7 +567,7 @@ template<const auto& Res, typename T>
 struct Law<Res, T> : detail::ConstantLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::ConstantRepetitiveGains<Res, T>>> {
     static constexpr size_t kCapacity = detail::repetitive_capacity<Res>();                                                                                                                                                                   ///< The buffer: the design's period plus its filter's half-width
     static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                                                                                                                                       ///< The filter's largest half-width
-    using Tunable = detail::TunableLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>>>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Tunable = detail::TunableLaw<Res, RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>>>; ///< The same buffer, its tuning a member: no set_gains or set_limits (a new period is a new buffer)
     using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                                                                                                                                 ///< The runtime with a member: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_checked<Res>());

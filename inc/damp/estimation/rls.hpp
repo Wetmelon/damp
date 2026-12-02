@@ -349,6 +349,9 @@ struct RlsState {
  * | limits(), set_limits(lim) | the box θ is projected into (design::RlsLimits), on a real scalar |
  * | reset(), reset(θ₀) | back to the design's θ₀, or another, and P = p₀·I |
  *
+ * A complex regression, y = φᴴθ, runs on a real design converted:
+ * `RLS<NP, damp::complex<float>> rls{res};`, which projects nothing and has no limits().
+ *
  * @tparam NP Parameters
  * @tparam T  Scalar type (float, double, or a complex one, which projects nothing)
  */

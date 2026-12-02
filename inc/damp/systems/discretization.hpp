@@ -546,8 +546,10 @@ template<size_t N, typename T>
  *
  * @ref seconds is one delay for every input, a scalar, or one per input, a ColVec<NU>:
  * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three
- * delay states. N sizes the model and the delays are values, so the model's type is the same for any
- * delays up to N·Ts, ones measured at init included. Every input gets N delay states, the longest
+ * delay states. A ColVec of another size does not compile, and a delay that is negative, not finite
+ * or longer than N·Ts is refused with DesignStatus::invalid_parameter, by discretize and by every
+ * design that takes it. N sizes the model and the delays are values, so the model's type is the
+ * same for any delays up to N·Ts, ones measured at init included. Every input gets N delay states, the longest
  * delay's; a shorter one leaves its last delay states unread. Each delay state is a state of every matrix
  * the law runs on. On a `constexpr` design, Law runs on those matrices as constants, so a delay state
  * costs only its nonzero terms; a runtime holding its matrices pays for every state,
@@ -579,7 +581,9 @@ InputDelay(S) -> InputDelay<1, S>;
  * state from the late readings. @ref seconds is one delay for every output, a scalar, or one per
  * output, a ColVec<NY>: `OutputDelay<2, ColVec<2>>{{0.0, 0.015}}` reads an encoder at once and
  * a camera 15 ms late. Every output gets N delay states, the longest delay's. As with InputDelay,
- * N sizes the model and the delays are values. design::observer (and design::kalman),
+ * N sizes the model and the delays are values, a ColVec of another size does not compile, and a
+ * delay that is negative, not finite or longer than N·Ts is refused with
+ * DesignStatus::invalid_parameter. design::observer (and design::kalman),
  * design::mhe and design::steady_state_target, and design::state_feedback and design::mpc with a
  * filter (a KalmanNoise, ObserverPoles or an ObserverGain), take it as a trailing option on their
  * sampled form, `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its

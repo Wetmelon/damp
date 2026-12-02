@@ -80,8 +80,8 @@ struct ESCSpec {
     ExtremumType type{ExtremumType::Maximize}; ///< Maximize (climb) or Minimize (descend)
     T            hp_omega{T{0}};               ///< [rad/s] High-pass corner, below the dither (≥ 0; 0 = dither_omega/5)
     T            lp_omega{T{0}};               ///< [rad/s] Gradient low-pass corner (≥ 0; 0 = no low-pass)
-    T            u_init{T{0}};                 ///< Initial operating point û₀
-    T            demod_phase{T{0}};            ///< Demodulation phase offset φ [rad] for plant lag
+    T            u_init{T{0}};                 ///< Initial operating point û₀ (finite)
+    T            demod_phase{T{0}};            ///< Demodulation phase offset φ [rad] for plant lag (finite)
 };
 
 /**
@@ -260,8 +260,9 @@ consteval void check_esc_options() {
  *         and with invalid_parameter for a spec entry outside its domain, a limit that is not a
  *         box (an end not finite, or lower above upper) or a dither faster than Ts allows. An
  *         option other than one InputLimits and one OperatingPointLimits, each on one input, does
- *         not compile, an InputRateLimits with its own message: a move limit would clip the dither
- *         the gradient is read from.
+ *         not compile, an InputRateLimits with its own message: the input moves by up to a·ω·Ts a
+ *         tick for the dither alone, so a move limit would clip the dither the gradient is read
+ *         from; the gain k sets the seek's pace.
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr ESCResult<T> esc(const ESCSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -567,8 +568,8 @@ public:
      *
      * Refused (false, nothing changed) for an a, ω or k that is not finite and positive, a corner
      * below 0 or not finite, a dither with fewer than 8 samples per period at sample_time()
-     * (ω·T_s > π/4), a coefficient that overflows, or on a `constexpr` design's Law designed without
-     * a low-pass (lp_omega = 0) a corner other than 0: it holds no filter (`::Dense` takes any). A
+     * (ω·T_s > π/4), a coefficient that overflows, or on a `constexpr` design's ::Tunable designed
+     * without a low-pass (lp_omega = 0) a corner other than 0: it holds no filter (`::Dense` takes any). A
      * `constexpr` design's Law<kRes, T>, whose gains are the type's, has none.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */

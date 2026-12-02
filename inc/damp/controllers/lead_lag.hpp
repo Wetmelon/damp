@@ -40,6 +40,7 @@
  * Design functions compute zero/pole locations and gain from intuitive
  * specifications (desired phase boost, crossover frequency, etc.); lead_lag puts a lead and a lag
  * in series, C(s) = Π K_i(s + z_i)/(s + p_i), which the same runtime runs section by section.
+ * Each design's scalar follows Ts, so a braced spec needs no template argument.
  *
  * Common applications:
  * - Voltage/current loop compensation in DC-DC converters
@@ -263,7 +264,9 @@ template<typename T, size_t NS, typename... Opts>
  * @brief A lead section from its phase boost at a crossover, deployed at @p Ts
  *
  * The maximum phase advance φ_max is at ωc, where the gain is 1 (detail::lead_section):
- * `design::lead({.phase_max = 0.6, .wc = 20.0}, kTs)`.
+ * `design::lead({.phase_max = 0.6, .wc = 20.0}, kTs)`. With α = (1 − sin φ_max)/(1 + sin φ_max),
+ * z = ωc·√α, p = ωc/√α and K = 1/√α: the zero and the pole sit symmetric about ωc in log
+ * frequency.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
@@ -272,7 +275,8 @@ template<typename T, size_t NS, typename... Opts>
  * @param Ts   [s] The law's sample period (finite and positive)
  * @param opts InputLimits, InputRateLimits
  * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain
+ *         and with invalid_parameter for a spec or a limit out of its domain, or a section
+ *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -292,7 +296,8 @@ template<typename T = double, typename... Opts>
  * @param Ts   [s] The law's sample period (finite and positive)
  * @param opts InputLimits, InputRateLimits
  * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain
+ *         and with invalid_parameter for a spec or a limit out of its domain, or a section
+ *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -317,7 +322,8 @@ template<typename T = double, typename... Opts>
  * @param Ts   [s] The law's sample period (finite and positive)
  * @param opts InputLimits, InputRateLimits
  * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain
+ *         and with invalid_parameter for a spec or a limit out of its domain, or a section
+ *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 2> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -335,7 +341,8 @@ template<typename T = double, typename... Opts>
  * @param Ts    [s] The law's sample period (finite and positive)
  * @param opts  InputLimits, InputRateLimits
  * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a section or a limit out of its domain
+ *         and with invalid_parameter for a section or a limit out of its domain, or a
+ *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lead_lag_direct(const LeadLagGains<T>& gains, T Ts, const Opts&... opts) {

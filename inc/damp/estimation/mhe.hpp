@@ -863,7 +863,7 @@ consteval void refuse_mhe_noise() {
  * | mhe<NH>(plant, [Ts,] noise) | MHE: the unconstrained window, which agrees with the steady-state Kalman filter |
  * | … plus StateLimits{.states, .lower, .upper} | the same, the states it lists bounded at every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end) |
  * | … plus QPIterations{n} | the same, its QP capped at n iterations a tick |
- * | … plus MeasuredDisturbance{.Bd} | the same, d a known input after u: step(y, [u; d]) |
+ * | … plus MeasuredDisturbance{.Bd} | the same, d a known input after u: step(y, [u; d]); beside a disturbance model, d̂ takes what it does not measure |
  * | … plus a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) | the window on [x; d], d a random walk of noise.disturbance: offset-free, as design::kalman's filter on [x; d]; d̂ bounded at run time (MHELimits::disturbance) |
  * | … plus RecursiveArrival{} | the same, the arrival weight propagated each tick from P∞ or set_initial_state(x0, P0)'s P₀ |
  * | mhe<NH>(plant, Ts, noise, InputDelay<N>{θ}, OutputDelay<M>{θ}) | the same on the delayed model, its delay states carried (the sampled form) |
@@ -874,6 +874,8 @@ consteval void refuse_mhe_noise() {
  * budget (none: 10·(NZ + NI), the window QP's variables and rows), a disturbance model, a measured
  * disturbance, and the arrival's recursion (none: P∞⁻¹, constant). A delay among this form's
  * options does not compile: a delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
+ * Nor does a KalmanNoise among them, with a message of its own: the noise is given once, after the
+ * plant.
  *
  * A disturbance model is design::kalman's, through the same checks and with the same messages, and
  * the window is on the model design::kalman's filter is on (disturbance_filter_model): ND
@@ -908,7 +910,7 @@ consteval void refuse_mhe_noise() {
  * @see "Model Predictive Control: Theory, Computation, and Design" (Rawlings, Mayne & Diehl, 2017),
  *      §1.5.2: the disturbance model and its estimator for offset-free control
  *
- * @tparam NH     Estimation horizon (window covers NH+1 states / measurements)
+ * @tparam NH     Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
  * @param plant   Discrete-time plant (Ts > 0, D = 0); G and H carry the noise
  * @param noise   KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *                options: process-noise covariance Q per step (NW × NW), measurement-noise variance
@@ -1002,7 +1004,7 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  *
- * @tparam NH     Estimation horizon (window covers NH+1 states / measurements)
+ * @tparam NH     Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
  * @param plant   Continuous-time plant (Ts = 0, D = 0); G and H carry the noise
  * @param Ts      Sample period [s]
  * @param noise   KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
@@ -1074,7 +1076,9 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_id
  * the window. The smoothed window states are available via window_state() — index 0 is the oldest,
  * NH the current estimate. limits() and set_limits() read and move the bounds on the listed states
  * and on d̂ at run time (design::MHELimits), and last_slack() reports how far the last solve
- * relaxed the soft ones.
+ * relaxed the soft ones. After each update the window is projected onto its hard ends (an ECR of
+ * 0, and d̂'s bounds), which rounding on an active bound, or a solve cut short by the iteration
+ * budget, can leave by a little; a soft end is left as the QP gave it.
  *
  * With a disturbance model the window estimates d with x: state() holds both, state_estimate()
  * reads the model's states without d and disturbance_estimate() reads d̂, as on FixedGainObserver.
@@ -1608,7 +1612,7 @@ private:
     bool                                primed{false};
 };
 
-/** @brief Deduce the runtime from its design: MHE estimator{res}; */
+/** @brief Deduce the runtime from its design, keeping its scalar: MHE estimator{res.as<float>()}; for a float estimator. */
 template<size_t NX, size_t NU, size_t NY, size_t NH, typename T, size_t NXC, size_t NID, size_t NOD, size_t NM, size_t ND, bool HID>
 MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>&) -> MHE<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>;
 
@@ -1630,7 +1634,14 @@ concept mhe_design = requires { typename mhe_runtime<design_t<Res>, T>::type; };
 
 } // namespace detail
 
-/** @brief Law<kRes, T> of a design::mhe: its MHE, default-constructed from the design. A failed `constexpr` design does not compile, and the error names its status. */
+/**
+ * @brief Law<kRes, T> of a design::mhe: its MHE, which the Law's default constructor builds from
+ *        `Res.as<T>()`. A failed `constexpr` design does not compile, and the error names its status.
+ *
+ * The MHE holds its QP data and limits in members, which set_limits rewrites: `::Dense` names the
+ * same MHE, and there is no `::Tunable` yet, nor any of the design held as constants of the type.
+ * The three spellings come in a follow-up to #153.
+ */
 template<const auto& Res, typename T>
     requires detail::mhe_design<Res, T>
 struct Law<Res, T> : detail::mhe_runtime<detail::design_t<Res>, T>::type {

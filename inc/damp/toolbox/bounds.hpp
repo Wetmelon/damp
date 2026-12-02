@@ -217,8 +217,9 @@ struct Bounds {
  *
  * A runtime that holds its matrices holds it with its other limits, read with `limits()` and set at
  * run time with `set_limits()` (`auto l = law.limits(); l.demand = DemandLimit{…};
- * law.set_limits(l);`, and `l.demand = {}` turns it off); the Law of a `constexpr` design holds
- * it as a constant of the type, so it costs that law nothing, and its set_limits refuses another.
+ * law.set_limits(l);`, and `l.demand = {}` turns it off). The Law of a `constexpr` design holds
+ * it as a constant of the type, so it costs that law nothing, and has no set_limits; its ::Tunable
+ * holds it as a member, and its set_limits refuses one where the design gives none.
  *
  * @see "Antiwindup and override control for exponentially unstable systems with actuator
  *      constraints" (Glattfelder & Schaufelberger, 2005), 16th IFAC World Congress, §4: a state
@@ -229,7 +230,7 @@ struct Bounds {
  * @see "Global stabilization and restricted tracking for multiple integrators with bounded controls"
  *      (Teel, 1992), Systems & Control Letters 18(3): nested saturations
  *
- * @tparam M The terms that ask, listed in @ref outer
+ * @tparam M The terms that ask, listed in @ref outer (at least one: an empty list does not compile)
  */
 template<size_t M, typename T = double>
 struct DemandLimit {

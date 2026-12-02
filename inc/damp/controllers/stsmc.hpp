@@ -159,7 +159,8 @@ template<typename T, typename... Opts>
  * unique feature versus first-order SMC: the control is *continuous* (the
  * discontinuity is hidden under the integrator), so it rejects the disturbance
  * with finite-time convergence without the boundary-layer chattering of
- * `SMCController`.
+ * `SMCController`. The scalar follows Ts in this form and the gains' form, so braces need no
+ * template argument.
  *
  * For a noisy measurement or a higher-order/under-modelled actuator (e.g. a
  * hydraulic swash-plate stage), set k_lin > 0 to use the generalized

@@ -65,7 +65,7 @@ namespace design {
  * The count is the plant's states plus the disturbance model's (none without one), refused at
  * compile time otherwise. The delay states take theirs at 0: an InputDelay's hold inputs already
  * sent, which the readings do not correct, and a late reading's (OutputDelay) are placed at 0
- * with the rest.
+ * with the rest. A pole that is not finite is refused with invalid_parameter.
  *
  * The list is in the plant's own time domain: rad/s (s-plane) on the sampled form, mapped to
  * z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as adjacent conjugate pairs,
@@ -99,13 +99,36 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
  * the options build (the one design::kalman would run). @c M is one row per state of that model,
  * the plant's, then the delay states of an InputDelay and an OutputDelay, then the disturbance
  * model's, and one column per reading, refused at compile time otherwise. The design checks the
- * gain as it checks its own: an entry that is not finite is refused with invalid_parameter, and
- * error dynamics (I − M·C)·A that are not Schur stable on the whole model with not_stabilizable.
- * Their eigenvalues are the result's error poles @c e.
+ * gain as it checks its own: an entry that is not finite is refused with invalid_parameter,
+ * error dynamics (I − M·C)·A that are not Schur stable on the whole model with not_stabilizable,
+ * and eigenvalues that do not converge with not_converged. Their eigenvalues are the result's
+ * error poles @c e.
  *
  * A gain tuned by hand, carried over from another tool, or designed elsewhere (an H∞ or a
  * loop-shaping filter) deploys this way with the runtime, the Law and the options of the others.
  * The size and the scalar are deduced from @c M: a Matrix gives its own, a scalar is 1 × 1.
+ *
+ * A gain designed for another period deploys this way too. An encoder read every N control ticks
+ * takes predict() each tick and update() only when a reading arrives: the filter on [θ, ω] (and a
+ * load, with an InputDisturbance) moves θ̂ by ω̂·Ts on each predict, and a reading corrects θ̂, ω̂
+ * and the load together. Between readings the model runs N ticks, A_Ts^N = A_{N·Ts}, so the error
+ * from one reading to the next contracts as (I − M·C)·A_{N·Ts}: place the poles at N·Ts and run
+ * that M on the tick's model. A gain designed at Ts and updated every N ticks contracts as
+ * (I − M·C)·A_Ts^N instead, which is not where its poles were placed. With a reading every tick
+ * (N = 1) and two poles at −ω_bw on [θ, ω], M/Ts is the encoder PLL's, kₚ ≈ 2·ω_bw and
+ * kᵢ ≈ ω_bw² while ω_bw·Ts is small (EncoderTracker). Readings at no fixed interval want a gain
+ * that depends on the time since the last one: a KalmanNoise run as `Law<kRes, T>::Recursive`, the
+ * KalmanFilter, whose P grows on each tick without a reading and sizes the next update's gain to
+ * match.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;          // the control tick
+ * constexpr double kTsRead = 4.0 * kTs; // a reading every 4 ticks
+ * constexpr auto at_reading = design::observer(axis, kTsRead, {-40.0, -45.0, -50.0}, design::InputDisturbance{});
+ * constexpr auto encoder = design::observer(axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
+ * static constinit Law<encoder, float> enc;
+ * // each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
+ * @endcode
  *
  * @tparam NX The filter's states: the rows of M
  * @tparam NY The readings: the columns of M
@@ -380,7 +403,8 @@ consteval void check_one_filter() {
  *   design::kalman for the filter DARE and the noise.
  * - `{p, …}` (plain braces, or ObserverPoles{…} in any scalar): the gain placed at the error poles
  *   eig((I − M·C)·A), one per plant state and per state of the disturbance model, real entries
- *   converting, complex ones in adjacent conjugate pairs; another count does not compile. Where
+ *   converting, complex ones in adjacent conjugate pairs; another count does not compile. A plain
+ *   list is poles on any plant, even one whose KalmanNoise has 1 × 1 fields that would take it. Where
  *   the Kalman design solves the filter DARE for the gain, this one places it (detail::place_filter_gain:
  *   place on (Aᵀ, Cᵀ) by Kautsky–Nichols–Van Dooren, then A M = L, or M placed directly on
  *   (A, C·A) on a numerically singular A).
@@ -392,7 +416,9 @@ consteval void check_one_filter() {
  * after an update e[k|k] = (I − M·C)·A·e[k−1|k−1]; its poles, those of the predictor error
  * A − L·C with L = A·M, are the result's @c e for every kind.
  *
- * @p opts trail in any order, at most one of each kind:
+ * @p opts trail in any order, at most one of each kind. A gain spec among them (a KalmanNoise,
+ * ObserverPoles or an ObserverGain) does not compile, with a message of its own: it is the argument
+ * after the plant.
  * - A disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance):
  *   the filter is on [x; d], d after the plant's states; poles listed are the plant's then d's.
  *   ND ≤ NY, or it does not compile; an augment the readings do not observe is refused with
@@ -414,7 +440,7 @@ consteval void check_one_filter() {
  * for an unobservable mode or a spectrum that cannot be placed (a pole repeated more than NY
  * times, complex poles not in adjacent conjugate pairs), singular for a rank-deficient C;
  * invalid_parameter for a given entry that is not finite, not_stabilizable for a given gain whose
- * error dynamics are not stable.
+ * error dynamics are not stable, not_converged when their eigenvalues do not converge.
  *
  * @note Compare with MATLAB®'s kalman(sys, Q, R) for a noise, L = place(A', C', p)' with the
  *       current estimator's Mx = A \ L for poles, on the model augmented by hand.
@@ -440,8 +466,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 
 /**
  * @brief The filter design on a discrete plant, its spec spelled out: KalmanNoise{…}, ObserverPoles{…}
- *        in any scalar, or ObserverGain{.M}, as observer(sys, spec, opts…). Anything else, or a
- *        spec not sized to the plant, does not compile.
+ *        in any scalar, or ObserverGain{.M}, as observer(sys, spec, opts…). Anything else does not
+ *        compile, its message saying what the spec's place takes, nor does a spec not sized to the plant.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)

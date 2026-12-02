@@ -278,7 +278,7 @@ struct MPCWeights {
     Matrix<NY, NY, T> Qy = Matrix<NY, NY, T>::identity();  ///< Output tracking weight on every step the terminal option leaves to it (per second from a continuous plant)
     Matrix<NU, NU, T> Rdu = Matrix<NU, NU, T>::identity(); ///< Move weight on Δu (on the rate Δu/Ts, per second, from a continuous plant)
     Matrix<NU, NU, T> Ru{};                                ///< Input-deviation weight on u − u_t, the target's input or the runtime's input target (default 0; per second from a continuous plant)
-    T                 ecr_weight{static_cast<T>(1.0e5)};   ///< Soft-constraint slack penalty ρ_ε
+    T                 ecr_weight{static_cast<T>(1.0e5)};   ///< Soft-constraint slack penalty ρ_ε, finite and > 0 (bad_weights otherwise; not rescaled from a continuous plant)
 
     /** @brief The weights in another scalar. */
     template<typename U>
@@ -302,7 +302,8 @@ struct MPCWeights {
  * `OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}}` bounds outputs 1
  * and 2 and leaves the others free; outputs is an array, so the limits take NYC from its list, and
  * an end left out is unbounded. Each listed output's scale factor is its range (max − min where
- * both are finite, else 1).
+ * both are finite, else 1). It lists one output at least: OutputLimits<0> does not compile, and a
+ * design with no bounded output leaves it out.
  *
  * Soft by default (ECR coefficient 1): lower_ecr(i) is the softness of the lower(i) rows and
  * upper_ecr(i) that of the upper(i) rows. Set one to 0 to make that side hard. A larger ECR
@@ -338,7 +339,9 @@ struct OutputLimits {
  * stability argument rests on shifting the last plan and appending the terminal move, which needs
  * a free move at every step: it holds with NC = NP, where the law with no limit active is the
  * LQR of that stage cost. With NC < NP the design's certificate of the loop stands in for it.
- * Solved once at design time, nothing added to the tick; cheap enough for constinit. `DareCost{}`.
+ * On a discrete plant V_f takes the place of the last sampled output's weight; on a continuous one
+ * every period keeps its output integral on Qy, the last included, and V_f is the cost-to-go from
+ * z_NP. Solved once at design time, nothing added to the tick; cheap enough for constinit. `DareCost{}`.
  */
 struct DareCost {
     using option_kind = kind::Terminal; ///< Its kind of design option
@@ -352,7 +355,8 @@ struct DareCost {
  *
  * Opts out of the terminal cost: the last predicted output (a discrete plant) or the last period's
  * output integral (a continuous one) is weighed by Qy, a scalar on a plant with one output or an
- * NY × NY Matrix, symmetric positive semidefinite (bad_weights otherwise); left out, by
+ * NY × NY Matrix (another size does not compile), symmetric positive semidefinite (bad_weights
+ * otherwise); left out, by
  * MPCWeights::Qy, as every other step, MATLAB®'s default until `setterminal`. Nothing weighs the
  * state left at step NP, so the loop is stable only if NP·Ts covers its settling: the design
  * certifies the loop it closes with no limit active, and refuses one that is not Schur stable
@@ -386,7 +390,9 @@ struct TerminalWeight {
  * row's offset at run time. `InvariantSet<64>{.target_margin = 0.05}`. NT_max is the room the QP
  * keeps for the set's rows, and it is named because the facet count is known only once the set
  * is computed: a target-augmented set has more than a zero-target one (a 2-state double
- * integrator ~48), and one that does not fit is refused (not_converged). Design it at
+ * integrator ~48), and one that does not fit is refused (not_converged). The Gilbert–Tan
+ * iteration that computes it stops at 32 steps: a set it has not closed by then, or an empty one,
+ * is refused the same way. Design it at
  * initialization, since constant-evaluated it exceeds GCC's default -fconstexpr-ops-limit.
  *
  * The set's rows are hard and the target is the steady state of r[0], so the QP is feasible only
@@ -2204,7 +2210,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * trails as options, at most one of each kind, in any order: the hard limits on u and on Δu (none:
  * unbounded, and no Δu rows), the limits on the outputs and on the states, the outputs r holds
  * (none: a regulator, which takes no r), the terminal ingredient (none: the DARE cost) and the QP
- * budget (none: the default, 10·(NZ + 1 + NI + 1)).
+ * budget (none: the default, 10·(NZ + 1 + NI + 1)). A disturbance model, an OutputDelay and an
+ * InnovationRecord need a filter (a KalmanNoise, ObserverPoles or an ObserverGain): without one
+ * they do not compile.
  *
  * Outputs. The QP predicts and weighs every output of the plant, the rows of C, and bounds the
  * ones an OutputLimits lists: Qy is NY × NY and an OutputLimits index is a row of C. On the
@@ -2341,10 +2349,11 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * metres at micrometre precision).
  *
  * Fails (success = false) if the plant is not discrete (DesignStatus::invalid_sample_time; use
- * the overload with the sample time), an output the QP weighs or bounds has feedthrough, the slack
- * penalty is non-positive, the terminal cost's DARE fails, the Hessian is not positive definite,
- * the unconstrained loop is not Schur stable (not_stabilizable), or the filter or the target is
- * refused.
+ * the overload with the sample time), an entry of the plant is not finite (bad_weights), an
+ * output the QP weighs or bounds has feedthrough (bad_weights), the slack penalty is not finite
+ * and positive (bad_weights), the terminal cost's DARE fails, the Hessian is not positive definite
+ * (singular), the unconstrained loop is not Schur stable (not_stabilizable), or the filter or the
+ * target is refused.
  *
  * @note Compare with MATLAB®'s mpc(plant, Ts, p, m) — p = NP, m = NC — with its built-in
  *       estimator (setindist / setoutdist, getEstimator) and mpcmove(mpcobj, xc, ym, r).
@@ -2358,8 +2367,8 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
  *
- * @tparam NP     Prediction horizon (steps)
- * @tparam NC     Control horizon (moves, NC ≤ NP; NC = NP with an InvariantSet)
+ * @tparam NP     Prediction horizon (steps, NP ≥ 1; 0 does not compile)
+ * @tparam NC     Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
  * @param sys      Discrete-time plant (Ts > 0); C its outputs, D = 0 on those the QP weighs or bounds
  * @param weights  Cost weights on every output of the plant, per prediction step (default: Qy = I, RΔu = I)
  * @param opts     In any order: InputLimits{.lower, .upper} and InputRateLimits{.lower, .upper}, the
@@ -2409,8 +2418,8 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  * Refused with DesignStatus::invalid_sample_time when @p plant is already discrete or @p Ts is
  * not finite and positive, and as the discrete form is otherwise.
  *
- * @tparam NP     Prediction horizon (steps)
- * @tparam NC     Control horizon (moves, NC ≤ NP; NC = NP with an InvariantSet)
+ * @tparam NP     Prediction horizon (steps, NP ≥ 1; 0 does not compile)
+ * @tparam NC     Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  * @see state_feedback(plant, Ts, …) for the same discretization of an LQ cost
  *
@@ -3609,7 +3618,7 @@ class MPC : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, E
     using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>;
 
 public:
-    using Reference = Core::Reference;       ///< r: held, or a Preview
+    using Reference = Core::Reference;       ///< r: held (a ColVec, one value per held output in braces, or a scalar for one), or a Preview of the NP steps
     using Preview = Core::Preview;           ///< The reference at steps 1 … NP
     using InputPreview = Core::InputPreview; ///< The input target per move
     using InputTarget = Core::InputTarget;   ///< The input target: held, braced, scalar or per move
@@ -3623,7 +3632,7 @@ public:
 
     constexpr MPC() = default;
 
-    /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. */
+    /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. The result is in the runtime's scalar: `MPC law{res.as<float>()};`. */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
     constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result) : Core(result) {}

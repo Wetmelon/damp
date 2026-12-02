@@ -57,9 +57,9 @@ namespace damp {
  * | control([r,] [x_ref, u_ref,] d), step([r,] [x_ref, u_ref,] d, m) | each form under the measured disturbance d, after the reference and its feedforward | a MeasuredDisturbance (NM > 0), in place of the forms without d |
  * | track(u, …) | in place of each step while another source drives the plant: step's arguments with the input applied first | beside each step |
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
- * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time | always |
- * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K | always |
- * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T> |
+ * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time, false and nothing changed for an end NaN or ±Inf, a lower end above its upper one or a demand limit this law cannot hold, and on a ::Tunable for a limit its design left out | limits() always; set_limits but on a Law<kRes, T> |
+ * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K, dense, by value | always |
+ * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included; false and nothing changed for a failed or continuous result, a K on a law that is not valid(), an entry that is not finite, a tracking time negative or not finite, an unwind that cannot be formed, and on a ::Tunable a nonzero where its design has an exact 0 | always but on a Law<kRes, T> |
  * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
  * | applied() | the input the next predict uses: the last command, or back_calculate's after it (no last_command(): no tick reads the command once applied() holds it) | the law keeps it: integrators, a filter or delay states |
  * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
@@ -83,8 +83,8 @@ namespace damp {
  * (conditional integration, or back-calculation with a tracking_time) and moves the filter and the
  * delay states on the clamped command, so a clamp is not taken for a disturbance;
  * back_calculate(u_sat) before it reports a stage that clamps after the law. A failed or
- * continuous design does not compile when constant-evaluated; at run time valid() is false and
- * control returns 0.
+ * continuous design does not compile when constant-evaluated (the error names its status, a
+ * continuous one's invalid_sample_time); at run time valid() is false and control returns 0.
  *
  * With integral action, xi integrates r − Ci·y: on the measured state Ci·C·x, through a filter the
  * last update's reading; the law is u = u* − K·[x̂ − x*; xi]. With a disturbance model the filter is

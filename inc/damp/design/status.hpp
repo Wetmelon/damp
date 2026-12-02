@@ -34,13 +34,13 @@ namespace design {
 enum class DesignStatus : uint8_t {
     ok = 0,              ///< This design's checks passed (not a robustness certificate)
     not_stabilizable,    ///< (A, B) fails PBH, or the closed-loop poles fail this design's Hurwitz/Schur test
-    not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual)
+    not_detectable,      ///< (A, C) cannot be detected (estimator designs, through the dual), or a disturbance model's augmented [x; d] cannot
     not_converged,       ///< Iteration cap reached, the Schur form did not isolate the stable subspace, or the result overflowed the range of T (a discretization whose unstable mode grows past it within one period)
-    singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance
+    singular,            ///< Plant or numerics singular: rank-deficient B, R + BᵀSB, innovation covariance, a target with no unique steady state
     bad_weights,         ///< Design inputs inconsistent: Q / R not symmetric, Q not PSD, R not PD, cross term not PSD, a mode on the stability boundary Q does not weight, Q_integral not PD with integral action, an output index outside [0, NY), a model or noise entry that is not finite
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
-    invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth
+    invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth; a limit that is not a box
 };
 
 } // namespace design

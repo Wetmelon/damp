@@ -15,7 +15,8 @@
  * The model is what you know of the plant: a first-order-plus-dead-time fit (FOPDT), a relay
  * test's ultimate point (Ultimate), or a continuous StateSpace or TransferFunction. The rule turns
  * it into gains, and Ts deploys them. In place of the model and the rule, gains you already have:
- * Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}.
+ * Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}. The scalar is the model's, or the gains',
+ * and Ts converts to it.
  *
  * | Rule | Models | What it does |
  * | --- | --- | --- |
@@ -40,8 +41,9 @@
  *
  * Every design reports through PIDResult::success and status, with zero gains when it fails:
  * invalid_sample_time for a Ts that is not finite and positive or a discrete StateSpace, and
- * invalid_parameter for a model, rule or option number outside its domain; LoopShape and the
- * placements add singular, not_placeable and not_stabilizable.
+ * invalid_parameter for a model, rule or option number outside its domain, a gain that is not
+ * finite, or one whose per-tick coefficient (Kᵢ·Ts, K_d/(Ts + T_f), 1/T_t) overflows; LoopShape
+ * and the placements add singular, not_placeable and not_stabilizable.
  */
 
 #include "damp/backend.hpp"
@@ -706,7 +708,8 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  * As the state-space form: LoopShape on any proper transfer function with a pole (its
  * controllable realization), PolePlacement on `{.num = {b₀}, .den = {a₁, a₀}}` or
  * `{.num = {b₀}, .den = {a₂, a₁, a₀}}`, Poles on the first. A transfer function has no sample time:
- * it is read as continuous.
+ * it is read as continuous. A leading denominator coefficient of 0 (den[0] = 0) is refused with
+ * invalid_parameter.
  *
  * @code
  * constexpr double kTs = 1e-3;
