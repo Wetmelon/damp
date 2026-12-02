@@ -760,7 +760,7 @@ m is the plant state (with its input-delay states) on a measured-state law, y th
 
 - Ticks: `update(m)`, `predict()`, `back_calculate(u_sat, u_ff = {})`. `step` is predict, update, control. `track` is void and solves the law's memory so that `control` here returns u.
 - Limits: `limits()`, `set_limits(lim)` (false, nothing changed, for a box that is not one or an invalid demand limit; a `constexpr` design's `Law` refuses another demand limit).
-- State: `last_command()`, `applied()` (with integrators, a filter or an `InputDelay`), `state_estimate()` (filter), `disturbance_estimate()` (disturbance model option), `tracking_time()` (with integrators), `getK()` (by value), `valid()`, `reset()`; public members `estimator`, `integral`, `K`, `target`.
+- State: `applied()` (with integrators, a filter or an `InputDelay`: the last command, or `back_calculate`'s after it; no `last_command()`, which no tick reads), `state_estimate()` (filter), `disturbance_estimate()` (disturbance model option), `tracking_time()` (with integrators), `getK()` (by value), `valid()`, `reset()`; public members `estimator`, `integral`, `K`, `target`.
 - Gains: `gains()`; `[[nodiscard]] bool set_gains(K)` (recomputes the integrators' unwind map from K) and `set_gains(res)` (a redesign of the same shape, its filter and tracking time included); false, nothing changed, for a failed design, a non-finite entry, a tracking time below 0 or not finite, an unwind map that cannot be formed, or on a `::Tunable` a nonzero where the design has an exact 0. The `Law` has no `set_gains`.
 - `Law<kRes, T>` of a `constexpr` design: K, the integral maps, the target's maps and the demand terms hold only their nonzeros, as constants; `::Tunable` holds them as members; `::Dense` is this `StateFeedback` with dense members.
 
@@ -886,7 +886,7 @@ r is a `ColVec`, a scalar with one reference, or a `Preview` of NP of them; m is
 - Ticks: `update(m)`, `predict()`, `back_calculate(u_sat, u_ff = {})`. `track` sets u_prev = u and solves no QP.
 - Limits: `limits()`, `set_limits(lim)` (with an `InvariantSet`, refuses a change of the boxes the set was built for).
 - Input target: `set_input_target(u_t)` (a `ColVec`, a scalar, or an `InputPreview` of NC), `clear_input_target()`, `input_target()`, `input_target_preview()`.
-- State: `last_command()`, `applied()`, `last_status()`, `last_iterations()`, `last_slack()`, `last_cost()`, `qp_solver()`, `state_estimate()` (filter), `disturbance_estimate()`, public `estimator`, `valid()`, `reset()`.
+- State: `applied()` (the last command, or `back_calculate`'s after it; no `last_command()`), `last_status()`, `last_iterations()`, `last_slack()`, `last_cost()`, `qp_solver()`, `state_estimate()` (filter), `disturbance_estimate()`, public `estimator`, `valid()`, `reset()`.
 
 ---
 

@@ -158,8 +158,8 @@ struct HeldGains {
  * command hands over from, while the filter, the delay states and the move limit take the u the
  * plant received. There is no mode: the law tracks for as long as the caller calls track, and the
  * first step after it hands over. track adds no storage and no work to step. It runs the law once
- * (twice with integrators, the second at the preloaded ξ), so last_command() is the law's own
- * command at this state, u's mismatch with it the bump a handover without a preload would make. A
+ * (twice with integrators, the second at the preloaded ξ): the law's own command at this state is
+ * what it returns, u's mismatch with it the bump a handover without a preload would make. A
  * law ticked update → control → write → back_calculate → predict calls predict() once after the
  * last track, as step does at its start.
  *
@@ -257,8 +257,8 @@ struct StateFeedbackCore {
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
     static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                                     ///< A steady-state target: for r, or under a measured d
-    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                                       ///< The law keeps its command and the applied input
-    using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NI > 0) || (NDU > 0)>, detail::NoAppliedRecord>; ///< The last command and the input applied, the feedforward where the integrators or the move read it
+    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                                       ///< The law keeps the applied input
+    using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NI > 0) || (NDU > 0)>, detail::NoAppliedRecord>; ///< The input applied, the feedforward where the integrators or the move read it
 
     using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
     using CiStore = Store::template Ci<NI, NM, T>;                       ///< The integrated outputs' store
@@ -587,13 +587,6 @@ public:
     }
 
     // ---- state ---------------------------------------------------------------------------
-
-    /** @brief The command the last control returned: the input a predict without back_calculate uses. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& last_command() const
-        requires kRecord
-    {
-        return applied_.command;
-    }
 
     /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it. */
     [[nodiscard]] constexpr const ColVec<NU, T>& applied() const

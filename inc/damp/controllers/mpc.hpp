@@ -2982,8 +2982,8 @@ public:
      * held as the plant received it, for the filter: the QP's u rows pull the plan back inside, and
      * the safety clamp returns a command in the box whatever the solve. No QP is solved while
      * tracking: the solver's warm start stays as the last solve left it (a cached factor of H and
-     * that solve's active set, a hint that costs iterations, never correctness), and last_status(),
-     * last_command() and the input target are the last control's. qp_solver().reset() drops the
+     * that solve's active set, a hint that costs iterations, never correctness), and last_status()
+     * and the input target are the last control's. qp_solver().reset() drops the
      * hint, and the factor with it.
      */
     constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
@@ -3078,8 +3078,6 @@ public:
 
     /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it. */
     [[nodiscard]] constexpr const ColVec<NU, T>& applied() const { return applied_.applied; }
-    /** @brief The command the last control returned: the input a predict without back_calculate holds. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& last_command() const { return applied_.command; }
     /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it). */
     [[nodiscard]] constexpr const ColVec<NU, T>& input_target() const { return u_target_[0]; }
     /** @brief The input target of every move over the control horizon, as input_target(). */
@@ -3510,7 +3508,7 @@ private:
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};               ///< The target's outputs per unit reference (0 < NH < NY)
     [[no_unique_address]] HeldMeasured   measured_{};          ///< The measured disturbance the last control took, for the filter's next predict (with a filter and ND > 0)
-    detail::AppliedRecord<NU, T>         applied_{};           ///< The last command, and the held input (the base of Δu)
+    detail::AppliedRecord<NU, T>         applied_{};           ///< The held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true}; ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
     design::QPStatus                     last_status_{design::QPStatus::Success};
@@ -3801,7 +3799,6 @@ public:
     using Core::estimator;
     using Core::input_target;
     using Core::input_target_preview;
-    using Core::last_command;
     using Core::last_cost;
     using Core::last_iterations;
     using Core::last_slack;

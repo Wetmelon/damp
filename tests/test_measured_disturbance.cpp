@@ -255,7 +255,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(law.disturbance_estimate()(0) == doctest::Approx(w_unmeasured).epsilon(1e-7));
         CHECK(blind.disturbance_estimate()(0) == doctest::Approx(w_measured + w_unmeasured).epsilon(1e-7));
-        CHECK(law.last_command()(0) == doctest::Approx(blind.last_command()(0)).epsilon(1e-7)); // the same steady input
+        CHECK(law.applied()(0) == doctest::Approx(blind.applied()(0)).epsilon(1e-7)); // the same steady input
     }
 
     TEST_CASE("an MPC with a KalmanNoise and a measured d, refused before, settles where the measured-state MPC does") {
@@ -503,20 +503,21 @@ TEST_SUITE("MeasuredDisturbance") {
         //! are those without Δu rows (2992, 3184 and 3504 with them, before InputRateLimits), and the
         //! results' hold their limits as one StateFeedbackLimits, with a two-byte empty box for each
         //! limit the law lacks (144 and 752 before); the filter holds its error poles (776 before). A
-        //! law's record of its command keeps no flag (8 bytes with its padding).
+        //! law's record of its command keeps no flag (8 bytes with its padding), and holds the input
+        //! applied alone, not the command beside it (8 bytes less).
         if constexpr (sizeof(size_t) == 8) {
             CHECK(sizeof(LQR{lqr}) == 88);
             CHECK(sizeof(LQR{lqr.as<float>()}) == 48);
             CHECK(sizeof(LQR{lqrt}) == 120);
-            CHECK(sizeof(LQI{lqi}) == 280);
-            CHECK(sizeof(LQG{lqg}) == 280);
-            CHECK(sizeof(LQG{lqgt}) == 312);
-            CHECK(sizeof(LQGI{lqgi}) == 472);
-            CHECK(sizeof(OFLQG{oflqg}) == 480);
+            CHECK(sizeof(LQI{lqi}) == 272);
+            CHECK(sizeof(LQG{lqg}) == 272);
+            CHECK(sizeof(LQG{lqgt}) == 304);
+            CHECK(sizeof(LQGI{lqgi}) == 464);
+            CHECK(sizeof(OFLQG{oflqg}) == 472);
             CHECK(sizeof(OFLQG{oflqg.as<float>()}) == 248);
-            CHECK(sizeof(MPC{mpc}) == 2360); // one output held, TrackedOutputs{{1}}: 2368 holding both
-            CHECK(sizeof(MPC{mpcm}) == 2488);
-            CHECK(sizeof(OFMPC{ofmpc}) == 2816);
+            CHECK(sizeof(MPC{mpc}) == 2352); // one output held, TrackedOutputs{{1}}: 2360 holding both
+            CHECK(sizeof(MPC{mpcm}) == 2480);
+            CHECK(sizeof(OFMPC{ofmpc}) == 2808);
             CHECK(sizeof(oflqg) == 824);
             CHECK(sizeof(lqr) == 160);
         }
@@ -607,7 +608,7 @@ TEST_SUITE("MeasuredDisturbance") {
         }
         const auto p = target.equilibrium(ColVec{0.7}, ColVec<2>{law.disturbance_estimate()(0), 0.4});
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
-        CHECK(law.last_command()(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(law.applied()(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
     }
 
     TEST_CASE("steady_state_target with an InputDelay: the laws' target on the delayed model, d on the plant, not the delay states") {
