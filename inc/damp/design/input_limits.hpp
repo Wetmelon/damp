@@ -115,6 +115,32 @@ struct InputRateLimits {
 };
 
 /**
+ * @struct DisturbanceLimits
+ * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units: among
+ *        design::dob's and design::classical_dob's options
+ *
+ * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
+ * fault, a bad model) does not wind d̂ up, nor the compensation with it. Not part of the tuning:
+ * the observer's gain is the same with or without them, so they are an option. The ends are
+ * written flat, one entry per disturbance state, as an InputLimits' are per input:
+ * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
+ *
+ * | Design | What the limits are |
+ * | --- | --- |
+ * | design::dob, design::classical_dob (one disturbance) | d̂ is clamped into them after each update; DOBLimits::disturbance at run time |
+ *
+ * Left out, d̂ is unbounded. Every design refuses an end that is NaN or ±Inf, or a lower end above
+ * its upper one, with DesignStatus::invalid_parameter.
+ */
+template<size_t ND = 1, typename T = double>
+struct DisturbanceLimits {
+    static constexpr size_t disturbances = ND;       ///< The disturbance states it bounds
+    using option_kind = kind::DisturbanceLimits;     ///< Its kind of design option
+    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< The lowest estimate per disturbance state (left out: unbounded, detail::end_left_out)
+    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< The highest estimate per disturbance state (left out: unbounded, detail::end_left_out)
+};
+
+/**
  * @brief The limits an LQ law takes at run time: u, its move, the integrators ξ, what the outer
  *        terms ask of a state and the disturbance estimate d̂, in physical units. A field left out
  *        is unbounded (the demand limit off), and one the law does not have is empty.
