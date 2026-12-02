@@ -80,6 +80,7 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/systems/transfer_function.hpp"
+#include "damp/toolbox/bounds.hpp"
 
 // Arduino.h defines PI as a macro, which would rewrite PIDMode::PI: set aside for this header.
 #pragma push_macro("PI")
@@ -357,13 +358,13 @@ class SmithPredictor {
 
     /** @brief Push @p u as the newest command and step both models on it. */
     constexpr void advance(T u) {
-        head_ = ::damp::detail::ring_next(head_, N);
+        head_ = detail::ring_next(head_, N);
         ring_[head_] = u;
         y_hat_ = (k_.a * y_hat_) + (k_.b * u);
-        T delayed = (k_.a * y_delayed_) + (k_.b_fresh * ring_[::damp::detail::ring_back(head_, k_.delay_samples, N)]);
+        T delayed = (k_.a * y_delayed_) + (k_.b_fresh * ring_[detail::ring_back(head_, k_.delay_samples, N)]);
         if constexpr (GainSet::stale) { // a delay of whole samples on a `constexpr` design's Law: no term
             if (k_.delay_samples < N) {
-                delayed += k_.b_stale * ring_[::damp::detail::ring_back(head_, k_.delay_samples + 1, N)];
+                delayed += k_.b_stale * ring_[detail::ring_back(head_, k_.delay_samples + 1, N)];
             }
         }
         y_delayed_ = delayed;

@@ -697,8 +697,6 @@ template<typename T>
     return tuned(r);
 }
 
-using ::damp::detail::one_minus_exp_neg_over_x;
-
 /**
  * @brief 1 − z for z = e^{s·Ts}, without the cancellation of 1 − e^{σ} near z = 1:
  *        (1 − e^{σ}) + 2e^{σ}sin²(ω/2) − j·e^{σ}sin ω, σ + jω = s·Ts
@@ -839,7 +837,7 @@ template<size_t NX, typename T, size_t NW, size_t NV>
         return {.status = DesignStatus::invalid_parameter};
     }
     const auto tf = ::damp::ss2tf(plant);
-    const auto scale = ::damp::detail::leverrier_num_scale(plant);
+    const auto scale = leverrier_num_scale(plant);
     const T    tol = damp::sqrt(eps<T>());
     for (size_t j = 1; j < NX; ++j) {
         if (damp::abs(tf.num[j]) > (tol * scale[j])) {

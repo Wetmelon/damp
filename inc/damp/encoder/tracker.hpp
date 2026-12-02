@@ -86,10 +86,9 @@ struct [[nodiscard]] EncoderTrackerResult {
     }
 };
 
-namespace detail {
+} // namespace design
 
-/** @brief The options design::encoder_tracker takes: the state it starts from, and whether position() interpolates. */
-using encoder_tracker_options = option_set<kind::InitialEstimate, kind::InterpolatePosition>;
+namespace detail {
 
 /**
  * @brief Whether the loop at ω_bw is Schur stable with a reading every @p Ts: x = ω_bw·Ts below
@@ -104,6 +103,18 @@ template<typename T>
     const T x = bandwidth * Ts;
     return damp::finite_positive(x) && ((T{4} - (T{4} * x)) - (x * x)) > T{0};
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The loop's stability under the designs' own detail: design::encoder_tracker certifies it as the tracker's set_gains does. */
+namespace detail {
+
+using ::damp::detail::tracker_loop_stable;
+
+/** @brief The options design::encoder_tracker takes: the state it starts from, and whether position() interpolates. */
+using encoder_tracker_options = option_set<kind::InitialEstimate, kind::InterpolatePosition>;
 
 } // namespace detail
 
@@ -226,7 +237,7 @@ public:
      *         would refuse at the design's Ts
      */
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec) {
-        if (!valid_ || !damp::finite_positive(spec.bandwidth) || !design::detail::tracker_loop_stable(spec.bandwidth, Ts_)) {
+        if (!valid_ || !damp::finite_positive(spec.bandwidth) || !detail::tracker_loop_stable(spec.bandwidth, Ts_)) {
             return false;
         }
         gains_ = spec;

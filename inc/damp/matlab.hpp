@@ -632,7 +632,7 @@ template<size_t N, typename T>
  * @note Compare with MATLAB®'s [A,B,C,D] = linmod(model, x, u). MATLAB®'s several
  *       outputs are one design::LinearizationResult here.
  */
-template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = ::damp::detail::measurement_outputs<H, NX, NU, T>()>
+template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = design::detail::measurement_outputs<H, NX, NU, T>()>
 [[nodiscard]] constexpr design::LinearizationResult<NX, NU, NY, T> linmod(
     const F&             dynamics,
     const H&             output,

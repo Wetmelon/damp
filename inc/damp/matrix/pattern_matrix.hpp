@@ -30,7 +30,7 @@ namespace detail {
 /** @brief Whether a block fits inside a pattern. One that does not is no constant expression at compile time; at run time the pattern is left as it is. */
 [[nodiscard]] constexpr bool pattern_block_inside(size_t r0, size_t c0, size_t nr, size_t nc, size_t rows, size_t cols) {
     if (r0 > rows || nr > rows - r0 || c0 > cols || nc > cols - c0) {
-        ::damp::detail::refuse_initializer_overflow();
+        detail::refuse_initializer_overflow();
         return false;
     }
     return true;

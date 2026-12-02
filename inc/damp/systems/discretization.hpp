@@ -917,6 +917,16 @@ template<size_t NID, size_t NOD, size_t NX, size_t NU, size_t NY, typename T, si
 
 } // namespace detail
 
+/** @brief The delayed designs read each channel's delay and sample a model as discretize does. */
+namespace design::detail {
+
+using ::damp::detail::channel_delay_splits;
+using ::damp::detail::channel_delays;
+using ::damp::detail::channel_seconds;
+using ::damp::detail::discretize_zoh_impl;
+
+} // namespace design::detail
+
 /**
  * @brief Discretize with an input delay of up to N samples: NX + N·NU states, whatever the delay.
  *

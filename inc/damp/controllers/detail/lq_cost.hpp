@@ -19,7 +19,7 @@
 #include "damp/math/math.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
-#include "damp/systems/discretization.hpp"
+#include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
@@ -144,13 +144,13 @@ template<size_t NX, size_t NU, typename T, size_t NI>
  */
 template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size_t NV, size_t NZ>
 [[nodiscard]] constexpr damp::optional<LQRCost<NZ + NI, NU, T>> delayed_cost(
-    const StateSpace<NX, NU, NY, T, NW, NV>&              sys,   // continuous
-    const StateSpace<NZ, NU, NY, T, NW, NV>&              model, // discretize(sys, Ts, InputDelay<N>{θ})
-    const damp::array<::damp::detail::DelaySplit<T>, NU>& inputs,
-    const Matrix<NI, NY, T>&                              Ci,
-    const LQRWeights<NX, NU, T>&                          w,
-    const Matrix<NI, NI, T>&                              Qi, // the integrators' cost
-    T                                                     Ts
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,   // continuous
+    const StateSpace<NZ, NU, NY, T, NW, NV>& model, // discretize(sys, Ts, InputDelay<N>{θ})
+    const damp::array<DelaySplit<T>, NU>&    inputs,
+    const Matrix<NI, NY, T>&                 Ci,
+    const LQRWeights<NX, NU, T>&             w,
+    const Matrix<NI, NI, T>&                 Qi, // the integrators' cost
+    T                                        Ts
 ) {
     constexpr size_t NL = NZ + NI;      // the law's state [z; ξ]
     constexpr size_t NQ = NL + NU;      // and the command
@@ -223,7 +223,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
                 M(NE + NU + i, NL + j) = CiD(i, j);
             }
         }
-        const auto W = ::damp::detail::van_loan_integral(A_aug, S, h);
+        const auto W = van_loan_integral(A_aug, S, h);
         const auto E = mat::expm(Matrix<NA, NA, T>(A_aug * h));
         if (!W || !E) {
             return damp::nullopt;

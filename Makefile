@@ -13,7 +13,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
-        refs docs doxygen-style-check option-table option-table-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
+        refs docs doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
         clangdb tidy iwyu fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ endef
 # Full build = tests, examples (built and run) and the embedded/freestanding
 # contract checks, all in the tup DAG. Not the clang build of the tests (clang-tests/),
 # which only make clang-tests builds.
-all: format build doxygen-style-check option-table-check
+all: format build doxygen-style-check option-table-check detail-namespace-check
 	$(run_tests)
 
 build: format compiledb
@@ -151,6 +151,12 @@ option-table-check:
 option-table:
 	@$(PYTHON) tools/option_table.py --write
 
+# Every internal in the detail of the side that calls it (AGENTS.md, `detail` namespaces): no
+# ::damp::detail:: in the designs (or mat, sim, ...) but the using-declarations that name a shared
+# helper there, and no design::detail:: in the runtimes.
+detail-namespace-check:
+	@$(PYTHON) tools/detail_namespace_check.py
+
 # Regenerate REFERENCE*.md and fail if the committed copies are stale. For main: a PR
 # leaves REFERENCE*.md alone, so a stacked PR doesn't conflict on them.
 reference-check: refs
@@ -170,7 +176,7 @@ nostd-check:
 	@$(TUP) checks/build/nostd.ok
 
 # Lean gate: no formatting, no examples, no boards. Needs `tup init` on a fresh clone.
-ci: doxygen-style-check option-table-check
+ci: doxygen-style-check option-table-check detail-namespace-check
 	@$(TUP) tests checks/build/embedded.ok checks/build/freestanding.ok checks/build/workbench.ok checks/build/nostd.ok
 	$(run_tests)
 	@$(MAKE) --no-print-directory target-smoke

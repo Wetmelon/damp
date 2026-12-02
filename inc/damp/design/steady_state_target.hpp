@@ -694,9 +694,9 @@ struct SteadyStateTarget {
         requires(NM > 0 && NM < ND)
     constexpr void anchor(Estimator& estimator, const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
         const auto               d_hat = estimator.disturbance_estimate();
-        const auto               p = equilibrium(r, ::damp::detail::stacked(d_hat, d));
-        const ColVec<NU + NM, T> u_a = ::damp::detail::stacked(ColVec<NU, T>(p.u + u_ref), d);
-        estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, ::damp::detail::stacked(u_ref, ColVec<NM, T>{}));
+        const auto               p = equilibrium(r, detail::stacked(d_hat, d));
+        const ColVec<NU + NM, T> u_a = detail::stacked(ColVec<NU, T>(p.u + u_ref), d);
+        estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, detail::stacked(u_ref, ColVec<NM, T>{}));
     }
 };
 

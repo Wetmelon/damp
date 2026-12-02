@@ -304,7 +304,7 @@ public:
      */
     template<typename U>
     [[nodiscard]] constexpr ActionGovernor<NU, NI, U> as() const {
-        return ActionGovernor<NU, NI, U>{A_.template as<U>(), design::detail::convert_bounds<U>(b_)};
+        return ActionGovernor<NU, NI, U>{A_.template as<U>(), detail::convert_bounds<U>(b_)};
     }
 
 private:

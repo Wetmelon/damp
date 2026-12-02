@@ -35,8 +35,6 @@ namespace damp {
 namespace design {
 namespace detail {
 
-using ::damp::detail::integrator_unwind;
-
 /** @brief The gain on the law's state. */
 template<typename Result, size_t NK, size_t NU, typename T>
 [[nodiscard]] constexpr Result with_gain(Result out, const LQRResult<NK, NU, T>& lq) {
@@ -127,7 +125,7 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
         return refused<Result>(m.status);
     }
     const auto& model = m.law;
-    const auto  inputs = ::damp::detail::channel_delay_splits<NU>(delay.seconds, Ts, N); // as discretize accepted them
+    const auto  inputs = channel_delay_splits<NU>(delay.seconds, Ts, N); // as discretize accepted them
     const auto  cost = inputs ? delayed_cost(sys, model, *inputs, Ci, w, integ.Q, Ts) : damp::nullopt;
     if (!cost) {
         return refused<Result>(DesignStatus::bad_weights); // a non-finite weight on the sampled plant

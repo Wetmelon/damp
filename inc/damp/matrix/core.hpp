@@ -279,6 +279,18 @@ template<size_t Rows, size_t Cols, typename F>
 } // namespace detail
 
 /**
+ * @brief The scaled norm, the binary exponent and the Unfilled tag under the matrix functions' own
+ *        detail: mat's decompositions scale by them, and build their results, as Matrix does.
+ */
+namespace mat::detail {
+
+using ::damp::detail::binary_exponent;
+using ::damp::detail::scaled_norm2;
+using ::damp::detail::unfilled;
+
+} // namespace mat::detail
+
+/**
  * @ingroup linear_algebra
  * @brief Fixed-size, stack-allocated matrix for linear algebra operations
  *

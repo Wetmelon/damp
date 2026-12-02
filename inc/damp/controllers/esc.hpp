@@ -39,6 +39,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/esc_gains.hpp"
+#include "damp/controllers/detail/siso_command.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
@@ -199,7 +200,6 @@ struct [[nodiscard]] ESCResult {
 };
 
 namespace detail {
-using ::damp::detail::esc_gain_set;
 
 /**
  * @brief The options design::esc and design::esc_mppt take. An InputRateLimits is refused with its

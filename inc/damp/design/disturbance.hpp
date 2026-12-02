@@ -27,6 +27,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -481,7 +482,7 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
             // plant.A has already been sampled, so the exponential fails only on a non-finite B_d; it is
             // carried into Bd, which every design refuses with bad_weights (finite_channels; the
             // target's measured and held channels).
-            const auto d = ::damp::detail::discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
+            const auto d = discretize_zoh_impl(StateSpace<NX, ND, 1, T>{.A = plant.A, .B = spec.Bd}, Ts);
             out.Bd.template block<NX, ND>(0, 0) = d ? d->B : spec.Bd;
         } else {
             out.Bd.template block<NX, ND>(0, 0) = spec.Bd;
@@ -563,6 +564,59 @@ template<size_t NWK, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, si
     aug.C.template block<NY, NXE>(0, 0) = model.C;
     aug.C.template block<NY, ND>(0, NXE) = Cd;
     return aug;
+}
+
+/** @brief A filter's model on [x; d] before its noise, and what it is built from (augmented_filter_model). */
+template<size_t NX, size_t NXE, size_t NU, size_t NY, size_t ND, typename T, size_t NW, size_t NV, size_t NWK>
+struct AugmentedFilterModel {
+    StateSpace<NXE + ND, NU, NY, T, NWK, NV> law{};                    ///< The plant, its delay states, then d, with G on it
+    StateSpace<NXE, NU, NY, T, NW, NV>       plant{};                  ///< The model before d: the plant and its delay states (sampled_model)
+    DisturbanceChannels<NX, NXE, NY, ND, T>  given{};                  ///< d's channels as the disturbance model gives them
+    DisturbanceChannels<NX, NXE, NY, ND, T>  channels{};               ///< As they reach the readings, a late one's as d was when it was taken
+    DesignStatus                             status{DesignStatus::ok}; ///< ok, or why the plant, Ts, the delay or a channel was refused
+};
+
+/**
+ * @brief The filter's model a disturbance model @p spec adds to @p sys, before its noise: the plant
+ *        in its own time domain (@p D plant) or sampled at @p Ts, with the delay states of
+ *        @p delay, then d's states, d reaching a late reading as it was when the reading was taken
+ *        (on_late_readings). G is the plant's with I on d in the plant's domain, and I on every
+ *        state sampled, where the process noise is one period of the continuous noise.
+ *
+ * The one builder of the model on [x; d]: kalman_design adds the noise to it
+ * (disturbance_filter_model), and the placed and given filters place or check a gain on it
+ * (placed_filter_model), so the three estimate on one model.
+ *
+ * @return The model and what it is built from; status sampled_model()'s refusal of the plant, Ts or
+ *         the delay, else bad_weights for a channel that is not finite (a CustomDisturbance's B_d
+ *         or C_d), before anything reads it
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay>
+[[nodiscard]] constexpr auto augmented_filter_model(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Delay& delay) {
+    constexpr size_t                                          NXE = NX + delay_states<Delay, NU, NY>;
+    constexpr size_t                                          ND = disturbance_states<Spec, NU, NY, NW>;
+    constexpr size_t                                          NWK = (D == Domain::plant) ? (NW + ND) : (NXE + ND);
+    AugmentedFilterModel<NX, NXE, NU, NY, ND, T, NW, NV, NWK> out{};
+    const auto                                                m = sampled_model(sys, Ts, D, delay);
+    out.status = m.status;
+    if (m.status != DesignStatus::ok) {
+        return out;
+    }
+    out.plant = m.law;
+    out.given = disturbance_channels(spec, sys, m.law, Ts);
+    out.channels = on_late_readings(spec, out.given, sys, Ts, delay);
+    if (!finite_channels(out.given) || !finite_channels(out.channels)) {
+        out.status = DesignStatus::bad_weights;
+        return out;
+    }
+    out.law = disturbance_augment<NWK>(m.law, out.channels.Bd, out.channels.Cd, (D == Domain::plant) ? sys.Ts : Ts);
+    if constexpr (D == Domain::plant) {
+        out.law.G.template block<NXE, NW>(0, 0) = m.law.G; // the plant's noise inputs, then d's walk
+        out.law.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
+    } else {
+        out.law.G = Matrix<NXE + ND, NXE + ND, T>::identity(); // on every state: the noise is one period of the continuous noise
+    }
+    return out;
 }
 
 } // namespace detail

@@ -644,6 +644,13 @@ template<size_t NX, typename T, size_t NW, size_t NV>
 
 } // namespace detail
 
+/** @brief The Leverrier numerator's scale under the designs' own detail: design::pid reads a plant's numerator against it. */
+namespace design::detail {
+
+using ::damp::detail::leverrier_num_scale;
+
+} // namespace design::detail
+
 /**
  * @brief SISO state-space → ZPK conversion result with runtime zero count
  *

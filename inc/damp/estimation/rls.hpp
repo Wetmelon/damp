@@ -108,10 +108,9 @@ struct RlsLimits {
     }
 };
 
-namespace detail {
+} // namespace design
 
-/** @brief The options design::rls takes: the box it projects its estimate into and the estimate it starts from. */
-using rls_options = option_set<kind::ParameterLimits, kind::InitialEstimate>;
+namespace detail {
 
 /**
  * @brief λ = e^{−Ts/τ}, the weight an update at period @p Ts gives the past, for a memory @p memory:
@@ -133,13 +132,26 @@ template<typename T>
  * overflows the covariance, is refused.
  */
 template<typename T>
-[[nodiscard]] constexpr bool rls_tuning_valid(const RlsGains<T>& gains, T Ts, size_t parameters) {
+[[nodiscard]] constexpr bool rls_tuning_valid(const design::RlsGains<T>& gains, T Ts, size_t parameters) {
     if (!damp::finite_positive(gains.memory) || !damp::finite_positive(gains.p0) || !damp::finite_positive(Ts)) {
         return false;
     }
     const T lambda = forgetting_factor(gains.memory, Ts);
     return damp::finite_positive(lambda) && damp::isfinite((static_cast<T>(parameters) * gains.p0) / lambda);
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The tuning's checks under the designs' own detail: design::rls refuses a tuning, and forms λ, as the estimator's set_gains does. */
+namespace detail {
+
+using ::damp::detail::forgetting_factor;
+using ::damp::detail::rls_tuning_valid;
+
+/** @brief The options design::rls takes: the box it projects its estimate into and the estimate it starts from. */
+using rls_options = option_set<kind::ParameterLimits, kind::InitialEstimate>;
 
 } // namespace detail
 
@@ -445,11 +457,11 @@ public:
      * p₀ design::rls would refuse.
      */
     [[nodiscard]] constexpr bool set_gains(const design::RlsGains<scalar_type>& g) {
-        if (!valid_ || !design::detail::rls_tuning_valid(g, Ts_, NP)) {
+        if (!valid_ || !detail::rls_tuning_valid(g, Ts_, NP)) {
             return false;
         }
         gains_ = g;
-        lambda_ = design::detail::forgetting_factor(g.memory, Ts_);
+        lambda_ = detail::forgetting_factor(g.memory, Ts_);
         return true;
     }
 

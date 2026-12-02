@@ -268,6 +268,10 @@ template<size_t N, size_t M, typename T>
 namespace design {
 namespace detail {
 
+/** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, OffSlot::…>. */
+using ::damp::detail::maybe;
+using ::damp::detail::OffSlot;
+
 /**
  * @brief The time domain of a design: the plant's own (fn(sys, …): a discrete plant at its Ts, or
  *        a continuous one for a continuous gain), or sampled at Ts from a continuous plant

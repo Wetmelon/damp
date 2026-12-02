@@ -49,6 +49,14 @@ template<bool Discrete, size_t NX, typename T>
 
 } // namespace damp::detail
 
+/** @brief The designs certify a loop's poles against the boundary band as the Riccati solvers do. */
+namespace damp::design::detail {
+
+using ::damp::detail::balanced_norm;
+using ::damp::detail::on_boundary_band;
+
+} // namespace damp::design::detail
+
 namespace damp {
 namespace stability {
 

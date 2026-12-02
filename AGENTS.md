@@ -289,8 +289,20 @@ A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every fami
   `damp::detail` for the runtimes and systems, `design::detail` for the designs, `mat::detail`,
   `sim::detail` and so on. Inside `damp::design`, `detail::` means `design::detail`, so
   `::damp::detail::` spelled there says a name is on the wrong side. A helper both sides call
-  stays in `damp::detail`, and `design::detail` names it with a using-declaration, as
-  `status.hpp` does `refused` and `set_status`. No one-off `foo_detail` namespaces.
+  stays in `damp::detail`, and `design::detail` (or `mat::detail`, …) names it with one
+  using-declaration, in the header that defines it, as `status.hpp` does `refused` and
+  `set_status`; so does a helper of the layers below (`systems/`, `math/`, `toolbox/`) that only
+  designs call. A check a runtime's `set_gains` or `set_limits` shares with its design is one
+  both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`). `make` checks it
+  (`tools/detail_namespace_check.py`): `damp::detail::` is spelled only in those
+  using-declarations (and in `matlab.hpp`, which names both sides), and `design::detail::` only
+  in the designs. Across layers, a lower layer's `detail` may be called from the layers above it,
+  never from beside or below: `mat::detail` from anything above the matrices,
+  `stability::detail` from the designs and the shared `damp::detail` (the Riccati solvers),
+  `design::detail` from `matlab::` but never from a runtime, which sits beside the designs. The
+  check holds the order (`LAYERS`: `mat`, `stability`, then `damp` and `design` side by side,
+  then `analysis`, `sim` and `plot`, then `matlab`) and fails on a side it does not list. No
+  one-off `foo_detail` namespaces.
 - **Headers:** a name users spell is in a public header; `detail/` holds `detail::`
   only. A public header exports (`// IWYU pragma: export`) what its users name to
   call and deploy it: `Law` (`controllers/law.hpp`, through the header that

@@ -198,19 +198,14 @@
 #include "damp/matrix/decomposition.hpp"
 #include "damp/matrix/eigen.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp" // IWYU pragma: export
 
 namespace damp {
 
-namespace design {
-
 namespace detail {
-
-// filled_vector, convert_bounds, scale_from_range and scaled_bound (the sentinel and scaling
-// machinery) live in design/qp.hpp's detail, shared with the MHE; copy_listed and indices_valid
-// in design/options.hpp's.
 
 /** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet and TerminalWeight). */
 enum class MPCTerminal : uint8_t {
@@ -218,6 +213,23 @@ enum class MPCTerminal : uint8_t {
     invariant_set, ///< InvariantSet: that cost and the target-augmented invariant set
     weight,        ///< TerminalWeight: the plain cost, the last step's output weighed, nothing past it
 };
+
+} // namespace detail
+
+namespace design {
+
+/**
+ * @brief The terminal ingredient under the designs' own detail: design::mpc records it, and the
+ *        runtime's set_limits reads it. mpc_box_bounds and MpcRows, which set_limits calls too,
+ *        follow MPCArtifacts.
+ *
+ * filled_vector and scale_from_range (the sentinel and scaling machinery) live in design/qp.hpp's
+ * detail, and convert_bounds and scaled_bound, which the runtimes call too, in damp::detail there;
+ * copy_listed and indices_valid in design/options.hpp's detail.
+ */
+namespace detail {
+
+using ::damp::detail::MPCTerminal;
 
 } // namespace detail
 
@@ -680,7 +692,7 @@ namespace detail {
 /** @brief A weight matrix design::mpc accepts: finite, symmetric and positive semidefinite (as design::state_feedback's). */
 template<size_t N, typename T>
 [[nodiscard]] constexpr bool mpc_weight_valid(const Matrix<N, N, T>& W) {
-    return mat::is_symmetric_or_hermitian(W) && ::damp::detail::is_psd(W);
+    return mat::is_symmetric_or_hermitian(W) && is_psd(W);
 }
 
 /** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalWeight's @p Qy_last too), a finite positive ECR weight, finite ECR coefficients ≥ 0. */
@@ -716,6 +728,12 @@ template<size_t NX, size_t NY, size_t NU, size_t NYC, typename T, size_t NXC, si
     return indices_valid<NX>(c.x_states) && c.limits.state.valid() && indices_valid<NY>(c.y_outputs) && c.limits.output.valid();
 }
 
+} // namespace detail
+
+} // namespace design
+
+namespace detail {
+
 /**
  * @brief The first row of each block of the QP's box rows: Δu (with an InputRateLimits, NDU > 0;
  *        none without), then u over the control horizon, the bounded outputs and states over the
@@ -738,18 +756,18 @@ struct MpcRows {
 
 /**
  * @brief Write the box rows of the QP's bound vector from @p lim with the design's scales: Δu (with
- *        an InputRateLimits, its rate per second times the design's Ts, ::damp::detail::move_bound)
+ *        an InputRateLimits, its rate per second times the design's Ts, move_bound)
  *        and u over the control horizon, the bounded outputs and states over the prediction horizon.
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, size_t NDE>
-constexpr void mpc_box_bounds(MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art, const MPCLimits<NU, NXC, NYC, T, NDE, NDU>& lim) {
+constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art, const design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>& lim) {
     using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
     for (size_t i = 0; i < NC; ++i) {
         for (size_t j = 0; j < NU; ++j) {
             const T su = art.scale_u(j);
             if constexpr (NDU > 0) {
-                art.b_bound(R::du_hi + (i * NU) + j) = scaled_bound(::damp::detail::move_bound(lim.input_rate.upper(j), art.Ts), su);
-                art.b_bound(R::du_lo + (i * NU) + j) = scaled_bound(-::damp::detail::move_bound(lim.input_rate.lower(j), art.Ts), su);
+                art.b_bound(R::du_hi + (i * NU) + j) = scaled_bound(move_bound(lim.input_rate.upper(j), art.Ts), su);
+                art.b_bound(R::du_lo + (i * NU) + j) = scaled_bound(-move_bound(lim.input_rate.lower(j), art.Ts), su);
             }
             art.b_bound(R::u_hi + (i * NU) + j) = scaled_bound(lim.input.upper(j), su);
             art.b_bound(R::u_lo + (i * NU) + j) = scaled_bound(-lim.input.lower(j), su);
@@ -770,6 +788,16 @@ constexpr void mpc_box_bounds(MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NX
         }
     }
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The QP's box rows under the designs' own detail: design::mpc writes them as the runtime's set_limits does. */
+namespace detail {
+
+using ::damp::detail::mpc_box_bounds;
+using ::damp::detail::MpcRows;
 
 template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
 struct MpcPred {
@@ -974,7 +1002,7 @@ constexpr void mpc_terminal_rows(
         a(NZD + NY + i) = T{1};
         push_pair(a, lim.input.upper(i), lim.input.lower(i));
         if constexpr (NDU > 0) {
-            push_pair(da, ::damp::detail::move_bound(lim.input_rate.upper(i), Ts), ::damp::detail::move_bound(lim.input_rate.lower(i), Ts));
+            push_pair(da, move_bound(lim.input_rate.upper(i), Ts), move_bound(lim.input_rate.lower(i), Ts));
         }
         ColVec<NA, T> t{};
         t(NZD + NY + i) = T{1};
@@ -1015,7 +1043,7 @@ struct MpcContinuousCost {
     T                   Ts{0};     ///< Period [s]
     bool                on{false}; ///< Whether the design is from the continuous plant
 
-    damp::array<::damp::detail::DelaySplit<T>, NU> inputs{}; ///< Each input's delay, d·Ts + τ (none: zero)
+    damp::array<DelaySplit<T>, NU> inputs{}; ///< Each input's delay, d·Ts + τ (none: zero)
 };
 
 /**
@@ -1366,8 +1394,6 @@ template<size_t NP, size_t NXA, size_t NU, size_t NY, typename T>
     }
     return any;
 }
-
-using ::damp::detail::riccati_failure;
 
 /**
  * @brief The first move's gain while no row of the QP is active, scaled: Δu′₀ = −K·z on
@@ -1754,9 +1780,9 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  */
 template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0>
 struct [[nodiscard]] MPCResult {
-    using T = Law::scalar;                                                                                                ///< The scalar
-    static constexpr size_t ND = ::damp::detail::estimator_traits<::damp::detail::runtime_estimator_t<Estimator, T>>::ND; ///< Disturbance states the filter estimates (0: none)
-    using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                                               ///< What limits holds, and the runtime's limits() returns
+    using T = Law::scalar;                                                                                ///< The scalar
+    static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND; ///< Disturbance states the filter estimates (0: none)
+    using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                               ///< What limits holds, and the runtime's limits() returns
 
     Law                             mpc{};                               ///< The Δu QP on the law's model
     [[no_unique_address]] Estimator observer{};                          ///< The filter's design (nothing when the measurement is the state)
@@ -1939,10 +1965,10 @@ template<typename... S>
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
 [[nodiscard]] constexpr MpcContinuousCost<NX, NU, NY, ND, T> mpc_continuous_cost(
-    const StateSpace<NX, NU, NY, T, NW, NV>&              sys,
-    const Matrix<NX, ND, T>&                              Bd_c,
-    T                                                     Ts,
-    const damp::array<::damp::detail::DelaySplit<T>, NU>& inputs = {}
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    const Matrix<NX, ND, T>&                 Bd_c,
+    T                                        Ts,
+    const damp::array<DelaySplit<T>, NU>&    inputs = {}
 ) {
     MpcContinuousCost<NX, NU, NY, ND, T> out{};
     if constexpr (D == Domain::sampled) {
@@ -1958,10 +1984,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /** @brief Each input's delay as discretize split it, d·Ts + τ: none without an InputDelay. */
 template<size_t NU, typename T, typename Delay>
-[[nodiscard]] constexpr damp::array<::damp::detail::DelaySplit<T>, NU> input_delays_of(const Delay& delay, T Ts) {
+[[nodiscard]] constexpr damp::array<DelaySplit<T>, NU> input_delays_of(const Delay& delay, T Ts) {
     if constexpr (OptionOf<Delay, kind::InputDelay>) {
-        const auto split = ::damp::detail::channel_delay_splits<NU>(delay.seconds, Ts, input_delay_states<Delay>);
-        return split ? *split : damp::array<::damp::detail::DelaySplit<T>, NU>{}; // sampled_model refused a delay discretize does not take
+        const auto split = channel_delay_splits<NU>(delay.seconds, Ts, input_delay_states<Delay>);
+        return split ? *split : damp::array<DelaySplit<T>, NU>{}; // sampled_model refused a delay discretize does not take
     } else {
         static_cast<void>(delay);
         static_cast<void>(Ts);
@@ -2797,7 +2823,7 @@ public:
      */
     constexpr void predict() {
         if constexpr (estimated && ND > 0) {
-            estimator.predict(::damp::detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
+            estimator.predict(detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
         } else if constexpr (estimated) {
             estimator.predict(applied_.applied);
         } else if constexpr (NID > 0) {
@@ -2858,14 +2884,14 @@ public:
             return record(anchored_impl(ahead, d));
         } else if constexpr (NDE > 0) {
             target_.anchor(estimator, r.r[0]);
-            const auto x_dev = ::damp::detail::leading<NXM>(estimator.at_command());
-            const auto x_a = ::damp::detail::leading<NXM>(estimator.anchor_state());
+            const auto x_dev = detail::leading<NXM>(estimator.at_command());
+            const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
             return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
             const ColVec<NXM, T> x = law_state();
             const auto           t = steady(r.r[0], d); // the steady state under the measured d
-            const auto           x_t = ::damp::detail::leading<NXM>(t.x);
+            const auto           x_t = detail::leading<NXM>(t.x);
             return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_t, t.u, ColVec<NXM, T>(x - x_t)));
         }
     }
@@ -2892,22 +2918,22 @@ public:
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
     [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
-        const ColVec<NXM, T> ref = ::damp::detail::on_law_model<NID>(x_ref, u_ref);
+        const ColVec<NXM, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         const auto&          ahead = fed_preview(r.r, ref);
         hold_measured(d);
         if constexpr (NDE > 0 && ND > 0) {
-            target_.anchor(estimator, r.r[0], ::damp::detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
+            target_.anchor(estimator, r.r[0], detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
             return record(anchored_impl(ahead, d));
         } else if constexpr (NDE > 0) {
-            target_.anchor(estimator, r.r[0], ::damp::detail::on_filter_model<NXE>(ref), u_ref);
-            const auto x_dev = ::damp::detail::leading<NXM>(estimator.at_command());
-            const auto x_a = ::damp::detail::leading<NXM>(estimator.anchor_state());
+            target_.anchor(estimator, r.r[0], detail::on_filter_model<NXE>(ref), u_ref);
+            const auto x_dev = detail::leading<NXM>(estimator.at_command());
+            const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
             return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
             const ColVec<NXM, T> x = law_state();
             const auto           t = steady(r.r[0], d); // the steady state under the measured d
-            const auto           x_a = ColVec<NXM, T>(::damp::detail::leading<NXM>(t.x) + ref);
+            const auto           x_a = ColVec<NXM, T>(detail::leading<NXM>(t.x) + ref);
             return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_a, ColVec<NU, T>(t.u + u_ref), ColVec<NXM, T>(x - x_a)));
         }
     }
@@ -2970,7 +2996,7 @@ public:
         update(y);
         hold_measured(d);
         if constexpr (NDE > 0) {
-            const auto ref = ::damp::detail::on_filter_model<NXE>(::damp::detail::on_law_model<NID>(x_ref, u_ref));
+            const auto ref = detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref));
             if constexpr (ND > 0) {
                 target_.anchor(estimator, r.r[0], ref, u_ref, d); // under [d̂; d]
             } else {
@@ -2984,7 +3010,7 @@ public:
 
     /** @brief Reset the controller memory (the held input returns to zero); a state estimate is left in place. */
     constexpr void reset() {
-        applied_ = ::damp::detail::AppliedRecord<NU, T>{};
+        applied_ = detail::AppliedRecord<NU, T>{};
         if constexpr (estimated && ND > 0) {
             measured_ = ColVec<ND, T>{};
         }
@@ -3073,7 +3099,7 @@ public:
     [[nodiscard]] constexpr ColVec<NX, T> state_estimate() const
         requires(estimated)
     {
-        return ::damp::detail::leading<NX>(estimator.state_estimate());
+        return detail::leading<NX>(estimator.state_estimate());
     }
 
     /** @brief The estimated disturbance d̂ (what the integrating model has absorbed). */
@@ -3134,10 +3160,10 @@ private:
     constexpr ColVec<NU, T> anchored_impl(const Preview& ahead, const ColVec<ND, T>& d)
         requires(NDE > 0 && ND > 0)
     {
-        const auto x_dev = ::damp::detail::leading<NXM>(estimator.at_command());
-        const auto x_a = ::damp::detail::leading<NXM>(estimator.anchor_state());
-        const auto dq = ::damp::detail::stacked(estimator.anchor_disturbance(), d);
-        return control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), dq, ColVec<NDE + ND, T>{}, x_a, ::damp::detail::leading<NU>(estimator.anchor_input()), x_dev);
+        const auto x_dev = detail::leading<NXM>(estimator.at_command());
+        const auto x_a = detail::leading<NXM>(estimator.anchor_state());
+        const auto dq = detail::stacked(estimator.anchor_disturbance(), d);
+        return control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), dq, ColVec<NDE + ND, T>{}, x_a, detail::leading<NU>(estimator.anchor_input()), x_dev);
     }
 
     /** @brief The estimator from its design; nothing on the measured state. */
@@ -3190,10 +3216,10 @@ private:
         if (unchanged) {
             return true;
         }
-        if (a.terminal == design::detail::MPCTerminal::invariant_set) {
+        if (a.terminal == detail::MPCTerminal::invariant_set) {
             return false; // the set's
         }
-        design::detail::mpc_box_bounds(a, lim);
+        detail::mpc_box_bounds(a, lim);
         c.input = lim.input;
         c.input_rate = lim.input_rate;
         c.output = lim.output;
@@ -3274,7 +3300,7 @@ private:
     /** @brief The law's state the command decided now acts on (absolute): the estimate, or the measurement. */
     [[nodiscard]] constexpr ColVec<NXM, T> law_state() const {
         if constexpr (estimated) {
-            return ::damp::detail::leading<NXM>(estimator.at_command());
+            return detail::leading<NXM>(estimator.at_command());
         } else {
             return x_;
         }
@@ -3484,7 +3510,7 @@ private:
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};               ///< The target's outputs per unit reference (0 < NH < NY)
     [[no_unique_address]] HeldMeasured   measured_{};          ///< The measured disturbance the last control took, for the filter's next predict (with a filter and ND > 0)
-    ::damp::detail::AppliedRecord<NU, T> applied_{};           ///< The last command, and the held input (the base of Δu)
+    detail::AppliedRecord<NU, T>         applied_{};           ///< The last command, and the held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true}; ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
     design::QPStatus                     last_status_{design::QPStatus::Success};

@@ -17,7 +17,6 @@
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
-#include "damp/systems/discretization.hpp"
 
 namespace damp {
 
@@ -104,10 +103,6 @@ struct ConstantSmithGains {
 } // namespace detail
 
 namespace design::detail {
-
-using ::damp::detail::channel_delays;
-using ::damp::detail::channel_seconds;
-using ::damp::detail::split_delay;
 
 /**
  * @brief The first-order model K/(τs + 1) under ZOH at T_s, with an input delay θ = d·T_s + τ_f

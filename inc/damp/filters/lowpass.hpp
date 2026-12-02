@@ -138,7 +138,7 @@ template<size_t NC, typename T>
     for (size_t k = 0; k < N; ++k) {
         den[k + 1] = out.a[k];
     }
-    if (!::damp::detail::schur_stable(den)) {
+    if (!detail::schur_stable(den)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     return detail::set_status(out, DesignStatus::ok);

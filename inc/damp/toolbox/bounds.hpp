@@ -48,7 +48,7 @@ namespace detail {
  * read by its bits before a comparison -ffast-math may fold.
  *
  * The one conversion of a bound to another scalar: Bounds::as end by end, and
- * design::detail::convert_bounds on the bounds of a QP's rows (ActionGovernor::as, and as<U>() of
+ * convert_bounds on the bounds of a QP's rows (ActionGovernor::as, and as<U>() of
  * the MPC, MHE and invariant-set results).
  */
 template<typename U, typename T>
@@ -422,5 +422,16 @@ private:
 };
 
 } // namespace detail
+
+/**
+ * @brief The move bound and the demand terms under the designs' own detail: design::mpc's QP
+ *        bounds Δu as the runtimes clamp it, and the LQ designs hold the DemandLimit their law reads.
+ */
+namespace design::detail {
+
+using ::damp::detail::DemandTerms;
+using ::damp::detail::move_bound;
+
+} // namespace design::detail
 
 } // namespace damp

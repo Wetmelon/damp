@@ -225,9 +225,6 @@ private:
 
 namespace detail {
 
-using ::damp::detail::lead_lag_coefficients;
-using ::damp::detail::lead_lag_section_ok;
-
 /** @brief The options a lead-lag design takes. */
 using lead_lag_options = option_set<kind::InputLimits, kind::InputRateLimits>;
 

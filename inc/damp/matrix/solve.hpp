@@ -21,6 +21,8 @@
 
 namespace damp {
 
+namespace mat {
+
 namespace detail {
 
 /**
@@ -38,8 +40,6 @@ template<typename M, typename Fill>
 }
 
 } // namespace detail
-
-namespace mat {
 
 /**
  * @brief Forward substitution for Lx = b
@@ -107,7 +107,7 @@ solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>&
             return damp::nullopt;
         }
     }
-    return ::damp::detail::built_in_place<Result>([&](Result& X) {
+    return detail::built_in_place<Result>([&](Result& X) {
         for (size_t col = 0; col < M; ++col) {
             for (size_t i = 0; i < N; ++i) {
                 VT sum = B(i, col);
@@ -137,7 +137,7 @@ solve(const UpperTriangle<N, T>& U, const Matrix<N, M, damp::remove_const_t<T>>&
             return damp::nullopt;
         }
     }
-    return ::damp::detail::built_in_place<Result>([&](Result& X) {
+    return detail::built_in_place<Result>([&](Result& X) {
         for (size_t col = 0; col < M; ++col) {
             for (size_t i = N; i-- > 0;) {
                 VT sum = B(i, col);
@@ -197,7 +197,7 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
         return damp::nullopt;
     }
     using Result = Matrix<N, M, T>;
-    return ::damp::detail::built_in_place<Result>([&](Result& X) {
+    return detail::built_in_place<Result>([&](Result& X) {
         for (size_t col = 0; col < M; ++col) {
             damp::array<T, N> y{};
             for (size_t i = 0; i < N; ++i) { // L y = P b

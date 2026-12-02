@@ -344,3 +344,11 @@ struct ConstantPRGains {
 };
 
 } // namespace damp::detail
+
+/** @brief The resonators' coefficients under the designs' own detail: design::pr checks them as the runtime's set_gains does. */
+namespace damp::design::detail {
+
+using ::damp::detail::pr_bank_coefficients;
+using ::damp::detail::pr_prewarped_w0;
+
+} // namespace damp::design::detail

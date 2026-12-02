@@ -82,11 +82,6 @@ namespace damp {
 
 namespace design {
 
-namespace detail {
-using ::damp::detail::pr_bank_coefficients;
-using ::damp::detail::pr_prewarped_w0;
-} // namespace detail
-
 /**
  * @struct PRSpec
  * @brief The linear law design::pr takes: the proportional gain, the resonant gain, the resonance

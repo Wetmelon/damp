@@ -49,6 +49,7 @@
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/pattern_matrix.hpp"
 #include "damp/matrix/solve.hpp"
+#include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 
@@ -180,6 +181,8 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 KalmanNoise(T, T, T) -> KalmanNoise<1, 1, T, 1>;
 
+} // namespace design
+
 namespace detail {
 
 /** @brief The noise inputs a Kalman design reads: @p N (one per state, or per reading) when the plant declares none (@p NW = 0). */
@@ -188,7 +191,7 @@ inline constexpr size_t noise_inputs = (NW == 0) ? N : NW;
 
 /** @brief KalmanNoise sized to the plant: NX × NX process and NY × NY measurement noise when it declares no noise inputs. */
 template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, size_t ND = 0>
-using plant_noise = KalmanNoise<noise_inputs<NX, NW>, noise_inputs<NY, NV>, T, ND>;
+using plant_noise = design::KalmanNoise<noise_inputs<NX, NW>, noise_inputs<NY, NV>, T, ND>;
 
 /**
  * @brief The plant as a Kalman design reads it: with no process-noise inputs (NW = 0), noise on
@@ -209,6 +212,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
         return out;
     }
 }
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The noise's sizes and model under the designs' own detail: a Kalman design reads the plant as KalmanFilter's constructors do. */
+namespace detail {
+
+using ::damp::detail::noise_inputs;
+using ::damp::detail::noise_model;
+using ::damp::detail::plant_noise;
 
 } // namespace detail
 
@@ -250,10 +264,10 @@ struct [[nodiscard]] ObserverResult {
         damp::is_same_v<Spec, kind::KalmanNoise> || damp::is_same_v<Spec, kind::ObserverPoles> || damp::is_same_v<Spec, kind::ObserverGain>,
         "A filter's gain spec is a KalmanNoise, ObserverPoles or an ObserverGain: Spec is its kind."
     );
-    static constexpr bool kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                                              ///< The steady-state Kalman gain: the noise and P are stored
-    using ProcessNoise = ::damp::detail::maybe<kKalman, Matrix<NW, NW, T>, ::damp::detail::OffSlot::filter_process_noise>; ///< Q, or none
-    using ReadingNoise = ::damp::detail::maybe<kKalman, Matrix<NV, NV, T>, ::damp::detail::OffSlot::filter_reading_noise>; ///< R, or none
-    using Covariance = ::damp::detail::maybe<kKalman, Matrix<NX, NX, T>, ::damp::detail::OffSlot::filter_covariance>;      ///< P, or none
+    static constexpr bool kKalman = damp::is_same_v<Spec, kind::KalmanNoise>;                              ///< The steady-state Kalman gain: the noise and P are stored
+    using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::OffSlot::filter_process_noise>; ///< Q, or none
+    using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>; ///< R, or none
+    using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;      ///< P, or none
 
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
@@ -357,7 +371,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     // No deadbeat shortcut on a small absolute R: a precise sensor is not a
     // perfect measurement, and M = C⁻¹ would ship with success == true.
     // The DARE handles R ≥ 0 (falls back to RDE iteration when R is singular).
-    const auto sol = damp::detail::solve_dare(
+    const auto sol = solve_dare(
         Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(sys.C.transpose()), Matrix<NX, NX, T>(Q_eff), Matrix<NY, NY, T>(R_eff), Matrix<NX, NY, T>{}, DareMethod::Auto
     );
     if (sol.status != DesignStatus::ok) {
@@ -423,7 +437,7 @@ template<size_t NX, size_t NW, typename T>
 ) {
     //! Q_d = ∫₀^Ts e^{Aτ} G Q_c Gᵀ e^{Aᵀτ} dτ: the Van Loan integral with F = Aᵀ
     const Matrix<NX, NX, T> W = G * Qc * G.t();
-    return ::damp::detail::van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts);
+    return detail::van_loan_integral(Matrix<NX, NX, T>(A.t()), W, Ts);
 }
 
 namespace detail {
@@ -444,14 +458,14 @@ namespace detail {
  */
 template<size_t NQ, size_t NC, size_t NG, size_t NY, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NQ, NQ, T>> late_reading_noise(
-    const Matrix<NC, NC, T>&                              A,
-    const Matrix<NC, NG, T>&                              G,
-    const Matrix<NG, NG, T>&                              Qc,
-    const Matrix<NY, NC, T>&                              R,
-    const damp::array<::damp::detail::DelaySplit<T>, NY>& outputs,
-    T                                                     Ts,
-    const damp::array<size_t, NC>&                        row,
-    size_t                                                first
+    const Matrix<NC, NC, T>&              A,
+    const Matrix<NC, NG, T>&              G,
+    const Matrix<NG, NG, T>&              Qc,
+    const Matrix<NY, NC, T>&              R,
+    const damp::array<DelaySplit<T>, NY>& outputs,
+    T                                     Ts,
+    const damp::array<size_t, NC>&        row,
+    size_t                                first
 ) {
     const auto Q_T = discretize_process_noise(A, G, Qc, Ts);
     if (!Q_T) {
@@ -577,7 +591,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
     } else {
         using Model = FilterModel<NXE, NU, NY, T, NXE, NV>;
         const auto m = sampled_model(sys, Ts, Domain::sampled, delay);
-        const auto outputs = ::damp::detail::channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
+        const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
         if (m.status != DesignStatus::ok || !outputs) {
             return Model{.status = (m.status != DesignStatus::ok) ? m.status : DesignStatus::invalid_parameter};
         }
@@ -668,7 +682,8 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
  * On a discrete plant the process noise enters through G and d's walk through I on d (G on
  * [x; d] is [G 0; 0 I], the noise blkdiag(Q, Q_d)). On a continuous one it is one period of
  * ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included), on a late reading what the plant
- * and d moved up to when it was taken (late_reading_noise), so G on the model is I.
+ * and d moved up to when it was taken (late_reading_noise), so G on the model is I. The model is
+ * augmented_filter_model()'s, the one the placed and given filters estimate on; this adds its noise.
  *
  * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts or the delay,
  *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
@@ -690,30 +705,23 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t NXK = NXE + ND;
     constexpr size_t NWK = (D == Domain::plant) ? (NW + ND) : NXK;
     using Model = FilterModel<NXK, NU, NY, T, NWK, NV>;
-    const auto m = sampled_model(sys, Ts, D, delay);
-    if (m.status != DesignStatus::ok) {
-        return Model{.status = m.status};
+    const auto am = augmented_filter_model<D>(sys, Ts, spec, delay); // d on a late reading as it was when taken
+    if (am.status != DesignStatus::ok) {
+        return Model{.status = am.status}; // the plant, Ts or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
-    if (!finite_filter_model(m.law, noise.process, noise.measurement)) {
+    if (!finite_filter_model(am.plant, noise.process, noise.measurement)) {
         return Model{.status = DesignStatus::bad_weights}; // before the detectability test reads C
     }
-    const auto given = disturbance_channels(spec, sys, m.law, Ts);
-    const auto ch = on_late_readings(spec, given, sys, Ts, delay); // d on a late reading as it was when taken
-    if (!finite_channels(given) || !finite_channels(ch)) {
-        return Model{.status = DesignStatus::bad_weights}; // a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
-    }
-    if (!augment_detectable(m.law.A, m.law.C, ch.Bd, ch.Cd)) {
+    const auto& ch = am.channels;
+    if (!augment_detectable(am.plant.A, am.plant.C, ch.Bd, ch.Cd)) {
         return Model{.status = DesignStatus::not_detectable};
     }
     if (!mat::all_of(noise.disturbance, [](T v) { return damp::isfinite(v); }) || !mat::cholesky(noise.disturbance)) {
         return Model{.status = DesignStatus::bad_weights}; // a d with no walk: its mode on the unit circle unexcited, which no filter learns
     }
-    auto                aug = disturbance_augment<NWK>(m.law, ch.Bd, ch.Cd, (D == Domain::plant) ? sys.Ts : Ts);
-    Matrix<NWK, NWK, T> Q{};
+    Matrix<NWK, NWK, T> Q{}; // on am.law's G: the plant's and I on d, or I on every state sampled
     if constexpr (D == Domain::plant) {
         //! The process noise through G, the disturbance's random walk on d
-        aug.G.template block<NXE, NW>(0, 0) = m.law.G;
-        aug.G.template block<ND, ND>(NXE, NW) = Matrix<ND, ND, T>::identity();
         Q.template block<NW, NW>(0, 0) = noise.process;
         Q.template block<ND, ND>(NW, NW) = noise.disturbance;
     } else {
@@ -733,7 +741,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         if (!Qd) {
             return Model{.status = DesignStatus::bad_weights}; // a non-finite noise or channel entry
         }
-        aug.G = Matrix<NXK, NXK, T>::identity();
         for (size_t i = 0; i < NA; ++i) {
             for (size_t j = 0; j < NA; ++j) {
                 Q((i < NX) ? i : (i - NX + NXE), (j < NX) ? j : (j - NX + NXE)) = (*Qd)(i, j);
@@ -742,14 +749,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         if constexpr (output_delay_states<Delay> > 0) {
             //! A late reading also holds the noise up to when it was taken: [x; d] from it, the
             //! readings on x, and on d through C_d where d is held (an InputDisturbance's rides u).
-            const auto outputs = ::damp::detail::channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
+            const auto outputs = channel_delay_splits<NY>(delay.output.seconds, Ts, output_delay_states<Delay>);
             if (!outputs) {
                 return Model{.status = DesignStatus::invalid_parameter};
             }
             Matrix<NY, NA, T> R{};
             R.template block<NY, NX>(0, 0) = sys.C;
             if constexpr (held_on_late_readings<Spec, Delay>) {
-                R.template block<NY, ND>(0, NX) = given.Cd;
+                R.template block<NY, ND>(0, NX) = am.given.Cd;
             }
             damp::array<size_t, NA> row{};
             for (size_t i = 0; i < NA; ++i) {
@@ -762,7 +769,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             Q = *Ql;
         }
     }
-    return Model{.sys = aug, .noise = {.process = Q, .measurement = noise.measurement}};
+    return Model{.sys = am.law, .noise = {.process = Q, .measurement = noise.measurement}};
 }
 
 /**
@@ -1331,18 +1338,18 @@ struct KalmanFilter {
 
     /**
      * @brief From a discrete model that names no G or no H (NW or NV of 0), read as the designs read
-     *        it (design::detail::noise_model): noise on every state (G = I) or on every reading
+     *        it (detail::noise_model): noise on every state (G = I) or on every reading
      *        (H = I), so @p noise is NX × NX or NY × NY there, as design::kalman's is
      */
     template<size_t NWP, size_t NVP>
-        requires(!Store::constant && (NWP != NW || NVP != NV) && design::detail::noise_inputs<NX, NWP> == NW && design::detail::noise_inputs<NY, NVP> == NV)
+        requires(!Store::constant && (NWP != NW || NVP != NV) && detail::noise_inputs<NX, NWP> == NW && detail::noise_inputs<NY, NVP> == NV)
     constexpr KalmanFilter(
         const StateSpace<NX, NU, NY, T, NWP, NVP>& model,
         const design::KalmanNoise<NW, NV, T>&      noise,
         const ColVec<NX, T>&                       x0 = ColVec<NX, T>{},
         const Matrix<NX, NX, T>&                   P0 = Matrix<NX, NX, T>::identity()
     )
-        : KalmanFilter(design::detail::noise_model(model), noise, x0, P0) {}
+        : KalmanFilter(detail::noise_model(model), noise, x0, P0) {}
 
     /** @brief The same filter in another scalar: the factors are converted, not refactored. */
     template<typename U>
@@ -1653,21 +1660,21 @@ KalmanFilter(const design::KalmanResult<NX, NU, NY, T, NW, NV, ND>&) -> KalmanFi
  *        The noise is sized as the designs size it: a plant that names no G (or H) has noise on every state (reading).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&)
-    -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
+KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&)
+    -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
 
 /** @brief Deduce the filter from its model, with the initial estimate: KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&, const damp::type_identity_t<ColVec<NX, T>>&)
-    -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
+KalmanFilter(const StateSpace<NX, NU, NY, T, NW, NV>&, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&, const damp::type_identity_t<ColVec<NX, T>>&)
+    -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
 
 /** @brief Deduce the filter from its model, with the initial estimate and covariance: KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0, P0}. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 KalmanFilter(
     const StateSpace<NX, NU, NY, T, NW, NV>&,
-    const damp::type_identity_t<design::detail::plant_noise<NX, NY, T, NW, NV>>&,
+    const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>&,
     const damp::type_identity_t<ColVec<NX, T>>&,
     const damp::type_identity_t<Matrix<NX, NX, T>>&
-) -> KalmanFilter<NX, NU, NY, T, design::detail::noise_inputs<NX, NW>, design::detail::noise_inputs<NY, NV>>;
+) -> KalmanFilter<NX, NU, NY, T, detail::noise_inputs<NX, NW>, detail::noise_inputs<NY, NV>>;
 
 } // namespace damp

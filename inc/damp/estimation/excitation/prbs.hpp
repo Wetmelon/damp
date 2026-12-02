@@ -67,6 +67,14 @@ namespace detail {
 
 namespace design {
 
+/** @brief The LFSR's masks under the designs' own detail: PRBSConfig checks a seed against them as the generator runs it. */
+namespace detail {
+
+using ::damp::detail::prbs_bit_mask;
+using ::damp::detail::prbs_feedback_mask;
+
+} // namespace detail
+
 /**
  * @struct PRBSConfig
  * @brief Configuration for maximal-length pseudo-random binary excitation.
@@ -100,11 +108,11 @@ struct PRBSConfig {
         if (lfsr_order < kMinOrder || lfsr_order > kMaxOrder) {
             return false;
         }
-        const uint32_t mask = damp::detail::prbs_bit_mask(lfsr_order);
+        const uint32_t mask = detail::prbs_bit_mask(lfsr_order);
         if ((seed & mask) == 0u) {
             return false;
         }
-        if (damp::detail::prbs_feedback_mask(lfsr_order) == 0u) {
+        if (detail::prbs_feedback_mask(lfsr_order) == 0u) {
             return false;
         }
         return true;

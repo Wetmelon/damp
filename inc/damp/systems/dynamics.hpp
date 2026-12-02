@@ -190,4 +190,17 @@ template<size_t NX, typename T>
 }
 
 } // namespace detail
+
+/**
+ * @brief The Jacobians under the designs' own detail: design::linearize differentiates a model as
+ *        the extended Kalman filter does, with the same step.
+ */
+namespace design::detail {
+
+using ::damp::detail::default_jacobian_step;
+using ::damp::detail::dynamics_jacobian;
+using ::damp::detail::measurement_jacobian;
+
+} // namespace design::detail
+
 } // namespace damp
