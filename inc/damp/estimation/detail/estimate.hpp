@@ -96,9 +96,10 @@ auto correct_estimate_in_memory(V& xhat, const Correct& correct) {
  * and `"+w"` for a double on 32-bit ARM, `"+x"` on x86 with SSE math, `"+M"` for a float on C29):
  * the compiler hands it one value of the entry and every read after it reads the value the asm
  * hands back, so the copies are one again and a gap opened in a prediction lasts until the next
- * update. It costs no instruction and no RAM where it was measured (Cortex-M4F and M7 with g++
- * and Clang, Cortex-R5F with tiarmclang, C29, x86-64), and a global law stays one Clang splits
- * into its fields. Constant evaluation is unaffected.
+ * update. On Cortex-M4F and M7 (g++ and Clang), Cortex-R5F (tiarmclang) and C29 it costs no
+ * instruction and no RAM, and a global law stays one Clang splits into its fields. On x86-64 it
+ * was checked against #183's reproducer, not costed: an LQG tick there is at most five
+ * instructions longer than with no fence. Constant evaluation is unaffected.
  *
  * Where the target has no such register for the scalar (a double on a single-precision FPU,
  * soft-float, AArch64 or RISC-V, not yet measured) or the estimate is not a vector of them
