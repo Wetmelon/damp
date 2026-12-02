@@ -473,9 +473,10 @@ using ::damp::detail::pid_gain_set;
  * back_calculate, or the u a track handed over from (0 after construction and reset). The move
  * limit is a rate, in u's units per second: the move is at most input_rate·T_s on step(r, y), and
  * input_rate·dt on step(r, y, dt).
- * The fixed-rate tick divides by nothing: its coefficients are computed when the gains are set,
- * and 1/T_t with them. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative,
- * and none without one.
+ * The fixed-rate tick divides by nothing and converts no rate: its coefficients are computed when
+ * the gains are set, and 1/T_t with them, and its move box, input_rate·T_s, when the limits are
+ * set. The measured tick takes one reciprocal, 1/(dt + T_f), for the derivative, and none without
+ * one, and forms its move box at dt.
  *
  * Gains and limits are tunable at run time, get-modify-set, and take effect at the next tick:
  * @code
@@ -548,7 +549,7 @@ public:
      * `PIController c = design::pid(model, Ts, rule).as<float>();`
      */
     constexpr PIDController(const design::PIDResult<T>& r) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(r.limits.input, r.limits.input_rate), i_(integral_within(r.limits.integral)) {
+        : cmd_(r.limits.input, r.limits.input_rate, r.Ts), i_(integral_within(r.limits.integral)) {
         if (!r.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(r.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -575,7 +576,7 @@ public:
     template<typename U, PIDMode M, typename G>
         requires(kHeld && detail::pid_mode_covers(Mode, M))
     constexpr explicit PIDController(const PIDController<U, M, G>& o)
-        : cmd_(o.cmd_),
+        : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
           h_(static_cast<T>(o.h_)),
           i_(integral_within(o.limits().integral.template as<T>())) {
         using From = PIDController<U, M, G>;
@@ -599,7 +600,7 @@ public:
         if (!valid_) {
             return T{0};
         }
-        return tick(r, y, ki_per(k_.Ts, true), fixed_derivative(), k_.Ts);
+        return tick<true>(r, y, ki_per(k_.Ts, true), fixed_derivative(), k_.Ts);
     }
 
     /**
@@ -618,7 +619,7 @@ public:
             h_ = T{0};
             return cmd_.last();
         }
-        return tick(r, y, ki_per(dt, false), derivative_at(dt), dt);
+        return tick<false>(r, y, ki_per(dt, false), derivative_at(dt), dt);
     }
 
     /**
@@ -758,7 +759,7 @@ public:
      * checked and not kept.
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim) {
-        if (!lim.integral.valid() || !cmd_.set(lim.input, lim.input_rate)) {
+        if (!lim.integral.valid() || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
         if constexpr (kI) {
@@ -878,7 +879,11 @@ private:
         d_.prev_x = x;
     }
 
-    /** @brief One tick over a period @p h: integral increment @p ki_h per unit error, derivative coefficients @p k. */
+    /**
+     * @brief One tick over a period @p h: integral increment @p ki_h per unit error, derivative
+     *        coefficients @p k, the move's box the one formed at T_s when @p Fixed, else formed at h
+     */
+    template<bool Fixed>
     [[nodiscard]] constexpr T tick(T r, T y, T ki_h, Derivative k, T h) {
         T u_unsat = k_.Kp * ((k_.b * r) - y);
         if constexpr (kD) {
@@ -893,7 +898,7 @@ private:
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const T u = cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
+        const T u = Fixed ? cmd_.emit(u_unsat) : cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
         h_ = h;
         if constexpr (kI) {
             wind_back(u, u_unsat);

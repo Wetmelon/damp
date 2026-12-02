@@ -488,7 +488,7 @@ public:
 
     /** @brief From a design result. Non-explicit for assign-from-design: `PRController<float> pr = design::pr(spec, Ts).as<float>();` */
     constexpr PRController(const design::PRResult<T, NH>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate),
+        : cmd_(result.limits.input, result.limits.input_rate, result.Ts),
           res_lim_(result.limits.resonant) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -506,7 +506,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit PRController(const PRController<U, NH, G>& o)
-        : cmd_(o.cmd_),
+        : cmd_(o.cmd_, static_cast<T>(o.sample_time())),
           res_lim_(o.res_lim_.template as<T>()) {
         for (size_t i = 0; i < NH; ++i) {
             res_[i] = detail::PRResonator<T>(o.res_[i]);
@@ -531,7 +531,7 @@ public:
             u += res_[i](e, k_.res[i]);
         }
         u += bound_resonant();
-        const T out = cmd_.emit(u, k_.Ts);
+        const T out = cmd_.emit(u);
         wind_back(out - u);
         return out;
     }
@@ -658,7 +658,7 @@ public:
      * resonant limits do not hold 0.
      */
     [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim) {
-        if (!lim.valid() || !cmd_.set(lim.input, lim.input_rate)) {
+        if (!lim.valid() || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
         res_lim_ = lim.resonant;

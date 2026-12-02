@@ -309,7 +309,7 @@ public:
      * controller invalid (valid() false, output 0 from both entry points).
      */
     constexpr STSMCController(const design::STSMCResult<T>& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : cmd_(result.limits.input, result.limits.input_rate) {
+        : cmd_(result.limits.input, result.limits.input_rate, result.Ts) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -326,7 +326,7 @@ public:
     template<typename U, typename G>
         requires kHeld
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
-        : cmd_(other.cmd_),
+        : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           v_(static_cast<T>(other.v_)),
           v_step_(static_cast<T>(other.v_step_)),
           e_prev_(static_cast<T>(other.e_prev_)),
@@ -359,7 +359,7 @@ public:
         const T sqrt_s = damp::sqrt(abs_s);
 
         const T u_unsat = -(k_.k1 * proportional(s, sign_s, sqrt_s)) + v_;
-        const T u = cmd_.emit(u_unsat, k_.Ts); // the move's box over T_s, then the input's
+        const T u = cmd_.emit(u_unsat); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
         // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.
@@ -467,7 +467,7 @@ public:
     [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
     /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its upper one. */
-    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate); }
+    [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim) { return cmd_.set(lim.input, lim.input_rate, k_.Ts); }
 
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }

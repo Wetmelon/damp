@@ -65,13 +65,20 @@ struct HandoverFade {
 };
 
 /**
- * @brief A move limit as an LQ law holds it: the InputRateLimits' box, per second, and the period
- *        each tick moves over. The tick bounds the move by move_bound of each end, rate·T_s.
+ * @brief A move limit as an LQ law holds it: the InputRateLimits' box, per second, its move over
+ *        the period each tick moves over (MoveLimit), and that period. The tick bounds the move by
+ *        the move box, formed where the rate or the period is set.
  */
 template<size_t N, typename T>
 struct RateLimit {
-    Bounds<N, T> rate{};       ///< The limits on the command's rate, in u's units per second (default unbounded)
-    T            period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
+    MoveLimit<N, T> limit{};      ///< The limits on the command's rate, in u's units per second, and on one tick's move at the period (default unbounded)
+    T               period{T{0}}; ///< [s] The law's T_s, the design's (a set_gains redesign's from then on)
+
+    /** @brief The rate box @p rate per second over the period @p Ts [s]. */
+    constexpr void set(const Bounds<N, T>& rate, T Ts) {
+        limit = MoveLimit<N, T>(rate, Ts);
+        period = Ts;
+    }
 };
 
 /**
@@ -186,7 +193,8 @@ struct HeldGains {
  * - within limits (design::StateFeedbackLimits): @ref control returns the command clamped into
  *   input, and that is the input the next @ref predict takes as applied unless @ref back_calculate
  *   recorded another. With a move limit (NDU > 0) the command is first clamped into
- *   u_prev + input_rate·Ts, input_rate in u's units per second (move_bound), u_prev the law's
+ *   u_prev + input_rate·Ts, input_rate in u's units per second (move_bound, formed where the
+ *   limit or Ts is set, not on each tick: MoveLimit), u_prev the law's
  *   share of the input applied last tick (back_calculate's, else the last command; 0 after
  *   construction and @ref reset, as an MPC's held input), and where the two boxes do not meet the
  *   input box wins. The integrators compare the applied input with
@@ -315,8 +323,7 @@ public:
                 tracking_time_ = static_cast<T>(result.tracking_time);
             }
             if constexpr (NDU > 0) {
-                rate_lim_.rate = result.limits.input_rate.template as<T>();
-                rate_lim_.period = static_cast<T>(result.Ts);
+                rate_lim_.set(result.limits.input_rate.template as<T>(), static_cast<T>(result.Ts));
             }
             u_lim_ = result.limits.input.template as<T>();
             if constexpr (!Store::constant) {
@@ -535,7 +542,7 @@ public:
         // the design's limits here).
         u_lim_ = Bounds<NU, T>(lim.input);
         if constexpr (NDU > 0) {
-            rate_lim_.rate = Bounds<NDU, T>(lim.input_rate);
+            rate_lim_.set(lim.input_rate, rate_lim_.period);
         }
         if constexpr (NI > 0) {
             integral_lim_ = Bounds<NI, T>(lim.integral);
@@ -737,7 +744,7 @@ private:
     /** @brief The move limit as limits() reports it, per second (NDU > 0), or the empty box of a law without one. */
     [[nodiscard]] constexpr Bounds<NDU, T> held_rate() const {
         if constexpr (NDU > 0) {
-            return rate_lim_.rate;
+            return rate_lim_.limit.rate;
         } else {
             return Bounds<0, T>{};
         }
@@ -814,7 +821,7 @@ private:
             handover_.decay = static_cast<T>(damp::exp(-result.Ts / result.fade_time)); // admits(): fade_time > 0
         }
         if constexpr (NDU > 0) {
-            rate_lim_.period = static_cast<T>(result.Ts); // the rate moves over the redesign's period
+            rate_lim_.set(rate_lim_.limit.rate, static_cast<T>(result.Ts)); // the rate moves over the redesign's period
         }
     }
 
@@ -992,9 +999,9 @@ private:
                 } else {
                     base = last_(j);
                 }
-                const T move = u(j) - base; // an unbounded end is never passed, so no sum with ±max() is formed
-                const T up = move_bound(rate_lim_.rate.upper(j), rate_lim_.period);
-                const T down = move_bound(rate_lim_.rate.lower(j), rate_lim_.period);
+                const T move = u(j) - base;                 // an unbounded end is never passed, so no sum with ±max() is formed
+                const T up = rate_lim_.limit.move.upper(j); // the rate times T_s, formed when the limit or the period was set
+                const T down = rate_lim_.limit.move.lower(j);
                 if (move > up) {
                     out(j) = base + up;
                 } else if (move < down) {

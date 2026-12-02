@@ -984,7 +984,9 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("an InputRateLimits costs an LQ law its box, and the last command where it keeps no record; a law without one is the size it was") {
         //! The sizes without the option are the test above's, recorded before InputRateLimits. With
-        //! it a law holds the box (NU ends a side) and the period its rate moves over, and an LQR,
+        //! it a law holds the box (NU ends a side), the period its rate moves over and the move a
+        //! tick at that period, a second box formed where the limit or the period is set, so no
+        //! tick converts the rate (#219), and an LQR,
         //! which keeps no record of its command, the base of its next move too; the others read it
         //! from the record they keep for their integrators, filter or delay states.
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
@@ -995,21 +997,21 @@ TEST_SUITE("LQ limits") {
         static constexpr auto                                 kOflqg = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{}, kRate);
         static_assert(std::is_same_v<decltype(LQR{design::state_feedback(plant(), kTs, kFree)}), LQR<2, 1, double>>); // without: the type it was
         if constexpr (sizeof(void*) == 8) {
-            CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 16);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 16);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128 + 16);
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 16);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 224 + 8);
-            CHECK(sizeof(LQR{kLqr}) == 88 + 32);
-            CHECK(sizeof(LQI{kLqi}) == 216 + 24);
-            CHECK(sizeof(LQG{kLqg}) == 240 + 24);
-            CHECK(sizeof(LQGI{kLqgi}) == 336 + 24);
-            CHECK(sizeof(OFLQG{kOflqg}) == 424 + 24);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 16);
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 12); // the unwind map folded, as above
-            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 12);
-            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 12);
-            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 12);
+            CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 24);
+            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 24);
+            CHECK(sizeof(LQG{kLqg.as<float>()}) == 128 + 24);
+            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 24);
+            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 224 + 16);
+            CHECK(sizeof(LQR{kLqr}) == 88 + 48);
+            CHECK(sizeof(LQI{kLqi}) == 216 + 40);
+            CHECK(sizeof(LQG{kLqg}) == 240 + 40);
+            CHECK(sizeof(LQGI{kLqgi}) == 336 + 40);
+            CHECK(sizeof(OFLQG{kOflqg}) == 424 + 40);
+            CHECK(sizeof(Law<kLqr, float>::Constant) == 20 + 24);
+            CHECK(sizeof(Law<kLqi, float>::Constant) == 64 + 20); // the unwind map folded, as above
+            CHECK(sizeof(Law<kLqg, float>::Constant) == 44 + 20);
+            CHECK(sizeof(Law<kLqgi, float>::Constant) == 76 + 20);
+            CHECK(sizeof(Law<kOflqg, float>::Constant) == 80 + 20);
         }
     }
 
