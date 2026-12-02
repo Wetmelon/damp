@@ -121,7 +121,8 @@ using state_feedback_options = option_set<
     kind::InputRateLimits,
     kind::DisturbanceLimits,
     kind::DemandLimit,
-    kind::Handover>;
+    kind::Handover,
+    kind::InnovationRecord>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
 template<typename... Opts>
@@ -255,7 +256,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         (static_cast<void>(opts), ...);
         return StateFeedbackResult<NX, NU, T>{}; // the message says which: nothing further
     } else {
-        return state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T>(weights), opts...);
+        auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T>(weights), opts...);
+        if constexpr (kFilter) {
+            out.observer = recording_innovation<Opts...>(out.observer);
+        }
+        return out;
     }
 }
 
@@ -363,6 +368,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   the reading as it arrives. An LQGI's integrators integrate that late reading, so they agree
  *   with the gain's model at a steady state, not in a transient. A law on the measured state has
  *   no filter to carry the late readings and is refused at compile time.
+ * - InnovationRecord{}, with a filter: it keeps its last innovation for estimator.innovation();
+ *   without it a `constexpr` design's Law and ::Tunable hold none (InnovationRecord).
  *
  * @code
  * constexpr auto lqi = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});

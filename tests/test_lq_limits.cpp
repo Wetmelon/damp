@@ -980,7 +980,8 @@ TEST_SUITE("LQ limits") {
         //! its command keeps no flag in it (8 bytes with the padding), and the feedforward only for its
         //! integrators or a move limit; its filter holds no input for a feedthrough its D does not have.
         //! The record is of the input applied alone: the command itself, which no tick reads, is not
-        //! kept (8 bytes a law in double, in float where the padding does not take it).
+        //! kept (8 bytes a law in double, in float where the padding does not take it). A Law's
+        //! filter holds no innovation, which its design did not ask for (InnovationRecord).
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
@@ -1000,9 +1001,9 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(OFLQG{kOflqg}) == 408);
             CHECK(sizeof(Law<kLqr, float>) == 8);  // 20 with the box on u and the flag
             CHECK(sizeof(Law<kLqi, float>) == 28); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member; 40 with the step and the tracking time; 32 with the last command
-            CHECK(sizeof(Law<kLqg, float>) == 24);
-            CHECK(sizeof(Law<kLqgi, float>) == 44);
-            CHECK(sizeof(Law<kOflqg, float>) == 52); // 16 more with the box on d̂, which it holds only with a DisturbanceLimits
+            CHECK(sizeof(Law<kLqg, float>) == 20); // 24 with the innovation
+            CHECK(sizeof(Law<kLqgi, float>) == 40);
+            CHECK(sizeof(Law<kOflqg, float>) == 48); // 16 more with the box on d̂, which it holds only with a DisturbanceLimits
         }
     }
 
@@ -1035,9 +1036,9 @@ TEST_SUITE("LQ limits") {
             CHECK(sizeof(OFLQG{kOflqg}) == 408 + 48);
             CHECK(sizeof(Law<kLqr, float>) == 8 + 4); // the sizes above, which hold no box on u or ξ (#221): the base of the next move alone
             CHECK(sizeof(Law<kLqi, float>) == 28);    // its record already holds the feedforward
-            CHECK(sizeof(Law<kLqg, float>) == 24 + 4);
-            CHECK(sizeof(Law<kLqgi, float>) == 44);
-            CHECK(sizeof(Law<kOflqg, float>) == 52 + 4);
+            CHECK(sizeof(Law<kLqg, float>) == 20 + 4);
+            CHECK(sizeof(Law<kLqgi, float>) == 40);
+            CHECK(sizeof(Law<kOflqg, float>) == 48 + 4);
         }
     }
 
