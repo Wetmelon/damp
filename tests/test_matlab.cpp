@@ -480,6 +480,34 @@ TEST_SUITE("matlab") {
         CHECK_FALSE(matlab::isstable(sys_d));
     }
 
+    TEST_CASE("fir1 takes MATLAB's order and Wn, 1 the Nyquist frequency") {
+        // fir1(4, 0.5): 5 taps, f_c a quarter of the sample rate, Hamming. The ideal taps are
+        // 0, 1/π, 1/2, 1/π, 0; the window 0.08, 0.54, 1, 0.54, 0.08; then unit DC gain.
+        const auto   b = matlab::fir1<8>(4, 0.5);
+        const double pi = damp::numbers::pi_v<double>;
+        const double sum = 0.5 + (1.08 / pi);
+        REQUIRE(b.success);
+        REQUIRE(b.n_taps == 5);
+        CHECK(b.b[0] == doctest::Approx(0.0).scale(1.0));
+        CHECK(b.b[1] == doctest::Approx((0.54 / pi) / sum));
+        CHECK(b.b[2] == doctest::Approx(0.5 / sum));
+        CHECK(b.b[3] == doctest::Approx((0.54 / pi) / sum));
+
+        // design::fir's taps at f_c = Wn/(2·Ts) Hz.
+        constexpr double Ts = 1e-3;
+        const auto       hz = design::fir<32>(16, 0.3 / (2.0 * Ts), Ts, design::FirType::Lowpass, design::FirWindow::Hann);
+        const auto       wn = matlab::fir1<32>(15, 0.3, design::FirType::Lowpass, design::FirWindow::Hann);
+        REQUIRE(hz.n_taps == wn.n_taps);
+        for (size_t i = 0; i < hz.n_taps; ++i) {
+            CHECK(test::within_ulps(hz.b[i], wn.b[i], 64.0, 1.0));
+        }
+
+        // A high-pass of odd order takes the next even one, as MATLAB's does; a band of two Wn.
+        CHECK(matlab::fir1<32>(5, 0.3, design::FirType::Highpass).n_taps == 7);
+        CHECK(matlab::fir1<32>(20, 0.2, 0.4, design::FirType::Bandpass).success);
+        CHECK(matlab::fir1<32>(20, 1.0).status == design::DesignStatus::invalid_parameter); // Wn on (0, 1)
+    }
+
     TEST_CASE("tf2sos reproduces MATLAB's example") {
         // MATLAB: sos = tf2sos([1 3 3 1]/6, [3 0 1 0]/3)
         //   0.1667  0.1667  0       1  0  0

@@ -30,6 +30,8 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::kalman`](#designkalman)
     - [`design::mhe`](#designmhe)
     - [`design::eso`](#designeso)
+    - [`design::rls`](#designrls)
+    - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
     - [Nonlinear filters](#nonlinear-filters)
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
@@ -134,16 +136,18 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso -->
-| Option | `observer` | `kalman` | `mhe` | `eso` |
-| --- | --- | --- | --- | --- |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |
-| `StateLimits` |  |  | ✓ |  |
-| `QPIterations` |  |  | ✓ |  |
-| `RecursiveArrival` |  |  | ✓ |  |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -185,6 +189,8 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `DerivativeFilter<T>` | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp) | `T Tf` (0: unfiltered) [s] | Finite ≥ 0, else `invalid_parameter` |
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
+| `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
+| `InitialEstimate<NP, T>` | same | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
 | `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
@@ -386,14 +392,14 @@ No trailing options: the law is a plug-in added to another law's command, clampe
 | `spec.w0` | `T` (required) | [rad/s] Fundamental; N = round(2π/(ω₀·Ts)) samples per period | N ≥ 2 → else `invalid_parameter` |
 | `spec.gain` | `T` (1) | k_rc, the learning gain | 0 < k ≤ 2 (how much of it is stable is the plant's) |
 | `spec.q` | `T` (1) | The robustness filter's DC gain | 0 < q ≤ 1 (+ rounding slack) |
-| `spec.lead` | `size_t` (0) | m, phase-lead samples | m + M < N |
+| `spec.lead` | `T` (0) | [s] Phase lead; m = round(lead/Ts) samples, a lead within roundoff of a whole number of samples read as that number (as `InputDelay`'s θ), reported as `config.lead_samples` | ≥ 0, finite, m + M < N → else `invalid_parameter` |
 | `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time` |
 | `M` | template | Binomial half-width; taps q·C(2M, M + i)/4^M | |
 | `MaxPeriod` | template (0) | The buffer a design made at start-up runs on, N + M at most | N + M > MaxPeriod (when > 0) → `invalid_parameter` |
 
 #### Output
 
-`RepetitiveResult<T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead, q_half, q_side}`, `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`, `period_max = MaxPeriod`.
+`RepetitiveResult<T = double, size_t MaxQHalf = 0, size_t MaxPeriod = 0>`: `RepetitiveConfig<T, MaxQHalf> config{period, gain, q_filter, lead_samples, q_half, q_side}` (the period N and the lead m in samples), `success`, `status`; `operator bool`, `.as<U>()`. No `Ts` field. `static constexpr size_t q_half_max = MaxQHalf`, `period_max = MaxPeriod`.
 
 #### Runtime
 
@@ -1021,6 +1027,67 @@ static constinit ESO obs{res.as<float>()}; // z = obs.step(y, u_applied); f̂ = 
 | `Ts` | `T` | [s] | Finite > 0 → `invalid_sample_time`; ω_o·Ts below eps, β overflow, Φ, Γ, L not finite → `invalid_parameter` |
 
 No plant, no options. Output `ESOResult<NX, T>`: `wo`, `b0`, `beta`, `Phi`, `Gamma`, `L`, `success`, `status`, `Ts`; `operator bool`, `.as<U>()`, `error_dynamics()`. Runtime `ESO<NX, T = float, Store>`: `predict(u)`, `predict()`, `update(y)`, `step(y, u)`, `back_calculate(u_sat, u_ff = 0)`; `state()`, `output()`, `disturbance()`, `last_command()`, `last_status()` (a reading not finite, or an ESO not `valid()`, refused: the state stays where predict left it), `reset()`, `reset(z0)`, `valid()`, `set_gains(res)`. `Law` the nonzeros of Φ, Γ, L as members, `::Constant` on constants, `::Dense` dense members.
+
+### `design::rls`
+
+[estimation/rls.hpp](../inc/damp/estimation/rls.hpp)
+
+```cpp
+design::rls<NP>(const RlsGains<T>& gains, T Ts, opts...); // T real (deduced from Ts) → RlsResult<NP, T>; opts: ParameterLimits, InitialEstimate
+```
+
+```cpp
+constexpr auto res = design::rls<2>({.memory = 0.5, .p0 = 1e4}, 1e-3, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+static constinit RLS<2, float> rls{res}; // each sample: (void)rls.update(phi, y);
+```
+
+Recursive least squares on y = φᵀθ + e, NP parameters, one update per sample. Forgetting is a memory in seconds: each update weighs the past by λ = e^{−Ts/τ}, so a τ means the same memory at any sample rate; τ left out never forgets (λ = 1). The covariance is capped at tr P ≤ NP·p₀ (bounded trace).
+
+| Parameter | Type (default) | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `gains.memory` | `T` (`max()`: never forgets) | [s] τ, λ = e^{−Ts/τ} | Finite > 0 (+Inf refused: unbounded is `max()`, λ = 1); a τ so short that λ underflows, or NP·p₀/λ overflows T → `invalid_parameter` |
+| `gains.p0` | `T` (1) | Prior covariance P₀ = p₀·I, and the cap on tr P/NP | Finite > 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] The period between updates | Finite > 0 → `invalid_sample_time` |
+| `NP` | template | Parameters | ≥ 1 (compile) |
+
+#### Options
+
+| Option | Effect | Default without | Refusal |
+| --- | --- | --- | --- |
+| `ParameterLimits{.lower, .upper}` | θ is projected into the box after each update, and θ₀ at construction and `reset` | Unbounded | One entry per parameter in each end given (compile); an end NaN or ±Inf, or lower > upper → `invalid_parameter` |
+| `InitialEstimate{{θ₀, …}}` | The estimate the runtime starts from and `reset()` returns to | θ₀ = 0 | One entry per parameter (compile); an entry not finite → `invalid_parameter` |
+
+#### Output
+
+`RlsResult<NP, T = double>`: `gains` (`RlsGains`), `lambda` (λ = e^{−Ts/τ}, the factor the runtime uses), `Ts`, `theta0` (projected), `limits` (`RlsLimits{.parameters}`), `success`, `status`; `operator bool`, `.as<U>()`, which refuses (`invalid_parameter`) a tuning whose NP·p₀/λ overflows U. A complex regression (y = φᴴθ) runs on a real design converted, `RLS<NP, damp::complex<float>> rls{res};`; it projects nothing.
+
+#### Runtime
+
+`RLS<NP, T = float>` (CTAD from the result). `update(φ, y)` returns false and changes nothing on a failed design, a φ or y not finite, or λ + φᵀPφ degenerate; `last_status()` says which (`UpdateStatus`). `predict(φ)`, `state()` (θ, P, the last gain and residual), `reset()` (the design's θ₀, P = p₀·I), `reset(θ₀)`, `valid()`, `forgetting_factor()`, `sample_time()`. `gains()`/`set_gains(g)`: τ and p₀, λ recomputed at the design's Ts, θ and P kept, refused (false, nothing changed) as the design would refuse them. `limits()`/`set_limits(lim)` (real T): the box, from the next update, refused when not a box. No `Law` specialization.
+
+### `design::first_order_plant_estimator`
+
+[estimation/parameter_estimation.hpp](../inc/damp/estimation/parameter_estimation.hpp)
+
+```cpp
+design::first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& config, T Ts, opts...); // → FirstOrderPlantEstimatorResult<T>; opts: design::rls's, on θ = (a, b)
+```
+
+```cpp
+constexpr auto res = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, 0.01);
+static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.update(y, u); K = est.gain(), τ = est.time_constant()
+```
+
+`design::rls<2>` on the ZOH form y_k = a·y_{k−1} + b·u_{k−1}, then K = b/(1 − a), τ = −Ts/ln a.
+
+| Parameter | Type (default) | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `config.memory` | `T` (`max()`: never forgets) | [s] The RLS's τ | As `design::rls`'s |
+| `config.p0` | `T` (100) | The RLS's prior covariance | As `design::rls`'s |
+| `config.confidence_scale` | `T` (10⁻³) | Covariance trace at which `confidence()` reads 0.5 | Finite > 0 → `invalid_parameter` |
+| `Ts` | `T` | [s] | As `design::rls`'s |
+
+Options: `design::rls`'s, on θ = (a, b): a `ParameterLimits` that keeps the pole a in (0, 1), an `InitialEstimate` from a nameplate (a = e^{−Ts/τ₀}, b = K₀(1 − a)). Output `FirstOrderPlantEstimatorResult<T>`: `rls` (`RlsResult<2, T>`), `confidence_scale`, `success`, `status`; `operator bool`, `.as<U>()`. Runtime `FirstOrderPlantEstimator<T = float>` (CTAD from the result): `update(y, u)` (a y or u not finite is refused and drops the pair), `last_status()`, `pole()`, `gain()`, `time_constant()`, `parameters()`, `valid()` (a successful design, data, and a pole in (0, 1)), `confidence()`, `residual()`, `reset()`; `gains()`/`set_gains()` and `limits()`/`set_limits()` are its RLS's.
 
 ### Nonlinear filters
 

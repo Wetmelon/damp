@@ -37,6 +37,8 @@
 #include "damp/estimation/eso.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
+#include "damp/estimation/parameter_estimation.hpp"
+#include "damp/estimation/rls.hpp"
 #include "doctest.h"
 
 using namespace damp::design;
@@ -144,6 +146,8 @@ static_assert(takes_exactly<
               kind::MeasuredDisturbance,
               kind::ArrivalCost>);
 static_assert(takes_exactly<detail::eso_options>);
+static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
+static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed

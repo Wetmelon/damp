@@ -23,7 +23,7 @@
  * | Fractional-sample delay (Thiran) | `fractional_delay<N>(τ, Ts)`, then `design::second_order_sections` | `BiquadCascade` | systems/discretization.hpp |
  * | Whole-sample delay | | `Delay` | delay.hpp |
  * | Rational delay model e^(−sT) (Padé), continuous or Tustin | `design::pade_delay_1st`, `design::pade_delay_2nd` | | pade.hpp |
- * | FIR, window method | `design::fir1`, `design::fir1_hz` | `FirFilter` | fir.hpp |
+ * | FIR, window method | `design::fir<MaxTaps>(n_taps, fc, Ts)` | `FirFilter` | fir.hpp |
  * | Adaptive FIR | | `NlmsFilter` | fir.hpp |
  * | Moving average, comb notch | | `MovingAverage` | moving_average.hpp |
  * | Spike rejection | | `MedianFilter` | median.hpp |

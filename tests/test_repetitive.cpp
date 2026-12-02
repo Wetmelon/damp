@@ -33,16 +33,28 @@ constexpr double hz(double f) {
 TEST_SUITE("repetitive") {
     TEST_CASE("repetitive computes the period and validates the spec") {
         SUBCASE("valid: 50 Hz at 1 kHz -> N=20") {
-            const auto r = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1}, 1.0 / 1000.0);
+            const auto r = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
             CHECK(r.success);
             CHECK(r.config.period == 20);
             CHECK(r.config.gain == doctest::Approx(1.0));
             CHECK(r.config.q_filter == doctest::Approx(0.98));
-            CHECK(r.config.lead == 1);
+            CHECK(r.config.lead_samples == 1);
         }
         SUBCASE("rounds to nearest period") {
             CHECK(design::repetitive({.w0 = hz(49.0)}, 1.0 / 1000.0).config.period == 20); // 1000/49 = 20.4
             CHECK(design::repetitive({.w0 = hz(47.0)}, 1.0 / 1000.0).config.period == 21); // 1000/47 = 21.3
+        }
+        SUBCASE("the lead is a time, rounded to whole samples, and the result says how many") {
+            const auto at = [](double lead, double ts) { return design::repetitive({.w0 = hz(50.0), .lead = lead}, ts); };
+            CHECK(at(3e-3, 1e-3).config.lead_samples == 3); // 3e-3/1e-3 rounds below 3 in double: read as 3
+            CHECK(at(1.4e-3, 1e-3).config.lead_samples == 1);
+            CHECK(design::repetitive({.w0 = hz(0.5), .lead = 0.375}, 0.25).config.lead_samples == 2); // a half (exact in binary) rounds up
+            CHECK(at(1.6e-3, 1e-3).config.lead_samples == 2);
+            CHECK(at(3e-3, 0.5e-3).config.lead_samples == 6); // the same lead at twice the rate: twice the samples
+            CHECK(at(0.0, 1e-3).config.lead_samples == 0);
+            CHECK(at(-1e-3, 1e-3).status == design::DesignStatus::invalid_parameter);
+            CHECK(at(20e-3, 1e-3).status == design::DesignStatus::invalid_parameter); // a whole period: m < N
+            CHECK(at(runtime_nan(), 1e-3).status == design::DesignStatus::invalid_parameter);
         }
         SUBCASE("rejects bad specs") {
             CHECK_FALSE(design::repetitive({.w0 = hz(1000.0)}, 1.0 / 1000.0).success);                      // ω₀ at the sample rate: N = 1
@@ -57,7 +69,7 @@ TEST_SUITE("repetitive") {
         // With a perfect 1-sample model (lead m = 1, Q = 1, k_rc = 1) the periodic
         // tracking error must vanish after one period.
         constexpr size_t N = 20;
-        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1}, 1.0 / 1000.0);
+        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
         REQUIRE(design.success);
         REQUIRE(design.config.period == N);
 
@@ -90,7 +102,7 @@ TEST_SUITE("repetitive") {
     TEST_CASE("rejects a periodic disturbance") {
         // Plant y[k] = u[k-1] + d[k], periodic disturbance d, reference r = 0.
         constexpr size_t N = 24;
-        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1}, 1.0 / 1200.0);
+        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1.0 / 1200.0}, 1.0 / 1200.0);
         REQUIRE(design.success);
         REQUIRE(design.config.period == N);
 
@@ -116,7 +128,7 @@ TEST_SUITE("repetitive") {
     }
 
     TEST_CASE("Q < 1 stays bounded (robustness roll-off) and reset clears state") {
-        const auto                       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.9, .lead = 1}, 1.0 / 1000.0);
+        const auto                       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.9, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
         RepetitiveController<64, double> rc(design);
         // Feed a unit-impulse error; with Q<1 the internal model decays, output bounded.
         double maxout = std::abs(rc.step(1.0));
@@ -139,7 +151,7 @@ TEST_SUITE("repetitive") {
 
     TEST_CASE("repetitive controller is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
-            auto                             d = design::repetitive({.w0 = hz(100.0), .gain = 1.0, .q = 1.0, .lead = 0}, 1.0 / 1000.0);
+            auto                             d = design::repetitive({.w0 = hz(100.0), .gain = 1.0, .q = 1.0, .lead = 0.0}, 1.0 / 1000.0);
             RepetitiveController<32, double> rc(d);
             // Period N=10. Feed a constant error of 1: the first period emits no
             // correction (empty internal model), then the model from one period
@@ -155,7 +167,7 @@ TEST_SUITE("repetitive") {
     }
 
     TEST_CASE("cross-precision converting ctor preserves the learned model") {
-        const auto                       d = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.99, .lead = 1}, 1.0 / 1000.0);
+        const auto                       d = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.99, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
         RepetitiveController<64, double> rc(d);
 
         // Learn from a periodic error for several periods.
@@ -239,7 +251,7 @@ TEST_SUITE("repetitive FIR Q") {
         // rejection) but deliberately rolls off the higher ones (robustness), so
         // rejection is strong but not perfect — unlike the scalar Q=1 case.
         constexpr size_t N = 24;
-        const auto       art = design::repetitive_binomial<1>({.w0 = hz(50.0), .gain = 1.0, .lead = 1}, 1.0 / 1200.0);
+        const auto       art = design::repetitive_binomial<1>({.w0 = hz(50.0), .gain = 1.0, .lead = 1.0 / 1200.0}, 1.0 / 1200.0);
         REQUIRE(art.success);
         REQUIRE(art.config.period == N);
         RepetitiveController<64, double, 1> rc(art);
@@ -272,8 +284,8 @@ TEST_SUITE("repetitive FIR Q") {
         const double g = 1.0;
         const int    steps = 4000;
 
-        RepetitiveController<64, double, 0> scalar_q(design::repetitive({.w0 = hz(50.0), .gain = 0.5, .q = 1.0, .lead = 0}, 1.0 / 1000.0));
-        RepetitiveController<64, double, 2> fir_q(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5, .lead = 0}, 1.0 / 1000.0));
+        RepetitiveController<64, double, 0> scalar_q(design::repetitive({.w0 = hz(50.0), .gain = 0.5, .q = 1.0, .lead = 0.0}, 1.0 / 1000.0));
+        RepetitiveController<64, double, 2> fir_q(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5, .lead = 0.0}, 1.0 / 1000.0));
         REQUIRE(scalar_q.valid());
         REQUIRE(fir_q.valid());
 
@@ -298,7 +310,7 @@ TEST_SUITE("repetitive FIR Q") {
 
     TEST_CASE("FIR-Q repetitive is constexpr-evaluable") {
         constexpr bool ok = []() consteval {
-            auto                                art = design::repetitive_binomial<1>({.w0 = hz(100.0), .gain = 1.0, .lead = 0}, 1.0 / 1000.0);
+            auto                                art = design::repetitive_binomial<1>({.w0 = hz(100.0), .gain = 1.0, .lead = 0.0}, 1.0 / 1000.0);
             RepetitiveController<32, double, 1> rc(art);
             double                              last = 0.0;
             for (int k = 0; k < 40; ++k) {
@@ -339,8 +351,8 @@ TEST_SUITE("repetitive FIR Q") {
 
     TEST_CASE("the output tap's FIR window must lie in the past; NaN rates are refused") {
         // N = 20, M = 2: lead + M must stay below N.
-        CHECK(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 17}, 1.0 / 1000.0).success);
-        const auto late = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 18}, 1.0 / 1000.0);
+        CHECK(design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 17.0 / 1000.0}, 1.0 / 1000.0).success);
+        const auto late = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 1.0, .lead = 18.0 / 1000.0}, 1.0 / 1000.0);
         CHECK_FALSE(late.success);
         CHECK(late.status == design::DesignStatus::invalid_parameter);
 
@@ -356,7 +368,7 @@ TEST_SUITE("repetitive FIR Q") {
         //! With Q = 1 the memory integrates the error period over period. Behind a clamp the
         //! error at the clipped samples never closes, so the memory grew for as long as it lasted.
         constexpr size_t N = 20;
-        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1}, 1.0 / 1000.0);
+        const auto       design = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 1.0, .lead = 1.0 / 1000.0}, 1.0 / 1000.0);
         REQUIRE(design.success);
         RepetitiveController<64, double> told(design);
         RepetitiveController<64, double> untold(design);
@@ -394,7 +406,7 @@ TEST_SUITE("repetitive FIR Q") {
     }
 
     TEST_CASE("back_calculate with no lead: a clamp a ring ago does not stop this period's learning") {
-        const auto design = design::repetitive({.w0 = hz(250.0), .gain = 1.0, .q = 1.0, .lead = 0}, 1.0 / 1000.0); // N = 4: the ring is the period
+        const auto design = design::repetitive({.w0 = hz(250.0), .gain = 1.0, .q = 1.0, .lead = 0.0}, 1.0 / 1000.0); // N = 4: the ring is the period
         REQUIRE(design.success);
         REQUIRE(design.config.period == 4);
         RepetitiveController<4, double> rc(design);
@@ -412,8 +424,8 @@ TEST_SUITE("repetitive FIR Q") {
 }
 
 namespace {
-constexpr auto kRep = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1}, 1e-3); // N = 20
-constexpr auto kBinomial = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5}, 1e-4);      // N = 200, M = 2
+constexpr auto kRep = design::repetitive({.w0 = hz(50.0), .gain = 1.0, .q = 0.98, .lead = 1e-3}, 1e-3); // N = 20
+constexpr auto kBinomial = design::repetitive_binomial<2>({.w0 = hz(50.0), .gain = 0.5}, 1e-4);         // N = 200, M = 2
 } // namespace
 
 TEST_SUITE("repetitive: the runtime contract") {

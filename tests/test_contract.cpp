@@ -329,7 +329,7 @@ static_assert(StateEstimator<ESO<2, float>, 3, 1, 1, float> && ReportsValidity<E
 static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && damp::constructible_from<DOB<float>, design::DOBResult<float>>);
 static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
 static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
-static_assert(ReportsValidity<RlsVector<2, float>> && ReportsUpdateStatus<RlsVector<2, float>> && damp::constructible_from<RlsVector<2, float>, design::RlsVectorResult<2, float>>);
+static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RlsResult<2, float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
 static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
@@ -354,7 +354,7 @@ static_assert(ReportsValidity<ESO<2, float>> && ReportsUpdateStatus<ESO<2, float
 static_assert(CarriesStatus<design::KalmanResult<2, 1, 1, double>> && CarriesStatus<design::MHEResult<1, 1, 1, 4, double>> && CarriesStatus<design::ESOResult<2, double>>);
 static_assert(CarriesStatus<design::ESKFResult<6, 3, double>> && CarriesStatus<design::ESKFResult<kInsErrorDim, kInsMeasDim, double>>);
 static_assert(CarriesStatus<design::DOBResult<double>> && CarriesStatus<design::ClassicalDobResult<1, 2, 1, 2, double>>);
-static_assert(CarriesStatus<design::RlsVectorResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
+static_assert(CarriesStatus<design::RlsResult<2, double>> && CarriesStatus<design::StateVariableFilterResult<double>>);
 static_assert(CarriesStatus<design::ChirpResult<double>> && CarriesStatus<design::ImpulseResult<double>> && CarriesStatus<design::MultiSineResult<3, double>>);
 static_assert(CarriesStatus<design::PRBSResult<double>> && CarriesStatus<design::RampResult<double>> && CarriesStatus<design::StepResult<double>>);
 static_assert(CarriesStatus<design::StepTrainResult<double>> && CarriesStatus<design::SteppedSineResult<3, double>>);
@@ -500,7 +500,7 @@ TEST_SUITE("Runtime contract") {
         ClassicalDOB<1, 2, 1, 2, float>   cdob{};
         StateVariableFilter<2, float>     svf{};
         DOB<float>                        dob{};
-        RlsVector<2, float>               rls{};
+        RLS<2, float>                     rls{};
         comp.step(level, Vec3<float>{}, 0.01F);
         scalar.step(1.0F, 0.0F, 0.01F);
         madgwick.step(level, Vec3<float>{}, north, 0.01F);
@@ -903,6 +903,12 @@ concept ReportsLastUpdate = requires(const E& e) {
 } // namespace
 
 static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLastUpdate<ESO<2, float>> && ReportsLastUpdate<KalmanFilter<2, 1, 1, float>>);
+// The parameter estimators (#199): an RLS and the first-order estimator on it say what their last
+// update did, read and move their box with limits()/set_limits() and retune their memory with
+// gains()/set_gains(), and say whether they run.
+static_assert(ReportsLastUpdate<RLS<2, float>> && HoldsLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
+static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && HoldsLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
+static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !HoldsLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
 static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Constant> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
 static_assert(ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Constant> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
 static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>&>().estimator)>>); // the filter an LQ law holds
