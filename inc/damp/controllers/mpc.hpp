@@ -1910,7 +1910,7 @@ template<typename Result, size_t ND, typename T>
 /** @brief The options design::mpc takes after the weights. A Handover is an LQ law's: check_mpc_options refuses it with its own message. */
 using mpc_options = option_set<
     kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
-    kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
+    kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::InnovationRecord>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -2144,10 +2144,12 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
         }
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
-        return mpc_estimated_design<D, NP, NC, NT_max>(
+        auto out = mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
             option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, delays_of(opts...), disturbance_limits
         );
+        out.observer = recording_innovation<Opts...>(out.observer);
+        return out;
     } else {
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, option<kind::InputDelay>(NoDelay{}, opts...));
@@ -2242,7 +2244,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * target are design::observer's (design::kalman's for a noise) and steady_state_target's with the
  * same delays, the late readings' delay states the filter's alone;
  * the QP's model and its weights are as without it. The first outputs of the horizon are ones no
- * decision can change, so a longer delay wants a longer NP.
+ * decision can change, so a longer delay wants a longer NP. With a filter, an InnovationRecord
+ * keeps its last innovation for estimator.innovation(), which a `constexpr` design's Law and
+ * ::Tunable hold none of without it.
  *
  * Terminal cost. Without a terminal option the last step's output weight gives way to the
  * cost-to-go of the stage cost itself, V_f = z_NᵀPz_N on z = [x − x_t; u′_prev − u′_t] (DareCost):
@@ -2982,8 +2986,8 @@ public:
      * held as the plant received it, for the filter: the QP's u rows pull the plan back inside, and
      * the safety clamp returns a command in the box whatever the solve. No QP is solved while
      * tracking: the solver's warm start stays as the last solve left it (a cached factor of H and
-     * that solve's active set, a hint that costs iterations, never correctness), and last_status(),
-     * last_command() and the input target are the last control's. qp_solver().reset() drops the
+     * that solve's active set, a hint that costs iterations, never correctness), and last_status()
+     * and the input target are the last control's. qp_solver().reset() drops the
      * hint, and the factor with it.
      */
     constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
@@ -3079,8 +3083,6 @@ public:
 
     /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it. */
     [[nodiscard]] constexpr const ColVec<NU, T>& applied() const { return applied_.applied; }
-    /** @brief The command the last control returned: the input a predict without back_calculate holds. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& last_command() const { return applied_.command; }
     /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it). */
     [[nodiscard]] constexpr const ColVec<NU, T>& input_target() const { return u_target_[0]; }
     /** @brief The input target of every move over the control horizon, as input_target(). */
@@ -3511,7 +3513,7 @@ private:
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};               ///< The target's outputs per unit reference (0 < NH < NY)
     [[no_unique_address]] HeldMeasured   measured_{};          ///< The measured disturbance the last control took, for the filter's next predict (with a filter and ND > 0)
-    detail::AppliedRecord<NU, T>         applied_{};           ///< The last command, and the held input (the base of Δu)
+    detail::AppliedRecord<NU, T>         applied_{};           ///< The held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
     bool                                 follow_target_{true}; ///< Whether Ru pulls toward the target's input (no set_input_target since clear_input_target)
     design::QPStatus                     last_status_{design::QPStatus::Success};
@@ -3802,7 +3804,6 @@ public:
     using Core::estimator;
     using Core::input_target;
     using Core::input_target_preview;
-    using Core::last_command;
     using Core::last_cost;
     using Core::last_iterations;
     using Core::last_slack;
@@ -3994,15 +3995,26 @@ struct Law<Res, T> : detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<de
 };
 
 /**
- * @brief Law<kRes, T> of an MPC design on the measured state, or of one initialized at start-up:
- *        derived from its MPC on members, its ::Dense, which a runtime of the same shape assigned
- *        replaces. A failed `constexpr` design does not compile, as with a filter.
+ * @brief Law<kRes, T> of an MPC design made at start-up: refused where it is constructed, with a
+ *        message that names `Law<kRes, T>::Dense`, the MPC it runs as
  *
- * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
- * that set_limits rewrites, so its ::Tunable is this Law, as a start-up design's is.
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
-    requires detail::mpc_design<Res, T>
+    requires(detail::mpc_design<Res, T> && !detail::constant_design<Res>)
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::type> {};
+
+/**
+ * @brief Law<kRes, T> of a `constexpr` MPC design on the measured state: derived from its MPC on
+ *        members, its ::Dense, which a runtime of the same shape assigned replaces. A failed design
+ *        does not compile, as with a filter.
+ *
+ * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
+ * that set_limits rewrites, so its ::Tunable is this Law.
+ */
+template<const auto& Res, typename T>
+    requires(detail::mpc_design<Res, T> && detail::constant_design<Res>)
 struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::type {
     using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: members
     using Tunable = Law;                                               ///< The Law itself: on the measured state its QP data are members, which set_limits rewrites

@@ -117,8 +117,8 @@ TEST_SUITE("LQG") {
 
         CHECK(x[0] == doctest::Approx(0.0).epsilon(0.02));
         CHECK(x[1] == doctest::Approx(0.0).epsilon(0.02));
-        // The tick recorded its command; the next step predicts with it.
-        CHECK(controller.last_command()[0] == last_u[0]);
+        // The tick recorded its command as the input applied; the next step predicts with it.
+        CHECK(controller.applied()[0] == last_u[0]);
     }
 
     TEST_CASE("step with the applied input: saturation bookkeeping uses what the plant received") {
@@ -190,10 +190,10 @@ TEST_SUITE("LQG") {
         ColVec xe{1.0, 0.0};
         for (int k = 0; k < 40; ++k) {
             const ColVec<1> ui = implicit.step(ColVec<1>{xi[0]});
-            explicit_u.back_calculate(explicit_u.last_command());
+            explicit_u.back_calculate(explicit_u.applied());
             const ColVec<1> ue = explicit_u.step(ColVec<1>{xe[0]});
             CHECK(ui[0] == doctest::Approx(ue[0]).epsilon(1e-12));
-            CHECK(implicit.last_command()[0] == ui[0]);
+            CHECK(implicit.applied()[0] == ui[0]);
             xi = sys.A * xi + sys.B * ui;
             xe = sys.A * xe + sys.B * ue;
         }

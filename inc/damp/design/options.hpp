@@ -76,6 +76,7 @@ struct ArrivalCost {};          ///< RecursiveArrival: an MHE's arrival weight p
 struct ParameterLimits {};      ///< ParameterLimits: the box an RLS projects its estimate into
 struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
 struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
+struct InnovationRecord {};     ///< InnovationRecord: a filter's runtime keeps its last innovation
 struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
 struct OperatingPoint {};       ///< OperatingPoint: the setpoint and the bias a relay test oscillates about
 struct LimitCycle {};           ///< LimitCycle: the half-periods a relay test discards and measures, and their spread

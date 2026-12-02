@@ -53,10 +53,11 @@ namespace damp {
  * happened to produce may not, and a gain that needs it is ::Dense's.
  *
  * On a kRes initialized at start-up, from values measured or identified at init, there is no
- * structure from the design and nothing to hold as constants of a type: the Law derives from the
- * family's runtime on dense members, its `::Dense`, a runtime of the same shape assigned replaces
- * it, and its `::Tunable` is the Law itself. A repetitive design's buffer is its period, so a
- * start-up one names the buffer its Law runs on in its call, design::repetitive<MaxPeriod>(spec, Ts).
+ * structure from the design and nothing to hold as constants of a type, so its Law is refused where
+ * it is constructed, with a message naming `::Dense` (detail::StartUpLaw): such a design deploys as
+ * the family's runtime on dense members, `Law<kRes, T>::Dense law{kRes.as<T>()};`, which a runtime
+ * of the same shape assigned replaces. A repetitive design's buffer is its period, so a start-up one
+ * names the buffer its ::Dense runs on in its call, design::repetitive<MaxPeriod>(spec, Ts).
  *
  * @code
  * inline constexpr auto kRes = design::state_feedback(plant, {.Q = Q, .R = R}, design::KalmanNoise{.process = Qn, .measurement = Rn});

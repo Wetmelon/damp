@@ -306,7 +306,7 @@ TEST_CASE("caller-sequenced predict/update/control matches the fused tick") {
     for (size_t k = 0; k < 50; ++k) {
         const auto uf = fused.step(r, ColVec<1>{xf(0)});
 
-        sequenced.back_calculate(sequenced.last_command());
+        sequenced.back_calculate(sequenced.applied());
         sequenced.predict();
         sequenced.update(ColVec<1>{xs(0)});
         const auto us = sequenced.control(r);
@@ -417,7 +417,7 @@ TEST_CASE("step with the applied input: a downstream clamp reaches the held inpu
     for (size_t k = 0; k < 5; ++k) {
         const ColVec<1> y{x(0)};
         const auto      u_fused = fused.step(r, y);
-        split.back_calculate(split.last_command());
+        split.back_calculate(split.applied());
         const auto u_req = split.step(r, y);
         CHECK(u_req(0) == doctest::Approx(u_fused(0)));
         CHECK(split.applied()(0) == u_req(0)); // the command is the input applied until a back_calculate says otherwise
@@ -859,7 +859,7 @@ TEST_SUITE("offset-free MPC terminal") {
         CHECK(law.limits().input.upper(0) == 1.0);
         for (size_t k = 0; k < 50; ++k) {
             static_cast<void>(law.step(r, ColVec<1>{x(0)}));
-            x = plant_step(x, law.last_command()(0) + 0.2);
+            x = plant_step(x, law.applied()(0) + 0.2);
         }
         CHECK(law.disturbance_estimate()(0) == 0.1); // held at its limit, short of the load
     }

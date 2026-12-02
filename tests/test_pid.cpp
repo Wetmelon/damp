@@ -794,7 +794,6 @@ TEST_SUITE("PID Law") {
         static_assert(mode_of(static_cast<Law<kP, float>::Tunable*>(nullptr)) == PIDMode::P);
         static_assert(std::is_same_v<Law<kPI, float>::Dense, PIDController<float>>);
         static_assert(std::is_same_v<Law<kP, float>::Dense, PIDController<float>>);
-        static_assert(std::is_base_of_v<PIDController<float>, Law<kAtStart, float>::Tunable>);
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member,
         //! and of its limits only the InputLimits it gives is held. What it holds past its Law
@@ -847,7 +846,7 @@ TEST_SUITE("PID Law") {
         CHECK(full.limits().input.upper(0) == 0.5f);
         CHECK(full.set_gains(with_d));
         CHECK(full.gains().Kd == 0.1f);
-        Law<kAtStart, float>::Tunable start_up;
+        Law<kAtStart, float>::Dense start_up{kAtStart};
         CHECK(start_up.valid());
         CHECK(start_up.step(1.0f, 0.0f) == doctest::Approx(2.0f + 0.05f));
         CHECK(start_up.set_gains(with_d)); // the full PID: any structure

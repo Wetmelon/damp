@@ -255,7 +255,7 @@ TEST_SUITE("LQ limits") {
         regulator.update(ColVec<1, T>{T{100}});
         const T u = regulator.control()(0);
         CHECK(damp::abs(u) == static_cast<T>(kLimit));
-        CHECK(regulator.last_command()(0) == u); // what predict moves the filter on
+        CHECK(regulator.applied()(0) == u); // what predict moves the filter on
 
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.input.upper(0) == kLimit);
@@ -979,6 +979,9 @@ TEST_SUITE("LQ limits") {
         //! no flag either (#221): a bare LQR's is its measured state alone. A law that keeps a record of
         //! its command keeps no flag in it (8 bytes with the padding), and the feedforward only for its
         //! integrators or a move limit; its filter holds no input for a feedthrough its D does not have.
+        //! The record is of the input applied alone: the command itself, which no tick reads, is not
+        //! kept (8 bytes a law in double, in float where the padding does not take it). A Law's
+        //! filter holds no innovation, which its design did not ask for (InnovationRecord).
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
@@ -987,20 +990,20 @@ TEST_SUITE("LQ limits") {
         static constexpr auto                                 kOflqg = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{});
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
+            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104);
             CHECK(sizeof(LQG{kLqg.as<float>()}) == 120);
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176);
+            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 168);
             CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216);
             CHECK(sizeof(LQR{kLqr}) == 88);
-            CHECK(sizeof(LQI{kLqi}) == 208);
-            CHECK(sizeof(LQG{kLqg}) == 232);
-            CHECK(sizeof(LQGI{kLqgi}) == 336);
-            CHECK(sizeof(OFLQG{kOflqg}) == 416);
+            CHECK(sizeof(LQI{kLqi}) == 200);
+            CHECK(sizeof(LQG{kLqg}) == 224);
+            CHECK(sizeof(LQGI{kLqgi}) == 328);
+            CHECK(sizeof(OFLQG{kOflqg}) == 408);
             CHECK(sizeof(Law<kLqr, float>) == 8);  // 20 with the box on u and the flag
-            CHECK(sizeof(Law<kLqi, float>) == 40); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member
-            CHECK(sizeof(Law<kLqg, float>) == 28);
-            CHECK(sizeof(Law<kLqgi, float>) == 56);
-            CHECK(sizeof(Law<kOflqg, float>) == 56); // 72 with the box on d̂, which it holds only with a DisturbanceLimits
+            CHECK(sizeof(Law<kLqi, float>) == 28); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member; 40 with the step and the tracking time; 32 with the last command
+            CHECK(sizeof(Law<kLqg, float>) == 20); // 24 with the innovation
+            CHECK(sizeof(Law<kLqgi, float>) == 40);
+            CHECK(sizeof(Law<kOflqg, float>) == 48); // 16 more with the box on d̂, which it holds only with a DisturbanceLimits
         }
     }
 
@@ -1022,20 +1025,20 @@ TEST_SUITE("LQ limits") {
         static_assert(std::is_same_v<decltype(LQR{design::state_feedback(plant(), kTs, kFree)}), LQR<2, 1, double>>); // without: the type it was
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 24);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112 + 24);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120 + 32); // and the feedforward
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 176 + 24);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216 + 24);
+            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104 + 24);
+            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120 + 24); // and the feedforward
+            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 168 + 24);
+            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216 + 16); // and the feedforward, in padding
             CHECK(sizeof(LQR{kLqr}) == 88 + 48);
-            CHECK(sizeof(LQI{kLqi}) == 208 + 40);
-            CHECK(sizeof(LQG{kLqg}) == 232 + 48);
-            CHECK(sizeof(LQGI{kLqgi}) == 336 + 40);
-            CHECK(sizeof(OFLQG{kOflqg}) == 416 + 48);
+            CHECK(sizeof(LQI{kLqi}) == 200 + 40);
+            CHECK(sizeof(LQG{kLqg}) == 224 + 48);
+            CHECK(sizeof(LQGI{kLqgi}) == 328 + 40);
+            CHECK(sizeof(OFLQG{kOflqg}) == 408 + 48);
             CHECK(sizeof(Law<kLqr, float>) == 8 + 4); // the sizes above, which hold no box on u or ξ (#221): the base of the next move alone
-            CHECK(sizeof(Law<kLqi, float>) == 40);    // its record already holds the feedforward
-            CHECK(sizeof(Law<kLqg, float>) == 28 + 4);
-            CHECK(sizeof(Law<kLqgi, float>) == 56);
-            CHECK(sizeof(Law<kOflqg, float>) == 56 + 4);
+            CHECK(sizeof(Law<kLqi, float>) == 28);    // its record already holds the feedforward
+            CHECK(sizeof(Law<kLqg, float>) == 20 + 4);
+            CHECK(sizeof(Law<kLqgi, float>) == 40);
+            CHECK(sizeof(Law<kOflqg, float>) == 48 + 4);
         }
     }
 

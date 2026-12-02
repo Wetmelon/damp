@@ -546,7 +546,7 @@ TEST_SUITE("Handover") {
         Law<kLqrFaded, float>::Tunable lqr;
         Law<kLqgFaded, float>::Tunable lqg;
         Law<kOfmpc, float>::Tunable    ofmpc;
-        Law<kAtInit, float>::Tunable   lqgi;
+        Law<kAtInit, float>::Dense     lqgi{kAtInit.as<float>()};
         LQI                            lqi_held{kLqi.as<float>()};
         LQR                            lqr_held{kLqrFaded.as<float>()};
         constexpr float                u = 0.4f;
@@ -595,14 +595,14 @@ TEST_SUITE("Handover") {
         static_assert(sizeof(ConstantFade) < sizeof(Fade)); // on a constexpr design's Law the factor is the type's
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
+            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104);
             CHECK(sizeof(Law<kLqr, float>) == 8);  // no box on u its design leaves out, no flag (#221)
-            CHECK(sizeof(Law<kLqi, float>) == 40); // the same, and no box on ξ; Law folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqi, float>) == 28); // the same, and no box on ξ; Law folds the 1×1 unwind map, the step and the tracking time
             //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
             CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
-            CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 112 + (2 * sizeof(float)));
+            CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 104 + (2 * sizeof(float)));
             CHECK(sizeof(Law<kLqrFaded, float>) == 8 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqiFaded, float>) == 40 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqiFaded, float>) == 28 + (2 * sizeof(float)));
         }
     }
 

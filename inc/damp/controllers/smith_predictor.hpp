@@ -637,23 +637,15 @@ concept smith_design = is_smith_result<design_t<Res>>;
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a Smith predictor design initialized at start-up: the SmithPredictor it runs as, its primary the full PIDController, which the design's PID fits whatever its terms. A runtime of the same shape
- *        assigned replaces it, and its ::Tunable is the Law itself
+ * @brief Law<kRes, T> of a Smith predictor design made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
  *
- * Its model and gains are not known when the program is built, so it has no structure from the design and
- * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires detail::smith_design<Res>
-struct Law<Res, T> : SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>> {
-    using Dense = SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>; ///< The runtime the design runs as
-    using Tunable = Law;                                                                                  ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
-
-    /** @brief The design's law. */
-    constexpr Law() : Dense{Res} {}
-
-    using Dense::operator=;
-};
+struct Law<Res, T> : detail::StartUpLaw<Res, SmithPredictor<detail::smith_delay_states<detail::design_t<Res>>, T, PIDController<T>>> {};
 
 namespace detail {
 

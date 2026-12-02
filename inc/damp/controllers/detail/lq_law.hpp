@@ -38,23 +38,15 @@ concept lq_design = requires { typename lq_runtime<detail::design_t<Res>, T>::ty
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of an LQ design initialized at start-up: derived from the StateFeedback it runs as (an LQR, LQI, LQG, LQGI or OFLQG) on dense members. A runtime of the same shape
- *        assigned replaces it, and its ::Tunable is the Law itself
+ * @brief Law<kRes, T> of an LQ design made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
  *
- * Its matrices are not known when the program is built, so it has no structure from the design and
- * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires detail::lq_design<Res, T>
-struct Law<Res, T> : detail::lq_runtime<detail::design_t<Res>, T>::type {
-    using Dense = detail::lq_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: dense members
-    using Tunable = Law;                                              ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
-
-    /** @brief The design's law. */
-    constexpr Law() : Dense{Res.template as<T>()} {}
-
-    using Dense::operator=;
-};
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::type> {};
 
 namespace detail {
 
@@ -134,7 +126,21 @@ struct LqMatrices {
         }
     }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
     static constexpr bool kDisturbanceLimited = bounds_anything(design.limits.disturbance); ///< The design bounds d̂: a DisturbanceLimits that bounds something
-    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);            ///< The box on one tick's move at T_s (empty without an InputRateLimits)
+    static constexpr T    kIntegratorStep = [] {
+        if constexpr (Design::kIntegral) {
+            return static_cast<T>(design.integral.step);
+        } else {
+            return T{1};
+        }
+    }(); ///< The integrators' per-sample gain, the design's Ts (1 without integrators)
+    static constexpr T kTrackingTime = [] {
+        if constexpr (Design::kIntegral) {
+            return static_cast<T>(design.tracking_time);
+        } else {
+            return T{0};
+        }
+    }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
+    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts); ///< The box on one tick's move at T_s (empty without an InputRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);

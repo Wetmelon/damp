@@ -1205,20 +1205,14 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::inverse_runtime<d
 };
 
 /**
- * @brief Law<kRes, T> of a model inverse initialized at start-up: derived from StateFeedforward or
- *        OutputInverse on dense members, its ::Dense, default-constructed from the design; its
- *        ::Tunable is the Law itself.
+ * @brief Law<kRes, T> of a model inverse made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
+ *
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires detail::inverse_design<Res, T>
-struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::type {
-    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: dense members
-    using Tunable = Law;                                                   ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
-
-    /** @brief The design's runtime. */
-    constexpr Law() : Dense{Res.template as<T>()} {}
-
-    using Dense::operator=;
-};
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::type> {};
 
 } // namespace damp

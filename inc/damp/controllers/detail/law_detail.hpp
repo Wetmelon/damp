@@ -46,6 +46,7 @@ enum class OffSlot : uint8_t {
     held_x,                ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     disturbance_lim,       ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
+    integrator_step,       ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
     tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
     design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
     held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
@@ -83,6 +84,7 @@ enum class OffSlot : uint8_t {
     filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
     applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no integrators, no move limit)
     observer_input,        ///< FixedGainObserver's held input (a design whose D is 0)
+    observer_innovation,   ///< FixedGainObserver's last innovation (a `constexpr` design without an InnovationRecord)
     esc_operating_limit,   ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
     esc_low_pass,          ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
     esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
@@ -106,15 +108,16 @@ template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
 
 /**
- * @brief A law's memory of its last command and of the input applied this period: what its time
- *        update predicts with, and the base of its next move.
+ * @brief A law's memory of the input applied this period: what its time update predicts with, and
+ *        the base of its next move.
  *
- * The command is the input applied until a back_calculate says otherwise: each command writes
- * both, and a back_calculate after it overwrites the applied input, so the time update takes it
- * with no flag to test. Back-calculation in the sense of anti-windup: the law learns the input
- * that actually went out (after the actuator's clamp, with any feedforward added outside it), and
- * its own last command gives the input it asked for, so the excess u_sat − (u_cmd + u_ff) is the
- * clamp's. A command is once a period: a second one moves from the first.
+ * The command is the input applied until a back_calculate says otherwise: each command writes it,
+ * and a back_calculate after it overwrites it, so the time update takes it with no flag to test.
+ * Back-calculation in the sense of anti-windup: the law learns the input that actually went out
+ * (after the actuator's clamp, with any feedforward added outside it); its integrators compare it
+ * with what they asked for, which they hold themselves (IntegralAction::asked). The command itself
+ * is not kept: no tick reads it once the applied input has replaced it. A command is once a
+ * period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -128,13 +131,11 @@ template<size_t NU, typename T, bool Feedforward = true>
 struct AppliedRecord {
     using HeldFeedforward = maybe<Feedforward, ColVec<NU, T>, OffSlot::applied_feedforward>; ///< u_ff, where the law reads it
 
-    ColVec<NU, T>                         command{};     ///< The last command the law returned
     ColVec<NU, T>                         applied{};     ///< The input applied this period: the last command, or what back_calculate recorded after it
     [[no_unique_address]] HeldFeedforward feedforward{}; ///< The feedforward added outside the law with it (0 after a command)
 
     /** @brief The command @p u went out: the input applied, with no feedforward, until a back_calculate. */
     constexpr void emit(const ColVec<NU, T>& u) {
-        command = u;
         applied = u;
         if constexpr (Feedforward) {
             feedforward = ColVec<NU, T>{};
@@ -379,17 +380,20 @@ consteval bool check_delays() {
 }
 
 /**
- * @brief The compile-time check of what a filter estimates or carries, the same in every design:
- *        a disturbance model and an OutputDelay among @p Opts only with a filter (@p Filtered).
+ * @brief The compile-time check of what a filter estimates, carries or keeps, the same in every
+ *        design: a disturbance model, an OutputDelay and an InnovationRecord among @p Opts only
+ *        with a filter (@p Filtered).
  * @return They are
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
     constexpr bool spec = Filtered || option_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
+    constexpr bool kept = Filtered || option_count<kind::InnovationRecord, Opts...> == 0;
     static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
     static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
-    return spec && late;
+    static_assert(kept, "An InnovationRecord keeps the law's filter's innovation: give a filter among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
+    return spec && late && kept;
 }
 
 /**
@@ -530,6 +534,32 @@ struct ConstantLaw : Base {
         );
         static_cast<void>(other);
         return *this;
+    }
+};
+
+/**
+ * @brief Law<kRes, T> of a design made at start-up: refused where it is constructed, with a message
+ *        that names `::Dense`, the runtime such a design runs as
+ *
+ * A design initialized when the program starts has no structure and no constants to fold, so the
+ * Law, constant by default, has nothing to be: `Law<kRes, T>::Dense law{kRes.as<T>()};` deploys it.
+ * The type itself forms, so `::Dense` (and an observer's `::Recursive`) can be named from it.
+ *
+ * @tparam Res     The design, initialized at start-up
+ * @tparam Runtime The family's runtime on dense members, the design's `::Dense`
+ */
+template<const auto& Res, typename Runtime>
+struct StartUpLaw {
+    using Dense = Runtime; ///< The runtime a design made at start-up runs as: `Law<kRes, T>::Dense law{kRes.as<T>()};`
+
+    /** @brief Refused: a design made at start-up deploys as its runtime, `::Dense`. */
+    template<typename Unused = void>
+    constexpr StartUpLaw() {
+        static_assert(
+            sizeof(Unused*) == 0,
+            "Law<kRes, T>: kRes is initialized at start-up, so it has no structure or constants to fold into a Law. Deploy it as its runtime: "
+            "Law<kRes, T>::Dense law{kRes.as<T>()};, or make kRes constexpr."
+        );
     }
 };
 

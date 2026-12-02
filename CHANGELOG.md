@@ -50,12 +50,15 @@ One design call per law, a positional core and a trailing pack of options; one r
 - Breaking: a SISO law's tick is `step(r, y)`, not `control(r, y)`, so `control` means one thing everywhere, an LQ or MPC law's command from what it already holds. `SisoController` asks for `step`, and STSMC's `control_sliding(s)` is `step_sliding(s)`.
 - Breaking: every law reads and sets its limits with `limits()`/`set_limits(lim)` and its gains with `gains()`/`set_gains(g)` in place of public members (`u_lim`, `integral_lim`, `demand_lim`, `disturbance_lim`, a PID's gains), each refusing a value out of its domain. An `InputLimits` among the design's options replaces every `u_lim`, and a design's result holds its law's starting limits as `limits`.
 - Breaking: a `constexpr` design's `Law<kRes, T>` is constant by default: it takes its structure from the design (its terms, its sizes, its matrices' nonzeros), and its gains and limits are constants of the type, with no `set_gains` or `set_limits`. `Law<kRes, T>::Tunable` holds them as members that `set_gains` and `set_limits` retune within that structure, `::Dense` (was `::Runtime`) is the family's dense runtime, and `::Constant` is gone.
+- Breaking: `Law<kRes, T>` of a design made at start-up does not compile, and its message names `::Dense`, the runtime such a design runs as, so `Law` is constant wherever it compiles.
+- Breaking: a filter's `Law<kRes, T>` and `::Tunable` (an observer's, an LQG's, an MPC's with a filter) keep the last innovation only with the new `design::InnovationRecord{}` option, and `innovation()` does not compile on them without it; `::Dense` always keeps it.
+- An LQ law's `Law<kRes, T>` holds its integrators' step and tracking time as constants of the type, as it holds its gains.
 - Breaking: a `constexpr` design pays only for what it uses: an option or a term it leaves out (a limit, a PID's derivative filter, an SMC's boundary layer, …) and a matrix entry that is exactly 0 cost its `Law` and `::Tunable` no code and no RAM, and `set_gains` and `set_limits` refuse to add one; `::Dense` keeps every gain and limit settable ([#221](https://github.com/Wetmelon/damp/issues/221)).
 - Breaking: a limit on an OFLQG's or OFMPC's d̂ or on an ESC's operating point is a design option, `DisturbanceLimits` or `OperatingPointLimits`, without which a `Law` holds no clamp for it.
 - Breaking: `InputRateLimits` is a rate in u's units per second on every law, LQ, MPC and SISO, not a move per tick: divide an old value by Ts. Each law converts it to a move per tick where the limit or the period is set, not on each tick, and `limits().input_rate` reads it back per second.
-- Breaking: an LQ law's and an MPC's `applied()` is the input applied this period, its command until a `back_calculate` reports another.
+- Breaking: an LQ law's and an MPC's `applied()` is the input applied this period, its command until a `back_calculate` reports another, and their one record: they have no `last_command()`, which no tick read.
 - Breaking: `Cascade`'s `limits()` and `set_limits()` are its inner law's, and `SwitchedController`'s are the active law's, its `set_limits()` setting every law's.
-- Breaking: `SwitchedController::last_u()` is `last_command()`, the name every law gives it, and `PRController` and `LeadLagController` have one too.
+- Breaking: `SwitchedController::last_u()` is `last_command()`, the name every SISO law gives it, and `PRController` and `LeadLagController` have one too.
 - `LeadLagController::back_calculate` moves its recursion only when the output was clamped.
 - `StateFeedback` is the one runtime of every LQ design, and `LQR`, `LQI`, `LQG`, `LQGI` and `OFLQG` are aliases of it that refuse another kind's design, so `LQG law{res}` reads as before, and every law with a target shows it as `target`.
 - `OFMPC` is an alias of `MPC`, which now also runs a design with a `KalmanNoise` and no disturbance model. Breaking: a measured-state `MPC` loses `state_estimate()` and `MPC::Result`.
@@ -139,6 +142,7 @@ One design call per law, a positional core and a trailing pack of options; one r
 
 ### Fixed
 
+- `ClassicalDOB` runs Q as first-order sections, so a slow Q of two or more sections keeps its accuracy in float.
 - A filter, or a law through one, no longer runs open loop where g++ vectorizes its update under `-ffast-math`: every runtime that corrects an estimate with its innovation reads one stored estimate.
 - Every guard that refuses a NaN or ±Inf tests it by its bits, so it holds under `-ffast-math`, where g++ let a NaN through, and inputs that had no check get one.
 - A PWM duty map parks mid-rail on a NaN bus voltage, and `analysis::arange` with a NaN step returns empty instead of looping forever.

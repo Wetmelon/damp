@@ -281,7 +281,7 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (Law) in float, which now holds less.
+/// The sizes the law has (x86-64), with members in double and float, and an upper bound on its Law on constants in float.
 template<const auto& kRes>
 void sizes_are(size_t held, size_t held_float, size_t law_float) {
     CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
@@ -375,10 +375,9 @@ concept has_state_estimate = requires(const L& l) { l.state_estimate(); };
 template<typename L>
 concept has_disturbance_estimate = requires(const L& l) { l.disturbance_estimate(); };
 template<typename L>
-concept has_last_command = requires(const L& l) {
-    l.last_command();
-    l.applied();
-};
+concept has_applied = requires(const L& l) { l.applied(); };
+template<typename L>
+concept has_last_command = requires(const L& l) { l.last_command(); }; // none on an LQ law: no tick reads it, applied() is the record
 template<typename L>
 concept has_integrators = requires(L l) { l.integral.xi; };
 template<typename L>
@@ -416,10 +415,10 @@ using Lqgi = decltype(LQGI{kLqgi});
 using Oflqg = decltype(OFLQG{kOflqg});
 using OflqgMeasured = decltype(OFLQG{kOflqgMeasured});
 
-static_assert(!has_state_estimate<Lqr> && !has_last_command<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
-static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_last_command<LqrTrack>);
-static_assert(has_last_command<LqrDelayed> && !has_state_estimate<LqrDelayed>); // it keeps the inputs still on their way
-static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_last_command<Lqi> && !has_state_estimate<Lqi> && !has_target<Lqi> && has_target<LqiMeasured>);
+static_assert(!has_state_estimate<Lqr> && !has_applied<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
+static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_applied<LqrTrack>);
+static_assert(has_applied<LqrDelayed> && !has_last_command<LqrDelayed> && !has_state_estimate<LqrDelayed>); // it keeps the inputs still on their way
+static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_applied<Lqi> && !has_last_command<Lqi> && !has_state_estimate<Lqi> && !has_target<Lqi> && has_target<LqiMeasured>);
 static_assert(has_state_estimate<Lqg> && has_estimator<Lqg> && !has_disturbance_estimate<Lqg> && !has_integrators<Lqg> && !has_target<Lqg> && has_target<LqgTrack>);
 static_assert(has_state_estimate<Lqgi> && has_integrators<Lqgi> && !has_disturbance_estimate<Lqgi> && !has_target<Lqgi>);
 static_assert(has_state_estimate<Oflqg> && has_disturbance_estimate<Oflqg> && has_target<Oflqg> && !has_integrators<Oflqg> && !has_tracking_time<Oflqg>);
@@ -442,42 +441,44 @@ TEST_SUITE("StateFeedback") {
         //! the padding has no room for it; and the move a tick at that period beside the rate
         //! (#219): one box more, so no tick converts the rate. A law that keeps a record of its command
         //! keeps no flag in it (8 bytes with the padding), its feedforward only for its integrators or
-        //! a move limit, and its filter no input for a feedthrough its D does not have.
+        //! a move limit, and its filter no input for a feedthrough its D does not have. The record
+        //! holds the input applied and not the command, which no tick reads: NU scalars less where the
+        //! padding does not take them.
         if constexpr (sizeof(void*) == 8) {
             sizes_are<kLqr>(88, 48, 20);
             sizes_are<kLqrTrack>(120, 64, 20);
-            sizes_are<kLqrDelayed>(120, 72, 40);
+            sizes_are<kLqrDelayed>(112, 64, 40);
             sizes_are<kLqrMeasured>(120, 64, 20);
             sizes_are<kLqrTrackMeasured>(136, 72, 20);
             sizes_are<kLqrRate>(136, 72, 44);
             sizes_are<kLqrFaded>(104, 56, 24);
             sizes_are<kLqrPlaced>(88, 48, 20);
             // An LQI's Law is one float less than its constant Law was: it folds the 1×1 unwind map.
-            sizes_are<kLqi>(208, 112, 64);
-            sizes_are<kLqiDelayed>(232, 120, 68);
-            sizes_are<kLqiMeasured>(240, 128, 64);
-            sizes_are<kLqiRate>(248, 136, 84);
-            sizes_are<kLqiFaded>(224, 120, 68);
-            sizes_are<kLqg>(232, 120, 44);
-            sizes_are<kLqgTrack>(264, 136, 44);
-            sizes_are<kLqgDelayed>(312, 160, 48);
-            sizes_are<kLqgLate>(304, 160, 48);
-            sizes_are<kLqgMeasured>(304, 160, 56);
-            sizes_are<kLqgRate>(280, 152, 64);
-            sizes_are<kLqgFaded>(248, 128, 52);
-            sizes_are<kLqgPlaced>(232, 120, 44);
+            sizes_are<kLqi>(200, 104, 64);
+            sizes_are<kLqiDelayed>(224, 120, 68);
+            sizes_are<kLqiMeasured>(232, 120, 64);
+            sizes_are<kLqiRate>(240, 128, 84);
+            sizes_are<kLqiFaded>(216, 112, 68);
+            sizes_are<kLqg>(224, 120, 44);
+            sizes_are<kLqgTrack>(256, 136, 44);
+            sizes_are<kLqgDelayed>(304, 160, 48);
+            sizes_are<kLqgLate>(296, 160, 48);
+            sizes_are<kLqgMeasured>(296, 152, 56);
+            sizes_are<kLqgRate>(272, 144, 64);
+            sizes_are<kLqgFaded>(240, 128, 52);
+            sizes_are<kLqgPlaced>(224, 120, 44);
             // An LQGI's too: the 1×1 unwind map folded.
-            sizes_are<kLqgi>(336, 176, 76);
-            sizes_are<kLqgiDelayed>(416, 216, 80);
-            sizes_are<kLqgiMeasured>(408, 208, 88);
-            sizes_are<kLqgiRate>(376, 200, 96);
-            sizes_are<kLqgiFaded>(352, 184, 84);
-            sizes_are<kOflqg>(416, 216, 80);
-            sizes_are<kOflqgDelayed>(544, 280, 92);
-            sizes_are<kOflqgLate>(536, 272, 92);
-            sizes_are<kOflqgMeasured>(496, 256, 96);
-            sizes_are<kOflqgRate>(464, 240, 100);
-            sizes_are<kOflqgFaded>(432, 224, 88);
+            sizes_are<kLqgi>(328, 168, 76);
+            sizes_are<kLqgiDelayed>(408, 208, 80);
+            sizes_are<kLqgiMeasured>(400, 208, 88);
+            sizes_are<kLqgiRate>(368, 192, 96);
+            sizes_are<kLqgiFaded>(344, 176, 84);
+            sizes_are<kOflqg>(408, 216, 80);
+            sizes_are<kOflqgDelayed>(536, 280, 92);
+            sizes_are<kOflqgLate>(528, 272, 92);
+            sizes_are<kOflqgMeasured>(488, 248, 96);
+            sizes_are<kOflqgRate>(456, 232, 100);
+            sizes_are<kOflqgFaded>(424, 224, 88);
         }
     }
 
@@ -516,10 +517,10 @@ TEST_SUITE("StateFeedback") {
         same_commands<kOflqgFaded>();
     }
 
-    TEST_CASE("a Law of a design at init holds a StateFeedback, and takes a redesign of the same kind") {
-        static const auto             at_init = design::state_feedback(plant(), kTs, kW, kNoise);
-        Law<at_init, double>::Tunable law;
-        static_assert(std::is_base_of_v<decltype(LQG{kLqg}), Law<at_init, double>::Tunable>);
+    TEST_CASE("a design at init deploys as its ::Dense, a StateFeedback, which takes a redesign of the same kind") {
+        static const auto           at_init = design::state_feedback(plant(), kTs, kW, kNoise);
+        Law<at_init, double>::Dense law{at_init};
+        static_assert(std::is_same_v<decltype(LQG{kLqg}), Law<at_init, double>::Dense>);
         law = LQG{design::state_feedback(plant(), kTs, {.Q = kW.Q * 10.0, .R = 1.0}, kNoise)};
         CHECK(law.valid());
         CHECK(law.K(0, 0) != doctest::Approx(kLqg.K(0, 0)));

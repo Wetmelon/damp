@@ -218,18 +218,42 @@ concept SetsGains = requires(L& l, const Matrix<1, 2, float>& k) { l.set_gains(k
 template<typename L>
 concept NamesConstant = requires { typename L::Constant; };
 
+/// A filter that reports its last innovation: on a `constexpr` design's Law and ::Tunable, only with an InnovationRecord.
+template<typename L>
+concept ReadsInnovation = requires(const L& l) { l.innovation(); };
+
 TEST_SUITE("Law of a constexpr design") {
     TEST_CASE("const by default: the Law holds its gains as constants, ::Tunable as members, and there is no ::Constant") {
-        //! The Law has nothing to set, its ::Tunable retunes within the design's structure, and a design
-        //! made at start-up, which has no constants to fold, is its own ::Tunable.
+        //! The Law has nothing to set, and its ::Tunable retunes within the design's structure. A design
+        //! made at start-up has no constants to fold: its Law is refused where it is constructed, and it
+        //! deploys as its runtime, ::Dense.
         static const auto kAtStart = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2});
         static_assert(!SetsGains<Law<kLqr, float>> && SetsGains<Law<kLqr, float>::Tunable>);
         static_assert(!NamesConstant<Law<kLqr, float>>);
-        static_assert(std::is_same_v<Law<kAtStart, float>::Tunable, Law<kAtStart, float>>);
-        static_assert(std::is_base_of_v<Law<kAtStart, float>::Dense, Law<kAtStart, float>>);
+        static_assert(std::is_base_of_v<detail::StartUpLaw<kAtStart, Law<kAtStart, float>::Dense>, Law<kAtStart, float>>);
+        static_assert(!SetsGains<Law<kAtStart, float>> && SetsGains<Law<kAtStart, float>::Dense>);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Tunable));
-        Law<kAtStart, float> start_up;
+        // Law<kAtStart, float> refused; // ill-formed: kRes is initialized at start-up, deploy it as ::Dense (detail::StartUpLaw)
+        Law<kAtStart, float>::Dense start_up{kAtStart.as<float>()};
         CHECK(start_up.set_gains(start_up.gains())); // members: a design made at start-up runs on the runtime
+    }
+
+    TEST_CASE("an LQ law's integrator step and tracking time are constants of its Law's type, members of its ::Tunable") {
+        static constexpr auto kTracked = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::InputLimits{.lower = {-0.2}, .upper = {0.2}});
+        static_assert(kTracked.success);
+        //! The Law holds neither: its step is the design's Ts and its tracking time 0.05 s, both in the
+        //! type; ::Tunable holds both, for set_gains(res) to replace.
+        Law<kTracked, float>          law;
+        Law<kTracked, float>::Tunable tunable;
+        static_assert(sizeof(Law<kTracked, float>) + (2 * sizeof(float)) <= sizeof(Law<kTracked, float>::Tunable));
+        CHECK(law.tracking_time() == 0.05f);
+        CHECK(tunable.tracking_time() == 0.05f);
+        for (int k = 0; k < 300; ++k) {
+            const ColVec<2, float> x{-4.0f + (0.02f * static_cast<float>(k)), 0.0f}; // saturated at first: back-calculation runs
+            const float            a = law.step(ColVec{1.0f}, x)(0);
+            const float            b = tunable.step(ColVec{1.0f}, x)(0);
+            CHECK(a == doctest::Approx(b).epsilon(1e-5)); // folded constants may round otherwise than members, and the integrator carries it
+        }
     }
 
     TEST_CASE("Law's matrices take no room in the object, ::Tunable's only the nonzeros; the same laws run as the design's runtimes") {
@@ -252,25 +276,24 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(detail::nonzero_columns<Observer::kD, 0>.n == 0);
     }
 
-    TEST_CASE("a constexpr design runs on constants; one initialized at start-up keeps members and can be replaced") {
+    TEST_CASE("a constexpr design runs on constants; one initialized at start-up deploys as ::Dense, members that can be replaced") {
         static_assert(detail::constant_design<kLqg>);
         static const auto kAtInit = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
         static_assert(!detail::constant_design<kAtInit>);
         static_assert(std::is_same_v<Law<kLqg, float>::Dense, Law<kAtInit, float>::Dense>);
-        static_assert(sizeof(Law<kAtInit, float>::Tunable) == sizeof(Law<kAtInit, float>::Dense));
-        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>::Tunable) / 2);
+        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>::Dense) / 2);
 
-        Law<kAtInit, float>::Tunable law;
+        Law<kAtInit, float>::Dense law{kAtInit.as<float>()};
         CHECK(law.K(0, 0) == static_cast<float>(kAtInit.K(0, 0)));
         const float before = law.K(0, 0);
         law = LQG{design::state_feedback(kPlant, {.Q = kQ2 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}).as<float>()};
         CHECK(law.K(0, 0) > before);
 
         // The two forms are the same law.
-        check_same_commands<double>(Law<kAtInit, double>::Tunable{}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
+        check_same_commands<double>(Law<kAtInit, double>::Dense{kAtInit}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
 
-        static const auto                  kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-        Law<kKalmanAtInit, float>::Tunable observer;
+        static const auto                kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        Law<kKalmanAtInit, float>::Dense observer{kKalmanAtInit.as<float>()};
         observer.update(ColVec{0.5F});
         CHECK(observer.valid());
     }
@@ -364,8 +387,8 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("an observer design: the same estimate as FixedGainObserver, a Kalman gain and a placed one") {
-        static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-        static constexpr auto kPlaced = design::observer(kPlant, {0.9, 0.92});
+        static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
+        static constexpr auto kPlaced = design::observer(kPlant, {0.9, 0.92}, design::InnovationRecord{});
         static constexpr auto kAnchored = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
         static_assert(sizeof(Law<kKalman, float>) < sizeof(Law<kKalman, float>::Dense) / 2);
         static_assert(sizeof(Law<kKalman, float>::Tunable) < sizeof(Law<kKalman, float>::Dense));
@@ -413,6 +436,45 @@ TEST_SUITE("Law of a constexpr design") {
         deployed.update(ColVec{0.5F});
         CHECK(deployed.valid());
         CHECK(deployed.model().A(0, 1) == static_cast<float>(kKalman.sys.A(0, 1)));
+    }
+
+    TEST_CASE("a filter keeps its last innovation only where its design asks, with an InnovationRecord; ::Dense always") {
+        //! The tick corrects with the innovation and reads it no more: a `constexpr` design's Law and
+        //! ::Tunable hold none without the option, and innovation() does not compile on them. With it,
+        //! the Law's innovation is the dense runtime's.
+        static constexpr auto kBare = design::observer(kPlant, {0.9, 0.92});
+        static constexpr auto kKept = design::observer(kPlant, {0.9, 0.92}, design::InnovationRecord{});
+        static_assert(!kBare.innovation_record && kKept.innovation_record && kKept.as<float>().innovation_record);
+        static_assert(!ReadsInnovation<Law<kBare, float>> && !ReadsInnovation<Law<kBare, float>::Tunable> && ReadsInnovation<Law<kBare, float>::Dense>);
+        static_assert(ReadsInnovation<Law<kKept, float>> && ReadsInnovation<Law<kKept, float>::Tunable>);
+        static_assert(sizeof(Law<kBare, float>) + sizeof(ColVec<1, float>) == sizeof(Law<kKept, float>));
+        static_assert(sizeof(Law<kBare, float>::Tunable) < sizeof(Law<kKept, float>::Tunable));
+
+        //! A law through a filter: an LQG's estimator and an MPC's, the option given to the law's design.
+        static constexpr auto kLqgKept = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
+        static constexpr auto kMpcBare = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        static constexpr auto kMpcKept = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
+        static_assert(!ReadsInnovation<decltype(Law<kLqg, float>::estimator)> && ReadsInnovation<decltype(Law<kLqgKept, float>::estimator)>);
+        static_assert(!ReadsInnovation<decltype(Law<kLqg, float>::Tunable::estimator)> && ReadsInnovation<decltype(Law<kLqg, float>::Dense::estimator)>);
+        static_assert(!ReadsInnovation<decltype(Law<kMpcBare, float>::estimator)> && ReadsInnovation<decltype(Law<kMpcKept, float>::Tunable::estimator)>);
+        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kLqgKept, float>));
+
+        FixedGainObserver            held{kKept};
+        Law<kKept, double>           fixed;
+        Law<kLqgKept, double>        lqg;
+        Law<kLqgKept, double>::Dense lqg_held{kLqgKept};
+        double                       worst = 0.0;
+        for (int k = 0; k < 500; ++k) {
+            held.predict(ColVec<1>{second(k)});
+            fixed.predict(ColVec<1>{second(k)});
+            held.update(ColVec<1>{reading(k)});
+            fixed.update(ColVec<1>{reading(k)});
+            static_cast<void>(lqg.step(ColVec<1>{reading(k)}));
+            static_cast<void>(lqg_held.step(ColVec<1>{reading(k)}));
+            worst = std::max({worst, std::abs(held.innovation()[0] - fixed.innovation()[0]), std::abs(lqg.estimator.innovation()[0] - lqg_held.estimator.innovation()[0])});
+        }
+        CHECK(std::abs(held.innovation()[0]) > 0.0);
+        CHECK(worst < 1e-10);
     }
 
     TEST_CASE("Law<kRes, T>::Recursive: the recursive filter on constants, the same estimate and covariance as KalmanFilter") {
@@ -591,10 +653,10 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(worst < 1e-9);
     }
 
-    TEST_CASE("a design initialized at start-up keeps members and can be replaced, on these too") {
+    TEST_CASE("a design initialized at start-up deploys as ::Dense, members that can be replaced, on these too") {
         static const auto kEsoAtInit = design::eso<1>({.wo = 50.0, .b0 = 2.0}, 0.001);
         static_assert(!detail::constant_design<kEsoAtInit>);
-        Law<kEsoAtInit, float>::Tunable law;
+        Law<kEsoAtInit, float>::Dense law{kEsoAtInit.as<float>()};
         CHECK(law.valid());
         law = ESO{design::eso<1>({.wo = 80.0, .b0 = 2.0}, 0.001).as<float>()};
         CHECK(law.valid());
