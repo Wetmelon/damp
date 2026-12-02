@@ -143,7 +143,7 @@ One design call per law, a positional core and a trailing pack of options; one r
 ### Fixed
 
 - `ClassicalDOB` runs Q as first-order sections, so a slow Q of two or more sections keeps its accuracy in float.
-- A filter, or a law through one, no longer runs open loop where g++ vectorizes its update under `-ffast-math`: every runtime that corrects an estimate with its innovation reads one stored estimate.
+- A filter, or a law through one, no longer runs open loop where g++ vectorizes its update under `-ffast-math`: every runtime that corrects an estimate with its innovation reads one stored estimate, at no cost in code or RAM for a float on a Cortex-M4F, M7, R5F or C29.
 - Every guard that refuses a NaN or ±Inf tests it by its bits, so it holds under `-ffast-math`, where g++ let a NaN through, and inputs that had no check get one.
 - A PWM duty map parks mid-rail on a NaN bus voltage, and `analysis::arange` with a NaN step returns empty instead of looping forever.
 - `mat::svd`, every QP solver, `maximal_invariant_set` and `sim::CachedZoh` refuse a NaN or ±Inf in their data and report no solution, where a NaN could read as 0 or as an unbounded row under `-ffast-math`, and `plot::XyPlotOpts`' axis ends are `std::optional` in place of a NaN default ([#211](https://github.com/Wetmelon/damp/issues/211)).

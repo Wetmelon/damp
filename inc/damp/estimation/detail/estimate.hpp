@@ -17,6 +17,68 @@
 namespace damp::detail {
 
 /**
+ * @brief Whether correct_estimate() fences @p V in floating-point registers on this target: a
+ *        float or double, or a vector of them, where the scalar has such a register
+ */
+template<typename V>
+[[nodiscard]] consteval bool fences_in_register() {
+    if constexpr (requires(V& v) { v.begin(); }) {
+        return fences_in_register<damp::remove_cvref_t<decltype(*damp::declval<V&>().begin())>>();
+    } else if constexpr (damp::is_same_v<V, float>) {
+#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 4)) || ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE_MATH__)) || defined(__C29__)
+        return true;
+#else
+        return false;
+#endif
+    } else if constexpr (damp::is_same_v<V, double>) {
+#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 8)) || ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE2_MATH__))
+        return true;
+#else
+        return false;
+#endif
+    } else {
+        return false;
+    }
+}
+
+/** @brief An empty asm that takes @p v in a floating-point register and hands it back: no instruction (fences_in_register() says where). */
+template<typename S>
+inline void fence_in_register(S& v) {
+#if defined(__arm__) || defined(__thumb__)
+    if constexpr (damp::is_same_v<S, float>) {
+        asm("" : "+t"(v));
+    } else {
+        asm("" : "+w"(v));
+    }
+#elif defined(__x86_64__) || defined(__i386__)
+    asm("" : "+x"(v));
+#elif defined(__C29__)
+    asm("" : "+M"(v));
+#endif
+}
+
+/** @brief correct_estimate()'s fence in memory, where fences_in_register() is false. */
+template<typename V, typename Correct>
+auto correct_estimate_in_memory(V& xhat, const Correct& correct) {
+#if defined(__clang__)
+    // A local: only its address escapes, so a global law stays one LLVM's GlobalOpt splits into its fields.
+    V x = xhat;
+    asm volatile("" : "+m"(x)); // no instruction: x̂ is stored once here and reloaded after
+    if constexpr (damp::is_same_v<decltype(correct(x)), void>) {
+        correct(x);
+        xhat = x;
+    } else {
+        const auto out = correct(x);
+        xhat = x;
+        return out;
+    }
+#else
+    asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
+    return correct(xhat);
+#endif
+}
+
+/**
  * @brief Run a filter's measurement update, @p correct(x̂), on the one stored value of @p xhat:
  *        the innovation it forms and the correction it adds read the same x̂.
  *
@@ -30,10 +92,20 @@ namespace damp::detail {
  * @f$ \hat x_b @f$ on a plant with an unstable pole diverges (g++ 14 and 15, an LQGI with an input
  * delay at `-O3 -ffast-math -march=x86-64-v3`, the gap growing by the plant's 1.2 per tick).
  *
- * The empty asm takes x̂ in memory and emits no instruction: the compiler stores one value of
- * x̂ before it and every read after it reloads that value, so a gap opened in a prediction lasts
- * until the next update. It names x̂ alone (no `"memory"` clobber): the cost is a store and a load
- * per entry where x̂ was in registers. Constant evaluation is unaffected. Under Clang the asm takes
+ * The fence is an empty asm on each entry of x̂ in a floating-point register (`"+t"` for a float
+ * and `"+w"` for a double on 32-bit ARM, `"+x"` on x86 with SSE math, `"+M"` for a float on C29):
+ * the compiler hands it one value of the entry and every read after it reads the value the asm
+ * hands back, so the copies are one again and a gap opened in a prediction lasts until the next
+ * update. On Cortex-M4F and M7 (g++ and Clang), Cortex-R5F (tiarmclang) and C29 it costs no
+ * instruction and no RAM, and a global law stays one Clang splits into its fields. On x86-64 it
+ * was checked against #183's reproducer, not costed: an LQG tick there is at most five
+ * instructions longer than with no fence. Constant evaluation is unaffected.
+ *
+ * Where the target has no such register for the scalar (a double on a single-precision FPU,
+ * soft-float, AArch64 or RISC-V, not yet measured) or the estimate is not a vector of them
+ * (SplitReal, InsState), the fence takes x̂ in memory: the compiler stores one value of x̂ before
+ * it and every read after it reloads that value. It names x̂ alone (no `"memory"` clobber): the
+ * cost is a store and a load per entry where x̂ was in registers. Under Clang that asm takes
  * a local copy of x̂, corrected there and stored back, so that the address of @p xhat does not
  * escape: LLVM's GlobalOpt then still splits a law at namespace scope into one global per field
  * and drops the fields only ever written (an LQG's Law on a Cortex-M: 12 bytes of RAM, not 76).
@@ -76,22 +148,18 @@ constexpr auto correct_estimate(V& xhat, const Correct& correct) {
     if (damp::is_constant_evaluated()) {
         return correct(xhat);
     }
-#if defined(__clang__)
-    // A local: only its address escapes, so a global law stays one LLVM's GlobalOpt splits into its fields.
-    V x = xhat;
-    asm volatile("" : "+m"(x)); // no instruction: x̂ is stored once here and reloaded after
-    if constexpr (damp::is_same_v<decltype(correct(x)), void>) {
-        correct(x);
-        xhat = x;
+    if constexpr (fences_in_register<V>()) {
+        if constexpr (requires { xhat.begin(); }) {
+            for (auto& e : xhat) {
+                fence_in_register(e);
+            }
+        } else {
+            fence_in_register(xhat);
+        }
+        return correct(xhat);
     } else {
-        const auto out = correct(x);
-        xhat = x;
-        return out;
+        return correct_estimate_in_memory(xhat, correct);
     }
-#else
-    asm volatile("" : "+m"(xhat)); // no instruction: x̂ is stored once here and reloaded after
-    return correct(xhat);
-#endif
 }
 
 } // namespace damp::detail
