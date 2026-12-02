@@ -296,7 +296,13 @@ A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every fami
   both sides call (`pid_gain_set`, `mhe_box_bounds`, `dob_rates`). `make` checks it
   (`tools/detail_namespace_check.py`): `damp::detail::` is spelled only in those
   using-declarations (and in `matlab.hpp`, which names both sides), and `design::detail::` only
-  in the designs. No one-off `foo_detail` namespaces.
+  in the designs. Across layers, a lower layer's `detail` may be called from the layers above it,
+  never from beside or below: `mat::detail` from anything above the matrices,
+  `stability::detail` from the designs and the shared `damp::detail` (the Riccati solvers),
+  `design::detail` from `matlab::` but never from a runtime, which sits beside the designs. The
+  check holds the order (`LAYERS`: `mat`, `stability`, then `damp` and `design` side by side,
+  then `analysis`, `sim` and `plot`, then `matlab`) and fails on a side it does not list. No
+  one-off `foo_detail` namespaces.
 - **Headers:** a name users spell is in a public header; `detail/` holds `detail::`
   only. A public header exports (`// IWYU pragma: export`) what its users name to
   call and deploy it: `Law` (`controllers/law.hpp`, through the header that

@@ -20,10 +20,14 @@ This script reads every header under inc/damp, follows its namespaces, and fails
   - `damp::detail::` anywhere else in damp, where `detail::` already means damp::detail;
   - `design::detail::` outside damp::design: a design internal a runtime calls is shared, so it
     lives in damp::detail and design::detail names it;
-  - the same name brought into one side's detail by two using-declarations (one place per name).
+  - the same name brought into one side's detail by two using-declarations (one place per name);
+  - another side's `X::detail::` (mat::detail, stability::detail, design::detail, ...) spelled from
+    a side that is not above it in LAYERS: a lower layer's detail is called from the layers above
+    it, never from beside or below. A side's own detail, spelled in full, is its own.
 
-damp::matlab is left out: its aliases call into both sides, and its own detail means `detail::`
-there is matlab::detail, so it names the others in full. Comments and string literals are not read.
+damp::matlab is left out of the damp::detail rules: its aliases call into both sides, and its own
+detail means `detail::` there is matlab::detail, so it names the others in full; it is the top layer.
+Comments and string literals are not read.
 
 --list prints every spelling the rules read, with the namespace it is in.
 
@@ -44,6 +48,21 @@ HEADERS = ROOT / "inc" / "damp"
 
 FACADES = ("damp::matlab",)  # names both sides in full (see above)
 
+# The sides' layers, low to high. A side may spell the detail of a side in a lower layer, never one in
+# its own layer (beside it) or above. damp::detail is the shared detail every side names, under the
+# rules above, so it has no layer of its own here; `damp` is the runtimes and the systems, beside the
+# designs. A new side with a detail of its own is added here, or the check fails and says so.
+LAYERS = {
+    "damp::mat": 0,  # the matrices and their decompositions
+    "damp::stability": 1,  # the analyses the designs and the Riccati solvers certify with
+    "damp": 2,  # the systems, the runtimes and their shared damp::detail
+    "damp::design": 2,  # the designs, beside the runtimes
+    "damp::analysis": 3,  # host analysis over both
+    "damp::sim": 3,  # host simulation
+    "damp::plot": 3,  # host plots
+    "damp::matlab": 4,  # the aliases, over everything
+}
+
 # Comments, string and character literals, which may hold braces or a spelling themselves.
 LEXEMES = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
 TOKENS = re.compile(
@@ -51,6 +70,7 @@ TOKENS = re.compile(
     r"|(?P<brace>[{}])"
     r"|(?<![\w:])(?:::)?(?P<shared>damp::detail::)"
     r"|(?<![\w:])(?:::)?(?:damp::)?(?P<design>design::detail::)"
+    r"|(?<![\w:])(?:::)?(?:damp::)?(?P<other>(?!damp::|design::)\w+)::detail::"
 )
 USING = re.compile(r"\busing\s+::damp::detail::(\w+)\s*;")
 
@@ -82,6 +102,9 @@ def scan(path: Path):
             end = text.find("\n", m.end())
             using = USING.search(text, start, end if end >= 0 else len(text))
             name = using.group(1) if using and using.start() <= m.start() < using.end() else None
+            if m.group("other"):
+                yield "other:damp::" + m.group("other"), line, namespace, True, None
+                continue
             kind = "shared" if m.group("shared") else "design"
             yield kind, line, namespace, all(names is not None for names in stack), name
 
@@ -92,6 +115,28 @@ def side_of(namespace: str, sides: set[str]) -> str | None:
     if len(parts) >= 2 and parts[0] == "damp" and "damp::" + parts[1] in sides:
         return "damp::" + parts[1]
     return None
+
+
+def layer_side(namespace: str, sides: set[str]) -> str:
+    """The side whose layer @p namespace is in: its damp::X with a detail of its own, else damp."""
+    return side_of(namespace, sides) or "damp"
+
+
+def layer_failure(where: str, target: str, namespace: str, sides: set[str]) -> str | None:
+    """Why @p target's detail may not be spelled from @p namespace (beside it, below it, or a side the
+    layers do not list), or None when the caller is above it or is that side."""
+    caller = layer_side(namespace, sides)
+    if caller == target:
+        return None
+    for side in (caller, target):
+        if side not in LAYERS:
+            return f"{where}: {side} has a detail but no layer: add it to LAYERS in tools/detail_namespace_check.py"
+    if LAYERS[caller] > LAYERS[target]:
+        return None
+    where_is = "beside" if LAYERS[caller] == LAYERS[target] else "below"
+    return (f"{where}: {target}::detail:: in {namespace}, {where_is} it: a lower layer's detail is called from the "
+            "layers above it, never from beside or below (LAYERS): move the name down to a layer both sides "
+            "are above, or to the caller's own detail")
 
 
 def main() -> int:
@@ -112,9 +157,16 @@ def main() -> int:
     declared: dict[tuple[str, str], str] = {}
     for where, kind, namespace, scoped, name in found:
         if listing:
-            spelled = "damp::detail::" if kind == "shared" else "design::detail::"
+            spelled = {"shared": "damp::detail::", "design": "design::detail::"}.get(kind, kind[len("other:damp::"):] + "::detail::")
             print(f"{where}: {spelled} in {namespace or '(global)'}{'  using ' + name if name else ''}")
-        if not (namespace == "damp" or namespace.startswith("damp::")) or namespace.startswith(FACADES):
+        if not (namespace == "damp" or namespace.startswith("damp::")):
+            continue
+        if kind.startswith("other:"):
+            failure = layer_failure(where, kind[len("other:"):], namespace, sides)
+            if failure:
+                failures.append(failure)
+            continue
+        if namespace.startswith(FACADES):
             continue
         side = side_of(namespace, sides)
         if kind == "design":
