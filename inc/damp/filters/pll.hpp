@@ -129,7 +129,8 @@ using pll_options = option_set<kind::InputLimits>;
  * is given, the design's Ts being the one the loop filter's fixed-rate coefficients are for.
  *
  * @code
- * constexpr auto kPll = design::pll(50.0, 1e-4, {.bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707});
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kPll = design::pll(50.0, kTs, {.bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707});
  * static constinit ThreePhasePLL<float> pll{kPll.as<float>()};
  * // each tick: pll.step(v_abc, Ts); theta = pll.phase();
  * @endcode
@@ -222,6 +223,7 @@ struct PllLoop {
      *        integral and limits kept
      * @return false, nothing changed, on a PLL that is not valid() or for an ω_n or ζ design::pll
      *         would refuse
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::PLLSpec<T>& spec) {
         const auto g = pll_loop_gains(spec);

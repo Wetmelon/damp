@@ -23,7 +23,8 @@
  * FirstOrderPlantEstimator::confidence or an external PE gate before acting on @c theta.
  *
  * @code
- * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, 1e-3, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
  * static constinit RLS<2, float> rls{kRls}; // a failed design does not compile
  * // each sample: (void)rls.update(phi, y);
  * @endcode
@@ -265,7 +266,8 @@ template<size_t NP, typename T, typename... Opts>
  * (unbounded without one).
  *
  * @code
- * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, 1e-3, design::InitialEstimate{{2.0, 0.1}});
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::InitialEstimate{{2.0, 0.1}});
  * static constinit RLS<2, float> rls{kRls};
  * @endcode
  *
@@ -455,6 +457,7 @@ public:
      * θ and P are kept; the new p₀ caps tr P from the next update and is the prior of the next
      * reset. Refused (false, nothing changed) on an estimator that is not valid() and for a τ or
      * p₀ design::rls would refuse.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::RlsGains<scalar_type>& g) {
         if (!valid_ || !detail::rls_tuning_valid(g, Ts_, NP)) {
@@ -476,6 +479,7 @@ public:
      * @brief Move the box θ is projected into, from the next update (θ is not moved now)
      * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower
      *         end above its upper one)
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RlsLimits<NP, scalar_type>& lim)
         requires(!is_complex_v<T>)

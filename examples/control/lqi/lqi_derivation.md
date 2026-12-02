@@ -15,7 +15,7 @@ Mass, spring, damper. The state is what you measure: $`x = [\mathrm{position},\;
 y = \begin{bmatrix} 1 & 0 \end{bmatrix} x
 ```
 
-Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $`k = 1\,\mathrm{N/m}`$, $`c = 0.5\,\mathrm{N\cdot s/m}`$. Same input-output map as $`G(s) = 1/(m s^2 + c s + k)`$. `discretize(sys, 0.01)` is the 100 Hz model the design and the SIL share. The actuator is $`|u| \le 1.2`$ (steady force at $`r = 1`$ is $`k = 1`$).
+Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $`k = 1\,\mathrm{N/m}`$, $`c = 0.5\,\mathrm{N\cdot s/m}`$. Same input-output map as $`G(s) = 1/(m s^2 + c s + k)`$. `discretize(sys, Ts)`, with `Ts = 0.01`, is the 100 Hz model the design and the SIL share. The actuator is $`|u| \le 1.2`$ (steady force at $`r = 1`$ is $`k = 1`$).
 
 ## Why LQI
 

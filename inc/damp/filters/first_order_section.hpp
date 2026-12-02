@@ -33,7 +33,8 @@ namespace damp {
  * extremum-seeking controller uses internally).
  *
  * @code
- * FirstOrderSection<float> hp{design::highpass_1st(2.0f, 1.0f / 1000.0f)}; // 2 Hz washout @ 1 kHz
+ * constexpr float kTs = 1.0f / 1000.0f;
+ * FirstOrderSection<float> hp{design::highpass_1st(2.0f, kTs)}; // 2 Hz washout @ 1 kHz
  * float ac = hp(sample);
  * @endcode
  *

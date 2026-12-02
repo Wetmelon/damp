@@ -26,19 +26,18 @@ inline constexpr double Ts = 0.01;    // 100 Hz
 inline constexpr double u_min = -1.2; // just above k·r = 1 at the setpoint
 inline constexpr double u_max = 1.2;
 
-namespace {
-constexpr double m = 1.0; // kg
-constexpr double k = 1.0; // N/m
-constexpr double c = 0.5; // N·s/m
+// A design in a header is `inline constexpr`, and so is what it is designed from: one object for
+// the whole program, so a Law defined in one file is the same type in every file that ticks it.
+inline constexpr double m = 1.0; // kg
+inline constexpr double k = 1.0; // N/m
+inline constexpr double c = 0.5; // N·s/m
 
 // x = [position, speed], u = force, y = position. G(s) = 1 / (m s² + c s + k)
-constexpr auto sys = StateSpace{
+inline constexpr auto sys = StateSpace{
     .A = {{0.0, 1.0}, {-k / m, -c / m}},
     .B = {{0.0}, {1.0 / m}},
     .C = {{1.0, 0.0}},
 };
-
-} // namespace
 
 inline constexpr auto sysd = discretize(sys, Ts);
 static_assert(sysd);

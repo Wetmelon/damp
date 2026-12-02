@@ -22,7 +22,8 @@
  * commands an input the delay will deliver, and its x* carries the inputs still on their way.
  *
  * @code
- * inline constexpr auto kInverse = design::output_inverse<14>(plant, 0.01, design::TrackedOutputs{{0, 1}});
+ * inline constexpr double kTs = 0.01;
+ * inline constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
  * static_assert(kInverse.success);
  *
  * Law<kInverse, float> reference;      // OutputInverse
@@ -1007,6 +1008,7 @@ struct StateFeedforward {
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
      * Law<kRes, T> has no set_gains.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
         requires(!Store::constant)
@@ -1093,6 +1095,7 @@ struct OutputInverse {
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
      * Law<kRes, T> has no set_gains.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
         requires(!Store::constant)

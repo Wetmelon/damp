@@ -16,7 +16,8 @@
  * the runtime reads and moves with limits() / set_limits().
  *
  * @code
- * constexpr auto kDob = design::dob({.bandwidth = 50.0}, 1e-3);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDob = design::dob({.bandwidth = 50.0}, kTs);
  * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick: (void)dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
@@ -206,7 +207,8 @@ template<typename T, typename... Opts>
  * small ν as 0.
  *
  * @code
- * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
  * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
  * // each tick: (void)dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
@@ -495,7 +497,8 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
  * rounding in float.
  *
  * @code
- * constexpr auto kDob = design::classical_dob<2>(plant, 1e-3, {.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDob = design::classical_dob<2>(plant, kTs, {.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
  * static constinit ClassicalDOB dob{kDob.as<float>()};
  * // each tick: u = dob.step(y, u_command);
  * @endcode
@@ -658,6 +661,7 @@ public:
      *        design's Ts, d̂ kept
      * @return false, nothing changed, on an observer that is not valid() or for a tuning design::dob
      *         would refuse
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::DOBSpec<T>& g) {
         const auto rates = detail::dob_rates(g, Ts_);
@@ -677,6 +681,7 @@ public:
      * @brief Move the box d̂ is clamped into; d̂ is clamped into it at once
      * @return false, nothing changed, for a box that is not one (an end NaN or ±Inf, or a lower end
      *         above its upper one)
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim) {
         if (!lim.disturbance.valid()) {
@@ -819,6 +824,7 @@ public:
      * @brief Move the box d̂ is clamped into; d̂ is clamped into it at once (the filters' states are
      *        not: the box bounds the compensation, not what the filters have seen)
      * @return false, nothing changed, for a box that is not one
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::DOBLimits<T>& lim) {
         if (!lim.disturbance.valid()) {

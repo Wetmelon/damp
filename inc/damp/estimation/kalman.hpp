@@ -1094,8 +1094,9 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  *   discretization of [A, B_d; 0, 0] read through [C, C_d], d last.
  *
  * @code
- * constexpr auto kf = design::kalman(plant, 0.01, {.process = Qc, .measurement = sigma2}, InputDelay<3>{0.022});
- * constexpr auto camera = design::kalman(plant, 0.01, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
+ * constexpr double kTs = 0.01;
+ * constexpr auto kf = design::kalman(plant, kTs, {.process = Qc, .measurement = sigma2}, InputDelay<3>{0.022});
+ * constexpr auto camera = design::kalman(plant, kTs, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
  * @endcode
  * @param noise  KalmanNoise{.process, .measurement[, .disturbance]}, sized from the plant and the
  *               options, so bare braces take it: process-noise density on the NW inputs of G

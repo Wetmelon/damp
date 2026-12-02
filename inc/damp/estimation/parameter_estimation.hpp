@@ -53,8 +53,9 @@
  *      Control," 2nd ed., 1995, ch. 2 (real-time parameter estimation)
  *
  * @code
+ * constexpr double kTs = 1e-3;
  * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
- * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, 1e-3);
+ * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
  * static constinit FirstOrderPlantEstimator<float> estimator{kEst};
  * // each tick: estimator.update(y, u);
  * // when estimator.valid() && estimator.confidence() is high enough:
@@ -303,13 +304,19 @@ public:
     /** @brief The RLS's memory τ and prior p₀ in force (design::RlsGains). */
     [[nodiscard]] constexpr design::RlsGains<T> gains() const { return rls_.gains(); }
 
-    /** @brief Retune the RLS's memory τ and prior p₀, as RLS::set_gains: false, nothing changed, for one it refuses. */
+    /**
+     * @brief Retune the RLS's memory τ and prior p₀, as RLS::set_gains: false, nothing changed, for one it refuses.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     [[nodiscard]] constexpr bool set_gains(const design::RlsGains<T>& g) { return rls_.set_gains(g); }
 
     /** @brief The box the RLS projects θ = (a, b) into (design::RlsLimits). */
     [[nodiscard]] constexpr design::RlsLimits<2, T> limits() const { return rls_.limits(); }
 
-    /** @brief Move the box on θ = (a, b), as RLS::set_limits: false, nothing changed, for one that is not a box. */
+    /**
+     * @brief Move the box on θ = (a, b), as RLS::set_limits: false, nothing changed, for one that is not a box.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     [[nodiscard]] constexpr bool set_limits(const design::RlsLimits<2, T>& lim) { return rls_.set_limits(lim); }
 
     /** @brief Restart: the RLS from the design's θ₀ and p₀·I, and no sample stored. */

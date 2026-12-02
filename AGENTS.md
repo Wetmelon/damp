@@ -177,7 +177,8 @@ the repo root.
   is deduced from bare braces, which no class member's is, and so are `InputLimits`' and `InputRateLimits`' ends,
   one entry per input (an end left out starts at the other end's unbounded value, `detail::end_left_out`); the type with none
   listed (NZ = 0) is a specialization without the array. Two overloads per design, `fn(sys, …, opts...)` and
-  `fn(plant, Ts, …, opts...)`. The pack is the one spelling: no options or
+  `fn(plant, Ts, …, opts...)`. A design call in a Doxygen example or a doc passes the sample time as a
+  named constant, `kTs`, never a bare literal between the plant and the weights. The pack is the one spelling: no options or
   config struct. A named option in a pack is left out, combined, forwarded and
   deduced inside a template; a designated-initializer aggregate's fields would
   carry the options' sizes, and clang does not deduce one inside a template

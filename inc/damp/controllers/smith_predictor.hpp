@@ -47,8 +47,9 @@
  *
  * using namespace damp;
  *
+ * constexpr double kTs = 0.1;
  * // Plant G(s) = 1/(5s+1) · e^{−2s}, sampled at 10 Hz: 20 delay states
- * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<20>{2.0},
+ * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, InputDelay<20>{2.0},
  *                                             design::SIMC{.tau_c = 2.0});
  * static constinit SmithPredictor ctrl{sp.as<float>()}; // SmithPredictor<20, float>; a failed design does not compile
  * // In loop: float u = ctrl.step(r, y);
@@ -230,9 +231,10 @@ template<size_t N, typename T>
  * place takes.
  *
  * @code
- * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<20>{2.0},
+ * constexpr double kTs = 0.1;
+ * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, InputDelay<20>{2.0},
  *                                             design::SIMC{.tau_c = 2.0}, design::InputLimits{.lower = {0.0}, .upper = {10.0}});
- * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<10>{1.0},
+ * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, InputDelay<10>{1.0},
  *                                                design::Parallel{.Kp = 2.0, .Ki = 0.4});
  * @endcode
  *
@@ -543,7 +545,10 @@ public:
         return primary_.input_move();
     }
 
-    /** @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them. */
+    /**
+     * @brief Set the primary's limits at run time; refused (false, nothing changed) as the primary refuses them.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     template<typename Limits>
         requires requires(Primary& p, const Limits& l) { p.set_limits(l); }
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {

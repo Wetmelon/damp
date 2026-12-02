@@ -67,6 +67,13 @@ namespace damp {
  * };
  * @endcode
  *
+ * A design shared by several files sits in a header as `inline constexpr`, as above: a law defined
+ * in one file (`constinit Law<kRes, T> law;`) and ticked from another names the same kRes in both.
+ * A plain `constexpr` at namespace scope has internal linkage, one kRes per file, so each file's
+ * Law is a different type. Clang then gives the law internal linkage and does not emit it for the
+ * other files: it warns that the law is not defined (-Wundefined-internal), and the link fails
+ * with an undefined symbol. GCC links it.
+ *
  * The runtime's header defines it for the results that runtime is built from, each with the three
  * spellings and what set_gains retunes on ::Tunable:
  * - StateFeedback, the LQ runtime (controllers/state_feedback_runtime.hpp, which lqr.hpp, lqi.hpp,

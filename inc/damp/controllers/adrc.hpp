@@ -240,7 +240,8 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  * scope.
  *
  * @code
- * constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3,
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs,
  *                                       design::InputLimits{.lower = {-2.5}, .upper = {2.5}});
  * static constinit Law<kAdrc, float> adrc; // each tick: u = adrc.step(r, y);
  * @endcode
@@ -533,6 +534,7 @@ public:
      * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero or not finite, or an observer design::eso
      * refuses at sample_time(). A `constexpr` design's Law<kRes, T>, whose gains and ESO maps are the
      * type's, has no set_gains.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ADRCGains<T>& g)
         requires kHeld
@@ -555,7 +557,10 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type. */
+    /**
+     * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
         requires kLimitsHeld
     {

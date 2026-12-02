@@ -245,7 +245,8 @@ consteval void check_esc_options() {
  * (HPF < ω < Nyquist) collapses.
  *
  * @code
- * constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, 1e-4,
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
  *                                    design::InputLimits{.lower = {0.2}, .upper = {0.8}});
  * static constinit Law<kMppt, float> mppt; // each tick: u = mppt.step(J);
  * @endcode
@@ -569,6 +570,7 @@ public:
      * (ω·T_s > π/4), a coefficient that overflows, or on a `constexpr` design's Law designed without
      * a low-pass (lp_omega = 0) a corner other than 0: it holds no filter (`::Dense` takes any). A
      * `constexpr` design's Law<kRes, T>, whose gains are the type's, has none.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::ESCGains<T>& g)
         requires kHeld
@@ -587,6 +589,7 @@ public:
      * gave none (an InputLimits, an OperatingPointLimits): it holds no clamp for it (`::Dense`
      * takes any). Absent on a `constexpr` design's Law, whose limits are constants of the
      * type, as its gains are.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::ESCLimits<T>& lim)
         requires kLimitsHeld

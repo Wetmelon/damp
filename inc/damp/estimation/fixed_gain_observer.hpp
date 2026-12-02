@@ -390,6 +390,7 @@ public:
      * `constexpr` design's Law<kRes, T>, whose M holds the design's nonzeros only, when @p M_new
      * needs a nonzero where the design's M is exactly 0 (a delay state's row: no reading reaches
      * it). Law<kRes, T> has no set_gain.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gain(const Matrix<NX, NY, T>& M_new)
         requires(!Store::constant)
@@ -409,6 +410,7 @@ public:
      * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
      * that is not finite, and on a `constexpr` design's Law<kRes, T> a nonzero where its design has
      * an exact 0. An observer that was not valid() is valid after one it takes.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
         requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND>)

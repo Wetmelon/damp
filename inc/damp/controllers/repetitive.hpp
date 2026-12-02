@@ -70,7 +70,7 @@ namespace design {
  * @brief What design::repetitive takes: the fundamental of the periodic signal, the learning gain,
  *        the robustness filter's DC gain and the phase lead; Ts is passed beside it
  *
- * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, 1e-3)`: a
+ * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`: a
  * 50 Hz period at 1 kHz, N = 20 samples, the correction one sample early.
  */
 template<typename T = double>
@@ -213,14 +213,15 @@ using repetitive_options = option_set<>;
  * with a status (rather than asserting) so it composes in `constexpr` design code.
  *
  * @code
- * constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, 1e-4); // 50 Hz at 10 kHz: N = 200
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz: N = 200
  * static constinit Law<kRep, float> rc;                                      // a buffer of N samples
  * float u = base.step(r, y) + rc.step(r - y);                                // plug-in correction
  * @endcode
  *
  * A design made at start-up (the grid's frequency measured at init) names the buffer its Law runs
  * on, the largest N it may have, as @p MaxPeriod: `static const auto kRep =
- * design::repetitive<256>({.w0 = w_measured}, 1e-4);` and `Law<kRep, float> rc;`. A period that
+ * design::repetitive<256>({.w0 = w_measured}, kTs);` and `Law<kRep, float> rc;`. A period that
  * does not fit it is refused with invalid_parameter.
  *
  * MATLAB® equivalent (no single builtin — the internal model is a delay loop):

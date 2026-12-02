@@ -44,7 +44,8 @@ namespace damp::motor {
  * against a clamp (tracking time 0). R = 0, a pure inductance, gives Kᵢ = 0 and the loop ω_c/s.
  *
  * @code
- * constexpr auto kLoopD = motor::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, 1.0 / 20000.0);
+ * constexpr double kTs = 1.0 / 20000.0;
+ * constexpr auto kLoopD = motor::current_loop_pi(Ld, R, 2.0 * damp::numbers::pi_v<double> * 1000.0, kTs);
  * static constinit PIController<float> id_loop{kLoopD.as<float>()};
  * @endcode
  *
@@ -186,6 +187,7 @@ struct FOController {
      * (PIController::set_gains), changes neither axis and returns false.
      *
      * @return true if both axes took their gains
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
     [[nodiscard]] constexpr bool set_gains(const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept {
