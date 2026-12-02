@@ -81,10 +81,6 @@ struct scalar_of<Matrix<R, C, T>> {
 template<typename V>
 using scalar_of_t = typename scalar_of<V>::type;
 
-/** @brief The scalar a deduction guide reads from a number: its own, and double for an integer, as a Matrix literal's (`Matrix{{0, 1}}` is double). */
-template<typename V>
-using literal_scalar_t = damp::conditional_t<damp::is_integral_v<V>, double, V>;
-
 /** @brief A weight's value that is an N × N matrix: a square Matrix of that size, or a floating-point scalar for N = 1. */
 template<typename V, size_t N>
 concept SquareWeight = MatrixLikeOf<V, N, N> || (N == 1 && damp::is_floating_point_v<V>);

@@ -17,6 +17,10 @@ and [known limitations](docs/known_limitations.md)).
 
 - A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
 
+### Fixed
+
+- A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries, `.B = {{0}, {200}}` beside a double A and a float `.Ts` deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
+
 ## [0.4.0] — 2026-12-01
 
 One design call per law, a positional core and a trailing pack of options; one runtime contract for every law and estimator; `Law<kRes, T>` constant by default, a design paying only for what it uses; bumpless handover with `track`; and a move limit that is a rate per second. Most of the API breaks, and each break is marked.

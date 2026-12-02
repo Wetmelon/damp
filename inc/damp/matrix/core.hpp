@@ -1210,6 +1210,14 @@ public:
     }
 };
 
+namespace detail {
+
+/** @brief The scalar a literal deduces from its entries: their own, and double for an integer (`Matrix{{0, 1}}` is double). */
+template<typename V>
+using literal_scalar_t = damp::conditional_t<damp::is_integral_v<V>, double, V>;
+
+} // namespace detail
+
 /**
  * @brief Matrix{{a, b}, {c, d}} deduces Matrix<R, C, T> from its rows: R rows of C entries of one
  *        type T each, integer entries a double matrix as ColVec{1, 2}'s. Rows of different
@@ -1217,7 +1225,7 @@ public:
  */
 template<typename T, size_t C, size_t... Cs>
     requires((Cs == C) && ...)
-Matrix(const T (&)[C], const T (&... rows)[Cs]) -> Matrix<1 + sizeof...(Cs), C, damp::conditional_t<damp::is_integral_v<T>, double, T>>;
+Matrix(const T (&)[C], const T (&... rows)[Cs]) -> Matrix<1 + sizeof...(Cs), C, detail::literal_scalar_t<T>>;
 
 namespace detail {
 
@@ -1610,5 +1618,12 @@ template<size_t R, size_t C, typename T, typename P>
 }
 
 } // namespace mat
+
+/** @brief The scalar a literal deduces, under the designs' own detail: LQRWeights' deduction guides read it. */
+namespace design::detail {
+
+using ::damp::detail::literal_scalar_t;
+
+} // namespace design::detail
 
 } // namespace damp

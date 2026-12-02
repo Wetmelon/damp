@@ -641,6 +641,40 @@ TEST_CASE("ss_gain / mix_outputs are constexpr") {
     constexpr auto y = *mix_outputs(P, terms);
     CHECK(y.C(0, 0) == doctest::Approx(0.0));
 }
+
+namespace {
+//! A alone gives the scalar, as a Matrix literal does (integers a double system); B, C, D, G, H and Ts take it.
+constexpr StateSpace kDoubles{.A = {{0.0, 1.0}, {0.0, -20.0}}, .B = {{0.0}, {200.0}}, .C = {{1.0, 0.0}}};
+constexpr StateSpace kIntegerB{.A = {{0.0, 1.0}, {0.0, -20.0}}, .B = {{0}, {200}}, .C = {{1.0, 0.0}}};
+constexpr StateSpace kIntegers{.A = {{0, 1}, {0, -20}}, .B = {{0}, {200}}, .C = {{1, 0}}};
+static_assert(std::is_same_v<decltype(kIntegerB), decltype(kDoubles)> && std::is_same_v<decltype(kIntegers), decltype(kDoubles)>);
+static_assert(kIntegerB.B == kDoubles.B && kIntegers.A == kDoubles.A && kIntegers.B == kDoubles.B && kIntegers.C == kDoubles.C);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdouble-promotion" // a float Ts beside double matrices is the case under test
+constexpr StateSpace kFloatTs{.A = {{0.0, 1.0}, {0.0, -20.0}}, .B = {{0.0}, {200.0}}, .C = {{1.0, 0.0}}, .Ts = 0.01f};
+constexpr StateSpace kNamedFloatTs{.A = kDoubles.A, .B = kDoubles.B, .C = kDoubles.C, .Ts = 0.01f};
+#pragma GCC diagnostic pop
+static_assert(std::is_same_v<decltype(kFloatTs), const StateSpace<2, 1, 1, double>> && kFloatTs.Ts == static_cast<double>(0.01f));
+static_assert(std::is_same_v<decltype(kNamedFloatTs), decltype(kFloatTs)> && kNamedFloatTs.Ts == kFloatTs.Ts);
+constexpr StateSpace kIntegersNoisy{.A = {{0, 1}, {0, -20}}, .B = {{0}, {200}}, .C = {{1, 0}}, .D = {{0}}, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity(), .Ts = 1};
+static_assert(std::is_same_v<decltype(kIntegersNoisy), const StateSpace<2, 1, 1, double, 2, 1>> && kIntegersNoisy.Ts == 1.0);
+
+template<typename T>
+constexpr bool a_gives_the_scalar() {
+    constexpr StateSpace kSys{.A = {{T{0}, T{1}}, {T{0}, T{-20}}}, .B = {{0}, {200}}, .C = {{1, 0}}, .D = {{0}}, .Ts = 1};
+    static_assert(std::is_same_v<decltype(kSys), const StateSpace<2, 1, 1, T>>);
+    return kSys.B(1, 0) == T{200} && kSys.C(0, 0) == T{1} && kSys.Ts == T{1};
+}
+static_assert(a_gives_the_scalar<float>() && a_gives_the_scalar<double>());
+constexpr auto kAGivesTheScalarInALambda = [](auto scalar) {
+    using T = decltype(scalar);
+    constexpr StateSpace kSys{.A = {{T{0}, T{1}}, {T{0}, T{-20}}}, .B = {{0}, {200}}, .C = {{1, 0}}, .Ts = 1};
+    static_assert(std::is_same_v<decltype(kSys), const StateSpace<2, 1, 1, T>>);
+    return kSys.B(1, 0) == T{200};
+};
+static_assert(kAGivesTheScalarInALambda(0.0f) && kAGivesTheScalarInALambda(0.0));
+} // namespace
+
 TEST_CASE("StateSpace deduces its sizes and scalar from braces") {
     constexpr StateSpace first_order{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
     static_assert(std::is_same_v<decltype(first_order), const StateSpace<1, 1, 1, double>>);
