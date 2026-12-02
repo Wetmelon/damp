@@ -49,71 +49,71 @@ RelayAutotuneOutput<T> run_autotune(
 } // namespace
 
 TEST_SUITE("Relay Autotune Design") {
-    TEST_CASE("config validation accepts sensible defaults") {
-        constexpr design::RelayAutotuneConfig<double> cfg{};
-        static_assert(cfg.valid());
-        constexpr auto res = design::relay_autotune(cfg, 0.01);
+    TEST_CASE("design::relay_test accepts a relay and the defaults of its options") {
+        constexpr auto res = design::relay_test({.amplitude = 1.0}, 0.01);
         static_assert(res.success);
+        static_assert(res.cycle.warmup == 2 && res.cycle.measure == 6 && res.timeout == 30.0);
+        static_assert(res.operating_point.setpoint == 0.0 && res.operating_point.bias == 0.0);
     }
 
-    TEST_CASE("config validation rejects non-positive amplitude") {
-        constexpr design::RelayAutotuneConfig<double> cfg{.amplitude = 0.0};
-        static_assert(!cfg.valid());
-        constexpr auto res = design::relay_autotune(cfg, 0.01);
-        static_assert(!res.success);
+    TEST_CASE("design::relay_test refuses a relay, a cycle or a timeout out of its domain") {
+        static_assert(design::relay_test({.amplitude = 0.0}, 0.01).status == design::DesignStatus::invalid_parameter);
+        static_assert(design::relay_test({.amplitude = 1.0, .hysteresis = -0.1}, 0.01).status == design::DesignStatus::invalid_parameter);
+        static_assert(design::relay_test({.amplitude = 1.0}, 0.01, design::LimitCycle<double>{.measure = 1}).status == design::DesignStatus::invalid_parameter);
+        static_assert(design::relay_test({.amplitude = 1.0}, 0.01, design::LimitCycle<double>{.period_tolerance = 0.0}).status == design::DesignStatus::invalid_parameter);
+        static_assert(design::relay_test({.amplitude = 1.0}, 0.01, design::Timeout<double>{.seconds = 0.0}).status == design::DesignStatus::invalid_parameter);
+        static_assert(design::relay_test({.amplitude = 1.0}, 0.0).status == design::DesignStatus::invalid_sample_time);
     }
 
-    TEST_CASE("config validation rejects negative hysteresis") {
-        constexpr design::RelayAutotuneConfig<double> cfg{.hysteresis = -0.1};
-        static_assert(!cfg.valid());
-    }
-
-    TEST_CASE("config validation rejects measure_cycles < 2") {
-        constexpr design::RelayAutotuneConfig<double> cfg{.measure_cycles = 1};
-        static_assert(!cfg.valid());
-    }
-
-    TEST_CASE("config validation does not compare hysteresis (output units) with amplitude (input units)") {
+    TEST_CASE("hysteresis (output units) is not compared with amplitude (input units)") {
         // y in encoder counts, u in amps: ε = 5 counts with d = 1 A is the same experiment as ε = 0.005 kcounts.
-        static_assert(design::RelayAutotuneConfig<double>{.amplitude = 1.0, .hysteresis = 5.0}.valid());
-        static_assert(design::RelayAutotuneConfig<double>{.amplitude = 1.0, .hysteresis = 0.005}.valid());
+        static_assert(design::relay_test({.amplitude = 1.0, .hysteresis = 5.0}, 0.01).success);
+        static_assert(design::relay_test({.amplitude = 1.0, .hysteresis = 0.005}, 0.01).success);
     }
 
-    TEST_CASE("config validation refuses relay levels that u_lim would clip") {
+    TEST_CASE("an InputLimits that would clip a relay level is refused") {
         // A clipped level makes the applied amplitude smaller than d, and Kᵤ = 4d/(πa) reads high.
-        using Cfg = design::RelayAutotuneConfig<double>;
-        static_assert(!Cfg{.amplitude = 1.0, .u_lim = {.lower = -0.5, .upper = 0.5}}.valid());
-        static_assert(!Cfg{.amplitude = 0.6, .u_bias = 0.5, .u_lim = {.lower = 0.0, .upper = 1.0}}.valid());
-        static_assert(Cfg{.amplitude = 0.5, .u_bias = 0.5, .u_lim = {.lower = 0.0, .upper = 1.0}}.valid());
-        static_assert(!Cfg{.amplitude = 0.4, .u_bias = 0.5, .u_lim = {.lower = 0.2, .upper = 1.0}}.valid());
-        static_assert(!Cfg{.amplitude = 0.3, .u_bias = 0.5, .u_lim = {.lower = 0.0, .upper = 1.0}, .amplitude_neg = 0.6}.valid());
+        static_assert(!design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
     }
 
-    TEST_CASE(".as<float>() round-trips config values") {
-        constexpr design::RelayAutotuneConfig<double> cfg{
-            .amplitude = 2.5,
-            .hysteresis = 0.05,
-            .setpoint = 1.0,
-            .u_bias = 0.25,
-            .warmup_cycles = 3,
-            .measure_cycles = 8,
-            .period_tolerance = 0.1,
-            .max_duration = 20.0,
-        };
-        constexpr auto res = design::relay_autotune(cfg, 0.01);
+    TEST_CASE(".as<float>() round-trips the design") {
+        constexpr auto res = design::relay_test(
+            {.amplitude = 2.5, .hysteresis = 0.05},
+            0.01,
+            design::OperatingPoint{.setpoint = 1.0, .bias = 0.25},
+            design::LimitCycle<double>{.warmup = 3, .measure = 8, .period_tolerance = 0.1},
+            design::Timeout<double>{.seconds = 20.0}
+        );
         constexpr auto res_f = res.template as<float>();
         static_assert(res_f.success);
-        static_assert(res_f.config.amplitude == 2.5f);
-        static_assert(res_f.config.hysteresis == 0.05f);
-        static_assert(res_f.config.warmup_cycles == 3);
-        static_assert(res_f.config.measure_cycles == 8);
+        static_assert(res_f.relay.amplitude == 2.5f);
+        static_assert(res_f.relay.hysteresis == 0.05f);
+        static_assert(res_f.cycle.warmup == 3);
+        static_assert(res_f.cycle.measure == 8);
+        static_assert(res_f.operating_point.bias == 0.25f);
+        static_assert(res_f.timeout == 20.0f);
+    }
+
+    TEST_CASE("limits() and set_limits() move the command's box, refusing one that clips a level") {
+        RelayAutotuner<double> tuner{design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}})};
+        CHECK(tuner.limits().input.upper(0) == 2.0);
+        auto lim = tuner.limits();
+        lim.input.upper(0) = 1.5;
+        REQUIRE(tuner.set_limits(lim));
+        CHECK(tuner.limits().input.upper(0) == 1.5);
+        lim.input.upper(0) = 0.5; // clips +d
+        CHECK_FALSE(tuner.set_limits(lim));
+        CHECK(tuner.limits().input.upper(0) == 1.5);
     }
 } // TEST_SUITE
 
 TEST_SUITE("Relay Autotune Runtime") {
     TEST_CASE("invalid design starts in Failed state and stays there") {
-        constexpr design::RelayAutotuneConfig<float> cfg{.amplitude = 0.0f};
-        constexpr auto                               res = design::relay_autotune(cfg, 0.01f);
+        constexpr auto res = design::relay_test({.amplitude = 0.0f}, 0.01f);
 
         RelayAutotuner<float> tuner(res);
         CHECK(tuner.status() == RelayAutotuneStatus::Failed);
@@ -123,19 +123,14 @@ TEST_SUITE("Relay Autotune Runtime") {
     }
 
     TEST_CASE("non-positive Ts marks the design Failed") {
-        constexpr design::RelayAutotuneConfig<float> cfg{};
-        constexpr auto                               res = design::relay_autotune(cfg, 0.0f);
+        constexpr auto res = design::relay_test({.amplitude = 1.0f}, 0.0f);
 
         RelayAutotuner<float> tuner(res);
         CHECK(tuner.status() == RelayAutotuneStatus::Failed);
     }
 
     TEST_CASE("idle transitions to warmup on first step") {
-        constexpr design::RelayAutotuneConfig<float> cfg{
-            .amplitude = 1.0f,
-            .warmup_cycles = 2,
-        };
-        constexpr auto        res = design::relay_autotune(cfg, 0.01f);
+        constexpr auto        res = design::relay_test({.amplitude = 1.0f}, 0.01f, design::LimitCycle<float>{.warmup = 2});
         RelayAutotuner<float> tuner(res);
 
         REQUIRE(tuner.status() == RelayAutotuneStatus::Idle);
@@ -144,9 +139,8 @@ TEST_SUITE("Relay Autotune Runtime") {
     }
 
     TEST_CASE("warmup_cycles = 0 skips straight to measuring") {
-        constexpr design::RelayAutotuneConfig<float> cfg{.warmup_cycles = 0};
-        constexpr auto                               res = design::relay_autotune(cfg, 0.01f);
-        RelayAutotuner<float>                        tuner(res);
+        constexpr auto        res = design::relay_test({.amplitude = 1.0f}, 0.01f, design::LimitCycle<float>{.warmup = 0});
+        RelayAutotuner<float> tuner(res);
 
         const auto out = tuner.step(0.0f);
         CHECK(out.status == RelayAutotuneStatus::Measuring);
@@ -155,12 +149,7 @@ TEST_SUITE("Relay Autotune Runtime") {
     TEST_CASE("timeout marks the experiment Failed") {
         // Plant that never crosses the hysteresis band: constant y = 0,
         // setpoint = 0 with sizable hysteresis → no zero crossings.
-        constexpr design::RelayAutotuneConfig<float> cfg{
-            .amplitude = 1.0f,
-            .hysteresis = 10.0f,   // huge band → never triggers
-            .max_duration = 0.05f, // 5 ticks at Ts=0.01
-        };
-        constexpr auto        res = design::relay_autotune(cfg, 0.01f);
+        constexpr auto        res = design::relay_test({.amplitude = 1.0f, .hysteresis = 10.0f}, 0.01f, design::Timeout<float>{.seconds = 0.05f}); // a huge band never triggers; 5 ticks
         RelayAutotuner<float> tuner(res);
 
         RelayAutotuneOutput<float> out{};
@@ -189,19 +178,10 @@ TEST_SUITE("Relay Autotune Runtime") {
         };
         const auto plant_d = *discretize(plant, Ts, DiscretizationMethod::ZOH);
 
-        constexpr design::RelayAutotuneConfig<double> cfg{
-            .amplitude = 1.0,
-            .hysteresis = 0.02,
-            .setpoint = 0.0,
-            .warmup_cycles = 2,
-            .measure_cycles = 6,
-            .period_tolerance = 0.05,
-            .max_duration = 60.0,
-        };
-        constexpr auto         res = design::relay_autotune(cfg, Ts);
+        constexpr auto         res = design::relay_test({.amplitude = 1.0, .hysteresis = 0.02}, Ts, design::LimitCycle<double>{.warmup = 2, .measure = 6, .period_tolerance = 0.05}, design::Timeout<double>{.seconds = 60.0});
         RelayAutotuner<double> tuner(res);
 
-        const auto out = run_autotune(plant_d, tuner, static_cast<int>(cfg.max_duration / Ts) + 100);
+        const auto out = run_autotune(plant_d, tuner, static_cast<int>(res.timeout / Ts) + 100);
 
         REQUIRE(out.status == RelayAutotuneStatus::Done);
 
@@ -231,9 +211,8 @@ TEST_SUITE("Relay Autotune Runtime") {
     }
 
     TEST_CASE("reset returns a finished tuner to Idle") {
-        constexpr design::RelayAutotuneConfig<float> cfg{};
-        constexpr auto                               res = design::relay_autotune(cfg, 0.01f);
-        RelayAutotuner<float>                        tuner(res);
+        constexpr auto        res = design::relay_test({.amplitude = 1.0f}, 0.01f);
+        RelayAutotuner<float> tuner(res);
 
         (void)tuner.step(0.0f);
         REQUIRE(tuner.status() != RelayAutotuneStatus::Idle);
@@ -247,18 +226,11 @@ TEST_SUITE("Relay Autotune Runtime") {
     TEST_CASE("Asymmetric relay estimates the process static gain y/u") {
         // FOPDT plant, K = 2: the biased relay's mean output over whole limit
         // cycles is K times its mean command, so Ks must come out near 2 (not 1/2).
-        constexpr double                    Ts = 0.01;
-        constexpr double                    K = 2.0;
-        constexpr double                    tau = 1.0;
-        constexpr size_t                    delay = 30;
-        design::RelayAutotuneConfig<double> cfg{};
-        cfg.amplitude = 1.0;
-        cfg.amplitude_neg = 0.5;
-        cfg.hysteresis = 0.02;
-        cfg.warmup_cycles = 4;
-        cfg.measure_cycles = 8;
-        cfg.max_duration = 200.0;
-        RelayAutotuner<double> tuner(design::relay_autotune(cfg, Ts));
+        constexpr double       Ts = 0.01;
+        constexpr double       K = 2.0;
+        constexpr double       tau = 1.0;
+        constexpr size_t       delay = 30;
+        RelayAutotuner<double> tuner(design::relay_test({.amplitude = 1.0, .hysteresis = 0.02, .amplitude_neg = 0.5}, Ts, design::LimitCycle<double>{.warmup = 4, .measure = 8}, design::Timeout<double>{.seconds = 200.0}));
 
         damp::array<double, delay>  buf{};
         size_t                      head = 0;

@@ -39,6 +39,7 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/encoder/gate.hpp"
+#include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/eso.hpp"
@@ -598,19 +599,17 @@ TEST_SUITE("NaN guards") {
                 CHECK(design::first_order_plant_estimator(cfg, ts).status == DesignStatus::invalid_parameter);
             }
 
-            for (T design::RelayAutotuneConfig<T>::* field :
-                 {&design::RelayAutotuneConfig<T>::amplitude, &design::RelayAutotuneConfig<T>::amplitude_neg, &design::RelayAutotuneConfig<T>::hysteresis,
-                  &design::RelayAutotuneConfig<T>::u_bias, &design::RelayAutotuneConfig<T>::period_tolerance, &design::RelayAutotuneConfig<T>::max_duration}) {
-                design::RelayAutotuneConfig<T> cfg{};
-                REQUIRE(cfg.valid());
-                cfg.*field = bad;
-                CHECK_FALSE(cfg.valid());
-            }
-            design::RelayAutotuneConfig<T> nan_lim{};
-            nan_lim.u_lim.upper[0] = runtime_nan<T>();
-            CHECK_FALSE(nan_lim.valid());
+            const T relay_ts = static_cast<T>(0.01);
+            REQUIRE(design::relay_test<T>({.amplitude = T{1}}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .amplitude_neg = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .hysteresis = bad}, relay_ts).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::OperatingPoint<T>{.bias = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::LimitCycle<T>{.period_tolerance = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::Timeout<T>{.seconds = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::InputLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
 
-            auto relay = design::relay_autotune(design::RelayAutotuneConfig<T>{}, static_cast<T>(0.01));
+            auto relay = design::relay_test<T>({.amplitude = T{1}}, relay_ts);
             REQUIRE(relay.success);
             relay.Ts = bad;
             CHECK(RelayAutotuner<T>{relay}.status() == RelayAutotuneStatus::Failed);
@@ -812,9 +811,9 @@ TEST_SUITE("NaN guards") {
             by_hand.a = bad;
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
-            design::RelayAutotuneConfig<T> relay{};
-            relay.setpoint = bad;
-            CHECK_FALSE(relay.valid());
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint<T>{.setpoint = bad}).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
+            CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
             CHECK(design::rls<1>({.memory = T{1}}, ts, design::ParameterLimits<1, T>{.lower = {T{0}}, .upper = {bad}}).status == DesignStatus::invalid_parameter);
             RLS<1, T>               rls{design::rls<1>({.memory = T{1}}, ts)};

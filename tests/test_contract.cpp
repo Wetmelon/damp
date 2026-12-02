@@ -51,6 +51,7 @@
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/ekf.hpp"
 #include "damp/estimation/eskf.hpp"
@@ -338,6 +339,7 @@ static_assert(ReportsValidity<DOB<float>> && ReportsUpdateStatus<DOB<float>> && 
 static_assert(ReportsValidity<ClassicalDOB<1, 2, 1, 2, float>> && ReportsUpdateStatus<ClassicalDOB<1, 2, 1, 2, float>>);
 static_assert(damp::constructible_from<ClassicalDOB<1, 2, 1, 2, float>, design::ClassicalDobResult<1, 2, 1, 2, float>>);
 static_assert(ReportsValidity<RLS<2, float>> && ReportsUpdateStatus<RLS<2, float>> && damp::constructible_from<RLS<2, float>, design::RlsResult<2, float>>);
+static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<EncoderTracker<float>> && damp::constructible_from<EncoderTracker<float>, design::EncoderTrackerResult<float>>);
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
 static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
