@@ -25,15 +25,13 @@ template<typename V>
     if constexpr (requires(V& v) { v.begin(); }) {
         return fences_in_register<damp::remove_cvref_t<decltype(*damp::declval<V&>().begin())>>();
     } else if constexpr (damp::is_same_v<V, float>) {
-#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 4)) || \
-    ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE_MATH__)) || defined(__C29__)
+#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 4)) || ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE_MATH__)) || defined(__C29__)
         return true;
 #else
         return false;
 #endif
     } else if constexpr (damp::is_same_v<V, double>) {
-#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 8)) || \
-    ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE2_MATH__))
+#if ((defined(__arm__) || defined(__thumb__)) && defined(__ARM_FP) && (__ARM_FP & 8)) || ((defined(__x86_64__) || defined(__i386__)) && defined(__SSE2_MATH__))
         return true;
 #else
         return false;
@@ -43,7 +41,7 @@ template<typename V>
     }
 }
 
-/// @brief An empty asm that takes @p v in a floating-point register and hands it back: no instruction (fences_in_register() says where).
+/** @brief An empty asm that takes @p v in a floating-point register and hands it back: no instruction (fences_in_register() says where). */
 template<typename S>
 inline void fence_in_register(S& v) {
 #if defined(__arm__) || defined(__thumb__)
@@ -59,7 +57,7 @@ inline void fence_in_register(S& v) {
 #endif
 }
 
-/// @brief correct_estimate()'s fence in memory, where fences_in_register() is false.
+/** @brief correct_estimate()'s fence in memory, where fences_in_register() is false. */
 template<typename V, typename Correct>
 auto correct_estimate_in_memory(V& xhat, const Correct& correct) {
 #if defined(__clang__)
