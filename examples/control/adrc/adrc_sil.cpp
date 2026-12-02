@@ -7,8 +7,10 @@
  * @file adrc_sil.cpp
  * @brief ADRC vs well-tuned PI-D on a rigid inertia (host SIL + plot)
  *
- * Same deploy objects as adrc_sketch.cpp. Two copies of the plant: load step
- * then a 3× inertia jump — the PI-D is honest for the nameplate, not a strawman.
+ * The sketch's law, Law<position_adrc, float>, and the header's PI-D, Law<position_pid, float>, each
+ * on its own copy of the plant: load step then a 3× inertia jump — the PI-D is honest for the
+ * nameplate, not a strawman. Both designs carry the torque limit, so each law clamps its own
+ * torque and the SIL applies what it returns.
  */
 
 #include <cstddef>
@@ -28,6 +30,10 @@ using namespace damp::examples_adrc;
 using plotlypp::Figure;
 using plotlypp::Layout;
 using plotlypp::Scatter;
+
+// The same law as the sketch: the design's ADRC in float; and the PI-D it is compared with
+static constinit Law<position_adrc, float> adrc;
+static constinit Law<position_pid, float>  pid;
 
 namespace {
 
@@ -61,11 +67,8 @@ struct Axis {
 int main() {
     fmt::print("===== ADRC vs PI-D (rigid inertia SIL) =====\n\n");
     fmt::print("J_nom={:.3f} kg·m²  wc={:.0f} rad/s  wo={:.0f} rad/s  b0={:.1f}\n", J_nom, wc, wo, b0);
-    fmt::print("PI-D: Kp={:.3f}  Ki={:.3f}  Kd={:.3f}  (c=0, Tf=1/(10 wc))\n", pid_d.gains.Kp, pid_d.gains.Ki, pid_d.gains.Kd);
+    fmt::print("PI-D: Kp={:.3f}  Ki={:.3f}  Kd={:.3f}  (c=0, Tf=1/(10 wc))\n", position_pid.gains.Kp, position_pid.gains.Ki, position_pid.gains.Kd);
     fmt::print("Scenario: step r=1 → load 0.45 N·m @ 1.2 s → J×3 @ 2.4 s → r=0 @ 3.6 s\n\n");
-
-    Law<adrc_d, double>   adrc;
-    PIDController<double> pid{pid_d};
 
     Axis plant_adrc{};
     Axis plant_pid{};
@@ -85,6 +88,7 @@ int main() {
     double e2_adrc = 0.0;
     double e2_pid = 0.0;
     int    n_post = 0;
+    double u_peak = 0.0;
 
     for (int k = 0; k < N; ++k) {
         const double tk = static_cast<double>(k) * Ts;
@@ -93,23 +97,21 @@ int main() {
         plant_adrc.J = inertia_at(tk);
         plant_pid.J = inertia_at(tk);
 
-        double       ua = control_period_adrc(adrc, rk, plant_adrc.theta);
-        double       up = control_period_pid(pid, rk, plant_pid.theta);
-        const double ua_sat = damp::clamp(ua, -u_max, u_max);
-        const double up_sat = damp::clamp(up, -u_max, u_max);
-        adrc.back_calculate(ua_sat);
-        pid.back_calculate(up_sat);
+        // The flashable ticks, in float: each law's torque is already inside ±u_max
+        const double ua = static_cast<double>(adrc.step(static_cast<float>(rk), static_cast<float>(plant_adrc.theta)));
+        const double up = static_cast<double>(pid.step(static_cast<float>(rk), static_cast<float>(plant_pid.theta)));
+        u_peak = damp::max(u_peak, damp::max(damp::abs(ua), damp::abs(up)));
 
-        plant_adrc.step(ua_sat, tau_L, Ts);
-        plant_pid.step(up_sat, tau_L, Ts);
+        plant_adrc.step(ua, tau_L, Ts);
+        plant_pid.step(up, tau_L, Ts);
 
         t.push_back(tk);
         r.push_back(rk);
         y_a.push_back(plant_adrc.theta);
         y_p.push_back(plant_pid.theta);
-        u_a.push_back(ua_sat);
-        u_p.push_back(up_sat);
-        fhat.push_back(adrc.observer()[2]);
+        u_a.push_back(ua);
+        u_p.push_back(up);
+        fhat.push_back(static_cast<double>(adrc.observer()[2]));
 
         if (tk >= 1.2) {
             e2_adrc += (plant_adrc.theta - rk) * (plant_adrc.theta - rk);
@@ -213,6 +215,7 @@ int main() {
             ok = false;
         }
     };
+    check(u_peak <= u_max + 1e-6, "both laws' torque stays inside their InputLimits");
     check(rms_a < rms_p, "ADRC rejects the load and the inertia change with less RMS error than the PI-D");
     check(damp::abs(plant_adrc.theta) < 0.05, "ADRC returns to r = 0");
     check(damp::abs(plant_pid.theta) < 0.15, "the PI-D heads back to r = 0");

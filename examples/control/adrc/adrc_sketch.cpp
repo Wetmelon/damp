@@ -30,9 +30,12 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-static constinit Law<adrc_d, float> controller; // the design's ADRC in float, its gains constants folded into the tick (::Tunable holds them as members)
+// The design's ADRC in float: its gains and torque limit constants of the type, folded into the
+// tick (::Tunable holds them as members, which set_gains and set_limits retune)
+static constinit Law<position_adrc, float> law;
 
-static float reference = 1.0f;
+// The angle to hold [rad]
+static constexpr float angle_target = 1.0f;
 
 static float read_angle() {
     return 0.0f; // mock encoder
@@ -42,13 +45,10 @@ static void write_torque(float /*u_nm*/) {}
 
 void setup() {
     pinMode(5, OUTPUT);
-    controller.reset();
 }
 
 void loop() {
-    const float y = read_angle();
-    const float u = control_period_adrc(controller, reference, y);
-    write_torque(u);
+    write_torque(law.step(angle_target, read_angle()));
     delay(static_cast<int>(Ts * 1000.0));
 }
 

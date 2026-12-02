@@ -8,6 +8,7 @@
  * @brief Low-pass filter — flashable sketch
  *
  * Host: examples toolchain. Target: copy + lpf_filter.hpp; replace mock ADC.
+ * SIL: lpf_sil.cpp (same designs, same float filter).
  */
 
 #include "damp/control.hpp"
@@ -27,7 +28,8 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-static constinit LowPass lpf{coeffs1};
+// The first-order design in float (a LowPass has no Law: its taps are members)
+static constinit LowPass lpf{coeffs1.as<float>()};
 
 static float read_sample() {
     return 0.0f;
@@ -37,14 +39,11 @@ static void write_filtered(float /*y*/) {}
 
 void setup() {
     pinMode(5, OUTPUT);
-    lpf.reset();
 }
 
 void loop() {
-    const float x = read_sample();
-    const float y = filter_period(lpf, x);
-    write_filtered(y);
-    delay(static_cast<int>(Ts * 1000.0f));
+    write_filtered(lpf(read_sample()));
+    delay(static_cast<int>(Ts * 1000.0));
 }
 
 #if !defined(ARDUINO)

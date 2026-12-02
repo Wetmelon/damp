@@ -5,13 +5,13 @@
 
 /**
  * @file lpf_filter.hpp
- * @brief Low-pass filter design — flashable coefficients + objects
+ * @brief Low-pass filter design — the cutoff, the sample time and the designs the firmware deploys
  *
  * Folder layout:
  *
- *   lpf_filter.hpp      — this file (design + filter objects)
- *   lpf_sketch.cpp      — setup/loop smoke
- *   lpf_sil.cpp         — host step-response print
+ *   lpf_filter.hpp      — this file (nameplate, the designs)
+ *   lpf_sketch.cpp      — setup/loop: a sample in, the filtered sample out (float deploy)
+ *   lpf_sil.cpp         — host check: both filters' −3 dB at fc, the first order's step
  *   lpf_derivation.md   — filter model notes
  */
 
@@ -21,19 +21,12 @@
 
 namespace damp::examples_lpf {
 
-inline constexpr float fc = 10.0f;  // cutoff [Hz]
-inline constexpr float Ts = 0.001f; // 1 kHz
+inline constexpr double fc = 10.0;  // [Hz] cutoff
+inline constexpr double Ts = 0.001; // [s] 1 kHz
 
-// design::lowpass<N> → static constinit: the designs and filter objects must be constexpr.
+// The designs run in double at compile time; the sketch and the SIL deploy them in float
+// (LowPass lpf{coeffs1.as<float>()}). Both put the −3 dB corner on fc (prewarped Tustin).
 inline constexpr auto coeffs1 = design::lowpass<1>(fc, Ts); // first order
 inline constexpr auto coeffs2 = design::lowpass<2>(fc, Ts); // second-order Butterworth (ζ = 1/√2)
-
-/**
- * @brief One sample of the first-order LPF
- */
-template<typename T>
-[[nodiscard]] T filter_period(LowPass<1, T>& lpf, T x) {
-    return lpf(x);
-}
 
 } // namespace damp::examples_lpf

@@ -80,8 +80,8 @@ fair part.
 
 ### ADRC (what you would flash)
 
-`design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::InputLimits{…})` (the ESO discretized by ZOH at the loop period, its
-observer poles at $`e^{-\omega_o T_s}`$):
+`design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::InputLimits{.lower = {-u_max}, .upper = {u_max}})`
+(the ESO discretized by ZOH at the loop period, its observer poles at $`e^{-\omega_o T_s}`$):
 
 - $`K_p = \omega_c^2`$, $`K_d = 2\omega_c`$ — a PD on the *estimated*
   angle and speed
@@ -93,16 +93,17 @@ u = \bigl(K_p(r - \hat\theta) - K_d\hat\omega - \hat f\bigr)/b_0
 ```
 
 $`\hat\theta`$, $`\hat\omega`$, $`\hat f`$ come from the observer, not
-from extra sensors. If the motor saturates, call `back_calculate` so
-the observer is told the torque that actually happened, not the
-torque the law wanted.
+from extra sensors. The design's `InputLimits` clamps the torque, and
+the observer runs on the clamped torque, the one that actually
+happened, not the one the law wanted. A clamp after the law (a
+driver's own) is reported with `law.back_calculate(u_sat)`.
 
-Tick in code: `control_period_adrc`.
+Tick in code: `law.step(r, y)` on `static constinit Law<position_adrc, float> law;`.
 
 ### PID (honest datasheet tune)
 
 This is **not** a deliberately bad PID. It is
-`design::pid(TransferFunction<1, 3>{.num = {1.0}, .den = {J, 0.0, 0.0}}, Ts, design::PolePlacement{.omega = wc, .zeta = 1, .omega_i = wc/8})`:
+`design::pid(TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}}, Ts, design::PolePlacement{.omega = wc, .zeta = 1.0, .omega_i = wc / 8.0}, …)`:
 place a critically-damped PD pair at $`-\omega_c`$ on
 $`G(s)=1/(J s^2)`$, plus a slower integrator pole at $`-\omega_c/8`$
 so a constant load does not leave a standing error, and the derivative
@@ -119,12 +120,13 @@ filter pole at $`-10\omega_c`$.
 - $`T_f`$ — the filter on the D term, set by the $`-10\omega_c`$ pole
 
 The same call takes the torque limit and the integral clamp as options
-(`InputLimits`, `AntiWindup{.limits}`), and the tick is `control_period_pid`,
-with the same “tell the integrator what torque actually went out” hook.
+(`InputLimits`, `AntiWindup{.limits}`): the law clamps its own torque and
+holds its integral against the clamp, and the tick is `law.step(r, y)`,
+on `Law<position_pid, float>` in the SIL.
 
 ### After the payload
 
-When $`J`$ becomes $`3J`$, every PID gain is three times too big
+When $`J`$ becomes $`3J`$, every PID gain is three times too small
 for the new plant. ADRC still only needs $`b_0`$ in the right
 ballpark; the observer folds the mismatch into $`\hat f`$ and
 cancels it.
@@ -135,9 +137,9 @@ cancels it.
 
 | File | What it is |
 | ---- | ---------- |
-| [`adrc_controller.hpp`](adrc_controller.hpp) | Datasheet numbers, both designs, the ticks |
+| [`adrc_controller.hpp`](adrc_controller.hpp) | Datasheet numbers, both designs |
 | [`adrc_sketch.cpp`](adrc_sketch.cpp) | Tiny program you could copy onto a board (ADRC only) |
-| [`adrc_sil.cpp`](adrc_sil.cpp) | Host sim: two flywheels + plot |
+| [`adrc_sil.cpp`](adrc_sil.cpp) | Host sim: both float laws on two flywheels, checked + plot |
 | [`adrc_derivation.md`](adrc_derivation.md) | This note |
 
 Plot after you run the sim: `examples/plots/control/adrc_vs_pid.html`

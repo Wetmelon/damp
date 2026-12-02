@@ -3,8 +3,8 @@
 Teaching notes for [`lpf_filter.hpp`](lpf_filter.hpp).
 
 There is no plant ODE in this file — only filter models: continuous
-prototypes discretized for runtime `LowPass` objects, then a step-response smoke
-test on the first-order filter.
+prototypes discretized at compile time, deployed as float `LowPass` objects, and
+a SIL that checks both at their corner and the first order's step.
 
 ---
 
@@ -12,15 +12,16 @@ test on the first-order filter.
 
 | Quantity | Code | Value |
 | -------- | ---- | ----- |
-| Cutoff $`f_c`$ | `10.0f` | 10 Hz |
-| Sample time $`T_s`$ | `0.001f` | 1 ms (1 kHz) |
+| Cutoff $`f_c`$ | `fc` | 10 Hz |
+| Sample time $`T_s`$ | `Ts` | 1 ms (1 kHz) |
 | 2nd-order damping $`\zeta`$ | $`1/\sqrt{2}`$ | Butterworth |
 
 Objects:
 
-- `design::lowpass<1>(fc, Ts)` → `LowPass<1, float>` (prewarped Tustin of the first-order section)
-- `design::lowpass<2>(fc, Ts)` → `LowPass<2, float>` (second-order Butterworth, $`(b_0,b_1,b_2),(a_1,a_2)`$)
-- Convenience ctor `LowPass<1, float>{fc, Ts}` (the same first-order design)
+- `coeffs1 = design::lowpass<1>(fc, Ts)`, deployed as `LowPass lpf{coeffs1.as<float>()}` (prewarped Tustin of the first-order section; the sketch's filter)
+- `coeffs2 = design::lowpass<2>(fc, Ts)`, deployed as `LowPass lpf2{coeffs2.as<float>()}` (second-order Butterworth, $`(b_0,b_1,b_2),(a_1,a_2)`$)
+
+The designs run in double at compile time; `.as<float>()` rounds the taps once, for the float filter.
 
 ---
 
@@ -51,9 +52,10 @@ maximally flat passband for the second-order low-pass.
 
 ## Discrete design (library path)
 
-`design::lowpass_1st` / `lowpass_2nd` use Tustin (bilinear) discretization
-$`s \leftarrow (2/T_s)\,(1 - z^{-1})/(1 + z^{-1})`$, with numerator taps forced so
-unit DC gain holds by construction (robust under `-ffast-math` reassociation).
+`design::lowpass<N>(fc, Ts)` uses Tustin (bilinear) discretization
+$`s \leftarrow (2/T_s)\,(1 - z^{-1})/(1 + z^{-1})`$ with the prototype prewarped, so the
+−3 dB corner lands on $`f_c`$ exactly, and numerator taps forced so unit DC gain holds by
+construction (robust under `-ffast-math` reassociation).
 
 First-order difference equation shape:
 
@@ -65,8 +67,12 @@ b_0\, x[k] + b_1\, x[k-1] - a_1\, y[k-1]
 
 with $`H(z=1) = 1`$ (DC pass-through). Second order adds $`b_2, a_2`$ taps.
 
-Runtime: `lpf(1.0f)` steps a unit input; the example prints every 10th sample of
-the step response.
+Runtime: `lpf(x)` filters one sample. The SIL ([`lpf_sil.cpp`](lpf_sil.cpp)) runs
+both float filters on a sine at $`f_c`$ and reads the amplitude off the last half
+second: $`1/\sqrt{2}`$ (−3.01 dB) on both, to 0.1 %. Then a unit step through the
+first order: it rises to 1 and never past it, and after 100 samples (6.3 time
+constants, $`\tau = 1/(2\pi f_c) = 16`$ ms) is within 0.5 % of 1. It fails `make`
+when either leaves its band.
 
 ---
 
@@ -75,8 +81,8 @@ the step response.
 | File | Role |
 | ---- | ---- |
 | [`lpf_derivation.md`](lpf_derivation.md) | This short filter model |
-| [`lpf_filter.hpp`](lpf_filter.hpp) | Nameplate + `design::lowpass_*` coeffs + `filter_period` |
-| [`lpf_sketch.cpp`](lpf_sketch.cpp) | Flashable filter smoke |
-| [`lpf_sil.cpp`](lpf_sil.cpp) | Host step-response print (no plant ODE) |
+| [`lpf_filter.hpp`](lpf_filter.hpp) | Nameplate + the `design::lowpass<N>` designs |
+| [`lpf_sketch.cpp`](lpf_sketch.cpp) | Flashable sketch: a sample in, the filtered sample out |
+| [`lpf_sil.cpp`](lpf_sil.cpp) | The float filters at $`f_c`$ and on a step, checked (no plant ODE) |
 
-No plant plot; console step samples only.
+No plot; console output only.
