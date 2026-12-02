@@ -32,6 +32,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -459,19 +460,26 @@ public:
     }
 
     /**
-     * @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀). Does not advance time.
+     * @brief Measurement update: ẑ ← ẑ + L (y − ẑ₀), on one stored ẑ (detail::correct_estimate).
+     *        Does not advance time.
      *
      * Refused, the state left as it was, on an ESO that is not valid() and for an innovation that
      * is not finite (a NaN or ±Inf reading): last_status() says which happened.
      */
     constexpr void update(const ColVec<1, T>& y) {
-        const T innovation = y[0] - z_[0];
-        if (!valid_ || !damp::isfinite(innovation)) {
+        if (!valid_) {
             last_status_ = UpdateStatus::refused; // the state stays where predict left it
             return;
         }
-        z_ = ColVec<NX + 1, T>(z_ + (L_ * ColVec<1, T>{innovation}));
-        last_status_ = UpdateStatus::ok;
+        detail::correct_estimate(z_, [this, y](ColVec<NX + 1, T>& z) {
+            const T innovation = y[0] - z[0];
+            if (!damp::isfinite(innovation)) {
+                last_status_ = UpdateStatus::refused; // the state stays where predict left it
+                return;
+            }
+            z = ColVec<NX + 1, T>(z + (L_ * ColVec<1, T>{innovation}));
+            last_status_ = UpdateStatus::ok;
+        });
     }
 
     /** @brief What the last measurement update did: taken, or refused (an ESO that is not valid(), a reading that is not finite). */

@@ -240,7 +240,7 @@ public:
      * last_status() says which happened.
      */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-        detail::correct_estimate(x_, [&](ColVec<NX, T>& xhat) {
+        detail::correct_estimate(x_, [this, y, u](ColVec<NX, T>& xhat) {
             const ColVec<NY, T> innovation = reading_deviation(y) - ((sys_.C * xhat) + (sys_.D * deviation(u)));
             if (!valid_ || !mat::all_of(innovation, [](T v) { return damp::isfinite(v); })) {
                 last_status_ = UpdateStatus::refused; // the estimate stays where predict left it

@@ -520,6 +520,17 @@ TEST_SUITE("Runtime contract") {
         for (const UpdateStatus status : {comp.last_status(), scalar.last_status(), madgwick.last_status(), mahony.last_status(), cdob.last_status(), svf.last_status(), dob.last_status(), rls.last_status()}) {
             CHECK(status == UpdateStatus::refused);
         }
+
+        // MHE reports its QP's status, Refused when there was no design to solve on (#184).
+        MHE<1, 1, 1, 4, float> mhe{};
+        REQUIRE_FALSE(mhe.valid());
+        REQUIRE(mhe.last_status() == design::QPStatus::Success);
+        CHECK_FALSE(mhe.update(ColVec<1, float>{1.0F}));
+        CHECK(mhe.last_status() == design::QPStatus::Refused);
+        mhe.reset();
+        CHECK(mhe.last_status() == design::QPStatus::Success);
+        (void)mhe.step(ColVec<1, float>{1.0F}, ColVec<1, float>{0.0F});
+        CHECK(mhe.last_status() == design::QPStatus::Refused);
     }
 
     TEST_CASE_TEMPLATE("ClassicalDOB, StateVariableFilter and DOB refuse a reading that is not finite, and say so", T, float, double) {

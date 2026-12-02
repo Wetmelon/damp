@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -942,4 +943,60 @@ TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the design
     const auto steady = design::kalman(bare, noise);
     REQUIRE(steady.success);
     CHECK((from_bare.covariance() - steady.P).norm() <= 1e-4 * steady.P.norm()); // the steady state: P[k|k−1] after a predict, design::kalman's P
+}
+
+namespace {
+
+/// An unstable plant (a pole at 1.8 rad/s) read through one sensor, noise on both states.
+constexpr StateSpace<2, 1, 1, double, 2, 1> unstable_plant() {
+    StateSpace<2, 1, 1, double, 2, 1> s{};
+    s.A(0, 1) = 1.0;
+    s.A(1, 0) = 4.0;
+    s.A(1, 1) = -0.4;
+    s.B(1, 0) = 1.0;
+    s.C(0, 0) = 1.0;
+    s.G = Matrix<2, 2>::identity();
+    s.H = Matrix<1, 1>::identity();
+    return s;
+}
+
+/**
+ * KalmanFilter in the scalar T and the delayed LQR gain closed on the exact delayed model from an
+ * offset, a known excitation on u, no noise, the loop and the filter in one function as a SIL has
+ * them. @return [y; x̂₀] after 400 ticks
+ */
+template<typename T>
+ColVec<2> filtered_regulator_run() {
+    constexpr double                Ts = 0.1;
+    const InputDelay<2>             delay{0.14};
+    const design::KalmanNoise<2, 1> noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+    const design::LQRWeights<2, 1>  weights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+    const auto                      model = discretize(unstable_plant(), Ts, delay).value();
+    const auto                      filter = design::kalman(unstable_plant(), Ts, noise, delay);
+    const auto                      lqr = design::state_feedback(unstable_plant(), Ts, weights, delay);
+    KalmanFilter                    kf{filter.template as<T>()};
+    const Matrix<1, 4, T>           K = lqr.K.template as<T>();
+    ColVec<4>                       z{0.3, 0.0, 0.0, 0.0};
+    for (int k = 0; k < 400; ++k) {
+        (void)kf.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
+        const ColVec<1, T> u = ColVec<1, T>{static_cast<T>(0.3 * std::sin(0.05 * k))} - ColVec<1, T>(K * kf.state());
+        kf.predict(u);
+        z = ColVec<4>((model.A * z) + (model.B * ColVec<1>{static_cast<double>(u(0))}));
+    }
+    return ColVec<2>{ColVec<1>(model.C * z)(0), static_cast<double>(kf.state()(0))};
+}
+
+} // namespace
+
+TEST_CASE("a KalmanFilter closing a delayed LQR on an unstable plant holds its estimate on the plant, in double and in float") {
+    // Built for x86-64-v3 as well (tests/build/test_v3.exe), the shape #174 broke a FixedGainObserver
+    // in: every update runs through detail::correct_estimate, so a copy of x̂ the compiler keeps
+    // cannot miss the correction and follow the plant's 1.2 per tick. It did not break here without
+    // that barrier (g++ 14 and 15, x86-64-v3): a tripwire, not a reproduction.
+    const ColVec<2> d = filtered_regulator_run<double>();
+    CHECK(std::abs(d(0)) < 0.1);
+    CHECK(d(1) == doctest::Approx(d(0)).epsilon(1e-9));
+    const ColVec<2> f = filtered_regulator_run<float>();
+    CHECK(f(0) == doctest::Approx(d(0)).epsilon(1e-4));
+    CHECK(f(1) == doctest::Approx(f(0)).epsilon(1e-4));
 }

@@ -3036,9 +3036,9 @@ public:
     [[nodiscard]] constexpr const ColVec<NU, T>& input_target() const { return u_target_[0]; }
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
-    /** @brief The status of the last QP solve. */
+    /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
     [[nodiscard]] constexpr design::QPStatus last_status() const { return last_status_; }
-    /** @brief False when built from a failed design: control holds the last input. */
+    /** @brief False when built from a failed design: control holds the last input, last_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }
@@ -3281,6 +3281,7 @@ private:
         constexpr size_t NDQ = NDE + ND;
         // A failed (or default) design has zero scale factors: hold the last input.
         if (!art.success) {
+            last_status_ = design::QPStatus::Refused;
             return ColVec<NU, T>(applied_.applied - applied_.feedforward);
         }
         constexpr T sentinel = design::unbounded_bound<T>();

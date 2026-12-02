@@ -462,8 +462,10 @@ TEST_CASE("MHE refuses a float deployment whose window Hessian does not factor i
     const auto deployed = art.as<float>();
     CHECK_FALSE(deployed.success);
     CHECK(deployed.status == design::DesignStatus::singular);
-    const MHE estimator{deployed};
+    MHE estimator{deployed};
     CHECK_FALSE(estimator.valid());
+    CHECK_FALSE(estimator.update(ColVec<1, float>{0.1F}));
+    CHECK(estimator.last_status() == design::QPStatus::Refused); // the reading is refused, not a stale Success
 }
 
 TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {

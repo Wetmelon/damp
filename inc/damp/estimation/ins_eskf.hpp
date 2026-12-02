@@ -65,6 +65,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"
 #include "damp/math/geometry.hpp"
@@ -423,23 +424,25 @@ template<typename T = double>
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const Vec3<T>&                             lever_body = Vec3<T>{}
 ) {
-    const Vec3<T>          p_pred = ins_aid_position(x, lever_body);
-    ColVec<kInsMeasDim, T> innov{
-        p_meas[0] - p_pred[0],
-        p_meas[1] - p_pred[1],
-        p_meas[2] - p_pred[2],
-    };
+    return detail::correct_estimate(x, [&eskf, p_meas, &R_pos, lever_body](InsState<T>& xhat) {
+        const Vec3<T>          p_pred = ins_aid_position(xhat, lever_body);
+        ColVec<kInsMeasDim, T> innov{
+            p_meas[0] - p_pred[0],
+            p_meas[1] - p_pred[1],
+            p_meas[2] - p_pred[2],
+        };
 
-    // H_p = I on δp; H_θ = −R[ℓ]× for right-multiplicative attitude error
-    PatternMatrix<kInsPositionPattern, T> H{};
-    const Mat3<T>                         R = x.q.to_dcm().matrix();
-    H.template set_block<0, ins_err::dtheta>(Mat3<T>((R * detail::skew_sym(lever_body)) * (-T{1})));
+        // H_p = I on δp; H_θ = −R[ℓ]× for right-multiplicative attitude error
+        PatternMatrix<kInsPositionPattern, T> H{};
+        const Mat3<T>                         R = xhat.q.to_dcm().matrix();
+        H.template set_block<0, ins_err::dtheta>(Mat3<T>((R * detail::skew_sym(lever_body)) * (-T{1})));
 
-    if (!eskf.update_innovation(innov, H, R_pos)) {
-        return false;
-    }
-    ins_apply_correction(eskf, x);
-    return true;
+        if (!eskf.update_innovation(innov, H, R_pos)) {
+            return false;
+        }
+        ins_apply_correction(eskf, xhat);
+        return true;
+    });
 }
 
 /**
@@ -454,13 +457,15 @@ template<typename T = double>
     const Vec3<T>&                             v_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
 ) {
-    ColVec<kInsMeasDim, T>                      innov{v_meas[0] - x.v[0], v_meas[1] - x.v[1], v_meas[2] - x.v[2]};
-    const PatternMatrix<kInsVelocityPattern, T> H{};
-    if (!eskf.update_innovation(innov, H, R_vel)) {
-        return false;
-    }
-    ins_apply_correction(eskf, x);
-    return true;
+    return detail::correct_estimate(x, [&eskf, v_meas, &R_vel](InsState<T>& xhat) {
+        ColVec<kInsMeasDim, T>                      innov{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
+        const PatternMatrix<kInsVelocityPattern, T> H{};
+        if (!eskf.update_innovation(innov, H, R_vel)) {
+            return false;
+        }
+        ins_apply_correction(eskf, xhat);
+        return true;
+    });
 }
 
 /**
@@ -497,23 +502,25 @@ template<typename T = double>
     NavFrame                                 frame,
     const Vec3<T>&                           body_axis = Vec3<T>{T{1}, T{0}, T{0}}
 ) {
-    const Vec3<T> f = x.q.rotate(body_axis);
-    const T       psi_pred = detail::heading_from_forward_nav(f, frame);
-    ColVec<1, T>  innov{damp::wrap_pi(psi_meas - psi_pred)};
+    return detail::correct_estimate(x, [&eskf, psi_meas, &R_psi, frame, body_axis](InsState<T>& xhat) {
+        const Vec3<T> f = xhat.q.rotate(body_axis);
+        const T       psi_pred = detail::heading_from_forward_nav(f, frame);
+        ColVec<1, T>  innov{damp::wrap_pi(psi_meas - psi_pred)};
 
-    // ∂f/∂δθ = −R [e]×  (right mult); H_θ = (∂ψ/∂f)(∂f/∂δθ)
-    const Mat3<T>                        R = x.q.to_dcm().matrix();
-    const Mat3<T>                        dfdth = (R * detail::skew_sym(body_axis)) * (-T{1});
-    const auto                           dpsidf = detail::dheading_dforward(f, frame);
-    PatternMatrix<kInsHeadingPattern, T> H{};
-    const Matrix<1, 3, T>                H_th = dpsidf * dfdth;
-    H.template set_block<0, ins_err::dtheta>(H_th);
+        // ∂f/∂δθ = −R [e]×  (right mult); H_θ = (∂ψ/∂f)(∂f/∂δθ)
+        const Mat3<T>                        R = xhat.q.to_dcm().matrix();
+        const Mat3<T>                        dfdth = (R * detail::skew_sym(body_axis)) * (-T{1});
+        const auto                           dpsidf = detail::dheading_dforward(f, frame);
+        PatternMatrix<kInsHeadingPattern, T> H{};
+        const Matrix<1, 3, T>                H_th = dpsidf * dfdth;
+        H.template set_block<0, ins_err::dtheta>(H_th);
 
-    if (!eskf.update_innovation(innov, H, R_psi)) {
-        return false;
-    }
-    ins_apply_correction(eskf, x);
-    return true;
+        if (!eskf.update_innovation(innov, H, R_psi)) {
+            return false;
+        }
+        ins_apply_correction(eskf, xhat);
+        return true;
+    });
 }
 
 /**
@@ -533,16 +540,18 @@ template<typename T = double>
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att
 ) {
-    const Quaternion<T>                            dq = (x.q.conjugate() * q_meas).normalized();
-    const Vec3<T>                                  dth = dq.log();
-    ColVec<3, T>                                   innov{dth[0], dth[1], dth[2]};
-    const PatternMatrix<kInsOrientationPattern, T> H{};
+    return detail::correct_estimate(x, [&eskf, q_meas, &R_att](InsState<T>& xhat) {
+        const Quaternion<T>                            dq = (xhat.q.conjugate() * q_meas).normalized();
+        const Vec3<T>                                  dth = dq.log();
+        ColVec<3, T>                                   innov{dth[0], dth[1], dth[2]};
+        const PatternMatrix<kInsOrientationPattern, T> H{};
 
-    if (!eskf.update_innovation(innov, H, R_att)) {
-        return false;
-    }
-    ins_apply_correction(eskf, x);
-    return true;
+        if (!eskf.update_innovation(innov, H, R_att)) {
+            return false;
+        }
+        ins_apply_correction(eskf, xhat);
+        return true;
+    });
 }
 
 /**

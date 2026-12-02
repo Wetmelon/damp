@@ -45,6 +45,7 @@
  */
 
 
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/math.hpp" // damp::sqrt, damp::abs, damp::sgn
 
 namespace damp {
@@ -82,12 +83,14 @@ public:
         if (!valid_) {
             return T{0};
         }
-        const T e = z0_ - f;
-        const T sign_e = static_cast<T>(damp::sgn(e));
-        const T z0_dot = (-lambda0_ * sqrt_L_ * damp::sqrt(damp::abs(e)) * sign_e) + z1_;
-        const T z1_dot = -lambda1_ * L_ * sign_e;
-        z0_ += dt_ * z0_dot;
-        z1_ += dt_ * z1_dot;
+        detail::correct_estimate(z0_, [this, f](T& z0) { // the error and the step read one stored z0
+            const T e = z0 - f;
+            const T sign_e = static_cast<T>(damp::sgn(e));
+            const T z0_dot = (-lambda0_ * sqrt_L_ * damp::sqrt(damp::abs(e)) * sign_e) + z1_;
+            const T z1_dot = -lambda1_ * L_ * sign_e;
+            z0 += dt_ * z0_dot;
+            z1_ += dt_ * z1_dot;
+        });
         return z1_;
     }
 
