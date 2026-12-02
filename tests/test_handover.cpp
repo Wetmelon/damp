@@ -597,12 +597,12 @@ TEST_SUITE("Handover") {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
             CHECK(sizeof(Law<kLqr, float>) == 8);  // no box on u its design leaves out, no flag (#221)
-            CHECK(sizeof(Law<kLqi, float>) == 40); // the same, and no box on ξ; Law folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqi, float>) == 32); // the same, and no box on ξ; Law folds the 1×1 unwind map, the step and the tracking time
             //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
             CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
             CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 112 + (2 * sizeof(float)));
             CHECK(sizeof(Law<kLqrFaded, float>) == 8 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqiFaded, float>) == 40 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqiFaded, float>) == 32 + (2 * sizeof(float)));
         }
     }
 

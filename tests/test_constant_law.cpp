@@ -234,6 +234,24 @@ TEST_SUITE("Law of a constexpr design") {
         CHECK(start_up.set_gains(start_up.gains())); // members: a design made at start-up runs on the runtime
     }
 
+    TEST_CASE("an LQ law's integrator step and tracking time are constants of its Law's type, members of its ::Tunable") {
+        static constexpr auto kTracked = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::InputLimits{.lower = {-0.2}, .upper = {0.2}});
+        static_assert(kTracked.success);
+        //! The Law holds neither: its step is the design's Ts and its tracking time 0.05 s, both in the
+        //! type; ::Tunable holds both, for set_gains(res) to replace.
+        Law<kTracked, float>          law;
+        Law<kTracked, float>::Tunable tunable;
+        static_assert(sizeof(Law<kTracked, float>) + (2 * sizeof(float)) <= sizeof(Law<kTracked, float>::Tunable));
+        CHECK(law.tracking_time() == 0.05f);
+        CHECK(tunable.tracking_time() == 0.05f);
+        for (int k = 0; k < 300; ++k) {
+            const ColVec<2, float> x{-4.0f + (0.02f * static_cast<float>(k)), 0.0f}; // saturated at first: back-calculation runs
+            const float            a = law.step(ColVec{1.0f}, x)(0);
+            const float            b = tunable.step(ColVec{1.0f}, x)(0);
+            CHECK(a == doctest::Approx(b).epsilon(1e-5)); // folded constants may round otherwise than members, and the integrator carries it
+        }
+    }
+
     TEST_CASE("Law's matrices take no room in the object, ::Tunable's only the nonzeros; the same laws run as the design's runtimes") {
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Dense));

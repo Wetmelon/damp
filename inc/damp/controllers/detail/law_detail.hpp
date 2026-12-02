@@ -46,6 +46,7 @@ enum class OffSlot : uint8_t {
     held_x,                ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     disturbance_lim,       ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
+    integrator_step,       ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
     tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
     design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
     held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
