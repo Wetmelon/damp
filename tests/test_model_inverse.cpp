@@ -4,6 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <cstddef>
+#include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/design/model_inverse.hpp"
@@ -18,6 +19,7 @@
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
 #include "nonfinite.hpp"
+#include "ulps.hpp"
 
 using namespace damp;
 using damp::test::runtime_nan;
@@ -73,6 +75,16 @@ StateSpace<3, 1, 1> sampled_third_order() {
         .C = Matrix{{1.0, 0.0, 0.0}},
     };
     return *discretize(plant, 0.1);
+}
+
+/** 1/((s + 1)(s + 2)), continuous: relative degree 2, so its ZOH model has a sampling zero near −1. */
+template<typename T>
+constexpr StateSpace<2, 1, 1, T> lag_pair() {
+    return StateSpace{
+        .A = Matrix{{T{0}, T{1}}, {T{-2}, T{-3}}},
+        .B = Matrix{{T{0}}, {T{1}}},
+        .C = Matrix{{T{1}, T{0}}},
+    };
 }
 
 template<size_t N, size_t NX, size_t NU>
@@ -275,7 +287,7 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
     TEST_CASE("output_inverse recovers x and u of a minimum-phase MIMO model, vector relative degree (1, 2)") {
         const auto sys = mimo_minimum_phase();
         const auto t = simulate<80>(sys, 5, 45);
-        const auto res = design::output_inverse<3>(sys, damp::array<size_t, 2>{0, 1});
+        const auto res = design::output_inverse<3>(sys, design::TrackedOutputs{{0, 1}});
         REQUIRE(res.success);
         CHECK(res.relative_degree[0] == 1);
         CHECK(res.relative_degree[1] == 2);
@@ -419,8 +431,8 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         auto continuous = mimo_minimum_phase();
         continuous.Ts = 0.0;
         CHECK(design::output_inverse<3>(continuous).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), damp::array<size_t, 2>{0, 2}).status == design::DesignStatus::bad_weights);
-        CHECK(design::output_inverse<3>(mimo_minimum_phase(), damp::array<size_t, 2>{1, 1}).status == design::DesignStatus::bad_weights);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{0, 2}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::output_inverse<3>(mimo_minimum_phase(), design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_weights);
     }
 }
 
@@ -455,5 +467,104 @@ TEST_SUITE("model inverse: roundoff in A − B·D*⁻¹C* and non-finite models"
         const auto ff = design::state_feedforward(sys);
         CHECK_FALSE(ff.success);
         CHECK(ff.status == design::DesignStatus::bad_weights);
+    }
+}
+
+TEST_SUITE("Model inverse: the sampled forms and an input delay") {
+    TEST_CASE_TEMPLATE("state_feedforward and output_inverse of a plant sampled at Ts are those of its ZOH model", T, float, double) {
+        const auto plant = lag_pair<T>();
+        const T    Ts = T{0.125};
+        const auto model = *discretize(plant, Ts);
+
+        const auto ff = design::state_feedforward(plant, Ts);
+        const auto ff_model = design::state_feedforward(model);
+        REQUIRE(ff.success);
+        REQUIRE(ff_model.success);
+        CHECK(damp::test::within_ulps(ff.B_pinv, ff_model.B_pinv));
+        CHECK(damp::test::within_ulps(ff.drift, ff_model.drift));
+
+        const auto inv = design::output_inverse<12>(plant, Ts);
+        const auto inv_model = design::output_inverse<12>(model);
+        REQUIRE(inv.success);
+        REQUIRE(inv_model.success);
+        CHECK(inv.relative_degree[0] == 1);
+        CHECK(inv.unstable_zeros == inv_model.unstable_zeros);
+        CHECK(damp::test::within_ulps(inv.x_hold, inv_model.x_hold, T{64}));
+        CHECK(damp::test::within_ulps(inv.u_hold, inv_model.u_hold, T{64}));
+        CHECK(damp::test::within_ulps(inv.x_preview, inv_model.x_preview, T{64}));
+        CHECK(damp::test::within_ulps(inv.u_preview, inv_model.u_preview, T{64}));
+        CHECK(damp::test::within_ulps(inv.zero_dynamics, inv_model.zero_dynamics, T{64}));
+    }
+
+    TEST_CASE_TEMPLATE("output_inverse with an InputDelay inverts the plant whose input arrives late", T, float, double) {
+        // θ = 1.5 samples: a whole sample, which adds one to the relative degree, then half a
+        // sample, which splits each input over two periods and moves the zeros.
+        constexpr size_t    NP = 40;
+        const auto          plant = lag_pair<T>();
+        const T             Ts = T{0.125};
+        const InputDelay<2> late{0.1875};
+        const auto          inv = design::output_inverse<NP>(plant, Ts, late);
+        REQUIRE(inv.success);
+        static_assert(std::is_same_v<decltype(inv), const design::OutputInverseResult<4, 1, NP, T>>); // [x; v(k−1); v(k−2)]
+        CHECK(inv.relative_degree[0] == 2);
+
+        const auto inv_model = design::output_inverse<NP>(*discretize(plant, Ts, late));
+        REQUIRE(inv_model.success);
+        CHECK(damp::test::within_ulps(inv.x_hold, inv_model.x_hold, T{64}));
+        CHECK(damp::test::within_ulps(inv.u_preview, inv_model.u_preview, T{64}));
+
+        // The delayed model's own trajectory, in double: x* carries the inputs on their way.
+        const auto                 model = *discretize(lag_pair<double>(), 0.125, InputDelay<2>{0.1875});
+        const auto                 t = simulate<200>(model, 30, 90);
+        OutputInverse<4, 1, NP, T> runtime{inv};
+        double                     err_x = 0.0;
+        double                     err_u = 0.0;
+        for (size_t k = 0; k + NP <= 200; ++k) {
+            damp::array<ColVec<1, T>, NP> preview{};
+            for (size_t j = 0; j < NP; ++j) {
+                preview[j] = t.y[damp::min(k + j, size_t{199})].template as<T>();
+            }
+            const auto p = runtime.step(preview);
+            err_x = damp::max(err_x, max_abs(ColVec<4>(p.x.template as<double>() - t.x[k])));
+            err_u = damp::max(err_u, max_abs(ColVec<1>(p.u.template as<double>() - t.u[k])));
+        }
+        const auto   size = trajectory_size(t);
+        const double tol = (64.0 * static_cast<double>(inv.truncation)) + (4096.0 * static_cast<double>(eps<T>()));
+        CHECK(err_x <= tol * size[0]);
+        CHECK(err_u <= tol * (size[1] + (max_abs(Matrix<1, 4>(inv.u_zero.template as<double>())) * size[0])));
+    }
+
+    TEST_CASE_TEMPLATE("state_feedforward with an InputDelay recovers the input of the plant whose input arrives late", T, float, double) {
+        const auto plant = lag_pair<T>();
+        const auto ff = design::state_feedforward(plant, T{0.125}, InputDelay{0.0625}); // half a sample
+        REQUIRE(ff.success);
+        static_assert(std::is_same_v<decltype(ff), const design::StateFeedforwardResult<3, 1, T>>); // [x; v(k−1)]
+
+        const auto             model = *discretize(lag_pair<double>(), 0.125, InputDelay{0.0625});
+        const auto             t = simulate<60>(model, 3, 40);
+        const StateFeedforward run{ff};
+        double                 worst = 0.0;
+        double                 scale = 0.0;
+        for (size_t k = 0; k + 1 < 60; ++k) {
+            const ColVec<1, T> u = run.control(t.x[k].template as<T>(), t.x[k + 1].template as<T>());
+            worst = damp::max(worst, damp::abs(static_cast<double>(u(0)) - t.u[k](0)));
+            scale = damp::max(scale, max_abs(t.x[k]) + max_abs(t.x[k + 1]));
+        }
+        const double pinv = max_abs(Matrix<1, 3>(ff.B_pinv.template as<double>())) + max_abs(Matrix<1, 3>(ff.drift.template as<double>()));
+        CHECK(worst <= 256.0 * static_cast<double>(eps<T>()) * pinv * (1.0 + max_abs(model.A)) * scale);
+    }
+
+    TEST_CASE("the sampled forms refuse a delay or a preview that does not fit, and a plant in the other domain") {
+        const auto plant = lag_pair<double>();
+        CHECK(design::output_inverse<12>(plant, 0.125, InputDelay<2>{0.3}).status == design::DesignStatus::invalid_parameter);   // θ > N·Ts
+        CHECK(design::output_inverse<2>(plant, 0.125, InputDelay<2>{0.1875}).status == design::DesignStatus::invalid_parameter); // r = 2 needs NP ≥ 3
+        CHECK(design::state_feedforward(plant, 0.125, InputDelay{-0.01}).status == design::DesignStatus::invalid_parameter);     // θ < 0
+        CHECK(design::state_feedforward(plant, 0.0).status == design::DesignStatus::invalid_sample_time);                        // no Ts
+        CHECK(design::state_feedforward(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);  // a discrete plant sampled again
+        CHECK(design::output_inverse<12>(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);
+        auto broken = plant;
+        broken.A(1, 0) = runtime_nan();
+        CHECK(design::output_inverse<12>(broken, 0.125).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedforward(broken, 0.125).status == design::DesignStatus::bad_weights);
     }
 }
