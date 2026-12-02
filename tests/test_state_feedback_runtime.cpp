@@ -516,10 +516,10 @@ TEST_SUITE("StateFeedback") {
         same_commands<kOflqgFaded>();
     }
 
-    TEST_CASE("a Law of a design at init holds a StateFeedback, and takes a redesign of the same kind") {
-        static const auto             at_init = design::state_feedback(plant(), kTs, kW, kNoise);
-        Law<at_init, double>::Tunable law;
-        static_assert(std::is_base_of_v<decltype(LQG{kLqg}), Law<at_init, double>::Tunable>);
+    TEST_CASE("a design at init deploys as its ::Dense, a StateFeedback, which takes a redesign of the same kind") {
+        static const auto           at_init = design::state_feedback(plant(), kTs, kW, kNoise);
+        Law<at_init, double>::Dense law{at_init};
+        static_assert(std::is_same_v<decltype(LQG{kLqg}), Law<at_init, double>::Dense>);
         law = LQG{design::state_feedback(plant(), kTs, {.Q = kW.Q * 10.0, .R = 1.0}, kNoise)};
         CHECK(law.valid());
         CHECK(law.K(0, 0) != doctest::Approx(kLqg.K(0, 0)));

@@ -1081,11 +1081,11 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
 TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one made at start-up holds its input") {
     //! Law refuses a failed constexpr design with a static_assert whose error names its status, on
     //! the measured state as through a filter (checked by hand: a requires expression cannot see a
-    //! static_assert). A design initialized at start-up is not known at compile time: its Law
-    //! forms, valid() is false, and it holds its input, as an MPC built from it does.
+    //! static_assert). A design initialized at start-up is not known at compile time: it deploys as
+    //! its ::Dense, valid() is false, and it holds its input, as an MPC built from it does.
     static const auto kStartUp = design::mpc<10, 4>(double_integrator, design::MPCWeights<1, 1>{.Qy = Matrix{{-1.0}}}, design::TrackedOutputs{});
     REQUIRE(kStartUp.status == design::DesignStatus::bad_weights);
-    Law<kStartUp, double>::Tunable law;
+    Law<kStartUp, double>::Dense law{kStartUp};
     CHECK_FALSE(law.valid());
     CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0})(0) == 0.0);
     CHECK(law.last_status() == design::QPStatus::Refused); // no solve, never a Success it did not have

@@ -546,7 +546,7 @@ TEST_SUITE("Handover") {
         Law<kLqrFaded, float>::Tunable lqr;
         Law<kLqgFaded, float>::Tunable lqg;
         Law<kOfmpc, float>::Tunable    ofmpc;
-        Law<kAtInit, float>::Tunable   lqgi;
+        Law<kAtInit, float>::Dense     lqgi{kAtInit.as<float>()};
         LQI                            lqi_held{kLqi.as<float>()};
         LQR                            lqr_held{kLqrFaded.as<float>()};
         constexpr float                u = 0.4f;

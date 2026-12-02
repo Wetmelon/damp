@@ -3993,15 +3993,26 @@ struct Law<Res, T> : detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<de
 };
 
 /**
- * @brief Law<kRes, T> of an MPC design on the measured state, or of one initialized at start-up:
- *        derived from its MPC on members, its ::Dense, which a runtime of the same shape assigned
- *        replaces. A failed `constexpr` design does not compile, as with a filter.
+ * @brief Law<kRes, T> of an MPC design made at start-up: refused where it is constructed, with a
+ *        message that names `Law<kRes, T>::Dense`, the MPC it runs as
  *
- * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
- * that set_limits rewrites, so its ::Tunable is this Law, as a start-up design's is.
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
-    requires detail::mpc_design<Res, T>
+    requires(detail::mpc_design<Res, T> && !detail::constant_design<Res>)
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::type> {};
+
+/**
+ * @brief Law<kRes, T> of a `constexpr` MPC design on the measured state: derived from its MPC on
+ *        members, its ::Dense, which a runtime of the same shape assigned replaces. A failed design
+ *        does not compile, as with a filter.
+ *
+ * Without a filter a `constexpr` design has no structure to fold: its QP data is dense, members
+ * that set_limits rewrites, so its ::Tunable is this Law.
+ */
+template<const auto& Res, typename T>
+    requires(detail::mpc_design<Res, T> && detail::constant_design<Res>)
 struct Law<Res, T> : detail::mpc_runtime<detail::design_t<Res>, T>::type {
     using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: members
     using Tunable = Law;                                               ///< The Law itself: on the measured state its QP data are members, which set_limits rewrites
