@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
+## [Unreleased]
+
+### Changed
+
+- The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
+
 ## [0.4.0] — 2026-12-01
 
 One design call per law, a positional core and a trailing pack of options; one runtime contract for every law and estimator; `Law<kRes, T>` constant by default, a design paying only for what it uses; bumpless handover with `track`; and a move limit that is a rate per second. Most of the API breaks, and each break is marked.

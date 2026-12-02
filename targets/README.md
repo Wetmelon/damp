@@ -51,7 +51,7 @@ Primary pair for CI-ish smoke: `teensy41` + `nucleo_g474re`.
 | Default | Example folder | Source |
 | ------- | -------------- | ------ |
 | PID | [`examples/control/pid/`](../examples/control/pid/) | `pid_sketch.cpp` |
-| LQR (optional) | [`examples/control/cart_pole/`](../examples/control/cart_pole/) | set `src_dir` + `build_src_filter` as commented in `platformio.ini` |
+| LQG (optional) | [`examples/control/cart_pole/`](../examples/control/cart_pole/) | set `src_dir` + `build_src_filter` as commented in `platformio.ini` |
 
 ## Commands
 

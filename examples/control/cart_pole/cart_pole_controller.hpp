@@ -5,17 +5,18 @@
 
 /**
  * @file cart_pole_controller.hpp
- * @brief Cart-pole LQR — flashable design + tick (single source of truth)
+ * @brief Cart-pole LQG — the model, the design and the law the firmware deploys (single source of truth)
  *
  * Folder layout (Arduino-style example):
  *
- *   cart_pole_controller.hpp  — this file (nameplate, design::, control_period)
- *   cart_pole_sketch.cpp      — thin setup/loop smoke (float deploy)
- *   cart_pole_sil.cpp         — host nonlinear plant + plots
- *   cart_pole_derivation.md   — plant derivation (SS / TF)
+ *   cart_pole_controller.hpp  — this file (nameplate, the model, design::, the law)
+ *   cart_pole_sketch.cpp      — the firmware loop: two encoders in, the force out (float deploy)
+ *   cart_pole_sil.cpp         — host SIL: this model integrated under the sketch's law, checked and plotted
+ *   cart_pole_derivation.md   — the model's derivation and the design's choices
  *
- * Copy this header + sketch onto target; replace read_state / write_force.
- * Do not put plant, std::vector, or plotly here.
+ * Copy this header + sketch onto target; replace the encoder reads and the force write.
+ * The model is evaluated only at compile time here, by design::linearize, so it costs the
+ * firmware nothing; the SIL integrates the same function.
  */
 
 #pragma once
@@ -32,53 +33,67 @@ inline constexpr double g = 9.81;     // gravity [m/s²]
 inline constexpr double b_fric = 0.1; // cart viscous friction [N·s/m]
 inline constexpr double Ts = 0.01;    // 100 Hz control
 
-/**
- * @brief Linearize cart-pole at upright equilibrium (θ = 0)
- *
- * Continuous A, B for design; matches the nonlinear plant Jacobian at rest.
- */
-[[nodiscard]] constexpr auto linearize_upright() {
-    // Jacobian of cart_pole_sil nonlinear ODE at (x,u)=0 (θ from upright).
-    // θ̈ = (g sinθ − ẍ cosθ)/ℓ ⇒ a42 = +b/(Mℓ), a43 = (M+m)g/(Mℓ), b4 = −1/(Mℓ).
-    const double denom = M;
-    const double a22 = -b_fric / denom;
-    const double a23 = -(m_pole * g) / denom;
-    const double a42 = -a22 / L;                         // = +b/(M ℓ)
-    const double a43 = ((M + m_pole) * g) / (denom * L); // = (M+m)g/(M ℓ)
-    const double b2 = 1.0 / denom;
-    const double b4 = -b2 / L; // = −1/(M ℓ)
+// Actuator and sensors
+inline constexpr double force_max = 10.0;                                // the cart motor's peak force [N]
+inline constexpr double cart_lsb = 1e-4;                                 // the cart encoder's count [m]
+inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the pivot encoder's count [rad], 4096 a turn
 
-    Matrix A{
-        {0.0, 1.0, 0.0, 0.0},
-        {0.0, a22, a23, 0.0},
-        {0.0, 0.0, 0.0, 1.0},
-        {0.0, a42, a43, 0.0}
-    };
-    ColVec B{0.0, b2, 0.0, b4};
-    Matrix C{
-        {1.0, 0.0, 0.0, 0.0},
-        {0.0, 0.0, 1.0, 0.0}
-    };
-    return StateSpace{.A = A, .B = B, .C = C};
+/**
+ * @brief The cart-pole's equations of motion ẋ = f(x, u), the one model of this example
+ *
+ * x = [p, ṗ, θ, θ̇]: the cart's position and velocity, the pole's angle from upright and its rate;
+ * u = [F], the force on the cart. A point mass m at ℓ on a massless rod, viscous friction b on
+ * the cart, no damping at the pivot (cart_pole_derivation.md). With s = sin θ, c = cos θ:
+ * @f[
+ *   \ddot p = \frac{F - b\dot p + m s\,(\ell\dot\theta^2 - g c)}{M + m s^2}, \qquad
+ *   \ddot\theta = \frac{g s - \ddot p\,c}{\ell}
+ * @f]
+ */
+[[nodiscard]] constexpr ColVec<4, double> cart_pole(const ColVec<4, double>& x, const ColVec<1, double>& u) {
+    const double p_dot = x(1);
+    const double theta_dot = x(3);
+    const auto   sc = damp::sincos(x(2));
+    const double s = sc.first;
+    const double c = sc.second;
+
+    const double p_ddot = (u(0) - (b_fric * p_dot) + (m_pole * s * ((L * theta_dot * theta_dot) - (g * c)))) / (M + (m_pole * s * s));
+    const double theta_ddot = ((g * s) - (p_ddot * c)) / L;
+    return ColVec{p_dot, p_ddot, theta_dot, theta_ddot};
 }
 
-inline constexpr auto sys = linearize_upright();
+/** @brief What the firmware reads, y = [p, θ]: the cart's encoder and the pivot's; no velocity is measured */
+[[nodiscard]] constexpr ColVec<2, double> encoders(const ColVec<4, double>& x, const ColVec<1, double>& /*u*/) {
+    return ColVec{x(0), x(2)};
+}
 
-inline constexpr auto Q = diag(10.0, 0.1, 100.0, 10.0); // x, ẋ, θ, θ̇
+// The model at upright and at rest, linearized at compile time: A and B from cart_pole, C from
+// encoders (central differences; a coordinate a function does not read gives an exact 0).
+inline constexpr auto upright = design::linearize(cart_pole, encoders, ColVec{0.0, 0.0, 0.0, 0.0}, ColVec{0.0});
+inline constexpr auto plant = upright.to_state_space();
 
+// The weights, on p, ṗ, θ, θ̇ and on F: the pole upright tightly, the cart moderately
+inline constexpr auto   Q = diag(10.0, 0.1, 100.0, 10.0);
 inline constexpr double R = 1.0;
 
-// Continuous plant + Ts: ZOH dynamics and Van Loan cost, then a 4×4 DARE at compile time.
-inline constexpr auto lqr_d = design::state_feedback(sys, Ts, {.Q = Q, .R = R});
+// The model's error on the two accelerations, a density (the friction and the motor's force
+// that the model does not know), and each encoder's variance, its count's quantization lsb²/12
+inline constexpr auto process_noise = diag(0.0, 1e-3, 0.0, 1e-2);
+inline constexpr auto encoder_noise = diag(cart_lsb * cart_lsb / 12.0, pole_lsb* pole_lsb / 12.0);
 
 /**
- * @brief One control period: full-state feedback u = −Kx
+ * @brief The LQG on the linearized plant: a Kalman filter on the two encoders estimates the four
+ *        states, and K on that estimate holds the cart at the position r with the pole upright
  *
- * On target, replace x with encoder/IMU fusion. SIL may use double; sketch uses float.
+ * Continuous plant + Ts: ZOH dynamics, the Van Loan cost and process noise, then the two DAREs
+ * at compile time. The force is clamped to ±force_max, and the filter runs on the clamped force.
  */
-template<typename T>
-[[nodiscard]] ColVec<1, T> control_period(Law<lqr_d, T>& controller, const ColVec<4, T>& x) {
-    return controller.step(x);
-}
+inline constexpr auto lqg = design::state_feedback(
+    plant,
+    Ts,
+    {.Q = Q, .R = R},
+    design::KalmanNoise{.process = process_noise, .measurement = encoder_noise},
+    design::TrackedOutputs{.outputs = {0}},
+    design::InputLimits{.lower = {-force_max}, .upper = {force_max}}
+);
 
 } // namespace damp::examples_cart_pole

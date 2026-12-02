@@ -32,7 +32,7 @@ Fence = file split between flashable deploy and host-only SIL:
 examples/<domain>/<name>/
   <name>_<role>.hpp       # deploy header — role by type
   <name>_sketch.cpp       # copy onto target
-  <name>_sil.cpp          # host plant + plots
+  <name>_sil.cpp          # host plant, checks, plots
   <name>_derivation.md    # plant notes (optional)
 ```
 
@@ -49,17 +49,21 @@ Full rules: [AGENTS.md](../AGENTS.md). Register new folders in `examples/Tupfile
 
 SIL validates the same objects that flash:
 
-1. Deploy header owns nameplate, design, `constinit` runtime objects, and a
-   single period API (`control_period`, `estimate_period`, …).
-2. Sketch includes the deploy header; thin `setup`/`loop` with mock I/O only.
-3. SIL includes the same deploy header and calls that period API — never a second
-   cascade or copy-pasted law for the sim.
+1. Deploy header owns the nameplate, the model the design reads (a `constexpr` function the
+   design evaluates at compile time, which costs the firmware nothing), and the design.
+2. Sketch includes the deploy header, deploys the design as `static constinit Law<kRes, float>`,
+   and calls the law's own tick (`law.step(…)`) in a thin `setup`/`loop` with mock I/O. No
+   wrapper that only forwards to the tick; a header function earns its place at a boundary
+   (units, a reference offset).
+3. SIL includes the same deploy header and runs the same `Law<kRes, float>` at its period
+   (`sim::simulate_sampled`) — never a second law, a double copy or a re-derived cascade for
+   the sim. It checks what it prints: nonzero exit with `FAIL:` and the claim when a result
+   leaves its band.
 4. Plant may differ from the design model; document both in `*_derivation.md` when they do.
-5. Boundary is the sensor/actuator cast (double plant ↔ float control) when host
-   numerics stay double.
+5. Boundary is the sensor/actuator cast (double plant ↔ float law).
 
 Anti-pattern: `*_sil.cpp` re-derives `Kp`/`Ki` without calling the header tick.
-Reference layouts: `control/cart_pole/`, `estimation/eskf/`.
+Reference layout: `control/cart_pole/`.
 
 ## Layout
 

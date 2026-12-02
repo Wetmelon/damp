@@ -89,19 +89,19 @@ template<size_t NX, typename T>
     return true;
 }
 
-// ---- cart-pole 4-state (example header; do not copy A, B) ----
+// ---- cart-pole 4-state (example header; do not copy A, B): its LQG's regulator ----
 
 namespace cart = examples_cart_pole;
 
-static_assert(cart::lqr_d.success && cart::lqr_d.is_stable());
-constexpr auto cart_lqr_f = cart::lqr_d.as<float>();
+static_assert(cart::lqg.success && cart::lqg.is_stable());
+constexpr auto cart_lqr_f = cart::lqg.as<float>();
 static_assert(cart_lqr_f.success && cart_lqr_f.is_stable());
 
-constexpr auto cart_zoh_opt = discretize(cart::sys, cart::Ts, DiscretizationMethod::ZOH);
+constexpr auto cart_zoh_opt = discretize(cart::plant, cart::Ts, DiscretizationMethod::ZOH);
 static_assert(cart_zoh_opt.has_value());
 constexpr auto cart_zoh = *cart_zoh_opt;
 // Van Loan (Qd, Rd, Nd) is the DARE that S actually solves — not the continuous Q, R.
-constexpr auto cart_cost = design::discretize_lqr_cost(cart::sys.A, cart::sys.B, cart::Q, Matrix<1, 1>(cart::R), cart::Ts).value();
+constexpr auto cart_cost = design::discretize_lqr_cost(cart::plant.A, cart::plant.B, cart::Q, Matrix<1, 1>(cart::R), cart::Ts).value();
 constexpr auto cart_Ad_f = cart_zoh.A.as<float>();
 constexpr auto cart_Bd_f = cart_zoh.B.as<float>();
 constexpr auto cart_Qd_f = cart_cost.Q.as<float>();
@@ -155,9 +155,9 @@ static_assert(dare_residual_ok(kf_At_f, kf_Ct_f, kf_Qeff_f, kf_Reff_f, kf_f.P));
 } // namespace
 
 TEST_SUITE("Float deploy") {
-    TEST_CASE("cart-pole LQR as<float> stays stabilizing with a scaled DARE residual") {
-        CHECK(cart::lqr_d.success);
-        CHECK(cart::lqr_d.is_stable());
+    TEST_CASE("cart-pole LQG regulator as<float> stays stabilizing with a scaled DARE residual") {
+        CHECK(cart::lqg.success);
+        CHECK(cart::lqg.is_stable());
         CHECK(cart_lqr_f.success);
         CHECK(cart_lqr_f.is_stable());
 
