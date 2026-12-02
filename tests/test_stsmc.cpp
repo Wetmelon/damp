@@ -349,8 +349,8 @@ TEST_SUITE("stsmc") {
         static constexpr auto  kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
         Law<kSt, float>        law;
         STSMCController<float> held{kSt};
-        static_assert(std::is_base_of_v<STSMCController<float>, Law<kSt, float>> && std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
-        static_assert(sizeof(Law<kSt, float>) == sizeof(STSMCController<float>));
+        static_assert(std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
+        static_assert(sizeof(Law<kSt, float>) == sizeof(STSMCController<float>) - (2 * sizeof(float))); // the classic algorithm and the true sign: no k_lin, no φ
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
             const float a = law.step(1.0f, y);
@@ -364,6 +364,18 @@ TEST_SUITE("stsmc") {
         bad.k2 = 0.0f;
         CHECK_FALSE(law.set_gains(bad)); // outside its domain: nothing changed
         CHECK(law.gains().k1 == g.k1);
+        //! Designed with k_lin = 0 and φ = 0, it holds neither: either other than 0 leaves its structure, refused, nothing changed.
+        auto linear = g;
+        linear.k_lin = 0.5f;
+        CHECK_FALSE(law.set_gains(linear));
+        auto smoothed = g;
+        smoothed.phi = 0.01f;
+        CHECK_FALSE(law.set_gains(smoothed));
+        CHECK(law.gains().k_lin == 0.0f);
+        CHECK(law.gains().phi == 0.0f);
+        Law<kSt, float>::Dense full{kSt.as<float>()};
+        CHECK(full.set_gains(linear)); // every gain held
+        CHECK(full.set_gains(smoothed));
 
         Law<kSt, float>::Constant fixed;
         STSMCController<float>    ref{kSt};

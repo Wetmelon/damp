@@ -473,6 +473,7 @@ class PRController {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PRGainSet<T, NH>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                   ///< The gains are members: set_gains changes them
+    static constexpr bool kTracking = GainSet::tracking;                                                ///< A tracking time is held: the runtime's, or a design's with T_t > 0
 
     template<typename, size_t, typename>
     friend class PRController;
@@ -611,7 +612,11 @@ public:
 
     /** @brief The gains in force: the design's, or the last set_gains or set_frequency. */
     [[nodiscard]] constexpr design::PRGains<T> gains() const {
-        return design::PRGains<T>{.Kp = k_.Kp, .Ki = k_.Ki, .w0 = k_.w0, .wc = k_.wc, .tracking_time = k_.tracking_time};
+        design::PRGains<T> g{.Kp = k_.Kp, .Ki = k_.Ki, .w0 = k_.w0, .wc = k_.wc, .tracking_time = T{0}};
+        if constexpr (kTracking) {
+            g.tracking_time = k_.track.tracking_time;
+        }
+        return g;
     }
 
     /**
@@ -619,9 +624,10 @@ public:
      *
      * Recomputes every resonator's coefficients at sample_time() and keeps its output and
      * increment, so the command does not jump. Refused (false, nothing changed) for a Kp or Kᵢ that
-     * is not finite, an ω_c or a tracking time below 0 or not finite, an ω₀ that is not finite and
-     * positive or that puts a resonance at or above Nyquist, or a coefficient that overflows. A
-     * `constexpr` design's Law<kRes, T>::Constant, whose gains are the type's, has none.
+     * is not finite, an ω_c or a tracking time below 0 or not finite, a tracking time other than 0
+     * on a `constexpr` design's Law designed without one, an ω₀ that is not finite and positive or
+     * that puts a resonance at or above Nyquist, or a coefficient that overflows. A `constexpr`
+     * design's Law<kRes, T>::Constant, whose gains are the type's, has none.
      */
     [[nodiscard]] constexpr bool set_gains(const design::PRGains<T>& g)
         requires kHeld
@@ -689,7 +695,7 @@ private:
      */
     [[nodiscard]] constexpr bool take(const design::PRGains<T>& g, T Ts, const damp::array<size_t, NH>& orders) {
         if constexpr (kHeld) {
-            const auto set = detail::pr_gain_set(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
+            const auto set = detail::pr_gain_set<kTracking>(g.Kp, g.Ki, g.w0, g.wc, g.tracking_time, Ts, orders);
             if (!set) {
                 return false;
             }
@@ -705,18 +711,20 @@ private:
 
     /**
      * @brief Take a clamp's @p excess (u_sat − u_asked) back from the resonators in turn, each from
-     *        what is left: hold (tracking_time = 0) or a share min(T_s/T_t, 1); then the resonant
-     *        limits, which win, as a PID's integral limits do
+     *        what is left: hold (tracking_time = 0, and always on a law designed without one) or a
+     *        share min(T_s/T_t, 1); then the resonant limits, which win, as a PID's integral limits do
      */
     constexpr void wind_back(T excess) {
         for (size_t i = 0; i < NH; ++i) {
-            if (k_.tracking_time == T{0}) {
-                excess -= res_[i].hold_against_clamp(excess);
-            } else {
-                const T shift = k_.unwind * excess;
-                res_[i].shift_last_output(shift);
-                excess -= shift;
+            if constexpr (kTracking) {
+                if (k_.track.tracking_time != T{0}) {
+                    const T shift = k_.track.unwind * excess;
+                    res_[i].shift_last_output(shift);
+                    excess -= shift;
+                    continue;
+                }
             }
+            excess -= res_[i].hold_against_clamp(excess);
         }
         static_cast<void>(bound_resonant());
     }
@@ -794,25 +802,27 @@ struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
  * @brief Law<kRes, T> of a `constexpr` PR design: the PRController of its resonators, its gains
  *        members, retuned with set_gains and set_frequency
  *
- * The structure is the design's, the bank's size and its harmonics; Kp, Kᵢ, ω₀, ω_c, the tracking
- * time and every resonator's coefficients are members, and set_gains or set_frequency (a
- * grid-frequency estimate) retune the bank at run time, whole or not at all. The limits are
- * members, settable at run time. A failed design, or one whose gains its runtime refuses at T_s,
- * does not compile wherever the Law is declared. Nothing is assigned to it. Beside it:
+ * The structure is the design's, the bank's size and its harmonics, and its tracking time: a design
+ * with T_t = 0 holds none, its resonators hold against a clamp alone, and set_gains refuses a
+ * T_t > 0 on it. Kp, Kᵢ, ω₀, ω_c, the tracking time it holds and every resonator's coefficients
+ * are members, and set_gains or set_frequency (a grid-frequency estimate) retune the bank at run
+ * time, whole or not at all. The limits are members, settable at run time. A failed design, or one
+ * whose gains its runtime refuses at T_s, does not compile wherever the Law is declared. Nothing is
+ * assigned to it. Beside it:
  * - `Law<kRes, T>::Constant`: the same bank with its gains constants of the type
  *   (detail::ConstantPRGains): Kp, Kᵢ, the tracking time's share min(T_s/T_t, 1), T_s, the
  *   harmonics and every resonator's b̄₀, c₂ and κ in flash, folded into the tick; no set_gains or
  *   set_frequency.
- * - `Law<kRes, T>::Dense`: PRController of the design's resonators, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: PRController of the design's resonators, every gain held: a tracking
+ *   time added at run time, a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::pr_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
-    static constexpr size_t NH = detail::design_t<Res>::resonators;                                  ///< The resonators
-    using Base = PRController<T, NH>;                                                                ///< The runtime of the design's bank, its gains members
-    using Constant = detail::ConstantLaw<Res, PRController<T, NH, detail::ConstantPRGains<Res, T>>>; ///< The same bank, its gains constants of the type
-    using Dense = PRController<T, NH>;                                                               ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators, detail::PRGainSet<T, detail::design_t<Res>::resonators, detail::ConstantPRGains<Res, T>::tracking>> {
+    static constexpr size_t NH = detail::design_t<Res>::resonators;                                        ///< The resonators
+    using Base = PRController<T, NH, detail::PRGainSet<T, NH, detail::ConstantPRGains<Res, T>::tracking>>; ///< The runtime of the design's bank, its gains members, a tracking time where it has one
+    using Constant = detail::ConstantLaw<Res, PRController<T, NH, detail::ConstantPRGains<Res, T>>>;       ///< The same bank, its gains constants of the type
+    using Dense = PRController<T, NH>;                                                                     ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantPRGains<Res, T>::ok, "Law<kRes, T>: a gain of the PR design is outside its domain, or a resonance is at or above Nyquist or a coefficient overflows at its Ts");

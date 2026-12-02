@@ -257,6 +257,7 @@ template<typename T = float, typename Gains = void>
 class SMCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::SMCGainSet<T>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                ///< The gains are members: set_gains changes them
+    static constexpr bool kLayer = GainSet::boundary_layer;                                          ///< A boundary layer is held: the runtime's, or a design's with φ > 0
 
     template<typename, typename>
     friend class SMCController; // cross-precision converting ctor
@@ -319,7 +320,12 @@ public:
         const T error = r - y;
         const T s = (k_.lambda * error) + rate(error); // λ weights the error against its rate
         // φ = 0: the hard relay. φ > 0: the saturation sat(s/φ), a linear ramp through |s| < φ.
-        const T relay = (k_.inv_phi == T{0}) ? static_cast<T>(damp::sgn(s)) : damp::clamp(s * k_.inv_phi, T{-1}, T{1});
+        T relay = static_cast<T>(damp::sgn(s));
+        if constexpr (kLayer) {
+            if (k_.layer.inv_phi != T{0}) {
+                relay = damp::clamp(s * k_.layer.inv_phi, T{-1}, T{1});
+            }
+        }
         return cmd_.emit(k_.relay * relay);
     }
 
@@ -355,14 +361,20 @@ public:
     }
 
     /** @brief The gains in force: the design's, or the last set_gains. */
-    [[nodiscard]] constexpr design::SMCGains<T> gains() const { return {k_.lambda, k_.k, k_.b0, k_.phi}; }
+    [[nodiscard]] constexpr design::SMCGains<T> gains() const {
+        if constexpr (kLayer) {
+            return {k_.lambda, k_.k, k_.b0, k_.layer.phi};
+        } else {
+            return {k_.lambda, k_.k, k_.b0, T{0}};
+        }
+    }
 
     /**
      * @brief Change the gains at run time; the next tick uses them
      *
      * Recomputes k/b₀ and 1/φ and keeps the last error. Refused (false, nothing changed) for λ or
-     * k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, or a coefficient
-     * that overflows.
+     * k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a φ > 0 on a
+     * `constexpr` design's Law designed with the hard relay, or a coefficient that overflows.
      */
     [[nodiscard]] constexpr bool set_gains(const design::SMCGains<T>& g)
         requires kHeld
@@ -382,7 +394,7 @@ public:
 private:
     /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::SMCGains<T>& g, T Ts) {
-        const auto set = detail::smc_gain_set(g.lambda, g.k, g.b0, g.phi, Ts);
+        const auto set = detail::smc_gain_set<kLayer>(g.lambda, g.k, g.b0, g.phi, Ts);
         if (!set) {
             return false;
         }
@@ -451,21 +463,23 @@ struct Law<Res, T> : SMCController<T> {
  *        retuned with set_gains
  *
  * λ, k, b₀, φ, T_s and k/b₀, 1/T_s, 1/φ are members, and set_gains retunes them at run time,
- * refusing (false, nothing changed) a gain outside its domain.
+ * refusing (false, nothing changed) a gain outside its domain. The structure is the design's: a
+ * design with the hard relay, φ = 0, holds no boundary layer, φ and 1/φ no member and their
+ * branch no code, and set_gains refuses a φ > 0 on it.
  * The limits are members, settable at run time. A failed design, or one whose gains or T_s its
  * runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
  * Beside it:
  * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
  *   (detail::ConstantSMCGains): in flash, folded into the tick; no set_gains.
- * - `Law<kRes, T>::Dense`: the SMCController, the same type as this Law's base: a member a
- *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * - `Law<kRes, T>::Dense`: the SMCController, every gain held: a boundary layer added at run
+ *   time, a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::smc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : SMCController<T> {
-    using Base = SMCController<T>;                                                                 ///< The runtime, its gains members
-    using Constant = detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>; ///< The same law, its gains constants of the type
-    using Dense = SMCController<T>;                                                                ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer>> {
+    using Base = SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer>>; ///< The runtime, its gains members, a boundary layer where the design has one
+    using Constant = detail::ConstantLaw<Res, SMCController<T, detail::ConstantSMCGains<Res, T>>>;          ///< The same law, its gains constants of the type
+    using Dense = SMCController<T>;                                                                         ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");

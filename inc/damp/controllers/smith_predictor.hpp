@@ -628,19 +628,20 @@ struct Law<Res, T> : SmithPredictor<detail::smith_delay_states<detail::design_t<
 namespace detail {
 
 /**
- * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode its
- *        gains need, with members (Law<kRes, T>) or on constants (ConstantPIDGains of the result's
- *        `pid`, with the model's ConstantSmithGains: Law<kRes, T>::Constant), and the full one
+ * @brief The runtimes of a `constexpr` Smith predictor design: its PID in the narrowest mode and
+ *        the structure its gains need (pid_runtime of the result's `pid`), with members
+ *        (Law<kRes, T>) or on constants (with the model's ConstantSmithGains:
+ *        Law<kRes, T>::Constant), and the full one
  */
 template<const auto& Res, typename T>
 struct smith_runtime {
-    static constexpr size_t  N = smith_delay_states<design_t<Res>>;                              ///< The delay states
-    static constexpr PIDMode mode = narrowest_pid_mode(Res.pid.gains);                           ///< The terms the primary computes
-    using PrimaryGains = ConstantPIDGains<Res.pid, T, mode>;                                     ///< The primary's gains, the type's
-    using ModelGains = ConstantSmithGains<Res, T, N>;                                            ///< The model, the type's
-    using on_constants = SmithPredictor<N, T, PIDController<T, mode, PrimaryGains>, ModelGains>; ///< The model and the primary's gains on constants
-    using of_mode = SmithPredictor<N, T, PIDController<T, mode>>;                                ///< The primary of the design's mode, the model and the gains members
-    using type = SmithPredictor<N, T, PIDController<T>>;                                         ///< The full PID primary, which any Smith design of N delay states fits
+    static constexpr size_t N = smith_delay_states<design_t<Res>>;                      ///< The delay states
+    using Primary = pid_runtime<Res.pid, T>;                                            ///< The primary's mode and structure
+    using PrimaryGains = Primary::Gains;                                                ///< The primary's gains, the type's
+    using ModelGains = ConstantSmithGains<Res, T, N>;                                   ///< The model, the type's
+    using on_constants = SmithPredictor<N, T, typename Primary::constants, ModelGains>; ///< The model and the primary's gains on constants
+    using of_mode = SmithPredictor<N, T, typename Primary::members>;                    ///< The primary of the design's mode and structure, the model and the gains members
+    using type = SmithPredictor<N, T, PIDController<T>>;                                ///< The full PID primary, which any Smith design of N delay states fits
 };
 
 } // namespace detail
