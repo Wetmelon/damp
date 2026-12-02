@@ -1,5 +1,6 @@
-// Pay only for what you use (#221): one tick per family, bare and with each option a design can
-// leave out, on Law<kRes, float> and its ::Constant. tools/pay_for_use_check.sh compiles this file
+// Pay only for what you use (#221, #228): one tick per family, bare and with each option a design
+// can leave out, on Law<kRes, float> and its ::Constant, and with each term a design's numbers can
+// leave out (an ESC's low-pass, a Smith predictor's stale gain). tools/pay_for_use_check.sh compiles this file
 // for a Cortex-M7 and fails make when a bare tick is not strictly smaller than the same tick with
 // the option added: an option a design leaves out costs no code. The comparison is between two
 // ticks of one build, so it needs no stored budget and does not move with the compiler.
@@ -68,11 +69,19 @@ constexpr auto kAdrcBare = adrc_of();
 constexpr auto kAdrcInput = adrc_of(InputLimits{.lower = {-3.0}, .upper = {3.0}});
 constexpr auto kAdrcRate = adrc_of(InputRateLimits{.lower = {-50.0}, .upper = {50.0}});
 
-constexpr auto esc_of(const auto&... opts) {
-    return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3, opts...);
+constexpr auto esc_of(double lp_omega, const auto&... opts) {
+    return esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = lp_omega}, 1e-3, opts...);
 }
-constexpr auto kEscBare = esc_of();
-constexpr auto kEscInput = esc_of(InputLimits{.lower = {0.0}, .upper = {1.0}});
+constexpr auto kEscBare = esc_of(0.0); // no gradient low-pass
+constexpr auto kEscInput = esc_of(0.0, InputLimits{.lower = {0.0}, .upper = {1.0}});
+constexpr auto kEscOperating = esc_of(0.0, OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
+constexpr auto kEscLowPass = esc_of(2.0 * kPi * 8.0);
+
+constexpr auto smith_of(double delay) {
+    return smith_predictor(FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{delay}, SIMC{.tau_c = 1.0});
+}
+constexpr auto kSmithBare = smith_of(1.0);   // whole samples: no gain on the command before the switch
+constexpr auto kSmithStale = smith_of(1.05); // half a sample more: the stale gain is a term
 
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 constexpr LQRWeights<2, 1>    kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
@@ -92,6 +101,10 @@ constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower
 constexpr KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
 constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.0}, .upper = {1.0}});
+
+constexpr KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
+constexpr auto                         kOflqgBare = lqr_of(kWalk, InputDisturbance{});
+constexpr auto                         kOflqgDisturbance = lqr_of(kWalk, InputDisturbance{}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
 
 } // namespace
 
@@ -137,6 +150,16 @@ constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.
         return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
     }
 
+#define PFU_OFFSET(family, option, res)                                                          \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {        \
+        static constinit Law<res, float> law;                                                     \
+        return law.step(ColVec{r}, ColVec{y})(0);                                                 \
+    }                                                                                             \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float y) {   \
+        static constinit Law<res, float>::Constant law;                                           \
+        return law.step(ColVec{r}, ColVec{y})(0);                                                 \
+    }
+
 #define PFU_FILTERED(family, option, res)                                               \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {        \
         static constinit Law<res, float> law;                                            \
@@ -177,6 +200,11 @@ PFU_SISO(adrc, rate, kAdrcRate)
 
 PFU_ESC(bare, kEscBare)
 PFU_ESC(input, kEscInput)
+PFU_ESC(operating, kEscOperating)
+PFU_ESC(lowpass, kEscLowPass)
+
+PFU_SISO(smith, bare, kSmithBare)
+PFU_SISO(smith, stale, kSmithStale)
 
 PFU_STATE(lqr, bare, kLqrBare)
 PFU_STATE(lqr, input, kLqrInput)
@@ -189,3 +217,6 @@ PFU_TRACKING(lqi, integral, kLqiIntegral)
 
 PFU_FILTERED(lqg, bare, kLqgBare)
 PFU_FILTERED(lqg, input, kLqgInput)
+
+PFU_OFFSET(oflqg, bare, kOflqgBare)
+PFU_OFFSET(oflqg, disturbance, kOflqgDisturbance)

@@ -1094,7 +1094,8 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
 TEST_CASE("Law<kRes, T> of an OFMPC on the design's constants takes set_limits as OFMPC does") {
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::OutputLimits              kSoftCap{.outputs = {0}, .upper = {0.8}};
-    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, kSoftCap);
+    static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}}; // without one its Law holds no box on d̂ to move (#228)
+    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, kSoftCap, kLoad);
     Law<kOnConstants, double>                          law{};
     OFMPC                                              plain{kOnConstants};
     auto                                               lim = law.limits();
@@ -1128,6 +1129,9 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
     //! member, and a measured-state MPC holds none). With the option the law is that size and its
     //! fallback clamp's move box, formed where the limits are set so no tick converts the rate
     //! (#219); without it the 2·NC·NU rows, their bounds, their state map and the box are gone.
+    //! Each is 8 bytes smaller since the applied-input record lost its flag (a bool and its
+    //! padding), and a ::Constant through a filter 8 more: no box on d̂ without a DisturbanceLimits,
+    //! and no input held for a feedthrough its D does not have.
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::InputLimits<1>            kHalf{.lower = {-0.5}, .upper = {0.5}};
     static constexpr design::InputRateLimits<1>        kMoves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}};
@@ -1144,31 +1148,31 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
     static_assert(std::is_same_v<decltype(MPC{kMpc}.limits().disturbance), Bounds<0>>);
     static_assert(std::is_same_v<decltype(OFMPC{kOf}.limits().disturbance), Bounds<1>>);
     if constexpr (sizeof(void*) == 8) {
-        CHECK(sizeof(MPC{kMpc.as<float>()}) == 1360 + 8);
-        CHECK(sizeof(MPC{kCapped.as<float>()}) == 2840 + 8);
-        CHECK(sizeof(OFMPC{kOf.as<float>()}) == 1592 + 8);
-        CHECK(sizeof(OFMPC{kOfCapped.as<float>()}) == 2416 + 8);
-        CHECK(sizeof(MPC{kMpc}) == 2600 + 16);
-        CHECK(sizeof(MPC{kCapped}) == 5552 + 16);
-        CHECK(sizeof(OFMPC{kOf}) == 3048 + 16);
-        CHECK(sizeof(OFMPC{kOfCapped}) == 4688 + 16);
-        CHECK(sizeof(Law<kMpc, float>) == 1360 + 8);
-        CHECK(sizeof(Law<kCapped, float>) == 2840 + 8);
-        CHECK(sizeof(Law<kOf, float>::Constant) == 1504 + 8);
-        CHECK(sizeof(Law<kOfCapped, float>::Constant) == 2328 + 8);
+        CHECK(sizeof(MPC{kMpc.as<float>()}) == 1360);
+        CHECK(sizeof(MPC{kCapped.as<float>()}) == 2840);
+        CHECK(sizeof(OFMPC{kOf.as<float>()}) == 1592);
+        CHECK(sizeof(OFMPC{kOfCapped.as<float>()}) == 2416);
+        CHECK(sizeof(MPC{kMpc}) == 2608);
+        CHECK(sizeof(MPC{kCapped}) == 5560);
+        CHECK(sizeof(OFMPC{kOf}) == 3056);
+        CHECK(sizeof(OFMPC{kOfCapped}) == 4696);
+        CHECK(sizeof(Law<kMpc, float>) == 1360);
+        CHECK(sizeof(Law<kCapped, float>) == 2840);
+        CHECK(sizeof(Law<kOf, float>::Constant) == 1496);
+        CHECK(sizeof(Law<kOfCapped, float>::Constant) == 2320);
 
-        CHECK(sizeof(MPC{kFree.as<float>()}) == 1064);
-        CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2544);
-        CHECK(sizeof(OFMPC{kFreeOf.as<float>()}) == 1264);
-        CHECK(sizeof(OFMPC{kFreeOfCapped.as<float>()}) == 2088);
-        CHECK(sizeof(MPC{kFree}) == 2008);
-        CHECK(sizeof(MPC{kFreeCapped}) == 4968);
-        CHECK(sizeof(OFMPC{kFreeOf}) == 2392);
-        CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4040);
-        CHECK(sizeof(Law<kFree, float>) == 1064);
-        CHECK(sizeof(Law<kFreeCapped, float>) == 2544);
-        CHECK(sizeof(Law<kFreeOf, float>::Constant) == 1176);
-        CHECK(sizeof(Law<kFreeOfCapped, float>::Constant) == 2000);
+        CHECK(sizeof(MPC{kFree.as<float>()}) == 1056);
+        CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2536);
+        CHECK(sizeof(OFMPC{kFreeOf.as<float>()}) == 1256);
+        CHECK(sizeof(OFMPC{kFreeOfCapped.as<float>()}) == 2080);
+        CHECK(sizeof(MPC{kFree}) == 2000);
+        CHECK(sizeof(MPC{kFreeCapped}) == 4960);
+        CHECK(sizeof(OFMPC{kFreeOf}) == 2384);
+        CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4032);
+        CHECK(sizeof(Law<kFree, float>) == 1056);
+        CHECK(sizeof(Law<kFreeCapped, float>) == 2536);
+        CHECK(sizeof(Law<kFreeOf, float>::Constant) == 1160);
+        CHECK(sizeof(Law<kFreeOfCapped, float>::Constant) == 1984);
     }
     static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
 }
@@ -1451,13 +1455,14 @@ TEST_CASE("MPC step is predict, update, then control; the no-input step holds th
     const ColVec r{0.5};
     for (int k = 0; k < 40; ++k) {
         fused.back_calculate(u_applied);
+        CHECK(fused.applied()(0) == u_applied(0)); // what the step's predict takes
         const ColVec<1> u_fused = fused.step(r, x);
         split.back_calculate(u_applied);
         split.predict();
         split.update(x);
         const ColVec<1> u_split = split.control(r);
         CHECK(u_fused(0) == doctest::Approx(u_split(0)).epsilon(1e-12));
-        CHECK(fused.applied()(0) == u_applied(0));
+        CHECK(fused.applied()(0) == u_fused(0)); // then the command, until a back_calculate reports another
         u_applied = ColVec<1>{damp::clamp(u_fused(0), -0.3, 0.3)};
         x = plant_step(x, u_applied(0));
     }

@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
@@ -938,18 +939,17 @@ TEST_SUITE("ADRC Law") {
         CAPTURE(worst_f);
         CHECK(worst_f < 2e-3);
 
-        //! Its limits stay settable at run time.
-        auto lim = law_f.limits();
-        lim.input.upper(0) = 0.25f;
-        REQUIRE(law_f.set_limits(lim));
-        CHECK(law_f.step(10.0f, 0.0f) == 0.25f);
+        //! Its limits are constants of the type, as its gains are: read, and not set.
+        static_assert(ReadsLimits<Law<kAxis, float>::Constant> && !HoldsLimits<Law<kAxis, float>::Constant>);
+        const float rail = law_f.limits().input.upper(0);
+        CHECK(law_f.step(10.0f, 0.0f) == rail);
         // law_f = ADRCController<2, float>{kAxis}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.
         Law<kAxis, float>::Dense copied{law_f};
         CHECK(copied.valid());
         CHECK(copied.applied() == law_f.applied());
         CHECK(copied.observer()[2] == law_f.observer()[2]);
-        CHECK(copied.limits().input.upper(0) == 0.25f);
+        CHECK(copied.limits().input.upper(0) == rail);
         for (int k = 0; k < 50; ++k) {
             CHECK(copied.step(0.1f, 0.05f) == doctest::Approx(law_f.step(0.1f, 0.05f)).epsilon(1e-5));
         }

@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/concepts.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
@@ -797,9 +798,9 @@ TEST_SUITE("PID Law") {
         static_assert(std::is_same_v<Law<kAtStart, float>::Dense, PIDController<float>>); // not constexpr: the full law
         //! Within its mode the structure is the design's too: kPI's b = 1 and T_t = 0 are no member,
         //! and of its limits only the InputLimits it gives is held. What it holds past its ::Constant
-        //! is its four gains: K_p, Kᵢ, Kᵢ·T_s and T_s.
+        //! is its four gains, K_p, Kᵢ, Kᵢ·T_s and T_s, and that box: ::Constant's are the type's.
         static_assert(sizeof(Law<kPI, float>) < sizeof(PIController<float>));
-        static_assert(sizeof(Law<kPI, float>) == sizeof(Law<kPI, float>::Constant) + (4 * sizeof(float)));
+        static_assert(sizeof(Law<kPI, float>) == sizeof(Law<kPI, float>::Constant) + (6 * sizeof(float)));
         static_assert(sizeof(Law<kPI, float>) < sizeof(Law<kPI, float>::Dense)); // no derivative memory or gains
         static_assert(Retunable<Law<kPI, float>> && Retunable<Law<kP, float>>);
         //! A failed design does not compile wherever its Law is declared: the static_assert in the
@@ -872,12 +873,13 @@ TEST_SUITE("PID Law") {
         CHECK(law.gains().Kp == 2.0f);
         CHECK(law.gains().Ki == 5.0f);
         CHECK(law.sample_time() == 0.01f);
-        //! Its limits stay settable at run time.
+        //! Its limits are constants of the type, as its gains are: read, and not set.
+        static_assert(ReadsLimits<Law<kPI, float>::Constant> && !HoldsLimits<Law<kPI, float>::Constant>);
+        static_assert(HoldsLimits<Law<kPI, float>> && HoldsLimits<Law<kPI, float>::Dense>);
+        static_assert(SisoLaw<Law<kPI, float>::Constant, float>);
         CHECK(law.limits().input.upper(0) == 1.0f);
-        auto lim = law.limits();
-        lim.input.upper(0) = 0.5f;
-        CHECK(law.set_limits(lim));
-        CHECK(law.step(10.0f, 0.0f) == 0.5f);
+        CHECK(law.limits().input_rate.upper(0) == std::numeric_limits<float>::max()); // none given: unbounded
+        CHECK(law.step(10.0f, 0.0f) == 1.0f);
         // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to the default Law's runtime and to the full one.
         const PIController<float> copied{law};
@@ -888,12 +890,12 @@ TEST_SUITE("PID Law") {
     }
 
     TEST_CASE("Law<kRes, T> holds only the terms its design gives: K_p = 0, T_f = 0, T_t = 0 and b, c at 1 or 0 are no member") {
-        //! What the Law holds past its ::Constant is the gains its structure keeps, in float:
-        //! kUnfiltered's K_p, T_s, Kᵢ, Kᵢ·T_s, K_d and K_d/T_s; kIonly's T_s, Kᵢ and Kᵢ·T_s. kIpd holds
+        //! What the Law holds past its ::Constant is the gains its structure keeps and its InputLimits'
+        //! box, in float: kUnfiltered's K_p, T_s, Kᵢ, Kᵢ·T_s, K_d and K_d/T_s; kIonly's T_s, Kᵢ and Kᵢ·T_s. kIpd holds
         //! every gain but b and c, so its Law is smaller than its ::Dense, and every one of them is
         //! smaller than the runtime of its mode: the limits and terms the design leaves out.
-        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Constant) + (6 * sizeof(float)));
-        static_assert(sizeof(Law<kIonly, float>) == sizeof(Law<kIonly, float>::Constant) + (3 * sizeof(float)));
+        static_assert(sizeof(Law<kUnfiltered, float>) == sizeof(Law<kUnfiltered, float>::Constant) + (8 * sizeof(float)));
+        static_assert(sizeof(Law<kIonly, float>) == sizeof(Law<kIonly, float>::Constant) + (5 * sizeof(float)));
         static_assert(sizeof(Law<kUnfiltered, float>) < sizeof(Law<kUnfiltered, float>::Dense));
         static_assert(sizeof(Law<kIpd, float>) < sizeof(Law<kIpd, float>::Dense));
         static_assert(sizeof(Law<kIonly, float>) < sizeof(PIController<float>));

@@ -78,7 +78,7 @@ namespace damp {
  * The command is clamped into the design's InputLimits, and its move into an InputRateLimits
  * (unbounded by default, and for a gain K of its own); a DemandLimit bounds what the outer terms
  * ask of a state; the integrators are clamped into IntegralAction::limits, and d̂ into
- * StateFeedbackLimits::disturbance (the runtime's alone). limits() reads them and set_limits()
+ * StateFeedbackLimits::disturbance (a DisturbanceLimits among the design's options). limits() reads them and set_limits()
  * moves them at run time, as on an MPC. predict() holds the integrators against those clamps
  * (conditional integration, or back-calculation with a tracking_time) and moves the filter and the
  * delay states on the clamped command, so a clamp is not taken for a disturbance;

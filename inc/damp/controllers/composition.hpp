@@ -166,7 +166,7 @@ public:
 
     /** @brief The inner law's limits: the cascade's command is the inner law's. */
     [[nodiscard]] constexpr auto limits() const
-        requires HoldsLimits<Inner>
+        requires ReadsLimits<Inner>
     {
         return inner_.limits();
     }
@@ -404,7 +404,9 @@ public:
      *        other limits kept
      *
      * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its
-     * upper one.
+     * upper one. A law whose limits are constants of its type (a `constexpr` design's
+     * Law<kRes, T>::Constant) keeps them, and a `constexpr` design's Law refuses one its design
+     * left out, keeping its own.
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
         if (!lim.input.valid() || !lim.input_rate.valid()) {

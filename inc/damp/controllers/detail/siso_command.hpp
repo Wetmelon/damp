@@ -63,6 +63,71 @@ inline constexpr bool holds_move_limit_v = [] {
 }();
 
 /**
+ * @brief A `constexpr` SISO design's limits as constants of the type: what its Law<kRes, T>::Constant
+ *        reads in place of limit members, in the runtime's scalar
+ *
+ * The command's box, its rate's box and the move a tick at the design's T_s, and the boxes of the
+ * family's own memory where its result has one (a PID's integral, a PR's resonant sum, an ESC's
+ * operating point; unbounded where it has none). A box the design leaves out stays unbounded, and
+ * the law holds no clamp for it either (SisoShape). ::Constant has no set_limits: the limits are the
+ * type's, as its gains are.
+ *
+ * @tparam Res A SISO design's result, `constexpr`
+ * @tparam T   The runtime's scalar
+ */
+template<const auto& Res, typename T>
+struct ConstantSisoLimits {
+    static constexpr auto         design = Res.template as<T>(); ///< The design, in the runtime's scalar
+    static constexpr Bounds<1, T> input = design.limits.input;   ///< The box on u (InputLimits)
+    static constexpr Bounds<1, T> input_rate = [] {
+        if constexpr (requires { design.limits.input_rate; }) {
+            return design.limits.input_rate;
+        } else {
+            return Bounds<1, T>{};
+        }
+    }(); ///< The box on u's rate, per second (InputRateLimits)
+    static constexpr Bounds<1, T> input_move = move_box(input_rate, design.Ts); ///< The box on one tick's move at T_s
+    static constexpr Bounds<1, T> integral = [] {
+        if constexpr (requires { design.limits.integral; }) {
+            return design.limits.integral;
+        } else {
+            return Bounds<1, T>{};
+        }
+    }(); ///< A PID's I term's (AntiWindup::limits)
+    static constexpr Bounds<1, T> resonant = [] {
+        if constexpr (requires { design.limits.resonant; }) {
+            return design.limits.resonant;
+        } else {
+            return Bounds<1, T>{};
+        }
+    }(); ///< A PR's resonant sum's (AntiWindup::limits)
+    static constexpr Bounds<1, T> operating_point = [] {
+        if constexpr (requires { design.limits.operating_point; }) {
+            return design.limits.operating_point;
+        } else {
+            return Bounds<1, T>{};
+        }
+    }(); ///< An ESC's operating point's (OperatingPointLimits)
+};
+
+/** @brief Where a SISO law's limits are: members (void), the default. */
+template<typename Gains>
+struct fixed_limits {
+    using type = void; ///< Members
+};
+
+/** @brief A `constexpr` design's ::Constant's gain store names its limits' constants (ConstantSisoLimits): its Limits. */
+template<typename Gains>
+    requires requires { typename Gains::Limits; }
+struct fixed_limits<Gains> {
+    using type = typename Gains::Limits; ///< Constants of the type
+};
+
+/** @brief void where a SISO law's limits are members, else the constants of the type they are: its gain store's Limits (fixed_limits). */
+template<typename Gains>
+using fixed_limits_t = typename fixed_limits<Gains>::type;
+
+/**
  * @brief A one-input law's command: the box on u, the box on its rate per second and on one tick's
  *        move at the law's period, the last command and the base of the next move
  *
@@ -87,15 +152,19 @@ inline constexpr bool holds_move_limit_v = [] {
  * its move at T_s and the base of the next move. A box @p S leaves out is no member and no clamp,
  * reads back unbounded, and set() refuses one that bounds something. The runtime holds both, and a
  * law without a move limit there runs the same clamp with the move box unbounded: comparisons that
- * never pass.
+ * never pass. With @p Fixed (a `constexpr` design's ::Constant, ConstantSisoLimits) the boxes are
+ * constants of the type: no RAM for them, and no set().
  *
- * @tparam T Scalar
- * @tparam S The limits held (SisoShape): both on the runtime, a `constexpr` design's on its Law
+ * @tparam T     Scalar
+ * @tparam S     The limits held (SisoShape): both on the runtime, a `constexpr` design's on its Law
+ * @tparam Fixed void, the limits members; or the constants of the type they are (ConstantSisoLimits)
  */
-template<typename T, SisoShape S = SisoShape{}>
+template<typename T, SisoShape S = SisoShape{}, typename Fixed = void>
 class SisoCommand {
-    template<typename, SisoShape>
+    template<typename, SisoShape, typename>
     friend class SisoCommand;
+
+    static constexpr bool kFixed = !damp::is_same_v<Fixed, void>; ///< The limits are constants of the type
 
 public:
     static constexpr bool holds_input = S.input;           ///< The box on u is held
@@ -106,7 +175,7 @@ public:
     /**
      * @brief The limits @p input on u and @p input_rate on its move, per second, over the law's
      *        period @p Ts [s], nothing emitted yet; a box @p S leaves out is not kept (admits says
-     *        whether it bounds nothing)
+     *        whether it bounds nothing), and with @p Fixed none is: they are the type's
      */
     constexpr SisoCommand(const Bounds<1, T>& input, const Bounds<1, T>& input_rate, T Ts) : input_(held_input(input)), rate_(held_rate(input_rate, Ts)) {}
 
@@ -114,8 +183,8 @@ public:
      * @brief The same command in another scalar, at its law's period @p Ts in it: the limits (an
      *        unbounded end stays one), the move box formed again at @p Ts, the last command and the base
      */
-    template<typename U, SisoShape R>
-    constexpr SisoCommand(const SisoCommand<U, R>& o, T Ts)
+    template<typename U, SisoShape R, typename F>
+    constexpr SisoCommand(const SisoCommand<U, R, F>& o, T Ts)
         : input_(held_input(o.input().template as<T>())),
           rate_(held_rate(o.input_rate().template as<T>(), Ts)),
           last_(static_cast<T>(o.last())),
@@ -123,28 +192,34 @@ public:
 
     /** @brief The limits on u (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> input() const {
-        if constexpr (S.input) {
-            return input_;
-        } else {
+        if constexpr (!S.input) {
             return Bounds<1, T>{};
+        } else if constexpr (kFixed) {
+            return Fixed::input;
+        } else {
+            return input_;
         }
     }
 
     /** @brief The limits on u's rate, in u's units per second (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> input_rate() const {
-        if constexpr (S.input_rate) {
-            return rate_.rate;
-        } else {
+        if constexpr (!S.input_rate) {
             return Bounds<1, T>{};
+        } else if constexpr (kFixed) {
+            return Fixed::input_rate;
+        } else {
+            return rate_.rate;
         }
     }
 
     /** @brief The limits on one tick's move at the law's period: input_rate()·T_s (unbounded where none is held). */
     [[nodiscard]] constexpr Bounds<1, T> input_move() const {
-        if constexpr (S.input_rate) {
-            return rate_.move;
-        } else {
+        if constexpr (!S.input_rate) {
             return Bounds<1, T>{};
+        } else if constexpr (kFixed) {
+            return Fixed::input_move;
+        } else {
+            return rate_.move;
         }
     }
 
@@ -171,9 +246,12 @@ public:
     /**
      * @brief The limits @p input and @p input_rate, the move box formed at the law's period @p Ts,
      *        both or neither: refused (false, nothing changed) when either is not a box
-     *        (Bounds::valid), or bounds something where the structure @p S leaves it out
+     *        (Bounds::valid), or bounds something where the structure @p S leaves it out. Absent
+     *        where the limits are constants of the type (@p Fixed).
      */
-    [[nodiscard]] constexpr bool set(const Bounds<1, T>& input, const Bounds<1, T>& input_rate, T Ts) {
+    [[nodiscard]] constexpr bool set(const Bounds<1, T>& input, const Bounds<1, T>& input_rate, T Ts)
+        requires(!kFixed)
+    {
         if (!admits(input, input_rate)) {
             return false;
         }
@@ -187,7 +265,7 @@ public:
     /** @brief @p u clamped into the input box alone: what a track hands over from, the move's base being u itself. */
     [[nodiscard]] constexpr T saturate(T u) const {
         if constexpr (S.input) {
-            return input_.saturate(u);
+            return input().saturate(u);
         } else {
             return u;
         }
@@ -200,7 +278,8 @@ public:
      */
     [[nodiscard]] constexpr T emit(T u) {
         if constexpr (S.input_rate) {
-            return record(moved(u, rate_.move.lower(0), rate_.move.upper(0)));
+            const Bounds<1, T> m = input_move();
+            return record(moved(u, m.lower(0), m.upper(0)));
         } else {
             return record(u);
         }
@@ -209,7 +288,8 @@ public:
     /** @brief The command over a measured period @p h [s]: as emit(u), the move's box input_rate·h formed for it. */
     [[nodiscard]] constexpr T emit(T u, T h) {
         if constexpr (S.input_rate) {
-            return record(moved(u, move_bound(rate_.rate.lower(0), h), move_bound(rate_.rate.upper(0), h)));
+            const Bounds<1, T> r = input_rate();
+            return record(moved(u, move_bound(r.lower(0), h), move_bound(r.upper(0), h)));
         } else {
             static_cast<void>(h);
             return record(u);
@@ -243,13 +323,13 @@ public:
     }
 
 private:
-    using Input = maybe<S.input, Bounds<1, T>, OffSlot::siso_input>;             ///< The box on u, where held
-    using Rate = maybe<S.input_rate, MoveLimit<1, T>, OffSlot::siso_input_rate>; ///< The box on its rate and move, where held
-    using Base = maybe<S.input_rate, T, OffSlot::siso_move_base>;                ///< The base of the next move, where a move limit is held
+    using Input = maybe<S.input && !kFixed, Bounds<1, T>, OffSlot::siso_input>;             ///< The box on u, where held as a member
+    using Rate = maybe<S.input_rate && !kFixed, MoveLimit<1, T>, OffSlot::siso_input_rate>; ///< The box on its rate and move, where held as a member
+    using Base = maybe<S.input_rate, T, OffSlot::siso_move_base>;                           ///< The base of the next move, where a move limit is held
 
-    /** @brief The box @p input as held: itself, or nothing where @p S leaves it out. */
+    /** @brief The box @p input as held: itself, or nothing where @p S leaves it out or it is a constant of the type. */
     [[nodiscard]] static constexpr Input held_input(const Bounds<1, T>& input) {
-        if constexpr (S.input) {
+        if constexpr (S.input && !kFixed) {
             return input;
         } else {
             static_cast<void>(input);
@@ -257,9 +337,9 @@ private:
         }
     }
 
-    /** @brief The rate box @p input_rate per second and its move at @p Ts as held, or nothing where @p S leaves them out. */
+    /** @brief The rate box @p input_rate per second and its move at @p Ts as held, or nothing where @p S leaves them out or they are constants of the type. */
     [[nodiscard]] static constexpr Rate held_rate(const Bounds<1, T>& input_rate, T Ts) {
-        if constexpr (S.input_rate) {
+        if constexpr (S.input_rate && !kFixed) {
             return MoveLimit<1, T>(input_rate, Ts);
         } else {
             static_cast<void>(input_rate);
@@ -295,8 +375,8 @@ private:
         return out;
     }
 
-    [[no_unique_address]] Input input_{}; ///< The limits on u (InputLimits; default unbounded): none where S leaves them out
-    [[no_unique_address]] Rate  rate_{};  ///< The limits on u's rate per second (InputRateLimits; default unbounded) and on one tick's move at T_s: none where S leaves them out
+    [[no_unique_address]] Input input_{}; ///< The limits on u (InputLimits; default unbounded): none where S leaves them out or they are the type's
+    [[no_unique_address]] Rate  rate_{};  ///< The limits on u's rate per second (InputRateLimits; default unbounded) and on one tick's move at T_s: none where S leaves them out or they are the type's
     T                           last_{};  ///< The last command emitted, or the u the last hand_over recorded
     [[no_unique_address]] Base  base_{};  ///< u_prev: the base of the next move, where a move limit is held
 };

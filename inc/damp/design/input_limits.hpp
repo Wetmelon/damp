@@ -9,8 +9,9 @@
  * @file input_limits.hpp
  * @brief InputLimits and InputRateLimits, the limits on a law's command and on its move, trailing
  *        options of design::state_feedback, design::mpc and the SISO designs (InputLimits of
- *        design::esc, design::pll and design::relay_test too); and StateFeedbackLimits, the limits
- *        an LQ law takes at run time
+ *        design::esc, design::pll and design::relay_test too); DisturbanceLimits, the limits on a
+ *        disturbance estimate, of design::state_feedback, design::mpc, design::dob and
+ *        design::classical_dob; and StateFeedbackLimits, the limits an LQ law takes at run time
  *
  * Both matrix design families read them the same way, input_limits_of<NU, T>(opts...) and
  * input_rate_limits_of<NU, T>(opts...): the box among the options on the plant's inputs in its
@@ -98,9 +99,10 @@ struct InputLimits {
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
  * MPCWeights::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
  * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate), in the same units per
- * second, which limits() reads back. A SISO law holds its move limit always, unbounded without
- * one, as it does its InputLimits: a product and two comparisons a tick, and the box and u_prev in
- * RAM (PIDLimits::input_rate, PRLimits::input_rate, …). Every design refuses an end that is NaN or
+ * second, which limits() reads back. A SISO law's runtime, a design's ::Dense, holds its move limit
+ * always, unbounded without one, as it does its InputLimits: two comparisons a tick, and the box and
+ * u_prev in RAM (PIDLimits::input_rate, PRLimits::input_rate, …); a `constexpr` design's Law holds
+ * it only with one, and its ::Constant as a constant of the type. Every design refuses an end that is NaN or
  * ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and so does
  * every set_limits.
  *
@@ -122,20 +124,28 @@ struct InputRateLimits {
 /**
  * @struct DisturbanceLimits
  * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units: among
- *        design::dob's and design::classical_dob's options
+ *        design::state_feedback's and design::mpc's options with a disturbance model, and
+ *        design::dob's and design::classical_dob's
  *
  * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
- * fault, a bad model) does not wind d̂ up, nor the compensation with it. Not part of the tuning:
- * the observer's gain is the same with or without them, so they are an option. The ends are
- * written flat, one entry per disturbance state, as an InputLimits' are per input:
- * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
+ * fault, a bad model) does not wind d̂ up, nor the target or the compensation with it, the way an
+ * integrator's limits keep ξ in. Not part of the tuning: the filter's or the observer's gain is the
+ * same with or without them, so they are an option. The ends are written flat, one entry per
+ * disturbance state, as an InputLimits' are per input: `DisturbanceLimits{.lower = {-2.0}, .upper =
+ * {2.0}}` for one.
  *
  * | Design | What the limits are |
  * | --- | --- |
+ * | design::state_feedback with a disturbance model (OFLQG) | the filter's d̂ is clamped into them after each update |
+ * | design::mpc with a disturbance model (OFMPC) | the same, before the target and the QP read d̂ |
  * | design::dob, design::classical_dob (one disturbance) | d̂ is clamped into them after each update; DOBLimits::disturbance at run time |
  *
- * Left out, d̂ is unbounded. Every design refuses an end that is NaN or ±Inf, or a lower end above
- * its upper one, with DesignStatus::invalid_parameter.
+ * Left out, d̂ is unbounded. A `constexpr` LQ or MPC design's Law and its ::Constant then hold no
+ * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
+ * holds one, unbounded, for set_limits to move (StateFeedbackLimits::disturbance,
+ * MPCLimits::disturbance). An LQ or MPC design without a disturbance model does not compile with
+ * one, and every design refuses an end that is NaN or ±Inf, or a lower end above its upper one,
+ * with DesignStatus::invalid_parameter.
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {
@@ -167,7 +177,7 @@ struct StateFeedbackLimits {
     Bounds<NDU, T>                          input_rate{};  ///< Limits on the command's rate, per second (InputRateLimits; NDU > 0)
     Bounds<NI, T>                           integral{};    ///< Limits on the integrators ξ (IntegralAction::limits; NI > 0)
     ::damp::detail::DemandTerms<NX + NI, T> demand{};      ///< A limit on what the outer terms ask of one state (a DemandLimit; default off)
-    Bounds<ND, T>                           disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0)
+    Bounds<ND, T>                           disturbance{}; ///< Limits on the disturbance estimate d̂, in d's units (DisturbanceLimits; ND > 0)
 
     /** @brief The limits in another scalar (an unbounded end stays one). */
     template<typename U>
@@ -241,6 +251,27 @@ template<typename Kind, size_t NU, typename T, typename Fallback, typename... Op
 template<size_t NU, typename T, typename... Opts>
 [[nodiscard]] constexpr Bounds<NU, T> input_limits_of(const Opts&... opts) {
     return input_box_of<kind::InputLimits, NU, T, InputLimits<NU, T>>(opts...);
+}
+
+/**
+ * @brief The box of a DisturbanceLimits @p given (anything else: none) on a model's @p ND
+ *        disturbance states, in the scalar @p T: unbounded without one; one on a design without a
+ *        disturbance model, or of another count, does not compile
+ */
+template<size_t ND, typename T, typename Given>
+[[nodiscard]] constexpr Bounds<ND, T> disturbance_limits_of(const Given& given) {
+    if constexpr (!OptionOf<Given, kind::DisturbanceLimits>) {
+        static_cast<void>(given);
+        return Bounds<ND, T>{};
+    } else {
+        static_assert(ND > 0, "DisturbanceLimits bounds a disturbance model's estimate d̂: the design takes it with an InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance.");
+        static_assert(ND == 0 || Given::disturbances == ND, "DisturbanceLimits bounds each disturbance state: one entry per column of the disturbance model at each end given, .upper = {a, b} for two.");
+        if constexpr (ND > 0 && Given::disturbances == ND) {
+            return box_of<T>(given.lower, given.upper);
+        } else {
+            return Bounds<ND, T>{};
+        }
+    }
 }
 
 /** @brief Inputs with a move limit among @p opts: NU with an InputRateLimits, else 0. */

@@ -131,7 +131,9 @@ struct LqMatrices {
             return false;
         }
     }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
-    static constexpr T kFadeDecay = [] {
+    static constexpr bool kDisturbanceLimited = bounds_anything(design.limits.disturbance); ///< The design bounds d̂: a DisturbanceLimits that bounds something
+    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);            ///< The box on one tick's move at T_s (empty without an InputRateLimits)
+    static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);
         } else {
@@ -149,16 +151,17 @@ struct LqMatrices {
  * set_gains replaces their values within that structure. The back-calculation map is dense: a new
  * K's pseudo-inverse need not keep the design's zeros. The limits the design gives are members, as
  * on the dense runtime, and set_limits moves them; one it leaves out (an InputLimits, an
- * IntegralAction's limits, a DemandLimit) is no code and no storage, and set_limits refuses to add
- * it.
+ * IntegralAction's limits, a DisturbanceLimits, a DemandLimit) is no code and no storage, and
+ * set_limits refuses to add it.
  */
 template<const auto& Res, typename T>
 struct MaskedGains : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;                                 ///< The design's matrices
-    static constexpr bool constant = false;                              ///< The values are members
-    static constexpr bool checked = true;                                ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool input_limited = Matrices::kInputLimited;       ///< The box on u is held
-    static constexpr bool integral_limited = Matrices::kIntegralLimited; ///< The box on the integrators is held
+    using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
+    static constexpr bool constant = false;                                    ///< The values are members
+    static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool input_limited = Matrices::kInputLimited;             ///< The box on u is held
+    static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
+    static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
     template<size_t, size_t, typename>
     using K = MaskedOf<Matrices::kK>; ///< The gain
@@ -181,15 +184,17 @@ struct MaskedGains : LqMatrices<Res, T> {
  *        nonzeros constants of the type
  *
  * Nothing of it takes RAM: every product reads the design's nonzeros as literals and has no term
- * for its zeros (detail::sparse_mul), and an entry of exactly 1 needs no multiply.
+ * for its zeros (detail::sparse_mul), and an entry of exactly 1 needs no multiply. The limits are
+ * the design's too, constants of the type, and the law has no set_limits.
  */
 template<const auto& Res, typename T>
 struct ConstantGains : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;                                 ///< The design's matrices
-    static constexpr bool constant = true;                               ///< The matrices are constants of the type
-    static constexpr bool checked = true;                                ///< The design was checked where the Law is declared: valid() is true
-    static constexpr bool input_limited = Matrices::kInputLimited;       ///< The box on u is held
-    static constexpr bool integral_limited = Matrices::kIntegralLimited; ///< The box on the integrators is held
+    using Matrices = LqMatrices<Res, T>;                                       ///< The design's matrices
+    static constexpr bool constant = true;                                     ///< The matrices are constants of the type
+    static constexpr bool checked = true;                                      ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool input_limited = Matrices::kInputLimited;             ///< The box on u is held
+    static constexpr bool integral_limited = Matrices::kIntegralLimited;       ///< The box on the integrators is held
+    static constexpr bool disturbance_limited = Matrices::kDisturbanceLimited; ///< The box on d̂ is held
 
     template<size_t, size_t, typename>
     using K = ConstantMasked<Matrices::kK>; ///< The gain
@@ -238,8 +243,9 @@ struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, des
  * wherever the Law is declared.
  *
  * Nothing is assigned to it. Two spellings sit beside it:
- * - `Law<kRes, T>::Constant`: the same structure with the nonzeros constants of the type
- *   (detail::ConstantGains), in flash and folded into the tick, no RAM for them and no set_gains.
+ * - `Law<kRes, T>::Constant`: the same structure with the nonzeros and the limits constants of the
+ *   type (detail::ConstantGains), in flash and folded into the tick, no RAM for them and no
+ *   set_gains or set_limits.
  * - `Law<kRes, T>::Dense`: the StateFeedback on dense members, which any design of the same shape
  *   fits: a retune that needs a new nonzero, a member a redesign assigns,
  *   `Law<kRes, T>::Dense law{kRes.as<T>()};`.

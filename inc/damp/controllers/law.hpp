@@ -25,13 +25,14 @@ namespace damp {
  *
  * A `constexpr` kRes's Law has three spellings, the same ticks on each:
  * - `Law<kRes, T>`, the default: the structure is the design's (which terms exist, the sizes,
- *   and which entries of each matrix are exactly 0), and the values are members, which set_gains
- *   retunes at run time within that structure, refusing (false, nothing changed) a gain that needs
- *   a term the design does not have. A term the design does not have costs no code and no storage.
- *   For deploying a fixed design.
- * - `Law<kRes, T>::Constant`: the same structure with the values constants of the type, in flash
- *   and folded into the tick, no RAM for them and no set_gains. For frozen gains and the least RAM;
- *   where flash has wait states and no cache, keep the tick in RAM or tightly coupled memory.
+ *   and which entries of each matrix are exactly 0, which limits it gives), and the values are
+ *   members, which set_gains and set_limits retune at run time within that structure, refusing
+ *   (false, nothing changed) a gain that needs a term or a limit the design does not have. A term
+ *   or a limit the design does not have costs no code and no storage. For deploying a fixed design.
+ * - `Law<kRes, T>::Constant`: the same structure with the values, the gains and the limits,
+ *   constants of the type, in flash and folded into the tick, no RAM for them and no set_gains or
+ *   set_limits. For a frozen law and the least RAM; where flash has wait states and no cache, keep
+ *   the tick in RAM or tightly coupled memory.
  * - `Law<kRes, T>::Dense`: the family's runtime class on dense members, which any design of the
  *   same shape fits: a retune that changes the structure (a PI becoming a PID, a new nonzero in
  *   K), a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.

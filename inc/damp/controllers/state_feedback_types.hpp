@@ -398,7 +398,7 @@ struct IntegralDesign {
  * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles or given as a Gain), the closed-loop poles | always |
  * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NID > 0) and on ξ (NI > 0) | always, and as noted |
  * | success, status, Ts | ok or why not; the law's sample time | always |
- * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (ND > 0, unbounded: the runtime's) | always, default unbounded, the demand limit off |
+ * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (DisturbanceLimits, ND > 0) | always, default unbounded, the demand limit off |
  * | observer | the filter (design::observer's result: the Kalman one of a KalmanNoise, the one placed at ObserverPoles or given an ObserverGain) | lqg, lqgi, oflqg |
  * | integral | the integrated outputs Ci, Ci·C, Ci·D and the step | NI > 0 |
  * | tracking_time | the integrators' back-calculation tracking time (IntegralAction::tracking_time) | NI > 0, default 0 |

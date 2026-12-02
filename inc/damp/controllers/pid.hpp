@@ -117,19 +117,24 @@ template<typename T>
     return k;
 }
 
-/** @brief A PIDController's integral memory: its limits (where @p Limited) and I (absent on a P or a PD). */
-template<typename T, bool Limited = true>
+/**
+ * @brief A PIDController's integral memory: its limits (where @p Limited: members, or with
+ *        @p Fixed the constants of the type a `constexpr` design's ::Constant reads) and I
+ *        (absent on a P or a PD)
+ */
+template<typename T, bool Limited = true, typename Fixed = void>
 struct PIDIntegral {
-    using Limits = maybe<Limited, Bounds<1, T>, OffSlot::pid_integral_limit>; ///< The limits on I, where held
+    static constexpr bool kHeld = Limited && damp::is_same_v<Fixed, void>;  ///< The limits are members
+    using Limits = maybe<kHeld, Bounds<1, T>, OffSlot::pid_integral_limit>; ///< The limits on I, where held as members
 
-    [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out
+    [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out or they are the type's
     T                            value{T{0}}; ///< The integral term I (u's units)
     T                            step{T{0}};  ///< What the last tick added to I: what a clamp takes back when T_t = 0
 
     /** @brief @p v clamped into the limits on I, where held. */
     [[nodiscard]] constexpr T clamp(T v) const {
         if constexpr (Limited) {
-            return lim.saturate(v);
+            return limits().saturate(v);
         } else {
             return v;
         }
@@ -137,10 +142,12 @@ struct PIDIntegral {
 
     /** @brief The limits on I as limits() reports them: unbounded where none is held. */
     [[nodiscard]] constexpr Bounds<1, T> limits() const {
-        if constexpr (Limited) {
+        if constexpr (!Limited) {
+            return Bounds<1, T>{};
+        } else if constexpr (kHeld) {
             return lim;
         } else {
-            return Bounds<1, T>{};
+            return Fixed::integral;
         }
     }
 };
@@ -695,16 +702,18 @@ using ::damp::detail::pid_gain_set;
 // The default is void, not detail::PIDGainSet<T, Mode>: a default that names T and Mode crashes clang 23 deducing through the PIController alias.
 template<typename T = float, PIDMode Mode = PIDMode::PID, typename Gains = void>
 class PIDController {
-    static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID);                                ///< The tick integrates
-    static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);                                ///< The tick differentiates
-    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PIDGainSet<T, Mode>, Gains>;     ///< The gains' storage
-    static constexpr bool                 kHeld = !GainSet::constant;                                          ///< The gains are members: set_gains changes them
-    static constexpr detail::PIDStructure kS = GainSet::structure;                                             ///< The terms held: every one on the runtime, the design's on its Law and ::Constant
-    using Command = detail::SisoCommand<T, kS.siso>;                                                           ///< The command's limits held, and its record
-    static constexpr bool kIntegralLimit = kI && kS.integral_limit;                                            ///< The I term's limits are held
-    using Integral = detail::maybe<kI, detail::PIDIntegral<T, kIntegralLimit>, detail::OffSlot::pid_integral>; ///< The integral term, where the mode has one
-    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;                ///< The derivative term, where the mode has one
-    using Period = detail::maybe<(kI && kS.tracking), T, detail::OffSlot::pid_period>;                         ///< The last tick's period, where back-calculation charges it
+    static constexpr bool kI = (Mode == PIDMode::PI) || (Mode == PIDMode::PID);                                       ///< The tick integrates
+    static constexpr bool kD = (Mode == PIDMode::PD) || (Mode == PIDMode::PID);                                       ///< The tick differentiates
+    using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::PIDGainSet<T, Mode>, Gains>;            ///< The gains' storage
+    static constexpr bool                 kHeld = !GainSet::constant;                                                 ///< The gains are members: set_gains changes them
+    static constexpr detail::PIDStructure kS = GainSet::structure;                                                    ///< The terms held: every one on the runtime, the design's on its Law and ::Constant
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                                    ///< void, the limits members; or the constants of the type they are (::Constant)
+    static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                                 ///< The limits are members: set_limits changes them
+    using Command = detail::SisoCommand<T, kS.siso, Fixed>;                                                           ///< The command's limits held, and its record
+    static constexpr bool kIntegralLimit = kI && kS.integral_limit;                                                   ///< The I term's limits are held
+    using Integral = detail::maybe<kI, detail::PIDIntegral<T, kIntegralLimit, Fixed>, detail::OffSlot::pid_integral>; ///< The integral term, where the mode has one
+    using Deriv = detail::maybe<kD, detail::PIDDerivative<T>, detail::OffSlot::pid_derivative>;                       ///< The derivative term, where the mode has one
+    using Period = detail::maybe<(kI && kS.tracking), T, detail::OffSlot::pid_period>;                                ///< The last tick's period, where back-calculation charges it
 
     template<typename, PIDMode, typename>
     friend class PIDController;
@@ -938,12 +947,14 @@ public:
      *
      * The integral is clamped into the new integral limits at once, and the next move is from the
      * last command as before. Refused (false, nothing changed) when an end is NaN or ±Inf, or a
-     * lower end is above its upper one, and on a `constexpr` design's Law and ::Constant for a
-     * limit its design left out that bounds something: those hold no code for it (the runtime,
-     * `::Dense`, takes any). A P or a PD has no integral: its integral limits are checked and not
-     * kept.
+     * lower end is above its upper one, and on a `constexpr` design's Law for a limit its design
+     * left out that bounds something: it holds no code for it (the runtime, `::Dense`, takes any).
+     * A P or a PD has no integral: its integral limits are checked and not kept. Absent on a
+     * `constexpr` design's ::Constant, whose limits are constants of the type, as its gains are.
      */
-    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim) {
+    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
+        requires kLimitsHeld
+    {
         if (!admits(lim) || !cmd_.set(lim.input, lim.input_rate, k_.Ts)) {
             return false;
         }
@@ -1019,7 +1030,7 @@ private:
      *        copy the design's limits
      */
     [[nodiscard]] static constexpr Integral integral_within(const Bounds<1, T>& lim) {
-        if constexpr (kIntegralLimit) {
+        if constexpr (kIntegralLimit && kLimitsHeld) {
             return Integral{.lim = lim};
         } else {
             static_cast<void>(lim);
@@ -1294,6 +1305,7 @@ template<const auto& Res, typename T, PIDMode Mode>
 struct ConstantPIDGains {
     static constexpr bool         constant = true;                      ///< The gains are the type's: set_gains is absent
     static constexpr PIDStructure structure = pid_structure<Mode>(Res); ///< The terms the design holds
+    using Limits = ConstantSisoLimits<Res, T>;                          ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto set = [] {
         const auto s = pid_gain_set<Mode, structure>(Res.gains.template as<T>(), static_cast<T>(Res.Ts));
@@ -1342,9 +1354,9 @@ struct pid_runtime {
  *
  * Nothing is assigned to it: a redesign of the same structure is a set_gains of its gains. Two
  * spellings sit beside it:
- * - `Law<kRes, T>::Constant`: the same structure with the gains constants of the type
- *   (detail::ConstantPIDGains), in flash and folded into the tick, no RAM for them and no
- *   set_gains: frozen gains, the least RAM.
+ * - `Law<kRes, T>::Constant`: the same structure with the gains and the limits constants of the
+ *   type (detail::ConstantPIDGains, detail::ConstantSisoLimits), in flash and folded into the
+ *   tick, no RAM for them and no set_gains or set_limits: a frozen law, the least RAM.
  * - `Law<kRes, T>::Dense`: the full PIDController, every term held, which any PID design fits: a
  *   retune that adds a term (a PI becoming a PID, a filter on an unfiltered derivative), a member a
  *   redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`. It is built from this Law too, its

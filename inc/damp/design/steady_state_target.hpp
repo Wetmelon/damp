@@ -247,6 +247,7 @@ using steady_state_target_options = option_set<
     kind::ObserverGain,
     kind::InputLimits,
     kind::InputRateLimits,
+    kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
     kind::OutputLimits,
@@ -548,7 +549,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * It takes every option design::state_feedback and design::mpc take, so a law's option pack fits
  * its target unchanged and gives the target the law holds. The options that do not move the
  * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles, ObserverGain), the
- * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DemandLimit), a Handover, an
+ * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DisturbanceLimits, DemandLimit), a Handover, an
  * MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
  * its command, or its QP its plan, about the target.
  *

@@ -169,6 +169,7 @@ struct ConstantLeadLagGains {
     static constexpr bool      constant = true;                                     ///< The gains are the type's: set_gains is absent
     static constexpr size_t    kNS = damp::remove_cvref_t<decltype(Res)>::sections; ///< The sections in series
     static constexpr SisoShape siso = siso_shape_of(Res.limits);                    ///< The limits the design gives, checked
+    using Limits = ConstantSisoLimits<Res, T>;                                      ///< The limits are the type's too: set_limits is absent
 
     static constexpr auto design = Res.template as<T>();                    ///< The design, in the runtime's scalar
     static constexpr auto opt = lead_lag_gain_set(design.gains, design.Ts); ///< The sections at T_s, if they are in their domain

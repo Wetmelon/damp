@@ -47,38 +47,39 @@ namespace damp::design {
  */
 namespace kind {
 
-struct InputLimits {};         ///< InputLimits: the command's limits
-struct InputRateLimits {};     ///< InputRateLimits: the move's limits
-struct DisturbanceLimits {};   ///< DisturbanceLimits: the disturbance estimate's limits
-struct DemandLimit {};         ///< DemandLimit: what an LQ gain's outer terms ask of a state
-struct IntegralAction {};      ///< IntegralAction: integrators on r − y
-struct TrackedOutputs {};      ///< TrackedOutputs: the outputs the target holds at r
-struct Disturbance {};         ///< InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance or NoDisturbance: a disturbance model
-struct MeasuredDisturbance {}; ///< MeasuredDisturbance: a disturbance read each tick
-struct KalmanNoise {};         ///< KalmanNoise: a Kalman filter's noise
-struct ObserverPoles {};       ///< ObserverPoles: a placed filter's poles
-struct ObserverGain {};        ///< ObserverGain: a filter's gain, given
-struct InputDelay {};          ///< InputDelay: the input arrives late
-struct OutputDelay {};         ///< OutputDelay: the reading arrives late
-struct Handover {};            ///< Handover: an LQ law's fade after track()
-struct Weights {};             ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
-struct OutputLimits {};        ///< OutputLimits: an MPC's bounded outputs
-struct StateLimits {};         ///< StateLimits: an MPC's or an MHE's bounded states
-struct Terminal {};            ///< DareCost, InvariantSet or TerminalWeight: an MPC's terminal ingredient (none: the DARE cost)
-struct QPIterations {};        ///< QPIterations: a QP's iteration budget
-struct Rule {};                ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
-struct DerivativeFilter {};    ///< DerivativeFilter: a PID's derivative filter
-struct SetpointWeights {};     ///< SetpointWeights: a PID's setpoint weights
-struct AntiWindup {};          ///< AntiWindup: a PID's or a PR's tracking time and the clamp on its memory
-struct Harmonics {};           ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
-struct ArrivalCost {};         ///< RecursiveArrival: an MHE's arrival weight propagated each tick
-struct ParameterLimits {};     ///< ParameterLimits: the box an RLS projects its estimate into
-struct InitialEstimate {};     ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
-struct InnovationDeadband {};  ///< InnovationDeadband: an innovation a DOB takes as 0
-struct InterpolatePosition {}; ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
-struct OperatingPoint {};      ///< OperatingPoint: the setpoint and the bias a relay test oscillates about
-struct LimitCycle {};          ///< LimitCycle: the half-periods a relay test discards and measures, and their spread
-struct Timeout {};             ///< Timeout: how long an experiment may run before it fails
+struct InputLimits {};          ///< InputLimits: the command's limits
+struct InputRateLimits {};      ///< InputRateLimits: the move's limits
+struct DisturbanceLimits {};    ///< DisturbanceLimits: the disturbance estimate's limits
+struct OperatingPointLimits {}; ///< OperatingPointLimits: an extremum-seeking law's operating point's limits
+struct DemandLimit {};          ///< DemandLimit: what an LQ gain's outer terms ask of a state
+struct IntegralAction {};       ///< IntegralAction: integrators on r − y
+struct TrackedOutputs {};       ///< TrackedOutputs: the outputs the target holds at r
+struct Disturbance {};          ///< InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance or NoDisturbance: a disturbance model
+struct MeasuredDisturbance {};  ///< MeasuredDisturbance: a disturbance read each tick
+struct KalmanNoise {};          ///< KalmanNoise: a Kalman filter's noise
+struct ObserverPoles {};        ///< ObserverPoles: a placed filter's poles
+struct ObserverGain {};         ///< ObserverGain: a filter's gain, given
+struct InputDelay {};           ///< InputDelay: the input arrives late
+struct OutputDelay {};          ///< OutputDelay: the reading arrives late
+struct Handover {};             ///< Handover: an LQ law's fade after track()
+struct Weights {};              ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
+struct OutputLimits {};         ///< OutputLimits: an MPC's bounded outputs
+struct StateLimits {};          ///< StateLimits: an MPC's or an MHE's bounded states
+struct Terminal {};             ///< DareCost, InvariantSet or TerminalWeight: an MPC's terminal ingredient (none: the DARE cost)
+struct QPIterations {};         ///< QPIterations: a QP's iteration budget
+struct Rule {};                 ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
+struct DerivativeFilter {};     ///< DerivativeFilter: a PID's derivative filter
+struct SetpointWeights {};      ///< SetpointWeights: a PID's setpoint weights
+struct AntiWindup {};           ///< AntiWindup: a PID's or a PR's tracking time and the clamp on its memory
+struct Harmonics {};            ///< Harmonics: a PR law's resonances, at harmonics of its fundamental
+struct ArrivalCost {};          ///< RecursiveArrival: an MHE's arrival weight propagated each tick
+struct ParameterLimits {};      ///< ParameterLimits: the box an RLS projects its estimate into
+struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
+struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
+struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
+struct OperatingPoint {};       ///< OperatingPoint: the setpoint and the bias a relay test oscillates about
+struct LimitCycle {};           ///< LimitCycle: the half-periods a relay test discards and measures, and their spread
+struct Timeout {};              ///< Timeout: how long an experiment may run before it fails
 
 } // namespace kind
 
@@ -211,6 +212,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One InputRateLimits bounds every input's move: InputRateLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::DisturbanceLimits>) {
         static_assert(N <= 1, "One DisturbanceLimits bounds every disturbance state: DisturbanceLimits{.lower = {...}, .upper = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::OperatingPointLimits>) {
+        static_assert(N <= 1, "One OperatingPointLimits bounds the operating point: OperatingPointLimits{.lower = {lo}, .upper = {hi}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::OutputLimits>) {
         static_assert(N <= 1, "One OutputLimits lists every bounded output: OutputLimits{.outputs = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {

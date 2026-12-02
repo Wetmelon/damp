@@ -240,7 +240,8 @@ static_assert(all_on_contract<kPidRaw> && all_on_contract<kIpd>);
 static_assert(all_on_contract<kPid> && all_on_contract<kPiLoop> && all_on_contract<kPiSlewed> && all_on_contract<kPr> && all_on_contract<kLeadLag>);
 static_assert(all_on_contract<kSmc> && all_on_contract<kStsmc> && all_on_contract<kAdrc> && all_on_contract<kSmith>);
 static_assert(HoldsLimits<Law<kEsc, float>> && OptimizerTracking<Law<kEsc, float>, float> && ReportsCommand<Law<kEsc, float>, float> && ReportsValidity<Law<kEsc, float>>);
-static_assert(HoldsLimits<Law<kEsc, float>::Constant> && OptimizerTracking<Law<kEsc, float>::Constant, float> && ReportsCommand<Law<kEsc, float>::Constant, float>);
+static_assert(ReadsLimits<Law<kEsc, float>::Constant> && OptimizerTracking<Law<kEsc, float>::Constant, float> && ReportsCommand<Law<kEsc, float>::Constant, float>);
+static_assert(!HoldsLimits<Law<kEsc, float>::Constant>); // its limits are the type's, as its gains are
 static_assert(ErrorTracking<Law<kRepetitive, float>, float> && ReportsCommand<Law<kRepetitive, float>, float> && ReportsValidity<Law<kRepetitive, float>>);
 static_assert(ErrorTracking<Law<kRepetitive, float>::Constant, float> && ReportsCommand<Law<kRepetitive, float>::Constant, float>);
 

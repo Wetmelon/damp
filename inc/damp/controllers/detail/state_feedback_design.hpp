@@ -245,13 +245,14 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        ObserverPoles, an ObserverGain's GivenGain, or Unset for none) and the target its options ask for: under the
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
- *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay. NoDisturbance is the
+ *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay, and the filter's d̂
+ *        within @p disturbance_limits (a DisturbanceLimits; Unset for none). NoDisturbance is the
  *        absent disturbance model and track. The result's type is worked out first and filled once.
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade>
+    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
@@ -264,7 +265,8 @@ template<
     const MeasuredDisturbance<NX, NM, T>&             measured,
     const Delay&                                      delay,
     const LawGain&                                    gain,
-    const Fade&                                       handover
+    const Fade&                                       handover,
+    const DisturbanceBox&                             disturbance_limits
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceSpec<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
@@ -285,6 +287,10 @@ template<
 
     Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain), limits, integ.tracking_time, handover);
     DesignStatus status = out.status;
+    out.limits.disturbance = disturbance_limits_of<Result::ND, T>(disturbance_limits);
+    if (status == DesignStatus::ok && !out.limits.disturbance.valid()) {
+        return refused<Result>(DesignStatus::invalid_parameter); // not a box: an end NaN or ±Inf, or a lower end above its upper one
+    }
     out.observer = estimator;
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;

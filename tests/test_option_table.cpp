@@ -75,8 +75,8 @@ static_assert(takes_exactly<detail::repetitive_options>);                       
 static_assert(takes_exactly<detail::smc_options, kind::InputLimits, kind::InputRateLimits>);
 static_assert(takes_exactly<detail::stsmc_options, kind::InputLimits, kind::InputRateLimits>);
 static_assert(takes_exactly<detail::adrc_options, kind::InputLimits, kind::InputRateLimits>);
-static_assert(takes_exactly<detail::esc_options, kind::InputLimits>);                // esc, esc_mppt: an InputRateLimits is refused with its own message (the dither)
-static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>); // forwarded to its primary's design::pid
+static_assert(takes_exactly<detail::esc_options, kind::InputLimits, kind::OperatingPointLimits>); // esc, esc_mppt: an InputRateLimits is refused with its own message (the dither)
+static_assert(std::is_same_v<detail::smith_predictor_options, detail::pid_options>);              // forwarded to its primary's design::pid
 
 // ---------------------------------------------------------------------------------------------
 // LQ and MPC
@@ -95,6 +95,7 @@ static_assert(takes_exactly<
               kind::ObserverGain,
               kind::InputLimits,
               kind::InputRateLimits,
+              kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover>);
 static_assert(takes_exactly<
@@ -110,6 +111,7 @@ static_assert(takes_exactly<
               kind::ObserverGain,
               kind::InputLimits,
               kind::InputRateLimits,
+              kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
               kind::OutputLimits,
@@ -130,6 +132,7 @@ static_assert(takes_exactly<
               kind::TrackedOutputs,
               kind::OutputLimits,
               kind::StateLimits,
+              kind::DisturbanceLimits,
               kind::Terminal,
               kind::QPIterations,
               kind::InputDelay,
