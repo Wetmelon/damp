@@ -206,6 +206,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
+- `ClassicalDOB` runs Q as its first-order sections on Pn⁻¹·y − u, so a slow Q of two or more sections keeps float's accuracy, where the expanded z⁻¹ polynomial put a three-section d̂ 20% off; the result also holds `pn_num`, `pn_den` and `q_step`.
 - `design::pid` with `Poles{…}` keeps a fast-sampled law's gains in float: they are formed in 1 − z, where a fast current loop's Kᵢ kept about three digits.
 - A reading that is not finite is refused, the estimate and the covariance left as they were, by `KalmanFilter`, the EKF and the UKF (as their `last_status()` documented) and by the ESKF's `update_innovation`, where a NaN entered the estimate: a MARG `ESKFOrientationFilter` turned its quaternion to NaN on a NaN magnetometer reading.
 - `ESKFOrientationFilter` and `InsNavigator` report `last_status()` refused for a reading handed to them while not `valid()`, as every other estimator does, where they kept the last update's status.

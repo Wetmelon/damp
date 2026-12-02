@@ -336,6 +336,29 @@ TEST_SUITE("Classical DOB") {
         CHECK(dob.disturbance() == doctest::Approx(1.0f).epsilon(1e-3));
     }
 
+    TEST_CASE_TEMPLATE("a slow Q of two or three sections keeps float's accuracy (ω_q·Ts < 1e-2)", T, float, double) {
+        //! 2/(0.5·s + 1) at Ts = 1 ms, Q's corner at 5 rad/s: each section's pole is e^(−0.005). Q as an
+        //! expanded z⁻¹ polynomial, (1 − p·z⁻¹)^NQ, cannot hold its repeated pole in float: its
+        //! coefficients round, the poles split and Q's DC gain leaves 1, by percent at three sections.
+        //! Run as NQ first-order sections, each s ← s + (1 − p)·(x − s), d̂ settles on the load.
+        const StateSpace<1, 1, 1> plant{.A = Matrix{{-2.0}}, .B = Matrix{{4.0}}, .C = Matrix{{1.0}}};
+        constexpr double          Ts = 1e-3;
+        constexpr double          load = 0.3;
+        const auto                sampled = *discretize(plant, Ts);
+        const auto                check = [&](auto dob) {
+            REQUIRE(dob.valid());
+            double y = 0.0;
+            for (int k = 0; k < 6000; ++k) {
+                const double command = 0.2 * std::sin(0.003 * k); // a slow command the plant follows
+                const double u = static_cast<double>(dob.step(static_cast<T>(y), static_cast<T>(command)));
+                y = (sampled.A(0, 0) * y) + (sampled.B(0, 0) * (u + load));
+            }
+            CHECK(static_cast<double>(dob.disturbance()) == doctest::Approx(load).epsilon(2e-3));
+        };
+        check(ClassicalDOB{design::classical_dob<2>(plant, Ts, {.q_bandwidth = 5.0}).template as<T>()});
+        check(ClassicalDOB{design::classical_dob<3>(plant, Ts, {.q_bandwidth = 5.0}).template as<T>()});
+    }
+
     TEST_CASE("classical DOB is constexpr-evaluable") {
         constexpr double y_final = []() consteval {
             ClassicalDOB dob{design::classical_dob(discrete_plant(), {.q_bandwidth = 0.1625})};

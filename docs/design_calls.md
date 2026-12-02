@@ -1233,7 +1233,7 @@ constexpr auto cdob = design::classical_dob<2>(plant, 1e-3, {.q_bandwidth = 200.
 
 Options: the [estimators' matrix](#estimators). `DisturbanceLimits` (both) clamps d̂ after each update; `InnovationDeadband` (`dob`) takes a small ν as 0.
 
-Output: `DOBResult<T>`: `gains` (`DOBSpec`), `gain`, `leak`, `Ts`, `deadband`, `limits` (`DOBLimits{.disturbance}`), `steady_state_gain` (gain/leak; 0 for an integrator), `success`, `status`; `ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>`: `fy_num`, `fy_den`, `fu_num`, `fu_den`, `Ts`, `limits`, `success`, `status`, `q_tf()`, `fy_tf()`. Both `.as<U>()`.
+Output: `DOBResult<T>`: `gains` (`DOBSpec`), `gain`, `leak`, `Ts`, `deadband`, `limits` (`DOBLimits{.disturbance}`), `steady_state_gain` (gain/leak; 0 for an integrator), `success`, `status`; `ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>`: `fy_num`, `fy_den`, `fu_num`, `fu_den` (the filters as z⁻¹ polynomials, for analysis), `pn_num`, `pn_den` (the plant's, one delay removed) and `q_step` (1 − p, what `ClassicalDOB` runs: Pn⁻¹ then Q's NQ first-order sections, which keeps float's accuracy at a slow Q), `Ts`, `limits`, `success`, `status`, `q_tf()`, `fy_tf()`. Both `.as<U>()`.
 
 Runtimes: `DOB<T>`: `update(ŷ, y)`, `compensate(u)`, `gains()`/`set_gains(spec)` (the per-sample gain and leak recomputed at the design's Ts, d̂ kept, refused as the design would), `limits()`/`set_limits(lim)` (d̂ clamped at once), `gain()`, `leak()`, `deadband()`, `sample_time()`, `state()`, `valid()`, `last_status()`, `reset()`. `ClassicalDOB<…>`: `step(y, u_command)`, `back_calculate(u_sat)`, `disturbance()`, `limits()`/`set_limits(lim)`, `valid()`, `last_status()`, `reset()`. No `Law` specialization.
 
