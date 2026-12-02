@@ -7,7 +7,7 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
-## [Unreleased]
+## [0.4.0] — 2026-12-01
 
 One design call per law, a positional core and a trailing pack of options; one runtime contract for every law and estimator; `Law<kRes, T>` constant by default, a design paying only for what it uses; bumpless handover with `track`; and a move limit that is a rate per second. Most of the API breaks, and each break is marked.
 
@@ -372,6 +372,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.4.0]: https://github.com/Wetmelon/damp/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Wetmelon/damp/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Wetmelon/damp/releases/tag/v0.3.0
 [0.2.2]: https://github.com/Wetmelon/damp/releases/tag/v0.2.2
