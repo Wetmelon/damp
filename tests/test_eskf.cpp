@@ -13,8 +13,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 template<size_t N>
@@ -351,27 +354,28 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 }
 
 TEST_CASE("design::eskf_marg matches expected covariances") {
-    constexpr double gyro_noise_density = 0.01;
-    constexpr double accel_noise_density = 0.1;
-    constexpr double mag_noise_density = 0.01;
-    constexpr double gyro_bias_rw = 0.001;
+    constexpr double gyro_density = 0.01;
+    constexpr double accel_std = 1.0; // the 1σ of one reading
+    constexpr double mag_std = 0.1;
+    constexpr double gyro_bias_walk = 0.001;
     constexpr double dt = 0.01;
-    constexpr double initial_attitude_uncertainty = 0.1;
-    constexpr double initial_bias_uncertainty = 0.01;
+    constexpr double initial_attitude_std = 0.1;
+    constexpr double initial_gyro_bias_std = 0.01;
 
     constexpr auto result = design::eskf_marg(
-        gyro_noise_density,
-        accel_noise_density,
-        mag_noise_density,
-        gyro_bias_rw,
-        dt,
-        initial_attitude_uncertainty,
-        initial_bias_uncertainty
+        {.gyro_density = gyro_density,
+         .gyro_bias_walk = gyro_bias_walk,
+         .accel_std = accel_std,
+         .mag_std = mag_std,
+         .initial_attitude_std = initial_attitude_std,
+         .initial_gyro_bias_std = initial_gyro_bias_std},
+        dt
     );
     static_assert(result.success);
+    static_assert(result.status == design::DesignStatus::ok);
 
-    constexpr double sg2 = gyro_noise_density * gyro_noise_density;
-    constexpr double sbg2 = gyro_bias_rw * gyro_bias_rw;
+    constexpr double sg2 = gyro_density * gyro_density;
+    constexpr double sbg2 = gyro_bias_walk * gyro_bias_walk;
     constexpr double expected_q_tt = sg2 * dt + sbg2 * (dt * dt * dt) / 3.0;
     constexpr double expected_bias_var = sbg2 * dt;
     constexpr double expected_q_tb = -sbg2 * (dt * dt) / 2.0;
@@ -384,8 +388,9 @@ TEST_CASE("design::eskf_marg matches expected covariances") {
     CHECK(doctest::Approx(result.Q(5, 5)).epsilon(1e-10) == expected_bias_var);
     CHECK(doctest::Approx(result.Q(0, 3)).epsilon(1e-10) == expected_q_tb);
 
-    constexpr double expected_accel_var = (accel_noise_density * accel_noise_density) / dt;
-    constexpr double expected_mag_var = (mag_noise_density * mag_noise_density) / dt;
+    // The readings' variances, with no Ts scaling.
+    constexpr double expected_accel_var = accel_std * accel_std;
+    constexpr double expected_mag_var = mag_std * mag_std;
     CHECK(doctest::Approx(result.R(0, 0)).epsilon(1e-10) == expected_accel_var);
     CHECK(doctest::Approx(result.R(1, 1)).epsilon(1e-10) == expected_accel_var);
     CHECK(doctest::Approx(result.R(2, 2)).epsilon(1e-10) == expected_accel_var);
@@ -393,8 +398,8 @@ TEST_CASE("design::eskf_marg matches expected covariances") {
     CHECK(doctest::Approx(result.R(4, 4)).epsilon(1e-10) == expected_mag_var);
     CHECK(doctest::Approx(result.R(5, 5)).epsilon(1e-10) == expected_mag_var);
 
-    constexpr double expected_attitude_var = initial_attitude_uncertainty * initial_attitude_uncertainty;
-    constexpr double expected_bias_init_var = initial_bias_uncertainty * initial_bias_uncertainty;
+    constexpr double expected_attitude_var = initial_attitude_std * initial_attitude_std;
+    constexpr double expected_bias_init_var = initial_gyro_bias_std * initial_gyro_bias_std;
     CHECK(doctest::Approx(result.P0(0, 0)).epsilon(1e-10) == expected_attitude_var);
     CHECK(doctest::Approx(result.P0(1, 1)).epsilon(1e-10) == expected_attitude_var);
     CHECK(doctest::Approx(result.P0(2, 2)).epsilon(1e-10) == expected_attitude_var);
@@ -404,21 +409,19 @@ TEST_CASE("design::eskf_marg matches expected covariances") {
 }
 
 TEST_CASE("design::eskf_imu matches expected covariances (NY=3)") {
-    constexpr double gyro_noise_density = 0.01;
-    constexpr double accel_noise_density = 0.1;
-    constexpr double gyro_bias_rw = 0.001;
+    constexpr double gyro_density = 0.01;
+    constexpr double accel_std = 1.0;
+    constexpr double gyro_bias_walk = 0.001;
     constexpr double dt = 0.01;
 
-    constexpr auto result = design::eskf_imu(
-        gyro_noise_density, accel_noise_density, gyro_bias_rw, dt, 0.1, 0.01
-    );
+    constexpr auto result = design::eskf_imu({.gyro_density = gyro_density, .gyro_bias_walk = gyro_bias_walk, .accel_std = accel_std}, dt);
     static_assert(result.success);
 
-    constexpr double sg2 = gyro_noise_density * gyro_noise_density;
-    constexpr double sbg2 = gyro_bias_rw * gyro_bias_rw;
+    constexpr double sg2 = gyro_density * gyro_density;
+    constexpr double sbg2 = gyro_bias_walk * gyro_bias_walk;
     constexpr double expected_q_tt = sg2 * dt + sbg2 * (dt * dt * dt) / 3.0;
     constexpr double expected_bias_var = sbg2 * dt;
-    constexpr double expected_accel_var = (accel_noise_density * accel_noise_density) / dt;
+    constexpr double expected_accel_var = accel_std * accel_std;
 
     CHECK(doctest::Approx(result.Q(0, 0)).epsilon(1e-10) == expected_q_tt);
     CHECK(doctest::Approx(result.Q(3, 3)).epsilon(1e-10) == expected_bias_var);
@@ -426,24 +429,70 @@ TEST_CASE("design::eskf_imu matches expected covariances (NY=3)") {
     CHECK(doctest::Approx(result.R(2, 2)).epsilon(1e-10) == expected_accel_var);
     CHECK(result.R.rows() == 3);
     CHECK(result.R.cols() == 3);
+    CHECK(result.P0(0, 0) == doctest::Approx(0.01)); // the default initial attitude, 0.1 rad
 
-    constexpr auto bad = design::eskf_imu(0.01, 0.1, 0.001, 0.0);
+    constexpr auto bad = design::eskf_imu({.gyro_density = 0.01, .gyro_bias_walk = 0.001, .accel_std = 1.0}, 0.0);
     static_assert(!bad.success);
+    static_assert(bad.status == design::DesignStatus::invalid_sample_time);
 }
 
-TEST_CASE("design::eskf_imu / eskf_marg refuse a zero measurement density") {
+TEST_CASE("design::eskf_imu / eskf_marg refuse a reading with no noise, and a noise that is not finite") {
     // R = 0 with the rank-2 attitude Jacobian [a]× leaves S singular: every update would fail.
-    CHECK_FALSE(design::eskf_imu(0.003, 0.0, 1e-4, 0.01).success);
-    CHECK_FALSE(design::eskf_marg(0.003, 0.0, 0.03, 1e-4, 0.01).success);
-    CHECK_FALSE(design::eskf_marg(0.003, 0.03, 0.0, 1e-4, 0.01).success);
-    CHECK(design::eskf_imu(0.0, 0.03, 0.0, 0.01).success); // zero process noise is a valid model
+    CHECK(design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4}, 0.01).status == design::DesignStatus::bad_weights);
+    CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .mag_std = 0.3}, 0.01).success);
+    CHECK_FALSE(design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3}, 0.01).success);
+    CHECK(design::eskf_imu({.accel_std = 0.3}, 0.01).success);                  // zero process noise is a valid model
+    CHECK(design::eskf_imu({.accel_std = 0.3, .mag_std = -1.0}, 0.01).success); // eskf_imu reads no magnetometer
+    for (const double bad : {runtime_nan(), runtime_inf(), -1.0}) {
+        CHECK(design::eskf_imu({.gyro_density = bad, .accel_std = 0.3}, 0.01).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_imu({.accel_std = 0.3, .initial_attitude_std = bad}, 0.01).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_marg({.accel_std = 0.3, .mag_std = bad}, 0.01).status == design::DesignStatus::bad_weights);
+        CHECK(design::eskf_marg({.accel_std = 0.3, .mag_std = 3.0}, bad).status == design::DesignStatus::invalid_sample_time);
+    }
 }
 
 TEST_CASE("ESKFResult::as<U>() conversion") {
-    constexpr auto eskf_d = design::eskf_marg(0.01, 0.1, 0.01, 0.001, 0.01);
+    constexpr auto eskf_d = design::eskf_marg({.gyro_density = 0.01, .gyro_bias_walk = 0.001, .accel_std = 1.0, .mag_std = 0.1}, 0.01);
     constexpr auto eskf_f = eskf_d.as<float>();
     static_assert(eskf_f.success);
+    static_assert(eskf_f.status == design::DesignStatus::ok);
     CHECK(eskf_f.success);
     CHECK(eskf_f.Q(0, 0) > 0.0f);
     CHECK(eskf_f.R(0, 0) > 0.0f);
+}
+
+TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter changes nothing") {
+    using F = ErrorStateKalmanFilter<2, double>;
+    const Matrix<2, 2> H2 = Matrix<2, 2>::identity();
+    F                  eskf{ErrorStateKalmanFilterConfig<2, double>{.Q = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
+    REQUIRE(eskf.valid());
+    CHECK(eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity()));
+    CHECK(eskf.last_status() == UpdateStatus::ok);
+    CHECK_FALSE(eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity() * -10.0)); // S not positive definite
+    CHECK(eskf.last_status() == UpdateStatus::refused);
+    CHECK(eskf.valid()); // a refused reading leaves the filter running
+
+    const F default_built{};
+    CHECK_FALSE(default_built.valid());
+
+    for (const double bad : {runtime_nan(), -1.0}) {
+        const F bad_noise{ErrorStateKalmanFilterConfig<2, double>{.Q = Matrix<2, 2>::identity() * bad, .P0 = Matrix<2, 2>::identity()}};
+        CHECK_FALSE(bad_noise.valid());
+        F bad_prior{ErrorStateKalmanFilterConfig<2, double>{.Q = Matrix<2, 2>::identity(), .P0 = Matrix<2, 2>::identity() * bad}};
+        CHECK_FALSE(bad_prior.valid());
+        bad_prior.reset(ColVec<2>{}, Matrix<2, 2>::identity());
+        CHECK(bad_prior.valid());
+    }
+
+    // A failed design at run time: not valid, predict and updates change nothing.
+    const auto                        failed = design::eskf_imu({.accel_std = 0.3}, runtime_nan());
+    ErrorStateKalmanFilter<6, double> from_failed{failed};
+    CHECK_FALSE(from_failed.valid());
+    const double p00 = from_failed.covariance()(0, 0);
+    from_failed.predict([](double) { return ErrorStateJacobian<double, 6>{.F = Matrix<6, 6>::identity() * 2.0, .G = Matrix<6, 6>::identity()}; }, 0.01);
+    CHECK(from_failed.covariance()(0, 0) == p00);
+    Matrix<3, 6> H{};
+    H(0, 0) = 1.0;
+    CHECK_FALSE(from_failed.update_innovation(ColVec{1.0, 0.0, 0.0}, H, Matrix<3, 3>::identity()));
+    CHECK(from_failed.error_state()[0] == 0.0);
 }

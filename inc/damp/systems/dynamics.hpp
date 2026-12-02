@@ -189,20 +189,5 @@ template<size_t NX, typename T>
     return I + (M * R);
 }
 
-/**
- * @brief A nonlinear filter's sample time: refused under constant evaluation unless finite and
- *        positive; at run time a bad one becomes 0, so predict holds the state.
- */
-template<typename T>
-[[nodiscard]] constexpr T filter_sample_time(T Ts) {
-    if (damp::finite_positive(Ts)) {
-        return Ts;
-    }
-    if (damp::is_constant_evaluated()) {
-        refuse_failed_design(); // constinit / constexpr: a filter without a valid Ts does not compile
-    }
-    return T{0};
-}
-
 } // namespace detail
 } // namespace damp

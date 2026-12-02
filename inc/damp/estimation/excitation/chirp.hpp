@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
@@ -79,9 +80,10 @@ struct ChirpConfig {
  */
 template<typename T = double>
 struct [[nodiscard]] ChirpResult {
-    ChirpConfig<T> config{};       ///< Validated chirp configuration
-    bool           success{false}; ///< true if `config.valid()`
-    T              Ts{0};          ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    ChirpConfig<T> config{};                                ///< Validated chirp configuration
+    bool           success{false};                          ///< status == DesignStatus::ok
+    T              Ts{0};                                   ///< [s] Sample period of the internal step() clock (0 = absolute-time step(t) only)
+    DesignStatus   status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -103,6 +105,7 @@ struct [[nodiscard]] ChirpResult {
             },
             success,
             static_cast<U>(Ts),
+            status,
         };
     }
 };
@@ -112,14 +115,15 @@ struct [[nodiscard]] ChirpResult {
  *
  * @param config Chirp configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (0 = absolute-time step(t) only; < 0 refused)
- * @return ChirpResult with `success` = `config.valid()`, a valid Ts, and (for Ts > 0) both
+ * @return ChirpResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter), a valid Ts (else invalid_sample_time), and (for Ts > 0) both
  *         sweep ends below the Nyquist frequency 1/(2·Ts).
  */
 template<typename T = double>
 [[nodiscard]] constexpr ChirpResult<T>
 chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
-    const bool below_nyquist = (T{2} * config.f_start_hz * Ts < T{1}) && (T{2} * config.f_end_hz * Ts < T{1});
-    return ChirpResult<T>{config, config.valid() && (Ts >= T{0}) && damp::isfinite(Ts) && below_nyquist, Ts};
+    const bool     below_nyquist = (T{2} * config.f_start_hz * Ts < T{1}) && (T{2} * config.f_end_hz * Ts < T{1});
+    ChirpResult<T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_non_negative(Ts), config.valid() && below_nyquist));
 }
 
 } // namespace design
@@ -152,7 +156,7 @@ public:
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 

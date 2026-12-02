@@ -5,16 +5,20 @@
 
 #include <initializer_list>
 
+#include "damp/estimation/sensor_fusion.hpp"
 #include "damp/filters/filters.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_nan;
 
 /**
  * @brief Tests for the simple runtime filters added to filters.hpp:
- *        FirstOrderSection (washout), MedianFilter (despiker), Complementary (scalar fusion).
+ *        FirstOrderSection (washout), MedianFilter (despiker), and the scalar
+ *        ComplementaryFilter<T, T> (sensor fusion).
  */
 
 TEST_SUITE("Simple filters") {
@@ -76,24 +80,36 @@ TEST_SUITE("Simple filters") {
         CHECK(med(4.0) == doctest::Approx(2.5));
     }
 
-    TEST_CASE("Complementary seeds to measurement then blends") {
-        Complementary<double> cf{0.5}; // tau = 0.5 s
-        const double          dt = 0.01;
+    TEST_CASE("the scalar complementary filter seeds to the measurement then blends") {
+        ComplementaryFilter<double, double> cf{0.5}; // tau = 0.5 s
+        const double                        dt = 0.01;
 
         // First call seeds to the measurement exactly.
-        CHECK(cf(10.0, 0.0, dt) == doctest::Approx(10.0));
+        cf.step(10.0, 0.0, dt);
+        CHECK(cf.value() == doctest::Approx(10.0));
 
         // With zero rate and a constant measurement it must converge to it.
-        double y = 10.0;
         for (int i = 0; i < 100000; ++i) {
-            y = cf(2.0, 0.0, dt);
+            cf.step(2.0, 0.0, dt);
         }
-        CHECK(y == doctest::Approx(2.0).epsilon(1e-6));
+        CHECK(cf.value() == doctest::Approx(2.0).epsilon(1e-6));
 
         // Pure rate integration (measurement == current value) advances by rate*dt.
         cf.reset();
-        (void)cf(0.0, 0.0, dt); // seed at 0
-        const double after = cf(0.0, 1.0, dt);
-        CHECK(after > 0.0); // gyro term moved it positive
+        cf.step(0.0, 0.0, dt); // seed at 0
+        cf.step(0.0, 1.0, dt);
+        CHECK(cf.value() > 0.0); // gyro term moved it positive
+    }
+
+    TEST_CASE("the scalar complementary filter carries the rate alone through a reading that is not finite") {
+        //! As the orientation filter skips the blend on an unusable accelerometer reading.
+        ComplementaryFilter<double, double> cf{0.5};
+        cf.step(runtime_nan(), 1.0, 0.01); // nothing to seed from: still unseeded
+        CHECK(cf.value() == 0.0);
+        cf.step(1.0, 0.0, 0.01); // seeds
+        cf.step(runtime_nan(), 2.0, 0.01);
+        CHECK(cf.value() == doctest::Approx(1.02)); // y + rate·dt
+        cf.step(1.02, 0.0, 0.01);
+        CHECK(cf.value() == doctest::Approx(1.02));
     }
 }

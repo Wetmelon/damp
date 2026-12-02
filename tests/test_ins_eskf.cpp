@@ -17,8 +17,11 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
+using damp::test::runtime_inf;
+using damp::test::runtime_nan;
 
 namespace {
 
@@ -65,9 +68,9 @@ synthetic_imu(const Quaternion<double>& q, const Vec3<double>& a_nav, const Vec3
 
 TEST_SUITE("INS ESKF (#26 PR2)") {
 
-    TEST_CASE("design::ins_eskf_design fills Q R P0 (continuous–discrete)") {
+    TEST_CASE("design::ins_eskf fills Q R P0 (continuous–discrete)") {
         constexpr double dt = 0.01;
-        constexpr auto   r = design::ins_eskf_design(0.01, 0.1, 0.001, 0.01, dt, 2.0);
+        constexpr auto   r = design::ins_eskf({.gyro_density = 0.01, .accel_density = 0.1, .gyro_bias_walk = 0.001, .accel_bias_walk = 0.01, .position_std = 2.0}, dt);
         static_assert(r.success);
         CHECK(r.success);
         CHECK(r.Q(ins_err::dtheta, ins_err::dtheta) > 0.0);
@@ -85,7 +88,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         CHECK(rf.success);
         CHECK(rf.Q(0, 0) > 0.0f);
 
-        constexpr auto bad = design::ins_eskf_design(0.01, 0.1, 0.001, 0.01, 0.0);
+        constexpr auto bad = design::ins_eskf({.gyro_density = 0.01, .accel_density = 0.1, .gyro_bias_walk = 0.001, .accel_bias_walk = 0.01}, 0.0);
         static_assert(!bad.success);
     }
 
@@ -223,18 +226,18 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         aided.q = Quaternion<double>::identity();
 
         // Low velocity process noise so residual accel is attributed to b_a.
-        auto design = design::ins_eskf_design(
-            1e-3, // gyro nd
-            1e-3, // accel nd (small → trust IMU, learn bias)
-            1e-4, // bg rw
-            1e-3, // ba rw
-            dt,
-            0.2,  // pos noise std [m]
-            0.05, // init att
-            0.2,  // init vel
-            1.0,  // init pos
-            0.01, // init bg
-            0.1   // init ba (wide)
+        auto design = design::ins_eskf(
+            {.gyro_density = 1e-3,
+             .accel_density = 1e-3, // small: trust the IMU, learn the bias
+             .gyro_bias_walk = 1e-4,
+             .accel_bias_walk = 1e-3,
+             .position_std = 0.2,
+             .initial_attitude_std = 0.05,
+             .initial_velocity_std = 0.2,
+             .initial_position_std = 1.0,
+             .initial_gyro_bias_std = 0.01,
+             .initial_accel_bias_std = 0.1}, // wide
+            dt
         );
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{{.Q = design.Q, .P0 = design.P0}};
 
@@ -285,7 +288,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         InsState<double> x{};
         x.q = Quaternion<double>::identity();
 
-        const auto                                   design = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, dt, 1.0);
+        const auto                                   design = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 1.0}, dt);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{{.Q = design.Q, .P0 = design.P0}};
 
         const Matrix<3, 3, double> R_zupt = Matrix<3, 3, double>::identity() * 1e-4;
@@ -307,7 +310,7 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
     }
 
     TEST_CASE("float instantiation compiles") {
-        const auto                                  design = design::ins_eskf_design(0.01f, 0.1f, 0.001f, 0.01f, 0.01f).as<float>();
+        const auto                                  design = design::ins_eskf({.gyro_density = 0.01f, .accel_density = 0.1f, .gyro_bias_walk = 0.001f, .accel_bias_walk = 0.01f}, 0.01f).as<float>();
         ErrorStateKalmanFilter<kInsErrorDim, float> eskf{{.Q = design.Q, .P0 = design.P0}};
         InsState<float>                             x{};
         x.q = Quaternion<float>::identity();
@@ -352,7 +355,7 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
         InsState<double> x{};
         x.q = Quaternion<double>::identity(); // wrong heading
 
-        auto                                         design = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, dt, 1.0, 0.5);
+        auto                                         design = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 1.0, .initial_attitude_std = 0.5}, dt);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{{.Q = design.Q, .P0 = design.P0}};
         const Matrix<1, 1, double>                   R_psi{{0.01 * 0.01}};
 
@@ -380,7 +383,7 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
         InsState<double> x = truth;
         x.p = Vec3<double>{0.0, 0.0, 0.0}; // bad position prior
 
-        auto                                         design = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, dt, 0.05, 0.05, 0.5, 5.0);
+        auto                                         design = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 0.05, .initial_attitude_std = 0.05, .initial_velocity_std = 0.5, .initial_position_std = 5.0}, dt);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{{.Q = design.Q, .P0 = design.P0}};
 
         const Vec3<double> p_ant = ins_aid_position(truth, lever);
@@ -407,7 +410,7 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
         InsState<double> x{};
         x.q = Quaternion<double>::identity();
 
-        auto                                         design = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, dt, 0.05, 0.5, 1.0, 5.0);
+        auto                                         design = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 0.05, .initial_attitude_std = 0.5, .initial_velocity_std = 1.0, .initial_position_std = 5.0}, dt);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{{.Q = design.Q, .P0 = design.P0}};
         const Matrix<3, 3, double>                   R_att = Matrix<3, 3, double>::identity() * (0.02 * 0.02);
 
@@ -462,8 +465,9 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         InsState<double> truth{};
         truth.q = Quaternion<double>::identity();
 
-        const auto design = design::ins_eskf_design(
-            1e-3, 1e-3, 1e-4, 1e-3, dt, 0.2, 0.1, 0.2, 1.0, 0.01, 0.1
+        const auto design = design::ins_eskf(
+            {.gyro_density = 1e-3, .accel_density = 1e-3, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3, .position_std = 0.2, .initial_attitude_std = 0.1, .initial_velocity_std = 0.2, .initial_position_std = 1.0, .initial_gyro_bias_std = 0.01, .initial_accel_bias_std = 0.1},
+            dt
         );
         InsNavigator<double> nav(design, frame);
 
@@ -505,7 +509,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
     }
 
     TEST_CASE("InsNavigator as<float> and constinit-shaped design path") {
-        constexpr auto design_d = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, 0.01);
+        constexpr auto design_d = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}, 0.01);
         static_assert(design_d.success);
         const auto             design_f = design_d.as<float>();
         InsNavigator<float>    nav(design_f, NavFrame::ENU);
@@ -521,10 +525,10 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         CHECK(nav_d.frame() == NavFrame::ENU);
     }
 
-    TEST_CASE("ins_eskf_design is an ESKFResult: copy-init from any scalar, ESKF from {res}") {
+    TEST_CASE("design::ins_eskf is an ESKFResult: copy-init from any scalar, ESKF from {res}") {
         // A double design deploys to a float navigator by copy-init (constinit on target), and the
         // free-function INS API's ErrorStateKalmanFilter takes the same result.
-        constexpr auto kD = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, 0.01);
+        constexpr auto kD = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}, 0.01);
         static_assert(kD.success);
         static constinit InsNavigator<float> nav = kD;
         CHECK(nav.filter().covariance()(0, 0) == doctest::Approx(static_cast<float>(kD.P0(0, 0))));
@@ -542,7 +546,7 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
     }
 
     TEST_CASE("INS predict keeps the error covariance exactly symmetric") {
-        const auto d = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, 0.01);
+        const auto d = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}, 0.01);
         REQUIRE(d.success);
         InsNavigator<double> nav(d, NavFrame::NED);
         InsState<double>     x{};
@@ -553,5 +557,28 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
             nav.predict(imu, 0.01);
         }
         CHECK(exactly_symmetric(nav.filter().covariance()));
+    }
+
+    TEST_CASE("InsNavigator::valid(): a failed design or a noise that is not a covariance changes nothing") {
+        const auto failed = design::ins_eskf({.gyro_density = 1e-3, .accel_density = runtime_nan()}, 0.01);
+        CHECK(failed.status == design::DesignStatus::bad_weights);
+        CHECK(design::ins_eskf({.gyro_density = 1e-3, .position_std = 0.0}, 0.01).status == design::DesignStatus::bad_weights);
+        CHECK(design::ins_eskf({.gyro_density = 1e-3}, runtime_inf()).status == design::DesignStatus::invalid_sample_time);
+
+        InsNavigator<double> nav(failed, NavFrame::ENU);
+        CHECK_FALSE(nav.valid());
+        const ImuSample<double> imu{.gyro = {0.1, 0.0, 0.0}, .accel = {0.0, 0.0, 9.8}};
+        nav.predict(imu, 0.01);
+        CHECK(nav.state().v.norm() == 0.0); // no mechanization either
+        CHECK_FALSE(nav.update_position(Vec3<double>{1.0, 0.0, 0.0}));
+
+        const auto           good = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2}, 0.01);
+        InsNavigator<double> held({.Q = good.Q, .P0 = good.P0}, Matrix<3, 3>::identity() * runtime_nan(), NavFrame::ENU);
+        CHECK_FALSE(held.valid()); // a position R that is not a covariance
+        InsNavigator<double> ok({.Q = good.Q, .P0 = good.P0}, Matrix<3, 3>::identity(), NavFrame::ENU);
+        REQUIRE(ok.valid());
+        CHECK(ok.update_position(Vec3<double>{1.0, 0.0, 0.0}));
+        CHECK(ok.last_status() == UpdateStatus::ok);
+        CHECK(InsNavigator<double>{}.valid() == false);
     }
 }

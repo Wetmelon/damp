@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -70,9 +71,10 @@ struct SteppedSineConfig {
  */
 template<size_t NFreq, typename T = double>
 struct [[nodiscard]] SteppedSineResult {
-    SteppedSineConfig<NFreq, T> config{};       ///< Validated configuration
-    bool                        success{false}; ///< true if `config.valid()`
-    T                           Ts{0};          ///< [s] Sample period of the internal step() clock (> 0)
+    SteppedSineConfig<NFreq, T> config{};                                ///< Validated configuration
+    bool                        success{false};                          ///< status == DesignStatus::ok
+    T                           Ts{0};                                   ///< [s] Sample period of the internal step() clock (> 0)
+    DesignStatus                status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -90,7 +92,7 @@ struct [[nodiscard]] SteppedSineResult {
         cfg_u.amplitude = static_cast<U>(config.amplitude);
         cfg_u.cycles_per_freq = config.cycles_per_freq;
         cfg_u.phase_rad = static_cast<U>(config.phase_rad);
-        return SteppedSineResult<NFreq, U>{cfg_u, success, static_cast<U>(Ts)};
+        return SteppedSineResult<NFreq, U>{cfg_u, success, static_cast<U>(Ts), status};
     }
 };
 
@@ -101,7 +103,7 @@ struct [[nodiscard]] SteppedSineResult {
  * @tparam T     Scalar type.
  * @param config Stepped-sine configuration.
  * @param Ts     [s] Sample period of the runtime's step() clock (> 0: SteppedSine has no absolute-time step(t))
- * @return SteppedSineResult with `success` = `config.valid()`, a valid Ts, and every frequency
+ * @return SteppedSineResult with `status` ok (and `success`) for a valid configuration (else invalid_parameter), a valid Ts (else invalid_sample_time), and every frequency
  *         below the Nyquist frequency 1/(2·Ts).
  */
 template<size_t NFreq, typename T = double>
@@ -111,7 +113,8 @@ stepped_sine(const SteppedSineConfig<NFreq, T>& config, T Ts) {
     for (size_t i = 0; i < NFreq; ++i) {
         below_nyquist = below_nyquist && (T{2} * config.frequencies_hz[i] * Ts < T{1});
     }
-    return SteppedSineResult<NFreq, T>{config, config.valid() && (Ts > T{0}) && damp::isfinite(Ts) && below_nyquist, Ts};
+    SteppedSineResult<NFreq, T> result{.config = config, .Ts = Ts};
+    return detail::set_status(result, detail::checked_status(damp::finite_positive(Ts), config.valid() && below_nyquist));
 }
 
 } // namespace design
@@ -148,7 +151,7 @@ public:
     constexpr SteppedSine(const design::SteppedSineResult<NFreq, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : config_(design.config), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (valid_) {
             start_frequency(0);

@@ -3,7 +3,7 @@
 Teaching notes for [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) /
 [`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp).
 Same sensor densities as the host SIL [`../ins_eskf/`](../ins_eskf/)
-(DiD parity). Design path: `design::ins_eskf_design` → `InsNavigator<float>`.
+(DiD parity). Design path: `design::ins_eskf` → `InsNavigator<float>`.
 
 Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation* (2nd ed.).
 
@@ -26,7 +26,7 @@ Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial,
 Design call:
 
 ```text
-design::ins_eskf_design(kGyroNd, kAccelNd, kBgRw, kBaRw, kTs, kPosStd).as<float>()
+design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd}, kTs).as<float>()
 ```
 
 Default $`P_0`$ 1-σ (library defaults, not overridden): attitude $`0.1`$ rad, velocity $`1`$ m/s, position $`10`$ m, $`b_g`$ $`0.01`$ rad/s, $`b_a`$ $`0.1`$ m/s².
@@ -153,7 +153,7 @@ Process noise input matrix $`G = I`$ (discrete-additive $`Q`$ from design).
 
 ## Process noise $`Q`$ (discrete)
 
-Per axis, continuous–discrete integrated RW (`ins_eskf_design`):
+Per axis, continuous–discrete integrated RW (`design::ins_eskf`):
 
 ```math
 \begin{aligned}
@@ -226,7 +226,7 @@ Control period (sketch): `predict(imu, kTs)` every tick; if GPS mock true → `u
 
 ## Design → deploy
 
-1. Bake $`Q,R,P_0`$ at compile time with `design::ins_eskf_design(...)`.
+1. Bake $`Q,R,P_0`$ at compile time with `design::ins_eskf({...}, kTs)`.
 2. `static constinit InsNavigator<float> nav{kInsDesign, kFrame}`.
 3. ISR / RTOS: `nav.predict` + sparse absolute aids; read `nav.state().p/v/q/b_g/b_a`.
 

@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -49,7 +50,8 @@ struct ImpulseConfig {
 template<typename T = double>
 struct [[nodiscard]] ImpulseResult {
     ImpulseConfig<T> config{};
-    bool             success{false};
+    bool             success{false};                          ///< status == DesignStatus::ok
+    DesignStatus     status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -59,6 +61,7 @@ struct [[nodiscard]] ImpulseResult {
         return ImpulseResult<U>{
             ImpulseConfig<U>{static_cast<U>(config.amplitude), config.width_samples},
             success,
+            status,
         };
     }
 };
@@ -69,7 +72,8 @@ struct [[nodiscard]] ImpulseResult {
 template<typename T = double>
 [[nodiscard]] constexpr ImpulseResult<T>
 impulse(const ImpulseConfig<T>& config) {
-    return ImpulseResult<T>{config, config.valid()};
+    ImpulseResult<T> result{.config = config};
+    return detail::set_status(result, config.valid() ? DesignStatus::ok : DesignStatus::invalid_parameter);
 }
 
 } // namespace design
@@ -93,7 +97,7 @@ public:
           width_(design.config.width_samples),
           valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 

@@ -184,6 +184,22 @@ template<size_t N, typename T>
 }
 
 /**
+ * @brief Whether a filter runs on @p P (a P₀, a process or a reading noise): factorable_covariance,
+ *        refused with bad_weights when it is not and the filter is constant-evaluated
+ *
+ * The rule of a failed design handed to a runtime: it does not compile where it is
+ * constant-evaluated, and at run time the filter is not valid() and changes nothing.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool runnable_covariance(const Matrix<N, N, T>& P) {
+    const bool ok = factorable_covariance(P);
+    if (!ok && damp::is_constant_evaluated()) {
+        refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a noise or P₀ that is not a covariance does not compile
+    }
+    return ok;
+}
+
+/**
  * @brief Apply row @p i's reflection of triangularize() to the rows below it: row k ← row k − s·v,
  *        with column i's sign turned when @p flip
  *
@@ -428,6 +444,19 @@ constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Ma
         }
     }
     triangularize<Triangular>(S, E);
+}
+
+/**
+ * @brief S ← the lower-triangular factor of S Sᵀ + Γ Γᵀ, for a lower-triangular S and Γ: the time
+ *        update with A = I, [S, Γ] triangularized in place with no product
+ *
+ * The half of a step's process noise a filter on a continuous model adds before its transition
+ * (ExtendedKalmanFilter). Cost: NX³ multiply-adds and NX square roots.
+ */
+template<size_t NX, typename T>
+constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {
+    Matrix<NX, NX, T> E{Gamma}; // the reflections overwrite it
+    triangularize<true>(S, E);
 }
 
 /** @brief @p CS = C S for a lower-triangular S and a dense C. */

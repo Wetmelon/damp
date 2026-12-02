@@ -58,9 +58,9 @@
  *
  * Example (design → deploy):
  * @code
- * constexpr auto d = design::ins_eskf_design(1e-3, 1e-2, 1e-4, 1e-3, 0.01).as<float>();
+ * constexpr auto d = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}, kTs).as<float>();
  * static constinit InsNavigator<float> nav(d, NavFrame::ENU);
- * // ISR: nav.predict(imu, dt); nav.update_position(p_gps); nav.update_heading(psi);
+ * // ISR: nav.predict(imu, dt); nav.update_position(p_gps); nav.update_heading(psi, R_psi);
  * @endcode
  */
 
@@ -161,74 +161,92 @@ template<typename T>
 namespace design {
 
 /**
- * @brief Build Q / R / P0 for a 15-state INS ESKF from IMU noise densities
+ * @struct InsNoise
+ * @brief The IMU noise, the aiding position's noise and the initial uncertainty of a 15-state INS
+ *        ESKF (design::ins_eskf), each field named with its units
+ *
+ * The IMU drives the error state between aiding readings, so its noise is a density, as a
+ * continuous process noise is everywhere in Damp: read the angle and velocity random walks and
+ * the bias random walks off the datasheet. The position reading's noise is the standard deviation
+ * of one reading, and the initial uncertainties one standard deviation of the prior. Name the
+ * fields you set:
+ *
+ * @code
+ * constexpr auto kDesign = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2,
+ *                                            .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3,
+ *                                            .position_std = 0.5}, kTs);
+ * @endcode
+ *
+ * @tparam T Scalar type
+ */
+template<typename T = double>
+struct InsNoise {
+    T gyro_density{};                              ///< Gyro white noise, a density [rad/s/√Hz] (angle random walk), ≥ 0
+    T accel_density{};                             ///< Accelerometer white noise, a density [m/s²/√Hz] (velocity random walk), ≥ 0
+    T gyro_bias_walk{};                            ///< Gyro bias random walk, a density [rad/s/√s] (rad/s^{3/2}), ≥ 0
+    T accel_bias_walk{};                           ///< Accelerometer bias random walk, a density [m/s²/√s] (m/s^{5/2}), ≥ 0
+    T position_std{T{1}};                          ///< Position aiding noise of one reading, 1σ [m] per axis, > 0: the navigator's default R
+    T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial attitude 1σ [rad], ≥ 0
+    T initial_velocity_std{T{1}};                  ///< Initial velocity 1σ [m/s], ≥ 0
+    T initial_position_std{T{10}};                 ///< Initial position 1σ [m], ≥ 0
+    T initial_gyro_bias_std{static_cast<T>(0.01)}; ///< Initial gyro bias 1σ [rad/s], ≥ 0
+    T initial_accel_bias_std{static_cast<T>(0.1)}; ///< Initial accelerometer bias 1σ [m/s²], ≥ 0
+};
+
+/**
+ * @brief Build Q / R / P0 for a 15-state INS ESKF from the IMU's noise densities
  *
  * Discrete process noise (continuous–discrete, first-order integrated RW):
  * attitude/gyro-bias as in @c design::detail::fill_attitude_bias_q; velocity/
- * accel-bias analogous; position gets @f$ Q_{pp}=\sigma_a^2\Delta t^3/3 @f$,
- * @f$ Q_{pv}=\sigma_a^2\Delta t^2/2 @f$ from double integration of white accel.
- * Default @p R is isotropic position std (m), not a density.
+ * accel-bias analogous; position gets @f$ Q_{pp}=\sigma_a^2 T_s^3/3 @f$,
+ * @f$ Q_{pv}=\sigma_a^2 T_s^2/2 @f$ from double integration of white accel.
+ * R is the position reading's variance, @f$ \sigma_p^2 I @f$, the navigator's default for
+ * update_position; P₀ is diagonal from the initial standard deviations.
+ *
+ * Refused with invalid_sample_time for a Ts that is not finite and positive, and with bad_weights
+ * for a field that is negative or not finite, or a position_std not above 0.
  *
  * @note The δv–δb_a cross term is exact only for a level, north-aligned body
- *       (R(q) = I): the true term is @f$ -R(q)\,\sigma_{ba}^2\Delta t^2/2 @f$,
+ *       (R(q) = I): the true term is @f$ -R(q)\,\sigma_{ba}^2 T_s^2/2 @f$,
  *       which a constant design-time Q cannot carry.
  *
- * @param gyro_noise_density   [rad/s/√Hz]
- * @param accel_noise_density  [m/s²/√Hz]
- * @param gyro_bias_rw         [rad/s^{3/2}] gyro bias random walk
- * @param accel_bias_rw        [m/s^{5/2}] accel bias random walk
- * @param dt                   [s] sample period used to discretize Q
- * @param pos_noise_std        [m] 1-σ position measurement (default R)
- * @param init_att_std         [rad] initial attitude 1-σ
- * @param init_vel_std         [m/s]
- * @param init_pos_std         [m]
- * @param init_bg_std          [rad/s]
- * @param init_ba_std          [m/s²]
+ * @param noise The IMU's densities, the position reading's 1σ and the prior's 1σ (InsNoise)
+ * @param Ts    [s] Sample period of the navigator's predict (forms the discrete Q)
  * @return @ref ESKFResult with the discrete Q, the position R and P₀, for
  *         @ref InsNavigator or @ref ErrorStateKalmanFilter
  */
-template<typename T = double>
-[[nodiscard]] constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf_design(
-    T gyro_noise_density,
-    T accel_noise_density,
-    T gyro_bias_rw,
-    T accel_bias_rw,
-    T dt,
-    T pos_noise_std = T{1},
-    T init_att_std = static_cast<T>(0.1),
-    T init_vel_std = T{1},
-    T init_pos_std = T{10},
-    T init_bg_std = static_cast<T>(0.01),
-    T init_ba_std = static_cast<T>(0.1)
-) {
-    ESKFResult<kInsErrorDim, kInsMeasDim, T> r{};
+template<typename T>
+[[nodiscard]] constexpr ESKFResult<kInsErrorDim, kInsMeasDim, T> ins_eskf(const InsNoise<damp::type_identity_t<T>>& noise, T Ts) {
+    using Result = ESKFResult<kInsErrorDim, kInsMeasDim, T>;
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    const bool finite = detail::nonneg_finite(noise.gyro_density) && detail::nonneg_finite(noise.accel_density) && detail::nonneg_finite(noise.gyro_bias_walk)
+                     && detail::nonneg_finite(noise.accel_bias_walk) && detail::nonneg_finite(noise.initial_attitude_std)
+                     && detail::nonneg_finite(noise.initial_velocity_std) && detail::nonneg_finite(noise.initial_position_std)
+                     && detail::nonneg_finite(noise.initial_gyro_bias_std) && detail::nonneg_finite(noise.initial_accel_bias_std);
+    if (!finite || !damp::finite_positive(noise.position_std)) {
+        return detail::refused<Result>(DesignStatus::bad_weights);
+    }
+
+    Result r{};
     r.Q = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
     r.P0 = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
     r.R = Matrix<kInsMeasDim, kInsMeasDim, T>::zeros();
 
-    r.success = detail::nonneg_finite(dt) && (dt > T{0}) && detail::nonneg_finite(gyro_noise_density)
-             && detail::nonneg_finite(accel_noise_density) && detail::nonneg_finite(gyro_bias_rw)
-             && detail::nonneg_finite(accel_bias_rw) && detail::nonneg_finite(pos_noise_std)
-             && (pos_noise_std > T{0}) && detail::nonneg_finite(init_att_std)
-             && detail::nonneg_finite(init_vel_std) && detail::nonneg_finite(init_pos_std)
-             && detail::nonneg_finite(init_bg_std) && detail::nonneg_finite(init_ba_std);
-    if (!r.success) {
-        return r;
-    }
+    const T sg2 = noise.gyro_density * noise.gyro_density;
+    const T sa2 = noise.accel_density * noise.accel_density;
+    const T sbg2 = noise.gyro_bias_walk * noise.gyro_bias_walk;
+    const T sba2 = noise.accel_bias_walk * noise.accel_bias_walk;
+    const T dt2 = Ts * Ts;
+    const T dt3 = dt2 * Ts;
 
-    const T sg2 = gyro_noise_density * gyro_noise_density;
-    const T sa2 = accel_noise_density * accel_noise_density;
-    const T sbg2 = gyro_bias_rw * gyro_bias_rw;
-    const T sba2 = accel_bias_rw * accel_bias_rw;
-    const T dt2 = dt * dt;
-    const T dt3 = dt2 * dt;
-
-    const T q_tt = sg2 * dt + sbg2 * (dt3 / T{3});
+    const T q_tt = sg2 * Ts + sbg2 * (dt3 / T{3});
     const T q_tb = -sbg2 * (dt2 / T{2});
-    const T q_bbg = sbg2 * dt;
-    const T q_vv = sa2 * dt + sba2 * (dt3 / T{3});
+    const T q_bbg = sbg2 * Ts;
+    const T q_vv = sa2 * Ts + sba2 * (dt3 / T{3});
     const T q_vba = -sba2 * (dt2 / T{2});
-    const T q_bba = sba2 * dt;
+    const T q_bba = sba2 * Ts;
     const T q_pp = sa2 * (dt3 / T{3});
     const T q_pv = sa2 * (dt2 / T{2});
 
@@ -247,16 +265,16 @@ template<typename T = double>
         r.Q(ins_err::dp + i, ins_err::dv + i) = q_pv;
         r.Q(ins_err::dv + i, ins_err::dp + i) = q_pv;
 
-        r.P0(ins_err::dtheta + i, ins_err::dtheta + i) = init_att_std * init_att_std;
-        r.P0(ins_err::dv + i, ins_err::dv + i) = init_vel_std * init_vel_std;
-        r.P0(ins_err::dp + i, ins_err::dp + i) = init_pos_std * init_pos_std;
-        r.P0(ins_err::dbg + i, ins_err::dbg + i) = init_bg_std * init_bg_std;
-        r.P0(ins_err::dba + i, ins_err::dba + i) = init_ba_std * init_ba_std;
+        r.P0(ins_err::dtheta + i, ins_err::dtheta + i) = noise.initial_attitude_std * noise.initial_attitude_std;
+        r.P0(ins_err::dv + i, ins_err::dv + i) = noise.initial_velocity_std * noise.initial_velocity_std;
+        r.P0(ins_err::dp + i, ins_err::dp + i) = noise.initial_position_std * noise.initial_position_std;
+        r.P0(ins_err::dbg + i, ins_err::dbg + i) = noise.initial_gyro_bias_std * noise.initial_gyro_bias_std;
+        r.P0(ins_err::dba + i, ins_err::dba + i) = noise.initial_accel_bias_std * noise.initial_accel_bias_std;
 
-        r.R(i, i) = pos_noise_std * pos_noise_std;
+        r.R(i, i) = noise.position_std * noise.position_std;
     }
 
-    return r;
+    return detail::set_status(r, DesignStatus::ok);
 }
 
 } // namespace design
@@ -268,7 +286,7 @@ template<typename T = double>
  * @f$ \|\omega\|\Delta t \ll 1 @f$ (typical IMU rates). Attitude block is
  * @f$ I-[\omega]_\times\Delta t @f$; for large steps prefer smaller @p dt.
  * The noise input is the identity, so it is not returned: the process noise is already
- * discrete-additive in @ref design::ins_eskf_design.
+ * discrete-additive in @ref design::ins_eskf.
  *
  * @param q     nominal body→nav quaternion (before or after step; consistent use is fine for small dt)
  * @param omega bias-corrected body rate [rad/s]
@@ -610,26 +628,34 @@ template<typename T = double>
  * @brief Runtime strapdown navigator: nominal InsState + 15-state ESKF
  *
  * Lightweight ISR-friendly wrapper. Design Q/R/P0 offline with
- * @ref design::ins_eskf_design, convert with `.as<float>()`, then construct
+ * @ref design::ins_eskf, convert with `.as<float>()`, then construct
  * once (`constinit` on target). Per tick: @ref predict then optional aiding.
+ *
+ * valid() is false for a navigator that cannot run: built from a failed design (which does not
+ * compile where the navigator is constant-evaluated), or from a Q, a P₀ or a position R that is
+ * not a covariance. An invalid navigator changes nothing: predict leaves the nominal state and
+ * the covariance where they are, and every aiding update returns false. last_status() is what
+ * the last aiding update did.
  *
  * @tparam T Scalar type (default float for embedded)
  *
- * @see design::ins_eskf_design
+ * @see design::ins_eskf
  * @see ins_predict
  */
 template<typename T = float>
 class InsNavigator {
 public:
+    /** @brief A navigator with no design to run: not valid() until it is assigned one. */
     constexpr InsNavigator() = default;
 
     /**
      * @brief Construct from a design result (any scalar, converted with @c .as\<T\>())
      *
      * Non-explicit so design-is-deploy copy-init works; a failed design does not
-     * compile under constant evaluation.
+     * compile under constant evaluation, the error naming its status, and at run time the
+     * navigator is not valid().
      *
-     * @param design  @ref design::ins_eskf_design: Q, R (default position), P0
+     * @param design  @ref design::ins_eskf: Q, R (default position), P0
      * @param frame   local-level frame for gravity / heading
      * @param g       gravity magnitude
      */
@@ -640,24 +666,34 @@ public:
         : eskf_(design),
           R_pos_(design.R.template as<T>()),
           frame_(frame),
-          g_(g) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
+          g_(g),
+          position_noise_valid_(detail::runnable_covariance(R_pos_)) {
         x_.q = Quaternion<T>::identity();
     }
 
+    /**
+     * @brief Construct from the error filter's noise and prior and the position reading's
+     *        covariance, held at run time
+     *
+     * A Q, a P₀ or an R that is not positive semidefinite and finite does not compile when
+     * constant-evaluated; at run time the navigator is not valid().
+     *
+     * @param config      The error filter's process noise Q per step and its initial covariance P₀
+     * @param R_position  Covariance of a position reading [m²], update_position's default
+     * @param frame       local-level frame for gravity / heading
+     * @param g           gravity magnitude
+     */
     constexpr InsNavigator(
-        const Matrix<kInsErrorDim, kInsErrorDim, T>& P0,
-        const Matrix<kInsErrorDim, kInsErrorDim, T>& Q,
-        const Matrix<kInsMeasDim, kInsMeasDim, T>&   R,
-        NavFrame                                     frame = NavFrame::NED,
-        T                                            g = kStandardGravity<T>
+        const ErrorStateKalmanFilterConfig<kInsErrorDim, T>& config,
+        const Matrix<kInsMeasDim, kInsMeasDim, T>&           R_position,
+        NavFrame                                             frame = NavFrame::NED,
+        T                                                    g = kStandardGravity<T>
     )
-        : eskf_(ErrorStateKalmanFilterConfig<kInsErrorDim, T>{.Q = Q, .P0 = P0}),
-          R_pos_(R),
+        : eskf_(config),
+          R_pos_(R_position),
           frame_(frame),
-          g_(g) {
+          g_(g),
+          position_noise_valid_(detail::runnable_covariance(R_position)) {
         x_.q = Quaternion<T>::identity();
     }
 
@@ -667,7 +703,8 @@ public:
           R_pos_(other.R_pos_.template as<T>()),
           x_{},
           frame_(other.frame()),
-          g_(static_cast<T>(other.gravity())) {
+          g_(static_cast<T>(other.gravity())),
+          position_noise_valid_(other.position_noise_valid_) {
         x_.q = Quaternion<T>{other.state().q};
         x_.v = Vec3<T>{other.state().v.template as<T>()};
         x_.p = Vec3<T>{other.state().p.template as<T>()};
@@ -675,16 +712,23 @@ public:
         x_.b_a = Vec3<T>{other.state().b_a.template as<T>()};
     }
 
-    /** @brief One IMU step: mechanize nominal + propagate covariance. */
+    /** @brief One IMU step: mechanize nominal + propagate covariance. An invalid navigator changes nothing. */
     constexpr void predict(const ImuSample<T>& imu, T dt) {
-        ins_predict(eskf_, x_, imu, dt, frame_, g_);
+        if (valid()) {
+            ins_predict(eskf_, x_, imu, dt, frame_, g_);
+        }
     }
+
+    /** @brief True when the navigator runs: from a successful design, or a Q, P₀ and position R that are covariances. */
+    [[nodiscard]] constexpr bool valid() const { return eskf_.valid() && position_noise_valid_; }
+    /** @brief What the last aiding update did: taken, or refused (S not positive definite, or the navigator not valid()). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return eskf_.last_status(); }
 
     [[nodiscard]] constexpr bool update_position(
         const Vec3<T>& p_meas,
         const Vec3<T>& lever_body = Vec3<T>{}
     ) {
-        return ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body);
+        return valid() && ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body);
     }
 
     [[nodiscard]] constexpr bool update_position(
@@ -692,18 +736,18 @@ public:
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        return ins_update_position(eskf_, x_, p_meas, R_pos, lever_body);
+        return valid() && ins_update_position(eskf_, x_, p_meas, R_pos, lever_body);
     }
 
     [[nodiscard]] constexpr bool update_velocity(
         const Vec3<T>&                             v_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
     ) {
-        return ins_update_velocity(eskf_, x_, v_meas, R_vel);
+        return valid() && ins_update_velocity(eskf_, x_, v_meas, R_vel);
     }
 
     [[nodiscard]] constexpr bool update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt) {
-        return ins_update_zupt(eskf_, x_, R_zupt);
+        return valid() && ins_update_zupt(eskf_, x_, R_zupt);
     }
 
     [[nodiscard]] constexpr bool update_heading(
@@ -711,14 +755,14 @@ public:
         const Matrix<1, 1, T>& R_psi,
         const Vec3<T>&         body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        return ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis);
+        return valid() && ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis);
     }
 
     [[nodiscard]] constexpr bool update_orientation(
         const Quaternion<T>&   q_meas,
         const Matrix<3, 3, T>& R_att
     ) {
-        return ins_update_orientation(eskf_, x_, q_meas, R_att);
+        return valid() && ins_update_orientation(eskf_, x_, q_meas, R_att);
     }
 
     [[nodiscard]] constexpr bool update_pose(
@@ -728,7 +772,7 @@ public:
         const Matrix<3, 3, T>&                     R_att,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        return ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body);
+        return valid() && ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body);
     }
 
     [[nodiscard]] constexpr bool update_pose_heading(
@@ -739,9 +783,7 @@ public:
         const Vec3<T>&                             lever_body = Vec3<T>{},
         const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        return ins_update_pose_heading(
-            eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis
-        );
+        return valid() && ins_update_pose_heading(eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis);
     }
 
     [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }
@@ -761,7 +803,7 @@ public:
     /**
      * @brief Re-initialize nominal INS state and error-state covariance
      *
-     * Clears the ESKF error state and sets P to @p P0.
+     * Clears the ESKF error state and sets P to @p P0, which is checked as at construction.
      * Does not change Q/R, frame, or gravity.
      */
     constexpr void reset(const InsState<T>& x0, const Matrix<kInsErrorDim, kInsErrorDim, T>& P0) {
@@ -783,6 +825,7 @@ private:
     InsState<T>                             x_{};
     NavFrame                                frame_{NavFrame::NED};
     T                                       g_{kStandardGravity<T>};
+    bool                                    position_noise_valid_{true}; ///< R_pos_ is a covariance
 };
 
 /** @brief Deduce the navigator from its design, keeping the result's scalar. */
