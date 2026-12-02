@@ -32,7 +32,7 @@ inline constexpr float kMagStd = 3.0f;   // 1σ of one reading, in the magnetome
 inline constexpr float kBgRw = 0.0001f;  // rad/s/√s gyro bias random walk
 
 // design::eskf_marg → constinit design payload (same DiD shape as LQR etc.)
-inline constexpr auto kDesign = design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd}, dt);
+inline constexpr auto kDesign = design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd});
 
 /**
  * @brief One estimation period: MARG step → orientation

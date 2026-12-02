@@ -170,7 +170,7 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  *
  * KalmanFilter, ExtendedKalmanFilter and UnscentedKalmanFilter are on it. The error-state
  * filters share its valid(), last_status(), covariance and reset(δx₀, P₀), with a predict that
- * takes the error transition F; tests/test_contract.cpp lists each estimator and its gaps.
+ * takes the error transition F and the step's dt; tests/test_contract.cpp lists each estimator and its gaps.
  */
 template<typename E, size_t NX, size_t NU, typename T>
 concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NU, T>& u) {

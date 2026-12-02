@@ -23,6 +23,8 @@
  * | P₀, Q, R → factor | semidefinite_factor(), process_noise_factor(), reading_noise_factor() | Cholesky that takes a zero pivot; P₀ and Q once at construction |
  * | A P Aᵀ + G Q Gᵀ | sqrt_time_update() | Householder triangularization of [A S, G Q½], in S's own storage |
  * | (I − K C) P | sqrt_measurement_update() | Carlson's triangular update, one whitened scalar reading at a time |
+ * | (I − K C) P, C S given | sqrt_measurement_update_on_factor() | the same, on a reading already on the factor (the UKF's) |
+ * | P − v vᵀ | cholesky_downdate() | hyperbolic rotations, refused when the result is not positive definite |
  *
  * Every function is in place on fixed-size storage, with loops bounded by the template sizes, and
  * `constexpr`.
@@ -50,7 +52,7 @@ namespace damp {
  */
 enum class UpdateStatus : uint8_t {
     ok,      ///< The reading was taken (or no update has run since the filter was built or reset)
-    refused, ///< R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
+    refused, ///< The filter not valid(), R not positive semidefinite, C P Cᵀ + R singular or past the scalar's range, or the reading not finite
 };
 
 } // namespace damp
@@ -174,6 +176,21 @@ template<size_t N, typename T>
         refuse_failed_design(design::DesignStatus::bad_weights); // constinit / constexpr: a P₀ that is not a covariance does not compile
     }
     return Matrix<N, N, T>::identity();
+}
+
+/**
+ * @brief Start a filter's factor from @p P0: @p S its factor and true when P₀ is a covariance;
+ *        otherwise S the identity and false at run time, refused under constant evaluation
+ *
+ * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction and in reset(x0, P0).
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool start_factor(const Matrix<N, N, T>& P0, Matrix<N, N, T>& S) {
+    if (semidefinite_factor(P0, S)) {
+        return true;
+    }
+    S = covariance_factor_or_identity(P0); // the identity at run time; a refusal when constant-evaluated
+    return false;
 }
 
 /** @brief Whether @p P is a covariance a filter can factor: positive semidefinite and finite, as semidefinite_factor() takes it. */
@@ -565,17 +582,17 @@ template<size_t NX, size_t NY, typename T>
  * earlier rows are subtracted, a perfect measurement, and is scaled by perfect_row_scale().
  * Only then are the sizes of the rows' terms followed, for that row's test.
  *
- * @param CS  C S on entry, C̃ S on return
- * @param nu The innovation on entry, whitened on return
- * @param L  Factor of the reading's noise covariance (ReadingNoiseFactor::L)
- * @param C  The reading's output matrix, read for a perfect row's test only
- * @param S  The factor CS came from, read for a perfect row's test only
+ * @param CS    C S on entry, C̃ S on return
+ * @param nu    The innovation on entry, whitened on return
+ * @param L     Factor of the reading's noise covariance (ReadingNoiseFactor::L)
+ * @param row_reach row_reach(m): the size of the terms row m of C S was summed from
+ *                  (reading_row_reach() for a C and S), called for a perfect row's test only
  * @return false if a perfect row has no prior variance either, or if a row's 1 + ‖f‖² is not
  *         finite: a NaN or ±Inf in C, or an innovation variance past the scalar's range. CS and ν
  *         are scratch; nothing of the filter is written.
  */
-template<size_t NX, size_t NY, typename T, typename CMatrix>
-[[nodiscard]] constexpr bool whiten_reading(Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, const CMatrix& C, const Matrix<NX, NX, T>& S) {
+template<size_t NX, size_t NY, typename T, typename Reach>
+[[nodiscard]] constexpr bool whiten_reading(Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, const Reach& row_reach) {
     size_t perfect_end = 0; // one past the last row with no noise of its own
     for (size_t m = 0; m < NY; ++m) {
         if (!(L(m, m) > T{0})) {
@@ -585,7 +602,7 @@ template<size_t NX, size_t NY, typename T, typename CMatrix>
     T reach[NY] = {}; // the size of each whitened row's terms, kept up to the last perfect row
     for (size_t m = 0; m < NY; ++m) {
         const bool followed = m < perfect_end;
-        T          terms = followed ? reading_row_reach(C, S, m) : T{0};
+        T          terms = followed ? static_cast<T>(row_reach(m)) : T{0};
         T          v = nu[m];
         for (size_t j = 0; j < m; ++j) {
             const T l = L(m, j);
@@ -689,6 +706,45 @@ constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY,
 }
 
 /**
+ * @brief Measurement update of the factor and the estimate with a reading already on the factor:
+ *        its innovation ν, CS = C S and the factor L of its noise covariance
+ *
+ * sqrt_measurement_update() past forming C S: the reading whitened with L (whiten_reading()) and
+ * its rows taken one at a time by Carlson's update (carlson_update()). A filter with no C enters
+ * here with C S formed its own way: the UnscentedKalmanFilter's is the central difference of its
+ * sigma points, the statistically linearized reading.
+ *
+ * Every refusal is decided before anything is written, as sqrt_measurement_update() documents:
+ * an innovation that is not finite, a NaN or ±Inf in CS, an innovation variance past the range
+ * of T, or a perfect row with no prior variance.
+ *
+ * @param S     Factor of the covariance, lower triangular; updated in place
+ * @param x     Estimate; corrected in place
+ * @param nu    Innovation y − ŷ (NY rows)
+ * @param CS    The reading on the factor, C S (scratch: taken by value)
+ * @param L     Lower-triangular factor of the reading's noise covariance; a zero on its diagonal
+ *              for a row with no noise of its own
+ * @param reach reach(m): the size of the terms row m of CS was summed from, for a perfect row's test
+ * @return false if the reading cannot be used: S and x are unchanged
+ */
+template<size_t NX, size_t NY, typename T, typename Reach>
+[[nodiscard]] constexpr bool sqrt_measurement_update_on_factor(
+    Matrix<NX, NX, T>& S, ColVec<NX, T>& x, const ColVec<NY, T>& nu, Matrix<NY, NX, T> CS, const Matrix<NY, NY, T>& L, const Reach& reach
+) {
+    if (!mat::all_of(nu, [](T v) { return damp::isfinite(v); })) {
+        return false; // a NaN or ±Inf reading: the estimate would take it
+    }
+    ColVec<NY, T> whitened = nu;
+    if (!whiten_reading(CS, whitened, L, reach)) {
+        return false;
+    }
+    for (size_t m = 0; m < NY; ++m) {
+        carlson_update(S, x, CS, whitened, m);
+    }
+    return true;
+}
+
+/**
  * @brief Measurement update of the factor and the estimate with a reading of innovation ν, output
  *        matrix C and noise covariance R = L Lᵀ
  *
@@ -714,12 +770,12 @@ constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY,
  *
  * Every refusal is decided before anything is written, so a refused reading leaves @p S and
  * @p x bit for bit: an R that is not positive semidefinite or not finite (@p noise is not
- * valid), a NaN or ±Inf in C, an innovation variance past the range of T, or a perfect row whose
- * prior variance is zero as well, to the rounding of the terms it is summed from: a perfect
- * reading of a state known exactly. That last one is the singular C P Cᵀ + R the covariance
- * form refused; with any noise, or any prior variance, C P Cᵀ + R is positive definite by
- * construction. Perfect rows that read the same thing twice are both taken, the second against
- * the rounding the first left.
+ * valid), an innovation that is not finite (a NaN or ±Inf reading), a NaN or ±Inf in C, an
+ * innovation variance past the range of T, or a perfect row whose prior variance is zero as
+ * well, to the rounding of the terms it is summed from: a perfect reading of a state known
+ * exactly. That last one is the singular C P Cᵀ + R the covariance form refused; with any noise,
+ * or any prior variance, C P Cᵀ + R is positive definite by construction. Perfect rows that read
+ * the same thing twice are both taken, the second against the rounding the first left.
  *
  * Cost for NX states and NY readings: about 2·NY·NX² multiply-adds, NY·NX square roots and
  * divisions, and NY × NX + 2·NX + NY scalars of stack: 0.5 kB for the whole update at (12, 4) in
@@ -742,14 +798,62 @@ template<size_t NX, size_t NY, typename T, typename CMatrix>
         return false; // R is not a covariance
     }
     Matrix<NY, NX, T> CS{detail::unfilled};
-    ColVec<NY, T>     whitened = nu;
     reading_times_factor(C, S, CS);
-    if (!whiten_reading(CS, whitened, noise.L, C, S)) {
+    return sqrt_measurement_update_on_factor(S, x, nu, CS, noise.L, [&](size_t m) { return reading_row_reach(C, S, m); });
+}
+
+/**
+ * @brief Rank-one downdate of a factor: S ← the lower-triangular factor of S Sᵀ − v vᵀ, refused
+ *        when that is not positive definite along every column v moves
+ *
+ * Column k is one hyperbolic rotation of the pair (S's column k, v): with
+ * @f$ r = \sqrt{(s_{kk} - v_k)(s_{kk} + v_k)} @f$, @f$ c = r/s_{kk} @f$ and
+ * @f$ \sigma = v_k/s_{kk} @f$, the column becomes @f$ (s_{ik} - \sigma v_i)/c @f$ below r and
+ * v becomes @f$ c\,v_i - \sigma s^+_{ik} @f$. A column where v is exactly zero is the identity and is
+ * left alone, so a state known exactly (a zero column) passes when v does not reach it.
+ *
+ * A downdate is the subtraction that a factor otherwise never takes, and it is the one step whose
+ * result can fail to be a covariance: |v_k| ≥ s_kk is refused before anything is written, and so
+ * is a result that is not finite. The filters reach it only where the unscented transform's
+ * weights leave no other choice (UnscentedKalmanFilter with κ < 0 and β < α²).
+ *
+ * Cost: N²/2 multiply-adds and N square roots.
+ *
+ * @param S Lower-triangular factor; written only on success
+ * @param v The vector taken out
+ * @return false if S Sᵀ − v vᵀ is not positive definite along a column v moves, or not finite: S is unchanged
+ *
+ * @see "Matrix Computations" (Golub & Van Loan, 2013), §6.5 (updating and downdating a Cholesky factor)
+ * @see "The effects of rounding error on an algorithm for downdating a Cholesky factorization"
+ *      (Stewart, 1979), IMA J. Appl. Math. 23(2)
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool cholesky_downdate(Matrix<N, N, T>& S, ColVec<N, T> v) {
+    Matrix<N, N, T> W = S;
+    for (size_t k = 0; k < N; ++k) {
+        const T vk = v[k];
+        if (vk == T{0}) {
+            continue; // the identity on column k
+        }
+        const T skk = W(k, k);
+        const T r2 = (skk - damp::abs(vk)) * (skk + damp::abs(vk));
+        if (!damp::finite_positive(r2) || !damp::finite_positive(skk)) {
+            return false; // |v_k| ≥ s_kk: S Sᵀ − v vᵀ is not positive definite along this column
+        }
+        const T r = damp::sqrt(r2);
+        const T c = r / skk;
+        const T sigma = vk / skk;
+        W(k, k) = r;
+        for (size_t i = k + 1; i < N; ++i) {
+            const T sik = (W(i, k) - (sigma * v[i])) / c;
+            v[i] = (c * v[i]) - (sigma * sik);
+            W(i, k) = sik;
+        }
+    }
+    if (!mat::all_of(W, [](T e) { return damp::isfinite(e); })) {
         return false;
     }
-    for (size_t m = 0; m < NY; ++m) {
-        carlson_update(S, x, CS, whitened, m);
-    }
+    S = W;
     return true;
 }
 

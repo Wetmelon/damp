@@ -22,8 +22,10 @@ Canonical reference: Solà et al., *Quaternion kinematics for the error-state Ka
 Call site:
 
 ```text
-design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd}, dt)
+design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd})
 ```
+
+The design takes no sample period: the gyro's densities are integrated over each step's own $`\Delta t`$ (`filt.step(…, dt)`).
 
 Default initial 1-σ (not overridden in the sketch): attitude $`0.1`$ rad, gyro bias $`0.01`$ rad/s.
 
@@ -114,16 +116,28 @@ b_g \leftarrow b_g + \delta b_g,
 
 ---
 
-## Process noise $`Q`$ (discrete, continuous–discrete RW)
+## Process noise: the density $`Q_c`$, integrated over each step
 
-Per axis $`i`$ (blocks for $`\delta\theta`$ then $`\delta b_g`$; off-axis zero):
+The design holds the gyro's densities on $`\delta\dot x`$ (`design::detail::attitude_bias_density` in `eskf.hpp`):
+
+```math
+Q_c = \operatorname{diag}\bigl(\sigma_g^2 I_3,\; \sigma_{bg}^2 I_3\bigr)
+```
+
+Each predict integrates it over its own $`\Delta t`$ through the step's transition $`F`$, by the trapezoidal rule (as the EKF and UKF do with theirs):
+
+```math
+P^+ = F\,\bigl(P + \tfrac{\Delta t}{2} Q_c\bigr)\,F^\top + \tfrac{\Delta t}{2} Q_c
+```
+
+From $`P = 0`$ that adds, per axis,
 
 ```math
 \begin{aligned}
 Q_{\theta\theta}
 &=
 \sigma_g^2\,\Delta t
-+ \sigma_{bg}^2\,\frac{\Delta t^3}{3}
++ \sigma_{bg}^2\,\frac{\Delta t^3}{2}
 \\
 Q_{\theta b}
 &=
@@ -135,12 +149,7 @@ Q_{bb}
 \end{aligned}
 ```
 
-(`design::detail::fill_attitude_bias_q` in `eskf.hpp`.)
-
-Accuracy note. Per-axis first-order integrated RW (attitude + gyro bias), not a
-full van Loan of the continuous attitude error $`F`$ (skew-$`\omega`$ process-noise
-coupling omitted). Same class of approximation as the 15-state INS $`Q`$ in
-[`../ins_navigator/ins_navigator_derivation.md`](../ins_navigator/ins_navigator_derivation.md).
+against the exact integral's $`\sigma_{bg}^2\,\Delta t^3/3`$ on $`Q_{\theta\theta}`$, and the skew-$`\omega`$ coupling of $`F`$ to second order. The noise follows the time that passed: an IMU sample that arrives late, or one missed, adds the noise of the longer step.
 
 ---
 
@@ -198,7 +207,7 @@ P_0(\delta b_{g,i},\delta b_{g,i}) = (0.01)^2
 
 ## Design → deploy
 
-1. `design::eskf_marg({.gyro_density = σ_g, .gyro_bias_walk = σ_bg, .accel_std = σ_a, .mag_std = σ_m}, dt)` → `ESKFResult` with $`Q,R,P_0`$ and its `status`.
+1. `design::eskf_marg({.gyro_density = σ_g, .gyro_bias_walk = σ_bg, .accel_std = σ_a, .mag_std = σ_m})` → `ESKFResult` with $`Q_c,R,P_0`$ and its `status`.
 2. `static constinit ESKFOrientationFilter<float, 6> filt = kDesign.as<float>()`.
 3. Loop: `estimate_period(filt, accel, gyro, mag)` → `filt.orientation().to_euler<ZYX>()`.
 
@@ -214,5 +223,5 @@ Observability: accel observes pitch/roll via gravity; mag observes yaw when $`m_
 | [`eskf_estimator.hpp`](eskf_estimator.hpp) | Nameplate, design, `estimate_period` |
 | [`eskf_sketch.cpp`](eskf_sketch.cpp) | Flashable sketch (mock IMU) |
 | [`eskf_sil.cpp`](eskf_sil.cpp) | Finite-tick host smoke |
-| `inc/damp/estimation/eskf.hpp` | Design $`Q/R/P_0`$ |
+| `inc/damp/estimation/eskf.hpp` | Design $`Q_c/R/P_0`$ |
 | `inc/damp/estimation/sensor_fusion.hpp` | `ESKFOrientationFilter` runtime |

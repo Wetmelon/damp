@@ -7,7 +7,7 @@
 
 /**
  * @file ukf.hpp
- * @brief Unscented (sigma-point) Kalman Filter for nonlinear systems
+ * @brief Unscented (sigma-point) Kalman Filter for nonlinear systems, on the factor of its covariance
  *
  * The Unscented Kalman Filter (UKF) propagates a deterministic set of
  * sigma points through the exact nonlinear dynamics/measurement
@@ -23,17 +23,19 @@
  * which is why the UKF typically outperforms the EKF on strongly nonlinear
  * problems where first-order linearization is poor.
  *
- * The sigma points are the columns of \f$\pm\sqrt{(n+\lambda)P}\f$ offset
- * about the current mean, with the matrix square root taken via the lower
- * Cholesky factor. The scaling parameters follow the standard
- * \f$(\alpha,\beta,\kappa)\f$ parameterization of the scaled unscented
- * transform.
+ * The sigma points are @f$ \hat x @f$ and @f$ \hat x \pm \gamma s_j @f$, @f$ s_j @f$ the columns
+ * of the lower-triangular factor S of the covariance, P = S Sᵀ, which the filter carries as
+ * ExtendedKalmanFilter and KalmanFilter do (estimation/sqrt_covariance.hpp): it never forms P.
+ * The scaling parameters follow the standard @f$(\alpha,\beta,\kappa)@f$ parameterization of the
+ * scaled unscented transform.
  *
  * @note Compare with MATLAB®'s unscentedKalmanFilter, whose state transition is discrete and
  *       whose ProcessNoise is a covariance per step; here the model is continuous and the noise
  *       a density.
  * @see "Unscented Filtering and Nonlinear Estimation" (Julier & Uhlmann, 2004)
  * @see "The Unscented Kalman Filter for Nonlinear Estimation" (Wan & van der Merwe, 2000)
+ * @see "The square-root unscented Kalman filter for state and parameter-estimation" (van der Merwe
+ *      & Wan, 2001), ICASSP, https://doi.org/10.1109/ICASSP.2001.940586
  * @see "Optimal State Estimation" (Simon, 2006), §14.3
  */
 
@@ -42,6 +44,7 @@
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
 
@@ -96,19 +99,59 @@ struct UnscentedParams {
  * the transform is exact, and the filter is the ExtendedKalmanFilter, with the same
  * @f$ Q_d = \tfrac{T_s}{2}(\Phi Q_c \Phi^\top + Q_c) @f$; on a nonlinear one the half drawn before
  * the step is carried through f with the rest of the spread. Each reading's R is the covariance of
- * an additive measurement noise.
+ * an additive measurement noise, positive semidefinite: a row with no noise is a perfect
+ * measurement, taken at the rounding of its own prior variance.
+ *
+ * Square-root form. The sigma points are drawn from the factor S, and their images g (φ for
+ * predict, h for an update) enter as differences:
+ * @f[
+ *   d_j = \frac{g(\hat x + \gamma s_j) - g(\hat x - \gamma s_j)}{2\gamma}, \qquad
+ *   e_j = \frac{g(\hat x + \gamma s_j) + g(\hat x - \gamma s_j) - 2\,g(\hat x)}{2\gamma},
+ * @f]
+ * @f$ \gamma = \sqrt{n + \lambda} @f$. With the transform's weights @f$ W_i = 1/(2\gamma^2) @f$
+ * (i ≥ 1), @f$ W^m_0 = \lambda/\gamma^2 @f$ and @f$ W^c_0 = W^m_0 + 1 - \alpha^2 + \beta @f$, the
+ * mean is @f$ \bar g = g(\hat x) + m @f$ with @f$ m = \gamma^{-1}\sum_j e_j @f$, and the same
+ * weighted sum the covariance form takes about @f$ \bar g @f$ is, taken about @f$ g(\hat x) @f$,
+ * @f[
+ *   \sum_i W^c_i (g_i - \bar g)(g_i - \bar g)^\top = D D^\top + E E^\top + (\beta - \alpha^2)\, m m^\top ,
+ *   \qquad
+ *   \sum_i W^c_i (X_i - \hat x)(g_i - \bar g)^\top = S D^\top ,
+ * @f]
+ * an exact rearrangement in which no weight is negative for β ≥ α² (β = 2 and α ≤ 1, the
+ * defaults among them). The covariance form's @f$ W^c_0 = 4 - \alpha^2 - \alpha^{-2} @f$ (β = 2,
+ * κ = 0) is negative for any α below about 0.52: −0.25 at the float default α = 0.5, about −10⁶
+ * at the double one, 10⁻³, where its zeroth term cancels most of the others. Here nothing cancels
+ * and nothing is taken out:
+ * - predict triangularizes [D, E, √(β − α²)·m, Γ] by Householder reflections (detail::triangularize),
+ *   Γ Γᵀ = Q_c·Ts/2, after adding Γ to S before the points are drawn (detail::sqrt_add_noise);
+ * - an update reads the reading on the factor as C S = D, the statistically linearized
+ *   @f$ \tilde C = P_{xy}^\top P^{-1} @f$ (formed through S, never inverted), with the noise
+ *   @f$ \tilde R = R + E E^\top + (\beta - \alpha^2)\, m m^\top @f$, whose factor is the
+ *   triangularization of [L, E, √(β − α²)·m], L that of R; Carlson's update with (D, R̃) is the
+ *   UKF's @f$ K = P_{xy} P_{yy}^{-1} @f$, @f$ P^+ = P - K P_{yy} K^\top @f$, on the factor
+ *   (detail::sqrt_measurement_update_on_factor), with no downdate.
+ *
+ * van der Merwe and Wan's square-root UKF takes the same sums about @f$ \bar g @f$ and so needs a
+ * Cholesky downdate wherever @f$ W^c_0 < 0 @f$, and a downdate by K S_y in every measurement
+ * update; a downdate fails in rounding once the result is near singular, which a prior far wider
+ * than a reading's noise reaches in float. For β < α² the term is taken about @f$ \bar g @f$
+ * instead, whose weight @f$ W^c_0 @f$ is then the one that may be negative: only then (κ < 0 as
+ * well) is m taken out by a rank-one downdate (detail::cholesky_downdate), and a downdate that
+ * fails stops the filter (predict) or refuses the reading (update).
  *
  * Validity. valid() is false for a filter that cannot run: a Ts that is not finite and positive,
  * or a density or a P₀ that is not positive semidefinite and finite (none of these compiles where
- * the filter is constant-evaluated), and also once the covariance it carries in rounding stops
- * being positive semidefinite, so that no sigma points can be drawn. At run time an invalid filter
- * changes nothing: predict leaves the estimate and P where they are and every update returns
- * false. reset(x0, P0) with a P₀ that factors makes it valid again, unless Ts or the density is
- * what failed.
+ * the filter is constant-evaluated), and also once a predict's sigma points come back from f not
+ * finite (or its downdate fails): the estimate and the factor are then left as they were. At run
+ * time an invalid filter changes nothing: predict leaves the estimate and the factor where they
+ * are and every update returns false. reset(x0, P0) with a P₀ that factors makes it valid again,
+ * unless Ts or the density is what failed. An update whose h is not finite at a sigma point, or
+ * whose reading is not finite, is refused and the filter runs on.
  *
  * Cost per tick, NX states: predict evaluates f 4·(2·NX + 1) times (one RK4 step per sigma
- * point), an update evaluates h 2·NX + 1 times and factors Pyy once (Cholesky). The counts are fixed, so the worst-case time is
- * bounded.
+ * point) and triangularizes twice, the second an NX × (3·NX + 1) pre-array; an update evaluates h
+ * 2·NX + 1 times, factors R once (Cholesky), triangularizes an NY × (NY + NX + 1) pre-array and
+ * applies Carlson's update. The counts are fixed, so the worst-case time is bounded.
  *
  * @par Example
  * @code
@@ -123,6 +166,11 @@ struct UnscentedParams {
  * @endcode
  *
  * @see "The Unscented Kalman Filter for Nonlinear Estimation" (Wan & van der Merwe, 2000)
+ * @see "The square-root unscented Kalman filter for state and parameter-estimation" (van der Merwe
+ *      & Wan, 2001), ICASSP
+ * @see "The scaled unscented transformation" (Julier, 2002), ACC (the weights)
+ * @see "New developments in state estimation for nonlinear systems" (Nørgaard, Poulsen & Ravn,
+ *      2000), Automatica 36(11) (the first and second differences on the factor's columns)
  * @see "Optimal State Estimation" (Simon, 2006), §14.3 and §8.1 (continuous-time white noise)
  *
  * @tparam Model Dynamics ẋ = f(x, u), a struct or a lambda whose call operator gives NX and NU
@@ -165,29 +213,29 @@ struct UnscentedKalmanFilter {
     )
         : model_(model),
           x_(x0),
-          P_(P0),
           Qc_(noise.process),
           Ts_(damp::finite_positive(Ts) ? Ts : T{0}),
           p_(unscented),
-          model_valid_(detail::continuous_filter_usable(Ts, noise.process)),
-          covariance_valid_(detail::runnable_covariance(P0)) {
+          model_valid_(detail::continuous_filter_usable(Ts, noise.process)) {
         if (model_valid_) {
-            Q_half_ = noise.process * (Ts * T{0.5});
+            Gamma_ = detail::half_step_noise_factor(noise.process, Ts);
         }
+        start_covariance(P0);
         compute_weights();
     }
 
     /**
-     * @brief Predict step: propagate the state and covariance through the dynamics over Ts
+     * @brief Predict step: propagate the state and the factor through the dynamics over Ts
      *
-     *     {X_i}     = sigma points of (x, P + Q_c·Ts/2)
-     *     X_i[k+1]  = RK4 step of f from X_i over Ts, u held
-     *     x[k+1|k]  = Σ Wm_i X_i[k+1]
-     *     P[k+1|k]  = Σ Wc_i (X_i − x)(X_i − x)ᵀ + Q_c·Ts/2
+     *     S̃        = the factor of P + Q_c·Ts/2           (S triangularized with Γ)
+     *     X        = x̂, x̂ ± γ s̃_j                        (sigma points of S̃)
+     *     φ(X)     = RK4 step of f from each over Ts, u held
+     *     x[k+1|k] = φ(x̂) + m,  m = Σ e_j/γ
+     *     S        ← the factor of [D, E, √(β − α²)·m, Γ]  (Householder)
      *
-     * An invalid filter changes nothing. A covariance that is no longer positive semidefinite
-     * draws no sigma points: the estimate and P stay as they are, and valid() is false from then
-     * on, until a reset(x0, P0).
+     * with d_j, e_j the first and second differences of φ along s̃_j (see the class). An invalid
+     * filter changes nothing. Sigma points that come back from f not finite leave the estimate and
+     * the factor as they were, and valid() is false from then on, until a reset(x0, P0).
      *
      * @param u Input held over the step; the next updates' h sees it too
      */
@@ -195,47 +243,49 @@ struct UnscentedKalmanFilter {
         if (!valid()) {
             return;
         }
-        const auto sigma_opt = sigma_points(Matrix<NX, NX, T>(P_ + Q_half_));
-        if (!sigma_opt) {
-            covariance_valid_ = false;
+        Matrix<NX, NX, T> drawn = S_;
+        detail::sqrt_add_noise(drawn, Gamma_); // P + Q_c·Ts/2: the half carried through the step
+        const auto step = [&](const ColVec<NX, T>& x) { return detail::rk4_step<NX, NU, T>(model_, x, u, Ts_); };
+        const auto images = spread<NX>(step, drawn);
+        if (!images) {
+            covariance_valid_ = false; // f is not finite at a sigma point: nothing to carry
             return;
         }
+        Matrix<NX, NX, T>           S = images->first;
+        Matrix<NX, (2 * NX) + 1, T> E{}; // [E, √w·m, Γ]
+        for (size_t i = 0; i < NX; ++i) {
+            for (size_t j = 0; j < NX; ++j) {
+                E(i, j) = images->second(i, j);
+                E(i, NX + 1 + j) = Gamma_(i, j); // the half added after the step
+            }
+        }
+        if (!center_term(S, E, images->offset)) {
+            covariance_valid_ = false; // its downdate failed: the transform's weights give no covariance
+            return;
+        }
+        x_ = images->center + images->offset;
+        S_ = S;
         u_ = u;
-        const auto& sig = sigma_opt.value();
-
-        damp::array<ColVec<NX, T>, NSP> Xp{};
-        for (size_t i = 0; i < NSP; ++i) {
-            Xp[i] = detail::rk4_step<NX, NU, T>(model_, sig[i], u, Ts_);
-        }
-
-        x_ = weighted_mean<NX>(Xp);
-        Matrix<NX, NX, T> P_new = Q_half_;
-        for (size_t i = 0; i < NSP; ++i) {
-            const ColVec<NX, T> dx = Xp[i] - x_;
-            P_new = P_new + (dx * dx.t()) * Wc[i];
-        }
-        // Re-symmetrize: outer-product accumulation can break P = Pᵀ under float
-        P_ = static_cast<T>(0.5) * (P_new + P_new.transpose());
     }
 
     /**
      * @brief Measurement update with one reading y = h(x, u) + v of any size, u the input of the
      *        last predict
      *
-     *     {X_i}  = sigma points of (x, P)
-     *     Y_i    = h(X_i, u)
-     *     ŷ      = Σ Wm_i Y_i
-     *     Pyy    = Σ Wc_i (Y_i − ŷ)(Y_i − ŷ)ᵀ + R   (Cholesky: Pyy is symmetric positive definite)
-     *     Pxy    = Σ Wc_i (X_i − x)(Y_i − ŷ)ᵀ
-     *     K      = Pxy Pyy⁻¹
-     *     x[k|k] = x + K (y − ŷ)
-     *     P[k|k] = P − K Pyy Kᵀ
+     *     X  = x̂, x̂ ± γ s_j               (sigma points of S)
+     *     ŷ  = h(x̂, u) + m,  m = Σ e_j/γ
+     *     C S = D                           (the reading on the factor)
+     *     R̃  = R + E Eᵀ + (β − α²)·m mᵀ    (factored by triangularizing [L, E, √(β − α²)·m])
+     *     ν  = y − ŷ, then Carlson's update with (C S, R̃)
+     *
+     * which is K = Pxy Pyy⁻¹, x ← x + K ν and P ← P − K Pyy Kᵀ, on the factor.
      *
      * @param h Measurement y = h(x, u) (Measurement), a struct or a lambda
      * @param y Reading (NY rows)
-     * @param R Covariance of the reading's noise
-     * @return false if the filter is not valid(), P is not positive semidefinite (valid() is then
-     *         false too) or Pyy not positive definite: the estimate and P are unchanged
+     * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
+     * @return false if the filter is not valid(), R is not positive semidefinite, h is not finite
+     *         at a sigma point, Pyy is singular or the reading is not finite: the estimate and the
+     *         covariance are unchanged
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
@@ -243,23 +293,26 @@ struct UnscentedKalmanFilter {
         if (!valid()) {
             return record(false);
         }
-        const auto m = measurement_moments<NY>(h, R);
-        if (!m) {
-            covariance_valid_ = false;
-            return record(false);
+        const auto noise = detail::reading_noise_factor(R);
+        if (!noise.valid) {
+            return record(false); // R is not a covariance
         }
-        // K = Pxy Pyy⁻¹ → solve Pyy Kᵀ = Pxyᵀ by Cholesky (fail closed if Pyy is not positive definite)
-        const auto Kt_opt = mat::cholesky_solve(m->Pyy, Matrix<NY, NX, T>(m->Pxy.transpose()));
-        if (!Kt_opt) {
-            return record(false);
+        const auto images = spread<NY>([&](const ColVec<NX, T>& x) { return h(x, u_); }, S_);
+        if (!images) {
+            return record(false); // h is not finite at a sigma point
         }
-        const Matrix<NX, NY, T> K = Kt_opt.value().transpose();
-        x_ = x_ + (K * ColVec<NY, T>(y - m->y_pred));
-        // P − K Pxyᵀ − Pxy Kᵀ + K Pyy Kᵀ: equal to P − K Pyy Kᵀ when K = Pxy Pyy⁻¹,
-        // but (like the Joseph form) only second-order sensitive to rounding in K.
-        const Matrix<NX, NX, T> P_post = P_ - (K * m->Pxy.t()) - (m->Pxy * K.t()) + quadratic_form(K, m->Pyy);
-        P_ = static_cast<T>(0.5) * (P_post + P_post.transpose());
-        return record(true);
+        Matrix<NY, NY, T>     L = noise.L;
+        Matrix<NY, NX + 1, T> E{}; // [E, √w·m]
+        for (size_t i = 0; i < NY; ++i) {
+            for (size_t j = 0; j < NX; ++j) {
+                E(i, j) = images->second(i, j);
+            }
+        }
+        if (!center_term(L, E, images->offset)) {
+            return record(false); // Pyy is not a covariance: the transform's weights give none
+        }
+        const ColVec<NY, T> nu = y - (images->center + images->offset);
+        return record(detail::sqrt_measurement_update_on_factor(S_, x_, nu, images->first, L, [&](size_t m) { return images->reach[m]; }));
     }
 
     /** @brief The state estimate x̂. */
@@ -268,12 +321,14 @@ struct UnscentedKalmanFilter {
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: a Ts finite and positive and a density that factors, with a
-     *        covariance that is positive semidefinite (P₀, or the last reset(x0, P0)'s, and every P
-     *        since). An invalid filter changes nothing.
+     *        P₀ that factors (the last reset(x0, P0)'s, if any) and every predict since carried. An
+     *        invalid filter changes nothing.
      */
     [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
-    /** @brief The estimate covariance P. */
-    [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance() const { return P_; }
+    /** @brief The estimate covariance P = S Sᵀ, formed from the factor on each call: exactly symmetric, rounded to eps·‖P‖. */
+    [[nodiscard]] constexpr Matrix<NX, NX, T> covariance() const { return detail::covariance_of_factor(S_); }
+    /** @brief The factor S the filter carries, P = S Sᵀ: lower triangular with a non-negative diagonal. */
+    [[nodiscard]] constexpr const Matrix<NX, NX, T>& covariance_factor() const { return S_; }
     /** @brief The process-noise density Q_c on ẋ, as given. */
     [[nodiscard]] constexpr const Matrix<NX, NX, T>& process_noise_density() const { return Qc_; }
     /** @brief The process model. */
@@ -283,7 +338,7 @@ struct UnscentedKalmanFilter {
     /** @brief Sample time [s] that predict integrates over; 0 when the one given is not finite and positive. */
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
 
-    /** @brief Overwrite the estimate between updates (a clamp, an angle wrap); P and the held input are kept. */
+    /** @brief Overwrite the estimate between updates (a clamp, an angle wrap); the factor and the held input are kept. */
     constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
 
     /** @brief Forget the held input and the last status; the estimate and its covariance are left in place. */
@@ -296,25 +351,33 @@ struct UnscentedKalmanFilter {
      * @brief Re-initialize the estimate and its covariance and forget the held input. The model,
      *        Ts, the density and the weights stay.
      *
-     * A @p P0 that is not positive semidefinite or not finite does not compile when
-     * constant-evaluated; at run time valid() is false until a reset with one that is.
+     * @p P0 is factored here and may be singular. One that is not positive semidefinite or not
+     * finite does not compile when constant-evaluated; at run time the covariance becomes the
+     * identity and valid() is false until a reset with one that factors.
      */
     constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
         x_ = x0;
-        P_ = P0;
-        covariance_valid_ = detail::runnable_covariance(P0);
+        start_covariance(P0);
         reset();
     }
 
 private:
-    /** @brief Predicted measurement ŷ, innovation covariance Pyy and cross covariance Pxy of one update. */
-    template<size_t NY>
-    struct MeasurementMoments {
-        ColVec<NY, T>     y_pred{}; ///< ŷ = Σ Wm_i Y_i
-        Matrix<NY, NY, T> Pyy{};    ///< Σ Wc_i (Y_i − ŷ)(Y_i − ŷ)ᵀ + R, symmetrized
-        Matrix<NX, NY, T> Pxy{};    ///< Σ Wc_i (X_i − x)(Y_i − ŷ)ᵀ
+    /** @brief The sigma points' images through g, as the first and second differences both updates read. */
+    template<size_t N>
+    struct Images {
+        ColVec<N, T>     center{}; ///< g(x̂), the centre point's image
+        ColVec<N, T>     offset{}; ///< m = ḡ − g(x̂): the transform's mean less the centre's image
+        Matrix<N, NX, T> first{};  ///< D: (g(x̂ + γs_j) − g(x̂ − γs_j))/(2γ) in column j
+        Matrix<N, NX, T> second{}; ///< E: (g(x̂ + γs_j) + g(x̂ − γs_j) − 2g(x̂))/(2γ), less m/γ when taken about the mean
+        ColVec<N, T>     reach{};  ///< The size of the terms each row of D is a difference of
     };
 
+    /** @brief S ← the factor of @p P0, and whether it factored: the identity when it does not, which does not compile when constant-evaluated. */
+    constexpr void start_covariance(const Matrix<NX, NX, T>& P0) {
+        Matrix<NX, NX, T> S{};
+        covariance_valid_ = detail::start_factor(P0, S);
+        S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
+    }
 
     /** @brief Keep an update's outcome for last_status(), and pass it on. */
     constexpr bool record(bool taken) {
@@ -322,100 +385,107 @@ private:
         return taken;
     }
 
-    /** @brief Draw the sigma points, carry them through h, and form ŷ, Pyy, Pxy; nullopt if P is not positive semidefinite. */
-    template<size_t NY, typename H>
-    [[nodiscard]] constexpr damp::optional<MeasurementMoments<NY>> measurement_moments(const H& h, const Matrix<NY, NY, T>& R) const {
-        const auto sigma_opt = sigma_points(P_);
-        if (!sigma_opt) {
+    /**
+     * @brief The images of the 2n+1 sigma points about x̂ with factor @p S through @p image, as
+     *        differences; nullopt if one is not finite
+     */
+    template<size_t N, typename Image>
+    [[nodiscard]] constexpr damp::optional<Images<N>> spread(const Image& image, const Matrix<NX, NX, T>& S) const {
+        Images<N> out{};
+        out.center = image(x_);
+        const T      half = T{1} / (T{2} * gamma_);
+        ColVec<N, T> sum{};
+        for (size_t j = 0; j < NX; ++j) {
+            ColVec<NX, T> along{};
+            for (size_t i = 0; i < NX; ++i) {
+                along[i] = gamma_ * S(i, j);
+            }
+            const ColVec<N, T> plus = image(ColVec<NX, T>(x_ + along));
+            const ColVec<N, T> minus = image(ColVec<NX, T>(x_ - along));
+            for (size_t r = 0; r < N; ++r) {
+                out.first(r, j) = (plus[r] - minus[r]) * half;
+                const T e = ((plus[r] + minus[r]) - (T{2} * out.center[r])) * half;
+                out.second(r, j) = e;
+                sum[r] += e;
+                const T terms = (damp::abs(plus[r]) + damp::abs(minus[r])) * half;
+                out.reach[r] += terms * terms;
+            }
+        }
+        out.offset = sum / gamma_;
+        const auto finite = [](T v) { return damp::isfinite(v); };
+        if (!mat::all_of(out.center, finite) || !mat::all_of(out.first, finite) || !mat::all_of(out.second, finite) || !mat::all_of(out.offset, finite)
+            || !mat::all_of(out.reach, finite)) {
             return damp::nullopt;
         }
-        const auto& sig = sigma_opt.value();
-
-        damp::array<ColVec<NY, T>, NSP> Yp{};
-        for (size_t i = 0; i < NSP; ++i) {
-            Yp[i] = h(sig[i], u_);
+        for (size_t r = 0; r < N; ++r) {
+            out.reach[r] = damp::sqrt(out.reach[r]);
+            if (about_mean_) {
+                for (size_t j = 0; j < NX; ++j) {
+                    out.second(r, j) -= out.offset[r] / gamma_;
+                }
+            }
         }
-
-        MeasurementMoments<NY> m{};
-        m.y_pred = weighted_mean<NY>(Yp);
-        m.Pyy = R;
-        m.Pxy = Matrix<NX, NY, T>::zeros();
-        for (size_t i = 0; i < NSP; ++i) {
-            const ColVec<NY, T> dy = Yp[i] - m.y_pred;
-            const ColVec<NX, T> dx = sig[i] - x_;
-            m.Pyy = m.Pyy + (dy * dy.t()) * Wc[i];
-            m.Pxy = m.Pxy + (dx * dy.t()) * Wc[i];
-        }
-
-        // Re-symmetrize Pyy before the factorization (sigma-point sum can skew off-diagonals).
-        m.Pyy = static_cast<T>(0.5) * (m.Pyy + m.Pyy.transpose());
-        return m;
+        return out;
     }
 
-    /** @brief Compute the scaled-unscented-transform mean/covariance weights. */
+    /**
+     * @brief W ← the factor of W Wᵀ + E Eᵀ + w·m mᵀ, the centre's term in column NX of @p E (its
+     *        weight w = center_weight_): appended when w ≥ 0, taken out by a downdate otherwise
+     *
+     * @return false if a downdate leaves no covariance: W is then not to be used
+     */
+    template<size_t N, size_t M>
+    [[nodiscard]] constexpr bool center_term(Matrix<N, N, T>& W, Matrix<N, M, T>& E, const ColVec<N, T>& m) const {
+        const T root = damp::sqrt(damp::abs(center_weight_));
+        const T added = (center_weight_ >= T{0}) ? root : T{0};
+        for (size_t i = 0; i < N; ++i) {
+            E(i, NX) = added * m[i];
+        }
+        detail::triangularize<false>(W, E);
+        return (center_weight_ >= T{0}) || detail::cholesky_downdate(W, ColVec<N, T>(m * root));
+    }
+
+    /**
+     * @brief The scaled transform's constants: γ = √(n + λ) and the centre's term, about g(x̂) with
+     *        the weight β − α² when it is ≥ 0, else about the mean with the weight W₀ᶜ
+     *
+     * A non-finite α, β or κ (or one whose λ or prior term is not finite) has no transform to
+     * scale: the plain unscented transform, λ = 0 and no prior term. An n + λ = α²(n + κ) that is
+     * not positive (α = 0, κ ≤ −n) falls back to λ = 0 as well.
+     */
     constexpr void compute_weights() {
-        const T n = static_cast<T>(NX);
-        // A non-finite α, β or κ has no transform to scale: the plain unscented transform, λ = 0
-        // and no prior term in Wc[0].
-        const bool tuned = damp::isfinite(p_.alpha) && damp::isfinite(p_.beta) && damp::isfinite(p_.kappa);
-        lambda = tuned ? ((p_.alpha * p_.alpha * (n + p_.kappa)) - n) : T{0};
-        // n + λ = α²(n + κ) must be positive (α = 0 or κ ≤ −n divides by zero):
-        // fall back to the plain unscented transform, λ = 0.
+        const T    n = static_cast<T>(NX);
+        T          lambda = (p_.alpha * p_.alpha * (n + p_.kappa)) - n;
+        T          prior = (T{1} - (p_.alpha * p_.alpha)) + p_.beta; // W₀ᶜ − W₀ᵐ
+        const bool tuned = damp::isfinite(p_.alpha) && damp::isfinite(p_.beta) && damp::isfinite(p_.kappa) && damp::isfinite(lambda) && damp::isfinite(prior);
+        if (!tuned) {
+            lambda = T{0};
+            prior = T{0};
+        }
         if (!damp::finite_positive(n + lambda)) {
             lambda = T{0};
         }
         const T denom = n + lambda;
-        Wm[0] = lambda / denom;
-        Wc[0] = (lambda / denom) + (tuned ? (static_cast<T>(1) - (p_.alpha * p_.alpha) + p_.beta) : T{0});
-        const T w = static_cast<T>(1) / (static_cast<T>(2) * denom);
-        for (size_t i = 1; i < NSP; ++i) {
-            Wm[i] = w;
-            Wc[i] = w;
-        }
-    }
-
-    /** @brief Draw the 2n+1 sigma points from (x, @p P); nullopt if P is not positive semidefinite. */
-    [[nodiscard]] constexpr damp::optional<damp::array<ColVec<NX, T>, NSP>> sigma_points(const Matrix<NX, NX, T>& P) const {
-        Matrix<NX, NX, T> L{};
-        if (!detail::semidefinite_factor(Matrix<NX, NX, T>(P * (static_cast<T>(NX) + lambda)), L)) {
-            return damp::nullopt; // not a covariance (a pivot within roundoff of zero gives its direction no spread)
-        }
-
-        damp::array<ColVec<NX, T>, NSP> sig{};
-        sig[0] = x_;
-        for (size_t j = 0; j < NX; ++j) {
-            const ColVec<NX, T> dcol = L.col(j).to_vector();
-            sig[j + 1] = x_ + dcol;
-            sig[j + 1 + NX] = x_ - dcol;
-        }
-        return sig;
-    }
-
-    /** @brief Weighted (mean-weight) combination of a sigma-point set. */
-    template<size_t N>
-    [[nodiscard]] constexpr ColVec<N, T> weighted_mean(const damp::array<ColVec<N, T>, NSP>& pts) const {
-        ColVec<N, T> m{};
-        for (size_t i = 0; i < NSP; ++i) {
-            m = m + pts[i] * Wm[i];
-        }
-        return m;
+        gamma_ = damp::sqrt(denom);
+        about_mean_ = !((prior - T{1}) >= T{0});
+        center_weight_ = about_mean_ ? ((lambda / denom) + prior) : (prior - T{1});
     }
 
     Model              model_{};                       ///< Continuous dynamics ẋ = f(x, u)
     ColVec<NX, T>      x_{};                           ///< Estimate
-    Matrix<NX, NX, T>  P_{};                           ///< Estimate covariance
+    Matrix<NX, NX, T>  S_{};                           ///< Lower-triangular factor of the estimate covariance, P = S Sᵀ
     Matrix<NX, NX, T>  Qc_{};                          ///< Process-noise density on ẋ
-    Matrix<NX, NX, T>  Q_half_{};                      ///< Q_c·Ts/2: the noise added before and after each step
+    Matrix<NX, NX, T>  Gamma_{};                       ///< Γ, Γ Γᵀ = Q_c·Ts/2, lower triangular, factored once
     T                  Ts_{};                          ///< Sample time [s]
     UnscentedParams<T> p_{};                           ///< Unscented transform tuning
     ColVec<NU, T>      u_{};                           ///< The input the last predict held, for the readings' h
     UpdateStatus       last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     bool               model_valid_{false};            ///< A Ts finite and positive and a density that factors
-    bool               covariance_valid_{true};        ///< P positive semidefinite: P₀, and every P since
+    bool               covariance_valid_{true};        ///< P₀ factored, and every predict since carried
 
-    T                   lambda{}; ///< λ = α²(n + κ) − n
-    damp::array<T, NSP> Wm{};     ///< Mean weights
-    damp::array<T, NSP> Wc{};     ///< Covariance weights
+    T    gamma_{T{1}};         ///< γ = √(n + λ): the sigma points' spread along each column of S
+    T    center_weight_{T{0}}; ///< The weight of the centre's term m mᵀ: β − α², or W₀ᶜ about the mean
+    bool about_mean_{true};    ///< The second differences taken about the mean (β < α² or no prior term)
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}}`. */

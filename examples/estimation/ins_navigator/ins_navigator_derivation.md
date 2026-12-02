@@ -26,7 +26,7 @@ Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial,
 Design call:
 
 ```text
-design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd}, kTs).as<float>()
+design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd}).as<float>()
 ```
 
 Default $`P_0`$ 1-σ (library defaults, not overridden): attitude $`0.1`$ rad, velocity $`1`$ m/s, position $`10`$ m, $`b_g`$ $`0.01`$ rad/s, $`b_a`$ $`0.1`$ m/s².
@@ -147,19 +147,31 @@ Discretization: $`F_d = I + F_c\,\Delta t`$ (`ins_error_jacobian`). Leading bloc
 \end{aligned}
 ```
 
-Process noise input matrix $`G = I`$ (discrete-additive $`Q`$ from design).
+Process noise input matrix $`G = I`$: the design's density $`Q_c`$ is on $`\delta\dot x`$ directly.
 
 ---
 
-## Process noise $`Q`$ (discrete)
+## Process noise: the density $`Q_c`$, integrated over each step
 
-Per axis, continuous–discrete integrated RW (`design::ins_eskf`):
+`design::ins_eskf` holds the IMU's densities on $`\delta\dot x`$, none on position:
+
+```math
+Q_c = \operatorname{diag}\bigl(\sigma_g^2 I_3,\; \sigma_a^2 I_3,\; 0,\; \sigma_{bg}^2 I_3,\; \sigma_{ba}^2 I_3\bigr)
+```
+
+Each `predict(imu, dt)` integrates it over that step's $`\Delta t`$ through the step's $`F`$, by the trapezoidal rule:
+
+```math
+P^+ = F\,\bigl(P + \tfrac{\Delta t}{2} Q_c\bigr)\,F^\top + \tfrac{\Delta t}{2} Q_c
+```
+
+Level and at rest, from $`P = 0`$, that adds per axis:
 
 ```math
 \begin{aligned}
 Q_{\theta\theta}
 &=
-\sigma_g^2\,\Delta t + \sigma_{bg}^2\frac{\Delta t^3}{3}
+\sigma_g^2\,\Delta t + \sigma_{bg}^2\frac{\Delta t^3}{2}
 \\
 Q_{\theta,b_g}
 &=
@@ -171,7 +183,7 @@ Q_{b_g b_g}
 \\
 Q_{vv}
 &=
-\sigma_a^2\,\Delta t + \sigma_{ba}^2\frac{\Delta t^3}{3}
+\sigma_a^2\,\Delta t + \sigma_{ba}^2\frac{\Delta t^3}{2}
 \\
 Q_{v,b_a}
 &=
@@ -183,7 +195,7 @@ Q_{b_a b_a}
 \\
 Q_{pp}
 &=
-\sigma_a^2\frac{\Delta t^3}{3}
+\sigma_a^2\frac{\Delta t^3}{2}
 \\
 Q_{pv}
 &=
@@ -191,12 +203,7 @@ Q_{pv}
 \end{aligned}
 ```
 
-Accuracy note. These are closed-form per-axis integrals for white rate/accel
-noise plus bias random walk (position from double-integrating white accel). They are
-not a full van Loan $`Q_d`$ of the 15-state continuous $`F`$ (skew-$`\omega`$ /
-$`R[a_b]_\times`$ coupling of process noise into other states is omitted). At typical
-IMU rates this is the usual product approximation; large $`\|\omega\|\Delta t`$ or
-aggressive specific-force dynamics need a denser $`Q`$ or smaller $`\Delta t`$.
+Accuracy note. The cross terms are exact ($`Q_{\theta,b_g}`$, $`Q_{v,b_a}`$, $`Q_{pv}`$); the $`\Delta t^3`$ terms are $`/2`$ where the exact integral gives $`/3`$. Off level, the transition carries the noise through $`R(q)`$ and $`R[a_b]_\times`$ as the IMU stands then (the $`\delta v`$–$`\delta b_a`$ term is $`-R(q)\,\sigma_{ba}^2\Delta t^2/2`$), to second order in $`\Delta t`$. The noise follows the time that passed: a late or missed IMU sample adds the noise of the longer step.
 
 ---
 
@@ -226,7 +233,7 @@ Control period (sketch): `predict(imu, kTs)` every tick; if GPS mock true → `u
 
 ## Design → deploy
 
-1. Bake $`Q,R,P_0`$ at compile time with `design::ins_eskf({...}, kTs)`.
+1. Bake $`Q_c,R,P_0`$ at compile time with `design::ins_eskf({...})`.
 2. `static constinit InsNavigator<float> nav{kInsDesign, kFrame}`.
 3. ISR / RTOS: `nav.predict` + sparse absolute aids; read `nav.state().p/v/q/b_g/b_a`.
 

@@ -54,6 +54,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -140,6 +141,11 @@ struct FilteredSignal {
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false and step holds every channel at rest.
  *
+ * last_status() says what the last step did with its sample: taken, or refused. A sample with a
+ * signal that is not finite (a NaN or ±Inf), or any on a filter that is not valid(), is refused
+ * whole: every channel holds where it was, so the channels of a regression stay in step and no
+ * NaN enters a filter's state.
+ *
  * @tparam NS Number of signals (every signal of the regression, both sides).
  * @tparam T  Scalar type.
  */
@@ -152,14 +158,15 @@ public:
     /** @brief From its design, in any scalar. */
     template<typename U>
     constexpr StateVariableFilter(const design::StateVariableFilterResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : Ad_(design.Ad.template as<T>()), Bd_(design.Bd.template as<T>()), valid_(design.success) {
-        if (!design.success && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
-        }
-    }
+        : Ad_(design.Ad.template as<T>()), Bd_(design.Bd.template as<T>()), valid_(detail::design_runs(design.success, design.status)) {}
 
-    /** @brief Advance one sample with the raw signals @p u. */
+    /** @brief Advance one sample with the raw signals @p u; one that is not finite, or any on a filter that is not valid(), is refused and every channel holds. */
     constexpr void step(const ColVec<NS, T>& u) {
+        if (!valid_ || !mat::all_of(u, [](T v) { return damp::isfinite(v); })) {
+            last_status_ = UpdateStatus::refused; // every channel holds: they stay in step, and no NaN enters
+            return;
+        }
+        last_status_ = UpdateStatus::ok;
         for (size_t i = 0; i < NS; ++i) {
             const T s0 = s_[i].x;
             const T s1 = s_[i].dx;
@@ -175,16 +182,21 @@ public:
 
     [[nodiscard]] constexpr bool valid() const { return valid_; } ///< false if the design failed
 
-    /** @brief Restart every channel at rest at @p u0 (avoids a start-up transient in the regression). */
+    /** @brief What the last step did with its sample: taken, or refused (a filter that is not valid(), a signal that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Restart every channel at rest at @p u0 (avoids a start-up transient in the regression), and forget the last status. */
     constexpr void reset(const ColVec<NS, T>& u0 = ColVec<NS, T>{}) {
         for (size_t i = 0; i < NS; ++i) {
             s_[i] = FilteredSignal<T>{.x = u0[i]};
         }
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
     Matrix<3, 3, T>   Ad_{};
     ColVec<3, T>      Bd_{};
+    UpdateStatus      last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
     bool              valid_{false};
     FilteredSignal<T> s_[NS]{};
 };

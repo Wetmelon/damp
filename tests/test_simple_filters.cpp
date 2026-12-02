@@ -81,7 +81,7 @@ TEST_SUITE("Simple filters") {
     }
 
     TEST_CASE("the scalar complementary filter seeds to the measurement then blends") {
-        ComplementaryFilter<double, double> cf{0.5}; // tau = 0.5 s
+        ComplementaryFilter<double, double> cf{design::complementary({.tau = 0.5})}; // tau = 0.5 s
         const double                        dt = 0.01;
 
         // First call seeds to the measurement exactly.
@@ -103,7 +103,7 @@ TEST_SUITE("Simple filters") {
 
     TEST_CASE("the scalar complementary filter carries the rate alone through a reading that is not finite") {
         //! As the orientation filter skips the blend on an unusable accelerometer reading.
-        ComplementaryFilter<double, double> cf{0.5};
+        ComplementaryFilter<double, double> cf{design::complementary({.tau = 0.5})};
         cf.step(runtime_nan(), 1.0, 0.01); // nothing to seed from: still unseeded
         CHECK(cf.value() == 0.0);
         cf.step(1.0, 0.0, 0.01); // seeds
