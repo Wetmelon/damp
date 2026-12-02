@@ -7,8 +7,7 @@
  * @file foc_sil.cpp
  * @brief Host teaching plot: FOC current-loop PI vs I-P (calls foc_controller.hpp)
  *
- * Prefer motor/foc_switching for the product DiD path. This file is a host-only
- * contrast plot: electrical dq plant, no PWM edges.
+ * A host-only contrast plot: electrical dq plant, no PWM edges.
  *
  * Plot: examples/plots/motor/foc_current_loop.html, foc_id_iq.html
  */

@@ -34,8 +34,9 @@ namespace damp::design {
  * @brief The limits on a law's command u, per input: among design::state_feedback's,
  *        design::mpc's and every SISO design's options, a PLL's and a relay test's
  *
- * Not part of the cost: the weights are the same with or without them, so they are an option,
- * and left out the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
+ * Not part of an LQ law's cost: its gain is the same with or without them, so they are an
+ * option, and left out the inputs are unbounded. design::mpc's weights act on u scaled by this
+ * range, so there a limit retunes the loop (#255). An end left out is unbounded too, as a Bounds' is. The
  * ends are written flat, one entry per input, and the braces give the count and the scalar:
  * `InputLimits{.lower = {-12.0}, .upper = {12.0}}` for one input, `InputLimits{.lower = {0.0,
  * -1.0}, .upper = {40.0, 1.0}}` for two, `InputLimits{.upper = {40.0, 1.0}}` for two bounded above

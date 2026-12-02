@@ -2,7 +2,7 @@
 
 Compile-time controls for embedded C++. Header-only, C++20.
 
-v0.4.0 (alpha) · [CHANGELOG](CHANGELOG.md) · [Guide](docs/guide.md) · BSL-1.0 ([LICENSE](LICENSE))
+v0.4.0 (alpha) · [CHANGELOG](CHANGELOG.md) · [Guide](docs/guide.md) · [Design calls](docs/design_calls.md) · [Migrating from 0.3](docs/migrating_0.4.md) · BSL-1.0 ([LICENSE](LICENSE))
 
 `design::state_feedback` (and the rest) run at compile time or init. The MCU keeps a small
 runtime and calls `step` every tick. SIL uses that same object. Hardware variants
@@ -94,10 +94,10 @@ That is the design-is-deploy path. The deploy line chooses where the design runs
 | --------- | --------------- | -------------- | --------------- | --------- |
 | `constinit Law<result, float> law;` | In the compiler | Its nonzeros, constants of the type, in flash | Does not compile | Nonzero terms only |
 | `constinit Law<result, float>::Tunable law;` | In the compiler | Its nonzeros, members in RAM, `set_gains` within them | Does not compile | Nonzero terms only |
-| `constinit LQR law{result.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
+| `constinit Law<result, float>::Dense law{result.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
 | `LQR law{design::state_feedback(plant, Ts, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
 
-`Law<result, float>` is the default when the plant and the weights are known at build time. The design cannot slip to run time unnoticed: a template argument has to be a constant expression, so a result computed at run time does not compile there. `::Tunable` retunes a compile-time design at run time within its structure, the dense `LQR` row takes any redesign of the same shape, and the last row is for a plant measured or identified at start-up. More in [docs/guide.md](docs/guide.md#where-the-design-runs).
+`Law<result, float>` is the default when the plant and the weights are known at build time. The design cannot slip to run time unnoticed: a template argument has to be a constant expression, so a result computed at run time does not compile there. `::Tunable` retunes a compile-time design at run time within its structure, `::Dense` takes any redesign of the same shape, and the last row is for a plant measured or identified at start-up. More in [docs/guide.md](docs/guide.md#where-the-design-runs).
 
 PID, LQG, MPC, ESKF look the same: design result → runtime → `step`. Flagship (LQI + clamp + `back_calculate`): [`examples/control/lqi/`](examples/control/lqi/).
 

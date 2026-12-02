@@ -1075,13 +1075,13 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  * has @c Ts = Ts and @c G = I (Q_d is a full NX × NX covariance, so the process noise has NX
  * inputs), @c Q = Q_d and @c R = noise.measurement. It deploys as any other KalmanResult.
  *
- * @c noise.process is a density, like the weights of lqr(sys, Ts, w) are a cost integral, so
+ * @c noise.process is a density, like the weights of state_feedback(sys, Ts, w) are a cost integral, so
  * the same number means the same at any rate. @c noise.measurement is the variance of each
  * reading and is used as-is: log the sensor at rest and take the variance, or from a
  * datasheet σ² = ASD² × B with B the noise bandwidth of the configured sensor filter.
  * MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler; damp does not.
  *
- * Dispatch, as for lqr(sys, Ts, w):
+ * Dispatch, as for state_feedback(sys, Ts, w):
  *
  * | `sys.Ts` | `Ts` argument | Result |
  * | --- | --- | --- |

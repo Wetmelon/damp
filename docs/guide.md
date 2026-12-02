@@ -2,7 +2,8 @@
 
 Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENCE.md).
 Rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
-Compiler bugs: [known_issues.md](known_issues.md).
+Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
+From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
 model of it: command $`u`$ in, measurement $`y`$ (and often state $`x`$) out —
@@ -160,7 +161,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 
 ## Coming from MATLAB®
 
-Keep the plant as `StateSpace` (or `matlab::ss` / `tf`). Discretize with `discretize` or `matlab::c2d`. Design the law with `design::state_feedback` (`matlab::lqr` and `dlqr` give the bare gain, as MATLAB®'s do, which no runtime takes); deploy with `LQR law{res.as<float>()}` and `law.step(x)` — there is no `lsim` of a gain matrix on the MCU.
+Keep the plant as `StateSpace` (or `matlab::ss` / `tf`). Discretize with `discretize` or `matlab::c2d`. Design the law with `design::state_feedback` (`matlab::lqr` and `dlqr` give the bare gain, as MATLAB®'s do, which no runtime takes); deploy with `Law<kRes, float>` (designed at start-up, `LQR law{res.as<float>()}`) and `law.step(x)` — there is no `lsim` of a gain matrix on the MCU.
 
 `[K,S,e] = lqr(sys,Q,R)` is `design::state_feedback(sys, {.Q, .R})` (DARE if discrete; CARE if continuous, with no option, a gain for analysis that no runtime runs). Sampled-data (`lqrd`), the law for a continuous plant, is `design::state_feedback(sys, Ts, {.Q, .R})`.
 

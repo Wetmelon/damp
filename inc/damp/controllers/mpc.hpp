@@ -88,9 +88,11 @@
  *
  * Scaling. Per-channel scale factors are derived automatically from the
  * constraint ranges (max − min where both are finite, else 1) and applied
- * internally, so the QP conditioning does not depend on physical units and the
- * weights act on dimensionless signals — MATLAB®'s ScaleFactor semantics.
- * Disturbances are not rescaled (unit scale).
+ * internally, so the QP conditioning does not depend on physical units. The
+ * weights act on the scaled signals: Ru and RΔu on u divided by its InputLimits'
+ * range, Qy on an output divided by its OutputLimits' range. Adding a limit, even
+ * one that never binds, retunes the loop (#255). MATLAB®'s ScaleFactor defaults
+ * to 1 and is never derived from the limits. Disturbances are not rescaled (unit scale).
  *
  * Weighting a state that is not an output: add it as an extra
  * (unmeasured) output row in C and weight that row in Qy — the toolbox-standard
@@ -237,8 +239,9 @@ using ::damp::detail::MPCTerminal;
  * @struct MPCWeights
  * @brief Cost weights for mpc()
  *
- * Weights act on the internally scaled (dimensionless) signals, so they are
- * unit-free once constraint ranges are given — MATLAB®'s ScaleFactor semantics.
+ * Weights act on the internally scaled signals: each channel divided by the range of its
+ * limits (InputLimits, OutputLimits), or by 1 without one. Adding a limit, even one that never
+ * binds, retunes the loop (#255).
  *
  * Their time base is the plant's. On a discrete plant they are per prediction step: Qy on each
  * sampled output, RΔu on each move, Ru on each move's input. From a continuous plant
@@ -2392,7 +2395,7 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  *
  * The QP on design::mpc(discretize(plant, Ts), …)'s model, the options as there, with the cost
  * in continuous time: the weights are per second, like those of the sampled-data LQ designs
- * (lqr(plant, Ts, …)). Qy weights the output error integrated over each period, exactly under
+ * (state_feedback(plant, Ts, …)). Qy weights the output error integrated over each period, exactly under
  * the held input (Van Loan, with every cross term between the state, the input, the
  * disturbance and the reference), a TerminalWeight's the last period's, Ru the input's deviation
  * integrated over the period, and RΔu the input rate Δu/Ts: a move costs Δuᵀ·RΔu·Δu / Ts. A
@@ -2409,7 +2412,7 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  * @tparam NP     Prediction horizon (steps)
  * @tparam NC     Control horizon (moves, NC ≤ NP; NC = NP with an InvariantSet)
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
- * @see lqr(plant, Ts, …) for the same discretization of an LQ cost
+ * @see state_feedback(plant, Ts, …) for the same discretization of an LQ cost
  *
  * @param plant    Continuous-time plant (Ts = 0)
  * @param Ts       Control period [s]
@@ -3313,7 +3316,6 @@ private:
         }
     }
 
-    /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
     /** @brief d̂'s box @p lim, where held (built, then moved in: see StateFeedbackCore::set_limits). */
     constexpr void take_disturbance_limits(const Bounds<NDE, T>& lim) {
         if constexpr (kDisturbanceLimit) {
@@ -3323,6 +3325,7 @@ private:
         }
     }
 
+    /** @brief The command @p u, the input applied until a back_calculate says otherwise. */
     [[nodiscard]] constexpr ColVec<NU, T> record(const ColVec<NU, T>& u) {
         applied_.emit(u);
         return u;

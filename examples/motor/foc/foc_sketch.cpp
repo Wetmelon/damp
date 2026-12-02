@@ -7,7 +7,7 @@
  * @file foc_sketch.cpp
  * @brief FOC current-loop — thin smoke sketch (host teaching demo)
  *
- * Prefer foc_switching for product DiD. This sketch only smokes FOController::current_controller.
+ * This sketch only smokes FOController::current_controller.
  * Full PI vs I-P plots: foc_sil.cpp.
  */
 
