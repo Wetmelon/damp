@@ -8,7 +8,13 @@
 #include <limits>
 
 #include "damp/backend.hpp"
+#include "damp/design/input_limits.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/dob.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/discretization.hpp"
+#include "damp/systems/state_space.hpp"
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"

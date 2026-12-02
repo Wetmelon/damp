@@ -14,8 +14,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/anti_windup.hpp"
-#include "damp/controllers/detail/siso_command.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"

@@ -13,6 +13,7 @@
 #include "damp/design/qp.hpp"
 #include "damp/design/state_limits.hpp"
 #include "damp/estimation/mhe.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/matrix_traits.hpp"
 #include "damp/systems/state_space.hpp"

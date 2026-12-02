@@ -13,7 +13,6 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"

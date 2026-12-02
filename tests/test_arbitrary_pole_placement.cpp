@@ -10,6 +10,7 @@
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/svd.hpp"
 #include "damp/systems/state_space.hpp"

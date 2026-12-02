@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/toolbox/lookup.hpp"
 

@@ -23,6 +23,7 @@
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/kalman.hpp"
+#include "damp/filters/fir.hpp"
 #include "damp/filters/pade.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/matlab.hpp"

@@ -9,6 +9,7 @@
 
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp"
+#include "damp/design/status.hpp"
 #include "damp/math/transforms.hpp"
 #include "damp/motor/foc.hpp"
 #include "damp/motor/spm.hpp"

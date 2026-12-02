@@ -11,7 +11,6 @@
 // without the option and told with back_calculate.
 
 #include <cstddef>
-#include <initializer_list>
 
 #include "damp/backend.hpp"
 #include "damp/controllers/lqr.hpp"
@@ -20,7 +19,6 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/pid_design.hpp"
-#include "damp/design/qp.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"

@@ -10,7 +10,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"

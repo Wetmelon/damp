@@ -13,6 +13,7 @@
 #include "damp/concepts.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/eso.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"

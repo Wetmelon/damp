@@ -8,6 +8,8 @@
 #include <numbers>
 
 #include "damp/backend.hpp"
+#include "damp/design/input_limits.hpp"
+#include "damp/design/status.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/math/math.hpp"
 #include "damp/math/transforms.hpp"

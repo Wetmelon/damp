@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <numbers>
 
+#include "damp/design/status.hpp"
 #include "damp/estimation/rls.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/matrix/colvec.hpp"

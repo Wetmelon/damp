@@ -31,6 +31,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_mechanization.hpp"

@@ -10,10 +10,13 @@
 #include <numbers>
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
 #include "damp/encoder/axis_position.hpp"
 #include "damp/encoder/quadrature.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/encoder/unwrap.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/split_real.hpp"
 #include "damp/matrix/colvec.hpp"
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS

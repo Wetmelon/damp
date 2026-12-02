@@ -22,7 +22,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
-#include "damp/design/status.hpp"
 #include "damp/estimation/detail/continuous_noise.hpp"
 #include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/kalman.hpp" // IWYU pragma: export

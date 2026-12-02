@@ -14,11 +14,13 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/smith_predictor.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/filters/delay.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"

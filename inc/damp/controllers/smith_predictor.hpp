@@ -71,7 +71,7 @@
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
-#include "damp/controllers/detail/siso_command.hpp"
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
 #include "damp/controllers/detail/smith_model.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/controllers/pid.hpp"

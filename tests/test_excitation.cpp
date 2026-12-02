@@ -10,6 +10,7 @@
 #include <numbers>
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/excitation.hpp"
 #include "nonfinite.hpp"
 

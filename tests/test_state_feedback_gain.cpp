@@ -14,7 +14,6 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
-#include "damp/controllers/law.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"

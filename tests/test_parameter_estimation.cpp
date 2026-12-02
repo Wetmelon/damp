@@ -6,7 +6,9 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/parameter_estimation.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "nonfinite.hpp"

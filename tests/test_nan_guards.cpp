@@ -33,6 +33,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/model_reduction.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/qp.hpp"

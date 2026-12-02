@@ -20,8 +20,8 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/adrc_gains.hpp"
-#include "damp/controllers/detail/siso_command.hpp"
-#include "damp/controllers/law.hpp" // IWYU pragma: export
+#include "damp/controllers/detail/siso_command.hpp" // IWYU pragma: export (limits() returns its limits types)
+#include "damp/controllers/law.hpp"                 // IWYU pragma: export
 #include "damp/design/detail/siso_input_limits.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"

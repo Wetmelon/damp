@@ -4,7 +4,11 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 
+#include "damp/backend.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
 #include "damp/estimation/rls.hpp"
+#include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"

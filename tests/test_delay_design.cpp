@@ -34,6 +34,7 @@
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
 #include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/functions.hpp"
 #include "damp/matrix/matrix.hpp"
