@@ -391,6 +391,10 @@ A u outside the input limits is one the law cannot emit: an LQ law hands over fr
 
 Readings, references and reported inputs are the application's to check, with `damp::isfinite` (on the bits, so it holds under `-ffast-math`): what to do when a sensor fails, stop, hold or switch to a backup, is the application's call. A NaN or ±Inf that reaches a law stays in its memory until that is reset: `reset()` clears the integrators, a filter restarts with `estimator.reset(x0)`, and `law = decltype(law){}` starts the whole law over.
 
+Check the readings, not the command. Under `-ffast-math` a clamp turns a NaN command into one of its limits, so a test on u right before the PWM write never fires while the law's memory holds the NaN. A filter's update skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` says `refused`.
+
 ## Add the library
 
 Headers only: `-I path/to/inc` and `#include "damp/control.hpp"`. CMake: link `wetmelon::damp` (FetchContent or `find_package`). Host analysis: `damp/workbench.hpp`.
+
+Flags: `-O3 -ffast-math -fno-associative-math -fno-reciprocal-math` keeps everything `-ffast-math` gives a Damp tick. The PID, PI and LQG ticks compile to the same instruction count with or without the last two flags on Cortex-M4F and M7, with g++ and Clang. What helps is `-ffinite-math-only` and `-fno-signed-zeros`, which let a clamp become `vminnm`/`vmaxnm`, and contraction into fused multiply-adds. Reassociation lets g++ carry two copies of a value through an inlined loop, each summed in its own order. Damp fences its filters' estimates against that ([#183](https://github.com/Wetmelon/damp/issues/183)), but nothing fences your own loops.
