@@ -232,8 +232,8 @@ consteval bool check_integral_alone() {
  *        design::mpc, so a law's pack fits its target. The model features (a disturbance model,
  *        TrackedOutputs, MeasuredDisturbance, the delays) make the target, and so does an
  *        IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a measured d;
- *        the rest (a filter spec, the limits, DemandLimit, Handover, an MPC's terminal option and
- *        QP budget) leave it as it is and are ignored.
+ *        the rest (a filter spec, the limits, DemandLimit, Handover, InnovationRecord, an MPC's
+ *        terminal option and QP budget) leave it as it is and are ignored.
  */
 using steady_state_target_options = option_set<
     kind::InputDelay,
@@ -253,7 +253,8 @@ using steady_state_target_options = option_set<
     kind::OutputLimits,
     kind::StateLimits,
     kind::Terminal,
-    kind::QPIterations>;
+    kind::QPIterations,
+    kind::InnovationRecord>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}·d]

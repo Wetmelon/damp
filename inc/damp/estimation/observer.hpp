@@ -307,7 +307,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return ObserverResult<NX, NU, NY, T, 0, 0, 0, spec_kind_t<Filter>>{}; // the message says why: nothing further
     } else {
         const auto kf = filter_design<D>(noise_model(sys), Ts, filter, option<kind::Disturbance>(NoDisturbance{}, opts...), delay);
-        return measured_filter<D>(kf, sys, Ts, measured, delay);
+        return recording_innovation<Opts...>(measured_filter<D>(kf, sys, Ts, measured, delay));
     }
 }
 
@@ -398,6 +398,8 @@ consteval void check_one_filter() {
  *   not_detectable (a noise) or not_placeable (poles).
  * - MeasuredDisturbance{.Bd}: a disturbance read each tick, a known input after u: the model's B is
  *   [B, B_d] and D is [D, 0], the gain the same without it. Predict with [u; d].
+ * - InnovationRecord{}: the runtime keeps its last innovation for innovation(); without it a
+ *   `constexpr` design's Law and ::Tunable hold none (InnovationRecord).
  *
  * The result is the ObserverResult of the spec's kind on the filter's model, so
  * `FixedGainObserver obs{res}` and `Law<kRes, T>` deploy any of them; `Law<kRes, T>::Recursive`,
@@ -474,6 +476,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *   the reading as it arrives. Placed, their error poles are at 0 with the rest: with several
  *   readings a pole is placed at most NY times, so two or more delay states per reading are
  *   refused with not_placeable.
+ * - InnovationRecord{}: as on the discrete form.
  *
  * @code
  * constexpr auto kf = design::observer(plant, 0.01, {.process = Qc, .measurement = 1e-4}, InputDelay<3>{0.022});

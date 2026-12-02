@@ -140,7 +140,7 @@ struct LqMatrices {
             return T{0};
         }
     }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
-    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);            ///< The box on one tick's move at T_s (empty without an InputRateLimits)
+    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts); ///< The box on one tick's move at T_s (empty without an InputRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);

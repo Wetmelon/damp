@@ -135,7 +135,7 @@ the repo root.
   Kalman kind, the only one with Q, R and P, and with a `Law<kRes, T>::Recursive`); the rest is a
   trailing pack recognized by type (`design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`,
   `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`,
-  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, …),
+  `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, `InnovationRecord`, an RLS's `ParameterLimits` and `InitialEstimate`, …),
   at most one of each kind, in any order, refused at compile time otherwise. What the gain does not depend on is an
   option, not a weight: the limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and
   `InputRateLimits{.lower, .upper}` in both families (an LQ law clamps its command and its move, an MPC's QP carries

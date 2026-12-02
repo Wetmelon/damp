@@ -1158,8 +1158,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kOfCapped}) == 4688);
         CHECK(sizeof(Law<kMpc, float>::Tunable) == 1360);
         CHECK(sizeof(Law<kCapped, float>::Tunable) == 2840);
-        CHECK(sizeof(Law<kOf, float>) == 1496);
-        CHECK(sizeof(Law<kOfCapped, float>) == 2320);
+        CHECK(sizeof(Law<kOf, float>) == 1488); // no innovation without an InnovationRecord
+        CHECK(sizeof(Law<kOfCapped, float>) == 2312);
 
         CHECK(sizeof(MPC{kFree.as<float>()}) == 1056);
         CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2536);
@@ -1171,8 +1171,8 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
         CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4024);
         CHECK(sizeof(Law<kFree, float>::Tunable) == 1056);
         CHECK(sizeof(Law<kFreeCapped, float>::Tunable) == 2536);
-        CHECK(sizeof(Law<kFreeOf, float>) == 1160);
-        CHECK(sizeof(Law<kFreeOfCapped, float>) == 1984);
+        CHECK(sizeof(Law<kFreeOf, float>) == 1152);
+        CHECK(sizeof(Law<kFreeOfCapped, float>) == 1976);
     }
     static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
 }

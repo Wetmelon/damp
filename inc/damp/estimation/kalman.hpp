@@ -227,6 +227,24 @@ using ::damp::detail::plant_noise;
 } // namespace detail
 
 /**
+ * @struct InnovationRecord
+ * @brief A filter's runtime keeps its last innovation y − C x̂ − D u for innovation() to read:
+ *        among the options of design::observer (design::kalman), and of design::state_feedback
+ *        and design::mpc with a filter
+ *
+ * The tick uses the innovation for its correction and nothing after, so without this option a
+ * `constexpr` design's Law<kRes, T> and ::Tunable hold none (NY scalars less) and innovation() does
+ * not compile on them. ::Dense, which any design of the shape fits, and so a design made at
+ * start-up, keeps it whatever the options. Ask for it where something reads the innovation: a
+ * residual test of the readings, or a log of them against the model.
+ *
+ * `design::kalman(plant, Ts, noise, design::InnovationRecord{})`.
+ */
+struct InnovationRecord {
+    using option_kind = kind::InnovationRecord; ///< Its kind of design option
+};
+
+/**
  * @struct ObserverResult
  * @brief A filter design: its model, the innovation gain M and the predictor gain L = A M, the
  *        error poles, and for a Kalman gain the noise and the steady-state covariance
@@ -245,6 +263,7 @@ using ::damp::detail::plant_noise;
  * | e | error poles eig((I − M C) A), the current form's, the same as eig(A − L C) | | every |
  * | Q, R | the noise on the inputs of G and of H, per step | | Kalman |
  * | P | a priori error covariance P[k\|k−1], the filter DARE's solution | kalman's P | Kalman |
+ * | innovation_record | the runtime keeps its last innovation (InnovationRecord) | | every |
  *
  * FixedGainObserver runs M in the current form (`FixedGainObserver obs{res}`, `Law<kRes, T>`), any
  * kind; KalmanFilter starts from P and propagates it with Q and R, so it runs the Kalman kind only
@@ -280,6 +299,7 @@ struct [[nodiscard]] ObserverResult {
     Matrix<NX, NY, T>                  M{};                                 ///< Innovation gain (MATLAB®'s Mx): the current-form gain
     [[no_unique_address]] Covariance   P{};                                 ///< A priori error covariance, steady-state (the Kalman kind)
     damp::array<damp::complex<T>, NX>  e{};                                 ///< Error poles eig((I − M C) A), z-plane (zero on a refused design)
+    bool                               innovation_record{false};            ///< The runtime keeps its last innovation for innovation() (InnovationRecord); a `constexpr` design's Law holds none without it
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -302,7 +322,15 @@ struct [[nodiscard]] ObserverResult {
     /** @brief The same design in the scalar @p U: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
-        as_t<U> out{.sys = sys.template as<U>(), .L = L.template as<U>(), .M = M.template as<U>(), .e = array_as<damp::complex<U>>(e), .success = success, .status = status};
+        as_t<U> out{
+            .sys = sys.template as<U>(),
+            .L = L.template as<U>(),
+            .M = M.template as<U>(),
+            .e = array_as<damp::complex<U>>(e),
+            .innovation_record = innovation_record,
+            .success = success,
+            .status = status,
+        };
         if constexpr (kKalman) {
             out.Q = Q.template as<U>();
             out.R = R.template as<U>();
@@ -628,7 +656,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 /** @brief A plain design result as the result of a design with options: its ND. */
 template<size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr KalmanResult<NX, NU, NY, T, NW, NV, ND> with_disturbance_states(const KalmanResult<NX, NU, NY, T, NW, NV>& result) {
-    return KalmanResult<NX, NU, NY, T, NW, NV, ND>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.success, result.status};
+    return KalmanResult<NX, NU, NY, T, NW, NV, ND>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.innovation_record, result.success, result.status};
 }
 
 /** @brief A filter design with the channel @p Bm of NM > 0 measured inputs after u (with_measured_inputs): B and D widened, the gain kept. */
@@ -637,7 +665,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const damp::optional<Matrix<NXE, NM, T>>&              Bm
 ) {
-    ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> out{.Q = result.Q, .R = result.R, .L = result.L, .M = result.M, .P = result.P, .e = result.e, .success = result.success, .status = result.status};
+    ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> out{.Q = result.Q, .R = result.R, .L = result.L, .M = result.M, .P = result.P, .e = result.e, .innovation_record = result.innovation_record, .success = result.success, .status = result.status};
     out.sys = StateSpace<NX, NU + NM, NY, T, NW, NV>{.A = result.sys.A, .C = result.sys.C, .G = result.sys.G, .H = result.sys.H, .Ts = result.sys.Ts};
     out.sys.B.template block<NX, NU>(0, 0) = result.sys.B;
     out.sys.D.template block<NY, NU>(0, 0) = result.sys.D;
@@ -805,10 +833,17 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
- *        MeasuredDisturbance, an InputDelay, an OutputDelay. A gain spec among them is refused
- *        with check_filter_options' own message.
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay, an InnovationRecord. A gain spec among
+ *        them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord>;
+
+/** @brief @p res, its runtime keeping its last innovation where @p Opts hold an InnovationRecord. */
+template<typename... Opts, typename R>
+[[nodiscard]] constexpr R recording_innovation(R res) {
+    res.innovation_record = option_count<kind::InnovationRecord, Opts...> > 0;
+    return res;
+}
 
 /** @brief The options design::kalman takes after its noise: design::observer's, as it is design::observer with a KalmanNoise. */
 using kalman_options = observer_options;
@@ -925,9 +960,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
     } else if constexpr (DisturbanceSpec<Disturbance>) {
         const auto kf = kalman_design<D>(noise_model(sys), Ts, noise, the<kind::Disturbance>(opts...), delay);
-        return measured_filter<D>(kf, sys, Ts, measured, delay);
+        return recording_innovation<Opts...>(measured_filter<D>(kf, sys, Ts, measured, delay));
     } else {
-        return measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay);
+        return recording_innovation<Opts...>(measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay));
     }
 }
 

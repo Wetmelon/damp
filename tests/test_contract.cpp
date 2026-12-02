@@ -695,6 +695,7 @@ inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, {.Q 
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, {0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
+inline constexpr auto kRecordedSpring = design::observer(kSpring, {0.9, 0.92}, design::InnovationRecord{}); // its Law keeps the last innovation
 inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
 
@@ -944,8 +945,8 @@ TEST_SUITE("Runtime contract") {
         const T nan = damp::test::runtime_nan<T>();
         const T inf = damp::test::runtime_inf<T>();
 
-        typename Law<kPlacedSpring, T>::Tunable observer;
-        typename Law<kEsoChain, T>::Tunable     eso;
+        typename Law<kRecordedSpring, T>::Tunable observer;
+        typename Law<kEsoChain, T>::Tunable       eso;
         for (int k = 0; k < 20; ++k) {
             observer.predict(C1{matrix_second<T>(k)});
             observer.update(C1{matrix_reading<T>(k)});

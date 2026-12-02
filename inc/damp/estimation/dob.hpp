@@ -889,14 +889,14 @@ private:
 
     static constexpr size_t NQ = NQd - 1; ///< Q's first-order sections
 
-    detail::IirDF2<NAn, NBn, T>                                 inverse_{};     ///< Pn⁻¹ = An/Bn on the measurement
-    damp::array<T, NQ>                                          q_{};           ///< Each of Q's sections' state, the last one d̂ before its clamp
-    T                                                           q_step_{T{0}};  ///< 1 − p, each section's step
-    T                                                           d_hat_{T{0}};
-    T                                                           u_prev_{T{0}};
-    design::DOBLimits<T>                                        limits_{};
-    UpdateStatus                                                last_status_{UpdateStatus::ok}; ///< What the last step did with its measurement
-    bool                                                        valid_{false};
+    detail::IirDF2<NAn, NBn, T> inverse_{};    ///< Pn⁻¹ = An/Bn on the measurement
+    damp::array<T, NQ>          q_{};          ///< Each of Q's sections' state, the last one d̂ before its clamp
+    T                           q_step_{T{0}}; ///< 1 − p, each section's step
+    T                           d_hat_{T{0}};
+    T                           u_prev_{T{0}};
+    design::DOBLimits<T>        limits_{};
+    UpdateStatus                last_status_{UpdateStatus::ok}; ///< What the last step did with its measurement
+    bool                        valid_{false};
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */

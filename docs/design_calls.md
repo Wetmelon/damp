@@ -138,12 +138,13 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `StateLimits` |  | ✓ | ✓ |
 | `DareCost`, `InvariantSet` or `TerminalWeight` |  | ✓ | ✓ |
 | `QPIterations` |  | ✓ | ✓ |
+| `InnovationRecord` | ✓ | ✓ | ✓ |
 <!-- /option-matrix -->
 
 - Positional, never options: `state_feedback`'s weights (`LQRWeights`, `Poles` or `Gain`) and `mpc`'s `MPCWeights`.
 - A disturbance model on `state_feedback` and `mpc` needs a filter (`KalmanNoise`, `ObserverPoles` or `ObserverGain`).
-- `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack fits its target and gives the target the law holds. An `IntegralAction` is read: an LQI's target under a `MeasuredDisturbance` holds the outputs it integrates at 0. The rest leave the target as it is and are ignored: a filter spec, the limits, `DemandLimit`, `Handover`, the terminal option and `QPIterations` (a limit bounds the command or the plan about the target, not the target).
-- The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` on `state_feedback` and `mpc` needs a filter.
+- `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack fits its target and gives the target the law holds. An `IntegralAction` is read: an LQI's target under a `MeasuredDisturbance` holds the outputs it integrates at 0. The rest leave the target as it is and are ignored: a filter spec, the limits, `DemandLimit`, `Handover`, `InnovationRecord`, the terminal option and `QPIterations` (a limit bounds the command or the plan about the target, not the target).
+- The delays are options of the `(plant, Ts, …)` form only. `OutputDelay` and `InnovationRecord` on `state_feedback` and `mpc` need a filter.
 - `mpc` refuses a `Handover` with a message of its own: an MPC hands over from the input `track()` holds.
 
 ### Model inverses
@@ -175,6 +176,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |
 | `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  | ✓ |  |
 | `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InnovationRecord` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  | ✓ |  |
 | `OperatingPoint` |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  | ✓ |
@@ -217,6 +219,7 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `InvariantSet<NT_max, T>` | same | `T target_margin` (0.05) | NT_max ≥ 1 (compile): the room for the set's rows. 0 < margin < 1, else `invalid_parameter` |
 | `QPIterations` | [design/qp.hpp](../inc/damp/design/qp.hpp) | `size_t budget` (0) | 0 (also `QPIterations{}`): `invalid_parameter` |
 | `RecursiveArrival` | [estimation/mhe.hpp](../inc/damp/estimation/mhe.hpp) | none | Kind `kind::ArrivalCost` |
+| `InnovationRecord` | [estimation/kalman.hpp](../inc/damp/estimation/kalman.hpp) | none | A filter's `constexpr` `Law` and `::Tunable` keep its last innovation for `innovation()`, which without it they hold none of and do not compile; `::Dense` always keeps it. On `state_feedback` and `mpc`, with a filter only (compile) |
 | `DerivativeFilter<T>` | [design/pid_design.hpp](../inc/damp/design/pid_design.hpp) | `T Tf` (0: unfiltered) [s] | Finite ≥ 0, else `invalid_parameter` |
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
@@ -1011,6 +1014,7 @@ Accepted kinds: the [estimators matrix](#estimators). A spec (`KalmanNoise`, `Ob
 | `OutputDelay<M>{θ}` | M delay states per output; each late reading's noise exact; placed, their poles at 0 | `Ts` form (compile); θ → `invalid_parameter`; placed with two or more delay states per reading on several readings → `not_placeable` |
 | Disturbance model option | A filter on [x; d]; Q = blkdiag(process, disturbance) (Van Loan on the `Ts` form) | ND ≤ NY (compile); a noise: rank [A − I, B_d; C, C_d] < NX + ND → `not_detectable`; poles: `not_placeable` |
 | `MeasuredDisturbance{.Bd}` | d a known input after u: B = [B, B_d]; the gain the same | Bd not finite → `bad_weights` |
+| `InnovationRecord{}` | The runtime keeps its last innovation for `innovation()`: a `constexpr` design's `Law` and `::Tunable` hold none without it | |
 
 #### Output
 
@@ -1021,6 +1025,7 @@ Accepted kinds: the [estimators matrix](#estimators). A spec (`KalmanNoise`, `Ob
 | `sys` | `StateSpace` | The filter's model | every |
 | `L`, `M` | `Matrix<NX, NY, T>` | Predictor gain A·M, innovation gain | every |
 | `e` | `array<complex<T>, NX>` | Error poles eig((I − MC)A), z-plane | every |
+| `innovation_record` | `bool` | The runtime keeps its last innovation (`InnovationRecord`) | every |
 | `Q`, `R` | `Matrix` | The noise on the inputs of G and H, per step | Kalman (an empty slot otherwise) |
 | `P` | `Matrix<NX, NX, T>` | The a priori steady-state covariance P[k\|k−1] | Kalman (an empty slot otherwise) |
 | `success`, `status` | | Plus `operator bool`, `.as<U>()`, `is_stable()`, the constant `kKalman` | every |
@@ -1029,7 +1034,7 @@ Accepted kinds: the [estimators matrix](#estimators). A spec (`KalmanNoise`, `Ob
 
 #### Runtime
 
-- `FixedGainObserver<NX, NU, NY, T = float, ND = 0, Store>`, any kind: `predict(u)`, `update(y)`, `update(y, u)`, `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `innovation()`, `model()`, `gain()`, `at_command()`, `last_status()` (a reading not finite, or an observer not `valid()`, refused: the estimate stays where predict left it); `anchor(x_t, u_t, …)` (ND > 0); `set_state`, `set_gain(M)`, `set_gains(res)` (a redesign of any kind of the same shape), `limit_disturbance(b)`, `reset()`, `reset(x0, d0)`, `valid()`.
+- `FixedGainObserver<NX, NU, NY, T = float, ND = 0, Store>`, any kind: `predict(u)`, `update(y)`, `update(y, u)`, `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `innovation()` (on a `constexpr` design's `Law` and `::Tunable`, with an `InnovationRecord` only), `model()`, `gain()`, `at_command()`, `last_status()` (a reading not finite, or an observer not `valid()`, refused: the estimate stays where predict left it); `anchor(x_t, u_t, …)` (ND > 0); `set_state`, `set_gain(M)`, `set_gains(res)` (a redesign of any kind of the same shape), `limit_disturbance(b)`, `reset()`, `reset(x0, d0)`, `valid()`.
 - `KalmanFilter<NX, NU, NY, T = float, NW, NV, ND = 0, Store>`, the Kalman kind: the recursive, square-root filter, P from the design's P∞. `predict(u)`, `[[nodiscard]] bool update(y)` (and with C, D, R per call, or a `PatternMatrix`), `step(y, u)`; `state()`, `state_estimate()`, `disturbance_estimate()`, `covariance()`, `covariance_factor()`, `last_status()`, `set_state`, `reset()`, `reset(x0, P0)`, `valid()`. Also built from a model and a `KalmanNoise` directly.
 
 `Law<kRes, T>` of a `constexpr` design, any kind: `FixedGainObserver` holding the model's and the gain's nonzeros as constants of the type; `::Tunable` the same pattern as members, retuned with `set_gains(res)` or `set_gain(M)` (bool, false and nothing changed outside the pattern); `::Dense` with dense members. `::Recursive` is the `KalmanFilter` on constants for the Kalman kind (default-constructible only, starting at x̂ = 0, P = P∞), the same under every spelling; for a placed or given gain it names a type that does not compile where it is used, and says why. `requires { typename Law<kRes, T>::Recursive; }` is true for every kind: test `decltype(kRes)::kKalman` instead. `gain()` and `model()` return by value.

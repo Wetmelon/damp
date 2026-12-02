@@ -45,14 +45,14 @@ struct IntegralAction {
     using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, OffSlot::held_y>;
     using Step = maybe<HeldStep, T, OffSlot::integrator_step>; ///< The per-sample gain, where held
 
-    ColVec<NI, T>                      xi{};     ///< Integral of the tracking error
-    [[no_unique_address]] CiMatrix     Ci{};     ///< Integrated outputs: e = r − Ci·(measurement)
-    [[no_unique_address]] CiuMatrix    Ci_u{};   ///< Ci·D: the integrated outputs' feedthrough of the input
+    ColVec<NI, T>                      xi{};                          ///< Integral of the tracking error
+    [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = r − Ci·(measurement)
+    [[no_unique_address]] CiuMatrix    Ci_u{};                        ///< Ci·D: the integrated outputs' feedthrough of the input
     [[no_unique_address]] Step         step{held_or_off<Step>(T{1})}; ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); none on a `constexpr` design's Law, whose is the type's
-    ColVec<NI, T>                      e{};      ///< Error held from control for the next predict, before the input's feedthrough
-    [[no_unique_address]] HeldY        y{};      ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                      asked{};  ///< The law's last command before its limits: what the applied input is compared with
-    [[no_unique_address]] UnwindMatrix unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
+    ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough
+    [[no_unique_address]] HeldY        y{};                           ///< Measurement from the last update (with an estimator)
+    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits: what the applied input is compared with
+    [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
 };
 
 /**
@@ -273,7 +273,7 @@ struct StateFeedbackCore {
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
     using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
     using InputLim = detail::maybe<Store::input_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::input_limit>;                             ///< The box on u, where held as a member
-    using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_time>; ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
+    using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
     using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>; ///< The move limit, where held as a member
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;          ///< The base of the move limit where no record keeps it
