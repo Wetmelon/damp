@@ -43,9 +43,10 @@ struct RunLog {
     double              final_iq = 0.0;           // iq at end (post-disturbance recovery)
 };
 
-// Run the full scenario with proportional setpoint weight b (1 = PI, 0 = I-P).
+// Run the full scenario with proportional setpoint weight b (1 = PI, 0 = I-P): the same gains, b moves the zero.
 RunLog run(T b) {
-    FOController<T> foc = {Ldq, Rs, lambda_pm, bw, b};
+    const design::SetpointWeights<T> w{.b = b};
+    FOController<T>                  foc{Ldq, Rs, lambda_pm, current_loop_pi(Ldq.d, Rs, bw, Ts, w), current_loop_pi(Ldq.q, Rs, bw, Ts, w)};
 
     DirectQuadrature<T> Idq{0.0, 0.0};
     RunLog              log;
@@ -112,7 +113,7 @@ int main() {
     fmt::print("  I-P (b=0) | {:14.3f} | {:13.1f} | {:14.3f} | {:11.3f}\n", ip.rise_ms, ip.overshoot_pct, ip.peak_vmag, ip.final_iq);
     fmt::print("\n  Vmax = {:.2f} V — PI peaks higher into the voltage circle; both reject the\n", Vmax);
     fmt::print("  {:.0f} V disturbance to the same steady iq (identical poles / rejection).\n", vq_dist);
-    // tune's PI zero cancels the R/L pole: the PI's step is ω/(s + ω), the I-P's ω·a/((s + a)(s + ω)), a = R/L.
+    // current_loop_pi's PI zero cancels the R/L pole: the PI's step is ω/(s + ω), the I-P's ω·a/((s + a)(s + ω)), a = R/L.
     const T a = Rs / Ls;
     const T rise_pi = std::log(50.0) / bw;                 // 98% of a first-order step at ω
     const T rise_ip = -std::log(0.02 * (bw - a) / bw) / a; // 98% of the two-pole step, its slow pole a dominant
