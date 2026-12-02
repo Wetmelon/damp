@@ -155,8 +155,11 @@ template<typename T, typename... Opts>
             return design::pid(pi, Ts, aw, InputLimits<1, T>{.lower = {-deviation}, .upper = {deviation}});
         }
     }();
+    if (!loop.success) {
+        return detail::refused<Result>(loop.status); // the loop filter's (an InputLimits that is not a box): empty, as every refusal
+    }
     Result out{.gains = spec, .nominal_frequency = f_nom, .Ts = Ts, .loop_filter = loop};
-    return detail::set_status(out, loop.status);
+    return detail::set_status(out, DesignStatus::ok);
 }
 
 } // namespace design
