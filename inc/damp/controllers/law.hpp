@@ -116,12 +116,17 @@ namespace damp {
  * leaves them at 0. On the Law the gains, T_s, the coefficients the tick computes from them and the
  * limits fold into it.
  *
+ * The other families, the ESKFs and INS, RLS, the orientation filters, the DOBs, the PLLs, the
+ * encoder tracker and the relay test, have no Law: each deploys as its runtime built from the
+ * result (`EncoderTracker<float> tracker{kRes.as<float>()};`), and a Law of one does not compile
+ * and says so.
+ *
  * @tparam Res The design result
  * @tparam T   The runtime scalar
  */
 template<const auto& Res, typename T>
 struct Law {
-    static_assert(sizeof(T) == 0, "Law<res, T>: res is not a design result a law is built from; include its runtime's header (controllers/state_feedback_runtime.hpp or lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp, oflqg.hpp, mpc.hpp, adrc.hpp, pid.hpp, pr.hpp, lead_lag.hpp, repetitive.hpp, smc.hpp, stsmc.hpp, esc.hpp, smith_predictor.hpp, estimation/fixed_gain_observer.hpp, estimation/eso.hpp, estimation/mhe.hpp, design/model_inverse.hpp)");
+    static_assert(sizeof(T) == 0, "Law<kRes, T>: kRes is not a design with a Law. An ESKF's, INS's, RLS's, orientation filter's, DOB's, PLL's, encoder tracker's or relay test's deploys as its runtime built from the result: EncoderTracker<float> tracker{kRes.as<float>()};. A law's or a filter's design has a Law with its runtime's header, which damp/control.hpp includes.");
 };
 
 } // namespace damp

@@ -610,7 +610,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::eso_runtime<Res, 
     using Tunable = detail::TunableLaw<Res, typename detail::eso_runtime<Res, T>::masked>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::eso_runtime<Res, T>::type;                                       ///< The ESO on dense members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
 
     using detail::ConstantLaw<Res, typename detail::eso_runtime<Res, T>::on_constants>::operator=;
 };

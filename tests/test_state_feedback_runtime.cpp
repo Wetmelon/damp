@@ -107,19 +107,29 @@ using LoadDelay = FixedGainObserver<4, 1, 1, double, 1>;    // on [x; v(k−1); 
 using LoadMeasured = FixedGainObserver<3, 2, 1, double, 1>; // on [x; d], the measured d after u
 using Held = detail::HeldGains;
 
-// Whether a name deduces a law from a design: the alias refuses another kind's at deduction.
+/// Whether a law refuses the design it is built from: an alias's of another kind's design, its store detail::LQKindRefused.
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store, size_t NID, size_t NM, size_t NDU, bool HO>
+constexpr bool refuses(const StateFeedback<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>* /*law*/) {
+    return requires { Store::lq_kind_refused; };
+}
+
+/// Whether the law @p L deduced runs its design: one an alias deduced from another kind's design refuses it where it is built, in words.
+template<typename L>
+concept runs = !refuses(static_cast<L*>(nullptr));
+
+// Whether a name runs a design: an alias deduces from another kind's design a law that refuses it.
 template<typename R>
-concept feedback_takes = requires { StateFeedback{std::declval<const R&>()}; };
+concept feedback_takes = requires { StateFeedback{std::declval<const R&>()}; } && runs<decltype(StateFeedback{std::declval<const R&>()})>;
 template<typename R>
-concept lqr_takes = requires { LQR{std::declval<const R&>()}; };
+concept lqr_takes = requires { LQR{std::declval<const R&>()}; } && runs<decltype(LQR{std::declval<const R&>()})>;
 template<typename R>
-concept lqi_takes = requires { LQI{std::declval<const R&>()}; };
+concept lqi_takes = requires { LQI{std::declval<const R&>()}; } && runs<decltype(LQI{std::declval<const R&>()})>;
 template<typename R>
-concept lqg_takes = requires { LQG{std::declval<const R&>()}; };
+concept lqg_takes = requires { LQG{std::declval<const R&>()}; } && runs<decltype(LQG{std::declval<const R&>()})>;
 template<typename R>
-concept lqgi_takes = requires { LQGI{std::declval<const R&>()}; };
+concept lqgi_takes = requires { LQGI{std::declval<const R&>()}; } && runs<decltype(LQGI{std::declval<const R&>()})>;
 template<typename R>
-concept oflqg_takes = requires { OFLQG{std::declval<const R&>()}; };
+concept oflqg_takes = requires { OFLQG{std::declval<const R&>()}; } && runs<decltype(OFLQG{std::declval<const R&>()})>;
 
 constexpr int kLQR = 0;
 constexpr int kLQI = 1;

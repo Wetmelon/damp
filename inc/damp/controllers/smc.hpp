@@ -498,7 +498,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, SMCController<T, detail::ConstantS
     using Tunable = detail::TunableLaw<Res, SMCController<T, detail::SMCGainSet<T, detail::ConstantSMCGains<Res, T>::boundary_layer, detail::ConstantSMCGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = SMCController<T>;                                                                                                                                             ///< The runtime with every gain held: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the SMC design is outside its domain, or a coefficient overflows at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the SMC design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 

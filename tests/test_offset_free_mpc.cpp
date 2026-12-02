@@ -941,9 +941,15 @@ TEST_CASE("ofmpc reads a plant with no noise inputs as noise on every state and 
 
 namespace {
 
-/// Whether `OFMPC law{res}` deduces from a design of type R.
+/// Whether the MPC refuses the design it is built from: OFMPC's of a design without a disturbance model, its solver detail::OFMPCRefused.
+template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, typename Solver, size_t NT, size_t NXC, size_t NYC, size_t NID, size_t NH, size_t NDU, typename Est>
+constexpr bool refuses(const MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT, NXC, NYC, NID, NH, NDU, Est>* /*law*/) {
+    return requires { Solver::ofmpc_refused; };
+}
+
+/// Whether `OFMPC law{res}` runs a design of type R: it deduces from another a law that refuses it.
 template<typename R>
-concept runs_as_ofmpc = requires(const R& res) { OFMPC{res}; };
+concept runs_as_ofmpc = requires(const R& res) { OFMPC{res}; } && !refuses(static_cast<decltype(OFMPC{std::declval<const R&>()})*>(nullptr));
 
 /// Whether OFMPC takes the estimator E, spelled out.
 template<typename E>

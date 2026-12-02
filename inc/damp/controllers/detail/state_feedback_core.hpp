@@ -320,8 +320,11 @@ public:
     constexpr StateFeedbackCore(const design::StateFeedbackResult<NXR, NUR, U, NIR, NYR, Observer, NZR, NIDR, NMR, NDR, HOR>& result) { // NOLINT
         constexpr bool same = NXR == NX && NUR == NU && NIR == NI && NYR == NY && NZR == NZ && NIDR == NID && NMR == NMD && NDR == NDU && HOR == HO
                            && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>;
-        static_assert(same, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
-        if constexpr (same) {
+        constexpr bool refused = requires { Store::lq_kind_refused; }; // an alias's law of a design of another kind: its store said so (LQKindRefused)
+        static_assert(same || refused, "This law is not the design's, in its sizes or its kind: let it deduce, StateFeedback law{res} or its kind's name (LQG law{res}), or Law<res, T> for a member.");
+        if constexpr (refused) {
+            static_assert(Store::refuse());
+        } else if constexpr (same) {
             valid_ = usable(result, damp::finite_positive(result.Ts));
             if constexpr (!Store::constant) {
                 valid_ = valid_ && admits(result);
@@ -647,15 +650,15 @@ public:
      * (detail::integrator_unwind). The integrators, the filter's estimate, the limits and the
      * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
      *
-     * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
-     * valid() and runs on more than K, on one whose limits are not boxes, when the integrators'
-     * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
      * On a law K is all of (no filter, integrators, target, move limit or handover fade: an LQR,
      * kGainOnly) it installs the whole law: a law default-constructed, or built from a refused
      * design, is valid() after one it takes, as a hand-written gain is. On any other law the rest
      * comes from a design, so it is refused on one that is not valid(): set_gains(result) installs
      * a whole design.
      *
+     * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
+     * valid() and runs on more than K, on one whose limits are not boxes, when the integrators'
+     * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
      * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
      * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
      * holds for any weights on that model; one the weights happened to produce may not, and a K
@@ -677,10 +680,10 @@ public:
             integral.unwind = UnwindStore(*unwind);
         }
         K = KStore(K_new);
+        valid_ = true;
         return true;
     }
 
-        valid_ = true;
     /**
      * @brief Install a redesign of the same shape: every matrix the tick multiplies by, from
      *        @p result (any scalar)

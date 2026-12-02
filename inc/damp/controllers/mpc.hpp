@@ -3642,6 +3642,13 @@ public:
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
     constexpr MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
 
+    /** @brief OFMPC law{res} of a design without a disturbance model: its solver, detail::OFMPCRefused, refuses it in words, and nothing else does. */
+    template<typename R>
+        requires(requires { Solver::ofmpc_refused; })
+    constexpr explicit MPC(const R& /*refused*/) {
+        static_assert(Solver::refuse());
+    }
+
     /** @brief The measurement update with @p m: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
@@ -3906,6 +3913,78 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
 
 namespace detail {
 
+/** @brief The sizes of a design::mpc result @p R, for OFMPC's refusal of one without a disturbance model (none for other types). */
+template<typename R>
+struct mpc_design_of {};
+
+/** @brief Those of design::mpc's result. */
+template<size_t NXM_, size_t NU_, size_t NY_, size_t NP_, size_t NC_, size_t NDQ, typename T, size_t NT_, size_t NXC_, size_t NYC_, size_t NDU_, typename Observer, typename Target, size_t NID_, size_t NH_>
+struct mpc_design_of<design::MPCResult<design::MPCArtifacts<NXM_, NU_, NY_, NP_, NC_, NDQ, T, NT_, NXC_, NYC_, NDU_>, Observer, Target, NID_, NH_>> {
+    using Scalar = T;                                                                                               ///< The design's scalar
+    static constexpr size_t NXM = NXM_;                                                                             ///< The prediction model's states
+    static constexpr size_t NU = NU_;                                                                               ///< Inputs
+    static constexpr size_t NY = NY_;                                                                               ///< Outputs
+    static constexpr size_t NP = NP_;                                                                               ///< Prediction horizon
+    static constexpr size_t NC = NC_;                                                                               ///< Control horizon
+    static constexpr size_t NM = mpc_measured_disturbances<Observer, NDQ, T>;                                       ///< Measured-disturbance inputs
+    static constexpr size_t NT = NT_;                                                                               ///< Terminal set rows
+    static constexpr size_t NXC = NXC_;                                                                             ///< Bounded states
+    static constexpr size_t NYC = NYC_;                                                                             ///< Bounded outputs
+    static constexpr size_t NDU = NDU_;                                                                             ///< Inputs with a move limit
+    static constexpr size_t NID = NID_;                                                                             ///< Input delay states per input
+    static constexpr size_t NH = NH_ > 0 ? NH_ : 1;                                                                 ///< Outputs held at r, at least one: OFMPC's shape takes r
+    static constexpr bool   offset_free = mpc_estimator_traits<runtime_estimator_t<Observer, T>>::disturbances > 0; ///< A filter that estimates a disturbance: OFMPC's kind
+};
+
+/** @brief A design::mpc result whose filter estimates no disturbance, or that has none: not OFMPC's. */
+template<typename R>
+concept mpc_design_not_offset_free = requires { mpc_design_of<R>::offset_free; } && !mpc_design_of<R>::offset_free;
+
+/**
+ * @brief The solver of the MPC that `OFMPC law{res}` deduces from a design @p R without a
+ *        disturbance model: a law built with it does not compile, and its error names the options
+ *        that make one
+ *
+ * OFMPC deduces, through a guide of MPC less specialized than the design's own, a law of its shape
+ * on this solver, so that a design of another kind is refused in words rather than with a failed
+ * deduction. The law's constructor refuses it (refuse), not the type, so a test of whether OFMPC
+ * deduces, `requires { OFMPC{res}; }`, is true, and the type it deduces has this solver
+ * (ofmpc_refused).
+ */
+template<typename R>
+struct OFMPCRefused {
+    static constexpr bool ofmpc_refused = true; ///< A refusal: the law's constructor takes nothing from the design
+
+    /** @brief Refuses the design, in words: the law's constructor calls it. */
+    [[nodiscard]] static consteval bool refuse() {
+        static_assert(sizeof(R) == 0, "OFMPC law{res}: res is not an OFMPC's design, which has a filter, a KalmanNoise, ObserverPoles or an ObserverGain, and a disturbance model, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, among design::mpc's options. Give it both, or deploy it as MPC law{res}, which runs every design::mpc.");
+        return true;
+    }
+};
+
+} // namespace detail
+
+/** @brief OFMPC law{res} of a design without a disturbance model: a law of OFMPC's shape on the solver detail::OFMPCRefused, which refuses it in words. Less specialized than the design's own guide, which MPC law{res} takes. */
+template<detail::mpc_design_not_offset_free R>
+MPC(const R&) -> MPC<
+    detail::mpc_design_of<R>::NXM,
+    detail::mpc_design_of<R>::NU,
+    detail::mpc_design_of<R>::NY,
+    detail::mpc_design_of<R>::NP,
+    detail::mpc_design_of<R>::NC,
+    detail::mpc_design_of<R>::NM,
+    typename detail::mpc_design_of<R>::Scalar,
+    detail::OFMPCRefused<R>,
+    detail::mpc_design_of<R>::NT,
+    detail::mpc_design_of<R>::NXC,
+    detail::mpc_design_of<R>::NYC,
+    detail::mpc_design_of<R>::NID,
+    detail::mpc_design_of<R>::NH,
+    detail::mpc_design_of<R>::NDU,
+    FixedGainObserver<detail::mpc_design_of<R>::NXM + 1, detail::mpc_design_of<R>::NU + detail::mpc_design_of<R>::NM, detail::mpc_design_of<R>::NY, typename detail::mpc_design_of<R>::Scalar, 1>>;
+
+namespace detail {
+
 /** @brief The runtime an MPC design runs as, in the scalar @p T: none for other results. */
 template<typename R, typename T>
 struct mpc_runtime {};
@@ -4005,7 +4084,7 @@ template<const auto& Res, typename T>
 struct Law<Res, T> : detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T> {
     using Tunable = detail::TunableMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template masked<Res>, T>; ///< The same, the filter's nonzeros members, retuned through `law.estimator`
     using Dense = detail::mpc_runtime<detail::design_t<Res>, T>::type;                                                           ///< The MPC, its filter on dense members: the type of a member a redesign assigns
-    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                        // a failed design does not compile: the error names its status
+    static_assert(detail::constant_design_runs<Res.success, Res.status>());                                                      // a failed design does not compile: the error names its status
 
     using detail::ConstantMPCLaw<Res, typename detail::mpc_runtime<detail::design_t<Res>, T>::template on_constants<Res>, T>::operator=;
 };

@@ -297,7 +297,7 @@ What each runtime measures, the references and limits it takes, and what it does
 ### State-space laws
 
 - The five LQ rows are one runtime, `StateFeedback`, which deduces from any LQ design (`StateFeedback law{res}`, or `Law<kRes, T>`) and has the members its design carries.
-- `LQR`, `LQG`, `LQI`, `LQGI` and `OFLQG` name what the options produce. Each is an alias of it that refuses another kind's design, so `LQG law{res}` of an LQI's does not compile.
+- `LQR`, `LQG`, `LQI`, `LQGI` and `OFLQG` name what the options produce. Each is an alias of it that refuses another kind's design, so `LQG law{res}` of an LQI's does not compile, and its error names the options an LQG's design has.
 - The two MPC rows are one runtime too, `MPC`, which deduces from any `design::mpc`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`).
 - `OFMPC` is an alias of it that refuses a design whose filter estimates no disturbance.
 

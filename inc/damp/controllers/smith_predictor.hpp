@@ -699,7 +699,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::smith_runtime<Res
     using Tunable = detail::TunableLaw<Res, typename detail::smith_runtime<Res, T>::of_mode>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::smith_runtime<Res, T>::type;                                        ///< The full PID primary: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::smith_runtime<Res, T>::PrimaryGains::ok, "Law<kRes, T>: a gain of the Smith predictor's PID is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
     static_assert(detail::smith_runtime<Res, T>::ModelGains::ok, "Law<kRes, T>: the Smith predictor's model is not finite, has b = 0, or does not fit its delay states");
 

@@ -91,6 +91,18 @@ inline constexpr bool observer_result_for = false;
 template<size_t NX, size_t NU, size_t NY, size_t ND, typename U, size_t NW, size_t NV, size_t NDR, typename Spec>
 inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec>, NX, NU, NY, ND> = (ND == 0 || NDR == ND);
 
+/**
+ * @brief Whether an observer's store holds the last innovation: the dense runtime's does, and a
+ *        `constexpr` design's Law and ::Tunable hold it with design::InnovationRecord{} among its
+ *        options
+ *
+ * Named so that a call to innovation() it refuses names the option in the compiler's note:
+ * innovation() stays absent there (a requires-expression on it is false), so it cannot carry a
+ * static_assert of its own.
+ */
+template<typename Store>
+concept designed_with_InnovationRecord = Store::innovation_record;
+
 } // namespace detail
 
 /**
@@ -366,7 +378,7 @@ public:
 
     /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0): on a `constexpr` design's Law and ::Tunable, only with an InnovationRecord. */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const
-        requires Store::innovation_record
+        requires detail::designed_with_InnovationRecord<Store>
     {
         return innov_;
     }
@@ -801,7 +813,7 @@ struct Law<Res, T> : detail::ConstantObserverLaw<Res, T> {
     using Tunable = detail::TunableObserverLaw<Res, T>;   ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::observer_runtime<Res, T>::type; ///< The observer on dense members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.sys.Ts)); // a failed or continuous design does not compile: the error names its status
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.sys.Ts > 0)>()); // a failed or continuous design does not compile: the error names its status
 
     using detail::ConstantObserverLaw<Res, T>::operator=;
 };

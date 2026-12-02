@@ -1375,7 +1375,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::pid_runtime<Res, 
     using Tunable = detail::TunableLaw<Res, typename detail::pid_runtime<Res, T>::members>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = PIDController<T>;                                                         ///< The full PID, every term held, which any PID design fits
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantPIDGains<Res, T, kMode>::ok, "Law<kRes, T>: a gain of the PID design is not finite, a Tf or tracking_time is below 0, or a coefficient overflows at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid() && Res.limits.integral.valid(), "Law<kRes, T>: a limit of the PID design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
