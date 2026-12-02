@@ -19,7 +19,8 @@
  * update corrects it with the measurement; step does both.
  *
  * @code
- * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, 1e-3); // ω_o, b₀, then T_s
+ * constexpr double kTs = 1e-3;
+ * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
  * static constinit ESO obs{res.as<float>()};
  * // ISR: z = [ŷ, ẏ, f̂]
  * const auto z = obs.step(y, u_applied);
@@ -493,6 +494,7 @@ public:
      * continuous design, an entry that is not finite, and on a `constexpr` design's Law<kRes, T>
      * a nonzero where its design has an exact 0 (the chain of integrators keeps its zeros on any
      * ω_o and b₀ at the same Ts). Law<kRes, T> has no set_gains.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
         requires(!Store::constant)

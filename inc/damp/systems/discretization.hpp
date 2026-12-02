@@ -949,9 +949,11 @@ using ::damp::detail::discretize_zoh_impl;
  * takes from it.
  *
  * @code
- * constexpr auto model = discretize(plant, 2.0, InputDelay{1.4});     // NX + NU states
- * constexpr auto longer = discretize(plant, 2.0, InputDelay<3>{5.4}); // NX + 3·NU states
- * constexpr auto each = discretize(plant2, 0.01, InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
+ * constexpr double kTs = 2.0;
+ * constexpr double kTsFast = 0.01;
+ * constexpr auto model = discretize(plant, kTs, InputDelay{1.4});     // NX + NU states
+ * constexpr auto longer = discretize(plant, kTs, InputDelay<3>{5.4}); // NX + 3·NU states
+ * constexpr auto each = discretize(plant2, kTsFast, InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
  * @endcode
  * The model has the same type for any delay up to N samples; design on it like any plant:
  * `design::mpc<NP, NC>(model, weights)`, with NP long enough for a command to land
@@ -1017,8 +1019,9 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * the oldest delay state); place the others freely.
  *
  * @code
- * constexpr auto late = discretize(plant, 0.01, OutputDelay{0.004});                 // NX + NY states
- * constexpr auto camera = discretize(plant, 0.01, OutputDelay<3, ColVec<2>>{{0.0, 0.025}});
+ * constexpr double kTs = 0.01;
+ * constexpr auto late = discretize(plant, kTs, OutputDelay{0.004});                 // NX + NY states
+ * constexpr auto camera = discretize(plant, kTs, OutputDelay<3, ColVec<2>>{{0.0, 0.025}});
  * @endcode
  *
  * @note Compare with MATLAB®'s c2d on a model with OutputDelay, then absorbDelay.
@@ -1047,7 +1050,8 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * those overloads.
  *
  * @code
- * constexpr auto model = discretize(plant, 0.01, InputDelay{0.004}, OutputDelay<2>{0.015});
+ * constexpr double kTs = 0.01;
+ * constexpr auto model = discretize(plant, kTs, InputDelay{0.004}, OutputDelay<2>{0.015});
  * @endcode
  *
  * @note Compare with MATLAB®'s c2d on a model with InputDelay and OutputDelay, then absorbDelay.

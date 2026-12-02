@@ -354,7 +354,8 @@ template<size_t NS, size_t MZ, size_t MP, typename T>
  * lower a polynomial's degree.
  *
  * @code
- * constexpr auto delay = fractional_delay<5>(4.6e-3, 1e-3);           // Thiran, 4.6 samples
+ * constexpr double kTs = 1e-3;
+ * constexpr auto delay = fractional_delay<5>(4.6e-3, kTs);            // Thiran, 4.6 samples
  * constexpr auto sos   = design::second_order_sections(*delay);       // 3 sections
  * static constinit BiquadCascade<3, float> line{sos};
  * @endcode
@@ -447,7 +448,8 @@ template<typename T>
  * unity DC gain.
  *
  * @code
- * static constinit BiquadCascade<3, float> lpf{design::lowpass_sections<6>(200.0f, 1.0f / 10000.0f)};
+ * constexpr float kTs = 1.0f / 10000.0f;
+ * static constinit BiquadCascade<3, float> lpf{design::lowpass_sections<6>(200.0f, kTs)};
  * @endcode
  *
  * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts); sos = zp2sos(z, p, k).
@@ -528,7 +530,8 @@ template<size_t N, typename T = double>
  * peaking, lowshelf, highshelf, lowpass_2nd).
  *
  * @code
- * Biquad<float> notch{design::notch(50.0f, 5.0f, 1.0f / 1000.0f)};
+ * constexpr float kTs = 1.0f / 1000.0f;
+ * Biquad<float> notch{design::notch(50.0f, 5.0f, kTs)};
  * float clean = notch(sample);
  * @endcode
  */
@@ -615,7 +618,8 @@ Biquad(const design::SecondOrderCoeffs<T>&) -> Biquad<T>;
  * order) or design::second_order_sections (any transfer function in z).
  *
  * @code
- * static constinit BiquadCascade<2, float> lpf{design::lowpass_sections<4>(100.0f, 1.0f / 1000.0f)};
+ * constexpr float kTs = 1.0f / 1000.0f;
+ * static constinit BiquadCascade<2, float> lpf{design::lowpass_sections<4>(100.0f, kTs)};
  * float smooth = lpf(sample);
  * @endcode
  *

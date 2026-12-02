@@ -129,7 +129,8 @@ struct [[nodiscard]] SMCResult {
  * checks them and deploys them at the loop's period, with the limits among the options.
  *
  * @code
- * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, 1e-3,
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs,
  *                                   design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit Law<kSmc, float> smc; // each tick: u = smc.step(r, y);
  * @endcode
@@ -236,7 +237,8 @@ template<typename T, typename... Opts>
  * Example — regulate a position with a boundary layer to avoid actuator buzz:
  * @code
  * using namespace damp;
- * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, 1e-3);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs);
  * static constinit SMCController ctrl{kSmc.as<float>()};
  * // In the loop:
  * float u = ctrl.step(r, y);
@@ -378,6 +380,7 @@ public:
      * Recomputes k/b₀ and 1/φ and keeps the last error. Refused (false, nothing changed) for λ or
      * k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a φ > 0 on a
      * `constexpr` design's Law designed with the hard relay, or a coefficient that overflows.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::SMCGains<T>& g)
         requires kHeld
@@ -388,7 +391,10 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::SMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type. */
+    /**
+     * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     [[nodiscard]] constexpr bool set_limits(const design::SMCLimits<T>& lim)
         requires kLimitsHeld
     {

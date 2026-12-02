@@ -14,7 +14,8 @@
  * #include "damp/filters/fir.hpp"
  * using namespace damp;
  *
- * constexpr auto des = design::fir<64>(31, 100.0, 1e-3, design::FirType::Lowpass, design::FirWindow::Hamming);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto des = design::fir<64>(31, 100.0, kTs, design::FirType::Lowpass, design::FirWindow::Hamming);
  * static constinit FirFilter<64, float> fir{des.as<float>()}; // a failed design does not compile
  * // In ISR: float y = fir(x);
  * @endcode
@@ -342,7 +343,8 @@ template<size_t MaxTaps, typename T>
  * passband-centre gain is 1 (DC for a low-pass, Nyquist for a high-pass).
  *
  * @code
- * constexpr auto kFir = design::fir<64>(31, 100.0, 1e-3); // 31 taps, 100 Hz low-pass at 1 kHz
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kFir = design::fir<64>(31, 100.0, kTs);  // 31 taps, 100 Hz low-pass at 1 kHz
  * static constinit FirFilter<64, float> fir{kFir};        // a failed design does not compile
  * @endcode
  *

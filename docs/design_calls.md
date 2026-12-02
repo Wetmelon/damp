@@ -44,7 +44,7 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
   - [MATLAB® shims](#matlab-shims)
-  - [Pending in v0.4](#pending-in-v04)
+  - [Pending after v0.4](#pending-after-v04)
 
 
 ## The shape
@@ -255,7 +255,8 @@ design::pid(const Standard<T>& gains, type_identity_t<T> Ts, opts...);
 ```
 
 ```cpp
-constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0},
+constexpr double kTs = 0.5;
+constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
 static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
 ```
@@ -325,9 +326,10 @@ design::pr(const PRSpec<T>& spec, T Ts, opts...); // → PRResult<T, NH>, NH the
 ```
 
 ```cpp
-constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, 1e-4,
+constexpr double kTs = 1e-4;
+constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs,
                                      design::InputLimits{.lower = {-400.0}, .upper = {400.0}}, design::AntiWindup{.tracking_time = 2e-3});
-constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, 1e-4, design::Harmonics{{1, 5, 7}});
+constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, kTs, design::Harmonics{{1, 5, 7}});
 ```
 
 #### Inputs
@@ -377,8 +379,9 @@ design::lead_lag_direct(const LeadLagGains<T>& gains, T Ts, opts...); // → Lea
 ```
 
 ```cpp
-constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, 1e-3);
-constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
+constexpr double kTs = 1e-3;
+constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, kTs);
+constexpr auto kLeadLag = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTs);
 ```
 
 #### Inputs
@@ -422,7 +425,8 @@ design::repetitive_binomial<M, MaxPeriod = 0>(const RepetitiveSpec<T>& spec, T T
 ```
 
 ```cpp
-constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, 1e-4); // 50 Hz at 10 kHz: N = 200
+constexpr double kTs = 1e-4;
+constexpr auto kRep = design::repetitive({.w0 = 2.0 * pi * 50.0}, kTs); // 50 Hz at 10 kHz: N = 200
 ```
 
 No trailing options: the law is a plug-in added to another law's command, clamped with it. An option does not compile, its list empty.
@@ -461,7 +465,8 @@ design::smc(const SMCGains<T>& gains, T Ts, opts...); // → SMCResult<T>
 ```
 
 ```cpp
-constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, 1e-3,
+constexpr double kTs = 1e-3;
+constexpr auto kSmc = design::smc({.lambda = 20.0, .k = 5.0, .b0 = 1.0, .phi = 0.05}, kTs,
                                   design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
 ```
 
@@ -503,7 +508,8 @@ design::stsmc(const STSMCGains<T>& gains, T Ts, opts...); // gains you have
 ```
 
 ```cpp
-constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr double kTs = 1e-3;
+constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, kTs, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
 ```
 
 #### Inputs
@@ -539,7 +545,8 @@ design::adrc<NX>(const ADRCGains<T>& gains, T Ts, opts...); // NX = 1 or 2 (comp
 ```
 
 ```cpp
-constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, 1e-3, design::InputLimits{.lower = {-2.5}, .upper = {2.5}});
+constexpr double kTs = 1e-3;
+constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, kTs, design::InputLimits{.lower = {-2.5}, .upper = {2.5}});
 ```
 
 #### Inputs
@@ -582,7 +589,8 @@ design::esc_mppt(const ESCSpec<T>& spec, T Ts, opts...); // esc with type = Maxi
 ```
 
 ```cpp
-constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, 1e-4,
+constexpr double kTs = 1e-4;
+constexpr auto kMppt = design::esc({.dither_amplitude = 0.02, .dither_omega = 628.0, .gain = 200.0, .u_init = 0.5}, kTs,
                                    design::InputLimits{.lower = {0.2}, .upper = {0.8}});
 static constinit Law<kMppt, float> mppt; // each tick: u = mppt.step(J);
 ```
@@ -627,7 +635,8 @@ design::smith_predictor(const FOPDT<T>& model, type_identity_t<T> Ts, const Inpu
 ```
 
 ```cpp
-constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<20>{2.0}, design::SIMC{.tau_c = 2.0});
+constexpr double kTs = 0.1;
+constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, InputDelay<20>{2.0}, design::SIMC{.tau_c = 2.0});
 ```
 
 #### Inputs
@@ -677,12 +686,13 @@ design::state_feedback(sys_d, Gain{.K = K}, opts...);     // the gain given: the
 ```
 
 ```cpp
-constexpr auto lqi = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
+constexpr double kTs = 0.01;
+constexpr auto lqi = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
 static constinit Law<lqi, float> law;
 // each tick: law.update(x); u = law.control(r); write(sat(u)); law.back_calculate(sat(u)); law.predict();
 
-constexpr auto lqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01}, OutputDelay<2>{0.015});
-constexpr auto oflqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}},
+constexpr auto lqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01}, OutputDelay<2>{0.015});
+constexpr auto oflqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}},
                                               KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
 ```
 
@@ -905,7 +915,8 @@ design::state_feedforward(plant, Ts, opts...); // continuous plant, sampled at T
 ```
 
 ```cpp
-constexpr auto ff = design::state_feedforward(plant, 0.01, InputDelay{0.004});
+constexpr double kTs = 0.01;
+constexpr auto ff = design::state_feedforward(plant, kTs, InputDelay{0.004});
 static constinit Law<ff, float> feedforward; // u* = feedforward.control(x_ref, x_ref_next)
 ```
 
@@ -940,7 +951,8 @@ design::output_inverse<NP>(plant, Ts, opts...); // continuous plant, sampled at 
 ```
 
 ```cpp
-constexpr auto inv = design::output_inverse<14>(plant, 0.01, TrackedOutputs{{0, 1}}, InputDelay<2>{0.015});
+constexpr double kTs = 0.01;
+constexpr auto inv = design::output_inverse<14>(plant, kTs, TrackedOutputs{{0, 1}}, InputDelay<2>{0.015});
 static constinit Law<inv, float> reference;
 // each tick: const auto p = reference.step(preview); u = law.control({}, p.x, p.u);
 ```
@@ -982,10 +994,11 @@ design::observer(sys_d, spec, opts...);     // discrete plant
 ```
 
 ```cpp
-constexpr auto kf = design::observer(plant, 0.01, {.process = Qc, .measurement = sigma2});                        // the steady-state Kalman gain
-constexpr auto placed = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::InputDisturbance{});      // a gain placed at error poles
-constexpr auto given = design::observer(plant, 0.01, design::ObserverGain{.M = M});                            // a gain given, checked
-constexpr auto camera = design::observer(plant, 0.01, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
+constexpr double kTs = 0.01;
+constexpr auto kf = design::observer(plant, kTs, {.process = Qc, .measurement = sigma2});                        // the steady-state Kalman gain
+constexpr auto placed = design::observer(plant, kTs, {-30.0, -35.0, -40.0}, design::InputDisturbance{});      // a gain placed at error poles
+constexpr auto given = design::observer(plant, kTs, design::ObserverGain{.M = M});                            // a gain given, checked
+constexpr auto camera = design::observer(plant, kTs, {.process = Qc, .measurement = sigma2}, OutputDelay<2>{0.015});
 static constinit Law<placed, float> obs;               // the FixedGainObserver on the design's nonzeros, any kind
 static constinit Law<kf, float>::Recursive recursive;  // the KalmanFilter, the Kalman kind only
 ```
@@ -1080,11 +1093,12 @@ design::mhe<NH>(plant, Ts, noise, opts...); // continuous plant sampled at Ts
 ```
 
 ```cpp
+constexpr double kTs = 0.1;
 constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
 constexpr auto res = design::mhe<8>(tank, {.process = Q, .measurement = R}, level, design::QPIterations{20});
 static constinit MHE estimator{res.as<float>()}; // x_hat = estimator.step(y, u_previous);
-constexpr auto pump_late = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
-constexpr auto leak = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{}); // offset-free
+constexpr auto pump_late = design::mhe<8>(tank_c, kTs, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
+constexpr auto leak = design::mhe<8>(tank_c, kTs, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{}); // offset-free
 ```
 
 Each tick solves a weighted least-squares problem over the last NH + 1 states, an arrival cost on the first, under the `StateLimits`; unconstrained, it agrees with the steady-state Kalman filter of the same model, noise and options, a disturbance model's [x; d] included.
@@ -1137,7 +1151,8 @@ design::eso<NX>(const ESOGains<T>& gains, T Ts, opts...); // NX = 1 or 2 (compil
 ```
 
 ```cpp
-constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, 1e-3);
+constexpr double kTs = 1e-3;
+constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs);
 static constinit ESO obs{res.as<float>()}; // z = obs.step(y, u_applied); f̂ = obs.disturbance();
 ```
 
@@ -1158,7 +1173,8 @@ design::rls<NP>(const RlsGains<T>& gains, T Ts, opts...); // T real (deduced fro
 ```
 
 ```cpp
-constexpr auto res = design::rls<2>({.memory = 0.5, .p0 = 1e4}, 1e-3, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
+constexpr double kTs = 1e-3;
+constexpr auto res = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
 static constinit RLS<2, float> rls{res}; // each sample: (void)rls.update(phi, y);
 ```
 
@@ -1195,7 +1211,8 @@ design::first_order_plant_estimator(const FirstOrderPlantEstimatorConfig<T>& con
 ```
 
 ```cpp
-constexpr auto res = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, 0.01);
+constexpr double kTs = 0.01;
+constexpr auto res = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, kTs);
 static constinit FirstOrderPlantEstimator<float> est{res}; // each tick: est.update(y, u); K = est.gain(), τ = est.time_constant()
 ```
 
@@ -1221,8 +1238,9 @@ design::classical_dob<NQ = 1>(sys_d, const ClassicalDobSpec<T>& spec, opts...); 
 ```
 
 ```cpp
-constexpr auto dob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
-constexpr auto cdob = design::classical_dob<2>(plant, 1e-3, {.q_bandwidth = 200.0});
+constexpr double kTs = 1e-3;
+constexpr auto dob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
+constexpr auto cdob = design::classical_dob<2>(plant, kTs, {.q_bandwidth = 200.0});
 ```
 
 `dob`: d̂ ← (1 − leak)·d̂ + gain·ν, the innovation ν = y − ŷ the caller forms; gain = 1 − e^{−ω_b·Ts}, so with ŷ carrying d̂ it follows d as a first-order lag at ω_b, and leak = 1 − e^{−Ts/τ}. `classical_dob`: the Pₙ⁻¹·Q observer on the ZOH model with its one-sample delay removed, Q = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}.
@@ -1251,7 +1269,8 @@ design::pll(T f_nom, type_identity_t<T> Ts, const PLLSpec<T>& spec, opts...); //
 ```
 
 ```cpp
-constexpr auto pll = design::pll(50.0, 1e-4, {.bandwidth = 2.0 * pi * 10.0, .damping = 0.707});
+constexpr double kTs = 1e-4;
+constexpr auto pll = design::pll(50.0, kTs, {.bandwidth = 2.0 * pi * 10.0, .damping = 0.707});
 static constinit ThreePhasePLL<float> grid{pll.as<float>()}; // each tick: grid.step(v_abc, Ts);
 ```
 
@@ -1277,7 +1296,8 @@ design::encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, opts...); // �
 ```
 
 ```cpp
-constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, 1e-4, design::InitialEstimate{{0.0, 0.0}});
+constexpr double kTs = 1e-4;
+constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, kTs, design::InitialEstimate{{0.0, 0.0}});
 static constinit EncoderTracker<float> tracker{trk.as<float>()}; // tick: tracker.predict(Ts); reading: (void)tracker.update(counts, dt);
 ```
 
@@ -1292,7 +1312,8 @@ design::relay_test(const RelayTestSpec<T>& spec, T Ts, opts...); // → RelayTes
 ```
 
 ```cpp
-constexpr auto test = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, 0.02, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+constexpr double kTs = 0.02;
+constexpr auto test = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
 static constinit RelayAutotuner<float> tuner{test.as<float>()}; // tick: const auto out = tuner.step(y); apply out.u
 ```
 
@@ -1315,7 +1336,7 @@ The EKF and UKF are built from their model, with no `design::` call: the model i
 
 Carries the covariance factor S (P = S Sᵀ). Ticks: `predict(u)`, `[[nodiscard]] bool update(h, y, R)` (`h` a `Measurement`, R PSD). A model or Jacobian that isn't finite at predict keeps the estimate and the factor, and the filter stops (not `valid()`).
 
-#### `UnscentedKalmanFilter<Model, T>` (`UKF`)
+#### `UnscentedKalmanFilter<Model, T>`
 
 [estimation/ukf.hpp](../inc/damp/estimation/ukf.hpp) · `UnscentedKalmanFilter(model, Ts, noise, x0 = 0, P0 = I, unscented = {})`.
 
@@ -1396,10 +1417,8 @@ No shim maps onto `pr`, the lead-lag designs, `repetitive`, `smc`, `stsmc`, `adr
 
 ---
 
-## Pending in v0.4
+## Pending after v0.4
 
-This page documents `main` with [#178](https://github.com/Wetmelon/damp/pull/178) (the second half of [#160](https://github.com/Wetmelon/damp/issues/160): every matrix family's `Law` tunable by default, `::Runtime` renamed `::Dense`), [#153](https://github.com/Wetmelon/damp/issues/153) (via [#168](https://github.com/Wetmelon/damp/pull/168): `design::mhe`'s delays, measured disturbance, predict/update split and `RecursiveArrival`), [#170](https://github.com/Wetmelon/damp/issues/170) (`design::mhe`'s disturbance models, offset-free), [#177](https://github.com/Wetmelon/damp/issues/177) and [#173](https://github.com/Wetmelon/damp/issues/173) (one filter design call, `design::observer`, its gain spec positional; `place_observer` and `reduced_order_observer` deleted), [#171](https://github.com/Wetmelon/damp/issues/171) (`Gain{.K}`, a given gain in `state_feedback`'s weights slot), and [#139](https://github.com/Wetmelon/damp/issues/139) (`design::mpc`'s DARE terminal cost by default, `TerminalWeight` for the plain cost, the unconstrained loop certified). Changes queued for v0.4.0 that will change it:
+This page documents v0.4.0. One change that will change it is queued:
 
-- [#152](https://github.com/Wetmelon/damp/issues/152): the nonlinear filters (EKF, UKF, ESKF, INS) move onto the design shape.
-- MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
-- [#176](https://github.com/Wetmelon/damp/issues/176): the code and docs mismatches this page found.
+- MHE's `Law` gets the three spellings in a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153); today it is the `MHE` with members.

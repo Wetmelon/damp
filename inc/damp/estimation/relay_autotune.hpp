@@ -250,7 +250,8 @@ using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, k
  *        and the command's box, checked
  *
  * @code
- * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, 0.02, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+ * constexpr double kTs = 0.02;
+ * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
  * @endcode
  *
@@ -462,6 +463,7 @@ public:
      * @brief Move the command's box, from the next step
      * @return false, nothing changed, for a box that is not one or that clips a relay level (the
      *         level is the d that Kᵤ = 4d/(πa) uses)
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
         if (!detail::relay_levels_fit(relay_, bias_, lim.input)) {

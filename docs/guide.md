@@ -91,6 +91,21 @@ The design functions are the same in every case; the line that deploys the law d
 An exact 0 costs nothing by construction, not by compiler flags. Every product with a matrix of a `constexpr` design's Law or `::Tunable` is one masked product, expanded at compile time over the design's nonzeros, so the term of a zero is never in the code. A dense product with a zero constant drops 0·x only under `-ffinite-math-only -fno-signed-zeros`, since 0·∞ is NaN; the masked one needs neither, and holds under strict IEEE too. A two-axis LQR with decoupled axes, K = [[k₀₀, k₀₁, 0, 0], [0, 0, k₁₂, k₁₃]], holds none of K and does 4 multiply-adds on its `Law`, 4 floats and 4 on its `::Tunable`, 8 and 8 on its `::Dense`.
 - **Designed on the MCU at init.** For a plant measured or identified at start-up. The design's iterations are capped and it reports `success` and a `DesignStatus`; check them before the first tick. Keep `design::…` out of the ISR. It has no constants to fold, so its `Law<kRes, float>` is refused, with a message naming the runtime it deploys as: `Law<kRes, float>::Dense law{kRes.as<float>()};`, which takes one of the same shape assigned. A repetitive design names its buffer in the call, `design::repetitive<MaxPeriod>(spec, Ts)`.
 
+A design shared by several files is `inline constexpr`, in a header. A law defined in one file and ticked from another names the same `kRes` in both:
+
+```cpp
+// axis.hpp
+inline constexpr auto kRes = design::state_feedback(plant, kTs, weights, design::IntegralAction{.Q = 80.0});
+extern constinit Law<kRes, float> law;
+
+// axis.cpp
+constinit Law<kRes, float> law;
+
+// isr.cpp includes axis.hpp and ticks law
+```
+
+A plain `constexpr` at namespace scope has internal linkage, so each file has its own `kRes`, and each file's `Law<kRes, float>` is a different type. Clang then gives `law` internal linkage and does not emit it for the other files: it warns that `law` has internal linkage but is not defined (`-Wundefined-internal`), and the link fails with an undefined symbol. GCC links it.
+
 ## Two headers
 
 | Include              | When                                                                             |
@@ -141,7 +156,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | `fir1`                                | `design::fir<MaxTaps>(n_taps, fc_hz, Ts, type, window)` → `FirFilter`, the cutoff in Hz; `matlab::fir1<MaxTaps>(n, Wn)` on the host takes MATLAB®'s order (n_taps − 1) and Wn (1 = Nyquist) |
 | `bode`, `nyquist`, `margin`, `rlocus` | `workbench.hpp`; `analysis::` or `matlab::bode`                                                                  |
 | `lsim`, `step`, `forced_response`     | `sim::simulate*` on the host                                                                                     |
-| ISR, float, no malloc                 | `control.hpp`, `.as<float>()`, `constinit`, `step` in the interrupt                                              |
+| ISR, float, no malloc                 | `control.hpp`, `.as<float>()`, `constinit`, `step` in the interrupt; a retune from another task: [Who owns a law](#who-owns-a-law) |
 
 ## Coming from MATLAB®
 
@@ -165,7 +180,7 @@ auto u = law.step(r, x);           // or update / control / back_calculate / pre
 write_pwm(u[0]);
 ```
 
-PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `FOPDT`, a relay test's `Ultimate` or a continuous plant, the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles{…}`; gains you have are `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The limits are an option of the call, `design::InputLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code, unless a downstream stage clamps — then `back_calculate`. The output limit is all the anti-windup a PID needs: the integral holds against it, or unwinds over an `AntiWindup{.tracking_time}`. Gains and limits change at run time, get-modify-set: `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
+PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `FOPDT`, a relay test's `Ultimate` or a continuous plant, the rule `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles{…}`; gains you have are `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts, opts...)`. The limits are an option of the call, `design::InputLimits{.lower = {-12.0}, .upper = {12.0}}`, not extra ISR code, unless a downstream stage clamps — then `back_calculate`. The output limit is all the anti-windup a PID needs: the integral holds against it, or unwinds over an `AntiWindup{.tracking_time}`. On a `::Tunable` or `::Dense` law, gains and limits change at run time, get-modify-set, between ticks ([Who owns a law](#who-owns-a-law)): `auto g = pid.gains(); g.Kp = 2.5f; if (!pid.set_gains(g)) { … }`.
 
 ## Coming from Python Control / SciPy
 
@@ -310,6 +325,40 @@ A limit on a state or an output needs a prediction: `design::mpc` (an `OutputLim
 References follow the same split. Every law takes the output reference `r`. The state-feedback laws and the MPCs also take a reference point inside the law, `control(r, x_ref, u_ref)` and `step(r, x_ref, u_ref, y)`, which the clamp covers; with a measured disturbance `control(r, x_ref, u_ref, d)` and `step(r, x_ref, u_ref, d, x)`, the reference and its feedforward first, then what was read (a regulator, which has no r, `control(d)` and `step(d, x)`). An MPC poses its QP about that point and carries it on the model over the horizon, as the LQ gain does, but its output and state limits stay on the absolute outputs and states: a limit that should ride the reference is moved at run time with `set_limits()`. A feedforward added outside any law is `u_ff`, passed to `back_calculate` so it is not taken for saturation. MPC takes `r` or a `Preview` of it, each step's target from it, and weighs the input from the target's: an input preference replaces that through `set_input_target`, and `clear_input_target` restores it.
 
 Not covered yet: `STSMCController`'s integral state has no limit of its own, and `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
+
+## Who owns a law
+
+A tick works on one consistent snapshot of its inputs and of the law's state. `step(r, y)` takes its inputs by value, so the inputs are the caller's job. The law's gains, limits and memory are the law's: a `set_gains` or `set_limits` called from a background task while the control ISR runs `step` can tear, some gains new and the rest old, and the tick runs with a mix no design produced.
+
+The contract: one context owns a law, and a retune happens between ticks, in that context. Damp adds no lock and no pending buffer, which would cost RAM and a flag check on every tick of every law. A read from another context, for telemetry, follows the same rule: the owner copies out what it publishes.
+
+The usual pattern: the background task fills a second gains struct and hands it over with a single flag write, and the ISR applies it at the start of a tick.
+
+```cpp
+static constinit Law<kPid, float>::Tunable pid; // the ISR owns it
+static design::PIDGains<float> pending{};       // the background task writes it while the flag is clear
+static std::atomic<bool>       pending_ready{false};
+
+void retune(const design::PIDGains<float>& g) { // background task
+    if (pending_ready.load(std::memory_order_acquire)) {
+        return; // the ISR has not applied the last one yet
+    }
+    pending = g;
+    pending_ready.store(true, std::memory_order_release); // the one write that hands it over
+}
+
+void control_isr() {
+    if (pending_ready.load(std::memory_order_acquire)) {
+        if (!pid.set_gains(pending)) {
+            // refused: nothing changed
+        }
+        pending_ready.store(false, std::memory_order_release);
+    }
+    write_pwm(pid.step(r, y));
+}
+```
+
+Limits go the same way, a second limits struct applied with `set_limits`, and so does a redesign of the same shape, applied with `set_gains(res)` on the laws that take one (the LQ laws, the observers, the ESO, the model inverses). A change of structure that `set_gains` refuses goes through a second `Law<kRes, T>::Dense`, filled the same way and assigned by the ISR to the `::Dense` law it ticks; the assignment replaces the law's memory too.
 
 ## Bumpless handover
 

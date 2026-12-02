@@ -32,7 +32,8 @@
  * an option twice or of another design, and a rule among the options do not compile.
  *
  * @code
- * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0},
+ * constexpr double kTs = 0.5;
+ * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
  *                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
  * static constinit Law<kTemp, float> heater; // each tick: u = heater.step(r, y);
  * @endcode
@@ -612,9 +613,10 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * @brief A PID from a rule on an FOPDT model, deployed at @p Ts: SIMC or AMIGO
  *
  * @code
- * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::SIMC{.tau_c = 4.0},
+ * constexpr double kTs = 0.5;
+ * constexpr auto kTemp = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::SIMC{.tau_c = 4.0},
  *                                    design::InputLimits{.lower = {0.0}, .upper = {100.0}});
- * constexpr auto kAmigo = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, 0.5, design::AMIGO{});
+ * constexpr auto kAmigo = design::pid(design::FOPDT{.K = 2.5, .L = 4.0, .tau = 30.0}, kTs, design::AMIGO{});
  * @endcode
  *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
@@ -665,9 +667,10 @@ template<typename T, typename Rule, typename... Opts>
  * @brief A PID from a rule on a continuous SISO state-space plant, deployed at @p Ts: LoopShape, PolePlacement or Poles
  *
  * @code
- * constexpr auto kLoop = design::pid(plant, 1e-3, design::LoopShape{.wc = 200.0});                 // certified closed loop
- * constexpr auto kPair = design::pid(plant, 1e-3, design::PolePlacement{.omega = 200.0});          // one or two states
- * constexpr auto kZ = design::pid(plant, 1e-3, design::Poles{-200.0, -200.0});                     // one state, exact at Ts
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLoop = design::pid(plant, kTs, design::LoopShape{.wc = 200.0});                 // certified closed loop
+ * constexpr auto kPair = design::pid(plant, kTs, design::PolePlacement{.omega = 200.0});          // one or two states
+ * constexpr auto kZ = design::pid(plant, kTs, design::Poles{-200.0, -200.0});                     // one state, exact at Ts
  * @endcode
  *
  * LoopShape fits the plant's frequency response and certifies the closed loop. PolePlacement and
@@ -706,7 +709,8 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  * it is read as continuous.
  *
  * @code
- * constexpr auto kInertia = design::pid(TransferFunction{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, 1e-3,
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kInertia = design::pid(TransferFunction{.num = {1.0}, .den = {0.05, 0.0, 0.0}}, kTs,
  *                                       design::PolePlacement{.omega = 8.0, .omega_i = 1.0});
  * @endcode
  *
@@ -725,7 +729,8 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
  * @brief A PID from gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, deployed at @p Ts
  *
  * @code
- * constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, 1e-3,
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSpeed = design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0, .Kd = 0.02}, kTs,
  *                                     design::DerivativeFilter{.Tf = 1e-3}, design::InputLimits{.lower = {-12.0}, .upper = {12.0}});
  * static constinit Law<kSpeed, float> speed;
  * @endcode
@@ -755,7 +760,8 @@ template<typename T, typename... Opts>
  * Kᵢ = Kp/Tᵢ (none at Tᵢ = 0) and K_d = Kp·T_d, then as the parallel form.
  *
  * @code
- * constexpr auto kSpeed = design::pid(design::Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, 1e-3);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSpeed = design::pid(design::Standard{.Kp = 4.0, .Ti = 0.5, .Td = 0.0025}, kTs);
  * @endcode
  *
  * Refused with invalid_sample_time for a Ts that is not finite and positive, and with

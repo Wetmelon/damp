@@ -544,6 +544,7 @@ public:
      * design's where the design gives none): it holds no code for it. The dense runtime,
      * `Law<kRes, T>::Dense`, takes any. Absent on a `constexpr` design's Law, whose limits
      * are constants of the type, as its gains are.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim)
         requires kLimitsHeld
@@ -646,6 +647,7 @@ public:
      * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
      * holds for any weights on that model; one the weights happened to produce may not, and a K
      * without it needs Law<kRes, T>::Dense. Law<kRes, T> has no set_gains.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const Matrix<NU, NXL + NI, T>& K_new)
         requires(!Store::constant)
@@ -681,6 +683,7 @@ public:
      * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
      * design's Law<kRes, T> a matrix with a nonzero where the Law's design has an exact 0. A law
      * that was not valid() is valid after one it takes.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U, typename Observer>
         requires(!Store::constant && damp::is_same_v<detail::held_estimator_t<Est>, detail::runtime_estimator_t<Observer, T>>)

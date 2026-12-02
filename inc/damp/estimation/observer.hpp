@@ -18,12 +18,13 @@
  *
  * @code
  * using namespace damp;
+ * constexpr double kTs = 0.01;
  * // the steady-state Kalman gain: designated braces are a noise
- * constexpr auto kf = design::observer(plant, 0.01, {.process = Qc, .measurement = 1e-4});
+ * constexpr auto kf = design::observer(plant, kTs, {.process = Qc, .measurement = 1e-4});
  * // a gain placed: plain braces are the error poles, s-plane in rad/s, one per plant state and per disturbance state
- * constexpr auto res = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * constexpr auto res = design::observer(plant, kTs, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
  * // a gain given, checked on the model: its error dynamics Schur stable
- * constexpr auto given = design::observer(plant, 0.01, design::ObserverGain{.M = M});
+ * constexpr auto given = design::observer(plant, kTs, design::ObserverGain{.M = M});
  * // discrete plant: z-plane poles
  * constexpr auto res_d = design::observer(plant_d, {0.6, 0.65});
  * static constinit Law<res, float> obs;   // the FixedGainObserver on the design's nonzeros
@@ -479,9 +480,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * - InnovationRecord{}: as on the discrete form.
  *
  * @code
- * constexpr auto kf = design::observer(plant, 0.01, {.process = Qc, .measurement = 1e-4}, InputDelay<3>{0.022});
- * constexpr auto obs = design::observer(plant, 0.01, {-30.0, -35.0}, InputDelay<3>{0.022});
- * constexpr auto late = design::observer(plant, 0.01, {-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.004});
+ * constexpr double kTs = 0.01;
+ * constexpr auto kf = design::observer(plant, kTs, {.process = Qc, .measurement = 1e-4}, InputDelay<3>{0.022});
+ * constexpr auto obs = design::observer(plant, kTs, {-30.0, -35.0}, InputDelay<3>{0.022});
+ * constexpr auto late = design::observer(plant, kTs, {-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.004});
  * @endcode
  *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)

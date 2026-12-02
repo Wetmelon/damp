@@ -13,10 +13,11 @@
  *
  * @code
  * using namespace damp;
- * constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, 1e-3); // φ_max [rad], ωc [rad/s], Ts [s]
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLead = design::lead({.phase_max = 0.5, .wc = 100.0}, kTs); // φ_max [rad], ωc [rad/s], Ts [s]
  * constexpr auto tf = kLead.to_tf();                                             // C(s) = K (s + z)/(s + p)
  * static constinit LeadLagController<float> c{kLead};
- * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, 1e-3,
+ * constexpr auto kBoth = design::lead_lag({.phase_max = 0.5, .wc = 100.0, .dc_gain_boost = 10.0}, kTs,
  *                                         design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
  * static constinit LeadLagController<float, 2> both{kBoth};                     // the lead, then the lag
  * @endcode
@@ -262,7 +263,7 @@ template<typename T, size_t NS, typename... Opts>
  * @brief A lead section from its phase boost at a crossover, deployed at @p Ts
  *
  * The maximum phase advance φ_max is at ωc, where the gain is 1 (detail::lead_section):
- * `design::lead({.phase_max = 0.6, .wc = 20.0}, 1e-3)`.
+ * `design::lead({.phase_max = 0.6, .wc = 20.0}, kTs)`.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
@@ -282,7 +283,7 @@ template<typename T = double, typename... Opts>
  * @brief A lag section from its DC gain boost below a crossover, deployed at @p Ts
  *
  * z = ωc/margin_factor, p = z/dc_gain_boost, K = 1 (detail::lag_section):
- * `design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, 1e-3)`.
+ * `design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)`.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
  * @see lead() for phase boost at crossover
@@ -307,7 +308,8 @@ template<typename T = double, typename... Opts>
  * lag's output, whose slow pole is the one that would wind up behind a clamp.
  *
  * @code
- * constexpr auto kLoop = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, 1e-3);
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLoop = design::lead_lag({.phase_max = 0.6, .wc = 20.0, .dc_gain_boost = 10.0}, kTs);
  * static constinit LeadLagController<float, 2> loop{kLoop};
  * @endcode
  *
@@ -327,7 +329,7 @@ template<typename T = double, typename... Opts>
 /**
  * @brief A section from the zero, pole and gain you already have, deployed at @p Ts
  *
- * `design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, 1e-3)`.
+ * `design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs)`.
  *
  * @param gains K finite, z and p finite and positive
  * @param Ts    [s] The law's sample period (finite and positive)
@@ -529,6 +531,7 @@ public:
      * Refused (false, nothing changed) for a K that is not finite, a z or p that is not finite and
      * positive, or a coefficient that overflows. A `constexpr` design's Law<kRes, T>, whose sections are the
      * type's, has none.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const damp::array<design::LeadLagGains<T>, NS>& g)
         requires kHeld
@@ -545,6 +548,7 @@ public:
      * Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper
      * one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something
      * (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::LeadLagLimits<T>& lim)
         requires kLimitsHeld

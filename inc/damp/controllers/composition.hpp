@@ -171,7 +171,10 @@ public:
         return inner_.limits();
     }
 
-    /** @brief Set the inner law's limits at run time; refused (false, nothing changed) as the inner law refuses them. The outer law's are outer().set_limits(…). */
+    /**
+     * @brief Set the inner law's limits at run time; refused (false, nothing changed) as the inner law refuses them. The outer law's are outer().set_limits(…).
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     template<typename Limits>
         requires HoldsLimits<Inner> && requires(Inner& in, const Limits& l) { in.set_limits(l); }
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
@@ -407,6 +410,7 @@ public:
      * upper one. A law whose limits are constants of its type (a `constexpr` design's
      * Law<kRes, T>) keeps them, and a `constexpr` design's Law refuses one its design
      * left out, keeping its own.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {
         if (!lim.input.valid() || !lim.input_rate.valid()) {

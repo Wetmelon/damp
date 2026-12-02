@@ -671,8 +671,9 @@ using ::damp::detail::pid_gain_set;
  * preload; track keeps its derivative memory current, so the first step has no kick.
  *
  * @code
+ * constexpr double kTs = 0.01;
  * constinit auto c = PIDController{
- *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01).as<float>()};
+ *     design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, kTs).as<float>()};
  * float u = c.step(r, y);
  * @endcode
  *
@@ -924,6 +925,7 @@ public:
      * g.Kp = 2.5f;
      * if (!pid.set_gains(g)) { } // refused: nothing changed
      * @endcode
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::PIDGains<T>& g)
         requires kHeld
@@ -951,6 +953,7 @@ public:
      * left out that bounds something: it holds no code for it (the runtime, `::Dense`, takes any).
      * A P or a PD has no integral: its integral limits are checked and not kept. Absent on a
      * `constexpr` design's Law, whose limits are constants of the type, as its gains are.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& lim)
         requires kLimitsHeld

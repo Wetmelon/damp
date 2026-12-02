@@ -11,7 +11,8 @@
  *        design::encoder_tracker → EncoderTrackerResult → EncoderTracker
  *
  * @code
- * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, 1e-4);
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker<float> tracker{kTracker.as<float>()}; // a failed design does not compile
  * // each tick: tracker.predict(Ts); on a reading: (void)tracker.update(counts, dt);
  * @endcode
@@ -235,6 +236,7 @@ public:
      * @brief Retune the loop's bandwidth: kₚ = 2ω_bw, kᵢ = ω_bw², the state kept
      * @return false, nothing changed, on a tracker that is not valid() or for an ω_bw design::encoder_tracker
      *         would refuse at the design's Ts
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::EncoderTrackerSpec<T>& spec) {
         if (!valid_ || !damp::finite_positive(spec.bandwidth) || !detail::tracker_loop_stable(spec.bandwidth, Ts_)) {

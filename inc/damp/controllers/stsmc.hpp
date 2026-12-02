@@ -169,7 +169,8 @@ template<typename T, typename... Opts>
  * real hardware.
  *
  * @code
- * constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3,
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, kTs,
  *                                    design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
  * static constinit Law<kSt, float> st; // each tick: u = st.step(r, y);
  * @endcode
@@ -271,8 +272,9 @@ template<typename T, typename... Opts>
  * Example: reject a sinusoidal load disturbance on an integrator plant
  * @code
  * using namespace damp;
+ * constexpr double kTs = 1e-3;
  * // |ḋ| ≤ 2, 1 kHz loop; supply s directly.
- * constexpr auto art = design::stsmc({.disturbance_bound = 2.0}, 1e-3);
+ * constexpr auto art = design::stsmc({.disturbance_bound = 2.0}, kTs);
  * static constinit STSMCController u_st{art.as<float>()}; // a failed design does not compile
  * // In the loop: float u = u_st.step_sliding(s);  // s = your sliding variable
  * @endcode
@@ -474,6 +476,7 @@ public:
      * Keeps v, so the command does not jump by the integral. Refused (false, nothing changed) for
      * k₁ or k₂ not finite and positive, a λ, k_lin or φ below 0 or not finite, or a k_lin or φ
      * other than 0 on a `constexpr` design's Law designed with the classic algorithm or the true sign.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::STSMCGains<T>& g)
         requires kHeld
@@ -484,7 +487,10 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type. */
+    /**
+     * @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
     [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim)
         requires kLimitsHeld
     {

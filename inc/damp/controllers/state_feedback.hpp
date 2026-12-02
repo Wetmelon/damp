@@ -372,9 +372,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   without it a `constexpr` design's Law and ::Tunable hold none (InnovationRecord).
  *
  * @code
- * constexpr auto lqi = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
- * constexpr auto lqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01}, OutputDelay<2>{0.015});
- * constexpr auto oflqg = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
+ * constexpr double kTs = 0.01;
+ * constexpr auto lqi = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
+ * constexpr auto lqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01}, OutputDelay<2>{0.015});
+ * constexpr auto oflqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
  * static constinit Law<lqi, float> law;
  * // each tick: law.update(x); u = law.control(r); write(sat(u)); law.back_calculate(sat(u)); law.predict();
  * @endcode
@@ -447,8 +448,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * N ≥ 2 delay states per input is refused with not_placeable.
  *
  * @code
- * constexpr auto lqi = design::state_feedback(plant, 0.01, design::Poles{-8.0, -12.0, -4.0}, IntegralAction{.Q = 80.0});
- * constexpr auto adrc_like = design::state_feedback(chain, 0.001, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
+ * constexpr double kTs = 0.01;
+ * constexpr double kTsFast = 0.001;
+ * constexpr auto lqi = design::state_feedback(plant, kTs, design::Poles{-8.0, -12.0, -4.0}, IntegralAction{.Q = 80.0});
+ * constexpr auto adrc_like = design::state_feedback(chain, kTsFast, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
  * @endcode
  * @note Compare with MATLAB®'s place(A, B, exp(p·Ts)) on c2d(sys, Ts).
  */
@@ -500,8 +503,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * checked on that whole model, the delay states included.
  *
  * @code
- * constexpr auto lqi = design::state_feedback(plant, 0.01, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
- * constexpr auto same = design::state_feedback(plant, 0.01, design::Gain{.K = lqi.K}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
+ * constexpr double kTs = 0.01;
+ * constexpr auto lqi = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
+ * constexpr auto same = design::state_feedback(plant, kTs, design::Gain{.K = lqi.K}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
  * @endcode
  * @note Compare with MATLAB®'s lqgreg(kest, K) on c2d(sys, Ts).
  */

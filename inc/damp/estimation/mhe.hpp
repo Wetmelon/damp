@@ -85,6 +85,7 @@
  * @see "Predictive Control with Constraints" (Maciejowski, 2002), §3.4: the soft constraints
  *
  * @code
+ * constexpr double kTs = 0.1;
  * // Level estimator that can never report a negative level (a hard lower end), its QP capped at 20 iterations a tick:
  * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
  * constexpr auto res = design::mhe<8>(tank, {.process = Q, .measurement = R}, level, design::QPIterations{20});
@@ -92,9 +93,9 @@
  * // each tick: x_hat = estimator.step(y, u_previous);
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
- * constexpr auto sampled = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
+ * constexpr auto sampled = design::mhe<8>(tank_c, kTs, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
- * constexpr auto leak = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{});
+ * constexpr auto leak = design::mhe<8>(tank_c, kTs, {.process = Qc, .measurement = R, .disturbance = 1e-4}, level, design::InputDisturbance{});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  */
@@ -993,8 +994,10 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  * finite or longer than its delay states hold), and as the discrete form is otherwise.
  *
  * @code
- * constexpr auto pump_late = design::mhe<8>(tank_c, 0.1, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, 0.01, {.process = Qc, .measurement = R}, OutputDelay<2>{0.015});
+ * constexpr double kTs = 0.1;
+ * constexpr double kTsFast = 0.01;
+ * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, {.process = Qc, .measurement = R}, level, InputDelay{0.03});
+ * constexpr auto camera = design::mhe<10>(cart, kTsFast, {.process = Qc, .measurement = R}, OutputDelay<2>{0.015});
  * @endcode
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
@@ -1296,6 +1299,7 @@ public:
      * The QP keeps its Hessian, constraint rows, scaling and softness; the bound vector takes the
      * new limits from the next step. Refused (false, limits unchanged) when an end is NaN or ±Inf
      * or a lower end is above its upper one.
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
         if (!lim.state.valid() || !lim.disturbance.valid()) {

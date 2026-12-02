@@ -3056,6 +3056,7 @@ public:
      * built for the design's u, Δu, output and state limits, when one of those is not the one in
      * force, and on a `constexpr` design's Law and ::Tunable for a disturbance limit that bounds
      * something where the design gave no DisturbanceLimits: they hold no clamp for it.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
         if (!lim.disturbance.valid() || (NDE > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !take_limits(art, lim)) {

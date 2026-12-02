@@ -348,19 +348,20 @@ template<size_t NH, typename... Opts>
  * @brief A proportional-resonant law from its linear law, deployed at @p Ts
  *
  * The scalar follows @p Ts, so a braced spec needs no template argument:
- * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, 1e-4)`. The options trail in any
+ * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, kTs)`. The options trail in any
  * order, at most one of each kind: InputLimits{.lower, .upper} (the command, one input),
  * InputRateLimits{.lower, .upper} (its rate, per second), AntiWindup{.tracking_time, .limits} (how the
  * resonant terms meet a clamp, and their sum's own limits) and Harmonics{{h, …}} (a bank at
  * harmonics of ω₀).
  *
  * @code
+ * constexpr double kTs = 1e-4;
  * // 50 Hz grid current regulator at 10 kHz, clamped to the bus, unwinding over 2 ms
- * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, 1e-4,
+ * constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs,
  *                                      design::InputLimits{.lower = {-400.0}, .upper = {400.0}},
  *                                      design::AntiWindup{.tracking_time = 2e-3});
  * // The fundamental and the 5th and 7th line harmonics, Kᵢ/h at h·ω₀
- * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, 1e-4,
+ * constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, kTs,
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
@@ -454,7 +455,8 @@ template<typename T = double, typename... Opts>
  * @endcode
  *
  * @code
- * static constinit PRController<float> pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, 1e-4)};
+ * constexpr double kTs = 1e-4;
+ * static constinit PRController<float> pr{design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs)};
  * float u = pr.step(i_ref, i_meas); // (r, y) form
  * @endcode
  *
@@ -628,6 +630,7 @@ public:
      * on a `constexpr` design's Law designed without one, an ω₀ that is not finite and positive or
      * that puts a resonance at or above Nyquist, or a coefficient that overflows. A `constexpr`
      * design's Law<kRes, T>, whose gains are the type's, has none.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_gains(const design::PRGains<T>& g)
         requires kHeld
@@ -664,6 +667,7 @@ public:
      * resonant limits do not hold 0, or, on a `constexpr` design's ::Tunable, a limit its design left
      * out bounds something (`::Dense` takes any). Absent on a `constexpr` design's Law, whose
      * limits are constants of the type, as its gains are.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const design::PRLimits<T>& lim)
         requires kLimitsHeld
