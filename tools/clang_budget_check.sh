@@ -1,10 +1,11 @@
 #!/bin/sh
-# Constexpr budget tripwire: a product sketch must compile with clang at clang's default
+# Constexpr budget tripwire: a product sketch, and a test of what one constant-evaluates
+# (DEFAULT_BUDGET_TESTS, Tuprules.lua), must compile with clang at clang's default
 # -fconstexpr-steps (1048576). Its designs are constant-evaluated, and clang counts steps
 # where GCC counts operations, so a design can fit GCC and still fail clang.
 #
-# Usage (tup, CWD = examples/):
-#   sh ../tools/clang_budget_check.sh <c++ driver> <stamp> <sketch.cpp> [compile flags...]
+# Usage (tup, CWD = examples/ or tests/):
+#   sh ../tools/clang_budget_check.sh <c++ driver> <stamp> <file.cpp> [compile flags...]
 #
 # The driver names the target (-dumpmachine) and, on MinGW, the toolchain root, so clang
 # analyzes against the same libstdc++ whatever is on PATH. Without clang++ 19 or newer on

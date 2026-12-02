@@ -25,13 +25,33 @@ INCLUDES += '-isystem../libs/json/single_include'
 TEST_CXXFLAGS = CXXFLAGS..' -ffast-math'
 TEST_LDFLAGS = LDFLAGS
 
--- clang's constexpr budget: CLANG_TEST_CXXFLAGS in Tuprules.lua.
-if string.find(CXX, 'clang', 1, true) then
+-- clang's constexpr budget: CLANG_TEST_CXXFLAGS in Tuprules.lua, for every file but the
+-- DEFAULT_BUDGET_TESTS, which build at clang's default as a product sketch does.
+local clang = string.find(CXX, 'clang', 1, true)
+local DEFAULT_BUDGET_CXXFLAGS = TEST_CXXFLAGS
+if clang then
     TEST_CXXFLAGS = TEST_CXXFLAGS..' '..CLANG_TEST_CXXFLAGS
+end
+local at_default = {}
+for _, f in ipairs(DEFAULT_BUDGET_TESTS) do
+    at_default[f] = true
+end
+local raised_sources = {}
+for _, f in ipairs(tup.glob('*.cpp')) do
+    if not at_default[f:match('([^/\\]+)$')] then
+        raised_sources[#raised_sources + 1] = f
+    end
 end
 
 -- Compile all .cpp files in the tests directory
-objs = tup.foreach_rule('*.cpp', '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
+objs = tup.foreach_rule(raised_sources, '^j^'..CXX..' -c %f '..TEST_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
+objs += tup.foreach_rule(DEFAULT_BUDGET_TESTS, '^j^'..CXX..' -c %f '..DEFAULT_BUDGET_CXXFLAGS..' '..INCLUDES..' '..WARNINGS..' -o %o', 'build/objs/%B.o')
+
+-- A g++ build checks the DEFAULT_BUDGET_TESTS with clang at its default budget, as it checks the
+-- product sketches (examples/Tupfile.lua). Skipped (and passing) without clang++ 19+ on PATH.
+if not clang then
+    tup.foreach_rule(DEFAULT_BUDGET_TESTS, 'sh ../tools/clang_budget_check.sh '..CXX..' %o %f '..INCLUDES, 'build/clang_budget/%B.ok')
+end
 
 -- Compile all fmt source files (third-party: do not apply the Damp warning set)
 fmt_sources = {'../libs/fmt/src/format.cc', '../libs/fmt/src/os.cc'}

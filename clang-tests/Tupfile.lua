@@ -23,7 +23,22 @@ local main_includes = '-I../tests -I../inc -I.. -isystem../libs -isystem../libs/
     '-isystem../libs/plotlypp/include -isystem../libs/json/single_include'
 local backend_flags = CLANG_CXXFLAGS..' -ffast-math'
 local main_flags = backend_flags..' '..CLANG_TEST_CXXFLAGS
-objs = tup.foreach_rule('../tests/*.cpp', CLANG..' -c %f '..main_flags..' '..main_includes..' '..CLANG_WARNINGS..' -o %o', 'build/objs/%B.o')
+-- The DEFAULT_BUDGET_TESTS (Tuprules.lua) at clang's default constexpr budget, as tests/Tupfile.lua
+-- builds them on clang.
+local at_default = {}
+for _, f in ipairs(DEFAULT_BUDGET_TESTS) do
+    at_default[f] = true
+end
+local raised_sources, default_sources = {}, {}
+for _, f in ipairs(tup.glob('../tests/*.cpp')) do
+    if at_default[f:match('([^/\\]+)$')] then
+        default_sources[#default_sources + 1] = f
+    else
+        raised_sources[#raised_sources + 1] = f
+    end
+end
+objs = tup.foreach_rule(raised_sources, CLANG..' -c %f '..main_flags..' '..main_includes..' '..CLANG_WARNINGS..' -o %o', 'build/objs/%B.o')
+objs += tup.foreach_rule(default_sources, CLANG..' -c %f '..backend_flags..' '..main_includes..' '..CLANG_WARNINGS..' -o %o', 'build/objs/%B.o')
 objs += tup.foreach_rule({'../libs/fmt/src/format.cc', '../libs/fmt/src/os.cc'}, CLANG..' -c %f '..main_flags..' '..main_includes..' -o %o', 'build/objs/fmt/%B.o')
 tup.rule(objs, CLANG..' '..backend_flags..' '..LDFLAGS..' -static %f -o %o', 'build/test_runner.exe')
 

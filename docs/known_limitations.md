@@ -94,7 +94,7 @@ Units:
 - Compile-time budget: a `constexpr` design counts against the compiler's constant-evaluation budget.
   - g++ 14's `-fconstexpr-ops-limit` defaults to 2^25 (33,554,432) operations, and clang's `-fconstexpr-steps` to 2^20 (1,048,576) steps.
   - Clang counts about 7.5 times fewer steps than g++ counts operations for the same design.
-  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.9 M operations on g++, and `make` checks each sketch against clang's default.
+  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.9 M operations on g++, and `make` checks each sketch against clang's default, and `tests/test_linearize_design.cpp` too, an LQG of that shape on a compile-time `design::linearize`.
   - A design past a default needs the flag raised to the next power of two above its count.
   - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang.
   - Measured with g++ 14.2 and clang 23 (#107):

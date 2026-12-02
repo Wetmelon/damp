@@ -86,6 +86,10 @@ CLANG_WARNINGS = WARNINGS_COMMON .. " " .. WARNINGS_CLANG
 -- finite-math-only included, as the host build and firmware do: the tests build their NaN and Inf
 -- from bits at run time (tests/nonfinite.hpp), and the library holds no NaN or Inf constant.
 CLANG_TEST_CXXFLAGS = "-fconstexpr-steps=100000000"
+-- The tests of what a product sketch constant-evaluates, which must fit clang's default budget as
+-- the sketch does: on clang they build without CLANG_TEST_CXXFLAGS, and a g++ build checks them
+-- with tools/clang_budget_check.sh, as it does the sketches.
+DEFAULT_BUDGET_TESTS = {"test_linearize_design.cpp"}
 
 LDFLAGS = "-O3 -mtune=native -ffunction-sections -fdata-sections -Wl,--gc-sections"
 -- example_drive_governor --live needs Winsock (and joy optional); unused on other exes
