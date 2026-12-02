@@ -467,12 +467,12 @@ TEST_SUITE("repetitive: the runtime contract") {
         }
     }
 
-    TEST_CASE("Law<kRes, T> of a repetitive design sizes the buffer to the design's period") {
-        static constinit Law<kRep, float>      rep;
-        static constinit Law<kBinomial, float> binomial;
+    TEST_CASE("Law<kRes, T>::Tunable of a repetitive design sizes the buffer to the design's period") {
+        static constinit Law<kRep, float>::Tunable      rep;
+        static constinit Law<kBinomial, float>::Tunable binomial;
         static_assert(std::is_same_v<Law<kRep, float>::Dense, RepetitiveController<20, float>>);          // N + 0
         static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>); // N + M
-        static_assert(sizeof(Law<kRep, float>) < sizeof(RepetitiveController<64, float>));
+        static_assert(sizeof(Law<kRep, float>::Tunable) < sizeof(RepetitiveController<64, float>));
         RepetitiveController<64, float> wide{kRep};
         CHECK(rep.valid());
         CHECK(binomial.valid());
@@ -484,17 +484,17 @@ TEST_SUITE("repetitive: the runtime contract") {
 }
 
 TEST_SUITE("Repetitive Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr repetitive design: the design's buffer, its tuning a member") {
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr repetitive design: the design's buffer, its tuning a member") {
         //! The structure is the buffer the design's period needs: the Law is the runtime of that
         //! buffer, its design checked where it is declared (valid() is true, no flag), and ::Dense is
         //! the runtime of that buffer. Neither has a set_gains: a new period is a new buffer.
-        static_assert(std::is_base_of_v<Law<kBinomial, float>::Base, Law<kBinomial, float>>);
+        static_assert(std::is_base_of_v<RepetitiveController<202, float, 2, detail::ConstantRepetitiveGains<kBinomial, float>>, Law<kBinomial, float>>);
         static_assert(std::is_same_v<Law<kBinomial, float>::Dense, RepetitiveController<202, float, 2>>);
-        static_assert(sizeof(Law<kBinomial, float>) <= sizeof(Law<kBinomial, float>::Dense));
+        static_assert(sizeof(Law<kBinomial, float>::Tunable) <= sizeof(Law<kBinomial, float>::Dense));
         // law = kBinomial.as<float>(); // ill-formed: nothing is assigned to it (Law::operator=)
 
-        static constinit Law<kBinomial, float>        law;
-        static constinit Law<kBinomial, float>::Dense same{kBinomial};
+        static constinit Law<kBinomial, float>::Tunable law;
+        static constinit Law<kBinomial, float>::Dense   same{kBinomial};
         CHECK(law.config().period == 200);
         CHECK(law.config().gain == 0.5f);
         for (size_t k = 0; k < 600; ++k) {
@@ -505,14 +505,14 @@ TEST_SUITE("Repetitive Law") {
         }
     }
 
-    TEST_CASE("Law<kRes, T>::Constant of a constexpr repetitive design: the period, gain, taps and lead constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr repetitive design: the period, gain, taps and lead constants of the type") {
         //! The tuning is the type's: the Law stores only the internal model, its clamp flags, the ring's
         //! index and the last error and command, so it is smaller than its runtime of the same buffer.
-        static_assert(sizeof(Law<kBinomial, float>::Constant) < sizeof(Law<kBinomial, float>::Dense));
-        static_assert(sizeof(Law<kRep, float>::Constant) < sizeof(Law<kRep, float>::Dense));
+        static_assert(sizeof(Law<kBinomial, float>) < sizeof(Law<kBinomial, float>::Dense));
+        static_assert(sizeof(Law<kRep, float>) < sizeof(Law<kRep, float>::Dense));
 
-        static constinit Law<kBinomial, float>::Constant law;
-        static constinit Law<kBinomial, float>::Dense    same{kBinomial};
+        static constinit Law<kBinomial, float>        law;
+        static constinit Law<kBinomial, float>::Dense same{kBinomial};
         CHECK(law.config().period == 200);
         CHECK(law.config().q_half == 2);
         CHECK(law.config().gain == 0.5f);
@@ -541,14 +541,14 @@ TEST_SUITE("Repetitive Law") {
         }
     }
 
-    TEST_CASE("Law<kRes, T> of a repetitive design made at start-up: the buffer its design call names") {
+    TEST_CASE("Law<kRes, T>::Tunable of a repetitive design made at start-up: the buffer its design call names") {
         //! Every SISO law had a start-up Law but this one, whose period sizes its buffer: the design
         //! call names the buffer now, design::repetitive<MaxPeriod>, as a runtime's template does.
         static const auto kAtInit = design::repetitive<64>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 1000.0); // N = 20, measured at init
         static_assert(!detail::constant_design<kAtInit>);
-        static_assert(std::is_base_of_v<RepetitiveController<64, float>, Law<kAtInit, float>>);
+        static_assert(std::is_base_of_v<RepetitiveController<64, float>, Law<kAtInit, float>::Tunable>);
         static_assert(std::is_same_v<Law<kAtInit, float>::Dense, RepetitiveController<64, float>>);
-        Law<kAtInit, float>             law;
+        Law<kAtInit, float>::Tunable    law;
         RepetitiveController<64, float> same{kAtInit};
         REQUIRE(law.valid());
         CHECK(law.config().period == 20);

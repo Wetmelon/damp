@@ -255,8 +255,8 @@ void same_commands() {
     double worst = 0.0;
     double scale = 0.0;
     {
-        StateFeedback     held{kRes};
-        Law<kRes, double> constant;
+        StateFeedback                       held{kRes};
+        typename Law<kRes, double>::Tunable constant;
         for (int k = 0; k < 600; ++k) {
             const bool   tracking = (k % 200) < 40; // another source drives the plant, then the law takes over
             const double a = step_tick(held, k, tracking);
@@ -266,8 +266,8 @@ void same_commands() {
         }
     }
     {
-        StateFeedback     held{kRes};
-        Law<kRes, double> constant;
+        StateFeedback                       held{kRes};
+        typename Law<kRes, double>::Tunable constant;
         for (int k = 0; k < 600; ++k) {
             const double a = isr_tick(held, k);
             const double b = isr_tick(constant, k);
@@ -281,13 +281,13 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (::Constant) in float, which now holds less.
+/// The sizes the law had as one of the five structs (x86-64): with members in double and float, and the Law on constants (Law) in float, which now holds less.
 template<const auto& kRes>
 void sizes_are(size_t held, size_t held_float, size_t law_float) {
     CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
     CHECK(sizeof(decltype(StateFeedback{kRes.template as<float>()})) == held_float);
-    CHECK(sizeof(typename Law<kRes, float>::Constant) <= law_float);             // the size it was, less the limits its design leaves out and the flag (#221)
-    CHECK(sizeof(Law<kRes, float>) <= sizeof(typename Law<kRes, float>::Dense)); // the default Law: the nonzeros as members
+    CHECK(sizeof(Law<kRes, float>) <= law_float);                                                  // the size it was, less the limits its design leaves out and the flag (#221)
+    CHECK(sizeof(typename Law<kRes, float>::Tunable) <= sizeof(typename Law<kRes, float>::Dense)); // ::Tunable: the nonzeros as members
 }
 
 } // namespace
@@ -366,8 +366,8 @@ static_assert(std::is_same_v<Law<kLqgi, double>::Dense, decltype(LQGI{kLqgi})>);
 static_assert(std::is_same_v<Law<kLqgiMeasured, double>::Dense, decltype(LQGI{kLqgiMeasured})>);
 static_assert(std::is_same_v<Law<kOflqg, double>::Dense, decltype(OFLQG{kOflqg})>);
 static_assert(std::is_same_v<Law<kOflqgDelayed, double>::Dense, decltype(OFLQG{kOflqgDelayed})>);
-static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::MaskedGains<kLqr, float>>, Law<kLqr, float>>);             // on the design's nonzeros, as members
-static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>::Constant>); // on the design's constants
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::MaskedGains<kLqr, float>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
+static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>>);        // on the design's constants
 
 // What the law has follows from its design: a data member it does not carry is an empty type, a function does not compile.
 template<typename L>
@@ -452,7 +452,7 @@ TEST_SUITE("StateFeedback") {
             sizes_are<kLqrRate>(136, 72, 44);
             sizes_are<kLqrFaded>(104, 56, 24);
             sizes_are<kLqrPlaced>(88, 48, 20);
-            // An LQI's ::Constant is one float less than its constant Law was: it folds the 1×1 unwind map.
+            // An LQI's Law is one float less than its constant Law was: it folds the 1×1 unwind map.
             sizes_are<kLqi>(208, 112, 64);
             sizes_are<kLqiDelayed>(232, 120, 68);
             sizes_are<kLqiMeasured>(240, 128, 64);
@@ -517,9 +517,9 @@ TEST_SUITE("StateFeedback") {
     }
 
     TEST_CASE("a Law of a design at init holds a StateFeedback, and takes a redesign of the same kind") {
-        static const auto    at_init = design::state_feedback(plant(), kTs, kW, kNoise);
-        Law<at_init, double> law;
-        static_assert(std::is_base_of_v<decltype(LQG{kLqg}), Law<at_init, double>>);
+        static const auto             at_init = design::state_feedback(plant(), kTs, kW, kNoise);
+        Law<at_init, double>::Tunable law;
+        static_assert(std::is_base_of_v<decltype(LQG{kLqg}), Law<at_init, double>::Tunable>);
         law = LQG{design::state_feedback(plant(), kTs, {.Q = kW.Q * 10.0, .R = 1.0}, kNoise)};
         CHECK(law.valid());
         CHECK(law.K(0, 0) != doctest::Approx(kLqg.K(0, 0)));

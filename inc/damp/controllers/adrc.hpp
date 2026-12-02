@@ -336,7 +336,7 @@ template<size_t NX, typename T, typename... Opts>
  * @tparam NX    Plant order: 1 (1st-order) or 2 (2nd-order) only
  * @tparam T     Scalar type (default: float)
  * @tparam Gains Where the gains and the ESO's maps live: void, the default, for members (detail::ADRCGainSet,
- *               settable), or the constants of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantADRCGains)
+ *               settable), or the constants of a `constexpr` design's Law<kRes, T> (detail::ConstantADRCGains)
  */
 // The default is void, not detail::ADRCGainSet<NX, T>: a default that names the parameters crashed clang 23 deducing through an alias (pid.hpp).
 template<size_t NX, typename T = float, typename Gains = void>
@@ -345,7 +345,7 @@ class ADRCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::ADRCGainSet<NX, T>, Gains>; ///< The gains' storage
     using EsoStore = typename GainSet::Eso;                                                               ///< Where the ESO's maps live
     static constexpr bool kHeld = !GainSet::constant;                                                     ///< The gains are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                        ///< void, the limits members; or the constants of the type they are (::Constant)
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                        ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                     ///< The limits are members: set_limits changes them
     using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                         ///< The command's limits held, and its record
 
@@ -362,7 +362,7 @@ class ADRCController {
         }
     }
 
-    /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>::Constant. */
+    /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>. */
     [[nodiscard]] static constexpr GainSet gains_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (kHeld) {
             GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Ts = result.Ts};
@@ -376,7 +376,7 @@ class ADRCController {
         }
     }
 
-    /** @brief The gains of @p o, another law's gain set (members, or a ::Constant's constants), in this scalar. */
+    /** @brief The gains of @p o, another law's gain set (members, or a `constexpr` design's Law's constants), in this scalar. */
     template<typename G>
     [[nodiscard]] static constexpr GainSet gains_from(const G& o) {
         GainSet set{.wc = static_cast<T>(o.wc), .wo = static_cast<T>(o.wo), .b0 = static_cast<T>(o.b0), .Kp = static_cast<T>(o.Kp), .Ts = static_cast<T>(o.Ts)};
@@ -415,7 +415,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>::Constant's gains and ESO maps, onto members). */
+    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains and ESO maps, onto members). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit ADRCController(const ADRCController<NX, U, G>& other)
@@ -531,7 +531,7 @@ public:
      * estimate: a new b₀ moves f̂ by −Δb₀·u, u the input the ESO holds as applied, so the estimate
      * of y⁽ⁿ⁾ = f + b₀u and the next command at the same estimate do not jump. Refused (false,
      * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero or not finite, or an observer design::eso
-     * refuses at sample_time(). A `constexpr` design's Law<kRes, T>::Constant, whose gains and ESO maps are the
+     * refuses at sample_time(). A `constexpr` design's Law<kRes, T>, whose gains and ESO maps are the
      * type's, has no set_gains.
      */
     [[nodiscard]] constexpr bool set_gains(const design::ADRCGains<T>& g)
@@ -555,7 +555,7 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::ADRCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law, a limit its design left out bounds something (`::Dense` takes any). Absent on its ::Constant, whose limits are constants of the type. */
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type. */
     [[nodiscard]] constexpr bool set_limits(const design::ADRCLimits<T>& lim)
         requires kLimitsHeld
     {
@@ -587,10 +587,10 @@ public:
     }
 
 private:
-    [[no_unique_address]] GainSet                                 k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    [[no_unique_address]] GainSet                                 k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
     ESO<NX, T, EsoStore>                                          eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -618,14 +618,17 @@ concept adrc_design = requires { typename adrc_runtime<Res, T>::type; };
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a design::adrc initialized at start-up: the ADRCController it runs as. A
- *        runtime of the same shape assigned replaces it; its ::Constant does not compile.
+ * @brief Law<kRes, T> of a design::adrc initialized at start-up: the ADRCController it runs as. A runtime of the same shape
+ *        assigned replaces it, and its ::Tunable is the Law itself
+ *
+ * Its gains are not known when the program is built, so it has no structure from the design and
+ * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
  */
 template<const auto& Res, typename T>
     requires detail::adrc_design<Res, T>
 struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
     using Dense = detail::adrc_runtime<Res, T>::type; ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>;    ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Tunable = Law;                              ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res} {}
@@ -634,40 +637,29 @@ struct Law<Res, T> : detail::adrc_runtime<Res, T>::type {
 };
 
 /**
- * @brief Law<kRes, T> of a `constexpr` design::adrc: the ADRCController of its order, its gains
- *        and its ESO's maps members, retuned with set_gains
+ * @brief Law<kRes, T> of a `constexpr` design::adrc: the ADRCController of its order, its gains,
+ *        its ESO's maps and its limits constants of the type
  *
- * ω_c, ω_o, b₀, K_p, K_d, T_s and the ESO's Φ, Γ and L are members, and set_gains retunes them at
- * run time, keeping the ESO's estimate (a new b₀ does not bump the command). The limits are
- * members, settable at run time. A failed design does not compile wherever the Law is declared.
- * Nothing is assigned to it. Beside it:
- * - `Law<kRes, T>::Constant`: the same law with its gains and its ESO's maps constants of the
- *   type (detail::ConstantADRCGains, detail::ConstantEso): in flash, folded into the tick, an
- *   exact 0 or 1 of a map no code; no set_gains.
- * - `Law<kRes, T>::Dense`: the ADRCController of the design's order, the same type as this
- *   Law's base: a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ * ω_c, ω_o, b₀, K_p, K_d, T_s, the ESO's Φ, Γ and L and the limits are constants of the type
+ * (detail::ConstantADRCGains, detail::ConstantEso, detail::ConstantSisoLimits), in flash and
+ * folded into the tick, an exact 0 or 1 of a map no code: no set_gains or set_limits. A failed
+ * design does not compile wherever the Law is declared. Nothing is assigned to it. Beside it:
+ * - `Law<kRes, T>::Tunable`: the same law with its gains, its ESO's maps and its limits members:
+ *   set_gains retunes them at run time, keeping the ESO's estimate (a new b₀ does not bump the
+ *   command), and set_limits moves the limits it gives.
+ * - `Law<kRes, T>::Dense`: the ADRCController of the design's order: a member a redesign assigns,
+ *   `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::adrc_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::adrc_runtime<Res, T>::members {
-    using Base = detail::adrc_runtime<Res, T>::members;                                             ///< The runtime of the design's order, its gains and ESO maps members, the limits it gives
-    using Constant = detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>; ///< The same law, its gains and ESO maps constants of the type
-    using Dense = detail::adrc_runtime<Res, T>::type;                                               ///< The runtime with members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants> {
+    using Tunable = detail::TunableLaw<Res, typename detail::adrc_runtime<Res, T>::members>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::adrc_runtime<Res, T>::type;                                        ///< The runtime with members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "The design's limits are not boxes: an end is not finite, or a lower one is above its upper one.");
     static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is zero or not finite, or a PD gain is not finite, in the runtime's scalar");
 
-    /** @brief The design's law: its order the type's, its gains, ESO maps and limits members. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's law: new gains are a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr ADRC design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, typename detail::adrc_runtime<Res, T>::on_constants>::operator=;
 };
 } // namespace damp

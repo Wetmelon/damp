@@ -50,8 +50,8 @@ static constinit LQR              lqr{kLqr.as<float>()};
 static constinit ESO              eso{kEso.as<float>()};
 static constinit PIDController    pid{kPid.as<float>()};
 static constinit LQG              lqg{kLqg.as<float>()};
-static constinit Law<kLqr, float>::Constant lqr_on_constants; // the same law, its gains constants of the type
-static constinit Law<kLqg, float>           lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
+static constinit Law<kLqr, float>           lqr_on_constants; // the same law, its gains constants of the type
+static constinit Law<kLqg, float>::Tunable  lqg_on_nonzeros;  // the same law, its matrices' nonzeros members
 
 } // namespace
 

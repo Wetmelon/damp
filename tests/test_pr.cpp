@@ -878,17 +878,17 @@ TEST_SUITE("PR Controller: the runtime contract") {
 }
 
 TEST_SUITE("PR Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr PR design: the design's bank, its gains members, retuned with set_gains and set_frequency") {
         //! The structure is the bank's size, which the runtime's type already carries, its tracking
         //! time and its limits: kGrid has none, so its Law holds no T_t, no unwind share and no
         //! limits. ::Dense is the runtime of that bank, every gain and limit held.
         static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
-        static_assert(sizeof(Law<kGrid, float>) < sizeof(PRController<float, 3>));
-        static_assert(Retunable<Law<kGrid, float>> && Retuned<Law<kGrid, float>>);
+        static_assert(sizeof(Law<kGrid, float>::Tunable) < sizeof(PRController<float, 3>));
+        static_assert(Retunable<Law<kGrid, float>::Tunable> && Retuned<Law<kGrid, float>::Tunable>);
         // law = kGrid.as<float>(); // ill-formed: nothing is assigned to it, a retune is a set_gains (Law::operator=)
 
-        static constinit Law<kGrid, float>      law;
-        static constinit PRController<float, 3> same{kGrid};
+        static constinit Law<kGrid, float>::Tunable law;
+        static constinit PRController<float, 3>     same{kGrid};
         for (int k = 0; k < 500; ++k) {
             const float e = static_cast<float>(std::sin(0.1 * k));
             const auto  a = law.step(e);
@@ -926,17 +926,17 @@ TEST_SUITE("PR Law") {
         CHECK(full.step(10.0f) == 0.5f);
     }
 
-    TEST_CASE("Law<kRes, T>::Constant of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr PR design: the bank's gains and every resonator's coefficients constants of the type") {
         static_assert(std::is_same_v<Law<kGrid, float>::Dense, PRController<float, 3>>);
         //! Kp, the tracking time's share, T_s, the harmonics and each resonator's b̄₀, c₂ and κ are the
         //! type's: the Law stores only the resonators' memory, the limits and the last command, and it
         //! has no set_gains or set_frequency.
-        static_assert(sizeof(Law<kGrid, float>::Constant) < sizeof(PRController<float, 3>));
-        static_assert(!Retunable<Law<kGrid, float>::Constant> && !Retuned<Law<kGrid, float>::Constant>);
+        static_assert(sizeof(Law<kGrid, float>) < sizeof(PRController<float, 3>));
+        static_assert(!Retunable<Law<kGrid, float>> && !Retuned<Law<kGrid, float>>);
         static_assert(Retunable<PRController<float, 3>> && Retuned<PRController<float, 3>>);
 
-        static constinit Law<kGrid, float>::Constant law;
-        static constinit PRController<float, 3>      same{kGrid}; // the coefficients computed at compile time, as the Law's are
+        static constinit Law<kGrid, float>      law;
+        static constinit PRController<float, 3> same{kGrid}; // the coefficients computed at compile time, as the Law's are
         CHECK(law.valid());
         CHECK(law.harmonics()[2] == 7);
         CHECK(law.gains().Ki == 200.0f);
@@ -948,7 +948,7 @@ TEST_SUITE("PR Law") {
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // two inlined copies of the tick may round differently under -ffast-math, and the law's memory carries it on
         }
         //! Its limits are constants of the type, as its gains are: read, and not set.
-        static_assert(ReadsLimits<Law<kGrid, float>::Constant> && !HoldsLimits<Law<kGrid, float>::Constant>);
+        static_assert(ReadsLimits<Law<kGrid, float>> && !HoldsLimits<Law<kGrid, float>>);
         CHECK(law.limits().input.upper(0) == damp::numeric_limits<float>::max()); // none given: unbounded, and no clamp
         // law = PRController<float, 3>{kGrid}; // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to a ::Dense, which retunes.

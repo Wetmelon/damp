@@ -127,8 +127,8 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * The model is [x; d]: x the law's model (NXE states) and d the ND disturbance states.
  *
  * @p Store says where the model and gain live: dense members by default; on a `constexpr`
- * design's Law<kRes, T> the nonzeros of the design's A, B, C, D and M as members
- * (detail::MaskedObserver), and on its Law<kRes, T>::Constant as constants of the type
+ * design's Law<kRes, T>::Tunable the nonzeros of the design's A, B, C, D and M as members
+ * (detail::MaskedObserver), and on its Law<kRes, T> as constants of the type
  * (detail::ConstantObserver). Every product with them is masked by the design's zeros
  * (detail::sparse_mul), so an entry that is exactly 0 is no code under any floating-point flags: a
  * chain of integrators, a block-diagonal plant, a delay state, a measurement of one state.
@@ -202,7 +202,7 @@ public:
         take(model, M);
     }
 
-    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Constant onto dense members. */
+    /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Tunable onto dense members. */
     template<typename U, typename S>
         requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T>>)
     constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
@@ -389,7 +389,7 @@ public:
      * Refused (false, nothing changed) when an entry of @p M_new is not finite, and on a
      * `constexpr` design's Law<kRes, T>, whose M holds the design's nonzeros only, when @p M_new
      * needs a nonzero where the design's M is exactly 0 (a delay state's row: no reading reaches
-     * it). Law<kRes, T>::Constant has no set_gain.
+     * it). Law<kRes, T> has no set_gain.
      */
     [[nodiscard]] constexpr bool set_gain(const Matrix<NX, NY, T>& M_new)
         requires(!Store::constant)
@@ -533,7 +533,7 @@ private:
     [[no_unique_address]] HeldInput                                       u_prev_{};                      ///< The input the plant holds, for the feedthrough: none where the design's D is 0
     [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
     UpdateStatus                                                          last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    [[no_unique_address]] detail::Validity<Store::checked>                valid_{Store::constant};        ///< Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<Store::checked>                valid_{Store::constant};        ///< Built from a successful discrete design or model; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
     /** @brief A model without its noise inputs, in the observer's scalar. */
     template<typename U, size_t NW, size_t NV>
@@ -577,7 +577,7 @@ namespace detail {
 
 /**
  * @brief An observer design's matrices in the runtime's scalar: what the stores of its
- *        Law<kRes, T> and Law<kRes, T>::Constant take their structure from (their exact zeros) and,
+ *        Law<kRes, T> and Law<kRes, T>::Tunable take their structure from (their exact zeros) and,
  *        for the constant one, their values
  *
  * @tparam Res A design with static storage, `constexpr`: an observer's (ObserverResult, any kind)
@@ -614,7 +614,7 @@ struct ObserverMatrices {
 };
 
 /**
- * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>: the nonzeros of
+ * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>::Tunable: the nonzeros of
  *        the design's A, B, C, D and M as members, every product masked by the design's zeros
  *
  * A chain of integrators, a block-diagonal plant, a delay state's row of A and M (no reading
@@ -649,7 +649,7 @@ struct MaskedObserver : ObserverMatrices<Res, T> {
 };
 
 /**
- * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>::Constant: the
+ * @brief The store of the FixedGainObserver in a `constexpr` design's Law<kRes, T>: the
  *        same structure, the nonzeros constants of the type
  *
  * @tparam NXE The states before the disturbance
@@ -719,7 +719,7 @@ struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, N
  *
  * The recursive filter has no set_gains (its gain comes from P every tick) and nothing that sets
  * its model, so on a `constexpr` design its model and noise are constants of the type on
- * Law<kRes, T> and Law<kRes, T>::Constant alike, the model's products masked by the design's
+ * Law<kRes, T> and Law<kRes, T>::Tunable alike, the model's products masked by the design's
  * zeros; its covariance is dense.
  */
 template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND>
@@ -732,10 +732,16 @@ struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY,
 template<const auto& Res, typename T>
 concept observer_design = requires { typename observer_runtime<Res, T>::type; };
 
-/** @brief Law<kRes, T>::Constant of a `constexpr` observer design: the observer on the design's constants, and its recursive filter. */
+/** @brief Law<kRes, T> of a `constexpr` observer design, its base: the observer on the design's constants, and its recursive filter. */
 template<const auto& Res, typename T>
 struct ConstantObserverLaw : ConstantLaw<Res, typename observer_runtime<Res, T>::on_constants>, recursive_filter_of<Res, T, true> {
     using ConstantLaw<Res, typename observer_runtime<Res, T>::on_constants>::operator=;
+};
+
+/** @brief Law<kRes, T>::Tunable of a `constexpr` observer design: the observer on the design's nonzeros as members, and its recursive filter. */
+template<const auto& Res, typename T>
+struct TunableObserverLaw : TunableLaw<Res, typename observer_runtime<Res, T>::masked>, recursive_filter_of<Res, T, true> {
+    using TunableLaw<Res, typename observer_runtime<Res, T>::masked>::operator=;
 };
 
 } // namespace detail
@@ -743,13 +749,13 @@ struct ConstantObserverLaw : ConstantLaw<Res, typename observer_runtime<Res, T>:
 /**
  * @brief Law<kRes, T> of an observer design (design::observer, design::kalman) initialized at
  *        start-up: derived from the FixedGainObserver it runs as on dense members, its ::Dense. A
- *        runtime of the same shape assigned replaces it; its ::Constant does not compile.
+ *        runtime of the same shape assigned replaces it; its ::Tunable is the Law itself.
  */
 template<const auto& Res, typename T>
     requires detail::observer_design<Res, T>
 struct Law<Res, T> : detail::observer_runtime<Res, T>::type, detail::recursive_filter_of<Res, T, false> {
     using Dense = detail::observer_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
-    using Constant = detail::StartUpConstant<Res>;        ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Tunable = Law;                                  ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's observer. */
     constexpr Law() : Dense{Res.template as<T>()} {}
@@ -759,40 +765,30 @@ struct Law<Res, T> : detail::observer_runtime<Res, T>::type, detail::recursive_f
 
 /**
  * @brief Law<kRes, T> of a `constexpr` observer design: the FixedGainObserver on the nonzeros of the
- *        design's A, B, C, D and M, as members
+ *        design's A, B, C, D and M, as constants of the type
  *
  * Every product is masked by the design's zeros, so a zero is no code and no storage under any
- * floating-point flags. set_gain(M) and set_gains(res) retune it within that structure, refused
- * (false, nothing changed) for a nonzero where the design has an exact 0 or an entry that is not
- * finite. A failed or continuous design does not compile wherever the Law is declared.
+ * floating-point flags, and the nonzeros are in flash, folded into the tick: no RAM for them and no
+ * set_gain. A failed or continuous design does not compile wherever the Law is declared, and
+ * nothing is assigned to it.
  *
- * Nothing is assigned to it. Beside it, `Law<kRes, T>::Constant` holds the same nonzeros as
- * constants of the type (no RAM for them, no set_gain), and `Law<kRes, T>::Dense` is the
+ * Beside it, `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gain(M) and
+ * set_gains(res) retune within that structure, refused (false, nothing changed) for a nonzero where
+ * the design has an exact 0 or an entry that is not finite; and `Law<kRes, T>::Dense` is the
  * FixedGainObserver on dense members, which any design of the shape fits. On a design with a
- * KalmanNoise (design::kalman's), `Law<kRes, T>::Recursive` (and `::Constant::Recursive`) is the
+ * KalmanNoise (design::kalman's), `Law<kRes, T>::Recursive` (and `::Tunable::Recursive`) is the
  * KalmanFilter of the same model and noise, on the design's constants; on a gain placed or given it
  * does not compile, and says why (detail::NoRecursiveFilter).
  */
 template<const auto& Res, typename T>
     requires(detail::observer_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::observer_runtime<Res, T>::masked, detail::recursive_filter_of<Res, T, true> {
-    using Base = detail::observer_runtime<Res, T>::masked; ///< The observer on the design's nonzeros, as members
-    using Constant = detail::ConstantObserverLaw<Res, T>;  ///< The same structure, the nonzeros constants of the type
-    using Dense = detail::observer_runtime<Res, T>::type;  ///< The observer on dense members: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantObserverLaw<Res, T> {
+    using Tunable = detail::TunableObserverLaw<Res, T>;   ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::observer_runtime<Res, T>::type; ///< The observer on dense members: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.sys.Ts)); // a failed or continuous design does not compile: the error names its status
 
-    /** @brief The design's observer. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's structure: new gains are a set_gain or a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr observer design's, on its nonzeros: retune it with set_gain(M) or set_gains(res), which keep its zeros. A member a redesign assigns, or one that needs a new nonzero, is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantObserverLaw<Res, T>::operator=;
 };
 
 /** @brief Deduce the runtime from its design, any kind, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::observer(sys, spec)}; */

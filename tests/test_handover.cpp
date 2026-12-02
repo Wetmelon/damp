@@ -534,7 +534,7 @@ TEST_SUITE("Handover") {
         }
     }
 
-    TEST_CASE("Law<kRes, float> tracks on constants as on members, and the same law with members agrees") {
+    TEST_CASE("Law<kRes, float>::Tunable tracks on constants as on members, and the same law with members agrees") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqgFaded = design::state_feedback(plant(), kTs, kWeights, kNoise, kHandover);
@@ -542,16 +542,16 @@ TEST_SUITE("Handover") {
         static const auto     kAtInit = design::state_feedback(plant(), kTs, kWeights, kNoise, kIntegral);
         static_assert(detail::constant_design<kLqrFaded> && !detail::constant_design<kAtInit>);
 
-        Law<kLqi, float>       lqi;
-        Law<kLqrFaded, float>  lqr;
-        Law<kLqgFaded, float>  lqg;
-        Law<kOfmpc, float>     ofmpc;
-        Law<kAtInit, float>    lqgi;
-        LQI                    lqi_held{kLqi.as<float>()};
-        LQR                    lqr_held{kLqrFaded.as<float>()};
-        constexpr float        u = 0.4f;
-        const ColVec<1, float> r{u};
-        ColVec                 x{0.4, 0.0};
+        Law<kLqi, float>::Tunable      lqi;
+        Law<kLqrFaded, float>::Tunable lqr;
+        Law<kLqgFaded, float>::Tunable lqg;
+        Law<kOfmpc, float>::Tunable    ofmpc;
+        Law<kAtInit, float>::Tunable   lqgi;
+        LQI                            lqi_held{kLqi.as<float>()};
+        LQR                            lqr_held{kLqrFaded.as<float>()};
+        constexpr float                u = 0.4f;
+        const ColVec<1, float>         r{u};
+        ColVec                         x{0.4, 0.0};
         for (int k = 0; k < 400; ++k) {
             const ColVec<2, float> xf = x.as<float>();
             const ColVec<1, float> y{xf(0)};
@@ -596,13 +596,13 @@ TEST_SUITE("Handover") {
         if constexpr (sizeof(void*) == 8) {
             CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
             CHECK(sizeof(LQI{kLqi.as<float>()}) == 112);
-            CHECK(sizeof(Law<kLqr, float>::Constant) == 8);  // no box on u its design leaves out, no flag (#221)
-            CHECK(sizeof(Law<kLqi, float>::Constant) == 40); // the same, and no box on ξ; ::Constant folds the 1×1 unwind map
+            CHECK(sizeof(Law<kLqr, float>) == 8);  // no box on u its design leaves out, no flag (#221)
+            CHECK(sizeof(Law<kLqi, float>) == 40); // the same, and no box on ξ; Law folds the 1×1 unwind map
             //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
             CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
             CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 112 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqrFaded, float>::Constant) == 8 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqiFaded, float>::Constant) == 40 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqrFaded, float>) == 8 + (2 * sizeof(float)));
+            CHECK(sizeof(Law<kLqiFaded, float>) == 40 + (2 * sizeof(float)));
         }
     }
 

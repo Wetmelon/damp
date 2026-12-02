@@ -221,16 +221,16 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(law.sample_time() == 0.01);
     }
 
-    TEST_CASE("a constexpr SMC design's Law: its gains members, retuned with set_gains; ::Constant holds them as constants of the type") {
-        static constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
-        Law<kSmc, float>      law;
-        SMCController<float>  held{kSmc};
+    TEST_CASE("a constexpr SMC design's Law: its gains members, retuned with set_gains; Law holds them as constants of the type") {
+        static constexpr auto     kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 0.01, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+        Law<kSmc, float>::Tunable law;
+        SMCController<float>      held{kSmc};
         static_assert(std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
-        static_assert(sizeof(Law<kSmc, float>) < sizeof(SMCController<float>)); // the hard relay: no φ, no 1/φ; no move limit
+        static_assert(sizeof(Law<kSmc, float>::Tunable) < sizeof(SMCController<float>)); // the hard relay: no φ, no 1/φ; no move limit
         CHECK(law.step(1.0f, 0.0f) == doctest::Approx(held.step(1.0f, 0.0f)).epsilon(1e-6));
         auto g = law.gains();
         g.b0 = 4.0f;
-        REQUIRE(law.set_gains(g)); // the default Law retunes
+        REQUIRE(law.set_gains(g)); // ::Tunable retunes
         CHECK(law.gains().b0 == 4.0f);
         g.lambda = -1.0f;
         CHECK_FALSE(law.set_gains(g)); // outside its domain: nothing changed
@@ -245,13 +245,13 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         CHECK(full.set_gains(layered)); // every gain held
         CHECK(full.gains().phi == 0.1f);
 
-        Law<kSmc, float>::Constant fixed;
-        SMCController<float>       ref{kSmc};
-        static_assert(sizeof(Law<kSmc, float>::Constant) < sizeof(SMCController<float>));
+        Law<kSmc, float>     fixed;
+        SMCController<float> ref{kSmc};
+        static_assert(sizeof(Law<kSmc, float>) < sizeof(SMCController<float>));
         CHECK(within_ulps(fixed.step(1.0f, 0.0f), ref.step(1.0f, 0.0f), 8.0f, 1.0f)); // two laws, one formula: to rounding
         CHECK(fixed.step(1.0f, 0.0f) == 2.0f);
         CHECK(fixed.gains().k == 5.0f);
-        static_assert(ReadsLimits<Law<kSmc, float>::Constant> && !HoldsLimits<Law<kSmc, float>::Constant>); // its limits are the type's, as its gains are
+        static_assert(ReadsLimits<Law<kSmc, float>> && !HoldsLimits<Law<kSmc, float>>); // its limits are the type's, as its gains are
         Law<kSmc, float>::Dense retunable{kSmc.as<float>()};
         CHECK(retunable.set_gains(retunable.gains()));
     }

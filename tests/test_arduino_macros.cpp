@@ -68,8 +68,8 @@ constexpr auto res = design::state_feedback(sys, 0.01, {.Q = Matrix<2, 2>::ident
 } // namespace
 
 TEST_CASE("Damp after Arduino's macros: an LQR and a PI design and tick") {
-    Law<res, float> law{};
-    const float     u = law.step(ColVec{0.1f, 0.0f})(0);
+    Law<res, float>::Tunable law{};
+    const float              u = law.step(ColVec{0.1f, 0.0f})(0);
     CHECK(u < 0.0f);
     CHECK(damp::abs(u) > 0.0f);
 

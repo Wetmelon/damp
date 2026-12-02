@@ -280,7 +280,7 @@ template<typename T, typename... Opts>
  *
  * @tparam T     Scalar type (default: float)
  * @tparam Gains Where the gains live: void, the default, for members (settable), or the constants
- *               of a `constexpr` design's Law<kRes, T>::Constant (detail::ConstantSTSMCGains)
+ *               of a `constexpr` design's Law<kRes, T> (detail::ConstantSTSMCGains)
  * @see "Strict Lyapunov Functions for the Super-Twisting Algorithm" (Moreno &
  *      Osorio, 2012), IEEE TAC, https://doi.org/10.1109/TAC.2012.2186179
  */
@@ -288,7 +288,7 @@ template<typename T = float, typename Gains = void>
 class STSMCController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::STSMCGainSet<T>, Gains>; ///< The gains' storage
     static constexpr bool kHeld = !GainSet::constant;                                                  ///< The gains are members: set_gains changes them
-    using Fixed = detail::fixed_limits_t<GainSet>;                                                     ///< void, the limits members; or the constants of the type they are (::Constant)
+    using Fixed = detail::fixed_limits_t<GainSet>;                                                     ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                  ///< The limits are members: set_limits changes them
     using Command = detail::SisoCommand<T, GainSet::siso, Fixed>;                                      ///< The command's limits held, and its record
     static constexpr bool kLinear = GainSet::linear;                                                   ///< k_lin is held: the runtime's, or a design's with k_lin > 0
@@ -327,7 +327,7 @@ public:
         }
     }
 
-    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>::Constant's gains, onto members). */
+    /** @brief The same law, with its live state, in another scalar (or off a Law<kRes, T>'s gains, onto members). */
     template<typename U, typename G>
         requires kHeld
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
@@ -485,7 +485,7 @@ public:
     /** @brief The limits in force: the design's, or the last set_limits. */
     [[nodiscard]] constexpr design::STSMCLimits<T> limits() const { return {.input = cmd_.input(), .input_rate = cmd_.input_rate()}; }
 
-    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's Law, a limit its design left out bounds something (`::Dense` takes any). Absent on its ::Constant, whose limits are constants of the type. */
+    /** @brief Change the limits at run time; the next tick clamps into them. Refused (false, nothing changed) when an end is NaN or ±Inf, a lower end is above its upper one, or, on a `constexpr` design's ::Tunable, a limit its design left out bounds something (`::Dense` takes any). Absent on its Law, whose limits are constants of the type. */
     [[nodiscard]] constexpr bool set_limits(const design::STSMCLimits<T>& lim)
         requires kLimitsHeld
     {
@@ -505,7 +505,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
 private:
-    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>::Constant, whose gains are the type's, only check it. */
+    /** @brief Store @p g at the period @p Ts when it is in its domain; on a constexpr design's Law<kRes, T>, whose gains are the type's, only check it. */
     [[nodiscard]] constexpr bool take(const design::STSMCGains<T>& g, T Ts) {
         const auto set = detail::stsmc_gain_set<kLinear, kSmoothed, GainSet::siso>(g.k1, g.k2, g.lambda, g.k_lin, g.phi, Ts);
         if (!set) {
@@ -547,13 +547,13 @@ private:
         return -((k_.lambda * e) + de);
     }
 
-    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>::Constant
+    [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
     T                                                             v_{T{0}};      ///< The integral state v
     T                                                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
     T                                                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
     bool                                                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
-    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /** @brief Deduce the runtime from its design, keeping the result's scalar. */
@@ -577,14 +577,17 @@ concept stsmc_design = is_stsmc_result<design_t<Res>>;
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a super-twisting design initialized at start-up: the STSMCController it
- *        runs as. A runtime assigned replaces it; its ::Constant does not compile.
+ * @brief Law<kRes, T> of a super-twisting design initialized at start-up: the STSMCController it runs as. A runtime of the same shape
+ *        assigned replaces it, and its ::Tunable is the Law itself
+ *
+ * Its gains are not known when the program is built, so it has no structure from the design and
+ * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
  */
 template<const auto& Res, typename T>
     requires detail::stsmc_design<Res>
 struct Law<Res, T> : STSMCController<T> {
-    using Dense = STSMCController<T>;              ///< The runtime the design runs as
-    using Constant = detail::StartUpConstant<Res>; ///< Refused where it is used: gains made at start-up are not constants of a type
+    using Dense = STSMCController<T>; ///< The runtime the design runs as
+    using Tunable = Law;              ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's law. */
     constexpr Law() : Dense{Res} {}
@@ -593,44 +596,32 @@ struct Law<Res, T> : STSMCController<T> {
 };
 
 /**
- * @brief Law<kRes, T> of a `constexpr` super-twisting design: the STSMCController, its gains
- *        members, retuned with set_gains
+ * @brief Law<kRes, T> of a `constexpr` super-twisting design: the STSMCController, its gains and
+ *        limits constants of the type
  *
- * k₁, k₂, λ, k_lin, φ and T_s are members, and set_gains retunes them at run time, refusing
- * (false, nothing changed) a gain outside its domain. The structure is the design's: a design with
- * the classic algorithm, k_lin = 0, holds no k_lin and its linear terms are no code; one with the
- * true sign, φ = 0, holds no φ and its tick calls no smoothing; set_gains refuses either other
- * than 0 on it.
- * The limits are members, settable at run time. A failed design, or one whose gains or T_s its
- * runtime refuses, does not compile wherever the Law is declared. Nothing is assigned to it.
- * Beside it:
- * - `Law<kRes, T>::Constant`: the same law with its gains constants of the type
- *   (detail::ConstantSTSMCGains): in flash, folded into the tick; no set_gains.
+ * k₁, k₂, λ, k_lin, φ, T_s and the limits are constants of the type (detail::ConstantSTSMCGains,
+ * detail::ConstantSisoLimits), in flash and folded into the tick: no set_gains or set_limits. The
+ * structure is the design's: a design with the classic algorithm, k_lin = 0, has no linear terms
+ * in its tick, and one with the true sign, φ = 0, calls no smoothing. A failed design, or one whose
+ * gains or T_s its runtime refuses, does not compile wherever the Law is declared. Nothing is
+ * assigned to it. Beside it:
+ * - `Law<kRes, T>::Tunable`: the same law with its gains and limits members: set_gains retunes
+ *   them at run time, refusing (false, nothing changed) a gain outside its domain, or a k_lin or φ
+ *   other than 0 where the design has 0, and set_limits moves the limits it gives.
  * - `Law<kRes, T>::Dense`: the STSMCController, every gain held: a k_lin or φ added at run time,
  *   a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires(detail::stsmc_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>> {
-    using Base = STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>>; ///< The runtime, its gains members, k_lin, φ and limits where the design has them
-    using Constant = detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>;                                                                                            ///< The same law, its gains constants of the type
-    using Dense = STSMCController<T>;                                                                                                                                                             ///< The runtime with every gain held: the type of a member a redesign assigns
+struct Law<Res, T> : detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>> {
+    using Tunable = detail::TunableLaw<Res, STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = STSMCController<T>;                                                                                                                                                                                         ///< The runtime with every gain held: the type of a member a redesign assigns
 
     static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the super-twisting design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 
-    /** @brief The design's law: its gains and limits members. */
-    constexpr Law() : Base{Res} {}
-
-    /** @brief Nothing replaces the design's law: new gains are a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr super-twisting design's: retune it with set_gains. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, STSMCController<T, detail::ConstantSTSMCGains<Res, T>>>::operator=;
 };
 
 } // namespace damp

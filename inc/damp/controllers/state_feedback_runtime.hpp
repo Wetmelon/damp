@@ -59,7 +59,7 @@ namespace damp {
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
  * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time | always |
  * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K | always |
- * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T>::Constant |
+ * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included | always but on a Law<kRes, T> |
  * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
  * | last_command(), applied() | the last command; the input the last predict used | the law keeps them: integrators, a filter or delay states |
  * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
@@ -122,7 +122,7 @@ namespace damp {
  * @tparam NY    Measured outputs (NX for a law without integrators or a filter)
  * @tparam Est   The filter: a FixedGainObserver, or NoEstimator for a measured state
  * @tparam NZ    Controlled outputs of the steady-state target: the size of r without integrators (0: none)
- * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>) or constants of the type (Law<kRes, T>::Constant)
+ * @tparam Store Where the matrices live: detail::HeldGains (dense members), or a `constexpr` design's nonzeros, as members (Law<kRes, T>::Tunable) or constants of the type (Law<kRes, T>)
  * @tparam NID   Input delay states per input of the law's model, NID·NU after the plant's (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
@@ -142,7 +142,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     /**
      * @brief From design::state_feedback, any options and any scalar: the gain, and the filter,
      *        integrators, target and limits the result carries. On a `constexpr` design's
-     *        Law<kRes, T>::Constant store the matrices are the type's: it takes the limits only.
+     *        Law<kRes, T> store the matrices are the type's: it takes the limits only.
      */
     template<detail::state_feedback_result R>
     constexpr StateFeedback(const R& result) : Core(result) {} // NOLINT

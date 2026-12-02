@@ -3,13 +3,13 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Pay only for what you use (#221, #228): on a `constexpr` design's Law<kRes, T> and its ::Constant,
+// Pay only for what you use (#221, #228): on a `constexpr` design's Law<kRes, T> and its Law,
 // an option the design leaves out is structure. A limit it leaves out (InputLimits, InputRateLimits,
 // a PID's or PR's AntiWindup::limits, an LQ law's IntegralAction::limits, DemandLimit and
 // DisturbanceLimits, an ESC's OperatingPointLimits) holds no RAM and no code; limits() reads it
-// back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. ::Constant's
+// back unbounded, and a Law's set_limits refuses to add it, false and nothing changed. Law's
 // limits are constants of the type, as its gains are: it has no set_limits. ::Dense holds every
-// limit. The design of a Law and a ::Constant is checked where they are declared, so valid() is
+// limit. The design of a Law and a Law is checked where they are declared, so valid() is
 // true with no flag. So is a term at an exact 0: an ESC's low-pass at lp_omega = 0, a Smith
 // predictor's stale gain for a delay of whole samples. checks/pay_for_use.cpp holds the code side.
 
@@ -114,14 +114,14 @@ void dense_takes(D dense) {
 } // namespace
 
 TEST_SUITE("Pay for what you use") {
-    TEST_CASE("a limit a design leaves out holds no RAM on its Law and ::Constant, and ::Dense holds every limit") {
-        static_assert(sizeof(Law<kPidBare, float>) < sizeof(Law<kPidBox, float>));
-        static_assert(sizeof(Law<kPidBox, float>) < sizeof(Law<kPidAll, float>));
-        static_assert(sizeof(Law<kPidBare, float>::Constant) == sizeof(Law<kPidBox, float>::Constant)); // ::Constant's limits are the type's: none in RAM
-        static_assert(sizeof(Law<kPidAll, float>) < sizeof(Law<kPidAll, float>::Dense));
+    TEST_CASE("a limit a design leaves out holds no RAM on its Law and Law, and ::Dense holds every limit") {
+        static_assert(sizeof(Law<kPidBare, float>::Tunable) < sizeof(Law<kPidBox, float>::Tunable));
+        static_assert(sizeof(Law<kPidBox, float>::Tunable) < sizeof(Law<kPidAll, float>::Tunable));
+        static_assert(sizeof(Law<kPidBare, float>) == sizeof(Law<kPidBox, float>)); // Law's limits are the type's: none in RAM
+        static_assert(sizeof(Law<kPidAll, float>::Tunable) < sizeof(Law<kPidAll, float>::Dense));
         static_assert(sizeof(Law<kPidBare, float>::Dense) == sizeof(Law<kPidAll, float>::Dense)); // the dense runtime holds every limit
-        static_assert(sizeof(Law<kLqrBare, float>) < sizeof(Law<kLqrBox, float>));
-        static_assert(sizeof(Law<kLqrBare, float>::Constant) == sizeof(Law<kLqrBox, float>::Constant));
+        static_assert(sizeof(Law<kLqrBare, float>::Tunable) < sizeof(Law<kLqrBox, float>::Tunable));
+        static_assert(sizeof(Law<kLqrBare, float>) == sizeof(Law<kLqrBox, float>));
         //! The flag valid() reads takes no room on a checked design's law.
         static_assert(std::is_empty_v<detail::Validity<true>> && !std::is_empty_v<detail::Validity<false>>);
         static_assert(!Law<kPidBare, float>::holds_input_limit && !Law<kPidBare, float>::holds_move_limit);
@@ -129,13 +129,13 @@ TEST_SUITE("Pay for what you use") {
         static_assert(Law<kPidBare, float>::Dense::holds_input_limit && Law<kPidBare, float>::Dense::holds_move_limit);
     }
 
-    TEST_CASE_TEMPLATE("every SISO law's Law refuses a limit its design left out, its ::Constant sets none; ::Dense takes it", T, float, double) {
-        static_assert(!HoldsLimits<typename Law<kPidBare, T>::Constant> && !HoldsLimits<typename Law<kPrBare, T>::Constant> && !HoldsLimits<typename Law<kLeadLagBare, T>::Constant>);
-        static_assert(!HoldsLimits<typename Law<kSmcBare, T>::Constant> && !HoldsLimits<typename Law<kStsmcBare, T>::Constant> && !HoldsLimits<typename Law<kAdrcBare, T>::Constant>);
-        static_assert(!HoldsLimits<typename Law<kEscBare, T>::Constant> && !HoldsLimits<typename Law<kSmithWhole, T>::Constant>);
+    TEST_CASE_TEMPLATE("every SISO law's Law refuses a limit its design left out, its Law sets none; ::Dense takes it", T, float, double) {
+        static_assert(!HoldsLimits<Law<kPidBare, T>> && !HoldsLimits<Law<kPrBare, T>> && !HoldsLimits<Law<kLeadLagBare, T>>);
+        static_assert(!HoldsLimits<Law<kSmcBare, T>> && !HoldsLimits<Law<kStsmcBare, T>> && !HoldsLimits<Law<kAdrcBare, T>>);
+        static_assert(!HoldsLimits<Law<kEscBare, T>> && !HoldsLimits<Law<kSmithWhole, T>>);
         {
-            Law<kPidBare, T>                    law;
-            typename Law<kPidBare, T>::Constant constant;
+            typename Law<kPidBare, T>::Tunable law;
+            Law<kPidBare, T>                   constant;
             refuses_left_out(law);
             CHECK(constant.limits().input.upper(0) == damp::numeric_limits<T>::max());
             auto integral = law.limits();
@@ -146,7 +146,7 @@ TEST_SUITE("Pay for what you use") {
             dense_takes(typename Law<kPidBare, T>::Dense{kPidBare});
         }
         {
-            Law<kPrBare, T> law;
+            typename Law<kPrBare, T>::Tunable law;
             refuses_left_out(law);
             auto resonant = law.limits();
             resonant.resonant = {.lower = T{-1}, .upper = T{1}};
@@ -154,37 +154,37 @@ TEST_SUITE("Pay for what you use") {
             dense_takes(typename Law<kPrBare, T>::Dense{kPrBare});
         }
         {
-            Law<kLeadLagBare, T> law;
+            typename Law<kLeadLagBare, T>::Tunable law;
             refuses_left_out(law);
             dense_takes(typename Law<kLeadLagBare, T>::Dense{kLeadLagBare});
         }
         {
-            Law<kSmcBare, T> law;
+            typename Law<kSmcBare, T>::Tunable law;
             refuses_left_out(law);
             dense_takes(typename Law<kSmcBare, T>::Dense{kSmcBare});
         }
         {
-            Law<kStsmcBare, T> law;
+            typename Law<kStsmcBare, T>::Tunable law;
             refuses_left_out(law);
             dense_takes(typename Law<kStsmcBare, T>::Dense{kStsmcBare});
         }
         {
-            Law<kAdrcBare, T> law;
+            typename Law<kAdrcBare, T>::Tunable law;
             refuses_left_out(law);
             CHECK(law.valid());
             dense_takes(typename Law<kAdrcBare, T>::Dense{kAdrcBare});
         }
         {
-            Law<kEscBare, T> law;
+            typename Law<kEscBare, T>::Tunable law;
             refuses_left_out(law);
             dense_takes(typename Law<kEscBare, T>::Dense{kEscBare});
         }
     }
 
-    TEST_CASE_TEMPLATE("a limit the design gives is held and moved at run time on its Law, and a constant of the type on its ::Constant", T, float, double) {
-        Law<kPidAll, T>                    law;
-        typename Law<kPidAll, T>::Constant constant;
-        auto                               lim = law.limits();
+    TEST_CASE_TEMPLATE("a limit the design gives is held and moved at run time on its Law, and a constant of the type on its Law", T, float, double) {
+        typename Law<kPidAll, T>::Tunable law;
+        Law<kPidAll, T>                   constant;
+        auto                              lim = law.limits();
         CHECK(lim.input.upper(0) == T{1});
         CHECK(lim.integral.upper(0) == static_cast<T>(0.5));
         CHECK(lim.input_rate.upper(0) == T{50});
@@ -201,9 +201,9 @@ TEST_SUITE("Pay for what you use") {
 
     TEST_CASE_TEMPLATE("a law with a limit left out runs the commands of its ::Dense", T, float, double) {
         //! The bare PID holds no clamp; its ::Dense clamps into unbounded boxes, which never bind.
-        Law<kPidBare, T>                    law;
-        typename Law<kPidBare, T>::Constant constant;
-        typename Law<kPidBare, T>::Dense    dense{kPidBare};
+        typename Law<kPidBare, T>::Tunable law;
+        Law<kPidBare, T>                   constant;
+        typename Law<kPidBare, T>::Dense   dense{kPidBare};
         for (int k = 0; k < 400; ++k) {
             const T r = static_cast<T>(damp::sin(0.02 * k));
             const T y = static_cast<T>(0.3 * damp::sin(0.05 * k));
@@ -215,12 +215,12 @@ TEST_SUITE("Pay for what you use") {
         }
     }
 
-    TEST_CASE_TEMPLATE("an LQ law's Law refuses the input and integrator limits its design left out, and its ::Constant sets none", T, float, double) {
-        Law<kLqrBare, T>                    lqr;
-        typename Law<kLqrBare, T>::Constant constant;
-        Law<kLqiBare, T>                    lqi;
-        constexpr T                         max = damp::numeric_limits<T>::max();
-        static_assert(ReadsLimits<typename Law<kLqrBare, T>::Constant> && !HoldsLimits<typename Law<kLqrBare, T>::Constant>);
+    TEST_CASE_TEMPLATE("an LQ law's Law refuses the input and integrator limits its design left out, and its Law sets none", T, float, double) {
+        typename Law<kLqrBare, T>::Tunable lqr;
+        Law<kLqrBare, T>                   constant;
+        typename Law<kLqiBare, T>::Tunable lqi;
+        constexpr T                        max = damp::numeric_limits<T>::max();
+        static_assert(ReadsLimits<Law<kLqrBare, T>> && !HoldsLimits<Law<kLqrBare, T>>);
         CHECK(lqr.limits().input.upper(0) == max);
         CHECK(constant.limits().input.upper(0) == max);
         CHECK(lqr.valid());
@@ -241,24 +241,24 @@ TEST_SUITE("Pay for what you use") {
         CHECK_FALSE(lqr.set_limits(demand));
         CHECK(dense.set_limits(demand));
         //! The Law with an InputLimits moves it.
-        Law<kLqrBox, T> boxed;
-        auto            moved = boxed.limits();
+        typename Law<kLqrBox, T>::Tunable boxed;
+        auto                              moved = boxed.limits();
         moved.input = {.lower = static_cast<T>(-0.5), .upper = static_cast<T>(0.5)};
         REQUIRE(boxed.set_limits(moved));
         CHECK(boxed.limits().input.upper(0) == static_cast<T>(0.5));
     }
 
     TEST_CASE_TEMPLATE("a DisturbanceLimits is structure: d̂'s box held and clamped only where the design gives one", T, float, double) {
-        //! OFLQG: the box on d̂ takes RAM on the Law only with a DisturbanceLimits, none on ::Constant, and ::Dense holds one always.
-        static_assert(sizeof(Law<kOflqgBare, T>) < sizeof(Law<kOflqgLoad, T>));
-        static_assert(sizeof(typename Law<kOflqgBare, T>::Constant) == sizeof(typename Law<kOflqgLoad, T>::Constant));
+        //! OFLQG: the box on d̂ takes RAM on the Law only with a DisturbanceLimits, none on Law, and ::Dense holds one always.
+        static_assert(sizeof(typename Law<kOflqgBare, T>::Tunable) < sizeof(typename Law<kOflqgLoad, T>::Tunable));
+        static_assert(sizeof(Law<kOflqgBare, T>) == sizeof(Law<kOflqgLoad, T>));
         static_assert(sizeof(typename Law<kOflqgBare, T>::Dense) == sizeof(typename Law<kOflqgLoad, T>::Dense));
         CHECK(kOflqgLoad.limits.disturbance.upper(0) == 0.5);
         CHECK(kOflqgBare.limits.disturbance.upper(0) == damp::numeric_limits<double>::max());
-        constexpr T        max = damp::numeric_limits<T>::max();
-        Law<kOflqgBare, T> bare;
-        Law<kOflqgLoad, T> load;
-        auto               lim = bare.limits();
+        constexpr T                          max = damp::numeric_limits<T>::max();
+        typename Law<kOflqgBare, T>::Tunable bare;
+        typename Law<kOflqgLoad, T>::Tunable load;
+        auto                                 lim = bare.limits();
         CHECK(lim.disturbance.upper(0) == max);
         lim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a box the design left out: no clamp to move
@@ -268,9 +268,9 @@ TEST_SUITE("Pay for what you use") {
         CHECK(load.limits().disturbance.upper(0) == static_cast<T>(0.5));
         CHECK(load.set_limits(lim));
         CHECK(load.limits().disturbance.upper(0) == T{1});
-        //! A load past the box: d̂ stops at it on the Law and on ::Constant, and runs past it without one.
-        typename Law<kOflqgLoad, T>::Constant constant;
-        Law<kOflqgLoad, T>                    held;
+        //! A load past the box: d̂ stops at it on the Law and on Law, and runs past it without one.
+        Law<kOflqgLoad, T>                   constant;
+        typename Law<kOflqgLoad, T>::Tunable held;
         CHECK(constant.limits().disturbance.upper(0) == static_cast<T>(0.5));
         ColVec<2, double> x{};
         for (int k = 0; k < 3000; ++k) {
@@ -284,27 +284,27 @@ TEST_SUITE("Pay for what you use") {
         CHECK(constant.disturbance_estimate()(0) <= static_cast<T>(0.5));
         CHECK(held.disturbance_estimate()(0) <= static_cast<T>(0.5));
         CHECK(bare.disturbance_estimate()(0) > static_cast<T>(0.5));
-        //! OFMPC: the same on its Law, its ::Constant (whose QP data stay members) and its ::Dense.
-        static_assert(sizeof(Law<kOfmpcBare, T>) < sizeof(Law<kOfmpcLoad, T>));
+        //! OFMPC: the same on its Law, its Law (whose QP data stay members) and its ::Dense.
+        static_assert(sizeof(typename Law<kOfmpcBare, T>::Tunable) < sizeof(typename Law<kOfmpcLoad, T>::Tunable));
         static_assert(sizeof(typename Law<kOfmpcBare, T>::Dense) == sizeof(typename Law<kOfmpcLoad, T>::Dense));
         CHECK(kOfmpcLoad.limits.disturbance.upper(0) == 0.5);
-        Law<kOfmpcBare, T> mpc;
-        auto               mlim = mpc.limits();
+        typename Law<kOfmpcBare, T>::Tunable mpc;
+        auto                                 mlim = mpc.limits();
         mlim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(mpc.set_limits(mlim));
         typename Law<kOfmpcBare, T>::Dense mpc_dense{kOfmpcBare.template as<T>()};
         CHECK(mpc_dense.set_limits(mlim));
-        Law<kOfmpcLoad, T> mpc_load;
+        typename Law<kOfmpcLoad, T>::Tunable mpc_load;
         CHECK(mpc_load.limits().disturbance.upper(0) == static_cast<T>(0.5));
     }
 
     TEST_CASE_TEMPLATE("an ESC's OperatingPointLimits and its low-pass are structure", T, float, double) {
         //! kEscBand gives û a band and no low-pass (lp_omega = 0); kEscBare a low-pass and no band.
-        static_assert(sizeof(typename Law<kEscBand, T>::Constant) < sizeof(typename Law<kEscBare, T>::Constant)); // no low-pass state
+        static_assert(sizeof(Law<kEscBand, T>) < sizeof(Law<kEscBare, T>)); // no low-pass state
         static_assert(sizeof(typename Law<kEscBare, T>::Dense) == sizeof(typename Law<kEscBand, T>::Dense));
-        Law<kEscBand, T>                    law;
-        typename Law<kEscBand, T>::Constant constant;
-        typename Law<kEscBand, T>::Dense    dense{kEscBand};
+        typename Law<kEscBand, T>::Tunable law;
+        Law<kEscBand, T>                   constant;
+        typename Law<kEscBand, T>::Dense   dense{kEscBand};
         CHECK(law.limits().operating_point.lower(0) == static_cast<T>(0.2));
         CHECK(constant.limits().operating_point.upper(0) == static_cast<T>(0.8));
         CHECK(law.gains().lp_omega == T{0});
@@ -312,8 +312,8 @@ TEST_SUITE("Pay for what you use") {
         g.lp_omega = T{10};
         CHECK_FALSE(law.set_gains(g)); // a low-pass its design left out
         CHECK(dense.set_gains(g));
-        Law<kEscBare, T> bare;
-        auto             lim = bare.limits();
+        typename Law<kEscBare, T>::Tunable bare;
+        auto                               lim = bare.limits();
         lim.operating_point = {.lower = T{0}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a band its design left out
         //! A maximum at 2, outside the band: û stops at its upper end on every spelling.
@@ -333,11 +333,11 @@ TEST_SUITE("Pay for what you use") {
     TEST_CASE_TEMPLATE("a Smith predictor's stale gain is structure: none for a delay of whole samples", T, float, double) {
         CHECK(kSmithWhole.b_stale == 0.0);
         CHECK(kSmithSplit.b_stale != 0.0);
-        static_assert(sizeof(Law<kSmithWhole, double>) < sizeof(Law<kSmithSplit, double>)); // in float, x86-64's 8-byte size_t pads the gain away
+        static_assert(sizeof(Law<kSmithWhole, double>::Tunable) < sizeof(Law<kSmithSplit, double>::Tunable)); // in float, x86-64's 8-byte size_t pads the gain away
         static_assert(sizeof(typename Law<kSmithWhole, T>::Dense) == sizeof(typename Law<kSmithSplit, T>::Dense));
-        Law<kSmithWhole, T>                    law;
-        typename Law<kSmithWhole, T>::Constant constant;
-        typename Law<kSmithWhole, T>::Dense    dense{kSmithWhole};
+        typename Law<kSmithWhole, T>::Tunable law;
+        Law<kSmithWhole, T>                   constant;
+        typename Law<kSmithWhole, T>::Dense   dense{kSmithWhole};
         CHECK(law.model_gains().stale == T{0});
         for (int k = 0; k < 200; ++k) {
             const T y = static_cast<T>(0.3 * damp::sin(0.05 * k));
@@ -351,15 +351,15 @@ TEST_SUITE("Pay for what you use") {
 
     TEST_CASE("a Cascade reads its inner law's move a tick, and over an inner law without limits checks none") {
         using PI = PIController<double>;
-        static_assert(!detail::holds_move_limit_v<Law<kPidBare, double>> && !detail::holds_input_limit_v<Law<kPidBare, double>>);
+        static_assert(!detail::holds_move_limit_v<Law<kPidBare, double>::Tunable> && !detail::holds_input_limit_v<Law<kPidBare, double>::Tunable>);
         static_assert(detail::holds_move_limit_v<PI> && detail::holds_input_limit_v<PI>);
         //! The inner law's move a tick is the one formed where its limit was set.
         const PI slewed{design::pid(design::Parallel{.Kp = 10.0}, 0.01, design::InputRateLimits{.lower = {-1.0}, .upper = {1.0}})};
         CHECK(within_ulps(slewed.input_move().upper(0), 0.01));
         CHECK(slewed.input_move().lower(0) == -slewed.input_move().upper(0));
         //! An outer PI over an inner Law with no limit: the cascade checks none, and nothing holds the outer law.
-        const PI                                   outer{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01)};
-        Cascade<PI, Law<kPidBare, double>, double> free{outer, Law<kPidBare, double>{}};
+        const PI                                            outer{design::pid(design::Parallel{.Kp = 1.0, .Ki = 10.0}, 0.01)};
+        Cascade<PI, Law<kPidBare, double>::Tunable, double> free{outer, Law<kPidBare, double>::Tunable{}};
         for (int k = 0; k < 20; ++k) {
             static_cast<void>(free.step(1.0, 0.0, 0.0));
         }

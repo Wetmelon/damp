@@ -345,12 +345,12 @@ TEST_SUITE("stsmc") {
         CHECK(law.limits().input.upper(0) == 0.1);
     }
 
-    TEST_CASE("a constexpr super-twisting design's Law: its gains members, retuned with set_gains; ::Constant holds them as constants of the type") {
-        static constexpr auto  kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
-        Law<kSt, float>        law;
-        STSMCController<float> held{kSt};
+    TEST_CASE("a constexpr super-twisting design's Law: its gains members, retuned with set_gains; Law holds them as constants of the type") {
+        static constexpr auto    kSt = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
+        Law<kSt, float>::Tunable law;
+        STSMCController<float>   held{kSt};
         static_assert(std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
-        static_assert(sizeof(Law<kSt, float>) < sizeof(STSMCController<float>)); // the classic algorithm and the true sign: no k_lin, no φ; no limits
+        static_assert(sizeof(Law<kSt, float>::Tunable) < sizeof(STSMCController<float>)); // the classic algorithm and the true sign: no k_lin, no φ; no limits
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
             const float a = law.step(1.0f, y);
@@ -359,7 +359,7 @@ TEST_SUITE("stsmc") {
         }
         auto g = law.gains();
         g.k1 = 2.0f * g.k1;
-        REQUIRE(law.set_gains(g)); // the default Law retunes
+        REQUIRE(law.set_gains(g)); // ::Tunable retunes
         auto bad = g;
         bad.k2 = 0.0f;
         CHECK_FALSE(law.set_gains(bad)); // outside its domain: nothing changed
@@ -377,9 +377,9 @@ TEST_SUITE("stsmc") {
         CHECK(full.set_gains(linear)); // every gain held
         CHECK(full.set_gains(smoothed));
 
-        Law<kSt, float>::Constant fixed;
-        STSMCController<float>    ref{kSt};
-        static_assert(sizeof(Law<kSt, float>::Constant) < sizeof(STSMCController<float>));
+        Law<kSt, float>        fixed;
+        STSMCController<float> ref{kSt};
+        static_assert(sizeof(Law<kSt, float>) < sizeof(STSMCController<float>));
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
             const float a = fixed.step(1.0f, y);

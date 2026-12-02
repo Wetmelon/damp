@@ -405,7 +405,7 @@ public:
      *
      * Refused (false, nothing changed) when an end is NaN or ±Inf, or a lower end is above its
      * upper one. A law whose limits are constants of its type (a `constexpr` design's
-     * Law<kRes, T>::Constant) keeps them, and a `constexpr` design's Law refuses one its design
+     * Law<kRes, T>) keeps them, and a `constexpr` design's Law refuses one its design
      * left out, keeping its own.
      */
     [[nodiscard]] constexpr bool set_limits(const SwitchedLimits<T>& lim) {

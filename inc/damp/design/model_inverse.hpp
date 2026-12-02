@@ -888,7 +888,7 @@ struct HeldFeedforward {
     using drift = Matrix<NU, NX, T>;        ///< B⁺(A − I)
 };
 
-/** @brief A `constexpr` StateFeedforward design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
+/** @brief A `constexpr` StateFeedforward design's maps in the runtime's scalar: what the stores of its Law and its ::Tunable take their structure from. */
 template<const auto& Res, typename T>
 struct FeedforwardMatrices {
     static constexpr auto design = Res.template as<T>(); ///< The design, in the runtime's scalar
@@ -896,7 +896,7 @@ struct FeedforwardMatrices {
     static constexpr auto kDrift = design.drift;         ///< B⁺(A − I)
 };
 
-/** @brief A StateFeedforward's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
+/** @brief A StateFeedforward's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
 template<const auto& Res, typename T>
 struct MaskedFeedforward : FeedforwardMatrices<Res, T> {
     using Matrices = FeedforwardMatrices<Res, T>; ///< The design's maps
@@ -905,7 +905,7 @@ struct MaskedFeedforward : FeedforwardMatrices<Res, T> {
     using drift = MaskedOf<Matrices::kDrift>;     ///< B⁺(A − I)
 };
 
-/** @brief A StateFeedforward's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
+/** @brief A StateFeedforward's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
 template<const auto& Res, typename T>
 struct ConstantFeedforward : FeedforwardMatrices<Res, T> {
     using Matrices = FeedforwardMatrices<Res, T>;     ///< The design's maps
@@ -928,7 +928,7 @@ struct HeldOutputInverse {
     using u_zero = Matrix<NU, NX, T>;           ///< u* per unit zero-dynamics state
 };
 
-/** @brief A `constexpr` OutputInverse design's maps in the runtime's scalar: what the stores of its Law and its ::Constant take their structure from. */
+/** @brief A `constexpr` OutputInverse design's maps in the runtime's scalar: what the stores of its Law and its ::Tunable take their structure from. */
 template<const auto& Res, typename T>
 struct OutputInverseMatrices {
     static constexpr auto design = Res.template as<T>();         ///< The design, in the runtime's scalar
@@ -941,7 +941,7 @@ struct OutputInverseMatrices {
     static constexpr auto ku_zero = design.u_zero;               ///< u* per unit zero-dynamics state
 };
 
-/** @brief An OutputInverse's maps on the design's nonzeros, as members: Law<kRes, T>'s store. */
+/** @brief An OutputInverse's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
 template<const auto& Res, typename T>
 struct MaskedOutputInverse : OutputInverseMatrices<Res, T> {
     using M = OutputInverseMatrices<Res, T>;           ///< The design's maps
@@ -955,7 +955,7 @@ struct MaskedOutputInverse : OutputInverseMatrices<Res, T> {
     using u_zero = MaskedOf<M::ku_zero>;               ///< u* per unit zero-dynamics state
 };
 
-/** @brief An OutputInverse's maps on the design's nonzeros, as constants of the type: Law<kRes, T>::Constant's store. */
+/** @brief An OutputInverse's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
 template<const auto& Res, typename T>
 struct ConstantOutputInverse : OutputInverseMatrices<Res, T> {
     using M = OutputInverseMatrices<Res, T>;                 ///< The design's maps
@@ -986,7 +986,7 @@ struct StateFeedforward {
 
     /**
      * @brief From design::state_feedforward (any scalar), into the maps' stores: dense, or a
-     *        `constexpr` design's nonzeros (its ::Constant's are the type's, and take nothing). A
+     *        `constexpr` design's nonzeros (its Law's are the type's, and take nothing). A
      *        failed design, or a map a store has no place for, does not compile when
      *        constant-evaluated.
      */
@@ -1006,7 +1006,7 @@ struct StateFeedforward {
      *
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
-     * Law<kRes, T>::Constant has no set_gains.
+     * Law<kRes, T> has no set_gains.
      */
     template<typename U>
         requires(!Store::constant)
@@ -1072,7 +1072,7 @@ struct OutputInverse {
 
     /**
      * @brief From design::output_inverse (any scalar), into the maps' stores: dense, or a
-     *        `constexpr` design's nonzeros (its ::Constant's are the type's, and take nothing). A
+     *        `constexpr` design's nonzeros (its Law's are the type's, and take nothing). A
      *        failed design, or a map a store has no place for, does not compile when
      *        constant-evaluated.
      */
@@ -1092,7 +1092,7 @@ struct OutputInverse {
      *
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
-     * Law<kRes, T>::Constant has no set_gains.
+     * Law<kRes, T> has no set_gains.
      */
     template<typename U>
         requires(!Store::constant)
@@ -1184,43 +1184,33 @@ concept inverse_design = requires { typename inverse_runtime<detail::design_t<Re
 
 /**
  * @brief Law<kRes, T> of a `constexpr` model inverse: the runtime on the nonzeros of the design's
- *        maps, as members, which set_gains replaces within that structure
+ *        maps, as constants of the type
  *
- * `Law<kRes, T>::Constant` holds the same nonzeros as constants of the type; `Law<kRes, T>::Dense`
- * is the runtime on dense members. A failed design does not compile wherever the Law is declared,
- * and nothing is assigned to it.
+ * `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gains replaces within that
+ * structure; `Law<kRes, T>::Dense` is the runtime on dense members. A failed design does not
+ * compile wherever the Law is declared, and nothing is assigned to it.
  */
 template<const auto& Res, typename T>
     requires(detail::inverse_design<Res, T> && detail::constant_design<Res>)
-struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res> {
-    using Base = detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res>;                                              ///< The runtime on the design's nonzeros, as members
-    using Constant = detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>>; ///< The same structure, the nonzeros constants of the type
-    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type;                                                             ///< The runtime on dense members: the type of a member a redesign assigns
-    static_assert(detail::constant_design_runs(Res.success, Res.status));                                                              // a failed design does not compile: the error names its status
+struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>> {
+    using Tunable = detail::TunableLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res>>; ///< The same structure, its values members: set_gains and set_limits within it
+    using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type;                                                     ///< The runtime on dense members: the type of a member a redesign assigns
 
-    /** @brief The design's runtime. */
-    constexpr Law() : Base{Res} {}
+    static_assert(detail::constant_design_runs(Res.success, Res.status)); // a failed design does not compile: the error names its status
 
-    /** @brief Nothing replaces the design's structure: new maps are a set_gains. */
-    template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, Law>)
-    constexpr Law& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This Law is a constexpr model inverse's, on its nonzeros: retune it with set_gains(res), which keeps its zeros. A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
-        static_cast<void>(other);
-        return *this;
-    }
+    using detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>>::operator=;
 };
 
 /**
  * @brief Law<kRes, T> of a model inverse initialized at start-up: derived from StateFeedforward or
  *        OutputInverse on dense members, its ::Dense, default-constructed from the design; its
- *        ::Constant does not compile.
+ *        ::Tunable is the Law itself.
  */
 template<const auto& Res, typename T>
     requires detail::inverse_design<Res, T>
 struct Law<Res, T> : detail::inverse_runtime<detail::design_t<Res>, T>::type {
     using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type; ///< The runtime the design runs as: dense members
-    using Constant = detail::StartUpConstant<Res>;                         ///< Refused where it is used: maps made at start-up are not constants of a type
+    using Tunable = Law;                                                   ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
 
     /** @brief The design's runtime. */
     constexpr Law() : Dense{Res.template as<T>()} {}

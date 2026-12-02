@@ -413,11 +413,11 @@ TEST_SUITE("Delay per channel and on the measurement") {
     }
 
     TEST_CASE("a constexpr design on the late reading deploys as Law on its constants, in float") {
-        static constinit Law<kLateKalman, float> deployed;
-        FixedGainObserver                        held{kLateKalman.as<float>()};
-        double                                   gap = 0.0;
-        double                                   scale = 0.0;
-        Truth<4>                                 t{kLate, ColVec{0.5, 0.0, 0.0, 0.0}};
+        static constinit Law<kLateKalman, float>::Tunable deployed;
+        FixedGainObserver                                 held{kLateKalman.as<float>()};
+        double                                            gap = 0.0;
+        double                                            scale = 0.0;
+        Truth<4>                                          t{kLate, ColVec{0.5, 0.0, 0.0, 0.0}};
         for (int k = 0; k < 400; ++k) {
             const ColVec<1, float> y{static_cast<float>(t.y()[0])};
             deployed.update(y);
@@ -432,7 +432,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
             t.step(u_at(k));
         }
         CHECK(gap <= 1e-5 * scale);
-        static_assert(sizeof(Law<kLateKalman, float>) < sizeof(FixedGainObserver<4, 1, 1, float>));
+        static_assert(sizeof(Law<kLateKalman, float>::Tunable) < sizeof(FixedGainObserver<4, 1, 1, float>));
     }
 
     TEST_CASE("a float plant takes the delay in double and gives the double model to float precision") {

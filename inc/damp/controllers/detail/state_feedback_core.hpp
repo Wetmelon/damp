@@ -47,7 +47,7 @@ struct IntegralAction {
     ColVec<NI, T>                      e{};      ///< Error held from control for the next predict, before the input's feedthrough
     [[no_unique_address]] HeldY        y{};      ///< Measurement from the last update (with an estimator)
     ColVec<NU, T>                      asked{};  ///< The law's last command before its limits: what the applied input is compared with
-    [[no_unique_address]] UnwindMatrix unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>::Constant)
+    [[no_unique_address]] UnwindMatrix unwind{}; ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
 };
 
 /**
@@ -230,7 +230,7 @@ struct HeldGains {
  * @tparam NY  Measured outputs (with no estimator, the outputs the integrators read through C)
  * @tparam Est Estimator: FixedGainObserver (design::observer's fixed gain: Kalman, placed or given), or NoEstimator for a measured state
  * @tparam NZ  Controlled outputs of the steady-state target (0: none)
- * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>: detail::MaskedGains) or as constants of the type (Law<kRes, T>::Constant: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
+ * @tparam Store Where the matrices live: HeldGains (dense members), or a `constexpr` design's: its nonzeros as members (Law<kRes, T>::Tunable: detail::MaskedGains) or as constants of the type (Law<kRes, T>: detail::ConstantGains), each product masked by the design's zeros (detail::sparse_mul)
  * @tparam NID Input delay states the law holds, NID·NU states after the plant's (0: none)
  * @tparam NMD  Measured-disturbance inputs (0: none): a filter takes them after u
  * @tparam NDU  Inputs with a move limit (an InputRateLimits: NU; 0: none)
@@ -264,7 +264,7 @@ struct StateFeedbackCore {
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore>, detail::OffSlot::target>;
     using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
-    static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's ::Constant's are constants of the type
+    static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
     using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
     using InputLim = detail::maybe<Store::input_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::input_limit>;                             ///< The box on u, where held as a member
@@ -297,8 +297,8 @@ public:
      * @brief From an LQ design (any scalar): the gain, and the filter, integrators and target the
      *        result carries, into the law's stores.
      *
-     * On members (HeldGains, or a `constexpr` design's Law<kRes, T>, whose stores hold the nonzeros
-     * of its design's matrices) every matrix is taken. On a Law<kRes, T>::Constant the matrices are
+     * On members (HeldGains, or a `constexpr` design's Law<kRes, T>::Tunable, whose stores hold the nonzeros
+     * of its design's matrices) every matrix is taken. On a Law<kRes, T> the matrices are
      * the type's, and only the limits and the integrator step are taken: it is built from its own
      * design. A failed or continuous result (Ts = 0), a matrix a masked store has no place for, or a
      * limit that is not a box does not compile when constant-evaluated; at run time the first two
@@ -534,10 +534,10 @@ public:
      * disturbance. Refused (false, limits unchanged) when an end is NaN or ±Inf, a lower end
      * is above its upper one, or the demand limit is not one this law can hold (a state that is not
      * the plant's or that is among its own outer terms, an index past the terms, one listed twice),
-     * and on a `constexpr` design's Law for a limit its design left out that bounds something (an
+     * and on a `constexpr` design's ::Tunable for a limit its design left out that bounds something (an
      * InputLimits, an IntegralAction's limits, a DisturbanceLimits; a DemandLimit other than the
      * design's where the design gives none): it holds no code for it. The dense runtime,
-     * `Law<kRes, T>::Dense`, takes any. Absent on a `constexpr` design's ::Constant, whose limits
+     * `Law<kRes, T>::Dense`, takes any. Absent on a `constexpr` design's Law, whose limits
      * are constants of the type, as its gains are.
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim)
@@ -643,7 +643,7 @@ public:
      * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
      * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
      * holds for any weights on that model; one the weights happened to produce may not, and a K
-     * without it needs Law<kRes, T>::Dense. Law<kRes, T>::Constant has no set_gains.
+     * without it needs Law<kRes, T>::Dense. Law<kRes, T> has no set_gains.
      */
     [[nodiscard]] constexpr bool set_gains(const Matrix<NU, NXL + NI, T>& K_new)
         requires(!Store::constant)
@@ -741,7 +741,7 @@ private:
     [[no_unique_address]] HeldX                    x_{};               ///< The measured state from the last update (no estimator)
     [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
     [[no_unique_address]] Fade                     handover_{};        ///< The mismatch the command fades after a track (HO)
-    [[no_unique_address]] Validity<Store::checked> valid_{true};       ///< False when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Constant
+    [[no_unique_address]] Validity<Store::checked> valid_{true};       ///< False when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Tunable
 
     /** @brief Whether a tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
     [[nodiscard]] static constexpr bool tracking_time_usable(const TrackingTime& tt) {
@@ -753,7 +753,7 @@ private:
         }
     }
 
-    /** @brief The box on u as limits() reports it: the member, a ::Constant's constant, or unbounded where none is held. */
+    /** @brief The box on u as limits() reports it: the member, a `constexpr` design's Law's constant, or unbounded where none is held. */
     [[nodiscard]] constexpr Bounds<NU, T> held_input() const {
         if constexpr (!Store::input_limited) {
             return Bounds<NU, T>{};
@@ -764,7 +764,7 @@ private:
         }
     }
 
-    /** @brief The box on the integrators as limits() reports it: the member, a ::Constant's constant, unbounded where none is held, empty without integrators. */
+    /** @brief The box on the integrators as limits() reports it: the member, a `constexpr` design's Law's constant, unbounded where none is held, empty without integrators. */
     [[nodiscard]] constexpr Bounds<NI, T> held_integral() const {
         if constexpr (NI == 0 || !Store::integral_limited) {
             return Bounds<NI, T>{};
@@ -775,7 +775,7 @@ private:
         }
     }
 
-    /** @brief The box on d̂ as limits() reports it: the member, a ::Constant's constant, unbounded where none is held, empty without a disturbance model. */
+    /** @brief The box on d̂ as limits() reports it: the member, a `constexpr` design's Law's constant, unbounded where none is held, empty without a disturbance model. */
     [[nodiscard]] constexpr Bounds<ND, T> held_disturbance() const {
         if constexpr (ND == 0 || !Store::disturbance_limited) {
             return Bounds<ND, T>{};
@@ -815,7 +815,7 @@ private:
         }
     }
 
-    /** @brief The box on one tick's move at T_s (NDU > 0): formed where the limit or the period was set, or a ::Constant's constant. */
+    /** @brief The box on one tick's move at T_s (NDU > 0): formed where the limit or the period was set, or a `constexpr` design's Law's constant. */
     [[nodiscard]] constexpr Bounds<NDU, T> move_limits() const
         requires(NDU > 0)
     {

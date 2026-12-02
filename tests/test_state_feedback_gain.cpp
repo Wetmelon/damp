@@ -197,8 +197,8 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(a_f, b_f, discretize(cart_f, 0.01f).value(), ColVec{1.5f, 0.0f}, kRegulate, 600) <= 4.0);
 
         //! A constexpr design deploys on constants as the LQ one does.
-        static constinit Law<kGiven, float> law;
-        static constinit Law<kLq, float>    ref;
+        static constinit Law<kGiven, float>::Tunable law;
+        static constinit Law<kLq, float>::Tunable    ref;
         CHECK(widest_gap(law, ref, kCartD.as<float>(), ColVec{0.3f, -0.1f}, kRegulate, 200) <= 4.0);
     }
 

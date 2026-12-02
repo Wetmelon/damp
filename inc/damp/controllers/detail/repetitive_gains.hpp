@@ -9,7 +9,7 @@
 /**
  * @file repetitive_gains.hpp
  * @brief Where a RepetitiveController's tuning lives: the period, gain, robustness-filter taps and
- *        lead as members, or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        lead as members, or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 namespace damp::detail {
@@ -31,7 +31,7 @@ struct RepetitiveGainSet {
  * @brief A `constexpr` repetitive design's tuning as constants of the type: what a
  *        RepetitiveController reads in place of its configuration member, in the runtime's scalar
  *
- * The member is static, so Law<kRes, T>::Constant stores none of it: N, k_rc, the taps of Q and m sit in flash
+ * The member is static, so Law<kRes, T> stores none of it: N, k_rc, the taps of Q and m sit in flash
  * and fold into the tick, and the ring's index arithmetic is on a constant period.
  *
  * @tparam Res design::repetitive's or repetitive_binomial's result, `constexpr`

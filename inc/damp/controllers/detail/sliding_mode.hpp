@@ -10,7 +10,7 @@
  * @file sliding_mode.hpp
  * @brief What the sliding-mode runtimes (SMCController, STSMCController) tick on: their gains at
  *        the fixed sample period, with the coefficients computed once when the gains are set, as
- *        members or as the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members or as the constants of a `constexpr` design's Law<kRes, T>
  */
 
 #include "damp/backend.hpp"
@@ -29,7 +29,7 @@ struct SMCBoundaryLayer {
 
 /**
  * @brief An SMCController's gains, its fixed sample period and the coefficients at it: the
- *        members an SMCController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members an SMCController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *
  * @tparam Layer Whether it holds a boundary layer: the runtime does; a `constexpr` design's Law
  *               designed with φ = 0, the hard relay, leaves it out (no member, no code)
@@ -81,7 +81,7 @@ template<bool Layer = true, SisoShape Shape = SisoShape{}, typename T>
  * @brief A `constexpr` SMC design's gains as constants of the type: what an SMCController reads
  *        in place of its gain members, in the runtime's scalar
  *
- * Each member is static, so Law<kRes, T>::Constant stores none of them: they sit in flash and fold into the
+ * Each member is static, so Law<kRes, T> stores none of them: they sit in flash and fold into the
  * tick. The boundary layer is held as the design gives it, none at φ = 0. A result whose gains are
  * refused has no set, which Law<kRes, T>'s static_assert reports.
  */
@@ -108,7 +108,7 @@ struct ConstantSMCGains {
 
 /**
  * @brief An STSMCController's gains, its fixed sample period and the coefficients at it: the
- *        members an STSMCController holds, or the constants of a `constexpr` design's Law<kRes, T>::Constant
+ *        members an STSMCController holds, or the constants of a `constexpr` design's Law<kRes, T>
  *
  * @tparam Linear   Whether it holds the generalized algorithm's k_lin: the runtime does; a
  *                  `constexpr` design's Law designed with the classic algorithm, k_lin = 0, leaves

@@ -160,7 +160,7 @@ struct NoAppliedRecord {};
  *        @p Checked, always true in no storage and no code
  *
  * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
- * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Constant are checked where
+ * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Tunable are checked where
  * they are declared, a failed design not compiling, so their flag is the constant true and the
  * tick's test folds away. It reads and assigns as the bool it stands for.
  */
@@ -499,40 +499,62 @@ template<const auto& Res>
 }
 
 /**
- * @brief Law<kRes, T>::Constant of a `constexpr` design: @p Base, the family's runtime reading its
- *        gains from constants of the type, built from @p Res, with nothing assigned to it
+ * @brief Law<kRes, T> of a `constexpr` design, its base: @p Base, the family's runtime reading its
+ *        gains and limits from constants of the type, built from @p Res, with nothing assigned to it
  *
  * @p Base takes its gains from the family's constant gain source (detail::ConstantPIDGains,
  * ConstantPRGains, …, and for the matrix families the design's nonzeros as constants,
  * detail::ConstantGains, ConstantObserver, ConstantEso: detail::ConstantMasked): they take no RAM,
  * sit in flash and fold into the tick, and its set_gains is absent because there is nothing to set.
  * So are its limits, read with limits() and with no set_limits (an MPC's, whose QP data are
- * members, excepted). Its memory is members. The design's checks are
- * those of Law<kRes, T>, which naming `Law<kRes, T>::Constant` instantiates first, so a failed
- * design does not compile.
+ * members, excepted). Its memory is members. The design's checks are Law<kRes, T>'s own, which
+ * derives from it, so a failed design does not compile.
  */
 template<const auto& Res, typename Base>
 struct ConstantLaw : Base {
     /** @brief The design's law: its gains and limits the type's, its memory members. */
     constexpr ConstantLaw() : Base{Res} {}
 
-    /** @brief There is nothing to replace: the gains are in the type. */
+    /** @brief There is nothing to replace: the gains and the limits are in the type. */
     template<typename Other>
-        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, ConstantLaw>)
+        requires(!damp::is_base_of_v<ConstantLaw, damp::remove_cvref_t<Other>>)
     constexpr ConstantLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Constant: its gains are constants of the type, so there is nothing to replace. Law<kRes, T> holds them as members and retunes them with set_gains; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(
+            sizeof(Other) == 0,
+            "This Law<kRes, T> holds its gains and limits as constants of the type, so there is nothing to replace. Law<kRes, T>::Tunable holds them as members and "
+            "retunes them with set_gains and set_limits; a member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};"
+        );
         static_cast<void>(other);
         return *this;
     }
 };
 
 /**
- * @brief Law<kRes, T>::Constant of a design initialized at start-up: refused wherever it is used,
- *        since gains computed when the program starts cannot be constants of a type
+ * @brief Law<kRes, T>::Tunable of a `constexpr` design: @p Base, the family's runtime on the
+ *        design's structure with its values as members, built from @p Res, with nothing assigned to it
+ *
+ * @p Base holds what its design has (the terms, the nonzeros, the limits it gives) as members:
+ * set_gains and set_limits retune them within that structure, and refuse a gain or a limit that
+ * needs what the design left out. The design's checks are those of Law<kRes, T>, which naming
+ * `Law<kRes, T>::Tunable` instantiates first, so a failed design does not compile.
  */
-template<const auto& Res>
-struct StartUpConstant {
-    static_assert(sizeof(design_t<Res>) == 0, "Law<kRes, T>::Constant: kRes is initialized at start-up, so its gains are not known when the program is built and cannot be constants of a type. Make kRes constexpr, or deploy it as Law<kRes, T>, whose gains are members.");
+template<const auto& Res, typename Base>
+struct TunableLaw : Base {
+    /** @brief The design's law: its structure the type's, its gains, limits and memory members. */
+    constexpr TunableLaw() : Base{Res} {}
+
+    /** @brief Nothing replaces the design's structure: new gains are a set_gains, new limits a set_limits. */
+    template<typename Other>
+        requires(!damp::is_same_v<damp::remove_cvref_t<Other>, TunableLaw>)
+    constexpr TunableLaw& operator=(const Other& other) {
+        static_assert(
+            sizeof(Other) == 0,
+            "This is Law<kRes, T>::Tunable, on the design's structure: retune it with set_gains and set_limits, which keep it. A member a redesign assigns, or one "
+            "that needs a term, a nonzero or a limit the design does not have, is Law<kRes, T>::Dense law{kRes.as<T>()};"
+        );
+        static_cast<void>(other);
+        return *this;
+    }
 };
 
 } // namespace detail

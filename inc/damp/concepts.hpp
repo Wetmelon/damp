@@ -16,7 +16,7 @@
  * | Role                     | Per-tick shape                    | Examples                          |
  * |--------------------------|-----------------------------------|-----------------------------------|
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
- * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on ::Constant), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController (tests/test_contract.cpp) |
+ * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController (tests/test_contract.cpp) |
  * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC (lifecycle) |
  * | FeedbackLaw              | FeedbackRuntime + `control(r)`, `step(r, m)`, `track(u, r, m)` | LQI, LQGI, OFLQG, OFMPC, LQR/LQG/MPC with TrackedOutputs |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
@@ -98,7 +98,7 @@ concept SisoController = damp::is_floating_point_v<T> && requires(C c, T r, T y,
 
 /**
  * @brief A law whose limits are read with limits(): every law's, a `constexpr` design's
- *        Law<kRes, T>::Constant's too, whose limits are constants of the type
+ *        Law<kRes, T>'s too, whose limits are constants of the type
  */
 template<typename C>
 concept ReadsLimits = requires(const C& held) { held.limits(); };
@@ -108,7 +108,7 @@ concept ReadsLimits = requires(const C& held) { held.limits(); };
  *
  * set_limits refuses limits that are not a box (an end NaN or ±Inf, a lower end above its upper
  * one): it returns false and changes nothing. A public limit member can't refuse, which is why every
- * law holds its limits behind the pair. A `constexpr` design's Law<kRes, T>::Constant reads them
+ * law holds its limits behind the pair. A `constexpr` design's Law<kRes, T> reads them
  * and has no set_limits: its limits are constants of the type, as its gains are.
  */
 template<typename C>
@@ -142,8 +142,8 @@ concept ReportsValidity = requires(const C& c) {
  * @brief The whole SISO runtime contract: a SisoController that reads its limits, tracks, reports
  *        its command and says whether it runs
  *
- * Every spelling meets it: the runtime and a `constexpr` design's Law hold their limits too
- * (HoldsLimits), its ::Constant reads them as constants of the type. tests/test_contract.cpp checks
+ * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
+ * (HoldsLimits), and its Law reads them as constants of the type. tests/test_contract.cpp checks
  * every SISO runtime against it, and lists each gap a law still has.
  */
 template<typename C, typename T>

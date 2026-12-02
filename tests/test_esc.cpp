@@ -357,7 +357,7 @@ TEST_SUITE("esc") {
 
     TEST_CASE("Law of an extremum-seeking design runs the same law") {
         static constexpr auto             kMppt = design::esc_mppt({.dither_amplitude = 0.02, .dither_omega = w(100.0), .gain = 200.0, .u_init = 0.5}, 1e-4, design::InputLimits{.lower = {0.2}, .upper = {0.8}});
-        Law<kMppt, double>                law;
+        Law<kMppt, double>::Tunable       law;
         ExtremumSeekingController<double> held{kMppt};
         double                            ul = law.input();
         double                            uh = held.input();
@@ -483,14 +483,14 @@ TEST_SUITE("esc: set_gains") {
 }
 
 TEST_SUITE("ESC Law") {
-    TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
+    TEST_CASE("Law<kRes, T>::Tunable of a constexpr extremum-seeking design: its gains members, retuned with set_gains") {
         //! The Law is the ExtremumSeekingController with its gains members and the input limit its
         //! design gives, and ::Dense is the runtime with every limit held.
         static_assert(std::is_same_v<Law<kSeek, float>::Dense, ExtremumSeekingController<float>>);
-        static_assert(sizeof(Law<kSeek, float>) <= sizeof(ExtremumSeekingController<float>));
-        static_assert(Retunable<Law<kSeek, float>>);
+        static_assert(sizeof(Law<kSeek, float>::Tunable) <= sizeof(ExtremumSeekingController<float>));
+        static_assert(Retunable<Law<kSeek, float>::Tunable>);
 
-        static constinit Law<kSeek, float>                law;
+        static constinit Law<kSeek, float>::Tunable       law;
         static constinit ExtremumSeekingController<float> same{kSeek};
         float                                             ul = law.input();
         float                                             us = same.input();
@@ -512,15 +512,15 @@ TEST_SUITE("ESC Law") {
         CHECK(law.gains().dither_amplitude == 0.02f);
     }
 
-    TEST_CASE("Law<kRes, T>::Constant of a constexpr extremum-seeking design: the rotation, the filters' coefficients and k·Ts constants of the type") {
+    TEST_CASE("Law<kRes, T> of a constexpr extremum-seeking design: the rotation, the filters' coefficients and k·Ts constants of the type") {
         //! The dither's amplitude and rotation, the demodulation's, the filters' coefficients, ±k·T_s,
         //! û₀ and T_s are the type's: the Law stores only the operating point, the dither's phasor, the
         //! filters' memory and the limits, and it has no set_gains.
-        static_assert(sizeof(Law<kSeek, float>::Constant) < sizeof(ExtremumSeekingController<float>));
-        static_assert(!Retunable<Law<kSeek, float>::Constant>);
+        static_assert(sizeof(Law<kSeek, float>) < sizeof(ExtremumSeekingController<float>));
+        static_assert(!Retunable<Law<kSeek, float>>);
         static_assert(Retunable<ExtremumSeekingController<float>>);
 
-        static constinit Law<kSeek, float>::Constant      law;
+        static constinit Law<kSeek, float>                law;
         static constinit ExtremumSeekingController<float> same{kSeek}; // the rotation computed at compile time, as the Law's is
         CHECK(law.valid());
         CHECK(law.gains().gain == 60.0f);
@@ -534,7 +534,7 @@ TEST_SUITE("ESC Law") {
         }
         //! Its limits are constants of the type, as its gains are: read, and not set. kSeek gives
         //! none, so it reads them unbounded and clamps nothing; the runtime with members takes them.
-        static_assert(ReadsLimits<Law<kSeek, float>::Constant> && !HoldsLimits<Law<kSeek, float>::Constant>);
+        static_assert(ReadsLimits<Law<kSeek, float>> && !HoldsLimits<Law<kSeek, float>>);
         auto lim = law.limits();
         CHECK(lim.input.upper(0) == damp::numeric_limits<float>::max());
         CHECK(lim.operating_point.upper(0) == damp::numeric_limits<float>::max());

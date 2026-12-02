@@ -377,10 +377,10 @@ TEST_SUITE("SISO move limits") {
         CHECK(design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, static_cast<T>(0.1), InputDelay<10>{static_cast<T>(0.5)}, design::SIMC{.tau_c = T{1}}, design::InputRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
     }
 
-    TEST_CASE("a constexpr design's Law runs its move limit, and set_limits moves it; its ::Constant's is the type's") {
+    TEST_CASE("a constexpr design's Law runs its move limit, and set_limits moves it; its Law's is the type's") {
         static_assert(kSlewed.limits.input_rate.lower(0) == -10.0 && kSlewed.limits.input_rate.upper(0) == 5.0);
-        Law<kSlewed, float>           law;
-        Law<kSlewed, float>::Constant frozen;
+        Law<kSlewed, float>::Tunable law;
+        Law<kSlewed, float>          frozen;
         CHECK(within_ulps(law.step(10.0f, 0.0f), 0.05f));
         CHECK(within_ulps(frozen.step(-10.0f, 0.0f), -0.1f));
         CHECK(within_ulps(frozen.input_move().upper(0), 0.05f)); // 5 a second at T_s, a constant of the type

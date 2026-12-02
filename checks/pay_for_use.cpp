@@ -1,5 +1,5 @@
 // Pay only for what you use (#221, #228): one tick per family, bare and with each option a design
-// can leave out, on Law<kRes, float> and its ::Constant, and with each term a design's numbers can
+// can leave out, on Law<kRes, float> and its ::Tunable, and with each term a design's numbers can
 // leave out (an ESC's low-pass, a Smith predictor's stale gain). tools/pay_for_use_check.sh compiles this file
 // for a Cortex-M7 and fails make when a bare tick is not strictly smaller than the same tick with
 // the option added: an option a design leaves out costs no code. The comparison is between two
@@ -7,8 +7,8 @@
 //
 // Each tick is pfu__<family>__<option>__<spelling>, extern "C" so its symbol is its name, and
 // flatten so its size is the whole tick, inlined. A tracking time is not here: it replaces the
-// default anti-windup (conditional integration) rather than adding to it, and on ::Constant
-// back-calculation can be the shorter of the two.
+// default anti-windup (conditional integration) rather than adding to it, and on the Law, whose
+// gains are constants, back-calculation can be the shorter of the two.
 
 #include <numbers>
 
@@ -111,62 +111,62 @@ constexpr auto                         kOflqgDisturbance = lqr_of(kWalk, InputDi
 // ---- the ticks ------------------------------------------------------------------------------
 
 #define PFU_SISO(family, option, res)                                                          \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {      \
-        static constinit Law<res, float> law;                                                   \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float y) {      \
+        static constinit Law<res, float>::Tunable law;                                                   \
         return law.step(r, y);                                                                  \
     }                                                                                           \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float y) { \
-        static constinit Law<res, float>::Constant law;                                         \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) { \
+        static constinit Law<res, float> law;                                         \
         return law.step(r, y);                                                                  \
     }
 
 #define PFU_ESC(option, res)                                                    \
-    extern "C" [[gnu::flatten]] float pfu__esc__##option##__law(float j) {      \
-        static constinit Law<res, float> law;                                   \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__tunable(float j) {      \
+        static constinit Law<res, float>::Tunable law;                                   \
         return law.step(j);                                                     \
     }                                                                           \
-    extern "C" [[gnu::flatten]] float pfu__esc__##option##__constant(float j) { \
-        static constinit Law<res, float>::Constant law;                         \
+    extern "C" [[gnu::flatten]] float pfu__esc__##option##__law(float j) { \
+        static constinit Law<res, float> law;                         \
         return law.step(j);                                                     \
     }
 
 #define PFU_STATE(family, option, res)                                                           \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) {      \
-        static constinit Law<res, float> law;                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float x0, float x1) {      \
+        static constinit Law<res, float>::Tunable law;                                                     \
         return law.step(ColVec{x0, x1})(0);                                                       \
     }                                                                                             \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float x0, float x1) { \
-        static constinit Law<res, float>::Constant law;                                           \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) { \
+        static constinit Law<res, float> law;                                           \
         return law.step(ColVec{x0, x1})(0);                                                       \
     }
 
 #define PFU_TRACKING(family, option, res)                                                                 \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float x0, float x1) {      \
-        static constinit Law<res, float> law;                                                              \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float x0, float x1) {      \
+        static constinit Law<res, float>::Tunable law;                                                              \
         return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
     }                                                                                                      \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float x0, float x1) { \
-        static constinit Law<res, float>::Constant law;                                                    \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float x0, float x1) { \
+        static constinit Law<res, float> law;                                                    \
         return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
     }
 
 #define PFU_OFFSET(family, option, res)                                                          \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {        \
-        static constinit Law<res, float> law;                                                     \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float y) {        \
+        static constinit Law<res, float>::Tunable law;                                                     \
         return law.step(ColVec{r}, ColVec{y})(0);                                                 \
     }                                                                                             \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float r, float y) {   \
-        static constinit Law<res, float>::Constant law;                                           \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {   \
+        static constinit Law<res, float> law;                                           \
         return law.step(ColVec{r}, ColVec{y})(0);                                                 \
     }
 
 #define PFU_FILTERED(family, option, res)                                               \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {        \
-        static constinit Law<res, float> law;                                            \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y) {        \
+        static constinit Law<res, float>::Tunable law;                                            \
         return law.step(ColVec{y})(0);                                                   \
     }                                                                                    \
-    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__constant(float y) {   \
-        static constinit Law<res, float>::Constant law;                                  \
+    extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {   \
+        static constinit Law<res, float> law;                                  \
         return law.step(ColVec{y})(0);                                                   \
     }
 

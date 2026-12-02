@@ -301,20 +301,20 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK(worst <= 1e-9);
     }
 
-    TEST_CASE("it deploys on FixedGainObserver and on Law<kRes, float> of a constexpr design") {
+    TEST_CASE("it deploys on FixedGainObserver and on Law<kRes, float>::Tunable of a constexpr design") {
         static_assert(kObserved.success);
         FixedGainObserver obs{kObserved};
         static_assert(std::is_same_v<decltype(obs), FixedGainObserver<3, 1, 1, double, 1>>);
         static_assert(std::is_same_v<Law<kObserved, float>::Dense, FixedGainObserver<3, 1, 1, float, 1>>);
 
         //! A load at the input the observer is not told of, the command taking most of it back so the state stays near 0.
-        static constinit Law<kObserved, float> law;
-        FixedGainObserver                      held{kObserved.as<float>()};
-        ColVec                                 x{0.0, 0.0};
-        ColVec                                 x_read{0.0, 0.0};
-        constexpr double                       load = 0.5;
-        double                                 apart = 0.0;
-        double                                 u_held = 0.0; // the input the plant held over the last period
+        static constinit Law<kObserved, float>::Tunable law;
+        FixedGainObserver                               held{kObserved.as<float>()};
+        ColVec                                          x{0.0, 0.0};
+        ColVec                                          x_read{0.0, 0.0};
+        constexpr double                                load = 0.5;
+        double                                          apart = 0.0;
+        double                                          u_held = 0.0; // the input the plant held over the last period
         for (int k = 0; k < 400; ++k) {
             const ColVec y{static_cast<float>(x[0])};
             const ColVec uf{static_cast<float>(u_held)};
@@ -534,12 +534,12 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         //! not compile where it is used, and says why (detail::NoRecursiveFilter).
         static_assert(std::is_same_v<Law<kKalmanCart, float>::Recursive, KalmanFilter<2, 1, 1, float, 2, 1, 0, damp::detail::ConstantKalman<kKalmanCart, float>>>);
         static_assert(std::is_same_v<Law<kPlacedCart, float>::Recursive, damp::detail::NoRecursiveFilter<kPlacedCart>>);
-        static_assert(std::is_same_v<Law<kGivenCart, float>::Constant::Recursive, damp::detail::NoRecursiveFilter<kGivenCart>>);
+        static_assert(std::is_same_v<Law<kGivenCart, float>::Recursive, damp::detail::NoRecursiveFilter<kGivenCart>>);
         //! The same three spellings for every kind, the same estimate.
-        Law<kGivenCart, double>           law;
-        Law<kGivenCart, double>::Constant folded;
+        Law<kGivenCart, double>::Tunable  law;
+        Law<kGivenCart, double>           folded;
         Law<kGivenCart, double>::Dense    dense{kGivenCart};
-        Law<kPlacedCart, double>          placed;
+        Law<kPlacedCart, double>::Tunable placed;
         double                            worst = 0.0;
         for (int k = 0; k < 500; ++k) {
             const ColVec<1> u{std::sin(0.01 * k)};
@@ -592,7 +592,7 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
     }
 
     TEST_CASE_TEMPLATE("predict() every tick, update() per reading: θ̂ moves with ω̂ between readings, no jump at one", T, float, double) {
-        static constinit Law<kEncoder, T> encoder;
+        static constinit typename Law<kEncoder, T>::Tunable encoder;
         using C1 = ColVec<1, T>;
         //! The truth: the same double integrator, under a load the observer is not told of.
         constexpr double load = 0.5;
