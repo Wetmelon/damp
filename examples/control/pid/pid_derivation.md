@@ -1,100 +1,82 @@
-# PID / PI deploy sketch — plant notes
+# Motor speed PI — the model and the rule
 
-Teaching notes for [`pid_controller.hpp`](pid_controller.hpp).
+Teaching notes for [`pid_controller.hpp`](pid_controller.hpp) / [`pid_sil.cpp`](pid_sil.cpp).
+Code numbers match the equations here.
 
-This file is a firmware-shaped Design Is Deploy sketch: design a PI once at
-$`T_s`$, `.as<float>()`, then call `controller.step(r, y)` in `loop()`.
-There is no ODE plant inside the example — the process variable is whatever
-`read_process_variable()` returns (mock `0` on host; ADC on target).
-
-For a host SIL of a linear plant against the same PI API, use
-`sim::simulate_lti_siso` (see `tests/test_simulate.cpp`) with a plant you choose.
+A DC motor's speed from its drive voltage, fitted by a bump test as a first-order-plus-dead-time model, tuned by Skogestad's SIMC rule at compile time, deployed as `static constinit Law<speed_pi, float> law;` and ticked with `law.step(r, y)`.
 
 ---
 
-## What is in the sketch (nameplate)
+## Nameplate
 
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
+| $`K`$ | `K` | $`20`$ rad/s per V | Static gain: the speed a volt holds |
+| $`\tau`$ | `tau` | $`0.2`$ s | Time constant: the rotor's inertia against its back-EMF |
+| $`L`$ | `L` | $`0.02`$ s | Apparent dead time: the driver and the speed estimate |
+| $`V_{max}`$ | `v_max` | $`12`$ V | The supply: the driver's limit either way |
 | $`T_s`$ | `Ts` | $`0.01`$ s | Control period (100 Hz) |
-| $`K_p`$ | `design::Parallel` | $`4.0`$ | Proportional gain |
-| $`K_i`$ | | $`8.0`$ | Integral gain |
-| $`K_d`$ | | $`0.0`$ | Derivative off → pure PI |
-| $`b`$ | default | $`1.0`$ | Setpoint weight on $`K_p`$ (library default) |
-| $`u_{\min},u_{\max}`$ | default | unbounded | Actuator limits (an `InputLimits` option) |
+| $`\tau_c`$ | `tau_c` | $`0.05`$ s | SIMC's closed-loop time constant |
 
-Call site — `design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts)` is the unbounded teaching PI ($`b = c = 1`$, no filter): gains you have, in place of a model and a tuning rule. Setpoint weights, the derivative filter, the anti-windup and the limits are options of the same call, e.g. `design::SetpointWeights{.b = 0.5}`, `design::InputLimits{.lower = {-12.0}, .upper = {12.0}}`. At run time the law takes new ones: `auto g = pi.gains(); g.Kp = 5.0f; if (!pi.set_gains(g)) { … }`, and the same with `limits()` / `set_limits()`.
-
-```text
-design::pid(design::Parallel{.Kp = 4.0, .Ki = 8.0}, Ts).as<float>()
-→ constinit PIController<float>
-```
-
-I/O contract:
-
-- Reference $`r`$ — `reference` (demo starts at $`1.0`$).
-- Measurement $`y`$ — process variable (same units as $`r`$).
-- Command $`u =`$ `controller.step(r, y)` — actuator units (duty, volts, …).
-
-On hardware: replace mocks with ADC/PWM; keep the same controller object and
-period (timer ISR or `delay` approximating $`T_s`$).
+Replace $`K`$, $`\tau`$ and $`L`$ with your own bump test's: step the voltage, read the speed, and fit the curve (the dead time is where it starts to move, $`\tau`$ the time from there to 63 % of the change, $`K`$ the change over the voltage step).
 
 ---
 
-## Controller law (what the plant “sees”)
-
-Ideal continuous PI (teaching form; runtime is the library’s discrete
-`PIController` at $`T_s`$, its integral backward Euler):
+## Model
 
 ```math
-U(s)
-=
-\Bigl(
-K_p + \frac{K_i}{s}
-\Bigr)
-E(s)
-,\qquad
-e = r - y
-\quad\text{(with setpoint weight } b \text{ on the } K_p \text{ path when } b \ne 1\text{)}
+P(s) = \frac{K\,e^{-Ls}}{\tau s + 1}
 ```
 
-With the sketch numbers ($`K_d = 0`$, $`b = 1`$):
-
-```math
-C(s) = 4 + \frac{8}{s}
-=
-\frac{4s + 8}{s}
-```
-
-There is no plant $`P(s)`$ in the `.cpp`. Closed-loop behavior is entirely
-determined by whatever process sits between `write_actuator(u)` and
-`read_process_variable()`.
+`design::FOPDT{.K = K, .L = L, .tau = tau}`. The SIL integrates the same model: $`\tau\dot y = K u(t - L) - y`$.
 
 ---
 
-## Suggested plant for host SIL (not in this file)
+## SIMC
 
-If you attach a first-order process for teaching SIL (common hobby plant):
+`design::pid(motor, Ts, design::SIMC{.tau_c = tau_c}, design::InputLimits{.lower = {-v_max}, .upper = {v_max}})`:
 
 ```math
-P(s) = \frac{K}{\tau s + 1}
+K_p = \frac{\tau}{K(\tau_c + L)}, \qquad
+T_i = \min\bigl(\tau,\; 4(\tau_c + L)\bigr), \qquad
+K_i = \frac{K_p}{T_i}
 ```
 
-then the continuous open loop is $`C(s)P(s)`$ and you can tune $`K_p,K_i`$ against
-rise time / overshoot offline before flashing the same `PIController`. Prefer
-a rule when a model exists: `design::pid(design::FOPDT{.K = K, .L = 0.0, .tau = tau}, Ts, design::SIMC{.tau_c = ...})`,
-or `design::PolePlacement{.omega = ...}` on the transfer function — this sketch
-intentionally uses fixed gains to show the deploy path with minimal includes.
+With the nameplate, $`K_p = 0.2/(20 \cdot 0.07) = 0.143`$ V per rad/s and $`T_i = \min(0.2, 0.28) = 0.2`$ s, so $`K_i = 0.714`$ V/rad.
+
+$`\tau_c`$ is the one number: the closed loop's time constant. With $`T_i = \tau`$ the PI's zero cancels the motor's pole, the loop is $`e^{-Ls}/((\tau_c + L)s)`$, and the setpoint response is about
+
+```math
+\frac{y}{r} \approx \frac{e^{-Ls}}{\tau_c s + 1}
+```
+
+so a step reaches 63 % at $`L + \tau_c = 70`$ ms, with no overshoot to speak of (the loop's phase margin is about 70°). $`\tau_c = L`$ is SIMC's own choice, tight control; $`\tau_c = 2.5 L`$ here is more robust to the half period the sample and hold add to the dead time, and still four times faster than the motor on its own.
+
+The law clamps the voltage into the `InputLimits` and holds its integral while the clamp is against it (conditional integration), so there is no clamp after it and no `back_calculate`.
 
 ---
 
-## Design → deploy steps
+## SIL
 
-1. Design in `double` at $`T_s`$ (`design::pid`, gains or a rule on a model).
-2. `.as<float>()` into `static constinit PIController<float>`.
-3. `setup()`: `controller.reset()`.
-4. `loop()` / ISR: $`y \leftarrow`$ sensor, $`u \leftarrow step(r,y)`$, write actuator.
-5. Do not pull `damp/control.hpp` on a small MCU for this demo — lean includes only.
+[`pid_sil.cpp`](pid_sil.cpp) integrates the model with RK4 at 1 kHz under `sim::simulate_sampled`; every 10 ms the sketch's `Law<speed_pi, float>` reads the speed, and its voltage reaches the motor two periods ($`L`$) later. Two steps:
+
+1. **0 → 50 rad/s.** $`K_p \cdot 50 = 7`$ V, inside the supply: the linear response. It reaches 63 % at 67 ms and does not overshoot. The SIL checks 63 % within two periods of $`L + \tau_c`$ (the sample and the hold add up to one each) and under 5 % overshoot.
+2. **50 → 200 rad/s at 1 s.** $`K_p \cdot 150 = 21`$ V asked of 12 V, 10 V to hold. The law holds 12 V, the motor slews toward $`K V_{max} = 240`$ rad/s, and the integral holds at the first step's 2.5 V: no windup, no overshoot. When the law leaves the clamp the integral is still short of 10 V, an offset at the motor's input that this loop recovers at the motor's own $`\tau`$ (the cancelled pole), so the last 2 % takes 0.7 s. The SIL checks the voltage reaches its limit and stays inside it, under 5 % overshoot, and 2 % settling before the full-voltage slew ($`\tau \ln\frac{K V_{max} - 50}{K V_{max} - 200} = 0.31`$ s) plus $`L`$ plus $`\tau \ln 50`$, the time the loop takes to bring an input offset of the whole step to 2 %.
+
+It fails `make` when any of those leaves its band, or when the speed misses 200 rad/s by 0.1 % at 3 s.
+
+Faster recovery: `design::AntiWindup{.tracking_time = tau}` tracks the integral toward the clamped voltage while the clamp holds (back-calculation with $`T_t = T_i`$), and the second step settles in 0.35 s. A smaller $`T_i`$ does it for load steps too: SIMC picks $`4(\tau_c + L)`$ when that is shorter than $`\tau`$.
+
+---
+
+## Deploy
+
+```cpp
+static constinit Law<speed_pi, float> law; // gains and limits constants of the type
+write_voltage(law.step(speed_target, read_speed()));
+```
+
+`Law<speed_pi, float>` is a PI because the design's $`K_d`$ is 0: no derivative term in the code. `Law<speed_pi, float>::Tunable` holds the gains and limits as members, which `set_gains` and `set_limits` retune at run time.
 
 ---
 
@@ -103,10 +85,8 @@ intentionally uses fixed gains to show the deploy path with minimal includes.
 | File | Role |
 | ---- | ---- |
 | [`pid_derivation.md`](pid_derivation.md) | This note |
-| [`pid_controller.hpp`](pid_controller.hpp) | Nameplate + `design::pid` + `control_period` |
-| [`pid_sketch.cpp`](pid_sketch.cpp) | Flashable setup/loop smoke |
-| [`pid_sil.cpp`](pid_sil.cpp) | Host smoke ticks (mock $`y=0`$, no ODE plant) |
+| [`pid_controller.hpp`](pid_controller.hpp) | Nameplate, the FOPDT, the SIMC design |
+| [`pid_sketch.cpp`](pid_sketch.cpp) | Flashable sketch: the speed in, the voltage out |
+| [`pid_sil.cpp`](pid_sil.cpp) | The FOPDT under the sketch's law, checked |
 
-Related fuller DiD with plants: [`cart_pole/`](cart_pole/),
-[`../pendulum/`](../pendulum/),
-[`../multirate_rig/`](../multirate_rig/).
+Related examples with plants: [`../cart_pole/`](../cart_pole/), [`../lqi/`](../lqi/), [`../adrc/`](../adrc/).
