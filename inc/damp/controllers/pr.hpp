@@ -823,23 +823,15 @@ concept pr_design = is_pr_result<design_t<Res>>;
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of a PR design initialized at start-up: the PRController of the design's resonators. A runtime of the same shape
- *        assigned replaces it, and its ::Tunable is the Law itself
+ * @brief Law<kRes, T> of a PR design made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
  *
- * Its gains are not known when the program is built, so it has no structure from the design and
- * nothing to hold as constants of a type: it is the runtime with members, its ::Dense.
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`.
  */
 template<const auto& Res, typename T>
     requires detail::pr_design<Res>
-struct Law<Res, T> : PRController<T, detail::design_t<Res>::resonators> {
-    using Dense = PRController<T, detail::design_t<Res>::resonators>; ///< The runtime the design runs as
-    using Tunable = Law;                                              ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
-
-    /** @brief The design's law. */
-    constexpr Law() : Dense{Res} {}
-
-    using Dense::operator=;
-};
+struct Law<Res, T> : detail::StartUpLaw<Res, PRController<T, detail::design_t<Res>::resonators>> {};
 
 /**
  * @brief Law<kRes, T> of a `constexpr` PR design: the PRController of its resonators, its gains

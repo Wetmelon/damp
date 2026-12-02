@@ -541,14 +541,13 @@ TEST_SUITE("Repetitive Law") {
         }
     }
 
-    TEST_CASE("Law<kRes, T>::Tunable of a repetitive design made at start-up: the buffer its design call names") {
+    TEST_CASE("Law<kRes, T>::Dense of a repetitive design made at start-up: the buffer its design call names") {
         //! Every SISO law had a start-up Law but this one, whose period sizes its buffer: the design
         //! call names the buffer now, design::repetitive<MaxPeriod>, as a runtime's template does.
         static const auto kAtInit = design::repetitive<64>({.w0 = hz(50.0), .gain = 0.5}, 1.0 / 1000.0); // N = 20, measured at init
         static_assert(!detail::constant_design<kAtInit>);
-        static_assert(std::is_base_of_v<RepetitiveController<64, float>, Law<kAtInit, float>::Tunable>);
         static_assert(std::is_same_v<Law<kAtInit, float>::Dense, RepetitiveController<64, float>>);
-        Law<kAtInit, float>::Tunable    law;
+        Law<kAtInit, float>::Dense      law{kAtInit};
         RepetitiveController<64, float> same{kAtInit};
         REQUIRE(law.valid());
         CHECK(law.config().period == 20);

@@ -220,15 +220,17 @@ concept NamesConstant = requires { typename L::Constant; };
 
 TEST_SUITE("Law of a constexpr design") {
     TEST_CASE("const by default: the Law holds its gains as constants, ::Tunable as members, and there is no ::Constant") {
-        //! The Law has nothing to set, its ::Tunable retunes within the design's structure, and a design
-        //! made at start-up, which has no constants to fold, is its own ::Tunable.
+        //! The Law has nothing to set, and its ::Tunable retunes within the design's structure. A design
+        //! made at start-up has no constants to fold: its Law is refused where it is constructed, and it
+        //! deploys as its runtime, ::Dense.
         static const auto kAtStart = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2});
         static_assert(!SetsGains<Law<kLqr, float>> && SetsGains<Law<kLqr, float>::Tunable>);
         static_assert(!NamesConstant<Law<kLqr, float>>);
-        static_assert(std::is_same_v<Law<kAtStart, float>::Tunable, Law<kAtStart, float>>);
-        static_assert(std::is_base_of_v<Law<kAtStart, float>::Dense, Law<kAtStart, float>>);
+        static_assert(std::is_base_of_v<detail::StartUpLaw<kAtStart, Law<kAtStart, float>::Dense>, Law<kAtStart, float>>);
+        static_assert(!SetsGains<Law<kAtStart, float>> && SetsGains<Law<kAtStart, float>::Dense>);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Tunable));
-        Law<kAtStart, float> start_up;
+        // Law<kAtStart, float> refused; // ill-formed: kRes is initialized at start-up, deploy it as ::Dense (detail::StartUpLaw)
+        Law<kAtStart, float>::Dense start_up{kAtStart.as<float>()};
         CHECK(start_up.set_gains(start_up.gains())); // members: a design made at start-up runs on the runtime
     }
 
@@ -252,25 +254,24 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(detail::nonzero_columns<Observer::kD, 0>.n == 0);
     }
 
-    TEST_CASE("a constexpr design runs on constants; one initialized at start-up keeps members and can be replaced") {
+    TEST_CASE("a constexpr design runs on constants; one initialized at start-up deploys as ::Dense, members that can be replaced") {
         static_assert(detail::constant_design<kLqg>);
         static const auto kAtInit = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
         static_assert(!detail::constant_design<kAtInit>);
         static_assert(std::is_same_v<Law<kLqg, float>::Dense, Law<kAtInit, float>::Dense>);
-        static_assert(sizeof(Law<kAtInit, float>::Tunable) == sizeof(Law<kAtInit, float>::Dense));
-        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>::Tunable) / 2);
+        static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>::Dense) / 2);
 
-        Law<kAtInit, float>::Tunable law;
+        Law<kAtInit, float>::Dense law{kAtInit.as<float>()};
         CHECK(law.K(0, 0) == static_cast<float>(kAtInit.K(0, 0)));
         const float before = law.K(0, 0);
         law = LQG{design::state_feedback(kPlant, {.Q = kQ2 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}).as<float>()};
         CHECK(law.K(0, 0) > before);
 
         // The two forms are the same law.
-        check_same_commands<double>(Law<kAtInit, double>::Tunable{}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
+        check_same_commands<double>(Law<kAtInit, double>::Dense{kAtInit}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
 
         static const auto                  kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-        Law<kKalmanAtInit, float>::Tunable observer;
+        Law<kKalmanAtInit, float>::Dense   observer{kKalmanAtInit.as<float>()};
         observer.update(ColVec{0.5F});
         CHECK(observer.valid());
     }
@@ -591,10 +592,10 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(worst < 1e-9);
     }
 
-    TEST_CASE("a design initialized at start-up keeps members and can be replaced, on these too") {
+    TEST_CASE("a design initialized at start-up deploys as ::Dense, members that can be replaced, on these too") {
         static const auto kEsoAtInit = design::eso<1>({.wo = 50.0, .b0 = 2.0}, 0.001);
         static_assert(!detail::constant_design<kEsoAtInit>);
-        Law<kEsoAtInit, float>::Tunable law;
+        Law<kEsoAtInit, float>::Dense law{kEsoAtInit.as<float>()};
         CHECK(law.valid());
         law = ESO{design::eso<1>({.wo = 80.0, .b0 = 2.0}, 0.001).as<float>()};
         CHECK(law.valid());

@@ -747,21 +747,15 @@ struct TunableObserverLaw : TunableLaw<Res, typename observer_runtime<Res, T>::m
 } // namespace detail
 
 /**
- * @brief Law<kRes, T> of an observer design (design::observer, design::kalman) initialized at
- *        start-up: derived from the FixedGainObserver it runs as on dense members, its ::Dense. A
- *        runtime of the same shape assigned replaces it; its ::Tunable is the Law itself.
+ * @brief Law<kRes, T> of an observer design (design::observer, design::kalman) made at start-up: refused where it is constructed, with a message
+ *        that names `Law<kRes, T>::Dense`, the runtime it runs as
+ *
+ * It has no structure and no constants to fold (detail::StartUpLaw): deploy it as
+ * `Law<kRes, T>::Dense law{kRes.as<T>()};`. Its `::Recursive` is the KalmanFilter on members.
  */
 template<const auto& Res, typename T>
     requires detail::observer_design<Res, T>
-struct Law<Res, T> : detail::observer_runtime<Res, T>::type, detail::recursive_filter_of<Res, T, false> {
-    using Dense = detail::observer_runtime<Res, T>::type; ///< The runtime the design runs as: dense members
-    using Tunable = Law;                                  ///< The Law itself: a design made at start-up has no structure, and its runtime holds every value as a member
-
-    /** @brief The design's observer. */
-    constexpr Law() : Dense{Res.template as<T>()} {}
-
-    using Dense::operator=;
-};
+struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::observer_runtime<Res, T>::type>, detail::recursive_filter_of<Res, T, false> {};
 
 /**
  * @brief Law<kRes, T> of a `constexpr` observer design: the FixedGainObserver on the nonzeros of the

@@ -534,6 +534,32 @@ struct ConstantLaw : Base {
 };
 
 /**
+ * @brief Law<kRes, T> of a design made at start-up: refused where it is constructed, with a message
+ *        that names `::Dense`, the runtime such a design runs as
+ *
+ * A design initialized when the program starts has no structure and no constants to fold, so the
+ * Law, constant by default, has nothing to be: `Law<kRes, T>::Dense law{kRes.as<T>()};` deploys it.
+ * The type itself forms, so `::Dense` (and an observer's `::Recursive`) can be named from it.
+ *
+ * @tparam Res     The design, initialized at start-up
+ * @tparam Runtime The family's runtime on dense members, the design's `::Dense`
+ */
+template<const auto& Res, typename Runtime>
+struct StartUpLaw {
+    using Dense = Runtime; ///< The runtime a design made at start-up runs as: `Law<kRes, T>::Dense law{kRes.as<T>()};`
+
+    /** @brief Refused: a design made at start-up deploys as its runtime, `::Dense`. */
+    template<typename Unused = void>
+    constexpr StartUpLaw() {
+        static_assert(
+            sizeof(Unused*) == 0,
+            "Law<kRes, T>: kRes is initialized at start-up, so it has no structure or constants to fold into a Law. Deploy it as its runtime: "
+            "Law<kRes, T>::Dense law{kRes.as<T>()};, or make kRes constexpr."
+        );
+    }
+};
+
+/**
  * @brief Law<kRes, T>::Tunable of a `constexpr` design: @p Base, the family's runtime on the
  *        design's structure with its values as members, built from @p Res, with nothing assigned to it
  *
