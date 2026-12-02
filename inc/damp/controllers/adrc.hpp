@@ -510,7 +510,7 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(). */
+    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(), which returns 0 when it is false (default-constructed: no design, which set_gains alone does not install). */
     [[nodiscard]] constexpr bool valid() const { return valid_ && eso_.valid(); }
 
     /** @brief ESO state [ŷ, (ŷ̇,) f̂] — plot these when commissioning. */

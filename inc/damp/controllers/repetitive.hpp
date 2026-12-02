@@ -465,7 +465,7 @@ public:
 
     /** @brief The active configuration (period, gain, Q taps, phase lead). */
     [[nodiscard]] constexpr const auto& config() const { return k_.config; }
-    /** @brief True if the design is valid and fit the buffer (period + q_half ≤ MaxPeriod). */
+    /** @brief True if the design is valid and fit the buffer (period + q_half ≤ MaxPeriod); false when default-constructed (no design): step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
 private:

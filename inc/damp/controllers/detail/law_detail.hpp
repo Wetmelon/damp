@@ -161,16 +161,18 @@ struct NoAppliedRecord {};
  *        @p Checked, always true in no storage and no code
  *
  * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
- * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Tunable are checked where
- * they are declared, a failed design not compiling, so their flag is the constant true and the
- * tick's test folds away. It reads and assigns as the bool it stands for.
+ * returns 0 when it is false. It starts false: a runtime default-constructed has no design to run
+ * until one is assigned, or a set_gains installs everything it runs on. A `constexpr` design's
+ * Law<kRes, T> and ::Tunable are checked where they are declared, a failed design not compiling,
+ * so their flag is the constant true and the tick's test folds away. It reads and assigns as the
+ * bool it stands for.
  */
 template<bool Checked>
 struct Validity {
-    bool value{true}; ///< Whether the law runs
+    bool value{false}; ///< Whether the law runs
 
     /** @brief The flag at @p runs. */
-    constexpr explicit Validity(bool runs = true) : value(runs) {}
+    constexpr explicit Validity(bool runs = false) : value(runs) {}
 
     /** @brief Set to @p runs. */
     constexpr Validity& operator=(bool runs) {
@@ -186,7 +188,7 @@ struct Validity {
 template<>
 struct Validity<true> {
     /** @brief Checked where the law is declared: nothing to keep. */
-    constexpr explicit Validity(bool /*runs*/ = true) {}
+    constexpr explicit Validity(bool /*runs*/ = false) {}
 
     /** @brief Nothing to set: the design was checked where the law is declared. */
     constexpr Validity& operator=(bool /*runs*/) { return *this; }

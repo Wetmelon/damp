@@ -525,7 +525,7 @@ public:
         valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
     }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /** @brief False when default-constructed (no design: its T_s and resonators are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**

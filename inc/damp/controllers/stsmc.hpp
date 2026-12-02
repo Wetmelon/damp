@@ -447,7 +447,7 @@ public:
     /** @brief Current value of the integral state v (the disturbance estimate, −d̂). */
     [[nodiscard]] constexpr T integral_state() const { return v_; }
 
-    /** @brief False when built from a design it refuses: both entry points return 0. */
+    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: both entry points return 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Clear v, the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */

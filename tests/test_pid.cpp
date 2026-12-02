@@ -711,7 +711,10 @@ TEST_SUITE("PID limits") {
         CHECK(pid.step(1.0, 0.0, 0.01) == 0.0);
         CHECK(failed.step(1.0, 0.0) == 0.0);
         CHECK(PController<double>{deployed(design::PIDGains{.Kp = 1.0, .Ki = 0.0, .Kd = 0.0}, 0.01)}.valid());
-        CHECK(PIDController<double>{}.valid()); // a hand-built law: zero gains, valid
+        PIDController<double> hand_built; // no design and no gains: not valid until set_gains takes some (#256)
+        CHECK_FALSE(hand_built.valid());
+        REQUIRE(hand_built.set_gains({.Kp = 1.0}));
+        CHECK(hand_built.valid());
     }
 
     TEST_CASE("a limit that is not a box is refused, as the LQ and MPC designs refuse it") {

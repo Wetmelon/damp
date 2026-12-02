@@ -3105,7 +3105,7 @@ public:
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
     [[nodiscard]] constexpr design::QPStatus last_status() const { return last_status_; }
-    /** @brief False when built from a failed design: control holds the last input, last_status() Refused. */
+    /** @brief False when default-constructed (no design) and when built from a failed design: control holds the last input, last_status() Refused. */
     [[nodiscard]] constexpr bool valid() const { return art.success; }
     /** @brief The iterations of the last QP solve. */
     [[nodiscard]] constexpr size_t last_iterations() const { return last_iterations_; }

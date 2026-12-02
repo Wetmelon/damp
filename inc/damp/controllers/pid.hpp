@@ -678,7 +678,8 @@ using ::damp::detail::pid_gain_set;
  * @endcode
  *
  * A law only ever ticked by step(r, y, dt) needs no T_s: default-construct it and set_gains,
- * set_limits. Its step(r, y) then has no period to integrate or differentiate over: the
+ * set_limits. Default-constructed it has no gains, so it is not valid() and commands 0 until
+ * set_gains takes some. Its step(r, y) then has no period to integrate or differentiate over: the
  * integral and the derivative hold, and a bounded move limit allows no move.
  *
  * Angle input: pass r′ = y + wrap_pi(r − y), the reference nearest the measurement,
@@ -720,6 +721,7 @@ class PIDController {
     friend class PIDController;
 
 public:
+    /** @brief No gains: not valid(), step() returns 0, until a design is assigned or set_gains takes gains (T_s 0: the measured tick's). */
     constexpr PIDController() noexcept = default;
 
     /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
@@ -776,7 +778,10 @@ public:
         }
     }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /**
+     * @brief False when default-constructed, until a design is assigned or set_gains takes gains,
+     *        and when built from a design it refuses: step() returns 0
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief One fixed-rate tick at sample_time(): u from the reference @p r and the measurement @p y. */
@@ -920,6 +925,10 @@ public:
      * without a filter, a b ≠ 1 on one designed at b = 1; detail::PIDStructure), or a coefficient
      * that overflows at sample_time().
      *
+     * The gains are all a PID runs on, with T_s (0 for a law only ticked at a measured dt) and its
+     * limits: a law default-constructed, or built from a refused design, is valid() after gains it
+     * takes, when its T_s is finite and not negative and its limits are boxes.
+     *
      * @code
      * auto g = pid.gains();
      * g.Kp = 2.5f;
@@ -930,7 +939,11 @@ public:
     [[nodiscard]] constexpr bool set_gains(const design::PIDGains<T>& g)
         requires kHeld
     {
-        return take(g, k_.Ts);
+        if (!take(g, k_.Ts)) {
+            return false;
+        }
+        valid_ = valid_ || (damp::finite_non_negative(k_.Ts) && admits(limits())); // gains, a period and limits: the whole law
+        return true;
     }
 
     /** @brief The limits in force: the design's, or the last set_limits (unbounded where none is held; the integral's on a P or a PD). */
@@ -1223,12 +1236,12 @@ private:
     }
 
 
-    [[no_unique_address]] GainSet                           k_{};         ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
-    Command                                                 cmd_{};       ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
-    [[no_unique_address]] Period                            h_{};         ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
-    [[no_unique_address]] Integral                          i_{};         ///< The integral term: no storage on a P or a PD
-    [[no_unique_address]] Deriv                             d_{};         ///< The derivative term: no storage on a P or a PI
-    [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{true}; ///< False when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] GainSet                           k_{};          ///< The gains, T_s and the coefficients at it: members, or no storage on a constexpr design's Law<kRes, T>
+    Command                                                 cmd_{};        ///< The command's limits and its move's (those held), the last command step() returned or track() recorded, and the next move's base
+    [[no_unique_address]] Period                            h_{};          ///< [s] The last tick's period, which back_calculate's unwind charges (0: none): none without a tracking time
+    [[no_unique_address]] Integral                          i_{};          ///< The integral term: no storage on a P or a PD
+    [[no_unique_address]] Deriv                             d_{};          ///< The derivative term: no storage on a P or a PI
+    [[no_unique_address]] detail::Validity<kS.siso.checked> valid_{false}; ///< False with no gains (default-constructed) and when built from a design it refuses (step() returns 0); always true, in no storage, on a `constexpr` design's Law and ::Tunable
 };
 
 /**

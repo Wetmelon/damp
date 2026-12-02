@@ -570,7 +570,7 @@ public:
         u_cmd_ = T{0};
     }
 
-    /** @brief Whether the design succeeded, its delay fits N and the primary runs. */
+    /** @brief Whether the design succeeded, its delay fits N and the primary runs; false when default-constructed (no design): step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_ && primary_.valid(); }
     /** @brief ŷ: the delay-free model's output, which the next tick adds to y. */
     [[nodiscard]] constexpr T model_output() const { return y_hat_; }

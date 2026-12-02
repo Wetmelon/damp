@@ -181,7 +181,7 @@ public:
         return inner_.set_limits(lim);
     }
 
-    /** @brief Whether both laws run: each one's valid(), a law without one counted as running. */
+    /** @brief Whether both laws run: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
     [[nodiscard]] constexpr bool valid() const { return runs(outer_) && runs(inner_); }
 
     constexpr void reset() {
@@ -432,7 +432,7 @@ public:
         return true;
     }
 
-    /** @brief Whether every law runs: each one's valid(), a law without one counted as running. */
+    /** @brief Whether every law runs: each one's valid(), a law without one counted as running (a law of the library's default-constructed is not valid(): it has no design). */
     [[nodiscard]] constexpr bool valid() const { return runs(normal_) && runs(experiment_) && runs(backup_); }
 
     constexpr void reset() {

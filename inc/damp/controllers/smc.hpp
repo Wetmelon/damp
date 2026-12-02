@@ -356,7 +356,7 @@ public:
     /** @brief The command the last step() returned, or the input the last track() recorded. */
     [[nodiscard]] constexpr T last_command() const { return cmd_.last(); }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Clear the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */

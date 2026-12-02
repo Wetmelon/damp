@@ -441,7 +441,7 @@ public:
         valid_ = o.valid_ && Command::admits(o.limits().input.template as<T>(), o.limits().input_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
     }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**

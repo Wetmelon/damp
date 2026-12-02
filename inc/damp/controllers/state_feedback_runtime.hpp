@@ -84,7 +84,10 @@ namespace damp {
  * delay states on the clamped command, so a clamp is not taken for a disturbance;
  * back_calculate(u_sat) before it reports a stage that clamps after the law. A failed or
  * continuous design does not compile when constant-evaluated (the error names its status, a
- * continuous one's invalid_sample_time); at run time valid() is false and control returns 0.
+ * continuous one's invalid_sample_time); at run time valid() is false and control returns 0. A law
+ * default-constructed (`Law<kRes, T>::Dense law;`) has no design: it is not valid() and control
+ * returns 0 until a design is assigned or set_gains(res) installs one; an LQR, which runs on K
+ * alone, takes set_gains(K) too.
  *
  * With integral action, xi integrates r − Ci·y: on the measured state Ci·C·x, through a filter the
  * last update's reading; the law is u = u* − K·[x̂ − x*; xi]. With a disturbance model the filter is
@@ -132,9 +135,10 @@ template<size_t NX, size_t NU, typename T = float, size_t NI = 0, size_t NY = NX
 struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO> {
     using Core = detail::StateFeedbackCore<NX, NU, T, NI, NY, Est, NZ, Store, NID, NM, NDU, HO>; ///< The shared implementation
 
+    /** @brief No design: not valid(), control returns 0, until a design is assigned or set_gains installs one (an LQR's set_gains(K)). */
     constexpr StateFeedback() = default;
 
-    /** @brief From a gain K on the measured state. */
+    /** @brief From a gain K on the measured state: valid() when every entry is finite (and the law has no move limit, whose period is a design's T_s). */
     constexpr explicit StateFeedback(const Matrix<NU, NX, T>& K_)
         requires(!Core::kEstimated && NI == 0 && NZ == 0 && NID == 0 && NM == 0 && !HO && damp::is_same_v<Store, detail::HeldGains>)
         : Core(K_) {}

@@ -28,6 +28,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries, `.B = {{0}, {200}}` beside a double A and a float `.Ts` deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
 - Docs that disagreed with 0.4: a filter's innovation and a reading that is not finite, `design::mpc`'s weights scaled by its limits' ranges (#255), stale `lqr(…)` cites, dead `foc_switching` links, and two Doxygen blocks that documented nothing, which `doxygen-style-check` now catches.
+- A law default-constructed is no longer `valid()`: it commands 0 until a design is assigned, or a `set_gains` installs the whole law, a PID's gains or an LQR's K ([#256](https://github.com/Wetmelon/damp/issues/256)).
 
 ## [0.4.0] — 2026-12-01
 

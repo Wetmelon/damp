@@ -16,9 +16,12 @@
  * it. A PR that closes a gap breaks that line, so it moves the law up rather than leave the list
  * stale, and a new law can't ship off the contract without saying so here.
  *
- * A `constexpr` design's Law<kRes, T>, its Law and its ::Dense are checked against each
- * other, for the SISO laws and for the matrix families (the LQ laws, the observers, the ESO and
- * MPC): what each holds, which retunes, and that they run the same law.
+ * A `constexpr` design's three spellings, Law<kRes, T>, its ::Tunable and its ::Dense, are
+ * checked against each other, for the SISO laws and for the matrix families (the LQ laws, the
+ * observers, the ESO and MPC): what each holds, which retunes, and that they run the same law.
+ *
+ * A runtime law default-constructed has no design, so it is not valid() until it is assigned one
+ * (#256), as an estimator is; its Law and ::Tunable carry the design in their type.
  *
  * Every estimator says whether it runs with valid() and what its last update did with
  * last_status(), and is built from its design (concepts.hpp: RecursiveEstimator for the recursive
@@ -603,7 +606,7 @@ TEST_SUITE("Runtime contract") {
         CHECK(SisoLaw<PIDController<float>, float>); // the static_asserts above are the test
     }
 
-    TEST_CASE_TEMPLATE("a constexpr design's Law, its Law and its ::Dense give the same commands over a run", T, float, double) {
+    TEST_CASE_TEMPLATE("a constexpr design's Law and its ::Tunable give its ::Dense's commands over a run", T, float, double) {
         const auto by_r_y = [](auto& l, int k) { return l.step(reference_at<T>(k), reading_at<T>(k)); };
         const auto by_e = [](auto& l, int k) { return l.step(static_cast<T>(std::sin(2.0 * kPi * k / 200.0))); };
         const auto seeking = [](auto& l, int) { // the ESC on its own objective, a peak at u = 0.6
@@ -800,7 +803,7 @@ T matrix_second(int k) {
 } // namespace
 
 TEST_SUITE("Runtime contract") {
-    TEST_CASE_TEMPLATE("the matrix families' Law, Law and ::Dense give the same outputs over a run", T, float, double) {
+    TEST_CASE_TEMPLATE("the matrix families' Law and ::Tunable give their ::Dense's outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
         const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
         const auto lqr = [&](auto& l, int k) { return l.step(state_of(k))[0]; };
@@ -996,5 +999,203 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(inert_eso.valid());
         inert_eso.update(C1{T{1}});
         CHECK(inert_eso.last_status() == UpdateStatus::refused);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A law default-constructed has no design (#256): it is not valid() and its tick commands what a
+// refused design's does (0; an MPC holds its input, an ESC û, both 0 from the start) until a
+// design is assigned, as an estimator does. Its Law and ::Tunable carry the design in their type,
+// so they are valid with no flag. A set_gains that installs everything the law runs on makes it
+// valid: a PID's gains (its T_s 0, the measured tick's) and an LQR's K. One that installs part of
+// it does not: K on an LQI or an LQG, whose integrators or filter are a design's, and the gains of
+// a law whose T_s is a design's (PR, lead-lag, SMC, STSMC, ADRC, ESC), which set_gains refuses
+// with no T_s. Each stays constant-initialized.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+constinit PIDController<float>            idle_pid;
+constinit LQR<2, 1, float>                idle_lqr;
+constinit Law<kLqgiSpring, float>::Dense  idle_lqgi;
+constinit Law<kOfmpcSpring, float>::Dense idle_mpc;
+constinit CascadePI                       idle_cascade;
+constinit Law<kSmith, float>::Dense       idle_smith;
+
+/** @brief Whether a SISO law default-constructed, @p L, is not valid() and commands 0. */
+template<typename L, typename T>
+bool siso_idle() {
+    L law{};
+    return !law.valid() && law.step(T{1}, T{0}) == T{0};
+}
+
+/** @brief Whether every one of the SISO laws @p L in @p T, default-constructed, is not valid() and commands 0. */
+template<typename T, typename... L>
+bool all_siso_idle() {
+    return (siso_idle<L, T>() && ...);
+}
+
+/** @brief Whether the Law and the ::Tunable of @p Res in @p T, default-constructed, run: their type carries the design. */
+template<const auto& Res, typename T>
+bool runs_from_its_type() {
+    Law<Res, T>                   constant;
+    typename Law<Res, T>::Tunable tunable;
+    return constant.valid() && tunable.valid();
+}
+
+} // namespace
+
+TEST_SUITE("Runtime contract") {
+    TEST_CASE("a law default-constructed is constant-initialized and not valid()") {
+        CHECK_FALSE(idle_pid.valid());
+        CHECK_FALSE(idle_lqr.valid());
+        CHECK_FALSE(idle_lqgi.valid());
+        CHECK_FALSE(idle_mpc.valid());
+        CHECK_FALSE(idle_cascade.valid());
+        CHECK_FALSE(idle_smith.valid());
+    }
+
+    TEST_CASE_TEMPLATE("a law default-constructed has no design: not valid(), and its tick commands 0", T, float, double) {
+        // Every SISO runtime, and each design's ::Dense.
+        CHECK(all_siso_idle<T, PIDController<T>, PIController<T>, PDController<T>, PController<T>, PRController<T>, PRController<T, 3>, LeadLagController<T>, LeadLagController<T, 2>>());
+        CHECK(all_siso_idle<T, SMCController<T>, STSMCController<T>, ADRCController<1, T>, ADRCController<2, T>, SmithPredictor<16, T>, SwitchedController<PIController<T>, PIController<T>, PIController<T>, T>>());
+        CHECK(all_siso_idle<T, typename Law<kPid, T>::Dense, typename Law<kPiLoop, T>::Dense, typename Law<kPr, T>::Dense, typename Law<kLeadLag, T>::Dense, typename Law<kSmc, T>::Dense>());
+        CHECK(all_siso_idle<T, typename Law<kStsmc, T>::Dense, typename Law<kAdrc, T>::Dense, typename Law<kSmith, T>::Dense>());
+        RepetitiveController<64, T>                  repetitive{};
+        typename Law<kRepetitive, T>::Dense          repetitive_dense{};
+        ExtremumSeekingController<T>                 esc{};
+        typename Law<kEsc, T>::Dense                 esc_dense{};
+        Cascade<PIController<T>, PIController<T>, T> cascade{};
+        CHECK_FALSE(repetitive.valid());
+        CHECK_FALSE(repetitive_dense.valid());
+        CHECK_FALSE(esc.valid());
+        CHECK_FALSE(esc_dense.valid());
+        CHECK_FALSE(cascade.valid());
+        CHECK(repetitive.step(T{1}) == T{0});
+        CHECK(repetitive_dense.step(T{1}) == T{0});
+        CHECK(esc.step(T{1}) == T{0}); // holds û, 0 from the start
+        CHECK(esc_dense.step(T{1}) == T{0});
+        CHECK(cascade.step(T{1}, T{0}, T{0}) == T{0});
+
+        // The matrix families' ::Dense: the LQ laws, MPC (which holds its input), the observers and the ESO.
+        using C1 = ColVec<1, T>;
+        typename Law<kLqrAxes, T>::Dense     lqr;
+        typename Law<kLqrSpring, T>::Dense   lqr_limited;
+        typename Law<kLqiSpring, T>::Dense   lqi;
+        typename Law<kLqgSpring, T>::Dense   lqg;
+        typename Law<kLqgiSpring, T>::Dense  lqgi;
+        typename Law<kOflqgSpring, T>::Dense oflqg;
+        typename Law<kOfmpcSpring, T>::Dense mpc;
+        CHECK_FALSE(lqr.valid());
+        CHECK_FALSE(lqr_limited.valid());
+        CHECK_FALSE(lqi.valid());
+        CHECK_FALSE(lqg.valid());
+        CHECK_FALSE(lqgi.valid());
+        CHECK_FALSE(oflqg.valid());
+        CHECK_FALSE(mpc.valid());
+        CHECK(lqr.step(ColVec<4, T>{T{1}, T{1}, T{1}, T{1}}).norm() == T{0});
+        CHECK(lqr_limited.step(ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
+        CHECK(lqi.step(C1{T{1}}, ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
+        CHECK(lqg.step(C1{T{1}}).norm() == T{0});
+        CHECK(lqgi.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
+        CHECK(oflqg.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
+        CHECK(mpc.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
+        CHECK(mpc.last_status() == design::QPStatus::Refused);
+        CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
+        CHECK_FALSE(typename Law<kPlacedSpring, T>::Dense{}.valid());
+        CHECK_FALSE(typename Law<kEsoChain, T>::Dense{}.valid());
+
+        // Law and ::Tunable: the design is the type's.
+        CHECK(runs_from_its_type<kPid, T>());
+        CHECK(runs_from_its_type<kPiLoop, T>());
+        CHECK(runs_from_its_type<kPr, T>());
+        CHECK(runs_from_its_type<kLeadLag, T>());
+        CHECK(runs_from_its_type<kRepetitive, T>());
+        CHECK(runs_from_its_type<kSmc, T>());
+        CHECK(runs_from_its_type<kStsmc, T>());
+        CHECK(runs_from_its_type<kAdrc, T>());
+        CHECK(runs_from_its_type<kEsc, T>());
+        CHECK(runs_from_its_type<kSmith, T>());
+        CHECK(runs_from_its_type<kLqrAxes, T>());
+        CHECK(runs_from_its_type<kLqiSpring, T>());
+        CHECK(runs_from_its_type<kLqgSpring, T>());
+        CHECK(runs_from_its_type<kLqgiSpring, T>());
+        CHECK(runs_from_its_type<kOflqgSpring, T>());
+        CHECK(runs_from_its_type<kOfmpcSpring, T>());
+    }
+
+    TEST_CASE_TEMPLATE("a set_gains that installs the whole law makes it valid; one that installs part of it does not", T, float, double) {
+        const T nan = damp::test::runtime_nan<T>();
+
+        // A hand-written C PID's shape: gains at run time, ticked at a measured dt.
+        PIDController<T> pid;
+        REQUIRE(pid.set_gains({.Kp = T{2}, .Ki = T{5}, .Kd = static_cast<T>(0.1)}));
+        CHECK(pid.valid());
+        CHECK(pid.step(T{1}, T{0}, static_cast<T>(0.01)) > T{0});
+        PIController<T> pi;
+        REQUIRE(pi.set_gains({.Kp = T{2}, .Ki = T{5}}));
+        CHECK(pi.valid());
+        CHECK(pi.step(T{1}, T{0}, static_cast<T>(0.01)) > T{0});
+        PController<T> p;
+        CHECK_FALSE(p.set_gains({.Kp = T{2}, .Ki = T{5}})); // a gain its mode does not compute: refused, still idle
+        CHECK_FALSE(p.valid());
+        PIDController<T> refused;
+        CHECK_FALSE(refused.set_gains({.Kp = nan}));
+        CHECK_FALSE(refused.valid());
+        CHECK(refused.step(T{1}, T{0}, static_cast<T>(0.01)) == T{0});
+        refused = kPid.template as<T>(); // assigned a design, it runs
+        CHECK(refused.valid());
+
+        // An LQR runs on K alone: set_gains(K) installs it, and a gain of its own builds one.
+        const auto                       K = kLqrAxes.K.template as<T>();
+        typename Law<kLqrAxes, T>::Dense lqr;
+        REQUIRE(lqr.set_gains(K));
+        CHECK(lqr.valid());
+        CHECK(lqr.step(ColVec<4, T>{T{1}, T{0}, T{0}, T{0}}).norm() > T{0});
+        typename Law<kLqrSpring, T>::Dense lqr_limited; // its InputLimits are a design's: unbounded until set_limits
+        REQUIRE(lqr_limited.set_gains(kLqrSpring.K.template as<T>()));
+        CHECK(lqr_limited.valid());
+        auto K_nan = K;
+        K_nan(1, 3) = nan;
+        typename Law<kLqrAxes, T>::Dense lqr_nan;
+        CHECK_FALSE(lqr_nan.set_gains(K_nan));
+        CHECK_FALSE(lqr_nan.valid());
+        CHECK(LQR{K}.valid());
+        CHECK_FALSE(LQR{K_nan}.valid());
+
+        // K is part of an LQI (its integrators') and of an LQG (its filter's): a design installs the rest.
+        typename Law<kLqiSpring, T>::Dense lqi;
+        CHECK_FALSE(lqi.set_gains(kLqiSpring.K.template as<T>()));
+        CHECK_FALSE(lqi.valid());
+        CHECK(lqi.set_gains(kLqiSpring));
+        CHECK(lqi.valid());
+        CHECK(lqi.set_gains(kLqiSpring.K.template as<T>())); // and K after it
+        typename Law<kLqgSpring, T>::Dense lqg;
+        CHECK_FALSE(lqg.set_gains(kLqgSpring.K.template as<T>()));
+        CHECK_FALSE(lqg.valid());
+        lqg = typename Law<kLqgSpring, T>::Dense{kLqgSpring.template as<T>()};
+        CHECK(lqg.valid());
+
+        // A law whose T_s is a design's takes no gains without one.
+        typename Law<kPr, T>::Dense      pr;
+        typename Law<kLeadLag, T>::Dense lead_lag;
+        typename Law<kSmc, T>::Dense     smc;
+        typename Law<kStsmc, T>::Dense   stsmc;
+        typename Law<kAdrc, T>::Dense    adrc;
+        typename Law<kEsc, T>::Dense     esc;
+        CHECK_FALSE(pr.set_gains(kPr.template as<T>().gains));
+        CHECK_FALSE(lead_lag.set_gains(kLeadLag.template as<T>().gains));
+        CHECK_FALSE(smc.set_gains(kSmc.template as<T>().gains));
+        CHECK_FALSE(stsmc.set_gains(kStsmc.template as<T>().gains));
+        CHECK_FALSE(adrc.set_gains(kAdrc.template as<T>().gains));
+        CHECK_FALSE(esc.set_gains(kEsc.template as<T>().gains));
+        CHECK_FALSE(pr.valid());
+        CHECK_FALSE(lead_lag.valid());
+        CHECK_FALSE(smc.valid());
+        CHECK_FALSE(stsmc.valid());
+        CHECK_FALSE(adrc.valid());
+        CHECK_FALSE(esc.valid());
+        smc = kSmc.template as<T>();
+        CHECK(smc.valid());
     }
 }

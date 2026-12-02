@@ -617,7 +617,7 @@ public:
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
-    /** @brief False when built from a design it refuses: step() holds û. */
+    /** @brief False when default-constructed (no design: its T_s and dither are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() holds û. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Back to û₀ (inside the limits as they stand), the dither at phase 0 and the filters cleared. */

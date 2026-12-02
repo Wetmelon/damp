@@ -216,7 +216,9 @@ struct HeldGains {
  *   against) does not wind d̂, and with it the target, up the way an integrator would.
  *
  * A failed or continuous design leaves the law invalid at run time: valid() is false and control
- * returns 0, as every law does (when constant-evaluated it does not compile).
+ * returns 0, as every law does (when constant-evaluated it does not compile). So does default
+ * construction, which gives a law with no design: it runs once a design is assigned, or a
+ * set_gains installs one (set_gains(K) where K is all the law runs on, an LQR's).
  *
  * Readings, references and reported inputs are the caller's to check: a NaN or ±Inf that reaches
  * the law stays in its memory (the integrators, a filter's estimate and its anchor) until that is
@@ -258,6 +260,7 @@ struct StateFeedbackCore {
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
     static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                                     ///< A steady-state target: for r, or under a measured d
     static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                                       ///< The law keeps the applied input
+    static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                               ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
     using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NI > 0) || (NDU > 0)>, detail::NoAppliedRecord>; ///< The input applied, the feedforward where the integrators or the move read it
 
     using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
@@ -291,12 +294,16 @@ private:
     [[no_unique_address]] TrackingTime tracking_time_{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
 
 public:
+    /** @brief No design: not valid(), control returns 0, until a design is assigned or set_gains installs one (set_gains(K) where K is all the law runs on). */
     constexpr StateFeedbackCore() = default;
 
-    /** @brief From a gain on the law's state (no estimator): K = @p K_. */
+    /**
+     * @brief From a gain on the law's state (no estimator): K = @p K_, valid() when K is all the law
+     *        runs on (no integrators, target, move limit or handover fade) and every entry is finite.
+     */
     constexpr explicit StateFeedbackCore(const Matrix<NU, NXL + NI, T>& K_)
         requires(!kEstimated && damp::is_same_v<Store, HeldGains>)
-        : K(K_) {}
+        : K(K_), valid_(kGainOnly && detail::store_admits<KStore>(K_)) {}
 
     /**
      * @brief From an LQ design (any scalar): the gain, and the filter, integrators and target the
@@ -641,8 +648,14 @@ public:
      * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
      *
      * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
-     * valid() (a refused design: set_gains(result) installs a whole one), when the integrators'
+     * valid() and runs on more than K, on one whose limits are not boxes, when the integrators'
      * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
+     * On a law K is all of (no filter, integrators, target, move limit or handover fade: an LQR,
+     * kGainOnly) it installs the whole law: a law default-constructed, or built from a refused
+     * design, is valid() after one it takes, as a hand-written gain is. On any other law the rest
+     * comes from a design, so it is refused on one that is not valid(): set_gains(result) installs
+     * a whole design.
+     *
      * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
      * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
      * holds for any weights on that model; one the weights happened to produce may not, and a K
@@ -652,7 +665,8 @@ public:
     [[nodiscard]] constexpr bool set_gains(const Matrix<NU, NXL + NI, T>& K_new)
         requires(!Store::constant)
     {
-        if (!valid_ || !detail::store_admits<KStore>(K_new)) {
+        const bool installs = valid_ || (kGainOnly && limits_usable()); // a law with no design runs on K alone, within limits that are boxes
+        if (!installs || !detail::store_admits<KStore>(K_new)) {
             return false;
         }
         if constexpr (NI > 0) {
@@ -666,6 +680,7 @@ public:
         return true;
     }
 
+        valid_ = true;
     /**
      * @brief Install a redesign of the same shape: every matrix the tick multiplies by, from
      *        @p result (any scalar)
@@ -701,7 +716,10 @@ public:
         return true;
     }
 
-    /** @brief False when built from a design it refuses (failed, or continuous): control returns 0. */
+    /**
+     * @brief False when default-constructed, until a design is assigned or a set_gains installs one,
+     *        and when built from a design it refuses (failed, or continuous): control returns 0
+     */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Clear the integrators and the input memory (an estimate and its anchor stay). */
@@ -746,7 +764,12 @@ private:
     [[no_unique_address]] HeldX                    x_{};               ///< The measured state from the last update (no estimator)
     [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
     [[no_unique_address]] Fade                     handover_{};        ///< The mismatch the command fades after a track (HO)
-    [[no_unique_address]] Validity<Store::checked> valid_{true};       ///< False when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+    [[no_unique_address]] Validity<Store::checked> valid_{false};      ///< False with no design (default-constructed) and when built from a design it refuses; always true, in no storage, on a `constexpr` design's Law and ::Tunable
+
+    /** @brief Whether every limit the law holds is a box and its tracking time one it runs with: what a design it was built from checked. */
+    [[nodiscard]] constexpr bool limits_usable() const {
+        return held_input().valid() && held_rate().valid() && held_integral().valid() && held_disturbance().valid() && held_demand().template valid<NX>() && tracking_time_usable();
+    }
 
     /** @brief Whether the tracking time is one the integrators run with: finite and ≥ 0 (none without integrators). */
     [[nodiscard]] constexpr bool tracking_time_usable() const {

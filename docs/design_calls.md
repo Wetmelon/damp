@@ -53,6 +53,7 @@ u = law.step(r, y);                                                   // the tic
 - [design/status.hpp](../inc/damp/design/status.hpp) says what each status means.
 - Most designs return a refused result default-built, its gains zero and its `Ts` 0; some keep what they computed.
 - No runtime runs a refused result: built from one, it does not compile when constant-evaluated (`constinit`, `constexpr`), and at run time `valid()` is false and it sends 0 (an MPC holds its input).
+- A runtime default-constructed is not `valid()` and sends 0 too, until a design is assigned or a `set_gains` installs the whole law (a PID's gains, an LQR's K).
 - Nothing traps at run time.
 
 ### Scalar
