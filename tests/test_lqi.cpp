@@ -534,10 +534,84 @@ TEST_SUITE("LQI on a plant with feedthrough") {
     }
 }
 
+namespace {
+//! #258: named, the weights take a scalar for a 1 × 1 weight as the same braces do inline, and an
+//! index list one pair of braces as Poles{…} does ({{…}} still deduces). At namespace scope, in a
+//! function template and in a generic lambda: inside a template clang deduces nothing from a
+//! designated field without a guide (llvm/llvm-project#114870), and these have guides.
+constexpr auto   kQ2 = diag(10.0, 1.0);
+constexpr double kQ1 = 1.0;
+constexpr double kR1 = 0.1;
+
+constexpr design::LQRWeights kScalarR{.Q = kQ2, .R = 0.5};
+static_assert(damp::is_same_v<decltype(kScalarR), const design::LQRWeights<2, 1>> && kScalarR.R(0, 0) == 0.5);
+constexpr design::LQRWeights kScalarRf{.Q = diag(10.0f, 1.0f), .R = 0.5f};
+static_assert(damp::is_same_v<decltype(kScalarRf), const design::LQRWeights<2, 1, float>> && kScalarRf.R(0, 0) == 0.5f);
+constexpr design::LQRWeights kScalars{.Q = kQ1, .R = kR1};
+static_assert(damp::is_same_v<decltype(kScalars), const design::LQRWeights<1, 1>> && kScalars.Q(0, 0) == 1.0 && kScalars.R(0, 0) == 0.1);
+constexpr design::LQRWeights kScalarsN{.Q = 1.0f, .R = 0.5f, .N = 0.25f};
+static_assert(damp::is_same_v<decltype(kScalarsN), const design::LQRWeights<1, 1, float>> && kScalarsN.N(0, 0) == 0.25f);
+constexpr design::LQRWeights kIntegers{.Q = 1, .R = 2}; // Q gives the scalar, an integer's double, as a Matrix literal's
+static_assert(damp::is_same_v<decltype(kIntegers), const design::LQRWeights<1, 1>> && kIntegers.R(0, 0) == 2.0);
+constexpr design::LQRWeights kScalarQ{.Q = 1.0, .R = diag(1.0, 2.0), .N = Matrix{{0.1, 0.2}}};
+static_assert(damp::is_same_v<decltype(kScalarQ), const design::LQRWeights<1, 2>> && kScalarQ.N(0, 1) == 0.2);
+constexpr design::LQRWeights kScalarRN{.Q = kQ2, .R = 0.5, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kScalarRN), const design::LQRWeights<2, 1>> && kScalarRN.N(1, 0) == 0.2);
+
+//! 0.4.0's spellings, which went through the aggregate's own deduction, deduce as they did: a
+//! guide reads the fields in order, so R is told from N by its shape.
+constexpr design::LQRWeights kRowR{.Q = kQ2, .R = {{0.5}}};
+static_assert(damp::is_same_v<decltype(kRowR), const design::LQRWeights<2, 1>> && kRowR.R(0, 0) == 0.5);
+constexpr design::LQRWeights kNoR{.Q = kQ2, .N = Matrix{{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kNoR), const design::LQRWeights<2, 1>> && kNoR.R(0, 0) == 0.0 && kNoR.N(1, 0) == 0.2);
+constexpr design::LQRWeights kNoRBraced{.Q = kQ2, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kNoRBraced), const design::LQRWeights<2, 1>> && kNoRBraced.N(1, 0) == 0.2);
+constexpr design::LQRWeights kNoQ{.R = diag(1.0, 2.0), .N = Matrix<3, 2>{}};
+static_assert(damp::is_same_v<decltype(kNoQ), const design::LQRWeights<3, 2>> && kNoQ.Q(0, 0) == 0.0 && kNoQ.R(1, 1) == 2.0);
+constexpr design::LQRWeights kSquareNoR{.Q = kQ2, .N = kQ2};
+static_assert(damp::is_same_v<decltype(kSquareNoR), const design::LQRWeights<2, 2>> && kSquareNoR.R(0, 0) == 0.0 && kSquareNoR.N(0, 0) == 10.0);
+constexpr design::LQRWeights kAllBraced{.Q = kQ2, .R = {{0.5}}, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kAllBraced), const design::LQRWeights<2, 1>>);
+
+//! The index lists, one pair of braces or two: the count from the list, a single index one output.
+static_assert(damp::is_same_v<decltype(design::TrackedOutputs{0, 2}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>>);
+constexpr design::TrackedOutputs kOne{2};
+static_assert(damp::is_same_v<decltype(kOne), const design::TrackedOutputs<1>> && kOne.outputs[0] == 2);
+constexpr design::TrackedOutputs kTwo{0, 2};
+static_assert(kTwo.outputs[0] == 0 && kTwo.outputs[1] == 2 && damp::is_same_v<decltype(design::TrackedOutputs{kTwo}), design::TrackedOutputs<2>>); // a copy is a copy
+static_assert(damp::is_same_v<decltype(design::TrackedOutputs{.outputs = {1}}), design::TrackedOutputs<1>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
+constexpr design::InputDisturbance kHeldTwo{0, 2};
+static_assert(damp::is_same_v<decltype(kHeldTwo), const design::InputDisturbance<2>> && kHeldTwo.outputs[1] == 2);
+static_assert(damp::is_same_v<decltype(design::OutputDisturbance{1}), design::OutputDisturbance<1>> && damp::is_same_v<decltype(design::PlantDisturbance{0, 1}), design::PlantDisturbance<2>>);
+static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{{1}}), design::OutputDisturbance<1>>);
+
+template<typename T>
+constexpr bool weights_and_lists_deduce_in_a_template() {
+    constexpr design::LQRWeights       outside{.Q = kQ2, .R = 0.5};     // a constant declared outside the template
+    constexpr design::LQRWeights       literal{.Q = kQ1, .R = kR1};     // scalars declared outside
+    constexpr design::LQRWeights       scalars{.Q = T{1}, .R = T{0.5}}; // the template's own scalar
+    constexpr design::LQRWeights       matrix{.Q = diag(T{10}, T{1}), .R = T{0.5}, .N = {{T{0}}, {T{0}}}};
+    constexpr design::TrackedOutputs   tracked{0, 2};
+    constexpr design::TrackedOutputs   braced{{0, 2}};
+    constexpr design::InputDisturbance held{1};
+    return damp::is_same_v<decltype(outside), const design::LQRWeights<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRWeights<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRWeights<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRWeights<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && tracked.outputs[1] == 2;
+}
+static_assert(weights_and_lists_deduce_in_a_template<float>() && weights_and_lists_deduce_in_a_template<double>());
+
+constexpr auto kDeducesInALambda = [](auto zero) {
+    using T = decltype(zero);
+    constexpr design::LQRWeights     outside{.Q = kQ2, .R = 0.5};
+    constexpr design::LQRWeights     scalars{.Q = T{1}, .R = T{0.5}};
+    constexpr design::TrackedOutputs tracked{0, 2};
+    return damp::is_same_v<decltype(outside), const design::LQRWeights<2, 1>> && damp::is_same_v<decltype(scalars), const design::LQRWeights<1, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>>;
+};
+static_assert(kDeducesInALambda(0.0f) && kDeducesInALambda(0.0));
+} // namespace
+
 TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
     using design::LQRWeights;
-    //! One input unless a field says otherwise; a single weight is braced.
+    //! One input unless a field says otherwise; a single weight is a scalar, or braced.
     constexpr LQRWeights lq{.Q = diag(1.0, 0.1), .R = {0.5}};
     static_assert(damp::is_same_v<decltype(lq), const LQRWeights<2, 1>>);
     constexpr LQRWeights lq_mimo{.Q = diag(1.0, 0.1, 2.0), .R = diag(0.5, 0.5)};
@@ -579,4 +653,9 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     constexpr auto       by_deduced = design::state_feedback(plant, 0.01, lqi, ia);
     constexpr auto       by_spelled = design::state_feedback(plant, 0.01, LQRWeights<2, 1>{.Q = diag(10.0, 1.0), .R = 1.0}, IntegralAction<double>{.Q = 80.0, .tracking_time = 0.5});
     static_assert(by_deduced.success && by_deduced.K == by_spelled.K);
+
+    //! Named with a scalar R, the weights design as the same braces inline (#258).
+    constexpr auto named_scalar = design::state_feedback(plant, 0.01, kScalarR);
+    constexpr auto inline_scalar = design::state_feedback(plant, 0.01, {.Q = kQ2, .R = 0.5});
+    static_assert(named_scalar.success && named_scalar.K == inline_scalar.K);
 }

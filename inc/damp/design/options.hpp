@@ -89,7 +89,9 @@ struct Timeout {};              ///< Timeout: how long an experiment may run bef
  * @brief The estimate a recursive estimator starts from, one entry per state or parameter: among
  *        design::rls's, design::first_order_plant_estimator's and design::encoder_tracker's options
  *
- * `InitialEstimate{{1.25, -0.5}}`; left out, 0. For an RLS, θ₀: a prior from a nameplate starts the
+ * `InitialEstimate{1.25, -0.5}`, the count from the list and the scalar from its first entry, an
+ * integer's double (or `InitialEstimate{{1.25, -0.5}}`, @ref values in its braces, the scalar
+ * theirs); left out, 0. For an RLS, θ₀: a prior from a nameplate starts the
  * estimate near the answer, and p₀ says how far the data may move it, projected into the
  * ParameterLimits. For an EncoderTracker, [position (counts), speed (counts/s)]. The design refuses
  * an entry that is not finite with invalid_parameter.
@@ -100,6 +102,14 @@ struct InitialEstimate {
     using option_kind = kind::InitialEstimate; ///< Its kind of design option
     T values[NP] = {};                         ///< The starting estimate, one entry per state or parameter
 };
+
+/** @brief InitialEstimate{1.25, -0.5}: NP from the list, the scalar from its first entry (double for an integer), as Poles{…}'s. */
+template<typename P, typename... Rest>
+    requires(damp::is_arithmetic_v<P> && (damp::is_arithmetic_v<Rest> && ...))
+InitialEstimate(P, Rest...) -> InitialEstimate<1 + sizeof...(Rest), damp::conditional_t<damp::is_integral_v<P>, double, P>>;
+/** @brief InitialEstimate{{1.25, -0.5}} and InitialEstimate{.values = {…}}: NP and the scalar from the braces. */
+template<size_t NP, typename T>
+InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
 
 /** @brief An option of the kind @p Kind: a type that names it, `using option_kind = Kind;`. */
 template<typename O, typename Kind>

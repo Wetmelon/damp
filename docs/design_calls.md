@@ -224,14 +224,14 @@ Each option's struct, as defined. The per-design sections say what each does in 
 | `SetpointWeights<T>` | same | `T b` (1), `T c` (1) | Finite, else `invalid_parameter` |
 | `AntiWindup<T>` | [design/anti_windup.hpp](../inc/damp/design/anti_windup.hpp) | `T tracking_time` (0: conditional integration) [s], `Bounds<1, T> limits` (unbounded), on the law's memory in u's units: a PID's I term, a PR's resonant sum | tracking_time finite ≥ 0; limits a box, on a PR one that holds 0. Else `invalid_parameter`. The LQ designs' tracking time is `IntegralAction`'s: there the integrators are the option |
 | `ParameterLimits<NP, T>` | [estimation/rls.hpp](../inc/damp/estimation/rls.hpp) | `T lower[NP]`, `T upper[NP]` (an end left out: unbounded) | As `InputLimits`, one entry per parameter: `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`. Entry count ≠ NP: compile error. An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box an RLS projects θ into (`RlsLimits::parameters` at run time) |
-| `InitialEstimate<NP, T>` | [design/options.hpp](../inc/damp/design/options.hpp) | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{{2.0, 0.1}}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
+| `InitialEstimate<NP, T>` | [design/options.hpp](../inc/damp/design/options.hpp) | `T values[NP]` (0) | One entry per parameter, `InitialEstimate{2.0, 0.1}`; count ≠ NP: compile error. Not finite: `invalid_parameter`. Projected into the `ParameterLimits` |
 | `DisturbanceLimits<ND, T>` | [design/input_limits.hpp](../inc/damp/design/input_limits.hpp) | `T lower[ND]`, `T upper[ND]` (an end left out: unbounded) | As `InputLimits`, one entry per disturbance (a DOB has one). An end NaN or ±Inf, or lower > upper: `invalid_parameter`. The box a DOB clamps d̂ into (`DOBLimits::disturbance` at run time) |
 | `InnovationDeadband<T>` | [estimation/dob.hpp](../inc/damp/estimation/dob.hpp) | `T threshold` (0: none) | Finite ≥ 0, else `invalid_parameter`. An innovation smaller in magnitude is taken as 0 |
 | `InterpolatePosition` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) | none | An EncoderTracker's `position()` is its loop's sub-count estimate |
 | `OperatingPoint<T>` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) | `T setpoint` (0), `T bias` (0) | Finite, else `invalid_parameter` |
 | `LimitCycle<T>` | same | `size_t warmup` (2), `size_t measure` (6), `T period_tolerance` (0.05) | measure ≥ 2, tolerance finite > 0, else `invalid_parameter` |
 | `Timeout<T>` | same | `T seconds` (30) | Finite > 0, else `invalid_parameter` |
-| `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{{1, 5, 7}}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
+| `Harmonics<N>` | [controllers/pr.hpp](../inc/damp/controllers/pr.hpp) | `size_t orders[N]`, `Harmonics{1, 5, 7}` | N ≥ 1 (compile); an order 0, one listed twice or below the one before it (a set, increasing), or h·ω₀·Ts ≥ π: `invalid_parameter` |
 
 A `Bounds<N, T>` ([toolbox/bounds.hpp](../inc/damp/toolbox/bounds.hpp)) is `{ColVec lower = −max, ColVec upper = +max}`: unbounded by default, `valid()` when both ends are finite and lower ≤ upper.
 
@@ -329,7 +329,7 @@ design::pr(const PRSpec<T>& spec, T Ts, opts...); // → PRResult<T, NH>, NH the
 constexpr double kTs = 1e-4;
 constexpr auto kCurrent = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 10.0}, kTs,
                                      design::InputLimits{.lower = {-400.0}, .upper = {400.0}}, design::AntiWindup{.tracking_time = 2e-3});
-constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, kTs, design::Harmonics{{1, 5, 7}});
+constexpr auto kBank = design::pr({.Kp = 0.5, .Ki = 200.0, .w0 = 2.0 * pi * 50.0, .wc = 5.0}, kTs, design::Harmonics{1, 5, 7});
 ```
 
 #### Inputs
@@ -351,7 +351,7 @@ Coefficients not finite → `invalid_parameter`.
 | `InputLimits` | `PRLimits::input` | One input (compile); not a box → `invalid_parameter` |
 | `InputRateLimits` | `PRLimits::input_rate`: the command's rate per second, its move a tick at most the rate times T_s; the resonators hold against it | As `InputLimits` |
 | `AntiWindup{.tracking_time, .limits}` | T_t > 0 (`PRGains::tracking_time`): back-calculation, min(T_s/T_t, 1) of a clamp's excess per tick; 0: the resonant terms hold. `.limits` clamps the resonant terms' sum, in u's units (`PRLimits::resonant`) | T_t not finite or < 0, `.limits` not a box or without 0 → `invalid_parameter` |
-| `Harmonics{{h…}}` | A bank of resonators at h·ω₀, sizing NH | Order 0 or h·ω₀·Ts ≥ π → `invalid_parameter` |
+| `Harmonics{h…}` | A bank of resonators at h·ω₀, sizing NH | Order 0 or h·ω₀·Ts ≥ π → `invalid_parameter` |
 
 #### Output
 
@@ -704,7 +704,7 @@ The options pick the law: none an LQR; `IntegralAction` an LQI; a filter (`Kalma
 | --- | --- | --- | --- | --- |
 | `plant` / `sys_d` | `StateSpace<NX, NU, NY, T, NW, NV>` | `Ts` form: continuous (`Ts == 0`). Discrete form: `sys.Ts` > 0 | ✓ | Wrong domain → `invalid_sample_time`; an entry of A, B, C, D, G, H not finite → `bad_weights`; a discretization overflow → `not_converged` |
 | `Ts` | `type_identity_t<T>` | [s] Sample period | `Ts` form | Finite > 0 → `invalid_sample_time` (`{}` in this slot is 0) |
-| `weights` | `LQRWeights<NX, NU, T>{Q, R, N}` | Plant cost: Q on x (NX × NX, PSD), R on u (NU × NU, PD), N the x–u cross term (0). On the `Ts` form a continuous cost, discretized by Van Loan | ✓ (or `Poles`, `Gain`) | Not deduced: bare braces are sized from the plant (`.R = {0.5}` or `.R = 0.5` for one input). R not PD, Q or the joint cost not PSD, an unweighted boundary mode → `bad_weights`; (A, B) not stabilizable → `not_stabilizable`; DARE fails → `not_converged`; R + BᵀSB not PD → `singular` |
+| `weights` | `LQRWeights<NX, NU, T>{Q, R, N}` | Plant cost: Q on x (NX × NX, PSD), R on u (NU × NU, PD), N the x–u cross term (0). On the `Ts` form a continuous cost, discretized by Van Loan | ✓ (or `Poles`, `Gain`) | Not deduced: bare braces are sized from the plant (`.R = {0.5}` or `.R = 0.5` for one input); named, `LQRWeights{.Q = Q, .R = 0.5}` takes its sizes from its fields. R not PD, Q or the joint cost not PSD, an unweighted boundary mode → `bad_weights`; (A, B) not stabilizable → `not_stabilizable`; DARE fails → `not_converged`; R + BᵀSB not PD → `singular` |
 | | `Poles<N, U>{p…}` | Closed-loop poles, conjugates adjacent; N = NX + NI (delay states not counted, compile) | | Not finite → `invalid_parameter`; `not_placeable`; rank-deficient B → `singular`. `IntegralAction::Q` is not read (it still sizes NI); S = 0 |
 | | `Gain<NU, NK, U>{.K}` | The law's gain, u = −K·[x; v; ξ], in the law's domain (on the `Ts` form the sampled law's K at Ts). K is NU × NK, NK = NX + N·NU (an `InputDelay<N>`'s delay states) + NI, the columns of the LQ design's K and of `set_gains(K)`; a disturbance model's and an `OutputDelay`'s states take none (compile). Its size and scalar come from K (a scalar is 1 × 1) | | Not finite → `invalid_parameter`; A − B·K on the law's model (delay states and integrators included) not Schur stable, or not Hurwitz for the continuous gain → `not_stabilizable` (its poles in `e`). `IntegralAction::Q` is not read (it still sizes NI); the anti-windup map is formed from K; S = 0 |
 
@@ -720,7 +720,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc).
 | `InputRateLimits` | A rate per second: the move is clamped to the rate times Ts about u_prev (back_calculate's u_sat − u_ff, else the last command), then into the `InputLimits`, which win where the boxes do not meet. `limits.input_rate` (NDU = NU), per second | NU entries per end | Not a box → `invalid_parameter` |
 | `DemandLimit{.state, .outer, .lower, .upper}` | Clamps what the gain's outer terms (plant states 0…NX−1, then integrators NX…NX+NI−1) ask of x_state, as a deviation from the reference point. A heuristic: nothing certifies the loop while it binds. `limits.demand` | M ≥ 1 | Bad state, index, repeat or box → `invalid_parameter` |
 | `IntegralAction{.Q, .limits, .tracking_time, .outputs}` | NI integrators on r − Cᵢy, y = Cx + Du, ξ += Ts·e; Q their cost (NI × NI, PD), stacked block-diagonally with the plant's. `tracking_time` 0: conditional integration; > 0: back-calculation through (∂u/∂ξ)⁺. `limits` on ξ (units of e·s), `limits.integral` | NI > 0; Q square; NI ≤ NY; not with a disturbance model option or `TrackedOutputs`; with a `MeasuredDisturbance`, NI ≤ NU | Q not PD, `.outputs` out of range or repeated → `bad_weights`; limits not a box, tracking_time < 0 or not finite → `invalid_parameter`; tracking_time > 0 and the SVD fails → `not_converged`. `.outputs` left out with NI ≠ NY, or listing other than NI, does not compile |
-| `TrackedOutputs{{i…}}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
+| `TrackedOutputs{i…}` | The target x* = N_x r, u* = N_u r on the listed outputs (none listed: every output); the law takes r | Not with `IntegralAction` or a disturbance model option; listed (or NY) ≤ NU | Index out of range or repeated → `bad_weights`; no unique steady state → `singular`; pseudo-inverse fails → `not_converged` |
 | Disturbance model option | A filter on [x; d]; the target holds the option's `.outputs` (none: every output) at r, offset-free; an OFLQG | Needs a filter; not with `IntegralAction` or `TrackedOutputs`; ND ≤ NY; held outputs ≤ NU; `CustomDisturbance` sizes and scalar; the `KalmanNoise` must carry an ND × ND `.disturbance` | Augment not detectable → `not_detectable` (KalmanNoise) or `not_placeable`/`singular` (ObserverPoles), error dynamics not stable → `not_stabilizable` (ObserverGain); the target's statuses |
 | `MeasuredDisturbance{.Bd}` | The target is the steady state under d; a filter takes d as a known input after u; the runtime takes d after r. The gain is unchanged | Bd NX × NM in the plant's scalar; a regulator with NY > NU needs a `TrackedOutputs` | Bd not finite → `bad_weights`; no unique steady state → `singular` |
 | `KalmanNoise` | The Kalman filter of the plant (G = I, H = I when the plant names none), on the same discretized model; an LQG | One filter | Noise not finite or not PSD → `bad_weights`; `not_detectable`; `not_converged`; innovation covariance singular → `singular` |
@@ -871,7 +871,7 @@ Accepted kinds: the [LQ and MPC matrix](#lq-and-mpc). A `Handover` does not comp
 | `KalmanNoise` / `ObserverPoles` / `ObserverGain` | A filter on the plant (G = I, H = I when it names none); the runtime takes y | One filter; the poles' count, the gain's size | The filter's statuses (`observer`'s) |
 | Disturbance model option | ND estimated channels in the QP model; the target holds the option's `.outputs` at r; with it the design runs as `OFMPC` | Needs a filter; `CustomDisturbance` sizes; held outputs ≤ NU; not with `TrackedOutputs` | The target's statuses |
 | `MeasuredDisturbance{.Bd}` | The QP model and the target take d; held over the horizon | Bd NX × NM, plant scalar; a regulator with NY > NU needs `TrackedOutputs` | Bd not finite → `bad_weights` |
-| `TrackedOutputs{{i…}}` | The outputs r holds; the others are weighted toward the target's values | Not with a disturbance model option; held ≤ NU | Index → `bad_weights`; `singular` |
+| `TrackedOutputs{i…}` | The outputs r holds; the others are weighted toward the target's values | Not with a disturbance model option; held ≤ NU | Index → `bad_weights`; `singular` |
 | `InputDelay<N>{θ}` | N delay states per input; cost integrated across the switch; on the measured state the runtime holds them | `Ts` form only | θ → `invalid_parameter` |
 | `OutputDelay<M>{θ}` | The filter carries the late readings; the QP model reads none of them | `Ts` form only; needs a filter | θ → `invalid_parameter` |
 
@@ -952,7 +952,7 @@ design::output_inverse<NP>(plant, Ts, opts...); // continuous plant, sampled at 
 
 ```cpp
 constexpr double kTs = 0.01;
-constexpr auto inv = design::output_inverse<14>(plant, kTs, TrackedOutputs{{0, 1}}, InputDelay<2>{0.015});
+constexpr auto inv = design::output_inverse<14>(plant, kTs, TrackedOutputs{0, 1}, InputDelay<2>{0.015});
 static constinit Law<inv, float> reference;
 // each tick: const auto p = reference.step(preview); u = law.control({}, p.x, p.u);
 ```
@@ -973,7 +973,7 @@ Accepted kinds: the [model inverses' matrix](#model-inverses).
 
 | Option | Effect | Compile-time refusals | `DesignStatus` refusals |
 | --- | --- | --- | --- |
-| `TrackedOutputs{{i…}}` | The controlled outputs, the rows of C and D the reference is on; left out, every output | One per input; none listed needs NY = NU | Index out of range or repeated → `bad_weights` |
+| `TrackedOutputs{i…}` | The controlled outputs, the rows of C and D the reference is on; left out, every output | One per input; none listed needs NY = NU | Index out of range or repeated → `bad_weights` |
 | `InputDelay<N>{θ}` | The model is `discretize(plant, Ts, InputDelay<N>{θ})`: each relative degree grows by the delay's whole samples, a fraction moves the zeros (one may leave the unit circle, solved over the preview), and x* carries the inputs on their way | `Ts` form only | θ outside [0, N·Ts] → `invalid_parameter` |
 
 #### Output and runtime
@@ -1192,7 +1192,7 @@ Recursive least squares on y = φᵀθ + e, NP parameters, one update per sample
 | Option | Effect | Default without | Refusal |
 | --- | --- | --- | --- |
 | `ParameterLimits{.lower, .upper}` | θ is projected into the box after each update, and θ₀ at construction and `reset` | Unbounded | One entry per parameter in each end given (compile); an end NaN or ±Inf, or lower > upper → `invalid_parameter` |
-| `InitialEstimate{{θ₀, …}}` | The estimate the runtime starts from and `reset()` returns to | θ₀ = 0 | One entry per parameter (compile); an entry not finite → `invalid_parameter` |
+| `InitialEstimate{θ₀, …}` | The estimate the runtime starts from and `reset()` returns to | θ₀ = 0 | One entry per parameter (compile); an entry not finite → `invalid_parameter` |
 
 #### Output
 
@@ -1297,11 +1297,11 @@ design::encoder_tracker(const EncoderTrackerSpec<T>& spec, T Ts, opts...); // �
 
 ```cpp
 constexpr double kTs = 1e-4;
-constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, kTs, design::InitialEstimate{{0.0, 0.0}});
+constexpr auto trk = design::encoder_tracker({.bandwidth = 1000.0}, kTs, design::InitialEstimate{0.0, 0.0});
 static constinit EncoderTracker<float> tracker{trk.as<float>()}; // tick: tracker.predict(Ts); reading: (void)tracker.update(counts, dt);
 ```
 
-The encoder PLL: kₚ = 2ω_bw, kᵢ = ω_bw², critically damped. Refused with `invalid_sample_time` (Ts), `invalid_parameter` (ω_bw not finite > 0, a starting state not finite) and `not_stabilizable` for ω_bw·Ts ≥ 2√2 − 2 ≈ 0.83, where the loop with a reading every Ts goes unstable. Options: an `InitialEstimate{{p₀, ω₀}}` ([counts, counts/s]) and `InterpolatePosition`. Output `EncoderTrackerResult<T>`: `gains`, `kp`, `ki`, `Ts`, `x0`, `interpolate_position`, `success`, `status`; `.as<U>()`. Runtime: `predict(dt)`, `update(counts, dt)` (false, nothing changed, on a failed design, a reading not finite or a dt not finite and positive; `last_status()`), `position()`, `omega()`, `reset(…)`, `gains()`/`set_gains(spec)` (refused at the design's Ts as the design would), `sample_time()`, `valid()`. No `Law` specialization.
+The encoder PLL: kₚ = 2ω_bw, kᵢ = ω_bw², critically damped. Refused with `invalid_sample_time` (Ts), `invalid_parameter` (ω_bw not finite > 0, a starting state not finite) and `not_stabilizable` for ω_bw·Ts ≥ 2√2 − 2 ≈ 0.83, where the loop with a reading every Ts goes unstable. Options: an `InitialEstimate{p₀, ω₀}` ([counts, counts/s]) and `InterpolatePosition`. Output `EncoderTrackerResult<T>`: `gains`, `kp`, `ki`, `Ts`, `x0`, `interpolate_position`, `success`, `status`; `.as<U>()`. Runtime: `predict(dt)`, `update(counts, dt)` (false, nothing changed, on a failed design, a reading not finite or a dt not finite and positive; `last_status()`), `position()`, `omega()`, `reset(…)`, `gains()`/`set_gains(spec)` (refused at the design's Ts as the design would), `sample_time()`, `valid()`. No `Law` specialization.
 
 ### `design::relay_test`
 

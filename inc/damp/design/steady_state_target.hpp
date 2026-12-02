@@ -46,7 +46,7 @@ namespace design {
 /**
  * @brief The outputs a law without integrators or a disturbance model holds at r through its
  *        steady-state target (design::state_feedback and design::mpc, with or without a filter,
- *        and design::steady_state_target, the target alone): `TrackedOutputs{{0}}`, in that order
+ *        and design::steady_state_target, the target alone): `TrackedOutputs{0}`, in that order
  *        (the references r follow it). Left out, the law is a regulator and takes no r.
  *
  * The target is the model's: x* = Nₓ·r, u* = Nᵤ·r. A model error or a constant disturbance
@@ -59,8 +59,8 @@ namespace design {
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
  *      input of state-space design (N_x, N_u)
  *
- * @ref outputs is an array, so `TrackedOutputs{{0, 2}}` takes NZ from its list; `TrackedOutputs{}` is
- * every measured output.
+ * NZ is the count listed, `TrackedOutputs{0, 2}` (or `TrackedOutputs{{0, 2}}`, @ref outputs in its
+ * braces); `TrackedOutputs{}` is every measured output.
  *
  * @tparam NZ Outputs held at r, listed in @ref outputs (0: every measured output)
  */
@@ -75,6 +75,14 @@ template<>
 struct TrackedOutputs<0> {
     using option_kind = kind::TrackedOutputs; ///< Its kind of design option
 };
+
+/** @brief TrackedOutputs{0, 2}: NZ from the indices, as Poles{…} takes its count. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+TrackedOutputs(I, Rest...) -> TrackedOutputs<1 + sizeof...(Rest)>;
+/** @brief TrackedOutputs{{0, 2}} and TrackedOutputs{.outputs = {0, 2}}: NZ from the braces. */
+template<size_t NZ>
+TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
 
 /**
  * @struct SteadyStateTargetResult

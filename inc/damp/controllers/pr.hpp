@@ -175,15 +175,15 @@ struct PRGains {
 
 /**
  * @struct Harmonics
- * @brief The harmonics of ω₀ a PR law resonates at, among design::pr's options: `Harmonics{{1, 5, 7}}`
+ * @brief The harmonics of ω₀ a PR law resonates at, among design::pr's options: `Harmonics{1, 5, 7}`
  *
  * One resonant term per order h listed, of gain Kᵢ/h at h·ω₀; the law's proportional term is
  * applied once. Left out, the law has one resonance, at ω₀. The orders are a set, listed in
  * increasing order, the fundamental 1 first when it is among them: a back-calculation takes a
  * clamp's excess from the resonators in that order. An order of 0 (DC is not a resonant target),
  * one listed twice or below the one before it (two resonators at one frequency double its gain),
- * or a resonance at or above Nyquist is refused with DesignStatus::invalid_parameter. The list is an
- * array, so its length is deduced from the braces.
+ * or a resonance at or above Nyquist is refused with DesignStatus::invalid_parameter. Its length is
+ * deduced from the list, `Harmonics{1, 5, 7}` (or `Harmonics{{1, 5, 7}}`, @ref orders in its braces).
  *
  * @tparam N The resonators: the orders listed (≥ 1)
  */
@@ -194,6 +194,14 @@ struct Harmonics {
     using option_kind = kind::Harmonics; ///< Its kind of design option
     size_t orders[N]{};                  ///< The harmonic orders h ≥ 1, each once, in increasing order (the fundamental is 1)
 };
+
+/** @brief Harmonics{1, 5, 7}: N from the orders, as Poles{…} takes its count. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+Harmonics(I, Rest...) -> Harmonics<1 + sizeof...(Rest)>;
+/** @brief Harmonics{{1, 5, 7}} and Harmonics{.orders = {1, 5, 7}}: N from the braces. */
+template<size_t N>
+Harmonics(size_t (&&)[N]) -> Harmonics<N>;
 
 /**
  * @struct PRLimits

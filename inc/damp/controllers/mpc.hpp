@@ -254,6 +254,10 @@ using ::damp::detail::MPCTerminal;
  * Named, the weights take their sizes from their fields, NU and NY 1 unless a field says
  * otherwise: `MPCWeights{.Rdu = {1.6}}` is MPCWeights<1, 1>, `MPCWeights{.Qy = diag(20.0, 1.0)}`
  * MPCWeights<1, 2>, and InputLimits the same: `InputLimits{.lower = {0.0}, .upper = {40.0}}`.
+ * Inline, design::mpc sizes them from the plant, so a 1 × 1 weight is a bare scalar there,
+ * `{.Qy = 1.0, .Rdu = 1.6}`; named it is braced. A deduction guide for a bare scalar would read
+ * the fields in order, not by name, and so could not tell `{.Rdu = diag(1.0, 2.0)}`
+ * (MPCWeights<2, 1>) from `{.Qy = diag(1.0, 2.0)}` (MPCWeights<1, 2>).
  * Qy is on every output of the plant, the rows of C; a zero row and column leave an output out of
  * the cost. The last step is the terminal option's: the cost-to-go of this stage cost by default,
  * or a weight of its own (TerminalWeight).

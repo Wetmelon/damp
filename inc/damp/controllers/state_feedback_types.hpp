@@ -154,9 +154,10 @@ struct Integrators {
  *
  * The weights Q, R and N, in the plant's own time domain: a cost integral on a continuous plant
  * (with a Ts argument it is discretized exactly), per step on a discrete one. Braces size it from
- * the call: `{.Q = Q, .R = R}`. Named, it takes its sizes from its fields:
- * `LQRWeights{.Q = diag(1.0, 0.1), .R = {0.5}}` is LQRWeights<2, 1>. NU is 1 unless a field says
- * otherwise, so one input's weight is braced, `{0.5}`. Integral action brings its own cost:
+ * the call: `{.Q = Q, .R = R}`. Named, it takes its sizes from its fields, as inline:
+ * `LQRWeights{.Q = diag(1.0, 0.1), .R = 0.5}` is LQRWeights<2, 1>, a scalar one input's weight
+ * (or one state's, `.Q = 1.0`), and NU is 1 unless a field says otherwise. Q gives the scalar,
+ * double for an integer. Integral action brings its own cost:
  * IntegralAction{.Q, …} among the options. The limits the law runs within are not the cost's:
  * InputLimits among the options.
  *
@@ -175,6 +176,60 @@ struct LQRWeights {
     Matrix<NU, NU, T> R{};             ///< On the inputs u (positive definite)
     Matrix<NX, NU, T> N{};             ///< Cross term between x and u (default zero)
 };
+
+// Sizes from the fields, as KalmanNoise's: a Matrix gives its size, a scalar is 1 × 1, and a field
+// in braces gives none (`.R = {0.5}` and `.R = {{0.5}}` are one input, the struct's NU = 1). Q gives
+// the scalar, double for an integer, and R and N take it (type_identity_t). A guide reads the
+// fields in order, not by name, so the guides on two matrices tell R from N by their shapes: a
+// square one is R, one with Q's rows N (R left out), one with R's columns N (Q left out).
+
+/** @brief LQRWeights{.Q = Q}: NX from Q, one input. */
+template<size_t NX, typename T>
+LQRWeights(Matrix<NX, NX, T>) -> LQRWeights<NX, 1, T>;
+/** @brief LQRWeights{.N = N} alone, N not square: NX and NU from N. */
+template<size_t NX, size_t NU, typename T>
+    requires(NX != NU)
+LQRWeights(Matrix<NX, NU, T>) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.Q = Q, .R = R}: NX from Q, NU from R. */
+template<size_t NX, typename T, size_t NU = 1>
+LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.Q = Q, .R = r}: one input's weight, a scalar. */
+template<size_t NX, typename T>
+LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>) -> LQRWeights<NX, 1, T>;
+/** @brief LQRWeights{.Q = q, .R = R}: one state's weight, a scalar. */
+template<typename Q, size_t NU = 1>
+    requires damp::is_arithmetic_v<Q>
+LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
+/** @brief LQRWeights{.Q = q, .R = r}: one state, one input. */
+template<typename Q>
+    requires damp::is_arithmetic_v<Q>
+LQRWeights(Q, detail::literal_scalar_t<Q>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
+/** @brief LQRWeights{.Q = Q, .N = N}, R left out: N has Q's rows and is not square. */
+template<size_t NX, typename T, size_t NU>
+    requires(NX != NU)
+LQRWeights(Matrix<NX, NX, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.Q = Q, .N = {{…}}}, R left out: N's rows are Q's, its columns NU. */
+template<size_t NX, typename T, size_t NU>
+    requires(NX != NU)
+LQRWeights(Matrix<NX, NX, T>, const damp::type_identity_t<T> (&)[NX][NU]) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.R = R, .N = N}, Q left out: N has R's columns and is not square. */
+template<size_t NX, size_t NU, typename T>
+    requires(NX != NU)
+LQRWeights(Matrix<NU, NU, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.Q = Q, .R = R, .N = N}. */
+template<size_t NX, typename T, size_t NU = 1>
+LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
+/** @brief LQRWeights{.Q = Q, .R = r, .N = N}: one input's weight, a scalar. */
+template<size_t NX, typename T>
+LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>, damp::type_identity_t<Matrix<NX, 1, T>>) -> LQRWeights<NX, 1, T>;
+/** @brief LQRWeights{.Q = q, .R = R, .N = N}: one state's weight, a scalar. */
+template<typename Q, size_t NU = 1>
+    requires damp::is_arithmetic_v<Q>
+LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>, Matrix<1, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
+/** @brief LQRWeights{.Q = q, .R = r, .N = n}: one state, one input, scalars. */
+template<typename Q>
+    requires damp::is_arithmetic_v<Q>
+LQRWeights(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, detail::literal_scalar_t<Q>>>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
 
 /**
  * @struct Gain
