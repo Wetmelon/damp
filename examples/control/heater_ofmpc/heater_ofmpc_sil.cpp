@@ -7,18 +7,19 @@
  * @file heater_ofmpc_sil.cpp
  * @brief Heater with dead time — host SIL: the delay-aware MPC vs the same MPC without the delay
  *
- * Both laws run through heater_period, the tick the sketch flashes. A second run steps the
- * setpoint down from 210 to 190 °C at 360 s with the MPC told about it 60 s ahead (preview)
- * and not told (held setpoint). The plant is integrated
- * finely with its own transport delay; the ambient is 3 °C colder than the controller assumes,
- * and a part-cooling fan switches on halfway (an unmeasured 5 W heat loss).
+ * The block, the header's kPlant in degrees above the true room, is integrated with RK4 every
+ * 0.1 s; every 5 s a law reads the thermistor through heater_period, the tick the sketch
+ * flashes, and its power reaches the block one period later, held over the next. The room is
+ * 3 °C colder than the controller assumes, and a part-cooling fan switches on halfway (an
+ * unmeasured 5 W heat loss). A second pair of runs steps the setpoint down from 210 to 190 °C at
+ * 360 s with the sketch's MPC told about it 60 s ahead (preview) and not told (held setpoint).
  */
 
 #include <cstddef>
 #include <vector>
 
-#include "damp/control.hpp"
 #include "damp/simulation/plot_plotly.hpp"
+#include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "heater_ofmpc_controller.hpp"
@@ -28,132 +29,142 @@
 
 using namespace damp;
 using namespace damp::examples_heater_ofmpc;
+using namespace damp::sim;
 using plotlypp::Figure;
 using plotlypp::Layout;
 using plotlypp::Scatter;
 
 namespace {
 
-constexpr double kDt = 0.1;                                  // [s] plant integration step
-constexpr int    kSub = static_cast<int>((kTs / kDt) + 0.5); // plant steps per control period
-constexpr int    kPlotEvery = 2;                             // plant steps per plotted sample: 0.2 s
-constexpr int    kLag = 50;                                  // plant steps of dead time (kDeadTime / kDt)
-constexpr double kAmbientTrue = 22.0;                        // [°C] the room, colder than kAmbient
-constexpr double kSetpoint = 210.0;                          // [°C]
-constexpr double kFanLoss = 5.0;                             // [W] part-cooling fan, unmeasured
-constexpr double kFanOn = 240.0;                             // [s]
-constexpr double kEnd = 480.0;                               // [s]
-constexpr double kStepDownAt = 360.0;                        // [s] the profile run: setpoint 210 → 190 °C
-constexpr int    kPeriods = static_cast<int>(kEnd / kTs);
+constexpr double      kDt = 0.1;           // [s] plant integration step
+constexpr std::size_t kPlotEvery = 2;      // plant steps per logged sample: 0.2 s
+constexpr double      kRoom = 22.0;        // [°C] the room, colder than kAmbient
+constexpr double      kSetpoint = 210.0;   // [°C]
+constexpr double      kFanLoss = 5.0;      // [W] part-cooling fan, unmeasured
+constexpr double      kFanOn = 240.0;      // [s]
+constexpr double      kEnd = 480.0;        // [s]
+constexpr double      kStepDownAt = 360.0; // [s] the profile runs: setpoint 210 → 190 °C
 
-/// The hotend: τ Ṫ = −(T − T_amb) + K (P(t − θ) − fan loss), exact over each plant step.
-struct Hotend {
-    double              temperature{kAmbientTrue};
-    std::vector<double> pipe = std::vector<double>(kLag, 0.0); ///< heater power on its way to the thermistor
-    std::size_t         head{0};
+// The dead time is one control period, so the power a law decides at one tick reaches the block
+// at the next
+static_assert(damp::abs(kDeadTime - kTs) < 1e-9 * kTs, "the dead time is one period");
 
-    void step(double power, double fan_loss) {
-        const double delayed = pipe[head];
-        pipe[head] = power;
-        head = (head + 1) % pipe.size();
-        const double target = kAmbientTrue + (kGain * (delayed - fan_loss));
-        const double a = damp::exp(-kDt / kTau);
-        temperature = target + (a * (temperature - target));
-    }
-};
-
-struct Trace {
-    std::vector<double> temperature; ///< one per control period, for the metrics
-    std::vector<double> power;
-    std::vector<double> t_fine; ///< every kPlotEvery plant steps, for the plot
-    std::vector<double> temperature_fine;
-    std::vector<double> power_fine; ///< the held power at those instants
-    double              p_min{kPmax};
-    double              p_max{0.0};
-};
-
-/// Close the loop with one law: the same tick the sketch runs, on its own copy of the plant.
-template<typename Law>
-Trace run(Law& law) {
-    Hotend plant;
-    Trace  tr;
-    for (int k = 0; k < kPeriods; ++k) {
-        const double t = k * kTs;
-        const double p = static_cast<double>(heater_period(law, static_cast<float>(kSetpoint), static_cast<float>(plant.temperature)));
-        tr.p_min = damp::min(tr.p_min, p);
-        tr.p_max = damp::max(tr.p_max, p);
-        tr.temperature.push_back(plant.temperature);
-        tr.power.push_back(p);
-        for (int s = 0; s < kSub; ++s) {
-            if (s % kPlotEvery == 0) {
-                tr.t_fine.push_back(t + (s * kDt));
-                tr.temperature_fine.push_back(plant.temperature);
-                tr.power_fine.push_back(p);
-            }
-            plant.step(p, (t >= kFanOn) ? kFanLoss : 0.0);
-        }
-    }
-    return tr;
+/// The setpoint of the first pair of runs.
+double held_setpoint(double /*t*/) {
+    return kSetpoint;
 }
 
-/// The profile run's setpoint at time t.
+/// The setpoint of the profile runs at time t.
 double profile_setpoint(double t) {
     return (t < kStepDownAt) ? kSetpoint : (kSetpoint - 20.0);
 }
 
-/// Close the loop on the setpoint profile, the MPC told about it over its horizon or not.
+struct Trace {
+    std::vector<double> t;           ///< every kPlotEvery plant steps
+    std::vector<double> temperature; ///< what the thermistor reads then
+    std::vector<double> error;       ///< temperature − the setpoint then
+    std::vector<double> t_tick;      ///< each control period
+    std::vector<double> power;       ///< the power the law decides then, held over the period
+    bool                success{false};
+};
+
+/**
+ * @brief Close the loop with one law through heater_period, on its own copy of the plant
+ *
+ * At each tick the law is handed the setpoint now (the sketch's call) or, with @p preview, the
+ * setpoint over each of the next kHorizon periods.
+ */
 template<typename Mpc>
-Trace run_profile(Mpc& mpc, bool preview) {
-    Hotend plant;
-    Trace  tr;
-    for (int k = 0; k < kPeriods; ++k) {
-        const double  t = k * kTs;
-        SetpointAhead ahead{};
-        for (std::size_t j = 0; j < kHorizon; ++j) {
-            ahead[j] = static_cast<float>(preview ? profile_setpoint(t + ((static_cast<double>(j) + 1.0) * kTs)) : profile_setpoint(t));
-        }
-        const double p = static_cast<double>(heater_period(mpc, ahead, static_cast<float>(plant.temperature)));
-        tr.p_min = damp::min(tr.p_min, p);
-        tr.p_max = damp::max(tr.p_max, p);
-        tr.temperature.push_back(plant.temperature);
-        tr.power.push_back(p);
-        for (int s = 0; s < kSub; ++s) {
-            if (s % kPlotEvery == 0) {
-                tr.t_fine.push_back(t + (s * kDt));
-                tr.temperature_fine.push_back(plant.temperature);
-                tr.power_fine.push_back(p);
+Trace run(Mpc& mpc, double (*setpoint)(double), bool preview) {
+    // τ Ṫ = −(T − T_room) + K (P(t − θ) − fan loss): the header's block in x = T − T_room
+    const auto hotend = [](double t, const ColVec<1, double>& x, const ColVec<1, double>& p) -> ColVec<1, double> {
+        const double loss = (t >= kFanOn) ? kFanLoss : 0.0;
+        return (kPlant.A * x) + (kPlant.B * ColVec{p(0) - loss});
+    };
+    const auto thermistor = [](const ColVec<1, double>& x) -> ColVec<1, double> {
+        return ColVec{x(0) + kRoom};
+    };
+
+    Trace      tr;
+    double     sent = 0.0; // the power on its way to the block
+    const auto tick = [&](double t, const ColVec<1, double>& y) -> ColVec<1, double> {
+        const auto temperature = static_cast<float>(y(0));
+        float      p = 0.0f;
+        if (preview) {
+            SetpointAhead ahead{};
+            for (std::size_t k = 0; k < kHorizon; ++k) {
+                ahead[k] = static_cast<float>(setpoint(t + (static_cast<double>(k) * kTs)));
             }
-            plant.step(p, (t >= kFanOn) ? kFanLoss : 0.0);
+            p = heater_period(mpc, ahead, temperature);
+        } else {
+            p = heater_period(mpc, static_cast<float>(setpoint(t)), temperature);
         }
+        tr.t_tick.push_back(t);
+        tr.power.push_back(static_cast<double>(p));
+        const double arrived = sent;
+        sent = static_cast<double>(p);
+        return ColVec{arrived};
+    };
+
+    RK4<1>          rk4;
+    FixedStepSolver solver(rk4, kDt);
+    const auto      sim = simulate_sampled(hotend, thermistor, tick, solver, kTs, ColVec{0.0}, {0.0, kEnd}, kPlotEvery);
+    for (std::size_t i = 0; i < sim.t.size(); ++i) {
+        tr.t.push_back(sim.t[i]);
+        tr.temperature.push_back(sim.y[i](0));
+        tr.error.push_back(sim.y[i](0) - setpoint(sim.t[i]));
     }
+    tr.success = sim.success;
     return tr;
 }
 
-/// ∫|T − setpoint| dt over [t0, t1) of the profile run [°C·s].
-double profile_error(const Trace& tr, double t0, double t1) {
+/// Largest excursion above the setpoint over [t0, t1).
+double overshoot(const Trace& tr, double t0, double t1) {
+    double worst = 0.0;
+    for (std::size_t i = 0; i < tr.t.size(); ++i) {
+        if (tr.t[i] >= t0 && tr.t[i] < t1) {
+            worst = damp::max(worst, tr.error[i]);
+        }
+    }
+    return worst;
+}
+
+/// Largest |error| over [t0, t1).
+double worst_error(const Trace& tr, double t0, double t1) {
+    double worst = 0.0;
+    for (std::size_t i = 0; i < tr.t.size(); ++i) {
+        if (tr.t[i] >= t0 && tr.t[i] < t1) {
+            worst = damp::max(worst, damp::abs(tr.error[i]));
+        }
+    }
+    return worst;
+}
+
+/// ∫|T − setpoint| dt over [t0, t1) [°C·s].
+double integral_error(const Trace& tr, double t0, double t1) {
     double sum = 0.0;
-    for (int k = static_cast<int>(t0 / kTs); k < static_cast<int>(t1 / kTs); ++k) {
-        sum += damp::abs(tr.temperature[static_cast<std::size_t>(k)] - profile_setpoint(k * kTs)) * kTs;
+    for (std::size_t i = 0; i + 1 < tr.t.size(); ++i) {
+        if (tr.t[i] >= t0 && tr.t[i] < t1) {
+            sum += damp::abs(tr.error[i]) * (tr.t[i + 1] - tr.t[i]);
+        }
     }
     return sum;
 }
 
-/// Largest excursion above the setpoint from period k0 on.
-double overshoot(const Trace& tr, int k0, int k1) {
-    double worst = 0.0;
-    for (int k = k0; k < k1; ++k) {
-        worst = damp::max(worst, tr.temperature[static_cast<std::size_t>(k)] - kSetpoint);
+double min_power(const Trace& tr) {
+    double p = kPmax;
+    for (const double pi : tr.power) {
+        p = damp::min(p, pi);
     }
-    return worst;
+    return p;
 }
 
-/// Largest |error| over periods k0 … k1−1.
-double worst_error(const Trace& tr, int k0, int k1) {
-    double worst = 0.0;
-    for (int k = k0; k < k1; ++k) {
-        worst = damp::max(worst, damp::abs(tr.temperature[static_cast<std::size_t>(k)] - kSetpoint));
+double max_power(const Trace& tr) {
+    double p = 0.0;
+    for (const double pi : tr.power) {
+        p = damp::max(p, pi);
     }
-    return worst;
+    return p;
 }
 
 void add_line(Figure& fig, const std::vector<double>& t, const std::vector<double>& y, const char* name, std::size_t color, int panel) {
@@ -170,21 +181,21 @@ void add_line(Figure& fig, const std::vector<double>& t, const std::vector<doubl
     fig.addTrace(damp::move(tr));
 }
 
-void write_preview_plot(const Trace& with, const Trace& without) {
-    const std::vector<double>& t = with.t_fine;
-    std::vector<double>        sp;
-    for (double ti : t) {
-        sp.push_back(profile_setpoint(ti));
+/// Two runs, the temperature over the setpoint and the power below it.
+void write_plot(const Trace& a, const char* a_name, const Trace& b, const char* b_name, double (*setpoint)(double), const char* title, const char* path) {
+    std::vector<double> sp;
+    for (const double ti : a.t) {
+        sp.push_back(setpoint(ti));
     }
     Figure fig;
-    add_line(fig, t, sp, "setpoint profile", 2, 1);
-    add_line(fig, t, with.temperature_fine, "T, setpoint known 60 s ahead", 0, 1);
-    add_line(fig, t, without.temperature_fine, "T, setpoint held", 1, 1);
-    add_line(fig, t, with.power_fine, "P, known ahead", 0, 2);
-    add_line(fig, t, without.power_fine, "P, held", 1, 2);
+    add_line(fig, a.t, sp, "setpoint", 2, 1);
+    add_line(fig, a.t, a.temperature, a_name, 0, 1);
+    add_line(fig, b.t, b.temperature, b_name, 1, 1);
+    add_line(fig, a.t_tick, a.power, a_name, 0, 2);
+    add_line(fig, b.t_tick, b.power, b_name, 1, 2);
     const auto xd = plot::panel_x_domain();
     auto       layout = Layout()
-                            .title([](auto& tt) { tt.text("Hotend, 210 → 190 °C at 360 s: offset-free MPC with and without the setpoint known over its horizon"); })
+                            .title([title](auto& tt) { tt.text(title); })
                             .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
                             .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("T [°C]"); }).domain({0.45, 1.0}))
                             .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& tt) { tt.text("Time (s)"); }).anchor("y2"))
@@ -193,71 +204,47 @@ void write_preview_plot(const Trace& with, const Trace& without) {
                             .legend(2, plot::panel_legend(0.40))
                             .height(800);
     fig.setLayout(damp::move(layout));
-    plot::write_html(fig, "plots/control/heater_ofmpc_preview.html");
-}
-
-void write_plot(const Trace& aware, const Trace& naive) {
-    const std::vector<double>& t = aware.t_fine;
-    const std::vector<double>  sp(t.size(), kSetpoint);
-    Figure                     fig;
-    add_line(fig, t, sp, "setpoint", 2, 1);
-    add_line(fig, t, aware.temperature_fine, "T, MPC on the delayed model", 0, 1);
-    add_line(fig, t, naive.temperature_fine, "T, MPC ignoring the delay", 1, 1);
-    add_line(fig, t, aware.power_fine, "P, delayed model", 0, 2);
-    add_line(fig, t, naive.power_fine, "P, ignoring the delay", 1, 2);
-    const auto xd = plot::panel_x_domain();
-    auto       layout = Layout()
-                            .title([](auto& tt) { tt.text("Hotend, 5 s dead time: offset-free MPC with and without the delay in its model"); })
-                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
-                            .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("T [°C]"); }).domain({0.45, 1.0}))
-                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& tt) { tt.text("Time (s)"); }).anchor("y2"))
-                            .yaxis(2, Layout::Yaxis().title([](auto& tt) { tt.text("P [W]"); }).domain({0.0, 0.40}))
-                            .legend(plot::panel_legend(1.0))
-                            .legend(2, plot::panel_legend(0.40))
-                            .height(800);
-    fig.setLayout(damp::move(layout));
-    plot::write_html(fig, "plots/control/heater_ofmpc.html");
+    plot::write_html(fig, path);
+    fmt::print("Plot written to {}\n", path);
 }
 
 } // namespace
 
+// The same design blind to the dead time: the same call without the InputDelay
+static constexpr auto naive_law = design::mpc<kHorizon, 4>(kPlant, kTs, kWeights, kLimits, kNoise, design::InputDisturbance{});
+
 int main() {
     fmt::print("===== Hotend, offset-free MPC through a one-period dead time (host SIL) =====\n\n");
-    static constexpr auto naive_law = design::mpc<kHorizon, 4>(*discretize(kPlant, kTs), kWeights, kLimits, kNoise, design::InputDisturbance{}); // the same design, blind to the dead time
-    Law<kLaw, float>      aware_mpc;                                                                                                             // the sketch's law
+    Law<kLaw, float>      aware_mpc; // the sketch's law
     Law<naive_law, float> naive_mpc;
-    const Trace           aware = run(aware_mpc);
-    const Trace           naive = run(naive_mpc);
+    const Trace           aware = run(aware_mpc, held_setpoint, false);
+    const Trace           naive = run(naive_mpc, held_setpoint, false);
 
-    const int fan = static_cast<int>(kFanOn / kTs);
-    const int last_minute = kPeriods - static_cast<int>(60.0 / kTs);
     fmt::print("                  heat-up overshoot   worst |e| after fan   last-minute |e|   power range\n");
-    const auto row = [&](const char* name, const Trace& tr) {
+    const auto row = [](const char* name, const Trace& tr) {
         fmt::print(
             "{:<16}  {:14.2f} °C  {:17.2f} °C  {:13.3f} °C   {:4.1f} … {:4.1f} W\n",
             name,
-            overshoot(tr, 0, fan),
-            worst_error(tr, fan, kPeriods),
-            worst_error(tr, last_minute, kPeriods),
-            tr.p_min,
-            tr.p_max
+            overshoot(tr, 0.0, kFanOn),
+            worst_error(tr, kFanOn, kEnd),
+            worst_error(tr, kEnd - 60.0, kEnd),
+            min_power(tr),
+            max_power(tr)
         );
     };
     row("delayed model", aware);
     row("ignoring delay", naive);
-    write_plot(aware, naive);
-    fmt::print("\nPlot written to plots/control/heater_ofmpc.html\n");
+    write_plot(aware, "MPC on the delayed model", naive, "MPC ignoring the delay", held_setpoint, "Hotend, 5 s dead time: offset-free MPC with and without the delay in its model", "plots/control/heater_ofmpc.html");
 
-    // The profile run: the same delay-aware MPC, told about the step down or not.
+    // The profile runs: the sketch's MPC, told about the step down or not
     Law<kLaw, float> preview_mpc;
     Law<kLaw, float> held_mpc;
-    const Trace      with = run_profile(preview_mpc, true);
-    const Trace      without = run_profile(held_mpc, false);
-    const double     err_with = profile_error(with, kStepDownAt - 60.0, kEnd);
-    const double     err_without = profile_error(without, kStepDownAt - 60.0, kEnd);
+    const Trace      with = run(preview_mpc, profile_setpoint, true);
+    const Trace      without = run(held_mpc, profile_setpoint, false);
+    const double     err_with = integral_error(with, kStepDownAt - 60.0, kEnd);
+    const double     err_without = integral_error(without, kStepDownAt - 60.0, kEnd);
     fmt::print("\nSetpoint 210 → 190 °C at 360 s, ∫|e| dt over 300 … 480 s:  known 60 s ahead {:6.1f} °C·s   held {:6.1f} °C·s\n", err_with, err_without);
-    write_preview_plot(with, without);
-    fmt::print("Plot written to plots/control/heater_ofmpc_preview.html\n");
+    write_plot(with, "setpoint known 60 s ahead", without, "setpoint held", profile_setpoint, "Hotend, 210 → 190 °C at 360 s: offset-free MPC with and without the setpoint known over its horizon", "plots/control/heater_ofmpc_preview.html");
 
     bool       ok = true;
     const auto check = [&ok](bool cond, const char* what) {
@@ -266,11 +253,29 @@ int main() {
             ok = false;
         }
     };
-    check(worst_error(aware, last_minute, kPeriods) < 0.1, "the delay-aware MPC holds the setpoint without offset under the fan");
-    check(aware.p_min >= 0.0 && aware.p_max <= kPmax, "heater power stays within 0 … Pmax");
-    check(naive.p_min >= 0.0 && naive.p_max <= kPmax, "heater power stays within 0 … Pmax (no-delay law)");
-    check(overshoot(naive, 0, fan) > (3.0 * overshoot(aware, 0, fan)) + 1.0, "ignoring the delay overshoots clearly more");
-    check(err_with < 0.3 * err_without, "the setpoint known ahead cuts the error over the step down to under a third");
-    check(profile_error(with, kEnd - 40.0, kEnd) / 40.0 < 0.5, "and lands on the new setpoint");
+    check(aware.success && naive.success && with.success && without.success, "every simulation reaches the end");
+    // The limits are rows of the QP, so neither law leaves them.
+    check(min_power(aware) >= 0.0 && max_power(aware) <= kPmax, "heater power stays within 0 … Pmax");
+    check(min_power(naive) >= 0.0 && max_power(naive) <= kPmax, "heater power stays within 0 … Pmax (no-delay law)");
+    // With the dead time in the model the MPC stops heating before the thermistor has seen the
+    // heat already sent, and its loop, the LQG's, has no pole on the negative axis to ring with:
+    // the heat-up ends below the thermistor's σ = 0.1 °C. The 3 °C colder room is the disturbance
+    // estimate's, taken up during the 45 s at full power.
+    check(overshoot(aware, 0.0, kFanOn) < 0.1, "the delay-aware MPC's heat-up overshoots by less than 0.1 °C");
+    // Blind to the delay, the MPC heats on through the period it cannot see: near 210 °C, full
+    // power still raises the block by K·Pmax/τ − x/τ ≈ 1.7 °C/s, about 8 °C over the 5 s.
+    check(overshoot(naive, 0.0, kFanOn) > 2.0, "ignoring the delay overshoots the heat-up by more than 2 °C");
+    // The fan starts as a reading is taken: the law sees it a period later and its answer reaches
+    // the block after the dead time. Until then the block falls toward 5 W·K = 30 °C lower on its
+    // own time constant, 8.5 °C over those 10 s, which no law can prevent; answering at its first
+    // reading, the MPC holds the dip within 0.5 °C of that.
+    const double dip = kGain * kFanLoss * (1.0 - damp::exp(-(kTs + kDeadTime) / kTau));
+    check(worst_error(aware, kFanOn, kEnd) < dip + 0.5, "the dip under the fan stays within 0.5 °C of what the block loses before any answer reaches it");
+    check(worst_error(aware, kEnd - 60.0, kEnd) < 0.1, "the delay-aware MPC holds the setpoint without offset under the fan");
+    // Held, the law learns of the step at 360 s and its answer reaches the block 5 s later: the
+    // dead time alone costs 20 °C × 5 s = 100 °C·s, on top of the block's cooling ramp. Told ahead,
+    // the MPC centres that ramp on the step, and only the ramp is left.
+    check(err_with < 0.5 * err_without, "the setpoint known ahead cuts the error over the step down by more than half");
+    check(worst_error(with, kEnd - 60.0, kEnd) < 0.1, "and lands on the new setpoint");
     return ok ? 0 : 1;
 }

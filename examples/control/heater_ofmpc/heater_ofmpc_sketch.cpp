@@ -8,7 +8,7 @@
  * @brief Heater with dead time — offset-free MPC, flashable sketch (Design Is Deploy)
  *
  * Target: copy this file + heater_ofmpc_controller.hpp; replace the thermistor read and the
- * heater PWM write. Closed-loop SIL: heater_ofmpc_sil.cpp (same tick).
+ * heater PWM write. Closed-loop SIL: heater_ofmpc_sil.cpp (same law, same tick).
  */
 
 #include "damp/control.hpp"
@@ -31,8 +31,9 @@ static constexpr int OUTPUT = 1;
 
 static constexpr int kHeaterPin = 5;
 
-// Designed at compile time; float on target.
-static constinit Law<kLaw, float> controller; // the design's OFMPC in float, its filter on the design's nonzeros
+// The design's offset-free MPC in float: its QP data and limits in members, its filter, delay state
+// and target on the design's nonzeros
+static constinit Law<kLaw, float> law;
 static constexpr float            kSetpointC = 210.0f;
 
 // Mock thermistor (replace with the ADC read and the thermistor curve).
@@ -45,7 +46,7 @@ void setup() {
 }
 
 void loop() {
-    const float power_w = heater_period(controller, kSetpointC, read_temperature_c());
+    const float power_w = heater_period(law, kSetpointC, read_temperature_c());
     analogWrite(kHeaterPin, static_cast<int>((power_w / static_cast<float>(kPmax)) * 255.0f)); // duty = P / Pmax
     delay(static_cast<int>(kTs * 1000.0));
 }
