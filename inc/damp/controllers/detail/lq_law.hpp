@@ -59,6 +59,7 @@ namespace detail {
 /** @brief A design's demand limit as constants of the type: what a Law<kRes, T>::Constant holds, in no storage. */
 template<const auto& D>
 struct ConstDemand {
+    static constexpr bool   constant = true; ///< A constant of the type: set_limits takes only it
     static constexpr size_t state = D.state; ///< The state asked for (none: off)
 
     /** @brief Whether term @p j asks. */
@@ -121,8 +122,16 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< The target per unit r
-    static constexpr auto kDemand = design.limits.demand; ///< The limit on what the outer terms ask of a state (off without one)
-    static constexpr T    kFadeDecay = [] {
+    static constexpr auto kDemand = design.limits.demand;                       ///< The limit on what the outer terms ask of a state (off without one)
+    static constexpr bool kInputLimited = bounds_anything(design.limits.input); ///< The design bounds u: an InputLimits that bounds something
+    static constexpr bool kIntegralLimited = [] {
+        if constexpr (Design::kIntegral) {
+            return bounds_anything(design.limits.integral);
+        } else {
+            return false;
+        }
+    }(); ///< The design bounds its integrators: an IntegralAction with limits that bound something
+    static constexpr T kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);
         } else {
@@ -138,13 +147,18 @@ struct LqMatrices {
  * K, the integrated outputs and their feedthrough, and the target's maps hold the entries that
  * are not exactly 0 in the design, so a term the design does not have is no code and no storage.
  * set_gains replaces their values within that structure. The back-calculation map is dense: a new
- * K's pseudo-inverse need not keep the design's zeros. The demand limit is a member, as on the
- * dense runtime, and set_limits moves it.
+ * K's pseudo-inverse need not keep the design's zeros. The limits the design gives are members, as
+ * on the dense runtime, and set_limits moves them; one it leaves out (an InputLimits, an
+ * IntegralAction's limits, a DemandLimit) is no code and no storage, and set_limits refuses to add
+ * it.
  */
 template<const auto& Res, typename T>
 struct MaskedGains : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;    ///< The design's matrices
-    static constexpr bool constant = false; ///< The values are members
+    using Matrices = LqMatrices<Res, T>;                                 ///< The design's matrices
+    static constexpr bool constant = false;                              ///< The values are members
+    static constexpr bool checked = true;                                ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool input_limited = Matrices::kInputLimited;       ///< The box on u is held
+    static constexpr bool integral_limited = Matrices::kIntegralLimited; ///< The box on the integrators is held
 
     template<size_t, size_t, typename>
     using K = MaskedOf<Matrices::kK>; ///< The gain
@@ -159,7 +173,7 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t, size_t, typename>
     using TargetR = MaskedOf<Matrices::kTargetR>; ///< The target per unit r
     template<size_t N, typename U>
-    using Demand = ::damp::detail::DemandTerms<N, U>; ///< The limit on what the outer terms ask of a state
+    using Demand = damp::conditional_t<Matrices::kDemand.state == ::damp::detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, ::damp::detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
 };
 
 /**
@@ -171,8 +185,11 @@ struct MaskedGains : LqMatrices<Res, T> {
  */
 template<const auto& Res, typename T>
 struct ConstantGains : LqMatrices<Res, T> {
-    using Matrices = LqMatrices<Res, T>;   ///< The design's matrices
-    static constexpr bool constant = true; ///< The matrices are constants of the type
+    using Matrices = LqMatrices<Res, T>;                                 ///< The design's matrices
+    static constexpr bool constant = true;                               ///< The matrices are constants of the type
+    static constexpr bool checked = true;                                ///< The design was checked where the Law is declared: valid() is true
+    static constexpr bool input_limited = Matrices::kInputLimited;       ///< The box on u is held
+    static constexpr bool integral_limited = Matrices::kIntegralLimited; ///< The box on the integrators is held
 
     template<size_t, size_t, typename>
     using K = ConstantMasked<Matrices::kK>; ///< The gain

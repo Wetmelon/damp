@@ -274,13 +274,19 @@ template<size_t NX, typename T, typename... Opts>
 
 namespace detail {
 
-/** @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's). */
-template<size_t NX, typename T>
+/**
+ * @brief Where an ESO keeps its maps: in the object, dense, any value at run time (Law<kRes, T>::Dense's)
+ *
+ * @tparam Checked Whether the design was checked where its law is declared (an ADRC design's
+ *                 Law<kRes, T>): valid() is true, with no flag and no branch
+ */
+template<size_t NX, typename T, bool Checked = false>
 struct HeldEso {
-    static constexpr bool constant = false; ///< The matrices are members
-    using Phi = Matrix<NX + 1, NX + 1, T>;  ///< Φ
-    using Gamma = ColVec<NX + 1, T>;        ///< Γ
-    using L = ColVec<NX + 1, T>;            ///< L
+    static constexpr bool constant = false;  ///< The matrices are members
+    static constexpr bool checked = Checked; ///< The design was checked where the law is declared
+    using Phi = Matrix<NX + 1, NX + 1, T>;   ///< Φ
+    using Gamma = ColVec<NX + 1, T>;         ///< Γ
+    using L = ColVec<NX + 1, T>;             ///< L
 };
 
 /**
@@ -313,6 +319,7 @@ template<const auto& Res, typename T>
 struct MaskedEso : EsoMatrices<Res, T> {
     using Matrices = EsoMatrices<Res, T>;     ///< The design's maps
     static constexpr bool constant = false;   ///< The values are members
+    static constexpr bool checked = true;     ///< The design was checked where the Law is declared
     using Phi = MaskedOf<Matrices::kPhi>;     ///< Φ
     using Gamma = MaskedOf<Matrices::kGamma>; ///< Γ
     using L = MaskedOf<Matrices::kL>;         ///< L
@@ -328,6 +335,7 @@ template<const auto& Res, typename T>
 struct ConstantEso : EsoMatrices<Res, T> {
     using Matrices = EsoMatrices<Res, T>;           ///< The design's maps
     static constexpr bool constant = true;          ///< The matrices are constants of the type
+    static constexpr bool checked = true;           ///< The design was checked where the Law is declared
     using Phi = ConstantMasked<Matrices::kPhi>;     ///< Φ
     using Gamma = ConstantMasked<Matrices::kGamma>; ///< Γ
     using L = ConstantMasked<Matrices::kL>;         ///< L
@@ -363,13 +371,13 @@ class ESO {
     template<size_t, typename, typename>
     friend class ESO;
 
-    [[no_unique_address]] typename Store::Phi   Phi_{};                         ///< ZOH state map
-    [[no_unique_address]] typename Store::Gamma Gamma_{};                       ///< ZOH input map
-    [[no_unique_address]] typename Store::L     L_{};                           ///< Current-estimator gain
-    ColVec<NX + 1, T>                           z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
-    T                                           u_prev_{T{0}};                  ///< Last applied command (post-saturation)
-    UpdateStatus                                last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool                                        valid_{Store::constant};        ///< A successful discrete (Ts > 0) design
+    [[no_unique_address]] typename Store::Phi              Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] typename Store::Gamma            Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] typename Store::L                L_{};                           ///< Current-estimator gain
+    ColVec<NX + 1, T>                                      z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    T                                                      u_prev_{T{0}};                  ///< Last applied command (post-saturation)
+    UpdateStatus                                           last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};        ///< A successful discrete (Ts > 0) design; always true, in no storage, on a `constexpr` design's Law and ::Constant
 
     /** @brief Whether every map of @p result has a place in the stores: finite, and on a masked store zero off its mask. */
     [[nodiscard]] static constexpr bool admits(const design::ESOResult<NX, T>& result) {

@@ -629,7 +629,7 @@ TEST_SUITE("Smith Law") {
         //! The structure is the design's: 12 delay states and SIMC's PI as the primary, as that PI's own
         //! Law runs it (b = 1 and T_t = 0 no member). ::Dense takes a full PID primary, which any
         //! Smith design of 12 states fits.
-        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::pid_runtime<kLate.pid, float>::members>, Smith>);
+        static_assert(std::is_base_of_v<SmithPredictor<12, float, detail::pid_runtime<kLate.pid, float>::members, detail::SmithGainSet<float, true>>, Smith>);
         static_assert(std::is_same_v<Smith::Dense, SmithPredictor<12, float, PIDController<float>>>);
         static_assert(sizeof(Smith) < sizeof(Smith::Dense)); // no derivative memory or gains
         using Primary = damp::remove_cvref_t<decltype(damp::declval<Smith&>().primary())>;

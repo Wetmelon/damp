@@ -110,6 +110,13 @@ enum class OffSlot : uint8_t {
     stsmc_smoothing,       ///< STSMCGainSet's φ (a law designed with the true sign, φ = 0)
     pr_tracking,           ///< PRGainSet's tracking time (a law designed with T_t = 0)
     adrc_derivative,       ///< ADRCGainSet's K_d (a first-order law, NX = 1)
+    siso_input,            ///< SisoCommand's box on u (a design without an InputLimits)
+    siso_input_rate,       ///< SisoCommand's box on u's rate (a design without an InputRateLimits)
+    siso_move_base,        ///< SisoCommand's base of the next move (no move limit held)
+    pid_integral_limit,    ///< PIDIntegral's limits (a design without AntiWindup::limits)
+    pid_period,            ///< PIDController's last period (no back-calculation to charge it)
+    pr_resonant_limit,     ///< PRController's resonant limits (a design without AntiWindup::limits)
+    input_limit,           ///< StateFeedbackCore's box on u (a design without an InputLimits)
     filter_process_noise,  ///< ObserverResult::Q (a gain placed or given: no noise)
     filter_reading_noise,  ///< ObserverResult::R (a gain placed or given: no noise)
     filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
@@ -130,6 +137,45 @@ struct Off {};
  */
 template<bool present, typename Feature, OffSlot slot>
 using maybe = damp::conditional_t<present, Feature, Off<slot>>;
+
+/**
+ * @brief Whether a law runs, as its tick tests it: a flag the runtime sets from its design, or,
+ *        @p Checked, always true in no storage and no code
+ *
+ * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
+ * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Constant are checked where
+ * they are declared, a failed design not compiling, so their flag is the constant true and the
+ * tick's test folds away. It reads and assigns as the bool it stands for.
+ */
+template<bool Checked>
+struct Validity {
+    bool value{true}; ///< Whether the law runs
+
+    /** @brief The flag at @p runs. */
+    constexpr explicit Validity(bool runs = true) : value(runs) {}
+
+    /** @brief Set to @p runs. */
+    constexpr Validity& operator=(bool runs) {
+        value = runs;
+        return *this;
+    }
+
+    /** @brief Whether the law runs. */
+    constexpr operator bool() const { return value; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+};
+
+/** @brief A `constexpr` design's: always true, no storage. */
+template<>
+struct Validity<true> {
+    /** @brief Checked where the law is declared: nothing to keep. */
+    constexpr explicit Validity(bool /*runs*/ = true) {}
+
+    /** @brief Nothing to set: the design was checked where the law is declared. */
+    constexpr Validity& operator=(bool /*runs*/) { return *this; }
+
+    /** @brief True. */
+    constexpr operator bool() const { return true; } // NOLINT(google-explicit-constructor, hicpp-explicit-conversions): it reads as the bool it stands for
+};
 
 /**
  * @brief The initial value of a maybe<…> member @p M: @p value where it is present (M is the

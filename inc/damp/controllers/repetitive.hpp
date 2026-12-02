@@ -486,13 +486,13 @@ private:
     /** @brief Whether learning the error @p e would push a command cut off towards @p cut (−1 from above, +1 from below, 0 not cut) further past the limit. The learning gain is positive. */
     [[nodiscard]] static constexpr bool winds_up(T e, signed char cut) { return (cut < 0 && e > T{0}) || (cut > 0 && e < T{0}); }
 
-    [[no_unique_address]] GainSet       k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>::Constant
-    damp::array<T, MaxPeriod>           mem_{};   ///< The internal model w, a ring of MaxPeriod samples
-    damp::array<signed char, MaxPeriod> clamp_{}; ///< Per tick, which way a clamp cut the command off (back_calculate): −1, 0, +1
-    size_t                              write_idx_{0};
-    T                                   e_last_{}; ///< The error the last step() stored
-    T                                   u_cmd_{};  ///< The correction the last step() returned
-    bool                                valid_{false};
+    [[no_unique_address]] GainSet                            k_{};     ///< The tuning: a member, or no storage on a constexpr design's Law<kRes, T>::Constant
+    damp::array<T, MaxPeriod>                                mem_{};   ///< The internal model w, a ring of MaxPeriod samples
+    damp::array<signed char, MaxPeriod>                      clamp_{}; ///< Per tick, which way a clamp cut the command off (back_calculate): −1, 0, +1
+    size_t                                                   write_idx_{0};
+    T                                                        e_last_{};     ///< The error the last step() stored
+    T                                                        u_cmd_{};      ///< The correction the last step() returned
+    [[no_unique_address]] detail::Validity<GainSet::checked> valid_{false}; ///< A design it runs; always true, in no storage, on a `constexpr` design's Law and ::Constant
 };
 
 namespace detail {
@@ -567,10 +567,10 @@ struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T,
  */
 template<const auto& Res, typename T>
     requires(detail::repetitive_design<Res> && detail::constant_design<Res>)
-struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max> {
+struct Law<Res, T> : RepetitiveController<detail::repetitive_capacity<Res>(), T, detail::design_t<Res>::q_half_max, detail::RepetitiveGainSet<design::RepetitiveConfig<T, detail::design_t<Res>::q_half_max>, true>> {
     static constexpr size_t kCapacity = detail::repetitive_capacity<Res>();                                                         ///< The buffer: the design's period plus its filter's half-width
     static constexpr size_t kQHalf = detail::design_t<Res>::q_half_max;                                                             ///< The filter's largest half-width
-    using Base = RepetitiveController<kCapacity, T, kQHalf>;                                                                        ///< The runtime of the design's buffer, its tuning a member
+    using Base = RepetitiveController<kCapacity, T, kQHalf, detail::RepetitiveGainSet<design::RepetitiveConfig<T, kQHalf>, true>>;  ///< The runtime of the design's buffer, its tuning a member, checked
     using Constant = detail::ConstantLaw<Res, RepetitiveController<kCapacity, T, kQHalf, detail::ConstantRepetitiveGains<Res, T>>>; ///< The same buffer, its tuning constants of the type
     using Dense = RepetitiveController<kCapacity, T, kQHalf>;                                                                       ///< The runtime with a member: the type of a member a redesign assigns
 

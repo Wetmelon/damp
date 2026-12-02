@@ -734,9 +734,9 @@ static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring>
 static_assert(redesign_retunes<kEsoChain>);
 static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>::Constant>);
 
-// The issue's two-axis LQR: the default Law holds K's 4 nonzeros, ::Dense all 8, ::Constant none
-// (::Constant holds its demand limit as a constant too, the default Law as a member, as ::Dense).
-static_assert(sizeof(Law<kLqrAxes, float>::Dense) - sizeof(Law<kLqrAxes, float>) == 4 * sizeof(float));
+// The issue's two-axis LQR: the default Law holds K's 4 nonzeros, ::Dense all 8, ::Constant none.
+// The Law holds no limit its design leaves out either (#221), so it is at least those 4 smaller.
+static_assert(sizeof(Law<kLqrAxes, float>::Dense) - sizeof(Law<kLqrAxes, float>) >= 4 * sizeof(float));
 static_assert(sizeof(decltype(damp::declval<Law<kLqrAxes, float>&>().K)) == 4 * sizeof(float));
 static_assert(std::is_empty_v<decltype(damp::declval<Law<kLqrAxes, float>::Constant&>().K)>);
 // A delay state's zeros (its row of A and of M, B's and C's) take no room in the filter's store.

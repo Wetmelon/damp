@@ -822,12 +822,11 @@ void run_axis(L& law, DoubleIntegrator& plant, int steps, double* commands) {
 
 TEST_SUITE("ADRC Law") {
     TEST_CASE("Law<kRes, T> of a constexpr design::adrc: the design's order, its gains and ESO maps members, retuned with set_gains") {
-        //! The structure is the order, which the runtime's type already carries: the Law is the
-        //! ADRCController of the design's order with its ESO's maps members, and ::Dense is that
-        //! same runtime.
-        static_assert(std::is_base_of_v<ADRCController<2, float>, Law<kAxis, float>>);
+        //! The structure is the order, which the runtime's type already carries, and the limits the
+        //! design gives: the Law is the ADRCController of the design's order with its ESO's maps
+        //! members and those limits, and ::Dense is the runtime of that order, every limit held.
         static_assert(std::is_same_v<Law<kAxis, float>::Dense, ADRCController<2, float>>);
-        static_assert(sizeof(Law<kAxis, float>) == sizeof(ADRCController<2, float>));
+        static_assert(sizeof(Law<kAxis, float>) <= sizeof(ADRCController<2, float>));
         static_assert(Retunable<Law<kAxis, float>>);
 
         static constinit Law<kAxis, double>        law;

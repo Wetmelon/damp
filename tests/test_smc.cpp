@@ -225,7 +225,7 @@ TEST_SUITE("Sliding Mode Control (SMC)") {
         Law<kSmc, float>      law;
         SMCController<float>  held{kSmc};
         static_assert(std::is_same_v<Law<kSmc, float>::Dense, SMCController<float>>);
-        static_assert(sizeof(Law<kSmc, float>) == sizeof(SMCController<float>) - (2 * sizeof(float))); // the hard relay: no φ, no 1/φ
+        static_assert(sizeof(Law<kSmc, float>) < sizeof(SMCController<float>)); // the hard relay: no φ, no 1/φ; no move limit
         CHECK(law.step(1.0f, 0.0f) == doctest::Approx(held.step(1.0f, 0.0f)).epsilon(1e-6));
         auto g = law.gains();
         g.b0 = 4.0f;
