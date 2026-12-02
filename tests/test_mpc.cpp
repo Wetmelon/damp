@@ -1124,15 +1124,21 @@ TEST_CASE("Law<kRes, T>::Tunable of an OFMPC on the design's constants takes set
     CHECK(law.limits().output.upper(0) == 0.5);
 }
 
-TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu rows, and its move box; without one it is smaller") {
-    //! Recorded on x86-64 before InputRateLimits, when every QP carried the Δu rows (and with
-    //! OFMPC's disturbance limit a public member: limits() and set_limits() read and write the same
-    //! member, and a measured-state MPC holds none). With the option the law is that size and its
-    //! fallback clamp's move box, formed where the limits are set so no tick converts the rate
-    //! (#219); without it the 2·NC·NU rows, their bounds, their state map and the box are gone.
-    //! Each is 8 bytes smaller since the applied-input record lost its flag (a bool and its
-    //! padding), and a Law through a filter 8 more: no box on d̂ without a DisturbanceLimits,
-    //! and no input held for a feedthrough its D does not have.
+/// kWith's law holds more than kWithout's in each spelling, and its Law no more than its ::Tunable, nor that than ::Dense.
+template<const auto& kWith, const auto& kWithout>
+void holds_more() {
+    using L = Law<kWith, float>;
+    static_assert(sizeof(decltype(MPC{kWithout})) < sizeof(decltype(MPC{kWith})));
+    static_assert(sizeof(typename Law<kWithout, float>::Dense) < sizeof(typename L::Dense));
+    static_assert(sizeof(Law<kWithout, float>) < sizeof(L));
+    static_assert(sizeof(L) <= sizeof(typename L::Tunable) && sizeof(typename L::Tunable) <= sizeof(typename L::Dense));
+}
+
+TEST_CASE("an MPC without an InputRateLimits holds no Δu rows, and each Law no more than its ::Tunable") {
+    //! With the option the QP carries the 2·NC·NU rows, their bounds and their state map, and the
+    //! fallback clamp its move box, formed where the limits are set so no tick converts the rate
+    //! (#219); without it they are gone. Relations, not sizes, so a change to every MPC's members
+    //! leaves them be (#274).
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::InputLimits<1>            kHalf{.lower = {-0.5}, .upper = {0.5}};
     static constexpr design::InputRateLimits<1>        kMoves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}};
@@ -1148,34 +1154,10 @@ TEST_CASE("an MPC with an InputRateLimits is the size every MPC was with Δu row
     static constexpr auto                              kFreeOfCapped = design::mpc<10, 4>(measured, {}, kHalf, kCap, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
     static_assert(std::is_same_v<decltype(MPC{kMpc}.limits().disturbance), Bounds<0>>);
     static_assert(std::is_same_v<decltype(OFMPC{kOf}.limits().disturbance), Bounds<1>>);
-    if constexpr (sizeof(void*) == 8) {
-        CHECK(sizeof(MPC{kMpc.as<float>()}) == 1360);
-        CHECK(sizeof(MPC{kCapped.as<float>()}) == 2840);
-        CHECK(sizeof(OFMPC{kOf.as<float>()}) == 1592);
-        CHECK(sizeof(OFMPC{kOfCapped.as<float>()}) == 2416);
-        CHECK(sizeof(MPC{kMpc}) == 2600); // 2608 with the last command beside the input applied
-        CHECK(sizeof(MPC{kCapped}) == 5552);
-        CHECK(sizeof(OFMPC{kOf}) == 3048);
-        CHECK(sizeof(OFMPC{kOfCapped}) == 4688);
-        CHECK(sizeof(Law<kMpc, float>::Tunable) == 1360);
-        CHECK(sizeof(Law<kCapped, float>::Tunable) == 2840);
-        CHECK(sizeof(Law<kOf, float>) == 1488); // no innovation without an InnovationRecord
-        CHECK(sizeof(Law<kOfCapped, float>) == 2312);
-
-        CHECK(sizeof(MPC{kFree.as<float>()}) == 1056);
-        CHECK(sizeof(MPC{kFreeCapped.as<float>()}) == 2536);
-        CHECK(sizeof(OFMPC{kFreeOf.as<float>()}) == 1256);
-        CHECK(sizeof(OFMPC{kFreeOfCapped.as<float>()}) == 2080);
-        CHECK(sizeof(MPC{kFree}) == 1992);
-        CHECK(sizeof(MPC{kFreeCapped}) == 4952);
-        CHECK(sizeof(OFMPC{kFreeOf}) == 2376);
-        CHECK(sizeof(OFMPC{kFreeOfCapped}) == 4024);
-        CHECK(sizeof(Law<kFree, float>::Tunable) == 1056);
-        CHECK(sizeof(Law<kFreeCapped, float>::Tunable) == 2536);
-        CHECK(sizeof(Law<kFreeOf, float>) == 1152);
-        CHECK(sizeof(Law<kFreeOfCapped, float>) == 1976);
-    }
-    static_assert(sizeof(MPC{kFree}) < sizeof(MPC{kMpc}) && sizeof(OFMPC{kFreeOfCapped.as<float>()}) < sizeof(OFMPC{kOfCapped.as<float>()}));
+    holds_more<kMpc, kFree>();
+    holds_more<kCapped, kFreeCapped>();
+    holds_more<kOf, kFreeOf>();
+    holds_more<kOfCapped, kFreeOfCapped>();
 }
 
 TEST_CASE("InputRateLimits: the QP has its 2·NC·NU rows on Δu only with one, and a design without one plans as one left unbounded") {

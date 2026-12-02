@@ -4,8 +4,8 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // StateFeedback, the one runtime of the LQ designs: it deduces from any of them, LQR, LQI, LQG, LQGI
-// and OFLQG are the same type for their own kind and refuse another's, Law<kRes, T> names it, and
-// each law is the type and the size it was as one of five structs.
+// and OFLQG are the same type for their own kind and refuse another's, Law<kRes, T> names it, each
+// law is the type it was as one of five structs, and its Law holds only what its options keep.
 
 #include <algorithm>
 #include <cmath>
@@ -281,13 +281,15 @@ void same_commands() {
     CHECK(worst <= 1e-11 * std::max(scale, 1.0));
 }
 
-/// The sizes the law has (x86-64), with members in double and float, and an upper bound on its Law on constants in float.
-template<const auto& kRes>
-void sizes_are(size_t held, size_t held_float, size_t law_float) {
-    CHECK(sizeof(decltype(StateFeedback{kRes})) == held);
-    CHECK(sizeof(decltype(StateFeedback{kRes.template as<float>()})) == held_float);
-    CHECK(sizeof(Law<kRes, float>) <= law_float);                                                  // the size it was, less the limits its design leaves out and the flag (#221)
-    CHECK(sizeof(typename Law<kRes, float>::Tunable) <= sizeof(typename Law<kRes, float>::Dense)); // ::Tunable: the nonzeros as members
+/// Law ≤ ::Tunable ≤ ::Dense in float ≤ the runtime in double, and Law<kRes, float> holds what
+/// Law<kBase, float> holds and kFloats scalars more: what kRes's option keeps between ticks.
+template<const auto& kRes, const auto& kBase = kRes, size_t kFloats = 0>
+void sizes_are() {
+    using L = Law<kRes, float>;
+    static_assert(sizeof(L) <= sizeof(typename L::Tunable));                 // the limits its design leaves out and the flag go (#221)
+    static_assert(sizeof(typename L::Tunable) <= sizeof(typename L::Dense)); // ::Tunable: the nonzeros as members
+    static_assert(sizeof(typename L::Dense) <= sizeof(decltype(StateFeedback{kRes})));
+    static_assert(sizeof(L) == sizeof(Law<kBase, float>) + (kFloats * sizeof(float)));
 }
 
 } // namespace
@@ -434,52 +436,45 @@ static_assert(controls_with<LqgMeasured, V1> && steps_with<LqgMeasured, V1, V1> 
 static_assert(controls_with<OflqgMeasured, V1, V1> && controls_with<OflqgMeasured, V1, X2, V1, V1> && !controls_with<OflqgMeasured, V1>);
 
 TEST_SUITE("StateFeedback") {
-    TEST_CASE("each LQ law is the size it was as one of five structs") {
-        //! Recorded on x86-64 on the base this was built on, where LQR, LQI, LQG, LQGI and OFLQG were
-        //! five structs over the same core: the type is the core's, so nothing is added. A law with
-        //! an InputRateLimits holds the period its rate moves over (#198): one scalar more, where
-        //! the padding has no room for it; and the move a tick at that period beside the rate
-        //! (#219): one box more, so no tick converts the rate. A law that keeps a record of its command
-        //! keeps no flag in it (8 bytes with the padding), its feedforward only for its integrators or
-        //! a move limit, and its filter no input for a feedthrough its D does not have. The record
-        //! holds the input applied and not the command, which no tick reads: NU scalars less where the
-        //! padding does not take them.
-        if constexpr (sizeof(void*) == 8) {
-            sizes_are<kLqr>(88, 48, 20);
-            sizes_are<kLqrTrack>(120, 64, 20);
-            sizes_are<kLqrDelayed>(112, 64, 40);
-            sizes_are<kLqrMeasured>(120, 64, 20);
-            sizes_are<kLqrTrackMeasured>(136, 72, 20);
-            sizes_are<kLqrRate>(136, 72, 44);
-            sizes_are<kLqrFaded>(104, 56, 24);
-            sizes_are<kLqrPlaced>(88, 48, 20);
-            // An LQI's Law is one float less than its constant Law was: it folds the 1×1 unwind map.
-            sizes_are<kLqi>(200, 104, 64);
-            sizes_are<kLqiDelayed>(224, 120, 68);
-            sizes_are<kLqiMeasured>(232, 120, 64);
-            sizes_are<kLqiRate>(240, 128, 84);
-            sizes_are<kLqiFaded>(216, 112, 68);
-            sizes_are<kLqg>(224, 120, 44);
-            sizes_are<kLqgTrack>(256, 136, 44);
-            sizes_are<kLqgDelayed>(304, 160, 48);
-            sizes_are<kLqgLate>(296, 160, 48);
-            sizes_are<kLqgMeasured>(296, 152, 56);
-            sizes_are<kLqgRate>(272, 144, 64);
-            sizes_are<kLqgFaded>(240, 128, 52);
-            sizes_are<kLqgPlaced>(224, 120, 44);
-            // An LQGI's too: the 1×1 unwind map folded.
-            sizes_are<kLqgi>(328, 168, 76);
-            sizes_are<kLqgiDelayed>(408, 208, 80);
-            sizes_are<kLqgiMeasured>(400, 208, 88);
-            sizes_are<kLqgiRate>(368, 192, 96);
-            sizes_are<kLqgiFaded>(344, 176, 84);
-            sizes_are<kOflqg>(408, 216, 80);
-            sizes_are<kOflqgDelayed>(536, 280, 92);
-            sizes_are<kOflqgLate>(528, 272, 92);
-            sizes_are<kOflqgMeasured>(488, 248, 96);
-            sizes_are<kOflqgRate>(456, 232, 100);
-            sizes_are<kOflqgFaded>(424, 224, 88);
-        }
+    TEST_CASE("each LQ law's Law holds its kind's and what its option keeps, and no more than its ::Tunable") {
+        //! Relations, not sizes, so they hold on any target and through a change to every law's members
+        //! (#274). A bare LQR's Law holds its measured state alone. An option adds what it keeps between
+        //! ticks: a delay state, the input applied where the law kept no record of it, the base of a
+        //! move (#219), a handover's mismatch and flag; a tracked output, a measured disturbance or a
+        //! placed gain add constants of the type, nothing. The flag shares padding where there is some.
+        static_assert(sizeof(Law<kLqr, float>) == sizeof(ColVec<2, float>));
+        sizes_are<kLqr>();
+        sizes_are<kLqrTrack, kLqr>();
+        sizes_are<kLqrDelayed, kLqr, 2>();
+        sizes_are<kLqrMeasured, kLqr>();
+        sizes_are<kLqrTrackMeasured, kLqr>();
+        sizes_are<kLqrRate, kLqr, 1>();
+        sizes_are<kLqrFaded, kLqr, 2>();
+        sizes_are<kLqrPlaced, kLqr>();
+        sizes_are<kLqi>();
+        sizes_are<kLqiDelayed, kLqi, 1>();
+        sizes_are<kLqiMeasured, kLqi>();
+        sizes_are<kLqiRate, kLqi>();
+        sizes_are<kLqiFaded, kLqi, 2>();
+        sizes_are<kLqg>();
+        sizes_are<kLqgTrack, kLqg>();
+        sizes_are<kLqgDelayed, kLqg, 1>();
+        sizes_are<kLqgLate, kLqg, 1>();
+        sizes_are<kLqgMeasured, kLqg, 1>();
+        sizes_are<kLqgRate, kLqg, 1>();
+        sizes_are<kLqgFaded, kLqg, 1>();
+        sizes_are<kLqgPlaced, kLqg>();
+        sizes_are<kLqgi>();
+        sizes_are<kLqgiDelayed, kLqgi, 1>();
+        sizes_are<kLqgiMeasured, kLqgi, 1>();
+        sizes_are<kLqgiRate, kLqgi>();
+        sizes_are<kLqgiFaded, kLqgi, 1>();
+        sizes_are<kOflqg>();
+        sizes_are<kOflqgDelayed, kOflqg, 3>();
+        sizes_are<kOflqgLate, kOflqg, 3>();
+        sizes_are<kOflqgMeasured, kOflqg, 2>();
+        sizes_are<kOflqgRate, kOflqg, 1>();
+        sizes_are<kOflqgFaded, kOflqg, 1>();
     }
 
     TEST_CASE("StateFeedback law{res} of each kind sends the commands of its Law on constants, through step, track and the ISR's order") {
