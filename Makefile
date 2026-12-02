@@ -65,9 +65,21 @@ define run_tests
 		macros="$$(echo | $(GXX) -march=native -dM -E -x c++ - 2>/dev/null)"; \
 		case "$$macros" in \
 			*__AVX2__*__FMA__* | *__FMA__*__AVX2__*) ./tests/build/test_v3.exe ;; \
-			*) echo "test_v3: skipped (the CPU has no AVX2 and FMA)" ;; \
+			*) echo "make: test_v3 did not run (the CPU has no AVX2 and FMA)" ;; \
 		esac; \
 	fi
+endef
+
+# A check whose tool is missing writes a "skipped" stamp and passes (no clang++ 19+, no
+# arm-none-eabi-g++). Name each one last, where it is seen, so a pass says what it covered.
+SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok" \
+            "the ARM asm dumps:checks/build/*.asm" \
+            "the pay-for-use check:checks/build/pay_for_use.ok"
+define report_skips
+	@for c in $(SKIPPABLE); do \
+		why=$$(cat $${c#*:} 2>/dev/null | grep -m1 '^skipped'); \
+		if [ -n "$$why" ]; then echo "make: $${c%%:*} did not run ($$why)"; fi; \
+	done
 endef
 
 # ---------------------------------------------------------------------------
@@ -79,6 +91,7 @@ endef
 # which only make clang-tests builds.
 all: format build doxygen-style-check option-table-check detail-namespace-check
 	$(run_tests)
+	$(report_skips)
 
 build: format compiledb
 	@$(TUP) tests examples checks

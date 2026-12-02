@@ -12,6 +12,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
+- `make` names, on its last lines, each check that passed without running because its tool is missing (clang++ 19+, `arm-none-eabi-g++`, an AVX2 and FMA CPU), and the option-table check fails on a design list it can't read instead of leaving it out.
 
 ## [0.4.0] — 2026-12-01
 

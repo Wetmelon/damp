@@ -46,7 +46,10 @@ don't conflict on them, and `make refs` regenerates them on `main` after merges.
 substitute. `make` builds with g++ (and checks that the product sketches fit
 clang's constexpr budget); a change to deduction, templates or NaN handling
 also wants `make clang-tests`, which builds the runners with clang
-(`clang-tests/`, skipped without clang++ 19+ on PATH).
+(`clang-tests/`, skipped without clang++ 19+ on PATH). A check whose tool is
+missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) passes
+without running, and `make` names it on its last lines: a pass covers only
+what ran.
 
 **Windows: run `make` from PowerShell or cmd, not Git Bash.** Under Git Bash,
 Git's MSYS `sh` comes first on PATH. MSYS tools write `*-pipe-nt-*` files that
