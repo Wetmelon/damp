@@ -37,6 +37,7 @@ The inputs, outputs and options of every `design::` call that builds a law or an
     - [`design::rls`](#designrls)
     - [`design::first_order_plant_estimator`](#designfirst_order_plant_estimator)
     - [`design::dob`, `classical_dob`](#designdob-classical_dob)
+    - [`design::pll`](#designpll)
     - [Nonlinear filters](#nonlinear-filters)
     - [Orientation filters](#orientation-filters)
     - [Simple estimators](#simple-estimators)
@@ -155,20 +156,21 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |
-| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob pll -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` | `pll` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `InputLimits` |  |  |  |  |  |  |  |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |
+| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |
 <!-- /option-matrix -->
 
 - Positional, never options: the gain spec, a `KalmanNoise` (`observer`, `kalman`, `mhe`), `ObserverPoles` or an `ObserverGain` (`observer`). Among the options it does not compile, with a message of its own.
@@ -1222,6 +1224,32 @@ Options: the [estimators' matrix](#estimators). `DisturbanceLimits` (both) clamp
 Output: `DOBResult<T>`: `gains` (`DOBSpec`), `gain`, `leak`, `Ts`, `deadband`, `limits` (`DOBLimits{.disturbance}`), `steady_state_gain` (gain/leak; 0 for an integrator), `success`, `status`; `ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>`: `fy_num`, `fy_den`, `fu_num`, `fu_den`, `Ts`, `limits`, `success`, `status`, `q_tf()`, `fy_tf()`. Both `.as<U>()`.
 
 Runtimes: `DOB<T>`: `update(ŷ, y)`, `compensate(u)`, `gains()`/`set_gains(spec)` (the per-sample gain and leak recomputed at the design's Ts, d̂ kept, refused as the design would), `limits()`/`set_limits(lim)` (d̂ clamped at once), `gain()`, `leak()`, `deadband()`, `sample_time()`, `state()`, `valid()`, `last_status()`, `reset()`. `ClassicalDOB<…>`: `step(y, u_command)`, `back_calculate(u_sat)`, `disturbance()`, `limits()`/`set_limits(lim)`, `valid()`, `last_status()`, `reset()`. No `Law` specialization.
+
+### `design::pll`
+
+[filters/pll.hpp](../inc/damp/filters/pll.hpp)
+
+```cpp
+design::pll(T f_nom, type_identity_t<T> Ts, const PLLSpec<T>& spec, opts...); // → PLLResult<T> → SinglePhasePLL, ThreePhasePLL, DsogiPll
+```
+
+```cpp
+constexpr auto pll = design::pll(50.0, 1e-4, {.bandwidth = 2.0 * pi * 10.0, .damping = 0.707});
+static constinit ThreePhasePLL<float> grid{pll.as<float>()}; // each tick: grid.step(v_abc, Ts);
+```
+
+The loop filter is a PI from the per-unit phase error sin(θ − θ̂) to the frequency offset [Hz] about f_nom; linearized, the phase loop is s² + 2ζω_n s + ω_n², so Kp = 2ζω_n/(2π) and Kᵢ = ω_n²/(2π), with the tracking time Kp/Kᵢ. A continuous design: it holds while ω_n·Ts is small. The three kinds take the same result; the SOGI and MSTOGI front ends keep their α.
+
+| Parameter | Type | Meaning, units | Constraints → refusal |
+| --- | --- | --- | --- |
+| `f_nom` | `T` | [Hz] Nominal frequency | Finite > 0 → `invalid_parameter` |
+| `Ts` | `type_identity_t<T>` | [s] The loop filter's period | Finite > 0 → `invalid_sample_time` |
+| `spec.bandwidth` | `T` | [rad/s] ω_n | Finite > 0 → `invalid_parameter` |
+| `spec.damping` | `T` (1) | ζ | Finite > 0 → `invalid_parameter` |
+
+Options: an `InputLimits` on the frequency offset [Hz] (left out: ±f_nom/2), a box or `invalid_parameter`.
+
+Output `PLLResult<T>`: `gains` (`PLLSpec`), `nominal_frequency`, `Ts`, `loop_filter` (the `design::pid` result of the PI, its limits and tracking time), `success`, `status`; `operator bool`, `.as<U>()`. Runtimes: `step(…, Ts)` at the measured period (nothing while not `valid()`), `frequency()`, `phase()`, `reset()`, `valid()`, `nominal_frequency()`, `gains()`/`set_gains(spec)` (Kp, Kᵢ and the tracking time from a new ω_n and ζ, the integral kept, refused as the design would), and the public `loop_filter` (a `PIController`, its `limits()`/`set_limits()`). `SinglePhasePLL` keeps `integrator_leak`, `DsogiPll` `sogi_gain` and the sequences. No `Law` specialization.
 
 ### Nonlinear filters
 
