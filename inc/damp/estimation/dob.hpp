@@ -314,9 +314,12 @@ zinv_to_tf(const damp::array<T, NN>& num, const damp::array<T, ND>& den) {
 /**
  * @brief Design result for the classical Pn^-1·Q disturbance observer.
  *
- * Holds the two realized digital filters: Fy = Q·Pn^-1 (applied to the
- * measurement y) and Fu = Q (applied to the applied input u). The disturbance
- * estimate is d_hat = Fy(y) − Fu(u).
+ * Holds the two digital filters as z⁻¹ polynomials, Fy = Q·Pn^-1 (applied to the measurement y)
+ * and Fu = Q (applied to the applied input u), for analysis: the disturbance estimate is
+ * d_hat = Fy(y) − Fu(u). The runtime realizes the same d̂ as Q·(Pn⁻¹·y − u): Pn⁻¹ from the plant's
+ * polynomials, then Q as its NQ first-order sections, each s ← s + (1 − p)·(x − s) with the step
+ * 1 − p held as it was designed. The expanded (1 − p·z⁻¹)^NQ cannot hold its repeated pole near 1
+ * in float, and Fy(y) − Fu(u) is the difference of two large outputs.
  *
  * @tparam NBn,NAn Nominal plant Pn = Bn/An sizes (z^-1)
  * @tparam NQn,NQd Q-filter = Qn/Qd sizes (z^-1)
@@ -331,6 +334,9 @@ struct [[nodiscard]] ClassicalDobResult {
     damp::array<T, NFyDen> fy_den{};                                ///< Fy denominator, Qd·Bn (z⁻¹)
     damp::array<T, NQn>    fu_num{};                                ///< Fu = Q numerator, Qn (z⁻¹)
     damp::array<T, NQd>    fu_den{};                                ///< Fu denominator, Qd (z⁻¹)
+    damp::array<T, NBn>    pn_num{};                                ///< Pₙ numerator, Bn (z⁻¹, the one-sample delay removed): Pn⁻¹'s denominator
+    damp::array<T, NAn>    pn_den{};                                ///< Pₙ denominator, An (z⁻¹): Pn⁻¹'s numerator
+    T                      q_step{};                                ///< 1 − p: each of Q's NQd − 1 sections' step, s ← s + (1 − p)·(x − s)
     T                      Ts{};                                    ///< [s] The period the filters run at (the plant's, or the one it was sampled at)
     DOBLimits<T>           limits{};                                ///< The box d̂ is clamped into (DisturbanceLimits; unbounded without one)
     bool                   success{false};                          ///< status == DesignStatus::ok
@@ -356,6 +362,13 @@ struct [[nodiscard]] ClassicalDobResult {
         for (size_t i = 0; i < NQd; ++i) {
             out.fu_den[i] = static_cast<O>(fu_den[i]);
         }
+        for (size_t i = 0; i < NBn; ++i) {
+            out.pn_num[i] = static_cast<O>(pn_num[i]);
+        }
+        for (size_t i = 0; i < NAn; ++i) {
+            out.pn_den[i] = static_cast<O>(pn_den[i]);
+        }
+        out.q_step = static_cast<O>(q_step);
         out.Ts = static_cast<O>(Ts);
         out.limits = limits.template as<O>();
         out.success = success;
@@ -382,19 +395,23 @@ namespace detail {
  *
  * Pₙ = Bn/An is the sampled plant with its one-sample ZOH delay removed, y[k+1] = a·y[k] + b·u[k]
  * being Bn = {b}, An = {1, −a}; the runtime supplies that delay by feeding the previous command
- * to Q. Refused with bad_weights for a coefficient that is not finite, with singular for a leading
- * coefficient of Bn, An or Qd that is zero to rounding (no causal realization), and with
- * not_stabilizable for a Bn or a Qd that is not Schur-stable (every zero of Bn becomes a pole of Fy).
+ * to Q. Q is NQd − 1 identical first-order sections, Qd = (1 − p·z⁻¹)^(NQd−1) and Qn = {(1 − p)^(NQd−1)},
+ * whose step @p q_step = 1 − p the runtime runs them on. Refused with bad_weights for a coefficient
+ * that is not finite, with singular for a leading coefficient of Bn, An or Qd that is zero to
+ * rounding (no causal realization), and with not_stabilizable for a Bn or a Qd that is not
+ * Schur-stable (every zero of Bn becomes a pole of Fy).
  */
 template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
 [[nodiscard]] constexpr ClassicalDobResult<NBn, NAn, NQn, NQd, T> classical_dob_from(
     const damp::array<T, NBn>& Bn,
     const damp::array<T, NAn>& An,
     const damp::array<T, NQn>& Qn,
-    const damp::array<T, NQd>& Qd
+    const damp::array<T, NQd>& Qd,
+    T                          q_step
 ) {
+    static_assert(NQn == 1 && NQd >= 2, "Q is first-order sections, each (1 − p)/(1 − p·z⁻¹): one numerator coefficient and a denominator of degree NQ ≥ 1.");
     using Result = ClassicalDobResult<NBn, NAn, NQn, NQd, T>;
-    if (!finite_coefficients(Bn) || !finite_coefficients(An) || !finite_coefficients(Qn) || !finite_coefficients(Qd)) {
+    if (!finite_coefficients(Bn) || !finite_coefficients(An) || !finite_coefficients(Qn) || !finite_coefficients(Qd) || !damp::isfinite(q_step)) {
         return refused<Result>(DesignStatus::bad_weights);
     }
     if (leading_coefficient_negligible(Bn) || leading_coefficient_negligible(An) || leading_coefficient_negligible(Qd)) {
@@ -408,8 +425,18 @@ template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
         .fy_den = convolve_poly(Qd, Bn), // Q·Pn^-1 denominator
         .fu_num = Qn,
         .fu_den = Qd,
+        .pn_num = Bn,
+        .pn_den = An,
+        .q_step = q_step,
     };
     return set_status(result, DesignStatus::ok);
+}
+
+/** @brief classical_dob_from of a Q whose step is read from its first section's pole: 1 − p, p = −Qd[1]/NQ. */
+template<size_t NBn, size_t NAn, size_t NQn, size_t NQd, typename T = double>
+[[nodiscard]] constexpr ClassicalDobResult<NBn, NAn, NQn, NQd, T>
+classical_dob_from(const damp::array<T, NBn>& Bn, const damp::array<T, NAn>& An, const damp::array<T, NQn>& Qn, const damp::array<T, NQd>& Qd) {
+    return classical_dob_from(Bn, An, Qn, Qd, T{1} + (Qd[1] / static_cast<T>(NQd - 1)));
 }
 
 /** @brief The coefficients of (1 − p·z⁻¹)^N, z⁻⁰ first: Q's denominator, N sections at the pole p. */
@@ -459,7 +486,7 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
     for (size_t n = 0; n < NQ; ++n) {
         gain *= step;
     }
-    Result out = classical_dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-x)));
+    Result out = classical_dob_from(Bn, An, damp::array<T, 1>{gain}, binomial_sections<NQ>(damp::exp(-x)), step);
     out.Ts = m.law.Ts;
     out.limits = {box};
     return out;
@@ -733,6 +760,11 @@ DOB(const design::DOBResult<T>&) -> DOB<T>;
  * command to apply. The Q·u path uses the command returned on the previous
  * tick, which is the one-sample plant delay classical_dob removes from Pn.
  *
+ * It runs d̂ = Q·(Pn⁻¹·y − u_prev): Pn⁻¹ as a Direct-Form-II filter of the plant's polynomials, then
+ * Q as its NQ first-order sections, each s ← s + (1 − p)·(x − s) with the design's step 1 − p. That
+ * is the design's Fy(y) − Fu(u) to rounding, and keeps float's accuracy where the expanded
+ * (1 − p·z⁻¹)^NQ would not: a slow Q (ω_q·T_s ≪ 1) of two or more sections.
+ *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
  * time valid() is false and step() passes the command through. d̂ is clamped into
  * limits().disturbance (the design's DisturbanceLimits), which set_limits() moves.
@@ -762,8 +794,8 @@ public:
 
     /** @brief From its design. */
     constexpr ClassicalDOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : fy_{.num = design.fy_num, .den = design.fy_den},
-          fu_{.num = design.fu_num, .den = design.fu_den},
+        : inverse_{.num = design.pn_den, .den = design.pn_num},
+          q_step_(design.q_step),
           limits_(design.limits),
           valid_(detail::design_runs(design.success, design.status)) {}
 
@@ -785,7 +817,12 @@ public:
             return u_command;
         }
         if (damp::isfinite(y)) {
-            d_hat_ = limits_.disturbance.saturate(ColVec<1, T>{fy_.step(y) - fu_.step(u_prev_)})(0);
+            T x = inverse_.step(y) - u_prev_; // Pn⁻¹·y − u: what Q filters into d̂
+            for (size_t i = 0; i < NQ; ++i) {
+                q_[i] += q_step_ * (x - q_[i]);
+                x = q_[i];
+            }
+            d_hat_ = limits_.disturbance.saturate(ColVec<1, T>{x})(0);
             last_status_ = UpdateStatus::ok;
         } else {
             last_status_ = UpdateStatus::refused; // the filters skip the sample: a NaN would stay in their state
@@ -835,8 +872,8 @@ public:
 
     /** @brief Clear both filters, the estimate, the held command and the last status. */
     constexpr void reset() {
-        fy_.reset();
-        fu_.reset();
+        inverse_.reset();
+        q_ = damp::array<T, NQ>{};
         d_hat_ = T{0};
         u_prev_ = T{0};
         last_status_ = UpdateStatus::ok;
@@ -850,8 +887,11 @@ private:
         }
     }
 
-    detail::IirDF2<result_type::NFyNum, result_type::NFyDen, T> fy_{};
-    detail::IirDF2<NQn, NQd, T>                                 fu_{};
+    static constexpr size_t NQ = NQd - 1; ///< Q's first-order sections
+
+    detail::IirDF2<NAn, NBn, T>                                 inverse_{};     ///< Pn⁻¹ = An/Bn on the measurement
+    damp::array<T, NQ>                                          q_{};           ///< Each of Q's sections' state, the last one d̂ before its clamp
+    T                                                           q_step_{T{0}};  ///< 1 − p, each section's step
     T                                                           d_hat_{T{0}};
     T                                                           u_prev_{T{0}};
     design::DOBLimits<T>                                        limits_{};
