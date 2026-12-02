@@ -205,7 +205,7 @@ TEST_CASE("unconstrained MPC with a DARE terminal weight reproduces the LQR law"
     const Matrix Q{{1.0, 0.0}, {0.0, 0.1}};
     const Matrix R{{0.5}};
 
-    const auto lqr = design::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
+    const auto lqr = design::detail::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
     REQUIRE(lqr.success);
 
     design::MPCWeights<1, 2> weights{};
@@ -1401,7 +1401,7 @@ TEST_CASE("horizon advisor falls back to the settling-time overload on integrati
 TEST_CASE("to_ss of the LQR-equivalent design is the LQR gain on x and no memory of u_prev") {
     const Matrix Q{{1.0, 0.0}, {0.0, 0.1}};
     const Matrix R{{0.5}};
-    const auto   lqr = design::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
+    const auto   lqr = design::detail::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
     REQUIRE(lqr.success);
 
     design::MPCWeights<1, 2> weights{};

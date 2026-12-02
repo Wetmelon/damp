@@ -21,6 +21,7 @@
 using namespace damp;
 using damp::test::runtime_nan;
 using namespace damp::design;
+using namespace damp::design::detail; // place_jordan, JordanBlock: the placement kernels
 using damp::complex;
 
 namespace {

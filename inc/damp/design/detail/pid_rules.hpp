@@ -730,7 +730,7 @@ template<typename T>
 /**
  * @brief The PI (two poles) or PID (three) that places s-plane poles on a first-order plant sampled at Ts
  *
- * The poles are s-plane poles, mapped to z = e^{s·Ts} as place(sys, poles, Ts) maps them. The
+ * The poles are s-plane poles, mapped to z = e^{s·Ts} as design::state_feedback(plant, Ts, Poles{…}) maps them. The
  * plant b₀/(a₁ s + a₀) is ZOH-discretized to G(z) = b/(z − a), a = e^{−x}, x = a₀Ts/a₁,
  * b = (b₀Ts/a₁)(1 − e^{−x})/x (evaluated without cancellation at small x, and b = b₀Ts/a₁ for an
  * integrator). The gains are matched against the runtime's own sampled law, the backward-Euler

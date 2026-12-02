@@ -162,7 +162,7 @@ template<size_t NX, size_t NY, typename T>
  *
  * The predictor error e[k+1] = (A − L C) e[k] is placed by the dual of state-feedback placement:
  * eig(A − L C) = eig(Aᵀ − Cᵀ Lᵀ), so Lᵀ is a state-feedback gain for (Aᵀ, Cᵀ), placed by the robust
- * Kautsky–Nichols–Van Dooren routine (design::place's place_gain). Multi-output (NY ≤ NX) for
+ * Kautsky–Nichols–Van Dooren routine (design::detail::place_gain). Multi-output (NY ≤ NX) for
  * free; the spectrum is assigned exactly and the eigenvector conditioning minimized. Complex
  * poles come as adjacent conjugate pairs, and the spectrum must be non-defective.
  *
@@ -391,7 +391,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * The model is the one the Kalman design and the placed filter are on (placed_filter_model): the
  * plant, its delay states, then the disturbance's, and @p M one row per state of it. The gain is
- * checked by design::place's given_gain_on on the dual, (Aᵀ, (C·A)ᵀ, Mᵀ): every entry finite, and
+ * checked by design::detail::given_gain_on on the dual, (Aᵀ, (C·A)ᵀ, Mᵀ): every entry finite, and
  * the error dynamics of the current form, (I − M·C)·A, Schur stable on the whole model, the delay
  * states and the disturbance's included. Their eigenvalues are the result's error poles.
  *

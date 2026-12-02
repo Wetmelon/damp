@@ -49,7 +49,7 @@ struct CtmsPendulum {
 
 TEST_CASE("discrete_lqr scalar gain matches hand solution") {
     //! A=1,B=1,Q=1,R=1: DARE gives S²−S−1=0 → S=φ=1.618…, K=S/(1+S)=0.618…
-    const auto res = design::discrete_lqr(
+    const auto res = design::detail::discrete_lqr(
         Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}
     );
 
@@ -68,7 +68,7 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
     );
     REQUIRE(res.success);
     //! The bare gain of the same weights: the law's K, so its commands are the ones an LQR of an LQRResult gave.
-    const design::LQRResult<2, 1> gain = design::discrete_lqr(
+    const design::LQRResult<2, 1> gain = design::detail::discrete_lqr(
         Matrix{{1.0, 0.1}, {0.0, 1.0}}, Matrix{{0.0}, {0.1}},
         Matrix{{1.0, 0.0}, {0.0, 1.0}}, Matrix{{1.0}}
     );
@@ -228,7 +228,7 @@ TEST_CASE("LQRResult::to_ss closed around the plant has the design's poles") {
 }
 
 TEST_CASE("LQRResult::as<float>() round-trips every field") {
-    const auto res_d = design::discrete_lqr(
+    const auto res_d = design::detail::discrete_lqr(
         Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{1.0}}
     );
     const auto res_f = res_d.as<float>();
@@ -304,7 +304,7 @@ TEST_CASE("design::state_feedback on a continuous plant with Ts discretizes the 
     //! otherwise the cost discretization is a silent no-op.
     StateSpace<2, 1, 2, double, 2, 2> sys_c{A, B, Matrix<2, 2>::identity()};
     const auto                        sys_d = *discretize(sys_c, Ts, DiscretizationMethod::ZOH);
-    const auto                        naive = design::discrete_lqr(sys_d.A, sys_d.B, Q, R);
+    const auto                        naive = design::detail::discrete_lqr(sys_d.A, sys_d.B, Q, R);
     REQUIRE(naive.success);
     CHECK(std::abs(proper.K(0, 0) - naive.K(0, 0)) > 1e-4);
 }
@@ -322,7 +322,7 @@ TEST_CASE("continuous_lqr reproduces the CTMS inverted-pendulum gain") {
     };
     const Matrix R{{1.0}};
 
-    const auto res = design::continuous_lqr(sys.A, sys.B, Q, R);
+    const auto res = design::detail::continuous_lqr(sys.A, sys.B, Q, R);
     REQUIRE(res.success);
 
     // MATLAB®'s K = lqr(A,B,Q,R) for this problem: [-70.7107 -37.8345 105.5298 20.9238].
@@ -350,7 +350,7 @@ TEST_CASE("matlab::lqr alias returns the same gain as continuous_lqr") {
     const Matrix R{{1.0}};
 
     const auto via_matlab = matlab::lqr(sys.A, sys.B, Q, R);
-    const auto via_design = design::continuous_lqr(sys.A, sys.B, Q, R);
+    const auto via_design = design::detail::continuous_lqr(sys.A, sys.B, Q, R);
     REQUIRE(via_matlab.success);
     CHECK(via_matlab.status == via_design.status);
     for (size_t j = 0; j < 4; ++j) {
@@ -364,7 +364,7 @@ TEST_CASE("matlab::dlqr and matlab::lqrd forward to the core names") {
     const Matrix Q{{1.0}};
     const Matrix R{{1.0}};
 
-    const auto via_long = design::discrete_lqr(A, B, Q, R);
+    const auto via_long = design::detail::discrete_lqr(A, B, Q, R);
     const auto via_dlqr = matlab::dlqr(A, B, Q, R);
     REQUIRE(via_long.success);
     REQUIRE(via_dlqr.success);
@@ -395,14 +395,14 @@ TEST_CASE("matlab::dlqr and matlab::lqrd forward to the core names") {
 TEST_SUITE("Design: Compile-Time LQR with Cross-Term N") {
     TEST_CASE("design::discrete_lqr with cross-term N at compile time") {
         // Use constexpr to ensure compile-time evaluation
-        constexpr auto result_no_N = design::discrete_lqr(
+        constexpr auto result_no_N = design::detail::discrete_lqr(
             Matrix{{1.0}},
             Matrix{{1.0}},
             Matrix{{1.0}},
             Matrix{{1.0}}
         );
 
-        constexpr auto result_with_N = design::discrete_lqr(
+        constexpr auto result_with_N = design::detail::discrete_lqr(
             Matrix{{1.0}},
             Matrix{{1.0}},
             Matrix{{1.0}},
@@ -424,7 +424,7 @@ TEST_SUITE("Design: Compile-Time LQR with Cross-Term N") {
 }
 
 TEST_CASE("LQRResult::as compile-time float round-trip") {
-    constexpr auto lqr_d = design::discrete_lqr(
+    constexpr auto lqr_d = design::detail::discrete_lqr(
         Matrix{{1.0}},
         Matrix{{1.0}},
         Matrix{{1.0}},
@@ -442,7 +442,7 @@ TEST_CASE("design::discrete_lqr matches scipy/control golden data") {
     constexpr Matrix Q{{1.0, 0.0}, {0.0, 1.0}};
     constexpr Matrix R{{1.0}};
 
-    constexpr auto result = design::discrete_lqr(A, B, Q, R);
+    constexpr auto result = design::detail::discrete_lqr(A, B, Q, R);
     static_assert(result.success);
 
     CHECK(doctest::Approx(result.K(0, 0)).epsilon(1e-6) == 0.4156588386070948);
@@ -508,7 +508,7 @@ TEST_CASE("LQR from a continuous result: refused when constant-evaluated, zero g
 TEST_SUITE("design::state_feedback dispatch table") {
     TEST_CASE("sys.Ts = 0, no Ts: CARE, same as continuous_lqr") {
         const auto res = design::state_feedback(kDiPlant, kDiW);
-        const auto ref = design::continuous_lqr(kDiA, kDiB, kDiW.Q, kDiW.R);
+        const auto ref = design::detail::continuous_lqr(kDiA, kDiB, kDiW.Q, kDiW.R);
         REQUIRE(res.success);
         CHECK(res.status == design::DesignStatus::ok);
         CHECK(res.Ts == 0.0);
@@ -528,7 +528,7 @@ TEST_SUITE("design::state_feedback dispatch table") {
 
     TEST_CASE("sys.Ts > 0, no Ts: DARE on the plant as given, same as discrete_lqr") {
         const auto res = design::state_feedback(kDiDiscrete, kDiW);
-        const auto ref = design::discrete_lqr(kDiDiscrete.A, kDiDiscrete.B, kDiW.Q, kDiW.R);
+        const auto ref = design::detail::discrete_lqr(kDiDiscrete.A, kDiDiscrete.B, kDiW.Q, kDiW.R);
         REQUIRE(res.success);
         CHECK(res.Ts == 0.1);
         CHECK(res.K(0, 0) == doctest::Approx(ref.K(0, 0)));
@@ -571,14 +571,14 @@ TEST_SUITE("design::state_feedback dispatch table") {
         //! The mode at 1.5 is unstable and B cannot reach it.
         const Matrix A{{1.5, 0.0}, {0.0, 0.5}};
         const Matrix B{{0.0}, {1.0}};
-        const auto   res = design::discrete_lqr(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}});
+        const auto   res = design::detail::discrete_lqr(A, B, Matrix<2, 2>::identity(), Matrix{{1.0}});
         CHECK_FALSE(res.success);
         CHECK(res.status == design::DesignStatus::not_stabilizable);
     }
 
     TEST_CASE("R not positive definite in CARE says bad_weights") {
         for (const double r : {0.0, -1.0}) {
-            const auto res = design::continuous_lqr(kDiA, kDiB, Matrix<2, 2>::identity(), Matrix<1, 1>{{r}});
+            const auto res = design::detail::continuous_lqr(kDiA, kDiB, Matrix<2, 2>::identity(), Matrix<1, 1>{{r}});
             CHECK_FALSE(res.success);
             CHECK(res.status == design::DesignStatus::bad_weights);
         }

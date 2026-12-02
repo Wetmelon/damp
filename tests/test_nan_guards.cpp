@@ -470,10 +470,10 @@ TEST_SUITE("NaN guards") {
             .C = {{1.0, 0.0}},
             .Ts = 0.1,
         };
-        const damp::array<design::JordanBlock<double>, 1> blocks{{{{0.5, 0.0}, 2}}};
-        CHECK(design::place_jordan(sys, blocks, design::JordanOptions<double>{.alpha = runtime_nan<double>()}).status == DesignStatus::bad_weights);
-        CHECK(design::place_jordan(sys, blocks, design::JordanOptions<double>{.alpha = runtime_inf<double>()}).status == DesignStatus::bad_weights);
-        CHECK(design::place_jordan(sys, blocks).success);
+        const damp::array<design::detail::JordanBlock<double>, 1> blocks{{{{0.5, 0.0}, 2}}};
+        CHECK(design::detail::place_jordan(sys, blocks, design::detail::JordanOptions<double>{.alpha = runtime_nan<double>()}).status == DesignStatus::bad_weights);
+        CHECK(design::detail::place_jordan(sys, blocks, design::detail::JordanOptions<double>{.alpha = runtime_inf<double>()}).status == DesignStatus::bad_weights);
+        CHECK(design::detail::place_jordan(sys, blocks).success);
     }
 
     TEST_CASE("branch-and-bound floor passes a NaN through instead of casting it") {
@@ -1016,15 +1016,15 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("designs and conversions refuse a plant with no time domain", T, float, double) {
         using C = damp::complex<T>;
-        StateSpace<2, 1, 1, T>                       plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
-        const damp::array<C, 2>                      poles{C{T{-4}, T{0}}, C{T{-5}, T{0}}};
-        const damp::array<design::JordanBlock<T>, 1> blocks{{{{T{-4}, T{0}}, 2}}};
-        const design::LQRWeights                     weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
-        const T                                      ts{static_cast<T>(0.01)};
+        StateSpace<2, 1, 1, T>                               plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
+        const damp::array<C, 2>                              poles{C{T{-4}, T{0}}, C{T{-5}, T{0}}};
+        const damp::array<design::detail::JordanBlock<T>, 1> blocks{{{{T{-4}, T{0}}, 2}}};
+        const design::LQRWeights                             weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
+        const T                                              ts{static_cast<T>(0.01)};
         REQUIRE(design::to_coeffs(plant, ts).success);
         REQUIRE(design::state_feedback(plant, weights).success);
-        REQUIRE(design::place(plant, poles).success);
-        REQUIRE(design::place_jordan(plant, blocks).success);
+        REQUIRE(design::detail::place(plant, poles).success);
+        REQUIRE(design::detail::place_jordan(plant, blocks).success);
         REQUIRE(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
         REQUIRE(design::balanced_realization(plant).success);
         REQUIRE(design::detail::residualize_states<1>(plant).has_value());
@@ -1034,8 +1034,8 @@ TEST_SUITE("NaN guards") {
             plant.Ts = bad;
             CHECK(design::to_coeffs(plant, ts).status == DesignStatus::invalid_sample_time);
             CHECK(design::state_feedback(plant, weights).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place(plant, poles).status == DesignStatus::invalid_sample_time);
-            CHECK(design::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
+            CHECK(design::detail::place(plant, poles).status == DesignStatus::invalid_sample_time);
+            CHECK(design::detail::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
             CHECK(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
             CHECK(design::balanced_realization(plant).status == DesignStatus::invalid_sample_time);
             CHECK_FALSE(design::detail::residualize_states<1>(plant).has_value());
