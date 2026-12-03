@@ -107,6 +107,10 @@ local plot_outputs = {
         'plots/control/pendulum_upright.html',
         'plots/control/pendulum_held.html',
     },
+    workflow_end_to_end_sil = {
+        'plots/control/workflow_end_to_end_step.html',
+        'plots/control/workflow_end_to_end_loop.html',
+    },
     foc_sil = {
         'plots/motor/foc_current_loop.html',
         'plots/motor/foc_id_iq.html',

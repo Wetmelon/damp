@@ -5,10 +5,12 @@
 
 /**
  * @file workflow_end_to_end_sketch.cpp
- * @brief Workflow e2e — flashable float runtime smoke (after host design)
+ * @brief Linearize → LQGI → deploy — flashable sketch (Design Is Deploy)
  *
- * Full linearize + LQGI synthesis is host-side (workflow_end_to_end_sil.cpp).
- * Sketch shows the per-tick shape once gains are baked.
+ * Host: examples toolchain. Target: copy this file + workflow_end_to_end_controller.hpp; replace
+ * the angle read and the command write.
+ *
+ * Closed-loop SIL: workflow_end_to_end_sil.cpp (same controller header, same law).
  */
 
 #include "damp/control.hpp"
@@ -28,20 +30,28 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-// On target: constinit from design artifacts.as<float>() after offline/host design.
-// Smoke: PR only with a fixed design (LQGI runtime needs host synthesis).
-static constexpr auto                kPr = design::pr({.Kp = 0.0, .Ki = 10.0, .w0 = 2.0 * damp::numbers::pi_v<double>, .wc = 6.0}, kTs);
-static constinit PRController<float> pr{kPr.as<float>()};
-static float                         y = 0.25f;
-static float                         reference = 0.5f;
+// The design's LQGI in float: its gains, filter, integrator and limit constants of the type,
+// folded into the tick (::Tunable holds them as members, which set_gains and set_limits retune)
+static constinit Law<kLqgi, float> law;
+
+// Where the angle should be [rad] (a command from a host, a trajectory)
+static constexpr float reference = 0.5f;
+
+// Mock I/O (replace on hardware)
+static float read_angle() {
+    return 0.0f;
+}
+
+static void write_command(float /*u*/) {
+    // Map the command to the actuator on target
+}
 
 void setup() {
     pinMode(5, OUTPUT);
 }
 
 void loop() {
-    const float u = pr.step(reference - y);
-    y += 0.01f * u; // mock
+    write_command(law.step(ColVec{reference}, ColVec{read_angle()})(0));
     delay(static_cast<int>(kTs * 1000.0));
 }
 

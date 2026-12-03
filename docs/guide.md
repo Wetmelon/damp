@@ -220,7 +220,7 @@ PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `
 | Enforce input or output limits               | `InputLimits` among any law's design options (it clamps, and its memory holds against the clamp); `design::mpc` with `OutputLimits` / `StateLimits` for outputs and states; `back_calculate` after a clamp outside the law | [`examples/control/heater_ofmpc/`](../examples/control/heater_ofmpc/), [`heater_lqg/`](../examples/control/heater_lqg/) |
 | A SISO loop with a PID                       | `design::pid(model, Ts, rule)` → `PIDController`                  | [`examples/control/pid/`](../examples/control/pid/)                                                   |
 | A nonlinear plant                            | `Dynamics` / `Measurement`, `design::linearize`, EKF/UKF          | [`examples/control/cart_pole/`](../examples/control/cart_pole/) SIL; [`pendulum/`](../examples/control/pendulum/) linearizes again at start-up |
-| Frequency response, Bode, margins            | `workbench.hpp`                                                   | [`examples/control/workflow_end_to_end/`](../examples/control/workflow_end_to_end/)                   |
+| Frequency response, Bode, margins            | `workbench.hpp`: `analysis::loop_response`, `analysis::disk_margin` on the loop closed from a design's `to_ss()` | [`examples/control/workflow_end_to_end/`](../examples/control/workflow_end_to_end/)                   |
 
 Copy an example folder. SIL calls the same tick as the sketch.
 
