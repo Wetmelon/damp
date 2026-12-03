@@ -40,6 +40,8 @@ enum class OffSlot : uint8_t {
     integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
     integrator_step,       ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
     tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
+    tracking_share,        ///< StateFeedbackCore's back-calculation share, min(Ts/T_t, 1) (NI = 0, or a constant of the type on a `constexpr` design's Law)
+    demand_gains,          ///< StateFeedbackCore's DemandGains (a design without a DemandLimit, or a constant of the type on a `constexpr` design's Law)
     design_tracking_time,  ///< StateFeedbackResult::tracking_time (NI = 0)
     held_outputs,          ///< MPC's map from the reference to the target's outputs (every output held: r is the QP's reference; none for a regulator)
     mpc_target,            ///< MPC's steady-state target (a regulator without a disturbance: x = 0, u = 0)

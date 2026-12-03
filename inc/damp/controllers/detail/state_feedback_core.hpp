@@ -277,21 +277,24 @@ struct StateFeedbackCore {
     using IntegralLim = detail::maybe<(NI > 0 && Store::integral_limited && kLimitsHeld), Bounds<NI, T>, detail::OffSlot::integral_lim>;          ///< The box on the integrators, where held as a member
     using InputLim = detail::maybe<Store::input_limited && kLimitsHeld, Bounds<NU, T>, detail::OffSlot::input_limit>;                             ///< The box on u, where held as a member
     using TrackingTime = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_time>;                                          ///< The tracking time, where held: a constant of the type on a `constexpr` design's Law
+    using TrackingShare = detail::maybe<(NI > 0 && !Store::constant), T, detail::OffSlot::tracking_share>;                                        ///< The back-calculation share min(Ts/T_t, 1), held beside the tracking time
     using HeldMeasured = detail::maybe<(kEstimated && NMD > 0), ColVec<NMD, T>, detail::OffSlot::held_measured>;
-    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>; ///< The move limit, where held as a member
-    using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;          ///< The base of the move limit where no record keeps it
-    using Demand = Store::template Demand<NX + NI, T>;                                                               ///< The demand limit as the store holds it: a member, or constants of the type
+    using RateLim = detail::maybe<(NDU > 0 && kLimitsHeld), detail::RateLimit<NDU, T>, detail::OffSlot::input_rate>;     ///< The move limit, where held as a member
+    using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;              ///< The base of the move limit where no record keeps it
+    using Demand = Store::template Demand<NX + NI, T>;                                                                   ///< The demand limit as the store holds it: a member, or constants of the type
+    using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::OffSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>; ///< What limits() returns and set_limits() takes
 
-    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]
+    [[no_unique_address]] KStore K{}; ///< Gain on [x; xi]: set it with set_gains, which forms what is derived from it (the integrators' unwind, a demand limit's k_s and 1/k_s)
 
     [[no_unique_address]] Est      estimator{}; ///< The filter (none for a measured state)
     [[no_unique_address]] Target   target{};    ///< The steady-state target (NZ > 0, or NMD > 0: under the measured d)
     [[no_unique_address]] Integral integral{};  ///< The integrators (NI > 0)
 
 private:
-    [[no_unique_address]] TrackingTime tracking_time_{}; ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
+    [[no_unique_address]] TrackingTime  tracking_time_{};  ///< [s] The integrators' back-calculation tracking time (NI > 0; 0, the default: conditional integration; up to Ts: the whole excess each tick): tracking_time(), set_gains(res)
+    [[no_unique_address]] TrackingShare tracking_share_{}; ///< min(Ts/T_t, 1), the share of the excess back-calculation takes per tick, formed where T_t or Ts is set (0 at T_t = 0)
 
 public:
     /** @brief No design: not valid(), control returns 0, until a design is assigned or set_gains installs one (set_gains(K) where K is all the law runs on). */
@@ -341,6 +344,7 @@ public:
             if constexpr (NI > 0 && !Store::constant) {
                 integral.step = static_cast<T>(result.integral.step);
                 tracking_time_ = static_cast<T>(result.tracking_time);
+                tracking_share_ = detail::tracking_share(integral.step, tracking_time_);
             }
             if constexpr (NI > 0 && Store::integral_limited && kLimitsHeld) {
                 integral_lim_ = result.limits.integral.template as<T>();
@@ -356,6 +360,7 @@ public:
             }
             if constexpr (!Demand::constant) {
                 demand_lim_ = result.limits.demand.template as<T>();
+                refresh_demand();
             }
             const bool boxes = result.limits.input.valid() && held_rate().valid() && result.limits.integral.valid() && result.limits.disturbance.valid() && held_demand().template valid<NX>()
                             && tracking_time_usable();
@@ -446,20 +451,19 @@ public:
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
-            return anchored_law(r, ref, u_ref);
+            return anchored_law(r, x_ref, u_ref);
         } else if constexpr (NZ > 0) {
-            const auto p = target.equilibrium(r); // on the law's model: each delay state at u_t
-            return reference_law(law_state(), ColVec<NXL, T>(ref + detail::leading<NXL>(p.x)), ColVec<NU, T>(u_ref + p.u));
+            const auto p = target.equilibrium(r); // each delay state at u_t: the input's reference
+            return reference_law(law_x(), ColVec<NX, T>(x_ref + detail::leading<NX>(p.x)), ColVec<NU, T>(u_ref + p.u));
         } else if constexpr (NI > 0 && kEstimated) {
             // y was measured under the input the last predict applied: take its feedthrough out.
-            return integral_law(r, law_state(), ref, u_ref, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
+            return integral_law(r, law_x(), x_ref, u_ref, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
         } else if constexpr (NI > 0) {
-            return integral_law(r, x_, ref, u_ref, x_, ColVec<NI, T>{});
+            return integral_law(r, x_, x_ref, u_ref, x_, ColVec<NI, T>{});
         } else {
             static_cast<void>(r);
-            return reference_law(law_state(), ref, u_ref);
+            return reference_law(law_x(), x_ref, u_ref);
         }
     }
 
@@ -477,22 +481,19 @@ public:
         if (!valid_) {
             return ColVec<NU, T>{}; // a refused design: no command
         }
-        const ColVec<NXL, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
         if constexpr (ND > 0) {
-            target.anchor(estimator, r, detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
-            const ColVec<NXL, T> z = detail::leading<NXL>(estimator.at_command());
-            const ColVec<NU, T>  u = detail::leading<NU>(estimator.anchor_input()) - (K * z);
-            return record(u, limit_demand(u, z));
+            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]
+            return command(estimator.anchor_input(), estimator.state());                                                  // u = u_a − K·(the deviation the command meets), read in place
         } else {
-            const auto           p = target.equilibrium(target_reference(r), d); // on the law's model: each delay state at u_t
-            const ColVec<NXL, T> x_a = ref + detail::leading<NXL>(p.x);
-            const ColVec<NU, T>  u_a = u_ref + p.u;
+            const auto          p = target.equilibrium(target_reference(r), d); // each delay state at u_t: the input's reference
+            const ColVec<NX, T> x_a = x_ref + detail::leading<NX>(p.x);
+            const ColVec<NU, T> u_a = u_ref + p.u;
             if constexpr (NI > 0 && kEstimated) {
-                return integral_law(r, law_state(), x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
+                return integral_law(r, law_x(), x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
             } else if constexpr (NI > 0) {
                 return integral_law(r, x_, x_a, u_a, x_, ColVec<NI, T>{});
             } else {
-                return reference_law(law_state(), x_a, u_a);
+                return reference_law(law_x(), x_a, u_a);
             }
         }
     }
@@ -573,6 +574,7 @@ public:
             }
         } else {
             demand_lim_ = Demand(lim.demand);
+            refresh_demand();
         }
         // Each limit is copied, then moved in: a copy assignment's self-test compares addresses,
         // which g++ cannot evaluate on a `constinit` Law under construction (its constructor sets
@@ -680,6 +682,7 @@ public:
             integral.unwind = UnwindStore(*unwind);
         }
         K = KStore(K_new);
+        refresh_demand();
         valid_ = true;
         return true;
     }
@@ -763,6 +766,7 @@ private:
     [[no_unique_address]] IntegralLim              integral_lim_{};    ///< Limits on the integrators ξ (NI > 0; default unbounded)
     [[no_unique_address]] DisturbanceLim           disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
     [[no_unique_address]] Demand                   demand_lim_{};      ///< A limit on what the outer terms ask of a state (default off; a constant of a `constexpr` design's Law)
+    [[no_unique_address]] HeldDemandGains          demand_gains_{};    ///< What a limit held as a member takes of K: k_s and 1/k_s per input (refresh_demand(); none where the limit is a constant of the type)
     [[no_unique_address]] Record                   applied_{};         ///< The last command and the input back_calculate recorded
     [[no_unique_address]] HeldX                    x_{};               ///< The measured state from the last update (no estimator)
     [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
@@ -930,7 +934,9 @@ private:
             integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
             integral.step = static_cast<T>(result.integral.step);
             tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
+            tracking_share_ = detail::tracking_share(integral.step, tracking_time_);
         }
+        refresh_demand(); // K moved
         if constexpr (kTarget) {
             target = Target(result.target);
         }
@@ -962,53 +968,176 @@ private:
         return detail::leading<NX>(estimator.state_estimate());
     }
 
-    [[nodiscard]] constexpr ColVec<NXL, T> law_state() const {
+    /**
+     * @brief The law's state where it is kept, not copied: the measured state with the law's delay
+     *        states, or the filter's estimate (absolute without a disturbance model), whose first NXL
+     *        entries are the law's model
+     */
+    [[nodiscard]] constexpr const auto& law_x() const {
         if constexpr (kEstimated) {
-            return detail::leading<NXL>(estimator.state_estimate());
+            return estimator.state();
         } else {
             return x_;
         }
     }
 
-    [[nodiscard]] constexpr auto integrators() const {
+    /** @brief ξ where the law has integrators; none to read otherwise. */
+    [[nodiscard]] constexpr const ColVec<NI, T>* integrator_state() const {
         if constexpr (NI > 0) {
-            return integral.xi;
+            return &integral.xi;
         } else {
-            return ColVec<0, T>{};
+            return nullptr;
         }
     }
 
+    /** @brief The share of a clamp's excess back-calculation takes per tick, min(Ts/T_t, 1): the member, or a `constexpr` design's Law's constant. */
+    [[nodiscard]] constexpr T back_calculation_share() const
+        requires(NI > 0)
+    {
+        if constexpr (Store::constant) {
+            return Store::kTrackingShare;
+        } else {
+            return tracking_share_;
+        }
+    }
+
+    /** @brief A demand limit held as a member: what it takes of K, formed again where K or the limit moved (detail::demand_gains). */
+    constexpr void refresh_demand() {
+        if constexpr (!Demand::constant) {
+            demand_gains_ = detail::demand_gains<NXL>(detail::dense_of(K), held_demand());
+        }
+    }
+
+    static constexpr size_t NK = NXL + NI; ///< K's columns: the law's model, then the integrators
+
+    /** @brief The column of K a demand limit's term @p j reads: the plant's states, then the integrators after the delay states. */
+    [[nodiscard]] static constexpr size_t term_column(size_t j) {
+        return (j < NX) ? j : (NXL + (j - NX));
+    }
+
+    /** @brief Every column of K. */
+    static constexpr damp::array<bool, NK> kEveryColumn = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = 0; j < NK; ++j) {
+            c[j] = true;
+        }
+        return c;
+    }();
+
+    /** @brief The columns of a demand limit's terms, which its outer terms are among: every column but the delay states'. */
+    static constexpr damp::array<bool, NK> kTermColumns = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = 0; j < NX + NI; ++j) {
+            c[term_column(j)] = true;
+        }
+        return c;
+    }();
+
+    /** @brief A demand limit that is a constant of the type: the columns of its outer terms (none where it is off), and the others. */
+    static constexpr damp::array<bool, NK> kOuterColumns = [] {
+        damp::array<bool, NK> c{};
+        if constexpr (Demand::constant) {
+            for (size_t j = 0; j < NX + NI && Demand::state < NX; ++j) {
+                c[term_column(j)] = Demand::outer(j);
+            }
+        }
+        return c;
+    }();
+
+    /** @brief The columns kOuterColumns does not take. */
+    static constexpr damp::array<bool, NK> kInnerColumns = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = 0; j < NK; ++j) {
+            c[j] = !kOuterColumns[j];
+        }
+        return c;
+    }();
+
     /**
-     * @brief The law u = u* − K·z with the outer terms' demand on the demand limit's state clamped into
-     *        its box, per input that acts on it; u itself where the demand is inside.
+     * @brief z = [x − x*; ξ], what K multiplies, read in its pieces at K's columns and never built:
+     *        x − x* on the plant's states, x − u* on the delay states (each one's reference is the input
+     *        that holds the point), ξ after
      */
-    [[nodiscard]] constexpr ColVec<NU, T> limit_demand(const ColVec<NU, T>& u, const ColVec<NXL + NI, T>& z) const {
-        const size_t s = demand_lim_.state;
-        if (s >= NX) {
-            return u; // off (none), or not a plant state
-        }
-        ColVec<NU, T> out = u;
-        for (size_t i = 0; i < NU; ++i) {
-            const T k_s = K(i, s);
-            T       outer{0}; // −Σ K_j·z_j over the outer terms: the command they make
-            T       row{0};   // the row's largest gain, for the test on k_s
-            for (size_t j = 0; j < NX + NI; ++j) {
-                const size_t c = (j < NX) ? j : (NXL + (j - NX)); // the integrators sit after the delay states
-                row = damp::max(row, damp::abs(K(i, c)));
-                if (demand_lim_.outer(j)) {
-                    outer -= K(i, c) * z(c);
-                }
-            }
-            if (damp::abs(k_s) <= T{4} * eps<T>() * row) {
-                continue; // this input does not act on s: its gain there is rounding
-            }
-            const T demand = outer / k_s;
-            const T allowed = demand_lim_.lim.saturate(demand);
-            if (allowed != demand) {
-                out(i) += (k_s * allowed) - outer;
+    template<size_t NS>
+    struct Deviation {
+        const ColVec<NS, T>* x{};     ///< The law's state: the plant's, then its delay states (any after them unread)
+        const ColVec<NX, T>* x_ref{}; ///< x*
+        const ColVec<NU, T>* u_ref{}; ///< u*
+        const ColVec<NI, T>* xi{};    ///< ξ (none without integrators)
+
+        /** @brief z's entry @p C. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            if constexpr (C < NX) {
+                return (*x)(C) - (*x_ref)(C);
+            } else if constexpr (C < NXL) {
+                return (*x)(C) - (*u_ref)((C - NX) % NU);
+            } else {
+                return (*xi)(C - NXL);
             }
         }
-        return out;
+    };
+
+    /** @brief The entries of z (@p Z, read in place) at a demand limit held as a member's outer terms, 0 at its other terms: a choice made at run time. */
+    template<typename Z>
+    struct OuterTerms {
+        const Z*      z{};      ///< z
+        const Demand* demand{}; ///< The limit, whose outer terms are the ones read
+
+        /** @brief z's entry @p C where it is an outer term, else 0. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            static_assert(C < NX || C >= NXL, "A delay state is none of a demand limit's terms.");
+            constexpr size_t j = (C < NX) ? C : (NX + (C - NXL));
+            return demand->outer(j) ? static_cast<T>(detail::column_entry<C>(*z)) : T{0};
+        }
+    };
+
+    /**
+     * @brief The command u = u_a − K·z, z read through @p z, then the outer terms' demand on the demand
+     *        limit's state clamped: the command record() takes, and what it asked before that clamp
+     *
+     * Per input, with k_s its gain on the state s the limit asks of: the outer terms make
+     * o = K_outer·z, and ask d = −o/k_s of s; the command moves by k_s·(clamp(d) − d), 0 where d is
+     * inside the box, so that the outer terms ask clamp(d) (k_s·clamp(d) for −o). A design's own
+     * limit is structure on its Law: K splits by its mask into the outer terms' columns and the
+     * others, the two products are the row's terms once, and k_s and 1/k_s are constants of the type,
+     * an input that does not act on s no code at all. A limit held as a member (::Tunable with one,
+     * ::Dense) takes its outer terms at run time, and k_s and 1/k_s from where K or the limit was set
+     * (detail::DemandGains), 0 for an input that does not act. No division and no read of K at an
+     * index the compiler does not know.
+     */
+    template<size_t NA, typename Z>
+    [[nodiscard]] constexpr ColVec<NU, T> command(const ColVec<NA, T>& u_a, const Z& z) {
+        ColVec<NU, T> asked{};
+        ColVec<NU, T> u{};
+        command_rows(asked, u, u_a, z, damp::make_index_sequence<NU>{});
+        return record(asked, u);
+    }
+
+    /** @brief command()'s inputs @p I. */
+    template<size_t NA, typename Z, size_t... I>
+    constexpr void command_rows(ColVec<NU, T>& asked, ColVec<NU, T>& u, const ColVec<NA, T>& u_a, const Z& z, damp::index_sequence<I...> /*inputs*/) const {
+        (command_row<I>(asked, u, u_a(I), z), ...);
+    }
+
+    /** @brief command()'s input @p I, at u_a's @p u_a. */
+    template<size_t I, typename Z>
+    constexpr void command_row(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a, const Z& z) const {
+        if constexpr (!Demand::constant) {
+            const T outer = detail::store_row_times<I, kTermColumns>(K, OuterTerms<Z>{&z, &demand_lim_});
+            asked(I) = u_a - detail::store_row_times<I, kEveryColumn>(K, z);
+            const T demand = -outer * demand_gains_.inv_k_s(I);
+            u(I) = asked(I) + (demand_gains_.k_s(I) * (demand_lim_.lim.saturate(demand) - demand));
+        } else if constexpr (Store::kDemandGains.inv_k_s(I) == T{0}) {
+            asked(I) = u_a - detail::store_row_times<I, kEveryColumn>(K, z); // no limit, or this input does not act on its state
+            u(I) = asked(I);
+        } else {
+            const T outer = detail::store_row_times<I, kOuterColumns>(K, z);
+            asked(I) = u_a - (detail::store_row_times<I, kInnerColumns>(K, z) + outer);
+            const T demand = -outer * Store::kDemandGains.inv_k_s(I);
+            u(I) = asked(I) + (Store::kDemandGains.k_s(I) * (Demand::lim.saturate(demand) - demand));
+        }
     }
 
     /**
@@ -1132,19 +1261,18 @@ private:
         }
     }
 
-    /** @brief u = u* − K·z, z = [x − x*; xi], x and x* on the law's model. */
-    [[nodiscard]] constexpr ColVec<NU, T> reference_law(const ColVec<NXL, T>& x, const ColVec<NXL, T>& x_ref, const ColVec<NU, T>& u_ref) {
-        const ColVec<NXL + NI, T> z = detail::stacked(ColVec<NXL, T>(x - x_ref), integrators());
-        const ColVec<NU, T>       u = u_ref - (K * z);
-        return record(u, limit_demand(u, z));
+    /** @brief u = u* − K·z, z = [x − x*; ξ] (Deviation), x the law's state (@p x, its first NXL entries), x* the plant's @p x_ref, each delay state's reference @p u_ref. */
+    template<size_t NS>
+    [[nodiscard]] constexpr ColVec<NU, T> reference_law(const ColVec<NS, T>& x, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref) {
+        return command(u_ref, Deviation<NS>{&x, &x_ref, &u_ref, integrator_state()});
     }
 
     /** @brief The law, then the integrators' error from @p r and the measurement, with the feedthrough @p fed (Ci·D·u) it carries added back. */
-    template<size_t NMeas>
+    template<size_t NS, size_t NMeas>
     [[nodiscard]] constexpr ColVec<NU, T> integral_law(
         const ColVec<NI, T>&    r,
-        const ColVec<NXL, T>&   x,
-        const ColVec<NXL, T>&   x_ref,
+        const ColVec<NS, T>&    x,
+        const ColVec<NX, T>&    x_ref,
         const ColVec<NU, T>&    u_ref,
         const ColVec<NMeas, T>& meas,
         const ColVec<NI, T>&    fed
@@ -1154,14 +1282,12 @@ private:
         return u;
     }
 
-    /** @brief The estimator anchored on the target for @p r about (x*, u*), then u = u_a − K·(the deviation the command meets). */
-    [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& r, const ColVec<NXL, T>& x_ref, const ColVec<NU, T>& u_ref)
+    /** @brief The estimator anchored on the target for @p r about (x*, u*), then u = u_a − K·(the deviation the command meets), read in the estimator. */
+    [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(ND > 0)
     {
-        target.anchor(estimator, r, detail::on_filter_model<NXE>(x_ref), u_ref);
-        const ColVec<NXL, T> z = detail::leading<NXL>(estimator.at_command());
-        const ColVec<NU, T>  u = estimator.anchor_input() - (K * z);
-        return record(u, limit_demand(u, z));
+        target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref);
+        return command(estimator.anchor_input(), estimator.state());
     }
 
     /**
@@ -1183,23 +1309,47 @@ private:
             excess(j) = (damp::abs(diff) > tol) ? diff : T{0};
         }
         const T h = integrator_step();
-        const T tt = tracking_time();
-        if (tt > T{0}) {
-            const T share = damp::min(h / tt, T{1}); // the whole excess at most: past it, an overshoot
-            integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (share * (integral.unwind * excess)));
+        if (tracking_time() > T{0}) {
+            integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * (integral.unwind * excess)));
         } else {
-            for (size_t i = 0; i < NI; ++i) {
-                bool winds_up = false;
-                for (size_t j = 0; j < NU; ++j) {
-                    winds_up = winds_up || (K(j, NXL + i) * e(i) * excess(j) > T{0});
-                }
-                if (!winds_up) {
-                    integral.xi(i) += h * e(i);
-                }
-            }
+            integrate_unless_winding(e, excess, h, damp::make_index_sequence<NI>{});
         }
         integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls xi in
         integral.e = ColVec<NI, T>{};
+    }
+
+    /** @brief Conditional integration: integrator @p I advances by h·eᵢ unless −K(j, i)·eᵢ points into a clamped input j, K read at indices the compiler knows. */
+    template<size_t... I>
+    constexpr void integrate_unless_winding(const ColVec<NI, T>& e, const ColVec<NU, T>& excess, T h, damp::index_sequence<I...> /*integrators*/) {
+        ((winds_up<I>(e(I), excess, damp::make_index_sequence<NU>{}) ? void() : void(integral.xi(I) += h * e(I))), ...);
+    }
+
+    /** @brief Whether integrator @p I's error @p e_i winds it up against a clamped input: K(j, i)·eᵢ·excessⱼ > 0 for some input j that K couples it to. */
+    template<size_t I, size_t... J>
+    [[nodiscard]] constexpr bool winds_up(T e_i, const ColVec<NU, T>& excess, damp::index_sequence<J...> /*inputs*/) const {
+        return (false || ... || winds_up_through<I, J>(e_i, excess(J)));
+    }
+
+    /** @brief Whether K holds entry (@p J, @p C): a masked store's mask says, a dense one holds every entry. */
+    template<size_t J, size_t C>
+    [[nodiscard]] static constexpr bool gain_held() {
+        if constexpr (detail::is_masked_matrix<KStore>) {
+            return KStore::held(J, C);
+        } else {
+            return true;
+        }
+    }
+
+    /** @brief winds_up's term of input @p J: none where K holds no gain from integrator @p I to it. */
+    template<size_t I, size_t J>
+    [[nodiscard]] constexpr bool winds_up_through(T e_i, T excess_j) const {
+        if constexpr (gain_held<J, NXL + I>()) {
+            return detail::store_entry<J, NXL + I>(K) * e_i * excess_j > T{0};
+        } else {
+            static_cast<void>(e_i);
+            static_cast<void>(excess_j);
+            return false;
+        }
     }
 };
 
