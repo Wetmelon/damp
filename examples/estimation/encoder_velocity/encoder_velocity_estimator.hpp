@@ -5,16 +5,16 @@
 
 /**
  * @file encoder_velocity_estimator.hpp
- * @brief Encoder velocity nameplate + critically-damped PLL observer tick
+ * @brief Encoder velocity — the nameplate and the tracker designs the firmware deploys (single source of truth)
  *
- * Folder layout:
+ * Folder layout (Arduino-style example):
  *
- *   encoder_velocity_estimator.hpp  — this file (dt, PLL observer)
- *   encoder_velocity_sketch.cpp     — thin smoke
- *   encoder_velocity_sil.cpp        — host comparison + plots
- *   encoder_velocity_derivation.md  — plant / estimator notes
+ *   encoder_velocity_estimator.hpp  — this file (nameplate, design::encoder_tracker)
+ *   encoder_velocity_sketch.cpp     — the firmware loop: encoder counts in, the shaft's angle and speed out (float deploy)
+ *   encoder_velocity_sil.cpp        — host SIL: the tracker against differencing, a low-pass and Levant's differentiator
+ *   encoder_velocity_derivation.md  — the motion, the quantization and the estimators
  *
- * SIL also runs LPF, raw FD, and Levant differentiator for teaching comparison.
+ * Copy this header + sketch onto target; replace the encoder read.
  */
 
 #pragma once
@@ -23,43 +23,28 @@
 
 namespace damp::examples_encoder_velocity {
 
-inline constexpr double dt = 1.0 / 8000.0; // 8 kHz current-loop rate [s]
+// Nameplate: a servo's 8 kHz current loop reads the shaft's encoder every tick
+inline constexpr double kTs = 1.0 / 8000.0; // [s]
+
+// A 14-bit absolute encoder, tracked at 1000 rad/s
+inline constexpr double kCountsPerTurn = 16384.0;
+inline constexpr double kBandwidth = 1000.0; // [rad/s]
+
+// The motor's hall sensors instead: 6 states an electrical turn, 7 pole pairs, 42 counts a turn.
+// Coarse counts need a slower loop: 100 rad/s.
+inline constexpr double kHallCountsPerTurn = 42.0;
+inline constexpr double kHallBandwidth = 100.0; // [rad/s]
 
 /**
- * @brief 2nd-order critically-damped PLL position/velocity tracking observer
+ * @brief The encoder PLL on the absolute encoder: kₚ = 2ω_bw, kᵢ = ω_bw², a reading every kTs,
+ *        its position the loop's sub-count estimate (InterpolatePosition)
  *
- * Gains: $`k_p = 2\,\mathrm{bw}`$, $`k_i = 0.25\,k_p^2`$ (repeated pole at $`-\mathrm{bw}`$).
+ * The tracker takes counts and gives counts and counts/s; the firmware scales them to turns or
+ * radians. The design certifies the loop at kTs (ω_bw·kTs = 0.125, stable below 0.83).
  */
-struct PllObserver {
-    double kp;
-    double ki;
-    double pos{0.0};
-    double vel{0.0};
+inline constexpr auto kTracker = design::encoder_tracker({.bandwidth = kBandwidth}, kTs, design::InterpolatePosition{});
 
-    explicit PllObserver(double bw) : kp(2.0 * bw), ki(0.25 * (2.0 * bw) * (2.0 * bw)) {}
-
-    double update(double meas) {
-        pos += dt * vel;
-        const double e = meas - pos;
-        pos += dt * kp * e;
-        vel += dt * ki * e;
-        return vel;
-    }
-};
-
-/**
- * @brief One period: PLL velocity from quantized position [turns]
- */
-inline double estimate_period_pll(PllObserver& pll, double theta_meas) {
-    return pll.update(theta_meas);
-}
-
-/**
- * @brief One period: Levant robust exact differentiator velocity
- */
-template<typename T>
-T estimate_period_levant(RobustExactDifferentiator<T>& red, T theta_meas) {
-    return red.update(theta_meas);
-}
+/** @brief The same tracker on the hall sensors' 42 counts a turn, at 100 rad/s */
+inline constexpr auto kHallTracker = design::encoder_tracker({.bandwidth = kHallBandwidth}, kTs, design::InterpolatePosition{});
 
 } // namespace damp::examples_encoder_velocity

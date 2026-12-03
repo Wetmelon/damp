@@ -5,10 +5,13 @@
 
 /**
  * @file encoder_velocity_sketch.cpp
- * @brief Encoder PLL velocity — thin deploy-shaped smoke
+ * @brief Encoder velocity — flashable sketch (Design Is Deploy)
  *
- * Host comparison plots: encoder_velocity_sil.cpp.
+ * Host: examples toolchain. Target: copy this file + encoder_velocity_estimator.hpp; replace the
+ * encoder read. SIL: encoder_velocity_sil.cpp (same estimator header, same tracker).
  */
+
+#include <cstdint>
 
 #include "damp/control.hpp"
 #include "encoder_velocity_estimator.hpp"
@@ -24,26 +27,29 @@ static void delayMicroseconds(int) {}
 #define loop loop_
 #endif
 
-// 14-bit absolute encoder scenario defaults
-static constexpr double kBw = 1000.0;
+// The design's tracker in float, on the 14-bit absolute encoder
+static constinit EncoderTracker tracker{kTracker.as<float>()};
 
-static PllObserver                       pll{kBw};
-static RobustExactDifferentiator<double> levant{2.0 * 0.25 * (2.0 * 3.141592653589793 * 1.0) * (2.0 * 3.141592653589793 * 1.0), dt};
+static constexpr float Ts = static_cast<float>(kTs);
+static constexpr float rad_per_count = 2.0f * numbers::pi_v<float> / static_cast<float>(kCountsPerTurn);
 
-// Mock quantized position [turns] — replace with encoder counts / cpr (16384 for a 14-bit encoder)
-static double read_encoder_turns() {
-    return 0.0;
+// Mock encoder (replace with the driver's read): the shaft's angle in counts, unwrapped across
+// turns (a PhaseUnwrapper on the 14-bit reading), so a multi-turn axis keeps every count
+static int32_t read_encoder_counts() {
+    return 0;
 }
+
+static float shaft_angle = 0.0f; // [rad], the loop's sub-count estimate, for the position loop
+static float shaft_speed = 0.0f; // [rad/s], for the speed loop
 
 void setup() {}
 
 void loop() {
-    const double th = read_encoder_turns();
-    const double v_pll = estimate_period_pll(pll, th);
-    const double v_lev = estimate_period_levant(levant, th);
-    (void)v_pll;
-    (void)v_lev;
-    delayMicroseconds(static_cast<int>(dt * 1.0e6));
+    tracker.predict(Ts);
+    (void)tracker.update(SplitReal<float>{read_encoder_counts(), 0.0f}, Ts);
+    shaft_angle = tracker.position().value() * rad_per_count;
+    shaft_speed = tracker.omega() * rad_per_count;
+    delayMicroseconds(static_cast<int>(kTs * 1.0e6));
 }
 
 #if !defined(ARDUINO)
