@@ -207,7 +207,7 @@ public:
      * @param design Validated design payload.
      */
     constexpr PRBS(const design::PRBSResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
+        : config_(design.config), inv_clock_(inverse_clock(design.config)), Ts_(design.Ts), valid_(design.success && damp::finite_positive(design.Ts)) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -228,7 +228,7 @@ public:
         // in range for any t (a raw floor(t/clock) can exceed SIZE_MAX).
         const T      tc = damp::max(t, T{0});
         const size_t period = period_bits();
-        const T      chip_pos = damp::fmod(damp::floor(tc / config_.clock_period_s), static_cast<T>(period));
+        const T      chip_pos = damp::fmod(damp::floor(tc * inv_clock_), static_cast<T>(period)); // t/clock_period, by 1/clock_period formed at construction
         auto         chips = static_cast<size_t>(chip_pos);
         if (chips >= period) {
             chips = 0; // fmod round-off at the period boundary
@@ -316,6 +316,14 @@ public:
     }
 
 private:
+    /** @brief 1/clock_period_s of @p config, formed once for step(t): 0 for a configuration that is not valid (step(t) then returns 0) or a clock too short to invert. */
+    [[nodiscard]] static constexpr T inverse_clock(const design::PRBSConfig<T>& config) {
+        if (!config.valid()) {
+            return T{0};
+        }
+        return detail::invertible(config.clock_period_s) ? (T{1} / config.clock_period_s) : T{0};
+    }
+
     [[nodiscard]] constexpr uint32_t seeded_state() const {
         const uint32_t mask = detail::prbs_bit_mask(config_.lfsr_order);
         const uint32_t seeded = config_.seed & mask;
@@ -330,6 +338,7 @@ private:
     }
 
     design::PRBSConfig<T> config_{};
+    T                     inv_clock_{inverse_clock(design::PRBSConfig<T>{})}; ///< 1/clock_period_s, formed at construction
     T                     Ts_{T{0}};
     T                     elapsed_chip_time_{T{0}};
     size_t                chips_generated_{0};

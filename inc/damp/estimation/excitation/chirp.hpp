@@ -134,7 +134,9 @@ chirp(const ChirpConfig<T>& config, T Ts = T{0}) {
  *
  * Generates a bounded-time sinusoid with either linear or logarithmic
  * instantaneous frequency sweep. Supports absolute-time evaluation (`step(t)`)
- * and internal-sample-clock evaluation (`step()`).
+ * and internal-sample-clock evaluation (`step()`). The sweep's coefficients (its rate, f₁/f₀ and
+ * the log sweep's β) are formed from the design when the generator is built: a sample divides by
+ * nothing.
  *
  * @tparam T Scalar type.
  */
@@ -154,9 +156,12 @@ public:
      * @param design Validated design payload.
      */
     constexpr Chirp(const design::ChirpResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), Ts_(design.Ts), valid_(design.success) {
+        : amplitude_(design.config.amplitude), duration_(design.config.duration_s), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        }
+        if (valid_) {
+            sweep(design.config);
         }
     }
 
@@ -171,10 +176,8 @@ public:
         }
 
         const T tc = damp::max(t, T{0});
-        const T phase = (config_.mode == design::ChirpMode::Linear)
-                          ? linear_phase(tc)
-                          : log_phase(tc);
-        return config_.amplitude * damp::sin(phase);
+        const T phase = log_ ? (rate_ * (damp::exp(curve_ * tc) - T{1})) : (tc * (rate_ + (curve_ * tc)));
+        return amplitude_ * damp::sin(phase);
     }
 
     /**
@@ -198,7 +201,7 @@ public:
         if (!valid_) {
             return true;
         }
-        return t >= config_.duration_s;
+        return t >= duration_;
     }
 
     /**
@@ -225,29 +228,40 @@ public:
     }
 
 private:
-    [[nodiscard]] constexpr T linear_phase(T t) const {
-        const T k = (config_.f_end_hz - config_.f_start_hz) / config_.duration_s;
-        const T phase_cycles = (config_.f_start_hz * t) + (static_cast<T>(0.5) * k * t * t);
-        return T{2} * damp::numbers::pi_v<T> * phase_cycles;
-    }
-
-    [[nodiscard]] constexpr T log_phase(T t) const {
-        // f(t) = f0·e^{βt}, β = ln(f1/f0)/T  ⇒  φ(t) = 2π·f0·(e^{βt} − 1)/β.
-        // Test the dimensionless ln(f1/f0) (not β, which carries 1/s): when it is
-        // within round-off of 0 the sweep is a constant tone.
-        const T log_ratio = damp::log(config_.f_end_hz / config_.f_start_hz);
-        if (damp::abs(log_ratio) <= eps<T>()) {
-            return T{2} * damp::numbers::pi_v<T> * config_.f_start_hz * t;
+    /**
+     * @brief The phase's coefficients for @p config, formed once
+     *
+     * Linear: φ(t) = 2π(f₀t + ½kt²), k = (f₁ − f₀)/T, held as t·(rate + curve·t) with rate = 2πf₀
+     * and curve = πk. Log: f(t) = f₀e^{βt}, β = ln(f₁/f₀)/T, so φ(t) = 2πf₀(e^{βt} − 1)/β, held as
+     * rate·(e^{curve·t} − 1) with rate = 2πf₀/β and curve = β. The dimensionless ln(f₁/f₀) is tested
+     * (not β, which carries 1/s): within round-off of 0 the sweep is a constant tone, the linear form
+     * with curve = 0.
+     */
+    constexpr void sweep(const design::ChirpConfig<T>& config) {
+        const T two_pi = T{2} * damp::numbers::pi_v<T>;
+        if (config.mode == design::ChirpMode::Linear) {
+            rate_ = two_pi * config.f_start_hz;
+            curve_ = damp::numbers::pi_v<T> * ((config.f_end_hz - config.f_start_hz) / config.duration_s);
+            return;
         }
-        const T beta = log_ratio / config_.duration_s;
-        const T phase_cycles = (config_.f_start_hz / beta) * (damp::exp(beta * t) - T{1});
-        return T{2} * damp::numbers::pi_v<T> * phase_cycles;
+        const T log_ratio = damp::log(config.f_end_hz / config.f_start_hz);
+        if (damp::abs(log_ratio) <= eps<T>()) {
+            rate_ = two_pi * config.f_start_hz;
+            return;
+        }
+        const T beta = log_ratio / config.duration_s;
+        rate_ = two_pi * (config.f_start_hz / beta);
+        curve_ = beta;
+        log_ = true;
     }
 
-    design::ChirpConfig<T> config_{};
-
+    T      amplitude_{T{0}}; ///< The amplitude A
+    T      duration_{T{0}};  ///< [s] The sweep's duration T
+    T      rate_{T{0}};      ///< Linear: 2πf₀ [rad/s]; log: 2πf₀/β [rad]
+    T      curve_{T{0}};     ///< Linear: πk [rad/s²]; log: β [1/s]
     T      Ts_{T{0}};
-    size_t k_{0}; ///< Samples emitted by step()
+    size_t k_{0};       ///< Samples emitted by step()
+    bool   log_{false}; ///< The log sweep's form, rate·(e^{curve·t} − 1)
     bool   valid_{false};
 };
 

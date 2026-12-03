@@ -59,7 +59,8 @@ template<typename T>
  * `MaxN` bounds the buffer at compile time (allocation-free). Default active
  * window is @p MaxN; override at construction or via @ref set_window
  * (clamped to [1, MaxN]). The first N samples are a warm-up (the window fills
- * against an initial zero buffer).
+ * against an initial zero buffer). The window's 1/N is formed when the window is set, so a tick
+ * multiplies the sum by it: no division in the tick.
  *
  * @tparam MaxN Buffer capacity (largest supported window)
  * @tparam T    Scalar type (float or double)
@@ -78,6 +79,7 @@ public:
     /** @brief Set the active window length (clamped to [1, MaxN]) and clear state. */
     constexpr void set_window(size_t window) {
         n_ = damp::clamp(window, size_t{1}, MaxN);
+        inv_n_ = T{1} / static_cast<T>(n_);
         reset();
     }
 
@@ -98,7 +100,7 @@ public:
         } else {
             sum_ += x - old;
         }
-        return sum_ / static_cast<T>(n_);
+        return sum_ * inv_n_;
     }
 
     constexpr void reset() {
@@ -112,7 +114,8 @@ public:
 private:
     damp::array<T, MaxN> buffer_{};
     T                    sum_{T{0}};
-    size_t               n_{MaxN}; ///< active window length
+    T                    inv_n_{T{1} / static_cast<T>(MaxN)}; ///< 1/N, formed when the window is set
+    size_t               n_{MaxN};                            ///< active window length
     size_t               idx_{0};
 };
 } // namespace damp

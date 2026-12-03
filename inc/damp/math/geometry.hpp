@@ -460,7 +460,8 @@ struct Quaternion : public Matrix<4, 1, T> {
         if (n2 <= T{0}) {
             return damp::nullopt;
         }
-        return Quaternion{w() / n2, -x() / n2, -y() / n2, -z() / n2};
+        const T inv_n2 = T{1} / n2; // one division, four uses: kept as one on every compiler
+        return Quaternion{w() * inv_n2, -x() * inv_n2, -y() * inv_n2, -z() * inv_n2};
     }
 
     /** @brief Hamilton product. */
@@ -483,9 +484,13 @@ struct Quaternion : public Matrix<4, 1, T> {
         return Quaternion{w() * scalar, x() * scalar, y() * scalar, z() * scalar};
     }
 
-    /** @brief Divide all components by a scalar. */
+    /**
+     * @brief Divide all components by a scalar: one division, its reciprocal scaling the four
+     *        (clang on 32-bit ARM and GCC at -Os run four divisions for four quotients)
+     */
     [[nodiscard]] constexpr Quaternion operator/(T scalar) const {
-        return Quaternion{w() / scalar, x() / scalar, y() / scalar, z() / scalar};
+        const T inv = T{1} / scalar;
+        return Quaternion{w() * inv, x() * inv, y() * inv, z() * inv};
     }
 
     /** @brief Rotate a 3-vector by this orientation (sandwich q v q̄; assumes a unit quaternion). */

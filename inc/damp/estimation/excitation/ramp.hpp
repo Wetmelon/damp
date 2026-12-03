@@ -131,7 +131,7 @@ public:
      * @param design Validated design payload.
      */
     constexpr Ramp(const design::RampResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), Ts_(design.Ts), valid_(design.success) {
+        : config_(design.config), ramp_s_(design.success ? (damp::abs(design.config.target) / design.config.rate) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -198,20 +198,16 @@ public:
 
     /**
      * @brief Return the ramp-only duration.
-     * @return `abs(target)/rate` for valid configuration.
+     * @return `abs(target)/rate` for valid configuration, formed at construction.
      */
-    [[nodiscard]] constexpr T ramp_duration() const {
-        if (!valid_) {
-            return T{0};
-        }
-        return damp::abs(config_.target) / config_.rate;
-    }
+    [[nodiscard]] constexpr T ramp_duration() const { return ramp_s_; }
 
 private:
     /** @brief Internal time k·Ts (a sample count, not a running sum of Ts). */
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
     design::RampConfig<T> config_{};
+    T                     ramp_s_{T{0}}; ///< [s] |target|/rate, formed at construction (0 for a failed design)
     T                     Ts_{T{0}};
     size_t                k_{0}; ///< Samples emitted by step()
     bool                  valid_{false};

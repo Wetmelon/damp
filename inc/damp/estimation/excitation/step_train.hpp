@@ -130,7 +130,7 @@ public:
      * @param design Validated design payload.
      */
     constexpr StepTrain(const design::StepTrainResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : config_(design.config), Ts_(design.Ts), valid_(design.success) {
+        : config_(design.config), inv_hold_((design.success && detail::invertible(design.config.hold_s)) ? (T{1} / design.config.hold_s) : T{0}), Ts_(design.Ts), valid_(design.success) {
         if (!design.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -151,7 +151,7 @@ public:
             return T{0};
         }
 
-        const auto segment = static_cast<size_t>(damp::floor(tc / config_.hold_s));
+        const auto segment = static_cast<size_t>(damp::floor(tc * inv_hold_)); // t/hold_s, by 1/hold_s formed at construction
         return (segment % 2u == 0u) ? config_.amplitude : -config_.amplitude;
     }
 
@@ -200,6 +200,7 @@ private:
     [[nodiscard]] constexpr T elapsed() const { return static_cast<T>(k_) * Ts_; }
 
     design::StepTrainConfig<T> config_{};
+    T                          inv_hold_{T{0}}; ///< 1/hold_s, formed at construction
     T                          Ts_{T{0}};
     size_t                     k_{0}; ///< Samples emitted by step()
     bool                       valid_{false};

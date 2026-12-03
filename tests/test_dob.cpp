@@ -311,6 +311,26 @@ TEST_SUITE("Classical DOB") {
         CHECK_FALSE(design::detail::classical_dob_from(damp::array<double, 2>{0.0, 1e-13}, damp::array<double, 2>{1.0, -0.9}, Qn, Qd).success);
     }
 
+    TEST_CASE("the inverse filter is held monic: divided through by its leading coefficient once, refused when it cannot be") {
+        constexpr auto f = detail::IirDF2<2, 2, double>::monic({1.0, 0.5}, {4.0, -2.0});
+        static_assert(f.has_value());
+        static_assert(f->den[0] == 1.0 && f->den[1] == -0.5 && f->num[0] == 0.25 && f->num[1] == 0.125);
+        static_assert(!detail::IirDF2<2, 2, double>::monic({1.0, 0.5}, {0.0, 1.0}).has_value());
+        static_assert(!detail::IirDF2<2, 2, float>::monic({1.0f, 0.5f}, {1e-39f, 1.0f}).has_value()); // subnormal: 1/d₀ overflows
+        // The monic filter is the same filter: y[k] = (x[k] − d₁·w[k−1])/d₀ through num, to rounding.
+        auto       g = *f;
+        const auto ref = [](double x, double& w) {
+            const double w0 = (x + 2.0 * w) / 4.0;
+            const double y = (1.0 * w0) + (0.5 * w);
+            w = w0;
+            return y;
+        };
+        double w = 0.0;
+        for (const double x : {1.0, -3.0, 0.25, 7.0, 0.0}) {
+            CHECK(g.step(x) == doctest::Approx(ref(x, w)).epsilon(1e-14));
+        }
+    }
+
     TEST_CASE("classical DOB deploys with static constinit") {
         static constinit ClassicalDOB<1, 2, 1, 2, double> cdob{design::classical_dob(discrete_plant(), {.q_bandwidth = 0.1625})};
         CHECK(cdob.valid());

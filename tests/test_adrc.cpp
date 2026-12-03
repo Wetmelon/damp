@@ -226,6 +226,11 @@ TEST_SUITE("Active Disturbance Rejection Control (ADRC)") {
         ADRCController<1, double> ctrl(bad_b0);
         CHECK_FALSE(ctrl.valid());
         CHECK(ctrl.step(1.0, 0.0) == 0.0);
+
+        //! The tick scales by 1/b₀, formed where b₀ is set: a b₀ too small to invert (subnormal) is
+        //! refused there, by the design and so by set_gains.
+        static_assert(!design::adrc<2>(design::ADRCGains<float>{.wc = 10.0f, .wo = 50.0f, .b0 = 1e-39f}, 1e-3f).success);
+        static_assert(design::adrc<2>(design::ADRCGains<float>{.wc = 10.0f, .wo = 50.0f, .b0 = 1e-30f}, 1e-3f).success);
     }
 
     TEST_CASE("converting ctor preserves gains and ESO state") {

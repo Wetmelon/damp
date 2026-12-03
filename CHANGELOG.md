@@ -34,6 +34,7 @@ and [known limitations](docs/known_limitations.md)).
 - `make` compiles a reference tick of each family with GCC and clang at the optimization levels and for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call, until `make codegen-budget` records the change.
 - Damp forces no inlining, so the compiler's optimization level decides: the filter and LQ ticks get faster at -O2 and smaller at -Os, the ESKF update by about a third, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
 - The ring buffers (FIR, NLMS, moving average, median, delay, repetitive) step their indices with a compare instead of a division, and the PLLs take a fixed-rate `step(…)` at the design's Ts with one division and one square root a tick: a 32-tap FIR on a Cortex-M33 runs 6 instructions a tap, not 10.
+- ADRC and super-twisting `::Tunable` and `::Dense`, the moving average, the classical DOB, RLS, the drift monitor and the excitation generators form each reciprocal where its value is set and refuse one they cannot invert there, so their ticks no longer divide by it, and a quaternion, dq, αβ or complex divided by a scalar divides once: about 14 cycles saved per division removed on a Cortex-M33.
 
 ### Fixed
 

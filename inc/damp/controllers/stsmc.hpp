@@ -466,7 +466,7 @@ public:
             g.k_lin = k_.k_lin;
         }
         if constexpr (kSmoothed) {
-            g.phi = k_.phi;
+            g.phi = k_.layer.phi;
         }
         return g;
     }
@@ -533,13 +533,19 @@ private:
         }
     }
 
-    /** @brief sign(@p s), smoothed inside |s| < φ (damp::smooth_sign); the true sign on a law designed with it. */
+    /**
+     * @brief sign(@p s), smoothed inside |s| < φ (damp::smooth_sign); the true sign on a law designed
+     *        with it, and at φ = 0
+     *
+     * φ was checked and 1/φ formed where the gains were set: the tick scales s by it, no division.
+     */
     [[nodiscard]] constexpr T sign_of(T s) const {
         if constexpr (kSmoothed) {
-            return damp::smooth_sign(s, k_.phi);
-        } else {
-            return static_cast<T>(damp::sgn(s));
+            if (k_.layer.phi > T{0}) {
+                return detail::smooth_sign_scaled(s, k_.layer.inv_phi);
+            }
         }
+        return static_cast<T>(damp::sgn(s));
     }
 
     /** @brief σ = −(λe + ė) on the error @p e, ė its backward difference, 0 on the first tick (no derivative kick). */

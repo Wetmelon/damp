@@ -275,8 +275,8 @@ template<size_t NX, typename T, typename... Opts>
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_sample_time);
     }
     const T    wc = gains.wc;
-    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && damp::finite_positive(damp::abs(gains.b0)) && limits.input.valid()
-                 && limits.input_rate.valid(); // b₀ either sign, not 0
+    const bool ok = damp::finite_positive(wc) && damp::finite_positive(gains.wo) && detail::adrc_inverse_gain(gains.b0).has_value() && limits.input.valid()
+                 && limits.input_rate.valid(); // b₀ either sign, not 0, and 1/b₀ finite
     if (!ok) {
         return detail::refused<ADRCResult<NX, T>>(DesignStatus::invalid_parameter);
     }
@@ -366,7 +366,7 @@ class ADRCController {
     /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>. */
     [[nodiscard]] static constexpr GainSet gains_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (kHeld) {
-            GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .Kp = result.Kp, .Ts = result.Ts};
+            GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .inv_b0 = detail::adrc_inverse_gain(result.gains.b0).value_or(T{0}), .Kp = result.Kp, .Ts = result.Ts};
             if constexpr (NX == 2) {
                 set.Kd = result.Kd;
             }
@@ -380,7 +380,7 @@ class ADRCController {
     /** @brief The gains of @p o, another law's gain set (members, or a `constexpr` design's Law's constants), in this scalar. */
     template<typename G>
     [[nodiscard]] static constexpr GainSet gains_from(const G& o) {
-        GainSet set{.wc = static_cast<T>(o.wc), .wo = static_cast<T>(o.wo), .b0 = static_cast<T>(o.b0), .Kp = static_cast<T>(o.Kp), .Ts = static_cast<T>(o.Ts)};
+        GainSet set{.wc = static_cast<T>(o.wc), .wo = static_cast<T>(o.wo), .b0 = static_cast<T>(o.b0), .inv_b0 = detail::adrc_inverse_gain(static_cast<T>(o.b0)).value_or(T{0}), .Kp = static_cast<T>(o.Kp), .Ts = static_cast<T>(o.Ts)};
         if constexpr (NX == 2) {
             set.Kd = static_cast<T>(o.Kd);
         }
@@ -407,12 +407,12 @@ public:
         : k_(gains_of(result)),
           cmd_(result.limits.input, result.limits.input_rate, result.Ts),
           eso_(observer_of(result)),
-          valid_(result.success && damp::finite_positive(result.Ts) && damp::finite_positive(damp::abs(result.gains.b0)) && Command::admits(result.limits.input, result.limits.input_rate)) {
+          valid_(result.success && damp::finite_positive(result.Ts) && detail::adrc_inverse_gain(result.gains.b0).has_value() && Command::admits(result.limits.input, result.limits.input_rate)) {
         if ((!result.success || !damp::finite_positive(result.Ts)) && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.success ? design::DesignStatus::invalid_sample_time : result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
         if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero or not finite, or a limit that is not a box
+            detail::refuse_failed_design(design::DesignStatus::invalid_parameter); // b₀ zero, not finite or subnormal, or a limit that is not a box
         }
     }
 
@@ -464,7 +464,7 @@ public:
         if constexpr (NX == 2) {
             u0 = u0 - (k_.Kd * z[1]); // a first-order law has no K_d: z[1] is its f̂
         }
-        const T u = cmd_.emit((u0 - z[NX]) / k_.b0); // cancel f̂ = z_{NX+1}; the move's box, then the input's
+        const T u = cmd_.emit((u0 - z[NX]) * k_.inv_b0); // cancel f̂ = z_{NX+1}, over b₀ by its reciprocal; the move's box, then the input's
 
         eso_.back_calculate(u);
         return u;
@@ -531,7 +531,7 @@ public:
      * Recomputes the PD gains and the ESO's maps at sample_time() (design::adrc), and keeps the
      * estimate: a new b₀ moves f̂ by −Δb₀·u, u the input the ESO holds as applied, so the estimate
      * of y⁽ⁿ⁾ = f + b₀u and the next command at the same estimate do not jump. Refused (false,
-     * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero or not finite, or an observer design::eso
+     * nothing changed) for ω_c or ω_o not finite and positive, a b₀ zero, not finite or subnormal, or an observer design::eso
      * refuses at sample_time(). A `constexpr` design's Law<kRes, T>, whose gains and ESO maps are the
      * type's, has no set_gains.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
@@ -592,7 +592,7 @@ public:
     }
 
 private:
-    [[no_unique_address]] GainSet                                 k_{};          ///< ω_c, ω_o, b₀ (the tick divides by b₀), K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>
+    [[no_unique_address]] GainSet                                 k_{};          ///< ω_c, ω_o, b₀ and 1/b₀, K_p, K_d and T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), the command the last step() returned or track() recorded, and the next move's base
     ESO<NX, T, EsoStore>                                          eso_{};        ///< Discrete ESO (Miklosovic–Radke–Gao current estimator)
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< Built from a design it runs; always true, in no storage, on a `constexpr` design's Law and ::Tunable

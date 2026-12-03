@@ -102,6 +102,8 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(design::rls<1>({.memory = -1.0}, kTs).status == DesignStatus::invalid_parameter);
         CHECK(design::rls<1>({.memory = 1.0, .p0 = 0.0}, kTs).status == DesignStatus::invalid_parameter);
         CHECK(design::rls<1>({.memory = kTs / 1000.0}, kTs).status == DesignStatus::invalid_parameter); // λ = e^(−1000) underflows
+        // λ = e^(−95) in float is subnormal, too small to invert: an update scales P by 1/λ, formed where λ is set.
+        static_assert(!design::rls<1>(design::RlsGains<float>{.memory = 1.0f, .p0 = 1e-10f}, 95.0f).success);
         CHECK(design::rls<1>({.memory = 1.0}, kTs, ParameterLimits{.lower = {1.0}, .upper = {0.0}}).status == DesignStatus::invalid_parameter);
 
         const auto refused = design::rls<1>({.memory = -1.0}, kTs);

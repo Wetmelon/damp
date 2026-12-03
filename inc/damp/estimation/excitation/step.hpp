@@ -150,7 +150,7 @@ public:
      * @brief Feed a plant measurement for settle detection.
      *
      * Ignored when `settle_rate_tol <= 0` or before the first sample.
-     * Estimates |dy/dt| ≈ |y − y_prev| / Ts.
+     * Estimates |dy/dt| ≈ |y − y_prev| / Ts, tested as |y − y_prev| ≤ settle_rate_tol·Ts: no division.
      */
     constexpr void observe(T y) {
         if (!valid_ || finished_ || !(config_.settle_rate_tol > T{0}) || !(Ts_ > T{0})) {
@@ -163,13 +163,13 @@ public:
             have_y_prev_ = true;
             return;
         }
-        const T rate = damp::abs(y - y_prev_) / Ts_;
+        const T change = damp::abs(y - y_prev_);
         y_prev_ = y;
         if (time() < config_.min_hold_s) {
             settle_k_ = 0;
             return;
         }
-        if (rate <= config_.settle_rate_tol) {
+        if (change <= config_.settle_rate_tol * Ts_) {
             ++settle_k_;
             if (static_cast<T>(settle_k_) * Ts_ >= config_.settle_confirm_s) {
                 finished_ = true;
