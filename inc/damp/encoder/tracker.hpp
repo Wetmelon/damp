@@ -13,7 +13,7 @@
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
- * static constinit EncoderTracker<float> tracker{kTracker.as<float>()}; // a failed design does not compile
+ * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
  * // each tick: tracker.predict(Ts); on a reading: (void)tracker.update(counts, dt);
  * @endcode
  */
