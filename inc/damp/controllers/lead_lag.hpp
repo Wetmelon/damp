@@ -441,7 +441,7 @@ public:
         valid_ = o.valid_ && Command::admits(o.limits().input.template as<T>(), o.limits().input_rate.template as<T>()) && take(g, static_cast<T>(o.sample_time()));
     }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
@@ -663,7 +663,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, LeadLagController<T, detail::desig
     using Tunable = detail::TunableLaw<Res, LeadLagController<T, detail::design_t<Res>::sections, detail::LeadLagGainSet<T, detail::design_t<Res>::sections, detail::ConstantLeadLagGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = LeadLagController<T, NS>;                                                                                                                                                                 ///< The runtime with members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantLeadLagGains<Res, T>::ok, "Law<kRes, T>: a section of the lead-lag design is outside its domain, or a coefficient overflows at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the lead-lag design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 

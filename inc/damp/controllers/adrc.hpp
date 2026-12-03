@@ -510,7 +510,7 @@ public:
         cmd_.applied(u_sat, u_ff);
     }
 
-    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(). */
+    /** @brief A successful design with a finite b₀ ≠ 0 and a limit that is a box; gates step(), which returns 0 when it is false (default-constructed: no design, which set_gains alone does not install). */
     [[nodiscard]] constexpr bool valid() const { return valid_ && eso_.valid(); }
 
     /** @brief ESO state [ŷ, (ŷ̇,) f̂] — plot these when commissioning. */
@@ -653,7 +653,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::adrc_runtime<Res,
     using Tunable = detail::TunableLaw<Res, typename detail::adrc_runtime<Res, T>::members>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::adrc_runtime<Res, T>::type;                                        ///< The runtime with members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "The design's limits are not boxes: an end is not finite, or a lower one is above its upper one.");
     static_assert(detail::ConstantADRCGains<Res, T>::ok, "Law<kRes, T>: the ADRC design's b0 is zero or not finite, or a PD gain is not finite, in the runtime's scalar");
 

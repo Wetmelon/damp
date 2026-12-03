@@ -617,7 +617,7 @@ public:
     /** @brief [s] The tick's sample period T_s. */
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
-    /** @brief False when built from a design it refuses: step() holds û. */
+    /** @brief False when default-constructed (no design: its T_s and dither are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() holds û. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Back to û₀ (inside the limits as they stand), the dither at phase 0 and the filters cleared. */
@@ -803,7 +803,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, ExtremumSeekingController<T, detai
     using Tunable = detail::TunableLaw<Res, ExtremumSeekingController<T, detail::ESCGainSet<T, detail::ConstantESCGains<Res, T>::structure>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = ExtremumSeekingController<T>;                                                                                                ///< The runtime with members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantESCGains<Res, T>::ok, "Law<kRes, T>: a gain of the extremum-seeking design is outside its domain, or the dither is not resolved at its Ts");
     static_assert(Res.limits.valid(), "Law<kRes, T>: a limit of the extremum-seeking design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 

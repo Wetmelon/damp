@@ -263,7 +263,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::lq_runtime<detail
     using Tunable = detail::TunableLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::masked, detail::MaskedGains<Res, T>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::lq_runtime<detail::design_t<Res>, T>::type;                                                                                                                                ///< The runtime on dense members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts)); // a failed or continuous design does not compile: the error names its status
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>()); // a failed or continuous design does not compile: the error names its status
 
     using detail::ConstantLaw<Res, typename detail::lq_runtime<detail::design_t<Res>, T>::template on_store<typename detail::law_estimators<Res, T>::constant, detail::ConstantGains<Res, T>>>::operator=;
 };

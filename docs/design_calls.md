@@ -41,7 +41,7 @@ u = law.step(r, y);                                                   // the tic
 - Everything else is a trailing option.
 - Each option type names its kind, `using option_kind = design::kind::…;`, and the tags are in [design/options.hpp](../inc/damp/design/options.hpp).
 - Options are recognized by type, at most one of each kind, in any order.
-- An option of a kind the call does not list does not compile, and the error's requirement, `option_of_kinds<the option given, kind::…>`, names the kinds the call takes.
+- An option of a kind the call does not list does not compile. Its first error names the option given and the designs that take it, and the error's requirement, `option_of_kinds<the option given, kind::…>`, names the kinds the call takes.
 - A kind given twice does not compile either, with its own message.
 - A bare integer does not compile, with a message that names `QPIterations{n}` and `InvariantSet<N>{…}`.
 - A delay, `InputDelay` or `OutputDelay`, is an option of the `(plant, kTs, …)` form only, because it is sampled with the plant.
@@ -53,6 +53,7 @@ u = law.step(r, y);                                                   // the tic
 - [design/status.hpp](../inc/damp/design/status.hpp) says what each status means.
 - Most designs return a refused result default-built, its gains zero and its `Ts` 0; some keep what they computed.
 - No runtime runs a refused result: built from one, it does not compile when constant-evaluated (`constinit`, `constexpr`), and at run time `valid()` is false and it sends 0 (an MPC holds its input).
+- A runtime default-constructed is not `valid()` and sends 0 too, until a design is assigned or a `set_gains` installs the whole law (a PID's gains, an LQR's K).
 - Nothing traps at run time.
 
 ### Scalar

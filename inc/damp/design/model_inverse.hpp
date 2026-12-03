@@ -1210,7 +1210,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, typename detail::inverse_runtime<d
     using Tunable = detail::TunableLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template masked<Res>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = detail::inverse_runtime<detail::design_t<Res>, T>::type;                                                     ///< The runtime on dense members: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status)); // a failed design does not compile: the error names its status
+    static_assert(detail::constant_design_runs<Res.success, Res.status>()); // a failed design does not compile: the error names its status
 
     using detail::ConstantLaw<Res, typename detail::inverse_runtime<detail::design_t<Res>, T>::template on_constants<Res>>::operator=;
 };

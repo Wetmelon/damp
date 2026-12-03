@@ -161,16 +161,18 @@ struct NoAppliedRecord {};
  *        @p Checked, always true in no storage and no code
  *
  * The runtime checks its design at run time and keeps the answer: valid() reports it and the tick
- * returns 0 when it is false. A `constexpr` design's Law<kRes, T> and ::Tunable are checked where
- * they are declared, a failed design not compiling, so their flag is the constant true and the
- * tick's test folds away. It reads and assigns as the bool it stands for.
+ * returns 0 when it is false. It starts false: a runtime default-constructed has no design to run
+ * until one is assigned, or a set_gains installs everything it runs on. A `constexpr` design's
+ * Law<kRes, T> and ::Tunable are checked where they are declared, a failed design not compiling,
+ * so their flag is the constant true and the tick's test folds away. It reads and assigns as the
+ * bool it stands for.
  */
 template<bool Checked>
 struct Validity {
-    bool value{true}; ///< Whether the law runs
+    bool value{false}; ///< Whether the law runs
 
     /** @brief The flag at @p runs. */
-    constexpr explicit Validity(bool runs = true) : value(runs) {}
+    constexpr explicit Validity(bool runs = false) : value(runs) {}
 
     /** @brief Set to @p runs. */
     constexpr Validity& operator=(bool runs) {
@@ -186,7 +188,7 @@ struct Validity {
 template<>
 struct Validity<true> {
     /** @brief Checked where the law is declared: nothing to keep. */
-    constexpr explicit Validity(bool /*runs*/ = true) {}
+    constexpr explicit Validity(bool /*runs*/ = false) {}
 
     /** @brief Nothing to set: the design was checked where the law is declared. */
     constexpr Validity& operator=(bool /*runs*/) { return *this; }
@@ -458,19 +460,38 @@ using design_t = damp::remove_cvref_t<decltype(Res)>;
 template<const auto& Res>
 concept constant_design = requires { typename damp::bool_constant<(Res.success || true)>; }; // reads it: a discarded read would pass for any object
 
-/** @brief Whether a design a Law runs on constants succeeded and is discrete. Anything else does not compile, and the error names its status. */
-template<typename Ts>
-[[nodiscard]] consteval bool constant_design_runs(bool success, design::DesignStatus status, Ts sample_time) {
-    if (!success || !(sample_time > Ts{0})) {
-        refuse_failed_design(success ? design::DesignStatus::invalid_sample_time : status);
-    }
-    return true;
-}
-
-/** @brief Whether a design a Law runs on constants succeeded, for a result that refuses a bad Ts itself. A failed one does not compile, and the error names its status. */
-[[nodiscard]] consteval bool constant_design_runs(bool success, design::DesignStatus status) {
-    if (!success) {
-        refuse_failed_design(status);
+/**
+ * @brief Whether a design a Law runs on constants succeeded (@p Success, its @p Status) and, for a
+ *        result with a T_s, is discrete (@p Discrete, T_s > 0): anything else does not compile,
+ *        and the first error names the status and what it means in words.
+ *
+ * Its arguments are template arguments so that each refusal is a static_assert with its own
+ * message: a status read at run time can only be named through the function a refusal calls
+ * (refuse_failed_design), which a compiler reports after a "non-constant condition" error.
+ */
+template<bool Success, design::DesignStatus Status, bool Discrete = true>
+[[nodiscard]] consteval bool constant_design_runs() {
+    using enum design::DesignStatus;
+    if constexpr (Success) {
+        static_assert(Discrete, "Law<kRes, T>: kRes is a continuous design, with no sample time to run at (DesignStatus::invalid_sample_time). Design it at one, design::fn(plant, kTs, ...) on the continuous plant, or on a plant discretized first.");
+    } else if constexpr (Status == not_stabilizable) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_stabilizable: (A, B) cannot be stabilized, or the closed loop failed its stability test.");
+    } else if constexpr (Status == not_detectable) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_detectable: (A, C) cannot be detected, or the model with its disturbance states cannot.");
+    } else if constexpr (Status == not_converged) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_converged: an iteration cap was reached, the Schur form did not split, or a result overflowed the scalar.");
+    } else if constexpr (Status == singular) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::singular: B, R + B'SB or an innovation covariance is rank-deficient, or the target has no unique steady state.");
+    } else if constexpr (Status == bad_weights) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::bad_weights: a weight is not symmetric, Q is not positive semidefinite or R positive definite, an output index is out of range, or a model or noise entry is not finite.");
+    } else if constexpr (Status == not_placeable) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_placeable: pole placement cannot assign the poles given.");
+    } else if constexpr (Status == invalid_sample_time) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
+    } else if constexpr (Status == invalid_parameter) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
+    } else {
+        static_assert(Success, "Law<kRes, T>: kRes failed.");
     }
     return true;
 }
@@ -484,7 +505,7 @@ template<typename Ts>
 template<const auto& Res>
 [[nodiscard]] consteval bool member_law_runs() {
     if constexpr (constant_design<Res>) {
-        return constant_design_runs(Res.success, Res.status);
+        return constant_design_runs<Res.success, Res.status>();
     } else {
         return true;
     }
@@ -500,9 +521,9 @@ template<const auto& Res>
     if constexpr (!constant_design<Res>) {
         return true;
     } else if constexpr (requires { Res.Ts; }) {
-        return constant_design_runs(Res.success, Res.status, Res.Ts);
+        return constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>();
     } else {
-        return constant_design_runs(Res.success, Res.status);
+        return constant_design_runs<Res.success, Res.status>();
     }
 }
 

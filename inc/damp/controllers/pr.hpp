@@ -525,7 +525,7 @@ public:
         valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()), o.harmonics());
     }
 
-    /** @brief False when built from a design it refuses: step() returns 0. */
+    /** @brief False when default-constructed (no design: its T_s and resonators are a design's, so set_gains alone does not make it run) and when built from a design it refuses: step() returns 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
@@ -869,7 +869,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, PRController<T, detail::design_t<R
     using Tunable = detail::TunableLaw<Res, PRController<T, detail::design_t<Res>::resonators, detail::PRGainSet<T, detail::design_t<Res>::resonators, detail::ConstantPRGains<Res, T>::tracking, detail::ConstantPRGains<Res, T>::resonant_limit, detail::ConstantPRGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = PRController<T, NH>;                                                                                                                                                                                                                                                       ///< The runtime with every gain held: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantPRGains<Res, T>::ok, "Law<kRes, T>: a gain of the PR design is outside its domain, or a resonance is at or above Nyquist or a coefficient overflows at its Ts");
     static_assert(Res.limits.valid(), "Law<kRes, T>: a limit of the PR design is not a box (an end NaN or Inf, or a lower end above its upper one), or its resonant limits do not hold 0");
 

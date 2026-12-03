@@ -447,7 +447,7 @@ public:
     /** @brief Current value of the integral state v (the disturbance estimate, −d̂). */
     [[nodiscard]] constexpr T integral_state() const { return v_; }
 
-    /** @brief False when built from a design it refuses: both entry points return 0. */
+    /** @brief False when default-constructed (no design: its T_s is a design's, so set_gains alone does not make it run) and when built from a design it refuses: both entry points return 0. */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /** @brief Clear v, the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */
@@ -615,7 +615,7 @@ struct Law<Res, T> : detail::ConstantLaw<Res, STSMCController<T, detail::Constan
     using Tunable = detail::TunableLaw<Res, STSMCController<T, detail::STSMCGainSet<T, detail::ConstantSTSMCGains<Res, T>::linear, detail::ConstantSTSMCGains<Res, T>::smoothed, detail::ConstantSTSMCGains<Res, T>::siso>>>; ///< The same structure, its values members: set_gains and set_limits within it
     using Dense = STSMCController<T>;                                                                                                                                                                                         ///< The runtime with every gain held: the type of a member a redesign assigns
 
-    static_assert(detail::constant_design_runs(Res.success, Res.status, Res.Ts));
+    static_assert(detail::constant_design_runs<Res.success, Res.status, (Res.Ts > 0)>());
     static_assert(detail::ConstantSTSMCGains<Res, T>::ok, "Law<kRes, T>: a gain of the super-twisting design is outside its domain at its Ts");
     static_assert(Res.limits.input.valid() && Res.limits.input_rate.valid(), "Law<kRes, T>: a limit of the super-twisting design is not a box (an end NaN or Inf, or a lower end above its upper one)");
 

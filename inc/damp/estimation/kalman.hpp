@@ -1216,7 +1216,7 @@ template<const auto& Res, typename T>
 struct ConstantKalman {
     static constexpr bool constant = true;                                                                          ///< The matrices are constants of the type
     static constexpr auto design = Res.template as<T>();                                                            ///< The design, in the runtime's scalar
-    static_assert(constant_design_runs(design.success, design.status, design.sys.Ts));                              // a failed or continuous design does not compile
+    static_assert(constant_design_runs<design.success, design.status, (design.sys.Ts > 0)>());                      // a failed or continuous design does not compile
     static constexpr auto kA = design.sys.A;                                                                        ///< A
     static constexpr auto kB = design.sys.B;                                                                        ///< B
     static constexpr auto kC = design.sys.C;                                                                        ///< C
