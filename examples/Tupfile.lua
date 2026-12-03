@@ -104,9 +104,8 @@ local plot_outputs = {
         'plots/control/heater_ofmpc_preview.html',
     },
     pendulum_sil = {
-        'plots/control/pendulum_sim.html',
-        'plots/control/pendulum_sim_high_q.html',
-        'plots/control/pendulum_phase.html',
+        'plots/control/pendulum_upright.html',
+        'plots/control/pendulum_held.html',
     },
     foc_sil = {
         'plots/motor/foc_current_loop.html',

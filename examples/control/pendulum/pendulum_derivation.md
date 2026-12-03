@@ -1,15 +1,19 @@
-# Simple pendulum (upright LQR) — plant model
+# Simple pendulum (LQR at any angle) — plant model
 
 Teaching notes for [`pendulum_controller.hpp`](pendulum_controller.hpp) /
 [`pendulum_sil.cpp`](pendulum_sil.cpp).
 Read this before forking the sketch. Code numbers must match the equations here.
 
-Design Is Deploy fence: the controller header linearizes about upright, designs
-discrete LQR, and exposes `control_period`. SIL integrates the nonlinear plant
-with the same `controller.step(x)` path.
+Design Is Deploy fence: the controller header holds one nonlinear model, `pendulum_f`, and
+designs an LQR on its linearization at any angle the pendulum can be held: the compiler for
+upright, the MCU at start-up for an angle it learns then. The SIL integrates the same model
+under the sketch's law.
 
-Related full design-is-deploy path (4-state cart–pole): [`../cart_pole/`](../cart_pole/)
-([`cart_pole_derivation.md`](../cart_pole/cart_pole_derivation.md)).
+Related full design-is-deploy path (4-state cart–pole, one equilibrium, encoders and a Kalman
+filter): [`../cart_pole/`](../cart_pole/)
+([`cart_pole_derivation.md`](../cart_pole/cart_pole_derivation.md)). What this folder adds is
+the redesign at start-up: a cart-pole has one equilibrium, upright, while a pendulum has one at
+every angle.
 
 ---
 
@@ -21,7 +25,8 @@ Related full design-is-deploy path (4-state cart–pole): [`../cart_pole/`](../c
 | $`\ell`$ | `L` | $`1.0`$ m | Pivot → bob length |
 | $`m`$ | `m` | $`1.0`$ kg | Point mass at tip |
 | $`b`$ | `b_damp` | $`0.1`$ N·m·s/rad | Viscous damping at the pivot |
-| $`T_s`$ | `Ts` | $`0.01`$ s | Sample period (100 Hz control) |
+| $`\tau_{max}`$ | `torque_max` | $`8`$ N·m | The motor's peak torque |
+| $`T_s`$ | `kTs` | $`0.01`$ s | Sample period (100 Hz control) |
 
 States (column vector $`x`$):
 
@@ -35,37 +40,28 @@ x =
 \end{bmatrix}
 ```
 
-Input $`u`$ — torque about the pivot [N·m].
+Input $`u = \tau`$ — torque about the pivot [N·m].
 
 Angle convention: $`\theta = 0`$ is upright (unstable equilibrium). Positive
-$`\theta`$ is a small tip; gravity pulls the bob *away* from upright for small $`\theta`$.
+$`\theta`$ is a tip; gravity pulls the bob *away* from upright.
 This is the inverted (upright) convention, not hanging-down $`\theta = \pi`$.
 
 Modeling assumptions:
 
 - Point mass at distance $`\ell`$; no separate rod inertia about CoM.
 - Single viscous term $`b\,\dot\theta`$ (pivot damping only).
-- Actuator applies torque $`u`$ directly (no motor dynamics).
+- Actuator applies torque $`u`$ directly (no motor dynamics), limited to $`\pm\tau_{max}`$.
+- The law reads the state $`[\theta, \dot\theta]`$; the SIL gives it the exact state (cart_pole shows encoders and a filter).
 
 ---
 
-## Nonlinear dynamics (SIL plant)
+## Nonlinear dynamics (the one model)
 
-Used in `pendulum_sil.cpp` as `pendulum_f`. From Newton–Euler about
-the pivot (or Lagrange with generalized coordinate $`\theta`$):
-
-```math
-m \ell^2 \ddot\theta = m g \ell \sin\theta - b\,\dot\theta + u
-```
+`pendulum_f` in `pendulum_controller.hpp`: both designs linearize it and the SIL integrates it.
+From Newton–Euler about the pivot (or Lagrange with generalized coordinate $`\theta`$):
 
 ```math
-\ddot\theta
-=
-\frac{g}{\ell}\sin\theta
--
-\frac{b}{m\ell^2}\,\dot\theta
-+
-\frac{1}{m\ell^2}\,u
+m \ell^2 \ddot\theta = m g \ell \sin\theta - b\,\dot\theta + \tau
 ```
 
 First-order form $`\dot x = f(x,u)`$ with $`x = [\theta,\, \dot\theta]^\top`$:
@@ -73,43 +69,33 @@ First-order form $`\dot x = f(x,u)`$ with $`x = [\theta,\, \dot\theta]^\top`$:
 ```math
 \begin{aligned}
 \dot x_1 &= x_2 \\
-\dot x_2 &= \frac{g}{\ell}\sin x_1 - \frac{b}{m\ell^2}\, x_2 + \frac{1}{m\ell^2}\,u
+\dot x_2 &= \frac{g}{\ell}\sin x_1 - \frac{b}{m\ell^2}\, x_2 + \frac{1}{m\ell^2}\,\tau
 \end{aligned}
 ```
-
-(Code: `theta_ddot = (g/L)*sin(theta) - (b_damp/(m*L*L))*theta_dot + (1/(m*L*L))*torque`.)
-
-SIL integrates with RK4 at $`\Delta t = 0.001`$ s; control is the discrete law at
-$`T_s`$ (via `simulate_state_feedback`).
-
-Initial condition in the demo: $`x_0 = [0.5236,\; 0]^\top`$ (~$`30^\circ`$ tip).
 
 ---
 
-## Linearization at upright ($`\theta = 0`$)
+## Operating points
 
-At the origin $`x = 0`$, $`u = 0`$: $`\sin\theta \approx \theta`$. Jacobian matches
-`linearize_upright()`:
+The pendulum is held still at any angle $`\theta_{op}`$ by the torque that cancels gravity there
+($`\ddot\theta = 0`$ at $`\dot\theta = 0`$), `held_at(theta)`:
 
 ```math
-\begin{aligned}
-\ddot\theta
-&=
-\frac{g}{\ell}\,\theta
--
-\frac{b}{m\ell^2}\,\dot\theta
-+
-\frac{1}{m\ell^2}\,u
-\end{aligned}
+\tau_{op} = -m g \ell \sin\theta_{op}
 ```
 
-In matrix form $`\dot x = A x + B u`$:
+At $`\theta_{op} = 0.5`$ rad that is $`\tau_{op} = -4.703`$ N·m, 59 % of the motor's 8 N·m.
+
+## Linearization at $`(\theta_{op}, \tau_{op})`$
+
+`linearized_at(op)` is `design::linearize(pendulum_f, [θ_op, 0], [τ_op])`, central differences
+at compile time for upright and at run time for another angle. It finds
 
 ```math
 A =
 \begin{bmatrix}
 0 & 1 \\
-g/\ell & -b/(m\ell^2)
+(g/\ell)\cos\theta_{op} & -b/(m\ell^2)
 \end{bmatrix}
 ,\qquad
 B =
@@ -119,48 +105,17 @@ B =
 \end{bmatrix}
 ```
 
-With the nameplate numbers:
+with $`x - x_{op}`$ and $`\tau - \tau_{op}`$ as its state and input. $`B`$ is the same at every angle; the
+stiffness $`a_{21} = (g/\ell)\cos\theta_{op}`$ is not:
 
-```math
-A =
-\begin{bmatrix}
-0 & 1 \\
-9.81 & -0.1
-\end{bmatrix}
-,\qquad
-B =
-\begin{bmatrix}
-0 \\
-1
-\end{bmatrix}
-```
+| $`\theta_{op}`$ | $`a_{21}`$ | $`a_{22}`$ | $`b_2`$ |
+| --------------- | ---------- | ---------- | ------- |
+| 0 (upright) | $`9.81`$ | $`-0.1`$ | $`1`$ |
+| 0.5 rad | $`9.81\cos 0.5 = 8.609`$ | $`-0.1`$ | $`1`$ |
 
-```math
-\begin{aligned}
-a_{21}
-&=
-g/\ell = 9.81
-\\
-a_{22}
-&=
--b/(m\ell^2) = -0.1
-\\
-b_2
-&=
-1/(m\ell^2) = 1
-\end{aligned}
-```
+Open-loop $`A`$ has a positive eigenvalue $`\approx +\sqrt{(g/\ell)\cos\theta_{op}}`$ — every held angle is unstable.
 
-Output for design (angle only): $`C = [1\ 0]`$, $`y = \theta`$. LQR uses full state
-feedback, not output feedback.
-
-Open-loop $`A`$ has a positive eigenvalue $`\approx +\sqrt{g/\ell}`$ — upright is unstable.
-
----
-
-## Transfer function (linear SISO)
-
-From the linearized ODE (Laplace, zero IC):
+The transfer function from torque to angle, upright:
 
 ```math
 P(s)
@@ -178,9 +133,9 @@ P(s)
 
 ## Control design (what the controller header does)
 
-1. Continuous plant $`(A,B)`$ as above.
-2. Discrete LQR via `design::state_feedback(sys, Ts, {.Q = Q, .R = R})` (ZOH dynamics + Van Loan cost, then DARE).
-3. Cost weights:
+1. `lqr_at(op)`: the plant `linearized_at(op).to_state_space()`, continuous, and
+   `design::state_feedback(plant, kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost, then the DARE.
+2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |
 | ------------- | ------ | ------ |
@@ -188,16 +143,35 @@ P(s)
 | $`\dot\theta`$ | $`Q_{22} = 10`$ | Rate damping |
 | $`u`$ | $`R = 1`$ | Control effort |
 
-($`Q = 10\,I_2`$.)
+   (`Q = diag(10.0, 10.0)`.) Upright $`K = [19.76,\ 6.84]`$; at 0.5 rad, where gravity's stiffness is 12 % lower, $`K = [17.48,\ 6.52]`$.
 
-4. Law: $`u = -K x`$, the regulator about the origin: `LQR::step(x)` in `control_period`.
-5. Host SIL keeps `double`; flash path: `static constinit Law<lqr_d, float> controller;`, the design's LQR with $`K`$'s nonzeros folded into the tick as constants (`::Tunable` holds them as members, which `set_gains` retunes; a failed design does not compile).
+3. `InputLimits`: the law's command is the torque beyond $`\tau_{op}`$, so its limits are
+   $`[-\tau_{max} - \tau_{op},\ \tau_{max} - \tau_{op}]`$ and the motor's torque stays within $`\pm\tau_{max}`$.
+4. Law: `torque_command(law, op, x)` $`= \tau_{op} + \text{law.step}(x - [\theta_{op}, 0])`$, the
+   LQR $`u = -K(x - x_{op})`$ clamped into its limits, the holding torque added back. Upright it is `law.step(x)`.
+5. Deploy: `static constinit Law<lqr, float>::Dense law{lqr.as<float>()};` — the upright design, made
+   by the compiler (`lqr = lqr_at({})`), on dense members. In `setup()` the sketch reads the angle
+   to hold, designs `lqr_at(held_at(angle))` on the MCU and, if it succeeded, assigns it
+   (`law = redesign.as<float>()`). A design made at start-up has no constants to fold, so it runs
+   as `::Dense`, which takes any design of the same shape.
 
-Host redesign in SIL: same plant, $`Q = 50\,I`$ — stiffer recovery; phase
-portrait compares $`Q=10`$ vs $`Q=50`$. Also prints a redesign about
-$`\theta_{\mathrm{op}} = 0.5`$ rad (not the flash path).
+## SIL
 
-Tuning tip: raise $`Q_{11}`$ for tighter upright recovery; raise $`R`$ if torque saturates.
+The SIL integrates `pendulum_f` with RK4 at 1 ms and ticks the sketch's law and `torque_command` at
+$`T_s`$ through `sim::simulate_sampled`, for 5 s each:
+
+1. **Upright, from a 30° tip**, the compile-time design. The motor's 8 N·m beat gravity's 4.9 N·m
+   there, so the torque saturates for the first ticks and the pendulum never tips further than it
+   started. The slower closed-loop pole, 0.980 a tick (2.0 /s), leaves about 0.3 mrad by 4 s:
+   the band is 1 mrad from 4 s to 5 s.
+2. **Held at 0.5 rad, from upright at rest**, the start-up redesign assigned to the same law. The
+   model's equilibrium is exact there, so the torque comes to $`\tau_{op}`$; the slower pole, 0.981
+   a tick (1.9 /s), leaves about 0.6 mrad of the move by 4 s: the bands are 2 mrad and 0.05 N·m
+   (1 % of the holding torque) from 4 s to 5 s.
+
+Both runs fail when the torque leaves $`\pm\tau_{max}`$.
+
+Tuning tip: raise $`Q_{11}`$ for tighter recovery; raise $`R`$ if the torque saturates.
 
 ---
 
@@ -206,10 +180,9 @@ Tuning tip: raise $`Q_{11}`$ for tighter upright recovery; raise $`R`$ if torque
 | File | Role |
 | ---- | ---- |
 | [`pendulum_derivation.md`](pendulum_derivation.md) | This derivation |
-| [`pendulum_controller.hpp`](pendulum_controller.hpp) | Nameplate + design + tick |
-| [`pendulum_sketch.cpp`](pendulum_sketch.cpp) | Float deploy smoke |
-| [`pendulum_sil.cpp`](pendulum_sil.cpp) | Nonlinear SIL + plots + host redesign |
+| [`pendulum_controller.hpp`](pendulum_controller.hpp) | Nameplate, the model, the design at an operating point, the tick about it |
+| [`pendulum_sketch.cpp`](pendulum_sketch.cpp) | Flashable sketch: the redesign at start-up, the state in, the torque out |
+| [`pendulum_sil.cpp`](pendulum_sil.cpp) | The same model under the sketch's law, upright and held at 0.5 rad, checked and plotted |
 | [`../cart_pole/`](../cart_pole/) | 4-state cart–pole design-is-deploy path |
 
-Host plots: `examples/plots/control/pendulum_sim.html`,
-`pendulum_sim_high_q.html`, `pendulum_phase.html`.
+Host plots: `examples/plots/control/pendulum_upright.html`, `pendulum_held.html`.

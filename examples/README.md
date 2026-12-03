@@ -18,7 +18,7 @@ Task table and MATLAB® / firmware name map: [docs/guide.md](../docs/guide.md).
 | Classical pendulum / PID / LQR | `control/` | [`control/cart_pole/`](control/cart_pole/) |
 | IMU / INS / ESKF | `estimation/` | [`estimation/eskf/`](estimation/eskf/) |
 
-Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendulum/),
+Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendulum/) (an LQR redesigned at start-up),
 [`control/adrc/`](control/adrc/) (ADRC vs PI-D SIL),
 [`estimation/ins_navigator/`](estimation/ins_navigator/).
 

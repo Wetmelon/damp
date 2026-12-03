@@ -113,14 +113,15 @@ static_assert(dare_residual_ok(cart_Ad_f, cart_Bd_f, cart_Qd_f, cart_Rd_f, cart_
 
 namespace pend = examples_pendulum;
 
-static_assert(pend::lqr_d.success && pend::lqr_d.is_stable());
-constexpr auto pend_lqr_f = pend::lqr_d.as<float>();
+static_assert(pend::lqr.success && pend::lqr.is_stable());
+constexpr auto pend_lqr_f = pend::lqr.as<float>();
 static_assert(pend_lqr_f.success && pend_lqr_f.is_stable());
 
-constexpr auto pend_zoh_opt = discretize(pend::sys, pend::Ts, DiscretizationMethod::ZOH);
+constexpr auto pend_plant = pend::linearized_at({}).to_state_space(); // upright, the plant pend::lqr is designed on
+constexpr auto pend_zoh_opt = discretize(pend_plant, pend::kTs, DiscretizationMethod::ZOH);
 static_assert(pend_zoh_opt.has_value());
 constexpr auto pend_zoh = *pend_zoh_opt;
-constexpr auto pend_cost = design::discretize_lqr_cost(pend::sys.A, pend::sys.B, pend::Q, Matrix<1, 1>(pend::R), pend::Ts).value();
+constexpr auto pend_cost = design::discretize_lqr_cost(pend_plant.A, pend_plant.B, pend::Q, Matrix<1, 1>(pend::R), pend::kTs).value();
 constexpr auto pend_Ad_f = pend_zoh.A.as<float>();
 constexpr auto pend_Bd_f = pend_zoh.B.as<float>();
 constexpr auto pend_Qd_f = pend_cost.Q.as<float>();
@@ -174,8 +175,8 @@ TEST_SUITE("Float deploy") {
     }
 
     TEST_CASE("pendulum LQR as<float> stays stabilizing with a scaled DARE residual") {
-        CHECK(pend::lqr_d.success);
-        CHECK(pend::lqr_d.is_stable());
+        CHECK(pend::lqr.success);
+        CHECK(pend::lqr.is_stable());
         CHECK(pend_lqr_f.success);
         CHECK(pend_lqr_f.is_stable());
 
