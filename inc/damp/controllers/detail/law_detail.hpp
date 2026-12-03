@@ -81,6 +81,8 @@ enum class OffSlot : uint8_t {
     esc_low_pass,          ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
     esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
     smith_stale,           ///< SmithGainSet's gain on the command before the switch (a delay of whole samples)
+    mpc_output_scales,     ///< MPC's reciprocals of the output scales (a regulator: no reference to scale)
+    mpc_held_gradient,     ///< MPC's gradient term of a held reference (fewer outputs held than read: none)
 };
 
 /**
