@@ -37,6 +37,7 @@ and [known limitations](docs/known_limitations.md)).
 - ADRC and super-twisting `::Tunable` and `::Dense`, the moving average, the classical DOB, RLS, the drift monitor and the excitation generators form each reciprocal where its value is set and refuse one they cannot invert there, so their ticks no longer divide by it, and a quaternion, dq, αβ or complex divided by a scalar divides once: about 14 cycles saved per division removed on a Cortex-M33.
 - An MPC or MHE on the default warm-started QP solver ticks faster on every compiler: the solver forms each limit's pair of rows with one set of products, divides by nothing it knew before the tick, and hands back its active set, and a law built at compile time factors nothing on its first tick; a BalanceBot-sized offset-free MPC tick with no active limit takes about 30% less at clang -O2.
 - An MPC tick on a held reference forms no preview of it: no reference or input-target product when the target holds fewer outputs than the QP reads, one folded product when it holds them all; each pair of bound rows is formed once and `set_limits` scales each limit once, so that tick takes about a third less again at GCC -O2. `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
+- `ActionGovernor` and `design::project_affine` project on the known factor of the identity: no factorization, triangular solve or array of multipliers per call, about a third less at GCC -O2.
 
 ### Fixed
 

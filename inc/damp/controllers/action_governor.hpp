@@ -113,9 +113,10 @@ namespace design {
  *   \min_u \tfrac12 \|u - u_{\mathrm{des}}\|^2
  *   \quad\text{s.t.}\quad A u \le b
  * @f]
- * via @ref solve_qp with @f$H = I@f$, @f$f = -u_{\mathrm{des}}@f$. Identity
- * when @p u_des already satisfies the inequalities. Rows of @p b at the
- * unbounded sentinel are ignored (see unbounded_bound).
+ * by the active set of @ref solve_qp with @f$H = I@f$, @f$f = -u_{\mathrm{des}}@f$, on the
+ * known factor of I (detail::IdentityFactor): no factorization and no triangular solve per
+ * call, and no multiplier per row formed. Identity when @p u_des already satisfies the
+ * inequalities. Rows of @p b at the unbounded sentinel are ignored (see unbounded_bound).
  *
  * On failure (infeasible / non-convergence), @c u is left as @p u_des and
  * @c success is false. ActionGovernor's filter() and operator() are fail-closed:
@@ -142,13 +143,15 @@ template<size_t NU, size_t NI, typename T = double>
     out.u = u_des;
 
     // min ½‖u − u_des‖² = ½ uᵀu − u_desᵀu + const  →  H = I, f = −u_des
-    const Matrix<NU, NU, T> H = Matrix<NU, NU, T>::identity();
-    ColVec<NU, T>           f{};
+    constexpr Matrix<NU, NU, T> H = Matrix<NU, NU, T>::identity();
+    ColVec<NU, T>               f{};
     for (size_t i = 0; i < NU; ++i) {
         f(i) = -u_des(i);
     }
 
-    const auto qp = solve_qp(H, f, A, b, max_iterations);
+    constexpr damp::array<detail::qp_row_t<NI>, (NU < NI) ? NU : NI> no_hint{};
+    const auto                                                       rows = detail::QPRows<NU, NI, T>::template of<false>(A); // A may change on every call: each row alone
+    const auto                                                       qp = detail::gi_active_set<false>(H, detail::IdentityFactor<NU, T>{}, f, A, b, rows, max_iterations, no_hint, 0);
     out.status = qp.status;
     out.success = qp.success;
     if (qp.success) {
