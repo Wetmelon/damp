@@ -32,6 +32,32 @@ constexpr double memory_for(double lambda) {
     return -kTs / damp::log(lambda);
 }
 
+//! #258: the estimate takes one pair of braces, as Poles{…} does, the scalar its first entry's (an
+//! integer's double); {{…}} still deduces, the scalar its entries'. Here, in a function template
+//! and in a generic lambda (clang's llvm/llvm-project#114870 case: a guide deduces there).
+constexpr InitialEstimate kFlat{2.0, 7.0};
+static_assert(damp::is_same_v<decltype(kFlat), const InitialEstimate<2>> && kFlat.values[1] == 7.0);
+static_assert(damp::is_same_v<decltype(InitialEstimate{1.25f}), InitialEstimate<1, float>> && damp::is_same_v<decltype(InitialEstimate{0, 0.5}), InitialEstimate<2>>);
+static_assert(damp::is_same_v<decltype(InitialEstimate{{2.0, 7.0}}), InitialEstimate<2>> && damp::is_same_v<decltype(InitialEstimate{{1, 2}}), InitialEstimate<2, int>>);
+static_assert(damp::is_same_v<decltype(InitialEstimate{.values = {1.0f}}), InitialEstimate<1, float>> && damp::is_same_v<decltype(InitialEstimate{}), InitialEstimate<1>>);
+static_assert(design::rls<2>({.p0 = 10.0}, kTs, kFlat).theta0[1] == design::rls<2>({.p0 = 10.0}, kTs, InitialEstimate{{2.0, 7.0}}).theta0[1]);
+
+template<typename T>
+constexpr bool estimate_deduces_in_a_template() {
+    constexpr InitialEstimate flat{T{2}, T{0.5}};
+    constexpr InitialEstimate braced{{T{2}, T{0.5}}};
+    constexpr InitialEstimate outside{kTs, kTs};
+    return damp::is_same_v<decltype(flat), const InitialEstimate<2, T>> && damp::is_same_v<decltype(braced), const InitialEstimate<2, T>> && damp::is_same_v<decltype(outside), const InitialEstimate<2>> && design::rls<2, T>({.p0 = T{10}}, T{1} / T{1024}, flat).theta0[1] == T{0.5};
+}
+static_assert(estimate_deduces_in_a_template<float>() && estimate_deduces_in_a_template<double>());
+
+constexpr auto kEstimateInALambda = [](auto zero) {
+    using T = decltype(zero);
+    constexpr InitialEstimate flat{T{2}, T{0.5}};
+    return damp::is_same_v<decltype(flat), const InitialEstimate<2, T>>;
+};
+static_assert(kEstimateInALambda(0.0f) && kEstimateInALambda(0.0));
+
 } // namespace
 
 TEST_SUITE("Recursive Least Squares") {

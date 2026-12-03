@@ -30,7 +30,7 @@ constexpr auto weights = design::LQRWeights{
         {10.0, 0.0},
         {0.0, 1.0},
     },
-    .R = {1.0},
+    .R = 1.0,
 };
 
 // Discretize the plant and solve the DARE

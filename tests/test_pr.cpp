@@ -775,6 +775,30 @@ TEST_SUITE("PR Controller") {
 namespace {
 constexpr auto kGrid = design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 10.0}, 1e-4, design::Harmonics{{1, 5, 7}});
 
+//! #258: the orders take one pair of braces, as Poles{…} does, and {{…}} still deduces; a single
+//! order is one resonator. Here, in a function template and in a generic lambda (clang's
+//! llvm/llvm-project#114870 case: a guide deduces there).
+constexpr design::Harmonics kBankFlat{1, 5, 7};
+static_assert(damp::is_same_v<decltype(kBankFlat), const design::Harmonics<3>> && kBankFlat.orders[1] == 5);
+static_assert(damp::is_same_v<decltype(design::Harmonics{11}), design::Harmonics<1>> && damp::is_same_v<decltype(design::Harmonics{{11}}), design::Harmonics<1>>);
+static_assert(damp::is_same_v<decltype(design::Harmonics{.orders = {1, 3}}), design::Harmonics<2>>);
+static_assert(design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = 2.0 * std::numbers::pi * 50.0, .wc = 10.0}, 1e-4, kBankFlat).harmonics == kGrid.harmonics);
+
+template<typename T>
+constexpr bool harmonics_deduce_in_a_template() {
+    constexpr design::Harmonics flat{1, 5, 7};
+    constexpr design::Harmonics braced{{1, 5, 7}};
+    const auto                  bank = design::pr<T>({.Kp = T{1}, .Ki = T{200}, .w0 = T{300}, .wc = T{10}}, T{1} / T{8192}, flat);
+    return damp::is_same_v<decltype(flat), const design::Harmonics<3>> && damp::is_same_v<decltype(braced), const design::Harmonics<3>> && bank.success;
+}
+static_assert(harmonics_deduce_in_a_template<float>() && harmonics_deduce_in_a_template<double>());
+
+constexpr auto kHarmonicsInALambda = [](auto /*scalar*/) {
+    constexpr design::Harmonics flat{1, 5};
+    return damp::is_same_v<decltype(flat), const design::Harmonics<2>>;
+};
+static_assert(kHarmonicsInALambda(0.0f) && kHarmonicsInALambda(0.0));
+
 /** @brief A law whose gains set_gains changes at run time. */
 template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };

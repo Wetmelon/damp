@@ -54,6 +54,12 @@ constexpr StateSpace double_integrator_full{
     .Ts = Ts,
 };
 
+//! Inline, the weights are sized from the plant, so a 1 × 1 weight is a bare scalar (#258); named,
+//! one in braces, `{1.6}`, which the struct's NU = NY = 1 sizes.
+constexpr design::MPCWeights kBracedWeights{.Qy = {2.0}, .Rdu = {1.6}, .Ru = {0.1}};
+static_assert(damp::is_same_v<decltype(kBracedWeights), const design::MPCWeights<1, 1>>);
+static_assert(design::mpc<10, 4>(double_integrator, {.Qy = 2.0, .Rdu = 1.6, .Ru = 0.1}).mpc.H == design::mpc<10, 4>(double_integrator, kBracedWeights).mpc.H);
+
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
 design::MPCWeights<1, 1> move_weight(double rdu) {
     design::MPCWeights<1, 1> w{};

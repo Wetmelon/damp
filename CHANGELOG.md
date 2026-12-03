@@ -13,6 +13,13 @@ and [known limitations](docs/known_limitations.md)).
 
 - The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
 - `make` names, on its last lines, each check that passed without running because its tool is missing (clang++ 19+, `arm-none-eabi-g++`, an AVX2 and FMA CPU), and the option-table check fails on a design list it can't read instead of leaving it out.
+### Added
+
+- A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
+
+### Fixed
+
+- A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries, `.B = {{0}, {200}}` beside a double A and a float `.Ts` deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
 
 ## [0.4.0] — 2026-12-01
 

@@ -84,6 +84,28 @@ bool same_map(const Matrix<R, C>& a, const Matrix<R, C>& b, double tol = 1e-12) 
 /// A load on x₂, continuous: x₂' gains w.
 constexpr Matrix kLoadOnX2C{{0.0}, {1.0}};
 
+//! #258: a scalar B_d is one state's, one measured input's, as a scalar Gain{.K} is; here, in a
+//! function template and in a generic lambda (clang's llvm/llvm-project#114870 case).
+constexpr design::MeasuredDisturbance kScalarLoad{.Bd = 0.5};
+static_assert(damp::is_same_v<decltype(kScalarLoad), const design::MeasuredDisturbance<1, 1>> && kScalarLoad.Bd(0, 0) == 0.5);
+static_assert(damp::is_same_v<decltype(design::MeasuredDisturbance{.Bd = 0.5f}), design::MeasuredDisturbance<1, 1, float>>);
+constexpr StateSpace kOneLag{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
+static_assert(design::state_feedback(kOneLag, kTs, {.Q = 1.0, .R = 1.0}, kScalarLoad).target.target_d == design::state_feedback(kOneLag, kTs, {.Q = 1.0, .R = 1.0}, design::MeasuredDisturbance{.Bd = Matrix{{0.5}}}).target.target_d);
+
+template<typename T>
+constexpr bool scalar_load_deduces_in_a_template() {
+    constexpr design::MeasuredDisturbance literal{.Bd = T{0.5}};
+    return damp::is_same_v<decltype(literal), const design::MeasuredDisturbance<1, 1, T>>;
+}
+static_assert(scalar_load_deduces_in_a_template<float>() && scalar_load_deduces_in_a_template<double>());
+
+constexpr auto kScalarLoadInALambda = [](auto zero) {
+    using T = decltype(zero);
+    constexpr design::MeasuredDisturbance literal{.Bd = T{0.5}};
+    return damp::is_same_v<decltype(literal), const design::MeasuredDisturbance<1, 1, T>>;
+};
+static_assert(kScalarLoadInALambda(0.0f) && kScalarLoadInALambda(0.0));
+
 /// Whether two targets hold the same maps of d and r.
 template<typename A, typename B>
 bool same_target(const A& a, const B& b) {

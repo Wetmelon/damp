@@ -192,49 +192,55 @@ struct StateSpace {
  *        optionally `.D` and `.Ts`, with no template arguments.
  *
  * A braced list deduces the bounds of a C array, not the size of a Matrix, so each guide
- * takes A, B, C (and D) as `const T (&)[R][C]`. The guides match by position, so each list of
- * members in use has its own. Noise inputs G and H take their sizes from named matrices,
- * `.G = Matrix<NX, NX>::identity(), .H = Matrix<NY, NY>::identity()`; braced, they name their
- * sizes (`StateSpace<NX, NU, NY, T, NW, NV>{…}`), and a G braced into the deduced NW = 0 is
+ * takes A, B, C (and D) as `const S (&)[R][C]`. The guides match by position, so each list of
+ * members in use has its own. A alone gives the scalar, as a Matrix literal does (integer
+ * entries a double system), and B, C, D, G, H and Ts are converted to it: `.B = {{0}, {200}}`
+ * beside a double A, or `.Ts = 0.01f`, is a double system. As in a Matrix literal, the entries
+ * of one braced matrix are of one type. Noise inputs G and H take their sizes from named
+ * matrices, `.G = Matrix<NX, NX>::identity(), .H = Matrix<NY, NY>::identity()`; braced, they name
+ * their sizes (`StateSpace<NX, NU, NY, T, NW, NV>{…}`), and a G braced into the deduced NW = 0 is
  * refused like any oversized Matrix initializer (a compile error when constant-evaluated).
- * Literals must all be one floating type (`1.0`, not `1`).
  */
-template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX]) -> StateSpace<NX, NU, NY, T>;
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
 
-/** @copydoc StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX]) */
-template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], const T (&)[NY][NU]) -> StateSpace<NX, NU, NY, T>;
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU]) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
 
-/** @copydoc StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX]) */
-template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], T) -> StateSpace<NX, NU, NY, T>;
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
 
-/** @copydoc StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX]) */
-template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], const T (&)[NY][NU], T) -> StateSpace<NX, NU, NY, T>;
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
 
 /** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], Matrix<NX, NW, T>, Matrix<NY, NV, T>) -> StateSpace<NX, NU, NY, T, NW, NV>;
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], const T (&)[NY][NU], Matrix<NX, NW, T>, Matrix<NY, NV, T>)
-    -> StateSpace<NX, NU, NY, T, NW, NV>;
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H, and Ts. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], Matrix<NX, NW, T>, Matrix<NY, NV, T>, T)
-    -> StateSpace<NX, NU, NY, T, NW, NV>;
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 /** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H, and Ts. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(const T (&)[NX][NX], const T (&)[NX][NU], const T (&)[NY][NX], const T (&)[NY][NU], Matrix<NX, NW, T>, Matrix<NY, NV, T>, T)
-    -> StateSpace<NX, NU, NY, T, NW, NV>;
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
 
 // From matrices already sized: `StateSpace{.A = A, .B = B, .C = C}`. A user-declared guide
-// switches off the implicit aggregate deduction, so these restate it for the member lists in use.
+// switches off the implicit aggregate deduction, so these restate it for the member lists in use;
+// Ts takes the matrices' scalar (`.Ts = 0.01f` beside double matrices is a double system).
 
 /** @brief Sizes and scalar type from Matrix members (A, B, C). */
 template<size_t NX, size_t NU, size_t NY, typename T>
@@ -246,11 +252,11 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, N
 
 /** @brief Sizes and scalar type from Matrix members (A, B, C) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, T) -> StateSpace<NX, NU, NY, T>;
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, damp::type_identity_t<T>) -> StateSpace<NX, NU, NY, T>;
 
 /** @brief Sizes and scalar type from Matrix members (A, B, C, D) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T>
-StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, T) -> StateSpace<NX, NU, NY, T>;
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, damp::type_identity_t<T>) -> StateSpace<NX, NU, NY, T>;
 
 /** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H). */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -258,7 +264,8 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, N
 
 /** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, T) -> StateSpace<NX, NU, NY, T, NW, NV>;
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
+    -> StateSpace<NX, NU, NY, T, NW, NV>;
 
 /** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H). */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
@@ -267,7 +274,7 @@ StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, N
 
 /** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H) and Ts. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, T)
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
     -> StateSpace<NX, NU, NY, T, NW, NV>;
 
 /**

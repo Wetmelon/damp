@@ -49,8 +49,8 @@ struct NoDisturbance {
  *
  * The usual offset-free model for a load or an actuator bias (Pannocchia & Rawlings, 2003).
  *
- * @ref outputs is an array, so `InputDisturbance{{0, 2}}` takes NZ from its list; `InputDisturbance{}` holds
- * every measured output.
+ * NZ is the count listed, `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`, @ref outputs in
+ * its braces); `InputDisturbance{}` holds every measured output.
  * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
  */
 template<size_t NZ = 0>
@@ -65,13 +65,21 @@ struct InputDisturbance<0> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
 };
 
+/** @brief InputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+InputDisturbance(I, Rest...) -> InputDisturbance<1 + sizeof...(Rest)>;
+/** @brief InputDisturbance{{0, 2}} and InputDisturbance{.outputs = {0, 2}}: NZ from the braces. */
+template<size_t NZ>
+InputDisturbance(size_t (&&)[NZ]) -> InputDisturbance<NZ>;
+
 /**
  * @brief An output disturbance: a bias on each reading, B_d = 0 and C_d = I, one per output.
  *
  * The model of MATLAB®'s default MPC estimator (a step on each measured output).
  *
- * @ref outputs is an array, so `OutputDisturbance{{0, 2}}` takes NZ from its list; `OutputDisturbance{}` holds
- * every measured output.
+ * NZ is the count listed, `OutputDisturbance{0, 2}` (or `OutputDisturbance{{0, 2}}`, @ref outputs
+ * in its braces); `OutputDisturbance{}` holds every measured output.
  * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
  */
 template<size_t NZ = 0>
@@ -86,6 +94,14 @@ struct OutputDisturbance<0> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
 };
 
+/** @brief OutputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+OutputDisturbance(I, Rest...) -> OutputDisturbance<1 + sizeof...(Rest)>;
+/** @brief OutputDisturbance{{0, 2}} and OutputDisturbance{.outputs = {0, 2}}: NZ from the braces. */
+template<size_t NZ>
+OutputDisturbance(size_t (&&)[NZ]) -> OutputDisturbance<NZ>;
+
 /**
  * @brief The plant's own disturbance channel: B_d = G and C_d = H, one disturbance per column of
  *        G (H needs as many columns), on a plant that names both (NV = NW > 0; else it does not
@@ -95,8 +111,8 @@ struct OutputDisturbance<0> {
  * sensors (a force on the carriage that an accelerometer also reads). The process and
  * measurement noise still enter through G and H.
  *
- * @ref outputs is an array, so `PlantDisturbance{{0, 2}}` takes NZ from its list; `PlantDisturbance{}` holds
- * every measured output.
+ * NZ is the count listed, `PlantDisturbance{0, 2}` (or `PlantDisturbance{{0, 2}}`, @ref outputs in
+ * its braces); `PlantDisturbance{}` holds every measured output.
  * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
  */
 template<size_t NZ = 0>
@@ -110,6 +126,14 @@ template<>
 struct PlantDisturbance<0> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
 };
+
+/** @brief PlantDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
+template<typename I, typename... Rest>
+    requires(damp::is_integral_v<I> && (damp::is_integral_v<Rest> && ...))
+PlantDisturbance(I, Rest...) -> PlantDisturbance<1 + sizeof...(Rest)>;
+/** @brief PlantDisturbance{{0, 2}} and PlantDisturbance{.outputs = {0, 2}}: NZ from the braces. */
+template<size_t NZ>
+PlantDisturbance(size_t (&&)[NZ]) -> PlantDisturbance<NZ>;
 
 /**
  * @brief A custom disturbance model: d enters the plant's state through the B_d and the readings
@@ -178,7 +202,7 @@ struct CustomDisturbance<NX, NY, ND, 0, T> {
  * Unlike a disturbance model it is not rescaled and does not reach the readings directly.
  *
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take NX, NM and the scalar from
- * the matrix.
+ * the matrix, and a scalar is one state's, one input's: `MeasuredDisturbance{.Bd = 0.5}`.
  *
  * @note Compare with MATLAB®'s measured-disturbance channels (setmpcsignals 'MD').
  * @tparam NX Plant states; NM Measured-disturbance inputs
@@ -193,6 +217,10 @@ struct MeasuredDisturbance {
 /** @brief Sizes from the matrix: `MeasuredDisturbance{Bd}`. */
 template<size_t NX, size_t NM, typename T>
 MeasuredDisturbance(Matrix<NX, NM, T>) -> MeasuredDisturbance<NX, NM, T>;
+/** @brief MeasuredDisturbance{.Bd = b}: one state, one measured input, as Gain{.K = k}. */
+template<typename T>
+    requires damp::is_floating_point_v<T>
+MeasuredDisturbance(T) -> MeasuredDisturbance<1, 1, T>;
 
 namespace detail {
 
