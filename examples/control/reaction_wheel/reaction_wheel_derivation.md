@@ -1,10 +1,8 @@
 # Reaction-wheel roll — plant model
 
-Teaching notes for [`reaction_wheel_controller.hpp`](reaction_wheel_controller.hpp).
+Teaching notes for [`reaction_wheel_controller.hpp`](reaction_wheel_controller.hpp) and [`reaction_wheel_sil.cpp`](reaction_wheel_sil.cpp).
 
-One linearized plant, many controller synthesis paths (cascade PI, ADRC/SMC/STSMC,
-place / LQR / LQI, LQG / LQGI, offset-free MPC). Section 1 is firmware-shaped;
-Section 2 only prints gains and runs one tick each — not closed-loop plant SIL.
+One linear plant, many design calls (cascade PI, ADRC / SMC / STSMC, placed / LQR / LQI, LQGI, offset-free MPC), each deployed the same way, as the design's `Law<kRes, float>`, and each given the motor's torque limit. The sketch flashes the cascade PI; the SIL closes the loop on the plant with every law and fails when one leaves its band.
 
 ---
 
@@ -15,8 +13,8 @@ Section 2 only prints gains and runs one tick each — not closed-loop plant SIL
 | $`\omega_0`$ | `w0` | $`1.0`$ rad/s | Open-loop unstable natural frequency |
 | $`b_u`$ | `b_u` | $`1.0`$ rad/s² per N·m | Input gain: $`\dot\omega`$ per unit wheel torque |
 | $`T_s`$ | `Ts` | $`0.001`$ s | Sample period (1 kHz control) |
-| $`\|u\|_{\max}`$ | `u_max` | $`12`$ N·m | Wheel torque limit (cascade / MPC) |
-| $`\|\omega^*\|_{\max}`$ | `w_cmd_max` | $`8`$ rad/s | Outer-loop rate command ceiling |
+| $`u_{\max}`$ | `u_max` | $`12`$ N·m | Wheel torque limit, `motor_limits`, given to every design |
+| $`\omega^*_{\max}`$ | `w_cmd_max` | $`8`$ rad/s | The angle loop's rate command limit |
 
 States:
 
@@ -32,23 +30,17 @@ x =
 
 Input $`u`$ — reaction-wheel torque [N·m] about the same body axis.
 
-Output $`y = \theta`$ (roll). Rate $`\omega`$ is available for cascade / full-state
-designs (gyro); LQG/LQGI estimate state from $`y`$ only.
+Output $`y = \theta`$ (roll). Rate $`\omega`$ is available for the cascade and the full-state designs (gyro); LQGI and the MPC estimate the state from $`y`$ only.
 
-Physical picture: body roll about upright with a single reaction wheel on that
-axis. A wheel can only torque its spin axis — body-frame SISO by construction.
-$`\omega_0`$ is a teaching stand-in for $`\sqrt{m g \ell / I}`$-style lean dynamics
-(unstable upright); the code does not expand $`m,\ell,I`$ separately.
+Physical picture: body roll about upright with a single reaction wheel on that axis. A wheel can only torque its spin axis — body-frame SISO by construction. $`\omega_0`$ is a teaching stand-in for $`\sqrt{m g \ell / I}`$-style lean dynamics (unstable upright); the code does not expand $`m,\ell,I`$ separately.
 
-Sensing (not simulated here): treat $`\theta`$ as a fused roll estimate
-(gyro integrated + accel tilt / complementary filter) and $`\omega`$ from the gyro.
-Full 6-axis ESKF is out of scope.
+Sensing: treat $`\theta`$ as a fused roll estimate (gyro integrated + accel tilt / complementary filter) and $`\omega`$ from the gyro. Full 6-axis ESKF is out of scope; the SIL reads both exactly.
 
 ---
 
 ## Continuous dynamics (linear plant)
 
-As written in the file header and `plant` aggregate:
+As written in `plant`:
 
 ```math
 \begin{aligned}
@@ -57,7 +49,7 @@ As written in the file header and `plant` aggregate:
 \end{aligned}
 ```
 
-No viscous term on $`\omega`$ in this nameplate. In matrix form $`\dot x = A x + B u`$:
+No viscous term on $`\omega`$ in this nameplate. In matrix form $`\dot x = A x + B u`$, $`y = C x`$, with the nameplate numbers ($`\omega_0 = 1`$, $`b_u = 1`$):
 
 ```math
 A =
@@ -65,18 +57,7 @@ A =
 0 & 1 \\
 \omega_0^2 & 0
 \end{bmatrix}
-,\qquad
-B =
-\begin{bmatrix}
-0 \\
-b_u
-\end{bmatrix}
-```
-
-With the nameplate numbers ($`\omega_0 = 1`$, $`b_u = 1`$):
-
-```math
-A =
+=
 \begin{bmatrix}
 0 & 1 \\
 1 & 0
@@ -85,7 +66,7 @@ A =
 B =
 \begin{bmatrix}
 0 \\
-1
+b_u
 \end{bmatrix}
 ,\qquad
 C =
@@ -96,22 +77,7 @@ C =
 
 Open-loop eigenvalues of $`A`$ are $`\pm\omega_0`$ (one RHP pole) — upright is unstable.
 
-Process / measurement noise channels for Kalman-based designs (identity, teaching
-scale — not calibrated sensors):
-
-```math
-G = I_{2\times 2}
-,\qquad
-H = I_{1\times 1}
-```
-
-Discrete plant for LQ* / place / MPC:
-
-```math
-(A_d, B_d, \ldots) = \mathrm{ZOH}\bigl(A, B; T_s\bigr)
-\quad\text{via}\quad
-\texttt{discretize(plant, Ts, ZOH)}
-```
+Every model-based design takes this continuous plant and `Ts`, `design::…(plant, Ts, …)`: the design samples it (ZOH) and discretizes the cost and the noise exactly, so the weights are per second and the process noise a density. A Kalman design without `G` and `H` reads its noise on every state and every reading.
 
 ---
 
@@ -135,8 +101,6 @@ Cascade successive-loop-closure approximations (when the inner rate loop is tigh
 \frac{\Omega(s)}{U(s)}
 \approx
 \frac{b_u}{s}
-=
-\frac{1}{(1/b_u)\, s}
 \qquad
 \text{(rate plant for inner PI)}
 ```
@@ -149,55 +113,68 @@ Cascade successive-loop-closure approximations (when the inner rate loop is tigh
 \text{(angle plant for outer PI when rate tracks } \omega^*\text{)}
 ```
 
-Bandwidth separation in the demo: $`w_{\mathrm{rate}} = 25`$ rad/s,
-$`w_{\mathrm{angle}} = 5`$ rad/s (~$`\times 5`$).
+Bandwidth separation: $`w_{\mathrm{rate}} = 25`$ rad/s, $`w_{\mathrm{angle}} = 5`$ rad/s (×5). Each PI is placed on its integrator at a double pole $`\omega`$ (`PolePlacement`), so its zero sits at $`\omega/2`$, and on its own each loop overshoots a step by $`e^{-2}`$ = 13.5 %.
 
 ---
 
-## Control design map (what Section 1 synthesizes)
+## Control design map (what the header synthesizes)
 
-All designs share the plant above. Weights for model-based linear laws:
+All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$: each law clamps its torque and holds its memory (integral, observer, filter) against the clamp. Weights for the model-based linear laws, per second:
 
 | Weight | Value | Intent |
 | ------ | ----- | ------ |
 | $`Q`$ | $`\mathrm{diag}(40, 4)`$ | Angle heavily, rate lightly |
 | $`R`$ | $`1`$ | Unit torque penalty |
-| $`Q_{\mathrm{aug}}`$ | $`\mathrm{diag}(40, 4, 80)`$ | LQI/LQGI + integral on $`\xi`$ |
-| $`Q_{\mathrm{kf}}`$ | $`\mathrm{diag}(10^{-4}, 10^{-3})`$ | Process noise (larger on $`\omega`$) |
-| $`R_{\mathrm{kf}}`$ | $`10^{-3}`$ | Measurement noise on $`\theta`$ |
+| $`Q_I`$ | $`80`$ | LQI/LQGI: integral of $`r - y`$ (`IntegralAction`) |
+| $`Q_{\mathrm{kf}}`$ | $`\mathrm{diag}(0.1, 1)`$ | Process noise density on $`\dot\theta`$, $`\dot\omega`$ (larger on $`\omega`$) |
+| $`R_{\mathrm{kf}}`$ | $`10^{-3}`$ rad² | Variance of each $`\theta`$ reading |
+| MPC $`Q_y`$, $`R_{\Delta u}`$ | $`20`$, $`10^{-7}`$ | $`\theta`$ error; a light weight on the torque's rate, so the plan uses the full torque |
+| MPC disturbance walk | $`10`$ (N·m)²/s | How fast the estimated torque may move |
 
 | Family | Library path | Notes |
 | ------ | ------------ | ----- |
-| Cascade PI | `design::pid(…, PolePlacement{.omega})` on $`b_u/s`$ then $`1/s`$ | Industry default on rate-capable axis |
-| ADRC | `design::adrc<2>({.wc = 8, .wo = 40, .b0 = b_u}, Ts, motor_limits)` | Treats $`\ddot\theta = f + b_0 u`$ |
+| Cascade PI | `design::pid(…, Ts, PolePlacement{.omega}, …)` on $`b_u/s`$ then $`1/s`$, deployed as `Cascade<Law<angle_pi, float>, Law<rate_pi, float>>` | Industry default on a rate-capable axis; the sketch's law |
+| ADRC | `design::adrc<2>({.wc = 8, .wo = 40, .b0 = b_u}, Ts, motor_limits)` | Treats $`\ddot\theta = f + b_0 u`$: gravity and any torque are $`f`$ |
 | SMC / STSMC | `design::smc({.lambda, .k, .b0, .phi}, Ts, motor_limits)` / `design::stsmc({.disturbance_bound, .lambda}, Ts, motor_limits)` | Sliding on $`e,\dot e`$ (ST continuous $`u`$) |
-| Placed | `design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0})` | An LQR placed at s-plane poles on the continuous plant: the discrete gain on its ZOH model |
-| LQR | `design::state_feedback(sysd, lqr_weights)` | Infinite-horizon discrete (DARE on the ZOH model) |
-| LQI | `design::state_feedback(sysd, lqr_weights, integral)` | Integrator on $`r-y`$ |
-| LQG / LQGI | `design::state_feedback(sysd, lqr_weights, estimator_noise[, integral])` | Separation + Kalman from $`y`$ |
-| OF-MPC | `design::mpc<10,4>` with a `KalmanNoise` and a disturbance | Synthesis only; no constraint SIL |
+| Placed | `design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits)` | An LQ law placed at s-plane poles: the discrete gain on the ZOH model |
+| LQR | `design::state_feedback(plant, Ts, lqr_weights, motor_limits)` | The same call, weighted |
+| LQI | `… lqr_weights, integral, motor_limits)` | An integrator on $`r-y`$ |
+| LQGI | `… lqr_weights, estimator_noise, integral, motor_limits)` | Separation: a Kalman filter on $`y`$, and the integrator |
+| OF-MPC | `design::mpc<10, 4>(plant, Ts, {.Qy, .Rdu}, motor_limits, KalmanNoise{…}, InputDisturbance{})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
 
-Cascade tick: $`\omega^* =`$ outer angle PI, $`u =`$ inner rate PI
-(`cascade_period`). Full-state laws use $`u = -Kx`$ (plus integral / KF / MPC as appropriate).
+The options pick the law: `IntegralAction` makes the LQR an LQI, a `KalmanNoise` an LQG, both an LQGI; `Poles` or `LQRWeights` in the weights' slot give the same runtime. The LQG, `lqr_weights, estimator_noise`, is not in the gallery: without a disturbance model its filter reads a constant torque as a tilt, and it settles further off than the LQR.
+
+Cascade tick: `cascade.step(r, θ, ω)`, the angle PI's $`\omega^*`$ into the rate PI's torque. While the rate PI's torque is clamped, the inner loop cannot follow $`\omega^*`$, and the Cascade holds the angle PI's integral at the last command the inner loop could follow. The full-state laws step on $`x`$ (`step(x)`, LQI `step(r, x)`), LQGI and the MPC on $`y`$ (`step(r, y)`), the SISO laws on $`(r, \theta)`$.
 
 ---
 
-## Design plant vs SIL truth
+## What the SIL shows
 
-There is no nonlinear closed-loop plant SIL. Section 2 / `reaction_wheel_sil.cpp`
-only prints gains and runs one tick of each law on a fixed $`x_0`$ — intentional
-synthesis gallery, not gate-and-validate against an ODE. Cascade PI designs use
-the successive-loop-closure approximations $`b_u/s`$ and $`1/s`$ (not the full
-unstable $`b_u/(s^2-\omega_0^2)`$ plant); full-state laws use the linear `plant`
-aggregate above.
+`reaction_wheel_sil.cpp` integrates `plant` with RK4 at 10 kHz under `sim::simulate_sampled`; every 1 ms a law, the design's `Law<kRes, float>`, reads what it uses of $`\theta`$ and $`\omega`$, and its torque is held until the next tick. Upright at rest, the body is pushed (10 N·m for 0.1 s at 0.5 s, 1 rad/s of roll rate) and from 7 s carries a payload off-centre, a constant 0.5 N·m.
+
+| Law | Peak tilt | Peak torque | Under the payload |
+| --- | --- | --- | --- |
+| cascade PI | 0.008 rad | 12.0 N·m | no offset |
+| ADRC | 0.036 rad | 12.0 N·m | no offset |
+| SMC | 0.017 rad | 8.0 N·m | 0.31 mrad |
+| STSMC | 0.115 rad | 4.5 N·m | no offset |
+| placed | 0.036 rad | 10.0 N·m | 5.3 mrad |
+| LQR | 0.161 rad | 3.8 N·m | 78 mrad |
+| LQI | 0.122 rad | 4.7 N·m | no offset |
+| LQGI | 0.248 rad | 3.0 N·m | no offset |
+| OF-MPC | 0.027 rad | 12.0 N·m | no offset |
+
+It is a gallery, not a bake-off: the laws read different sensors and are tuned for different things. What the SIL checks, for every law: the torque stays within `motor_limits`, and the body is back within 0.1° of upright before the payload (the slowest pole here, the LQ integrator's at 1.6 rad/s, shrinks an error five-fold a second). Under the payload, the laws with an integrator or a disturbance estimate (the cascade, ADRC, STSMC, LQI, LQGI, the MPC) hold upright within 0.1° in the last second; the proportional ones settle where their stiffness $`K`$ puts them, $`\theta = b_u d/(b_u K - \omega_0^2)`$, to 2 %: the placed law's and the LQR's $`K_1`$, and the SMC's $`k\lambda/(b_0\varphi)`$ inside its boundary layer.
+
+A second run tips the body 0.3 rad (17°), which clamps the cascade's torque for the first 0.2 s. The Cascade swings 7.4 % past upright, inside the angle PI's own 13.5 %; the same two PIs chained by hand, the angle PI never told of the clamp, wind up its integral and swing 34 %. The SIL fails above 15 % for the Cascade, or if the hand-chained pair swings less than twice as far.
+
+---
 
 ## Files
 
 | File | Role |
 | ---- | ---- |
 | [`reaction_wheel_derivation.md`](reaction_wheel_derivation.md) | This plant + design map |
-| [`reaction_wheel_controller.hpp`](reaction_wheel_controller.hpp) | Nameplate plant + all designs + `cascade_period` |
-| [`reaction_wheel_sketch.cpp`](reaction_wheel_sketch.cpp) | Cascade float deploy smoke |
-| [`reaction_wheel_sil.cpp`](reaction_wheel_sil.cpp) | Host: print gains + one tick each law |
-
-No closed-loop plant plot in this example — gains and single-tick $`u`$ only.
+| [`reaction_wheel_controller.hpp`](reaction_wheel_controller.hpp) | Nameplate, plant, `motor_limits`, every design |
+| [`reaction_wheel_sketch.cpp`](reaction_wheel_sketch.cpp) | The cascade PI on the board: `static constinit Cascade<Law<angle_pi, float>, Law<rate_pi, float>>` |
+| [`reaction_wheel_sil.cpp`](reaction_wheel_sil.cpp) | Every law on the plant through a push and a payload, and the Cascade against hand-chained PIs |

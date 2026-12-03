@@ -8,9 +8,9 @@
  * @brief Reaction-wheel cascade PI — flashable sketch (Design Is Deploy)
  *
  * Host: examples toolchain. Target: copy + reaction_wheel_controller.hpp;
- * replace mock sensors / wheel driver.
+ * replace the roll and gyro reads and the wheel driver.
  *
- * SIL (gains + all laws one-tick): reaction_wheel_sil.cpp
+ * Closed-loop SIL: reaction_wheel_sil.cpp (the same Cascade, and every other law of the gallery).
  */
 
 #include "damp/control.hpp"
@@ -30,11 +30,13 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-static constinit PIController<float> rate_pi = rate_pi_design.as<float>();
-static constinit PIController<float> angle_pi = angle_pi_design.as<float>();
+// The angle PI's rate command into the rate PI's torque, each the design's Law in float. While the
+// rate loop's torque is clamped, the Cascade holds the angle PI's integral.
+static constinit Cascade<Law<angle_pi, float>, Law<rate_pi, float>> cascade;
 
-static float theta_ref = 0.0f;
+static constexpr float theta_ref = 0.0f; // [rad] upright
 
+// Mock sensors (replace with the fused roll estimate and the gyro's roll rate)
 static float read_theta() {
     return 0.0f;
 }
@@ -43,19 +45,16 @@ static float read_omega() {
     return 0.0f;
 }
 
-static void write_wheel_torque(float /*u_nm*/) {}
+static void write_wheel_torque(float /*u_nm*/) {
+    // Map the torque to the wheel driver's current command on target
+}
 
 void setup() {
     pinMode(5, OUTPUT);
-    rate_pi.reset();
-    angle_pi.reset();
 }
 
 void loop() {
-    const float theta = read_theta();
-    const float omega = read_omega();
-    const float u = cascade_period(angle_pi, rate_pi, theta_ref, theta, omega);
-    write_wheel_torque(u);
+    write_wheel_torque(cascade.step(theta_ref, read_theta(), read_omega()));
     delay(static_cast<int>(Ts * 1000.0));
 }
 
