@@ -6,7 +6,7 @@ Read this before forking the sketch. Code numbers must match the equations here.
 
 Related external reading (different $`I`$-based parameterization, continuous design):
 [UMich CTMS — Inverted Pendulum](https://ctms.engin.umich.edu/CTMS/index.php?example=InvertedPendulum&section=SystemModeling).
-This folder is the design-is-deploy path (discrete LQR, nonlinear SIL, flashable sketch).
+This folder is the design-is-deploy path (one nonlinear model, linearized at compile time, a discrete LQG, nonlinear SIL, flashable sketch).
 
 ---
 
@@ -20,6 +20,9 @@ This folder is the design-is-deploy path (discrete LQR, nonlinear SIL, flashable
 | $`b`$ | `b_fric` | $`0.1`$ N·s/m | Viscous friction on the cart |
 | $`g`$ | `g` | $`9.81`$ m/s² | Gravity |
 | $`T_s`$ | `Ts` | $`0.01`$ s | Sample period (100 Hz control) |
+| $`F_{max}`$ | `force_max` | $`10`$ N | The cart motor's peak force |
+| $`q_p`$ | `cart_lsb` | $`0.1`$ mm | One count of the cart's encoder |
+| $`q_\theta`$ | `pole_lsb` | $`2\pi/4096`$ rad | One count of the pivot's encoder (4096 a turn) |
 
 States (column vector $`x`$):
 
@@ -44,7 +47,7 @@ Modeling assumptions (what this demo implements):
 - Planar motion; no wheel slip model — force $`F`$ acts directly on the cart.
 - Pole is a point mass at distance $`\ell`$ (no separate moment of inertia $`I`$ about CoM).
 - Friction only on the cart ($`b \dot p`$); no damping on $`\dot\theta`$.
-- No actuator dynamics, no encoder quantization in the plant.
+- No actuator dynamics; the force is limited to $`\pm F_{max}`$. The SIL quantizes the two encoders to their counts.
 
 The CTMS page keeps a rod inertia $`I`$ and a common denominator $`p = I(M+m)+M m \ell^2`$. This demo uses the lighter “point-mass pole” form below; both are standard teaching plants.
 
@@ -52,7 +55,7 @@ The CTMS page keeps a rod inertia $`I`$ and a common denominator $`p = I(M+m)+M 
 
 ## Nonlinear dynamics (SIL plant)
 
-Used in `cart_pole_sil.cpp` as `cart_pole_f`. Let $`s = \sin\theta`$, $`c = \cos\theta`$.
+`cart_pole` in `cart_pole_controller.hpp`: the design linearizes it and the SIL integrates it. Let $`s = \sin\theta`$, $`c = \cos\theta`$.
 
 ```math
 D = M + m\, s^2
@@ -84,7 +87,7 @@ First-order form for integration: $`\dot x = f(x,u)`$ with $`\dot p = x_2`$, $`\
 
 At the origin $`x = 0`$, $`u = 0`$: $`s \approx \theta`$, $`c \approx 1`$, $`\dot\theta = 0`$, $`D \to M`$.
 
-Jacobian of the nonlinear plant at the origin (matches `linearize_upright()`).
+Jacobian of the nonlinear plant at the origin. The code doesn't hand-copy it: `design::linearize(cart_pole, encoders, 0, 0)` takes it from `cart_pole` by central differences at compile time (accurate to about $`10^{-10}`$ here, and exactly 0 where `cart_pole` doesn't read a coordinate); the entries below are what it finds.
 $`\ddot\theta = (g\theta - \ddot p)/\ell`$ at the origin, so the pole row inherits
 $`-\ddot p/\ell`$ (force-to-$`\theta`$ is opposite the cart acceleration):
 
@@ -163,7 +166,7 @@ a_{43}
 \end{aligned}
 ```
 
-Outputs (optional sensors for $`C`$ — design uses full state for LQR):
+Outputs: the two encoders, the cart's on its motor and the pole's on the pivot (`encoders`); no velocity is measured, so the law estimates $`\dot p`$ and $`\dot	heta`$:
 
 ```math
 C =
@@ -197,8 +200,8 @@ slices of a single output.
 
 ## Control design (what `cart_pole_controller.hpp` does)
 
-1. Continuous plant $`(A,B)`$ as above.
-2. Discrete LQR via `design::state_feedback(sys, Ts, {.Q = Q, .R = R})`: a continuous plant plus `Ts` discretizes the dynamics (ZOH) and the cost (Van Loan), then solves the DARE.
+1. The continuous plant $`(A,B,C)`$ above, from `design::linearize` of `cart_pole` and `encoders` (`upright`).
+2. A discrete LQG via `design::state_feedback(upright.to_state_space(), Ts, {.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`: a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
 3. Cost weights (diagonal $`Q`$, $`R = 1`$):
 
 | State | $`Q_{ii}`$ | Intent |
@@ -209,10 +212,14 @@ slices of a single output.
 | $`\dot\theta`$ | 10 | Damp pole rate |
 | $`F`$ | $`R = 1`$ | Unit control effort |
 
-4. Law: $`u = -K x`$, the regulator about the origin: `LQR::step(x)`.
-5. The sketch runs `Law<lqr_d, float>`, the design's LQR with $`K`$'s nonzeros folded into the tick as constants (`Law<lqr_d, float>::Tunable` holds them as members, which `set_gains` retunes); the SIL runs `Law<lqr_d, double>`. Same $`K`$ source.
+4. Noise (`KalmanNoise`): each encoder's variance is its count's quantization, $`q^2/12`$; the process noise is the model's error on the two accelerations, a density of $`10^{-3}`$ (m/s²)²·s on $`\ddot p`$ and $`10^{-2}`$ (rad/s²)²·s on $`\ddot\theta`$, none on the positions. Raising it makes the filter trust the encoders more: faster, with more force chatter from their counts.
+5. `TrackedOutputs{.outputs = {0}}`: the law holds the cart's position, output 0, at the reference $`r`$ through the model's steady-state target, with the pole upright. Without it the law is a regulator about the origin and takes no $`r`$.
+6. `InputLimits`: the force is clamped to $`\pm F_{max}`$, and the filter runs on the clamped force.
+7. Law: `law.step(r, y)` with $`y = [p, \theta]`$ from the encoders: the filter's prediction on the last (clamped) force, its update on $`y`$, then $`F = F^* - K(\hat x - x^*)`$ with $`x^*, F^*`$ the target for $`r`$, clamped. The sketch and the SIL both run `Law<lqg, float>`, the design's LQG with its gains, filter and limits folded into the tick as constants (`Law<lqg, float>::Tunable` holds them as members, which `set_gains` and `set_limits` retune).
 
-Tuning tip: raise $`Q_{33}`$ (angle) for stiffer upright recovery; raise $`R`$ if force saturates.
+The SIL sends the cart 0.5 m from a 0.1 rad tilt: the force saturates at its 10 N for the first ticks, the cart reaches 1 cm of the target in about 2.6 s, and then the encoders' counts leave a small limit cycle around it, a few counts of the cart's and about one of the pole's. That is the sensors' resolution, not an error of the law; the SIL's bands (1 cm, 2 mrad over the last 2 s) allow for it.
+
+Tuning tip: raise $`Q_{33}`$ (angle) for stiffer upright recovery; raise $`R`$ if the force saturates.
 
 ---
 
@@ -221,8 +228,8 @@ Tuning tip: raise $`Q_{33}`$ (angle) for stiffer upright recovery; raise $`R`$ i
 | File | Role |
 | ---- | ---- |
 | [`cart_pole_derivation.md`](cart_pole_derivation.md) | This derivation |
-| [`cart_pole_controller.hpp`](cart_pole_controller.hpp) | Nameplate, $`A,B`$, discrete LQR, `control_period` |
-| [`cart_pole_sketch.cpp`](cart_pole_sketch.cpp) | Flashable sketch |
-| [`cart_pole_sil.cpp`](cart_pole_sil.cpp) | Nonlinear plant + closed-loop SIL + plot |
+| [`cart_pole_controller.hpp`](cart_pole_controller.hpp) | Nameplate, the model (`cart_pole`, `encoders`), its linearization, the LQG |
+| [`cart_pole_sketch.cpp`](cart_pole_sketch.cpp) | Flashable sketch: two encoders in, the force out |
+| [`cart_pole_sil.cpp`](cart_pole_sil.cpp) | The same model integrated under the sketch's law, checked and plotted |
 
-Host plot: `examples/plots/control/cart_pole_lqr.html`.
+Host plot: `examples/plots/control/cart_pole_lqg.html`.

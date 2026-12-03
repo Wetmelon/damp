@@ -94,7 +94,7 @@ local plot_outputs = {
     ins_eskf_sil = {'plots/estimation/ins_eskf_3d.html'},
     ins_mechanization_sil = {'plots/estimation/ins_mechanization_3d.html'},
     cart_pole_sil = {
-        'plots/control/cart_pole_lqr.html',
+        'plots/control/cart_pole_lqg.html',
     },
     adrc_sil = {
         'plots/control/adrc_vs_pid.html',

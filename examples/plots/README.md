@@ -15,7 +15,7 @@ Open a file in a browser after generation. Shared Plotly JS: `js/plotly.min.js`.
 
 | Plot | Example folder |
 | ---- | -------------- |
-| `cart_pole_lqr.html` | [`../control/cart_pole/`](../control/cart_pole/) |
+| `cart_pole_lqg.html` | [`../control/cart_pole/`](../control/cart_pole/) |
 | `adrc_vs_pid.html` | [`../control/adrc/`](../control/adrc/) |
 | `heater_ofmpc.html` | [`../control/heater_ofmpc/`](../control/heater_ofmpc/) |
 | `heater_ofmpc_preview.html` | [`../control/heater_ofmpc/`](../control/heater_ofmpc/) (setpoint known ahead vs held) |
