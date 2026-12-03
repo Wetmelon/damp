@@ -51,14 +51,16 @@ SIL validates the same objects that flash:
 
 1. Deploy header owns the nameplate, the model the design reads (a `constexpr` function the
    design evaluates at compile time, which costs the firmware nothing), and the design.
-2. Sketch includes the deploy header, deploys the design as `static constinit Law<kRes, float>`,
+2. Sketch includes the deploy header, deploys the design as `static constinit Law<kRes, float>`
+   (a family with no `Law`, an ESKF, INS, tracker or RLS, as its runtime from the result,
+   `static constinit EncoderTracker tracker{kTracker.as<float>()}`, its sizes deduced),
    and calls the law's own tick (`law.step(…)`) in a thin `setup`/`loop` with mock I/O. No
    wrapper that only forwards to the tick; a header function earns its place at a boundary
    (units, a reference offset).
-3. SIL includes the same deploy header and runs the same `Law<kRes, float>` at its period
-   (`sim::simulate_sampled`) — never a second law, a double copy or a re-derived cascade for
-   the sim. It checks what it prints: nonzero exit with `FAIL:` and the claim when a result
-   leaves its band.
+3. SIL includes the same deploy header and runs the same `Law<kRes, float>` (or runtime) at its
+   period (`sim::simulate_sampled`, `sim::simulate_discrete`) — never a second law, a double
+   copy or a re-derived cascade for the sim. It checks what it prints: nonzero exit with
+   `FAIL:` and the claim when a result leaves its band.
 4. Plant may differ from the design model; document both in `*_derivation.md` when they do.
 5. Boundary is the sensor/actuator cast (double plant ↔ float law).
 

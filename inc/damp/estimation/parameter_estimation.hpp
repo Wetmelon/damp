@@ -56,7 +56,7 @@
  * constexpr double kTs = 1e-3;
  * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
  * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
- * static constinit FirstOrderPlantEstimator<float> estimator{kEst};
+ * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
  * // each tick: estimator.update(y, u);
  * // when estimator.valid() && estimator.confidence() is high enough:
  * //   K = estimator.gain(); tau = estimator.time_constant();
