@@ -5,7 +5,7 @@
 
 /**
  * @file example_math_backend.cpp
- * @brief Pluggable math backend example
+ * @brief Pluggable math backend: a Clarke/Park round trip through MathBackend<float>, checked
  *
  * Demonstrates how to select and extend a math backend for embedded deployment.
  * The library's damp:: math functions (sin, cos, sqrt, etc.) dispatch through
@@ -13,9 +13,9 @@
  * project's include path, you route math operations to hardware-accelerated
  * implementations without changing any library or application code.
  *
- * The compile-time path (consteval design functions, static_assert checks)
- * always uses the built-in constexpr series expansions regardless of backend.
- * Backends only affect runtime execution.
+ * The compile-time path (constexpr design functions evaluated by the compiler,
+ * static_assert checks) always uses the built-in constexpr series expansions
+ * regardless of backend. Backends only affect runtime execution.
  *
  * Backend selection is done via a user-created, macro-only damp_profile.hpp (see
  * damp/config.hpp for the full surface):
@@ -44,41 +44,65 @@
  * } // namespace damp
  * @endcode
  *
- * If no damp_profile.hpp is found, the library uses the std:: backend and emits a
- * one-time #warning so the choice is never silent.
+ * With no damp_profile.hpp and no backend macro, the library uses its host defaults, stdlib
+ * containers and the std:: math backend, without a warning. A backend macro set with -D and no
+ * profile draws a #warning: every file in the program must agree on the backend, and a profile on
+ * the include path is the one place they all read it from.
+ *
+ * The check: a balanced current in phase with the rotor reads d = 1, q = 0 at every angle, and
+ * dq → αβ → abc gives back the phases. Both hold to rounding only if the backend's sin and cos
+ * agree with each other, so a backend that breaks them fails here.
  */
 
 // This example uses the std:: backend via examples/damp_profile.hpp.
-#include <cstdio>
-#include <numbers>
-
 #include "damp/control.hpp"
+#include "fmt/base.h"
+#include "fmt/core.h"
+#include "tests/ulps.hpp"
 
 using namespace damp;
 
 int main() {
-    // Park/Clarke transforms — these call damp::sin and damp::cos at runtime,
-    // so they dispatch through MathBackend<float>. With DAMP_MATH_BACKEND_DAMP
-    // (or a custom DAMP_MATH_BACKEND_HEADER), runtime math uses that backend;
-    // this example's damp_profile keeps the default std:: path.
-    float theta = std::numbers::pi_v<float> / 4.0f; // 45° rotor angle
+    // Park/Clarke transforms call damp::sin and damp::cos at runtime, so they dispatch through
+    // MathBackend<float>. With DAMP_MATH_BACKEND_DAMP (or a custom DAMP_MATH_BACKEND_HEADER),
+    // runtime math uses that backend; this example's damp_profile keeps the default std:: path.
+    constexpr float pi = numbers::pi_v<float>;
+    constexpr float third = 2.0f * pi / 3.0f;
+    constexpr int   steps = 360;  // one electrical turn, a degree at a time
+    constexpr float ulps = 16.0f; // std:: is off by at most 3 eps here, DAMP_MATH_BACKEND_DAMP's fast sin and cos by 13
 
-    // Simulate three-phase motor currents
-    damp::ColVec iabc = {1.0f, -0.5f, -0.5f};
+    fmt::print("=== FOC transforms (damp::sin, damp::cos -> MathBackend<float>) ===\n\n");
 
-    // ABC → αβ (Clarke) → dq (Park)
-    auto [alpha, beta] = clarke_transform(iabc);
-    auto [id, iq] = park_transform({alpha, beta}, theta);
+    float worst_dq = 0.0f;
+    float worst_abc = 0.0f;
+    bool  ok = true;
+    for (int k = 0; k < steps; ++k) {
+        const float theta = (2.0f * pi * static_cast<float>(k) / static_cast<float>(steps)) - pi;
 
-    // dq → αβ (inverse Park) → ABC (inverse Clarke)
-    auto [alpha2, beta2] = inverse_park_transform({id, iq}, theta);
-    auto iabc2 = inverse_clarke_transform<float>({alpha2, beta2});
+        // A balanced three-phase current of unit amplitude, in phase with the rotor at theta
+        const ColVec iabc{damp::cos(theta), damp::cos(theta - third), damp::cos(theta + third)};
 
-    std::printf("\n=== FOC transforms (uses damp::sin, damp::cos → MathBackend) ===\n");
-    std::printf("ABC in:  [%.4f, %.4f, %.4f]\n", double(iabc[0]), double(iabc[1]), double(iabc[2]));
-    std::printf("αβ:      [%.4f, %.4f]\n", double(alpha), double(beta));
-    std::printf("dq:      [%.4f, %.4f]\n", double(id), double(iq));
-    std::printf("ABC out: [%.4f, %.4f, %.4f]\n", double(iabc2[0]), double(iabc2[1]), double(iabc2[2]));
+        // ABC → αβ (Clarke) → dq (Park), and back: dq → αβ (inverse Park) → ABC (inverse Clarke)
+        const auto ab = clarke_transform(iabc);
+        const auto dq = park_transform(ab, theta);
+        const auto iabc2 = inverse_clarke_transform(inverse_park_transform(dq, theta));
 
-    return 0;
+        worst_dq = damp::max(worst_dq, damp::max(damp::abs(dq.d - 1.0f), damp::abs(dq.q)));
+        for (size_t i = 0; i < 3; ++i) {
+            worst_abc = damp::max(worst_abc, damp::abs(iabc2[i] - iabc[i]));
+        }
+        // Each value is what is left of unit-amplitude terms, so the scale is 1
+        const bool dq_ok = damp::test::within_ulps(dq.d, 1.0f, ulps, 1.0f) && damp::test::within_ulps(dq.q, 0.0f, ulps, 1.0f);
+        const bool abc_ok = damp::test::within_ulps(iabc2, iabc, ulps, 1.0f);
+        if (ok && !(dq_ok && abc_ok)) {
+            fmt::print("FAIL at theta = {:.4f} rad: dq = [{:.7f}, {:.7f}], abc out - in = [{:.2e}, {:.2e}, {:.2e}]\n", static_cast<double>(theta), static_cast<double>(dq.d), static_cast<double>(dq.q), static_cast<double>(iabc2[0] - iabc[0]), static_cast<double>(iabc2[1] - iabc[1]), static_cast<double>(iabc2[2] - iabc[2]));
+        }
+        ok = ok && dq_ok && abc_ok;
+    }
+
+    fmt::print("{} angles: worst |dq - [1, 0]| = {:.2e}, worst |abc out - abc in| = {:.2e} (float eps {:.2e})\n", steps, static_cast<double>(worst_dq), static_cast<double>(worst_abc), static_cast<double>(eps<float>()));
+    if (!ok) {
+        fmt::print("FAIL: a current in phase with the rotor reads d = 1, q = 0, and dq -> abc gives it back, to {:.0f} ulps\n", static_cast<double>(ulps));
+    }
+    return ok ? 0 : 1;
 }

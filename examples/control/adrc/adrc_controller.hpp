@@ -5,17 +5,18 @@
 
 /**
  * @file adrc_controller.hpp
- * @brief Position ADRC — flashable design + tick (compare SIL uses the same objects)
+ * @brief Position ADRC — the nameplate and the designs the firmware deploys (the compare SIL uses the same ones)
  *
  * Folder layout:
  *
- *   adrc_controller.hpp  — this file (nameplate, ADRC + PI-D designs, ticks)
+ *   adrc_controller.hpp  — this file (nameplate, the ADRC and PI-D designs)
  *   adrc_sketch.cpp      — thin setup/loop smoke (float ADRC)
  *   adrc_sil.cpp         — host plant: ADRC vs well-tuned PI-D + plot
  *   adrc_derivation.md   — plant, why PI-D loses, gain map
  *
  * Product path is ADRC. The PI-D is a fair nominal-plant tune in the same
- * header so the SIL does not invent a second law.
+ * header so the SIL does not invent a second law. Both designs carry the torque
+ * limit, so each law clamps its own torque: the tick is law.step(r, y).
  */
 
 #pragma once
@@ -36,28 +37,17 @@ inline constexpr double wo = 40.0;      // [rad/s] ESO (5× wc)
 /// High-frequency gain the ADRC is told about: θ̈ ≈ b0·u + f.
 inline constexpr double b0 = 1.0 / J_nom;
 
-[[nodiscard]] constexpr auto make_adrc() {
-    return design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::InputLimits{.lower = {-u_max}, .upper = {u_max}});
-}
-
-inline constexpr auto adrc_d = make_adrc();
+/// The ADRC: a PD at wc on the ESO's estimates, the ESO at wo, the torque clamped to ±u_max
+inline constexpr auto position_adrc = design::adrc<2>({.wc = wc, .wo = wo, .b0 = b0}, Ts, design::InputLimits{.lower = {-u_max}, .upper = {u_max}});
 
 /// Critically-damped PD at wc plus an I pole at wc/8 (load hold), its torque limit and its
-/// integral term clamped to the same ±u_max.
-[[nodiscard]] constexpr auto make_pid() {
-    return design::pid(TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}}, Ts, design::PolePlacement{.omega = wc, .zeta = 1.0, .omega_i = wc / 8.0}, design::InputLimits{.lower = {-u_max}, .upper = {u_max}}, design::AntiWindup{.limits = {.lower = -u_max, .upper = u_max}});
-}
-
-inline constexpr auto pid_d = make_pid();
-
-template<typename T>
-[[nodiscard]] T control_period_adrc(Law<adrc_d, T>& ctrl, T r, T y) {
-    return ctrl.step(r, y);
-}
-
-template<typename T>
-[[nodiscard]] T control_period_pid(PIDController<T>& ctrl, T r, T y) {
-    return ctrl.step(r, y);
-}
+/// integral term clamped to the same ±u_max
+inline constexpr auto position_pid = design::pid(
+    TransferFunction{.num = {1.0}, .den = {J_nom, 0.0, 0.0}},
+    Ts,
+    design::PolePlacement{.omega = wc, .zeta = 1.0, .omega_i = wc / 8.0},
+    design::InputLimits{.lower = {-u_max}, .upper = {u_max}},
+    design::AntiWindup{.limits = {.lower = -u_max, .upper = u_max}}
+);
 
 } // namespace damp::examples_adrc
