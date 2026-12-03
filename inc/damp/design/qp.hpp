@@ -639,6 +639,20 @@ struct HessianFactor {
     }
 };
 
+/**
+ * @brief The factor of the identity, for a QP whose Hessian is I (design::project_affine): its
+ *        substitutions return their argument, which the compiler sees, so a solve on it factors
+ *        nothing and does no triangular solve.
+ */
+template<size_t NV, typename T>
+struct IdentityFactor {
+    /** @brief I⁻¹·@p rhs: @p rhs */
+    [[nodiscard]] constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const { return rhs; }
+
+    /** @brief I⁻ᵀ·@p rhs: @p rhs */
+    [[nodiscard]] constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
+};
+
 /** @brief The factor of @p H with its reciprocal diagonal, or none when H does not factor. */
 template<size_t NV, typename T>
 [[nodiscard]] constexpr damp::optional<HessianFactor<NV, T>> factor_hessian(const Matrix<NV, NV, T>& H) {
