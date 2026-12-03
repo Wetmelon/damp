@@ -1136,6 +1136,9 @@ public:
         if (art.recursive_arrival) {
             first_block(Ma_); // H's first block as the runtime forms it, so reset() restores it bit for bit
         }
+        if (valid_) {
+            detail::prepare_tick_qp(qp_solver_, art.H, art.A_con); // the solver's caches where the estimator is built, not on its first tick
+        }
     }
 
     /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step): the input delay states are the inputs applied before it. */
@@ -1217,7 +1220,7 @@ public:
         const ColVec<NXW, T> prediction = predicted(uw);
         slide(y, uw);
         v_ = shifted(v_, u_held_);
-        const auto qp = qp_solver_(art.H, gradient(), art.A_con, art.b_bound, art.max_qp_iterations);
+        const auto qp = detail::solve_tick_qp(qp_solver_, art.H, gradient(), art.A_con, art.b_bound, art.max_qp_iterations);
         last_status_ = qp.status;
         last_iterations_ = qp.iterations;
         const bool solved = (qp.status == design::QPStatus::Success) || (qp.status == design::QPStatus::MaxIterations);

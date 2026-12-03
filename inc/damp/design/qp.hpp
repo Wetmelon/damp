@@ -137,6 +137,48 @@ struct [[nodiscard]] QPResult {
 };
 
 /**
+ * @struct ActiveSetResult
+ * @brief Result of an active-set QP solve that hands back its active set, not a multiplier per row
+ *
+ * The minimizer, the objective, the iterations and the status, as QPResult has them, and the
+ * active rows with their multipliers: at most KMAX = min(NV, NI) of them, where QPResult holds NI
+ * multipliers, zero but for these. A runtime that reads x and the status pays for neither the
+ * zero-fill nor the scan of the NI multipliers (WarmStartActiveSetSolver::solve_active_set); dense()
+ * forms the QPResult. A NonFinite result holds no solution: x, the objective and the active set
+ * empty.
+ *
+ * @tparam KMAX The active set's room: min(NV, NI)
+ */
+template<size_t NV, size_t KMAX, typename T = double>
+struct [[nodiscard]] ActiveSetResult {
+    ColVec<NV, T>             x{};                             ///< Minimizer
+    T                         objective{};                     ///< ½xᵀHx + fᵀx at x
+    size_t                    iterations{0};                   ///< Active-set changes performed
+    QPStatus                  status{QPStatus::MaxIterations}; ///< Termination status
+    bool                      success{false};                  ///< true iff status == Success
+    size_t                    active{0};                       ///< Rows in the active set, ≤ KMAX
+    damp::array<size_t, KMAX> rows{};                          ///< Their indices, the first `active` entries
+    damp::array<T, KMAX>      lambda{};                        ///< Their multipliers, λ ≥ 0
+
+    /** @brief The same solve with a multiplier per row, zero off the active set: QPResult<NV, NI, T>. */
+    template<size_t NI>
+    [[nodiscard]] constexpr QPResult<NV, NI, T> dense() const {
+        QPResult<NV, NI, T> out{};
+        out.x = x;
+        out.objective = objective;
+        out.iterations = iterations;
+        out.status = status;
+        out.success = success;
+        for (size_t a = 0; a < active && a < KMAX; ++a) {
+            if (rows[a] < NI) {
+                out.lambda(rows[a]) = lambda[a];
+            }
+        }
+        return out;
+    }
+};
+
+/**
  * @struct QPIterations
  * @brief A QP's iteration budget per tick, among the options of design::mpc and design::mhe
  *        (left out: each design's default)
@@ -259,6 +301,10 @@ template<size_t KMAX, typename T>
  * that sine, so it tells a dependent normal from an independent one only down to an angle of
  * √ε, 3·10⁻⁴ in single precision; the orthogonal factors resolve ε.
  *
+ * The reciprocals of R's diagonal are kept as R changes, one division per entry written, so the
+ * substitutions against R multiply: a tick's solve divides once per active-set change, not once
+ * per entry of every substitution.
+ *
  * @see "A numerically stable dual method for solving strictly convex quadratic programs"
  *      (Goldfarb & Idnani, 1983), Mathematical Programming 27: the factors J = L⁻ᵀQ and R of
  *      the active set, and their updates when a constraint is added or dropped
@@ -269,6 +315,7 @@ template<size_t NV, size_t KMAX, typename T>
 struct ActiveNormals {
     Matrix<NV, NV, T>     Q = Matrix<NV, NV, T>::identity(); ///< Orthogonal: columns 0 … k−1 span the active normals
     Matrix<KMAX, KMAX, T> R{};                               ///< Upper triangular on its leading k × k block
+    ColVec<KMAX, T>       inv_diag{};                        ///< 1/R(i, i) on the leading k entries, kept as R changes
     size_t                k{0};                              ///< Active normals, ≤ KMAX
 
     /** @brief c = Qᵀv: the first k entries along the active normals, the rest in the free directions */
@@ -316,7 +363,7 @@ struct ActiveNormals {
             for (size_t j = i + 1; j < n; ++j) {
                 sum -= R(i, j) * r(j);
             }
-            r(i) = sum / R(i, i);
+            r(i) = sum * inv_diag(i);
         }
         return r;
     }
@@ -326,30 +373,32 @@ struct ActiveNormals {
      *
      * One Householder reflection P = I − u·uᵀ/(‖c₂‖·(‖c₂‖ + |c_k|)), u = c₂ − σ·e₁, of the free
      * columns sends c₂ to (σ, 0, …), σ = ∓‖c₂‖ with the sign that adds in u's first entry. The new
-     * column of R is (c₁, σ). The caller has checked that c₂ is not zero.
+     * column of R is (c₁, σ). The caller has checked that c₂ is not zero. u is scaled by
+     * 1/(‖c₂‖·(‖c₂‖ + |c_k|)) once, so each row of Q takes a product, not a division.
      */
     constexpr void append(const ColVec<NV, T>& c) {
         if (k >= KMAX) {
             return; // the column would fall outside the fixed-size factor
         }
-        const T       len = damp::sqrt(free_norm_sq(c));
-        const T       alpha = c(k);
-        const T       sigma = (alpha > T{0}) ? -len : len;
-        const T       denom = len * (len + damp::abs(alpha));
-        ColVec<NV, T> u{};
-        for (size_t j = k + 1; j < NV; ++j) {
-            u(j) = c(j);
-        }
-        u(k) = alpha - sigma;
+        const T len = damp::sqrt(free_norm_sq(c));
+        const T alpha = c(k);
+        const T sigma = (alpha > T{0}) ? -len : len;
+        const T denom = len * (len + damp::abs(alpha));
+        const T u_k = alpha - sigma; // u = (u_k, c_{k+1}, …): c₂ with its first entry moved
         if (denom > T{0}) {
+            const T       scale = T{1} / denom;
+            ColVec<NV, T> v{}; // u/denom: Q ← Q − (Q·u)·vᵀ
+            v(k) = u_k * scale;
+            for (size_t j = k + 1; j < NV; ++j) {
+                v(j) = c(j) * scale;
+            }
             for (size_t i = 0; i < NV; ++i) {
-                T w{0};
-                for (size_t j = k; j < NV; ++j) {
-                    w += Q(i, j) * u(j);
+                T w = Q(i, k) * u_k;
+                for (size_t j = k + 1; j < NV; ++j) {
+                    w += Q(i, j) * c(j);
                 }
-                w /= denom;
                 for (size_t j = k; j < NV; ++j) {
-                    Q(i, j) -= w * u(j);
+                    Q(i, j) -= w * v(j);
                 }
             }
         }
@@ -357,6 +406,7 @@ struct ActiveNormals {
             R(i, k) = c(i);
         }
         R(k, k) = sigma;
+        inv_diag(k) = T{1} / sigma;
         ++k;
     }
 
@@ -377,11 +427,14 @@ struct ActiveNormals {
         for (size_t j = drop; j < last; ++j) {
             const T h = damp::hypot(R(j, j), R(j + 1, j));
             if (!(h > T{0})) {
-                continue; // nothing below the diagonal to remove
+                inv_diag(j) = T{0}; // a zero column, which a normal that joined never leaves: no reciprocal to keep
+                continue;           // nothing below the diagonal to remove
             }
-            const T cs = R(j, j) / h;
-            const T sn = R(j + 1, j) / h;
+            const T inv_h = T{1} / h;
+            const T cs = R(j, j) * inv_h;
+            const T sn = R(j + 1, j) * inv_h;
             R(j, j) = h;
+            inv_diag(j) = inv_h;
             R(j + 1, j) = T{0};
             for (size_t col = j + 1; col < last; ++col) {
                 const T top = R(j, col);
@@ -417,7 +470,7 @@ struct ActiveNormals {
             for (size_t j = 0; j < i; ++j) {
                 sum -= R(j, i) * w(j);
             }
-            w(i) = sum / R(i, i);
+            w(i) = sum * inv_diag(i);
         }
         ColVec<NV, T> y{};
         for (size_t i = 0; i < NV; ++i) {
@@ -482,14 +535,14 @@ template<size_t KMAX, typename T>
  * the rows as given; a row that reaches a variable the active rows do not leaves that entry
  * whole, however heavily H weights the variable.
  */
-template<size_t NV, size_t NI, size_t KMAX, typename T>
+template<size_t NV, size_t NI, size_t KMAX, typename T, typename Row>
 [[nodiscard]] constexpr bool row_stands_clear(
-    const Matrix<NI, NV, T>&         A,
-    const damp::array<size_t, KMAX>& active,
-    const ColVec<KMAX, T>&           r,
-    size_t                           k,
-    size_t                           p,
-    T                                tol
+    const Matrix<NI, NV, T>&      A,
+    const damp::array<Row, KMAX>& active,
+    const ColVec<KMAX, T>&        r,
+    size_t                        k,
+    size_t                        p,
+    T                             tol
 ) {
     k = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
     T res{0};
@@ -516,14 +569,14 @@ template<size_t NV, size_t NI, size_t KMAX, typename T>
  * Σ yᵢbᵢ < 0 past the roundoff of its terms. Without it the normal is only close to dependent in the metric of
  * H⁻¹, and the problem may have a solution.
  */
-template<size_t NV, size_t NI, size_t KMAX, typename T>
+template<size_t NV, size_t NI, size_t KMAX, typename T, typename Row>
 [[nodiscard]] constexpr bool farkas_infeasible(
-    const Matrix<NI, NV, T>&         A,
-    const ColVec<NI, T>&             b,
-    const damp::array<size_t, KMAX>& active,
-    const ColVec<KMAX, T>&           r,
-    size_t                           k,
-    size_t                           p
+    const Matrix<NI, NV, T>&      A,
+    const ColVec<NI, T>&          b,
+    const damp::array<Row, KMAX>& active,
+    const ColVec<KMAX, T>&        r,
+    size_t                        k,
+    size_t                        p
 ) {
     constexpr T gap_tol = static_cast<T>(NV + 1) * T{64} * eps<T>();
     k = (k < KMAX) ? k : KMAX; // provable index bound for the optimizer
@@ -534,6 +587,199 @@ template<size_t NV, size_t NI, size_t KMAX, typename T>
         gap_mag += damp::abs(r(a) * b(active[a]));
     }
     return !row_stands_clear(A, active, r, k, p, clear_tol<KMAX, T>()) && (gap < -(gap_tol * gap_mag));
+}
+
+/** @brief The smallest unsigned type that holds the row indices of a QP with @p NI rows and NI itself, which names no row. */
+template<size_t NI>
+using qp_row_t = damp::conditional_t<(NI < 256), uint8_t, damp::conditional_t<(NI < 65536), uint16_t, size_t>>;
+
+/**
+ * @brief The Cholesky factor of a QP's Hessian, H = LLᵀ, with the reciprocals of its diagonal
+ *
+ * The substitutions of a solve multiply by the reciprocals, so a factor kept across solves
+ * (WarmStartActiveSetSolver) divides when it is set, never on a tick.
+ */
+template<size_t NV, typename T>
+struct HessianFactor {
+    Matrix<NV, NV, T> L{};        ///< Lower triangular: H = LLᵀ
+    ColVec<NV, T>     inv_diag{}; ///< 1/L(i, i)
+
+    /** @brief Form the reciprocals of the diagonal of L, once L is written. */
+    constexpr void take_diagonal() {
+        for (size_t i = 0; i < NV; ++i) {
+            inv_diag(i) = T{1} / L(i, i);
+        }
+    }
+
+    /** @brief L⁻¹·@p rhs, by forward substitution */
+    [[nodiscard]] constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const {
+        ColVec<NV, T> out{};
+        for (size_t i = 0; i < NV; ++i) {
+            T sum = rhs(i);
+            for (size_t j = 0; j < i; ++j) {
+                sum -= L(i, j) * out(j);
+            }
+            out(i) = sum * inv_diag(i);
+        }
+        return out;
+    }
+
+    /** @brief L⁻ᵀ·@p rhs, by backward substitution on the rows of L */
+    [[nodiscard]] constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const {
+        ColVec<NV, T> out{};
+        for (size_t ii = NV; ii > 0; --ii) {
+            const size_t i = ii - 1;
+            T            sum = rhs(i);
+            for (size_t j = i + 1; j < NV; ++j) {
+                sum -= L(j, i) * out(j);
+            }
+            out(i) = sum * inv_diag(i);
+        }
+        return out;
+    }
+};
+
+/** @brief The factor of @p H with its reciprocal diagonal, or none when H does not factor. */
+template<size_t NV, typename T>
+[[nodiscard]] constexpr damp::optional<HessianFactor<NV, T>> factor_hessian(const Matrix<NV, NV, T>& H) {
+    const auto L = mat::cholesky(H);
+    if (!L) {
+        return damp::nullopt;
+    }
+    HessianFactor<NV, T> out{.L = L.value()};
+    out.take_diagonal();
+    return out;
+}
+
+/**
+ * @brief What a QP's scan reads of A that does not change with x: each row's roundoff weight, and
+ *        the rows grouped in pairs
+ *
+ * The weight of row i is (NV+1)·ε·‖aᵢ‖₁, the factor of ‖x‖∞ in its tolerance (gi_active_set).
+ * A pair is two rows that are each other's negation on every column but the last: a two-sided
+ * limit lᵢ ≤ aᵢᵀx ≤ uᵢ written as aᵢᵀx ≤ uᵢ and −aᵢᵀx ≤ −lᵢ, a soft one with its own slack
+ * coefficient on each side in the last column (design::mpc's and design::mhe's rows). The scan
+ * forms each product A(i,c)x(c) once for both. Rows with an entry that is not finite stay alone, so their slack is
+ * formed from their own entries and the scan refuses them.
+ */
+template<size_t NV, size_t NI, typename T>
+struct QPRows {
+    using Row = qp_row_t<NI>;
+
+    ColVec<NI, T>        weight{};  ///< (NV+1)·ε·‖aᵢ‖₁: the factor of ‖x‖∞ in row i's tolerance
+    damp::array<Row, NI> lead{};    ///< The first row of each group, in order
+    damp::array<Row, NI> partner{}; ///< Its pair, or NI for a row alone
+    size_t               groups{0}; ///< Groups: a row alone, or a pair
+
+    /**
+     * @brief The rows of @p A, in pairs when @p Pair (the first later row that negates each row on
+     *        every column but the last), else each alone
+     *
+     * The search is O(NI²) at worst, each candidate refused at its first column that does not
+     * match: a cache's work (WarmStartActiveSetSolver), not a cold solve's, which forms the
+     * weights alone.
+     */
+    template<bool Pair>
+    [[nodiscard]] static constexpr QPRows of(const Matrix<NI, NV, T>& A) {
+        constexpr T c_weight = static_cast<T>(NV + 1) * eps<T>();
+        QPRows      out{};
+        for (size_t i = 0; i < NI; ++i) {
+            T norm{0};
+            for (size_t c = 0; c < NV; ++c) {
+                norm += damp::abs(A(i, c));
+            }
+            out.weight(i) = c_weight * norm;
+        }
+        if constexpr (Pair) {
+            out.pair_rows(A);
+        } else {
+            out.groups = NI; // each row alone: a scan without pairs reads no groups
+        }
+        return out;
+    }
+
+private:
+    /** @brief Group the rows of @p A in pairs where a later row negates one on every column but the last, a row with an entry not finite alone (each alone with one column). */
+    constexpr void pair_rows(const Matrix<NI, NV, T>& A) {
+        constexpr size_t      last = NV - 1;
+        damp::array<bool, NI> finite{};
+        for (size_t i = 0; i < NI; ++i) {
+            bool ok = true;
+            for (size_t c = 0; c < NV; ++c) {
+                ok = ok && damp::isfinite(A(i, c));
+            }
+            finite[i] = ok;
+        }
+        damp::array<bool, NI> taken{};
+        groups = 0;
+        for (size_t i = 0; i < NI; ++i) {
+            if (taken[i]) {
+                continue;
+            }
+            taken[i] = true;
+            lead[groups] = static_cast<Row>(i);
+            partner[groups] = static_cast<Row>(NI);
+            for (size_t j = i + 1; NV > 1 && finite[i] && j < NI; ++j) {
+                bool negates = !taken[j] && finite[j];
+                for (size_t c = 0; negates && c < last; ++c) {
+                    negates = A(j, c) == -A(i, c); // finite entries: the comparison is exact
+                }
+                if (negates) {
+                    partner[groups] = static_cast<Row>(j);
+                    taken[j] = true;
+                    break;
+                }
+            }
+            ++groups;
+        }
+    }
+};
+
+/** @brief The passes of one scan of a QP's rows (gi_active_set): the hinted rows, every row, the active rows. */
+enum class ScanPass : uint8_t {
+    hinted, ///< The rows of the hint that are not active: the most violated, if one is
+    every,  ///< Every row that is not active, by its groups: the most violated
+    active, ///< The active rows, at a point no other row violates: any violated is a failure
+};
+
+/**
+ * @brief The result of a solve: @p status, and for any but NonFinite the point @p x, its objective
+ *        on @p H and @p f and the first @p k rows of @p active with their multipliers @p lam
+ */
+template<size_t NV, size_t KMAX, typename T, typename Row>
+[[nodiscard]] constexpr ActiveSetResult<NV, KMAX, T> qp_finish(
+    QPStatus                      status,
+    size_t                        iterations,
+    const Matrix<NV, NV, T>&      H,
+    const ColVec<NV, T>&          f,
+    const ColVec<NV, T>&          x,
+    size_t                        k,
+    const damp::array<Row, KMAX>& active,
+    const damp::array<T, KMAX>&   lam
+) {
+    ActiveSetResult<NV, KMAX, T> result{};
+    result.iterations = iterations;
+    result.status = status;
+    if (status == QPStatus::NonFinite) {
+        return result; // no solution: x, the objective and the active set stay empty
+    }
+    result.active = (k < KMAX) ? k : KMAX;
+    for (size_t a = 0; a < result.active; ++a) {
+        result.rows[a] = active[a];
+        result.lambda[a] = lam[a];
+    }
+    result.x = x;
+    T obj = T{0};
+    for (size_t r = 0; r < NV; ++r) {
+        T Hx = T{0};
+        for (size_t c = 0; c < NV; ++c) {
+            Hx += H(r, c) * x(c);
+        }
+        obj += x(r) * (static_cast<T>(0.5) * Hx + f(r));
+    }
+    result.objective = obj;
+    result.success = (status == QPStatus::Success);
+    return result;
 }
 
 /**
@@ -606,11 +852,29 @@ template<size_t NV, size_t NI, size_t KMAX, typename T>
  * minimizer, and a row of A its slack, each tested by its bits; every row that is not a sentinel
  * is read before Success. A NonFinite result holds no solution: x, λ and the objective zero.
  *
+ * The scan. Row i is violated when its slack sᵢ = bᵢ − aᵢᵀx is below −tolᵢ, the roundoff of
+ * its own terms, slack_tol·(|bᵢ| + Σ|A(i,c)x(c)|), plus (NV+1)·ε·‖aᵢ‖₁‖x‖∞ for the error the
+ * whole solve leaves in x, so a state pinned at 0 by an equal pair of limits does not read its
+ * paired row as violated; that term stays ε-sized, since slack_tol·‖x‖∞ accepted real violations
+ * in float on a small variable beside a large one. The pick is the most violated row, the
+ * lowest index among equals. One loop body does every pass, its per-scan values (‖x‖∞) locals
+ * and its per-design ones (‖aᵢ‖₁, the pairs) read from @p rows (QPRows): a closure called from
+ * three places stayed out of line on clang, reloading x and every capture on each row. A pair
+ * forms each product A(i,c)x(c) once for both of its rows, and sums each row's terms in the
+ * order its own scan would, so the pair rounds as its two rows tested apart.
+ *
  * The hint restricts each constraint pick to the most-violated *hinted* row
  * while any hinted row is violated, falling back to the full most-violated
  * scan — with a good hint (the previous solve's active set) the pick costs
  * O(hint·NV) instead of O(NI·NV). Any violated constraint is a valid pick, so
  * a stale or wrong hint affects speed, never correctness.
+ *
+ * @param L      The factor of H: HessianFactor, its substitutions multiplying by the reciprocals
+ *               of its diagonal
+ * @param rows   The weights and the pairs of the rows of @p A (QPRows::of)
+ * @tparam Paired Whether @p rows groups the rows in pairs (QPRows::of<true>): without, the scan
+ *                reads every row alone and holds no pair's code
+ * @return The point, its active set and the status (ActiveSetResult)
  *
  * @see "A numerically stable dual method for solving strictly convex quadratic programs"
  *      (Goldfarb & Idnani, 1983), Mathematical Programming 27: the dual algorithm, and its
@@ -620,168 +884,152 @@ template<size_t NV, size_t NI, size_t KMAX, typename T>
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), ch. 12: iterative
  *      refinement in fixed precision
  */
-template<size_t NV, size_t NI, typename T>
-[[nodiscard]] constexpr QPResult<NV, NI, T> gi_active_set(
-    const Matrix<NV, NV, T>&                        H,
-    const Matrix<NV, NV, T>&                        L,
-    const ColVec<NV, T>&                            f,
-    const Matrix<NI, NV, T>&                        A,
-    const ColVec<NI, T>&                            b,
-    size_t                                          max_iterations,
-    const damp::array<size_t, (NV < NI) ? NV : NI>& hint,
-    size_t                                          hint_count
+template<bool Paired, size_t NV, size_t NI, typename T, typename Factor>
+[[nodiscard]] constexpr ActiveSetResult<NV, (NV < NI) ? NV : NI, T> gi_active_set(
+    const Matrix<NV, NV, T>&                              H,
+    const Factor&                                         L,
+    const ColVec<NV, T>&                                  f,
+    const Matrix<NI, NV, T>&                              A,
+    const ColVec<NI, T>&                                  b,
+    const QPRows<NV, NI, T>&                              rows,
+    size_t                                                max_iterations,
+    const damp::array<qp_row_t<NI>, (NV < NI) ? NV : NI>& hint,
+    size_t                                                hint_count
 ) {
     constexpr size_t KMAX = (NV < NI) ? NV : NI;
+    using Row = qp_row_t<NI>;
     // All tests below are relative to the magnitudes that form the tested
     // quantity, so scaling H, f, or a constraint row (aᵢ, bᵢ) never changes the
     // active-set path.
-    constexpr T dep_tol = dependence_tol<KMAX, T>();
-    constexpr T clear = clear_tol<KMAX, T>();
-    constexpr T row_tol = static_cast<T>(KMAX + 1) * T{64} * eps<T>();
-    constexpr T slack_tol = static_cast<T>(NV + 1) * T{64} * eps<T>();
-    constexpr T big = unbounded_bound<T>();
-    constexpr T skip_threshold = big / T{4};
-
-    QPResult<NV, NI, T> result{};
-    if (!all_finite(b)) {
-        result.status = QPStatus::NonFinite; // before the skip test below, which may read a NaN as unbounded
-        return result;
-    }
-
-    // y = Lᵀx. The unconstrained minimizer is y₀ = −L⁻¹f, x₀ = L⁻ᵀy₀.
-    const ColVec<NV, T> y0 = -mat::forward_substitute(L, f);
-    ColVec<NV, T>       y = y0;
-    ColVec<NV, T>       x = mat::backward_substitute_transpose(L, y0);
-
-    // Internal ≥ convention: nᵢ = −A(i,:)ᵀ, βᵢ = −bᵢ, slack sᵢ = nᵢᵀx − βᵢ ≥ 0.
-    const auto normal = [&A](size_t i) {
-        ColVec<NV, T> n{};
-        for (size_t c = 0; c < NV; ++c) {
-            n(c) = -A(i, c);
-        }
-        return n;
-    };
-    const auto slack = [&](size_t i) {
-        T s = b(i);
-        for (size_t c = 0; c < NV; ++c) {
-            s -= A(i, c) * x(c);
-        }
-        return s; // = nᵢᵀx − βᵢ
-    };
-    bool       non_finite = false; // a NaN or infinite slack: a non-finite row of A, or x
-    const auto violated = [&](size_t i, T& s_out) {
-        if (b(i) >= skip_threshold) {
-            return false; // a sentinel row; bᵢ is finite (tested by its bits above)
-        }
-        // Roundoff scale of sᵢ = bᵢ − aᵢᵀx: slack_tol·(|bᵢ| + Σ|A(i,c) x(c)|) for the row's own
-        // terms, plus (NV+1)·ε·‖aᵢ‖₁‖x‖∞ for the error the whole solve leaves in x, so a state
-        // pinned at 0 by an equal pair of limits does not read its paired row as violated. The
-        // second term stays ε-sized: slack_tol·‖x‖∞ accepted real violations in float on a small
-        // variable beside a large one.
-        T mag = damp::abs(b(i));
-        T a_norm{0};
-        T x_max{0};
-        for (size_t c = 0; c < NV; ++c) {
-            mag += damp::abs(A(i, c) * x(c));
-            a_norm += damp::abs(A(i, c));
-            x_max = damp::max(x_max, damp::abs(x(c)));
-        }
-        const T tol = (slack_tol * mag) + (static_cast<T>(NV + 1) * eps<T>() * a_norm * x_max);
-        s_out = slack(i);
-        if (!damp::isfinite(s_out) || !damp::isfinite(tol)) {
-            non_finite = true; // a NaN compares false: the row would read as satisfied
-            return false;
-        }
-        return s_out < -tol;
-    };
+    constexpr T      dep_tol = dependence_tol<KMAX, T>();
+    constexpr T      clear = clear_tol<KMAX, T>();
+    constexpr T      row_tol = static_cast<T>(KMAX + 1) * T{64} * eps<T>();
+    constexpr T      slack_tol = static_cast<T>(NV + 1) * T{64} * eps<T>();
+    constexpr T      big = unbounded_bound<T>();
+    constexpr T      skip_threshold = big / T{4};
+    constexpr size_t last = NV - 1; // the column the rows of a pair do not share
 
     // Active set: the factors of its normals, and per constraint its row, multiplier, ‖ñₐ‖ and βₐ.
     ActiveNormals<NV, KMAX, T> normals{};
-    damp::array<size_t, KMAX>  active{};
+    damp::array<Row, KMAX>     active{};
     damp::array<T, KMAX>       lam{};
     damp::array<T, KMAX>       length{};
     ColVec<KMAX, T>            beta{};
     damp::array<bool, NI>      in_active{};
+    size_t                     iterations = 0;
 
-    const auto finish = [&](QPStatus status) {
-        if (status == QPStatus::NonFinite) {
-            result.status = status; // no solution: x, λ and the objective stay zero
-            return result;
-        }
-        for (size_t a = 0; a < normals.k && a < KMAX; ++a) {
-            result.lambda(active[a]) = lam[a];
-        }
-        result.x = x;
-        T obj = T{0};
-        for (size_t r = 0; r < NV; ++r) {
-            T Hx = T{0};
-            for (size_t c = 0; c < NV; ++c) {
-                Hx += H(r, c) * x(c);
-            }
-            obj += x(r) * (static_cast<T>(0.5) * Hx + f(r));
-        }
-        result.objective = obj;
-        result.status = status;
-        result.success = (status == QPStatus::Success);
-        return result;
-    };
+    bool finite = true; // every bound, by its bits: one branch, not one per row
+    for (size_t i = 0; i < NI; ++i) {
+        finite &= damp::isfinite(b(i));
+    }
+    ColVec<NV, T> x{};
+    if (!finite) {
+        return qp_finish(QPStatus::NonFinite, iterations, H, f, x, 0, active, lam); // before the skip test below, which may read a NaN as unbounded
+    }
 
+    // y = Lᵀx. The unconstrained minimizer is y₀ = −L⁻¹f, x₀ = L⁻ᵀy₀.
+    const ColVec<NV, T> y0 = -L.forward(f);
+    ColVec<NV, T>       y = y0;
+    x = L.backward(y0);
     for (size_t v = 0; v < NV; ++v) {
-        if (!damp::isfinite(x(v))) {
-            return finish(QPStatus::NonFinite); // a non-finite H or f
-        }
+        finite &= damp::isfinite(x(v));
+    }
+    if (!finite) {
+        return qp_finish(QPStatus::NonFinite, iterations, H, f, x, 0, active, lam); // a non-finite H or f
     }
 
     while (true) {
-        // Pick a violated constraint: most-violated among the hinted rows first
-        // (an O(hint·NV) scan — at steady state the hint is the whole active
-        // set), falling back to the full O(NI·NV) most-violated scan.
-        size_t p = NI;
-        T      s_i = T{0};
-        T      worst = T{0};
-        for (size_t h = 0; h < hint_count; ++h) {
-            const size_t i = hint[h];
-            if (i >= NI || in_active[i]) {
-                continue;
-            }
-            if (violated(i, s_i) && s_i < worst) {
-                worst = s_i;
-                p = i;
-            }
+        // Pick a violated constraint: most-violated among the hinted rows first (an O(hint·NV)
+        // scan — at steady state the hint is the whole active set), falling back to every row.
+        // With none violated, Success is every row met: the active ones, each refined after the
+        // last step, take the same test. One that fails it was stepped to on a free part at
+        // roundoff, and the active set cannot be held at this precision.
+        T x_max{0};
+        for (size_t c = 0; c < NV; ++c) {
+            x_max = damp::max(x_max, damp::abs(x(c)));
         }
-        if (p == NI) {
-            for (size_t i = 0; i < NI; ++i) {
-                if (in_active[i]) {
+        const size_t k = (normals.k < KMAX) ? normals.k : KMAX; // provable index bound for the optimizer
+        size_t       p = NI;
+        T            worst{0};
+        bool         non_finite = false; // a NaN or infinite slack: a non-finite row of A, or x
+        ScanPass     pass = (hint_count > 0) ? ScanPass::hinted : ScanPass::every;
+        while (true) {
+            const size_t count = (pass == ScanPass::hinted) ? hint_count : ((pass == ScanPass::every) ? (Paired ? rows.groups : NI) : k);
+            const bool   skip_active = pass != ScanPass::active;
+            for (size_t g = 0; g < count; ++g) {
+                const size_t i = (pass == ScanPass::hinted) ? hint[g] : ((pass == ScanPass::every) ? (Paired ? rows.lead[g] : g) : active[g]);
+                const size_t j = (Paired && pass == ScanPass::every) ? rows.partner[g] : NI; // unpaired: a constant, the pair's code gone
+                const bool   paired = j < NI;
+                const size_t jr = paired ? j : i; // the pair's other row, read only when there is one
+                // A sentinel row is not tested; bᵢ is finite (tested by its bits above).
+                const bool test_i = (b(i) < skip_threshold) && !(skip_active && in_active[i]);
+                const bool test_j = paired && (b(jr) < skip_threshold) && !(skip_active && in_active[jr]);
+                if (!test_i && !test_j) {
                     continue;
                 }
-                if (violated(i, s_i) && s_i < worst) {
-                    worst = s_i;
-                    p = i;
+                // The slacks sᵢ = bᵢ − aᵢᵀx and their magnitudes |bᵢ| + Σ|A(i,c)x(c)|, each product
+                // formed once for both rows of a pair, the pair's row being −aᵢ on the shared columns.
+                // Each sum is accumulated in the order a row's own would be, so a pair rounds as two
+                // rows tested apart.
+                T s_i = b(i);
+                T s_j = b(jr);
+                T mag_i = damp::abs(b(i));
+                T mag_j = damp::abs(b(jr));
+                for (size_t c = 0; c < last; ++c) {
+                    const T term = A(i, c) * x(c);
+                    const T size = damp::abs(term);
+                    s_i -= term;
+                    s_j += term;
+                    mag_i += size;
+                    mag_j += size;
+                }
+                const T term_i = A(i, last) * x(last);
+                const T term_j = A(jr, last) * x(last);
+                s_i -= term_i;
+                s_j -= term_j;
+                mag_i += damp::abs(term_i);
+                mag_j += damp::abs(term_j);
+                if (test_i) {
+                    const T tol = (slack_tol * mag_i) + (rows.weight(i) * x_max);
+                    non_finite |= !damp::isfinite(s_i); // by bits, no branch: a NaN may compare either way under -ffinite-math-only
+                    non_finite |= !damp::isfinite(tol);
+                    if (s_i < -tol && (s_i < worst || (s_i == worst && i < p))) {
+                        worst = s_i;
+                        p = i;
+                    }
+                }
+                if (test_j) {
+                    const T tol = (slack_tol * mag_j) + (rows.weight(jr) * x_max);
+                    non_finite |= !damp::isfinite(s_j);
+                    non_finite |= !damp::isfinite(tol);
+                    if (s_j < -tol && (s_j < worst || (s_j == worst && jr < p))) {
+                        worst = s_j;
+                        p = jr;
+                    }
                 }
             }
-        }
-        if (p == NI) {
-            // No inactive row is violated. Success is every row met: the active ones, each
-            // refined after the last step, take the same test. One that fails it was stepped to
-            // on a free part at roundoff, and the active set cannot be held at this precision.
-            for (size_t a = 0; a < normals.k && a < KMAX; ++a) {
-                if (violated(active[a], s_i)) {
-                    return finish(non_finite ? QPStatus::NonFinite : QPStatus::Degenerate);
-                }
+            if (p < NI || pass == ScanPass::active) {
+                break;
             }
+            pass = (pass == ScanPass::hinted) ? ScanPass::every : ScanPass::active;
         }
         if (non_finite) {
-            return finish(QPStatus::NonFinite);
+            return qp_finish(QPStatus::NonFinite, iterations, H, f, x, k, active, lam);
         }
-        if (p == NI) {
-            return finish(QPStatus::Success);
+        if (pass == ScanPass::active) {
+            return qp_finish((p < NI) ? QPStatus::Degenerate : QPStatus::Success, iterations, H, f, x, k, active, lam);
         }
-        if (result.iterations >= max_iterations) {
-            return finish(QPStatus::MaxIterations); // x: the minimizer on the last active set
+        if (iterations >= max_iterations) {
+            return qp_finish(QPStatus::MaxIterations, iterations, H, f, x, k, active, lam); // x: the minimizer on the last active set
         }
 
-        const ColVec<NV, T> v_p = mat::forward_substitute(L, normal(p)); // ñₚ = L⁻¹nₚ
-        T                   npup = T{0};                                 // ‖ñₚ‖² = nₚᵀH⁻¹nₚ
+        // Internal ≥ convention: nₚ = −A(p,:)ᵀ, βₚ = −bₚ, slack sₚ = nₚᵀx − βₚ ≥ 0.
+        ColVec<NV, T> n_p{};
+        for (size_t c = 0; c < NV; ++c) {
+            n_p(c) = -A(p, c);
+        }
+        const ColVec<NV, T> v_p = L.forward(n_p); // ñₚ = L⁻¹nₚ
+        T                   npup = T{0};          // ‖ñₚ‖² = nₚᵀH⁻¹nₚ
         for (size_t v = 0; v < NV; ++v) {
             npup += v_p(v) * v_p(v);
         }
@@ -792,23 +1040,23 @@ template<size_t NV, size_t NI, typename T>
 
         // Inner loop: step toward constraint p, dropping blockers as needed.
         while (true) {
-            const size_t          k = (normals.k < KMAX) ? normals.k : KMAX;
+            const size_t          ka = (normals.k < KMAX) ? normals.k : KMAX;
             const ColVec<KMAX, T> r = normals.coefficients(c);
             // κ = ‖c₂‖² = nₚᵀ(I − projection)H⁻¹nₚ: at or below dep_tol²·‖ñₚ‖², nₚ is dependent
             // on the active normals and only a dual (drop) step is possible. With KMAX normals
             // active they span ℝ^NV and nothing is free.
             const T kappa = normals.free_norm_sq(c);
-            bool    dependent = !(k < KMAX && kappa > dep_tol * dep_tol * npup);
+            bool    dependent = !(ka < KMAX && kappa > dep_tol * dep_tol * npup);
             if (!dependent && !(kappa > clear * clear * npup)) {
                 // A small free part is a row a heavy weight of H hides, or the roundoff of a
                 // dependent row, which grows with the conditioning of L. The row tells which.
-                dependent = !row_stands_clear(A, active, r, k, p, row_tol);
+                dependent = !row_stands_clear(A, active, r, ka, p, row_tol);
             }
             const T t2 = dependent ? big : (-s_p / kappa);
 
             T      t1 = big;
             size_t drop = KMAX;
-            for (size_t a = 0; a < k; ++a) {
+            for (size_t a = 0; a < ka; ++a) {
                 // r_a carries units ‖ñₚ‖/‖ñ_a‖; compare in those units.
                 const T r_floor = dep_tol * v_len / length[a];
                 if (r(a) > r_floor && lam[a] / r(a) < t1) {
@@ -821,41 +1069,47 @@ template<size_t NV, size_t NI, typename T>
                 // Dependent and nothing can leave: Infeasible with a Farkas certificate, else
                 // nₚ is only nearly dependent in the metric of H⁻¹ and the active set cannot
                 // grow at this precision: Degenerate.
-                return finish(farkas_infeasible(A, b, active, r, k, p) ? QPStatus::Infeasible : QPStatus::Degenerate);
+                const QPStatus status = farkas_infeasible(A, b, active, r, ka, p) ? QPStatus::Infeasible : QPStatus::Degenerate;
+                return qp_finish(status, iterations, H, f, x, ka, active, lam);
             }
 
             // The step in the multipliers, of the shorter length. The ratio test keeps every one
             // at or above zero; the clamp takes the roundoff of the one that reaches it.
             const T t = (t1 < t2) ? t1 : t2;
-            for (size_t a = 0; a < k; ++a) {
+            for (size_t a = 0; a < ka; ++a) {
                 lam[a] = damp::max(lam[a] - (t * r(a)), T{0});
             }
             lam_p += t;
-            ++result.iterations;
+            ++iterations;
 
             if (t2 <= t1) {
                 // Full step: p joins the active set, and x is the minimizer on the new face.
-                if (k >= KMAX) {
-                    return finish(QPStatus::Degenerate); // unreachable (t2 is finite only with k < KMAX): the index bound for the optimizer
+                if (ka >= KMAX) {
+                    return qp_finish(QPStatus::Degenerate, iterations, H, f, x, ka, active, lam); // unreachable (t2 is finite only with k < KMAX): the index bound for the optimizer
                 }
                 normals.append(c);
-                active[k] = p;
-                lam[k] = lam_p;
-                length[k] = v_len;
-                beta(k) = -b(p);
+                active[ka] = static_cast<Row>(p);
+                lam[ka] = lam_p;
+                length[ka] = v_len;
+                beta(ka) = -b(p);
                 in_active[p] = true;
                 y = normals.nearest(y0, beta);
-                x = mat::backward_substitute_transpose(L, y);
+                x = L.backward(y);
                 // One step of refinement on the active rows, in x: the back substitution left
                 // each of them off by cond(L)·ε of x, and the correction, added to x, leaves
                 // the roundoff of the row's own terms. In single precision the first is past the
                 // tolerance the inactive rows are held to.
                 ColVec<KMAX, T> miss{};
-                for (size_t a = 0; a <= k; ++a) {
-                    miss(a) = -slack(active[a]);
+                for (size_t a = 0; a <= ka; ++a) {
+                    const size_t row = active[a];
+                    T            s = b(row);
+                    for (size_t col = 0; col < NV; ++col) {
+                        s -= A(row, col) * x(col);
+                    }
+                    miss(a) = -s;
                 }
                 const ColVec<NV, T> dy = normals.range_point(miss);
-                const ColVec<NV, T> dx = mat::backward_substitute_transpose(L, dy);
+                const ColVec<NV, T> dx = L.backward(dy);
                 for (size_t v = 0; v < NV; ++v) {
                     y(v) += dy(v);
                     x(v) += dx(v);
@@ -875,16 +1129,16 @@ template<size_t NV, size_t NI, typename T>
                 s_p += t * kappa;
             }
             in_active[active[drop]] = false;
-            for (size_t a = drop; a + 1 < k; ++a) {
+            for (size_t a = drop; a + 1 < ka; ++a) {
                 active[a] = active[a + 1];
                 lam[a] = lam[a + 1];
                 length[a] = length[a + 1];
                 beta(a) = beta(a + 1);
             }
             normals.remove(drop, c);
-            if (result.iterations >= max_iterations) {
-                x = mat::backward_substitute_transpose(L, y);
-                return finish(QPStatus::MaxIterations);
+            if (iterations >= max_iterations) {
+                x = L.backward(y);
+                return qp_finish(QPStatus::MaxIterations, iterations, H, f, x, normals.k, active, lam);
             }
         }
     }
@@ -942,16 +1196,15 @@ template<size_t NV, size_t NI, typename T = double>
     const ColVec<NI, T>&     b,
     size_t                   max_iterations = 10 * (NV + NI)
 ) {
-    QPResult<NV, NI, T> result{};
-
-    const auto L_opt = mat::cholesky(H);
-    if (!L_opt) {
+    const auto factor = detail::factor_hessian(H);
+    if (!factor) {
+        QPResult<NV, NI, T> result{};
         result.status = detail::factor_failure(H);
         return result;
     }
-
-    constexpr damp::array<size_t, (NV < NI) ? NV : NI> no_hint{};
-    return detail::gi_active_set(H, L_opt.value(), f, A, b, max_iterations, no_hint, 0);
+    constexpr damp::array<detail::qp_row_t<NI>, (NV < NI) ? NV : NI> no_hint{};
+    const auto                                                       rows = detail::QPRows<NV, NI, T>::template of<false>(A); // one solve: each row alone
+    return detail::gi_active_set<false>(H, *factor, f, A, b, rows, max_iterations, no_hint, 0).template dense<NI>();
 }
 
 /**
@@ -1044,11 +1297,15 @@ struct ActiveSetSolver {
 /**
  * @brief Warm-started active-set solver policy — the damp::MPC default
  *
- * Same Goldfarb–Idnani algorithm as solve_qp(), with the two cross-call
- * savings that matter on a small microcontroller:
+ * Same Goldfarb–Idnani algorithm as solve_qp(), with the cross-call savings that matter on a
+ * small microcontroller:
  *
- * - the Cholesky factor of H is computed once and cached, removing the
- *   O(NV³) factorization from every tick, and
+ * - the Cholesky factor of H is computed once and cached with the reciprocals of its diagonal,
+ *   removing the O(NV³) factorization and every division of the substitutions from each tick;
+ * - what the scan reads of A is formed once with it (detail::QPRows): each row's 1-norm, and the
+ *   rows grouped in pairs, a two-sided limit written as two rows, so the scan forms each pair's
+ *   products A(i,c)x(c) once (design::mpc and design::mhe write every limit so: on an offset-free
+ *   MPC with 51 rows, 25 pairs and the slack's row);
  * - the active set of the previous solve seeds the next one, so each
  *   constraint pick costs O(NV) against the hint instead of an O(NI·NV)
  *   most-violated scan, and add/drop churn from picking the wrong
@@ -1057,8 +1314,11 @@ struct ActiveSetSolver {
  * A hint is only ever a hint — a stale or wrong one costs iterations, never
  * correctness. The cache assumes H and A are constant across calls (true for
  * damp::MPC, whose QP matrices are fixed at synthesis); call reset() if they
- * change. RAM cost over the stateless policy: one NV×NV factor plus the hint
- * indices.
+ * change. RAM cost over the stateless policy: one NV×NV factor and its diagonal's reciprocals,
+ * NI row weights, two row indices per row and the hint's.
+ *
+ * solve_active_set() hands back the active set (ActiveSetResult), which damp::MPC and damp::MHE
+ * read; operator() forms the multiplier of every row from it, the policy's call shape.
  *
  * @see solve_qp, ActiveSetSolver, damp::MPC
  */
@@ -1070,6 +1330,7 @@ public:
 
     constexpr WarmStartActiveSetSolver() = default;
 
+    /** @brief The solve, a multiplier per row: solve_active_set()'s, dense (the policy's call shape). */
     [[nodiscard]] constexpr QPResult<NV, NI, T> operator()(
         const Matrix<NV, NV, T>& H,
         const ColVec<NV, T>&     f,
@@ -1077,33 +1338,65 @@ public:
         const ColVec<NI, T>&     b,
         size_t                   max_iterations
     ) {
-        if (!factored_) {
-            const auto L_opt = mat::cholesky(H);
-            if (!L_opt) {
-                QPResult<NV, NI, T> failed{};
-                failed.status = detail::factor_failure(H);
-                return failed;
-            }
-            L_ = L_opt.value();
-            factored_ = true;
+        return solve_active_set(H, f, A, b, max_iterations).template dense<NI>();
+    }
+
+    /**
+     * @brief The solve with its active set handed back: the rows and their multipliers, no
+     *        multiplier per row to zero-fill and scan. The rows with a positive multiplier seed the
+     *        next call.
+     */
+    [[nodiscard]] constexpr ActiveSetResult<NV, KMAX, T> solve_active_set(
+        const Matrix<NV, NV, T>& H,
+        const ColVec<NV, T>&     f,
+        const Matrix<NI, NV, T>& A,
+        const ColVec<NI, T>&     b,
+        size_t                   max_iterations
+    ) {
+        if (!prepare(H, A)) {
+            ActiveSetResult<NV, KMAX, T> failed{};
+            failed.status = detail::factor_failure(H);
+            return failed;
         }
+        const auto result = detail::gi_active_set<true>(H, factor_, f, A, b, rows_, max_iterations, hint_, hint_count_);
 
-        const auto result = detail::gi_active_set(H, L_, f, A, b, max_iterations, hint_, hint_count_);
-
-        // Harvest the active set as the next call's hint.
+        // The active set, its rows with a positive multiplier, is the next call's hint.
         hint_count_ = 0;
-        for (size_t i = 0; i < NI && hint_count_ < KMAX; ++i) {
-            if (result.lambda(i) > T{0}) {
-                hint_[hint_count_] = i;
+        for (size_t a = 0; a < result.active && a < KMAX; ++a) {
+            if (result.lambda[a] > T{0}) {
+                hint_[hint_count_] = static_cast<Row>(result.rows[a]);
                 ++hint_count_;
             }
         }
         return result;
     }
 
+    /**
+     * @brief Form the caches a solve on @p H and @p A reads, where they are missing: the factor of H
+     *        and what the scan reads of A. damp::MPC and damp::MHE call it where they are built, so
+     *        a law built at compile time (constinit) does this work there, not on its first tick.
+     *
+     * @return Whether H factored (false: no factor cached, and a solve reports why)
+     */
+    [[nodiscard]] constexpr bool prepare(const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A) {
+        if (!factored_) {
+            auto factor = detail::factor_hessian(H);
+            if (factor) {
+                factor_ = damp::move(*factor); // moved: a copy's self-assignment test is not constant on a constinit law
+                factored_ = true;
+            }
+        }
+        if (!rows_known_) {
+            rows_ = detail::QPRows<NV, NI, T>::template of<true>(A);
+            rows_known_ = true;
+        }
+        return factored_;
+    }
+
     /** @brief Drop the warm start and the cached factorization (call when H or A change) */
     constexpr void reset() {
         factored_ = false;
+        rows_known_ = false;
         hint_count_ = 0;
     }
 
@@ -1118,15 +1411,22 @@ public:
      */
     template<typename Factor>
     constexpr bool refactor(Factor&& factor) {
-        factored_ = damp::forward<Factor>(factor)(L_);
+        factored_ = damp::forward<Factor>(factor)(factor_.L);
+        if (factored_) {
+            factor_.take_diagonal();
+        }
         return factored_;
     }
 
 private:
-    Matrix<NV, NV, T>         L_{};    // cached chol(H)
-    damp::array<size_t, KMAX> hint_{}; // previous solve's active set
-    size_t                    hint_count_{0};
-    bool                      factored_{false};
+    using Row = detail::qp_row_t<NI>;
+
+    detail::HessianFactor<NV, T> factor_{}; // cached chol(H), with its diagonal's reciprocals
+    detail::QPRows<NV, NI, T>    rows_{};   // A's row weights and pairs
+    damp::array<Row, KMAX>       hint_{};   // previous solve's active set
+    size_t                       hint_count_{0};
+    bool                         factored_{false};
+    bool                         rows_known_{false};
 };
 
 /**
@@ -2045,5 +2345,46 @@ template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
 }
 
 } // namespace design
+
+namespace detail {
+
+/**
+ * @brief A runtime's solve of its QP on the policy @p solver: the active set where the policy hands
+ *        one back (WarmStartActiveSetSolver::solve_active_set), else the policy's result with a
+ *        multiplier per row. damp::MPC and damp::MHE read x, the status, the iterations and the
+ *        objective, which both have.
+ */
+template<typename Solver, size_t NV, size_t NI, typename T>
+[[nodiscard]] constexpr auto solve_tick_qp(
+    Solver&                  solver,
+    const Matrix<NV, NV, T>& H,
+    const ColVec<NV, T>&     f,
+    const Matrix<NI, NV, T>& A,
+    const ColVec<NI, T>&     b,
+    size_t                   max_iterations
+) {
+    if constexpr (requires { solver.solve_active_set(H, f, A, b, max_iterations); }) {
+        return solver.solve_active_set(H, f, A, b, max_iterations);
+    } else {
+        return solver(H, f, A, b, max_iterations);
+    }
+}
+
+/**
+ * @brief Form the caches of the policy @p solver for the QP on @p H and @p A where it keeps them
+ *        (WarmStartActiveSetSolver::prepare), as a runtime is built; nothing for another policy.
+ */
+template<typename Solver, size_t NV, size_t NI, typename T>
+constexpr void prepare_tick_qp(Solver& solver, const Matrix<NV, NV, T>& H, const Matrix<NI, NV, T>& A) {
+    if constexpr (requires { solver.prepare(H, A); }) {
+        static_cast<void>(solver.prepare(H, A));
+    } else {
+        static_cast<void>(solver);
+        static_cast<void>(H);
+        static_cast<void>(A);
+    }
+}
+
+} // namespace detail
 
 } // namespace damp
