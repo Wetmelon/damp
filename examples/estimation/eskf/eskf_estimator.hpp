@@ -5,17 +5,17 @@
 
 /**
  * @file eskf_estimator.hpp
- * @brief MARG attitude ESKF — flashable design + tick (single source of truth)
+ * @brief MARG attitude ESKF — the nameplate and the design the firmware deploys (single source of truth)
  *
  * Folder layout (Arduino-style example):
  *
- *   eskf_estimator.hpp  — this file (nameplate, design::eskf_marg, estimate_period)
- *   eskf_sketch.cpp     — thin setup/loop smoke (float deploy)
- *   eskf_sil.cpp        — finite-tick host smoke
- *   eskf_derivation.md  — filter / measurement model notes
+ *   eskf_estimator.hpp  — this file (nameplate, the local field, design::eskf_marg)
+ *   eskf_sketch.cpp     — the firmware loop: gyro, accelerometer and magnetometer in, the attitude out (float deploy)
+ *   eskf_sil.cpp        — host SIL: a rotating body with a gyro bias, under the sketch's filter, checked and animated
+ *   eskf_derivation.md  — the filter's error state, noise and measurement models
  *
- * Copy this header + sketch onto target; replace mock IMU/mag reads.
- * Do not put plant, std::vector, or plotly here.
+ * Copy this header + sketch onto target; replace the sensor reads. The design runs at compile
+ * time and holds no sample time: the filter integrates the gyro's densities over each step's dt.
  */
 
 #pragma once
@@ -24,29 +24,34 @@
 
 namespace damp::examples_eskf {
 
-// Nameplate / rates
-inline constexpr float dt = 0.01f;       // 100 Hz
-inline constexpr float kGyroNd = 0.003f; // rad/s/√Hz
-inline constexpr float kAccelStd = 0.3f; // m/s², 1σ of one reading (a 0.03 m/s²/√Hz density over a 100 Hz bandwidth)
-inline constexpr float kMagStd = 3.0f;   // 1σ of one reading, in the magnetometer's units
-inline constexpr float kBgRw = 0.0001f;  // rad/s/√s gyro bias random walk
+// Nameplate
+inline constexpr double kTs = 0.01;                 // 100 Hz IMU [s]
+inline constexpr double kGyroDensity = 0.003;       // gyro white noise [rad/s/√Hz] (angle random walk)
+inline constexpr double kGyroBiasWalk = 1e-4;       // gyro bias random walk [rad/s/√s]
+inline constexpr double kAccelStd = 0.3;            // accelerometer, 1σ of one reading [m/s²]
+inline constexpr double kMagStd = 3.0;              // magnetometer, 1σ of one reading [µT]
+inline constexpr double kInitialAttitudeStd = 0.5;  // the attitude at power-up, unknown to about 30° [rad]
+inline constexpr double kInitialGyroBiasStd = 0.05; // the gyro's turn-on bias, up to about 3°/s [rad/s]
 
-// design::eskf_marg → constinit design payload (same DiD shape as LQR etc.)
-inline constexpr auto kDesign = design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd});
+// The local magnetic field in ENU [µT]: 20 north, 45 down (a mid-latitude field, from a model such
+// as the WMM for the site). The magnetometer reads it in the body frame, in the same units.
+inline constexpr Vec3<double> kField{0.0, 20.0, -45.0};
 
 /**
- * @brief One estimation period: MARG step → orientation
+ * @brief The MARG attitude ESKF's design: the gyro's densities drive the error state between
+ *        readings, the accelerometer and the magnetometer correct it, each reading's noise its 1σ
  *
- * On target, pass driver samples. SIL/sketch use mock sensors at rest.
+ * No sample time: each step integrates the densities over its own dt, so a late or missed IMU
+ * sample adds the noise of the longer step. Deployed as ESKFOrientationFilter, its size (6
+ * readings: accelerometer and magnetometer) deduced from the result.
  */
-template<typename T>
-void estimate_period(
-    ESKFOrientationFilter<T, 6>& filt,
-    const Vec3<T>&               accel,
-    const Vec3<T>&               gyro,
-    const Vec3<T>&               mag
-) {
-    filt.step(accel, gyro, mag, static_cast<T>(dt));
-}
+inline constexpr auto kDesign = design::eskf_marg({
+    .gyro_density = kGyroDensity,
+    .gyro_bias_walk = kGyroBiasWalk,
+    .accel_std = kAccelStd,
+    .mag_std = kMagStd,
+    .initial_attitude_std = kInitialAttitudeStd,
+    .initial_gyro_bias_std = kInitialGyroBiasStd,
+});
 
 } // namespace damp::examples_eskf

@@ -870,7 +870,7 @@ constexpr void eskf_tick_marg(
  * Example (design-is-deploy):
  * @code
  * constexpr auto kDesign = design::eskf_marg({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3, .mag_std = 3.0});
- * static constinit ESKFOrientationFilter<float, 6> filt{kDesign.as<float>()};
+ * static constinit ESKFOrientationFilter filt{kDesign.as<float>()}; // NY = 6, deduced from the design
  * // In loop: filt.step(accel, gyro, mag, dt); dt the time since the last sample
  * @endcode
  */
@@ -889,7 +889,7 @@ public:
      *
      * Non-explicit so design-is-deploy copy-init works:
      * @code
-     * static constinit ESKFOrientationFilter<float, 6> filt = design::eskf_marg(...);
+     * static constinit ESKFOrientationFilter filt = kDesign.as<float>(); // ESKFOrientationFilter<float, 6>
      * @endcode
      *
      * A failed design does not compile when constant-evaluated, the error naming its status; at
