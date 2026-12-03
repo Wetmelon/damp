@@ -27,8 +27,10 @@
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp;
+using damp::test::within_ulps;
 
 namespace {
 
@@ -231,6 +233,38 @@ TEST_SUITE("MPC held outputs") {
         }
         CHECK(gap < 1e-9);
         CHECK(lead > 0.01); // the preview moves the input before the ramp starts
+    }
+
+    TEST_CASE("a held reference is its preview of equal steps, to rounding: with fewer outputs held, no reference term, with an input target or without") {
+        //! A held r is a compile-time fact: the tick forms no r'_dev and no F_r product when the
+        //! target holds fewer outputs than the QP reads (every step's reference is the target's
+        //! output), and no F_ut product while Ru follows the target. The preview of NP equal steps
+        //! forms both; the commands agree to the rounding of their terms.
+        const auto art = design::mpc<20, 5>(*kLags, both_weighed(0.2), design::InputLimits{.lower = {-0.6}, .upper = {0.6}}, design::TrackedOutputs{{1}});
+        REQUIRE(art.success);
+        for (const bool targeted : {false, true}) {
+            MPC       held{art};
+            MPC       preview{art};
+            ColVec<2> xa{};
+            ColVec<2> xb{};
+            if (targeted) {
+                held.set_input_target(0.1);
+                preview.set_input_target(0.1);
+            }
+            for (int k = 0; k < 80; ++k) {
+                const double               r = (k < 30) ? 0.5 : -0.2;
+                decltype(preview)::Preview ahead{};
+                for (auto& step : ahead) {
+                    step = ColVec<1>{r};
+                }
+                const double ua = held.step(r, xa)(0);
+                const double ub = preview.step(ahead, xb)(0);
+                CHECK(within_ulps(ua, ub, 256.0, 1.0));
+                CHECK(held.input_target()(0) == doctest::Approx(preview.input_target()(0)).epsilon(1e-12));
+                xa = lags_step(xa, ua, 0.1);
+                xb = lags_step(xb, ub, 0.1);
+            }
+        }
     }
 
     TEST_CASE("TrackedOutputs on a filtered MPC without a disturbance: the target holds the listed output") {

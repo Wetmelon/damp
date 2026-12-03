@@ -639,7 +639,7 @@ struct [[nodiscard]] MPCArtifacts {
     Matrix<NZ, NZ, T>                              F_ut{};                                   ///< Gradient input-target map, one scaled target per move
     Matrix<NI1, NZ1, T>                            A_con{};                                  ///< Constraint rows: A_con·[Z;ε] ≤ b_bound + B_map·x̃0
     ColVec<NI1, T>                                 b_bound{};                                ///< Constant bound term (sentinel rows disabled)
-    Matrix<NI1, NXA, T>                            B_map{};                                  ///< State-dependent bound term
+    Matrix<NI1, NXA, T>                            B_map{};                                  ///< State-dependent bound term: each lower row the negation of its upper, ∓u'_prev on the u rows (the runtime forms each pair once)
     Matrix<NY, NX, T>                              C{};                                      ///< Output map of the prediction model (the target's output)
     Matrix<NY, ND, T>                              Cd{};                                     ///< The disturbance channels into the outputs (C_{d,z}; zero for measured ones)
     ColVec<NU, T>                                  scale_u{};                                ///< Input scale factors
@@ -771,33 +771,46 @@ struct MpcRows {
  * @brief Write the box rows of the QP's bound vector from @p lim with the design's scales: Δu (with
  *        an InputRateLimits, its rate per second times the design's Ts, move_bound)
  *        and u over the control horizon, the bounded outputs and states over the prediction horizon.
+ *
+ * Each distinct bound is scaled once, one division, and written to every row it bounds: a limit
+ * on an input holds at each of the NC moves, one on an output or a state at each of the NP steps.
  */
 template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, size_t NT_max, size_t NXC, size_t NYC, size_t NDU, size_t NDE>
 constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT_max, NXC, NYC, NDU>& art, const design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>& lim) {
     using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
-    for (size_t i = 0; i < NC; ++i) {
-        for (size_t j = 0; j < NU; ++j) {
-            const T su = art.scale_u(j);
-            if constexpr (NDU > 0) {
-                art.b_bound(R::du_hi + (i * NU) + j) = scaled_bound(move_bound(lim.input_rate.upper(j), art.Ts), su);
-                art.b_bound(R::du_lo + (i * NU) + j) = scaled_bound(-move_bound(lim.input_rate.lower(j), art.Ts), su);
+    for (size_t j = 0; j < NU; ++j) {
+        const T su = art.scale_u(j);
+        if constexpr (NDU > 0) {
+            const T du_hi = scaled_bound(move_bound(lim.input_rate.upper(j), art.Ts), su);
+            const T du_lo = scaled_bound(-move_bound(lim.input_rate.lower(j), art.Ts), su);
+            for (size_t i = 0; i < NC; ++i) {
+                art.b_bound(R::du_hi + (i * NU) + j) = du_hi;
+                art.b_bound(R::du_lo + (i * NU) + j) = du_lo;
             }
-            art.b_bound(R::u_hi + (i * NU) + j) = scaled_bound(lim.input.upper(j), su);
-            art.b_bound(R::u_lo + (i * NU) + j) = scaled_bound(-lim.input.lower(j), su);
+        }
+        const T u_hi = scaled_bound(lim.input.upper(j), su);
+        const T u_lo = scaled_bound(-lim.input.lower(j), su);
+        for (size_t i = 0; i < NC; ++i) {
+            art.b_bound(R::u_hi + (i * NU) + j) = u_hi;
+            art.b_bound(R::u_lo + (i * NU) + j) = u_lo;
         }
     }
-    for (size_t kb = 0; kb < NP; ++kb) {
-        for (size_t j = 0; j < NYC; ++j) {
-            const T sy = art.scale_y(art.constraints.y_outputs[j]);
-            art.b_bound(R::y_hi + (kb * NYC) + j) = scaled_bound(lim.output.upper(j), sy);
-            art.b_bound(R::y_lo + (kb * NYC) + j) = scaled_bound(-lim.output.lower(j), sy);
+    for (size_t j = 0; j < NYC; ++j) {
+        const T sy = art.scale_y(art.constraints.y_outputs[j]);
+        const T y_hi = scaled_bound(lim.output.upper(j), sy);
+        const T y_lo = scaled_bound(-lim.output.lower(j), sy);
+        for (size_t kb = 0; kb < NP; ++kb) {
+            art.b_bound(R::y_hi + (kb * NYC) + j) = y_hi;
+            art.b_bound(R::y_lo + (kb * NYC) + j) = y_lo;
         }
     }
-    for (size_t kb = 0; kb < NP; ++kb) {
-        for (size_t j = 0; j < NXC; ++j) {
-            const T sx = art.scale_x(j);
-            art.b_bound(R::x_hi + (kb * NXC) + j) = scaled_bound(lim.state.upper(j), sx);
-            art.b_bound(R::x_lo + (kb * NXC) + j) = scaled_bound(-lim.state.lower(j), sx);
+    for (size_t j = 0; j < NXC; ++j) {
+        const T sx = art.scale_x(j);
+        const T x_hi = scaled_bound(lim.state.upper(j), sx);
+        const T x_lo = scaled_bound(-lim.state.lower(j), sx);
+        for (size_t kb = 0; kb < NP; ++kb) {
+            art.b_bound(R::x_hi + (kb * NXC) + j) = x_hi;
+            art.b_bound(R::x_lo + (kb * NXC) + j) = x_lo;
         }
     }
 }
@@ -2767,7 +2780,7 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr explicit MPCCore(const ResultWith<Observer>& result)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
         prepare_solver();
@@ -2777,43 +2790,55 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
+        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
         prepare_solver();
     }
 
     /**
-     * @brief The reference over the prediction horizon: one value held, or a preview
+     * @brief A reference held over the prediction horizon: one value per output the target holds
      *
      * On the outputs the target holds, in their order: every output, or those a TrackedOutputs or
-     * the disturbance model lists. Built implicitly from a ColVec<NREF> (held over the NP steps),
-     * from one value per output in braces (`control({0.3, 0.0})`), from the scalar of a single
-     * one, or from a Preview (the
-     * reference at each of steps 1 … NP), so every tick takes any of them. From a continuous plant
-     * r[k] is the reference over period k, [k·Ts, (k+1)·Ts) (the cost integrates each period),
-     * so r[0] covers the period starting now. With a preview the plan
-     * sees a setpoint change before it happens and starts moving ahead of it; a trajectory
-     * generator hands in its next NP points each tick (repeat the last known value to fill).
-     * Output references, not state references.
+     * the disturbance model lists. Built implicitly from a ColVec<NREF>, from one value per output
+     * in braces (`control({0.3, 0.0})`) or from the scalar of a single one. Every tick takes it, or
+     * a Preview in its place (the reference at each of steps 1 … NP): the type says which, so a
+     * held reference's tick forms no preview. From a continuous plant r[k] is the reference over
+     * period k, [k·Ts, (k+1)·Ts) (the cost integrates each period), so r[0] covers the period
+     * starting now. With a preview the plan sees a setpoint change before it happens and starts
+     * moving ahead of it; a trajectory generator hands in its next NP points each tick (repeat the
+     * last known value to fill). Output references, not state references.
      */
     struct Reference {
-        Preview r{}; ///< The output reference at steps 1 … NP (periods 0 … NP − 1 from a continuous plant)
+        ColVec<NREF, T> value{}; ///< The output reference, the same at every step of the horizon
 
-        constexpr Reference(const ColVec<NREF, T>& held_value) : r(held(held_value)) {} // NOLINT(google-explicit-constructor)
-        constexpr Reference(const Preview& preview) : r(preview) {}                     // NOLINT(google-explicit-constructor)
+        constexpr Reference(const ColVec<NREF, T>& held_value) : value(held_value) {} // NOLINT(google-explicit-constructor)
 
-        /** @brief A reference on one output from its scalar, held over the NP steps (as ColVec<1>'s). */
+        /** @brief A reference on one output from its scalar (as ColVec<1>'s). */
         constexpr Reference(T held_value) // NOLINT(google-explicit-constructor)
             requires(NREF == 1)
-            : r(held(ColVec<NREF, T>{held_value})) {}
+            : value(ColVec<NREF, T>{held_value}) {}
 
-        /** @brief One value per output, braced at the call (`control({0.3, 0.0})`), held over the NP steps. */
+        /** @brief One value per output, braced at the call (`control({0.3, 0.0})`). */
         template<typename... V>
             requires(NREF > 1 && sizeof...(V) == NREF && (damp::convertible_to<V, T> && ...))
         constexpr Reference(V... held_values) // NOLINT(google-explicit-constructor)
-            : r(held(ColVec<NREF, T>{static_cast<T>(held_values)...})) {}
+            : value(ColVec<NREF, T>{static_cast<T>(held_values)...}) {}
     };
+
+    /** @brief What a tick takes as its reference: a Reference or what converts to one (held), or a Preview. */
+    template<typename R>
+    static constexpr bool reference_arg = damp::is_same_v<R, Preview> || damp::convertible_to<const R&, Reference>;
+
+    /** @brief The reference @p r as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
+    template<typename R>
+    [[nodiscard]] static constexpr decltype(auto) reference_of(const R& r) {
+        if constexpr (damp::is_same_v<R, Preview>) {
+            return (r);
+        } else {
+            return ColVec<NREF, T>(Reference(r).value);
+        }
+    }
 
     /**
      * @brief An input target over the control horizon, weighted by Ru in place of the target's
@@ -2894,27 +2919,27 @@ public:
      * outputs from step d + 1, so the plan starts d periods ahead of a change the preview shows
      * (the first d steps are already decided by the inputs on their way).
      *
-     * @param r  Reference on the outputs the target holds (held, or a Preview)
+     * @param r  Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param d  Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<ND, T>& d) {
-        const Preview& ahead = r.r;
+    template<typename Ref>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& r, const ColVec<ND, T>& d) {
         hold_measured(d);
         if constexpr (NDE > 0 && ND > 0) {
-            target_.anchor(estimator, r.r[0], ColVec<NXE, T>{}, ColVec<NU, T>{}, d); // under [d̂; d]
-            return record(anchored_impl(ahead, d));
+            target_.anchor(estimator, first_of(r), ColVec<NXE, T>{}, ColVec<NU, T>{}, d); // under [d̂; d]
+            return record(anchored_impl(r, d));
         } else if constexpr (NDE > 0) {
-            target_.anchor(estimator, r.r[0]);
+            target_.anchor(estimator, first_of(r));
             const auto x_dev = detail::leading<NXM>(estimator.at_command());
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
-            return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
+            return record(control_impl(r, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
             const ColVec<NXM, T> x = law_state();
-            const auto           t = steady(r.r[0], d); // the steady state under the measured d
+            const auto           t = steady(first_of(r), d); // the steady state under the measured d
             const auto           x_t = detail::leading<NXM>(t.x);
-            return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_t, t.u, ColVec<NXM, T>(x - x_t)));
+            return record(control_impl(r, x, d, ColVec<ND, T>{}, x_t, t.u, ColVec<NXM, T>(x - x_t)));
         }
     }
 
@@ -2933,28 +2958,29 @@ public:
      * from x_ref. One the reference should carry is moved at run time (set_limits). Without
      * feedforward the move is control(r, d)'s, at no cost.
      *
-     * @param r     Reference on the outputs the target holds (held, or a Preview)
+     * @param r     Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param x_ref The planned state now, on the plant's states (the delay states take u_ref); the plan carries it on the model
      * @param u_ref The planned input, held over the horizon
      * @param d     Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
+    template<typename Ref>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
         const ColVec<NXM, T> ref = detail::on_law_model<NID>(x_ref, u_ref);
-        const auto&          ahead = fed_preview(r.r, ref);
+        const auto&          ahead = fed_reference(r, ref);
         hold_measured(d);
         if constexpr (NDE > 0 && ND > 0) {
-            target_.anchor(estimator, r.r[0], detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
+            target_.anchor(estimator, first_of(r), detail::on_filter_model<NXE>(ref), u_ref, d); // under [d̂; d]
             return record(anchored_impl(ahead, d));
         } else if constexpr (NDE > 0) {
-            target_.anchor(estimator, r.r[0], detail::on_filter_model<NXE>(ref), u_ref);
+            target_.anchor(estimator, first_of(r), detail::on_filter_model<NXE>(ref), u_ref);
             const auto x_dev = detail::leading<NXM>(estimator.at_command());
             const auto x_a = detail::leading<NXM>(estimator.anchor_state());
             const auto d_a = estimator.anchor_disturbance();
             return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
             const ColVec<NXM, T> x = law_state();
-            const auto           t = steady(r.r[0], d); // the steady state under the measured d
+            const auto           t = steady(first_of(r), d); // the steady state under the measured d
             const auto           x_a = ColVec<NXM, T>(detail::leading<NXM>(t.x) + ref);
             return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_a, ColVec<NU, T>(t.u + u_ref), ColVec<NXM, T>(x - x_a)));
         }
@@ -2974,19 +3000,21 @@ public:
 
     /**
      * @brief One tick: predict(), update(y), then the move.
-     * @param r Reference on the outputs the target holds (held, or a Preview)
+     * @param r Reference on the outputs the target holds: held (ColVec<NREF>), or a Preview
      * @param d Measured disturbance, held over the horizon (ND > 0; nothing otherwise)
      * @param y The measurement: the plant's outputs with an estimator, the state without
      * @return Input command u (clamped to the configured u and Δu boxes)
      */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(r, d);
     }
 
     /** @brief One tick: predict(), update(@p y), then control(@p r, @p x_ref, @p u_ref, @p d), the feedforward form. */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         return control(r, x_ref, u_ref, d);
@@ -3008,21 +3036,23 @@ public:
      * and the input target are the last control's. qp_solver().reset() drops the
      * hint, and the factor with it.
      */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref>
+    constexpr void track(const ColVec<NU, T>& u, const Ref& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         track(u, r, ColVec<NXP, T>{}, ColVec<NU, T>{}, d, y);
     }
 
     /** @brief In place of step(@p r, @p x_ref, @p u_ref, @p d, @p y), the feedforward form: track(@p u, @p r, @p d, @p y) with the filter anchored about the planned point. */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
+    template<typename Ref>
+    constexpr void track(const ColVec<NU, T>& u, const Ref& r, const ColVec<NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& y) {
         predict();
         update(y);
         hold_measured(d);
         if constexpr (NDE > 0) {
             const auto ref = detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref));
             if constexpr (ND > 0) {
-                target_.anchor(estimator, r.r[0], ref, u_ref, d); // under [d̂; d]
+                target_.anchor(estimator, first_of(r), ref, u_ref, d); // under [d̂; d]
             } else {
-                target_.anchor(estimator, r.r[0], ref, u_ref);
+                target_.anchor(estimator, first_of(r), ref, u_ref);
             }
         } else {
             static_cast<void>(r);
@@ -3143,11 +3173,11 @@ public:
         return [&]<size_t... I>(damp::index_sequence<I...>) { return InputPreview{{(static_cast<void>(I), u)...}}; }(damp::make_index_sequence<NC>{});
     }
 
-    /** @brief A regulator's reference (NH = 0): none. */
-    [[nodiscard]] static constexpr Reference no_reference()
+    /** @brief A regulator's reference (NH = 0): none, held. */
+    [[nodiscard]] static constexpr ColVec<NREF, T> no_reference()
         requires(NH == 0)
     {
-        return Reference{Preview{}};
+        return ColVec<NREF, T>{};
     }
 
 private:
@@ -3156,7 +3186,54 @@ private:
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
     using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
     using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
-    using InputMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>; ///< The fallback clamp's box on Δu (none without an InputRateLimits)
+    using InputMove = detail::maybe<(NDU > 0), Bounds<NDU, T>, detail::OffSlot::input_rate>;                         ///< The fallback clamp's box on Δu (none without an InputRateLimits)
+    using InvScaleY = detail::maybe<(NH > 0), ColVec<NY, T>, detail::OffSlot::mpc_output_scales>;                    ///< 1/s_y, where a reference is scaled (NH > 0)
+    using HeldGradient = detail::maybe<(NH > 0 && NH == NY), Matrix<NZ, NY, T>, detail::OffSlot::mpc_held_gradient>; ///< F_r,held, where every output is held
+
+    /** @brief 1/@p s entry by entry, 0 where a scale is not finite and positive (a failed design's). */
+    template<size_t N>
+    [[nodiscard]] static constexpr ColVec<N, T> reciprocals(const ColVec<N, T>& s) {
+        ColVec<N, T> out{};
+        for (size_t i = 0; i < N; ++i) {
+            out(i) = damp::finite_positive(s(i)) ? (T{1} / s(i)) : T{0};
+        }
+        return out;
+    }
+
+    /** @brief The reciprocals of the output scales of the QP @p a, where a reference is scaled (NH > 0). */
+    [[nodiscard]] static constexpr InvScaleY output_reciprocals(const Artifacts& a) {
+        if constexpr (NH > 0) {
+            return reciprocals(a.scale_y);
+        } else {
+            static_cast<void>(a);
+            return InvScaleY{};
+        }
+    }
+
+    /**
+     * @brief F_r,held = Σ_k F_r[:, k·NY … k·NY + NY − 1] of the QP @p a (NH = NY): a reference held
+     *        over the horizon moves the gradient by F_r,held·(r − y_t)/s_y, one NZ × NY product
+     *        where F_r's is NZ × NP·NY. Formed where the law is built, on the law that holds every
+     *        output only; a law with fewer held forms no reference term for a held r at all.
+     */
+    [[nodiscard]] static constexpr HeldGradient held_gradient(const Artifacts& a) {
+        if constexpr (NH > 0 && NH == NY) {
+            Matrix<NZ, NY, T> m{};
+            for (size_t z = 0; z < NZ; ++z) {
+                for (size_t i = 0; i < NY; ++i) {
+                    T sum{0};
+                    for (size_t kb = 0; kb < NP; ++kb) {
+                        sum += a.F_r(z, (kb * NY) + i);
+                    }
+                    m(z, i) = sum;
+                }
+            }
+            return m;
+        } else {
+            static_cast<void>(a);
+            return HeldGradient{};
+        }
+    }
 
     /** @brief The fallback clamp's box on Δu for the QP @p a: its limits' rate per second times its T_s, formed with the limits (none without an InputRateLimits). */
     [[nodiscard]] static constexpr InputMove move_of(const Artifacts& a) {
@@ -3178,7 +3255,8 @@ private:
     }
 
     /** @brief The QP about the anchor the target just set under [d̂; @p d]: the estimated channels at d̂'s anchor, the measured at @p d (NDE > 0, ND > 0). */
-    constexpr ColVec<NU, T> anchored_impl(const Preview& ahead, const ColVec<ND, T>& d)
+    template<typename Ref>
+    constexpr ColVec<NU, T> anchored_impl(const Ref& ahead, const ColVec<ND, T>& d)
         requires(NDE > 0 && ND > 0)
     {
         const auto x_dev = detail::leading<NXM>(estimator.at_command());
@@ -3309,22 +3387,37 @@ private:
 
 
     /**
-     * @brief The preview a feedforward's QP reads: every output held, each step's reference moved by
-     *        C·@p ref, the outputs of the reference point; with fewer held, @p r itself, since each
-     *        step's reference is the target's output, which moves with the target (a regulator's,
-     *        none, the anchor's outputs).
+     * @brief The reference a feedforward's QP reads: every output held, each step's reference moved
+     *        by C·@p ref, the outputs of the reference point (a held one stays held); with fewer
+     *        held, @p r itself, since each step's reference is the target's output, which moves
+     *        with the target (a regulator's, none, the anchor's outputs).
      */
-    [[nodiscard]] constexpr decltype(auto) fed_preview(const Preview& r, const ColVec<NXM, T>& ref) const {
+    template<typename Ref>
+    [[nodiscard]] constexpr decltype(auto) fed_reference(const Ref& r, const ColVec<NXM, T>& ref) const {
         if constexpr (NH == NY) {
             const ColVec<NY, T> y_ref = art.C * ref;
-            Preview             out = r;
-            for (size_t kb = 0; kb < NP; ++kb) {
-                out[kb] += y_ref;
+            Ref                 out = r;
+            if constexpr (damp::is_same_v<Ref, Preview>) {
+                for (size_t kb = 0; kb < NP; ++kb) {
+                    out[kb] += y_ref;
+                }
+            } else {
+                out += y_ref;
             }
             return out;
         } else {
             static_cast<void>(ref);
-            return (r); // a reference to the caller's preview, not a copy
+            return (r); // a reference to the caller's, not a copy
+        }
+    }
+
+    /** @brief The reference now, r[0]: a held reference's value, or a preview's first step. */
+    template<typename Ref>
+    [[nodiscard]] static constexpr const ColVec<NREF, T>& first_of(const Ref& r) {
+        if constexpr (damp::is_same_v<Ref, Preview>) {
+            return r[0];
+        } else {
+            return r;
         }
     }
 
@@ -3356,10 +3449,11 @@ private:
      * @brief The QP about the target (x_t, u_t): @p x the absolute state for the bounds,
      *        @p x_dev = x − x_t for the gradient, @p dq the disturbance channels (absolute), the
      *        estimated then the measured, and @p dq_dev their deviation from the target's (zero:
-     *        the target holds under both).
+     *        the target holds under both). @p r is held (a ColVec<NREF>) or a Preview, by its type.
      */
+    template<typename Ref>
     constexpr ColVec<NU, T> control_impl(
-        const Preview&             r,
+        const Ref&                 r,
         const ColVec<NXM, T>&      x,
         const ColVec<NDE + ND, T>& dq,
         const ColVec<NDE + ND, T>& dq_dev,
@@ -3373,96 +3467,33 @@ private:
             last_status_ = design::QPStatus::Refused;
             return ColVec<NU, T>(applied_.applied - applied_.feedforward);
         }
-        constexpr T sentinel = design::unbounded_bound<T>();
-        constexpr T skip_threshold = sentinel / T{4};
 
         // x̃0 = [x; u'_prev; d] for the bounds, and its deviation from the target for the gradient.
-        ColVec<NXA, T> xa{};
-        ColVec<NXA, T> xa_dev{};
+        ColVec<NXA, T> xa{detail::unfilled};
+        ColVec<NXA, T> xa_dev{detail::unfilled};
         for (size_t i = 0; i < NXM; ++i) {
             xa(i) = x(i);
             xa_dev(i) = x_dev(i);
         }
         for (size_t j = 0; j < NU; ++j) {
-            xa(NXM + j) = applied_.applied(j) / art.scale_u(j);
-            xa_dev(NXM + j) = (applied_.applied(j) - u_t(j)) / art.scale_u(j);
+            xa(NXM + j) = applied_.applied(j) * inv_scale_u_(j);
+            xa_dev(NXM + j) = (applied_.applied(j) - u_t(j)) * inv_scale_u_(j);
         }
         for (size_t j = 0; j < NDQ; ++j) {
             xa(NXM + NU + j) = dq(j);
             xa_dev(NXM + NU + j) = dq_dev(j);
         }
 
-        // Scaled deviations: the reference at every prediction step from C x_t, the input target
-        // at every move from u_t. The target is an equilibrium of the prediction model, so its own
-        // free response contributes nothing and this f is the absolute form's in exact
-        // arithmetic, without its difference of two large terms in float. The bounds keep the
-        // absolute x̃0.
         ColVec<NY, T> y_t = art.C * x_t; // the target's output, with any estimated output bias
         if constexpr (NDQ > 0) {
             y_t = y_t + (art.Cd * dq);
         }
-        ColVec<NYS, T> r_dev{}; // a regulator's (NH = 0): zero, each step's reference the anchor's outputs
-        for (size_t kb = 0; kb < NP; ++kb) {
-            if constexpr (NH == NY) {
-                for (size_t i = 0; i < NY; ++i) {
-                    r_dev((kb * NY) + i) = (r[kb](i) - y_t(i)) / art.scale_y(i);
-                }
-            } else if constexpr (NH > 0) {
-                //! The target's output for r[kb]: y_t moved by C·Nₓ·(r[kb] − r[0]), the held outputs at r[kb], the others where it puts them
-                const ColVec<NY, T> dy = y_r_ * ColVec<NREF, T>(r[kb] - r[0]);
-                for (size_t i = 0; i < NY; ++i) {
-                    r_dev((kb * NY) + i) = dy(i) / art.scale_y(i);
-                }
-            } else {
-                static_cast<void>(r);
-            }
-        }
-        //! Ru's anchor at each move: the target's input for r there (u_t moved by Nᵤ·(r[jm] − r[0])), or the input target set
-        ColVec<NZ, T> ut_dev{};
-        for (size_t jm = 0; jm < NC; ++jm) {
-            for (size_t j = 0; j < NU; ++j) {
-                if (follow_target_) {
-                    T du{0};
-                    if constexpr (NREF > 0) {
-                        for (size_t c = 0; c < NREF; ++c) {
-                            du += target_.target_r(NXE + j, c) * (r[jm](c) - r[0](c));
-                        }
-                    }
-                    u_target_[jm](j) = u_t(j) + du;
-                    ut_dev((jm * NU) + j) = du / art.scale_u(j);
-                } else {
-                    ut_dev((jm * NU) + j) = (u_target_[jm](j) - u_t(j)) / art.scale_u(j);
-                }
-            }
-        }
-        const ColVec<NZ, T> f_z = art.F_x * xa_dev - art.F_r * r_dev - art.F_ut * ut_dev;
+        const ColVec<NZ, T> f_z = gradient(r, xa_dev, y_t, u_t);
         ColVec<NZ1, T>      f{};
         for (size_t i = 0; i < NZ; ++i) {
             f(i) = f_z(i);
         }
-
-        const auto       shift = art.B_map * xa;
-        const auto       shift_dev = art.B_map * xa_dev;
-        ColVec<NI1, T>   b{};
-        constexpr size_t r_term = Artifacts::NI_box;
-        for (size_t i = 0; i < NI1; ++i) {
-            const T sh = (i >= r_term && i < r_term + NT_max) ? shift_dev(i) : shift(i);
-            b(i) = (art.b_bound(i) >= skip_threshold) ? sentinel : art.b_bound(i) + sh;
-        }
-        if constexpr (NT_max > 0) {
-            //! Terminal rows are G·z_N + G_target·q ≤ h: the target q = [y_t; u_t] moves each offset.
-            ColVec<NY + NU, T> q{};
-            for (size_t i = 0; i < NY; ++i) {
-                q(i) = y_t(i);
-            }
-            for (size_t j = 0; j < NU; ++j) {
-                q(NY + j) = u_t(j);
-            }
-            const ColVec<NT_max, T> tq = art.G_terminal_target * q;
-            for (size_t row = 0; row < art.n_terminal; ++row) {
-                b(r_term + row) -= tq(row);
-            }
-        }
+        const ColVec<NI1, T> b = bounds(xa, xa_dev, y_t, u_t);
 
         // The default WarmStartActiveSetSolver caches chol(H) across ticks and
         // seeds each solve with the previous active set; the artifacts' QP
@@ -3491,6 +3522,155 @@ private:
             du = move_.saturate(du); // the rate over the design's Ts, formed with the limits
         }
         return ColVec<NU, T>(art.constraints.limits.input.saturate(applied_.applied + du) - applied_.feedforward);
+    }
+
+    /**
+     * @brief The QP's gradient on the moves, f = F_x·x̃0_dev − F_r·r'_dev − F_ut·u'_t,dev, from the
+     *        target's output @p y_t and input @p u_t
+     *
+     * Scaled deviations: the reference at every prediction step from the target's output, the
+     * input target at every move from u_t. The target is an equilibrium of the prediction model,
+     * so its own free response contributes nothing and this f is the absolute form's in exact
+     * arithmetic, without its difference of two large terms in float.
+     *
+     * A held reference (@p r a ColVec<NREF>) is the same at every step, so its term is folded
+     * where the law is built. With every output held, r'_dev repeats (r − y_t)/s_y at each of the
+     * NP steps, and F_r·r'_dev is F_r,held·(r − y_t)/s_y, F_r,held the sum of F_r's NP blocks of
+     * columns: one NZ × NY product for the NZ × NP·NY one. With fewer held, or none, each step's
+     * reference is the target's output for r there, y_t itself: r'_dev is 0, and so is the input
+     * target's deviation while Ru follows the target, so neither product is formed. A Preview
+     * forms both.
+     */
+    template<typename Ref>
+    [[nodiscard]] constexpr ColVec<NZ, T> gradient(const Ref& r, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) {
+        constexpr bool kHeld = !damp::is_same_v<Ref, Preview>;
+        ColVec<NZ, T>  f_z = art.F_x * xa_dev;
+        if constexpr (kHeld && NH > 0 && NH == NY) {
+            ColVec<NY, T> r_dev{detail::unfilled};
+            for (size_t i = 0; i < NY; ++i) {
+                r_dev(i) = (r(i) - y_t(i)) * inv_scale_y_(i);
+            }
+            f_z = f_z - (F_r_held_ * r_dev);
+        } else if constexpr (!kHeld && NH > 0) {
+            ColVec<NYS, T> r_dev{detail::unfilled};
+            for (size_t kb = 0; kb < NP; ++kb) {
+                if constexpr (NH == NY) {
+                    for (size_t i = 0; i < NY; ++i) {
+                        r_dev((kb * NY) + i) = (r[kb](i) - y_t(i)) * inv_scale_y_(i);
+                    }
+                } else {
+                    //! The target's output for r[kb]: y_t moved by C·Nₓ·(r[kb] − r[0]), the held outputs at r[kb], the others where it puts them
+                    const ColVec<NY, T> dy = y_r_ * ColVec<NREF, T>(r[kb] - r[0]);
+                    for (size_t i = 0; i < NY; ++i) {
+                        r_dev((kb * NY) + i) = dy(i) * inv_scale_y_(i);
+                    }
+                }
+            }
+            f_z = f_z - (art.F_r * r_dev);
+        } else {
+            static_cast<void>(r); // a regulator, or fewer outputs held than read: each step's reference is y_t
+            static_cast<void>(y_t);
+        }
+        //! Ru's anchor at each move: the target's input for r there (u_t moved by Nᵤ·(r[jm] − r[0])), or the input target set
+        if (follow_target_ && (kHeld || NREF == 0)) {
+            for (size_t jm = 0; jm < NC; ++jm) {
+                u_target_[jm] = u_t; // the target's input at every move: no deviation to weigh
+            }
+            return f_z;
+        }
+        ColVec<NZ, T> ut_dev{detail::unfilled};
+        for (size_t jm = 0; jm < NC; ++jm) {
+            for (size_t j = 0; j < NU; ++j) {
+                if (follow_target_) {
+                    T du{0};
+                    if constexpr (!kHeld && NREF > 0) {
+                        for (size_t c = 0; c < NREF; ++c) {
+                            du += target_.target_r(NXE + j, c) * (r[jm](c) - r[0](c));
+                        }
+                    }
+                    u_target_[jm](j) = u_t(j) + du;
+                    ut_dev((jm * NU) + j) = du * inv_scale_u_(j);
+                } else {
+                    ut_dev((jm * NU) + j) = (u_target_[jm](j) - u_t(j)) * inv_scale_u_(j);
+                }
+            }
+        }
+        return ColVec<NZ, T>(f_z - (art.F_ut * ut_dev));
+    }
+
+    /**
+     * @brief The QP's bounds b = b_bound + B_map·x̃0, each pair of rows formed once
+     *
+     * design::mpc writes every limit as a pair of rows, its lower row the negation of its upper in
+     * A_con (but for the slack's column) and in B_map: the output and state rows' state term is
+     * formed once for both, and the input rows' is ∓u'_prev, B_map's ±1 there, read directly. The
+     * move rows and the slack's row have no state term. The terminal set's rows read @p xa_dev
+     * and the target's output @p y_t and input @p u_t; the others read @p xa.
+     */
+    [[nodiscard]] constexpr ColVec<NI1, T> bounds(const ColVec<NXA, T>& xa, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) const {
+        using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
+        ColVec<NI1, T> b{detail::unfilled};
+        for (size_t i = 0; i < R::u_hi; ++i) {
+            b(i) = shifted_bound(art.b_bound(i), T{0}); // Δu: no state term
+        }
+        for (size_t m = 0; m < NC; ++m) {
+            for (size_t j = 0; j < NU; ++j) {
+                const size_t hi = R::u_hi + (m * NU) + j;
+                const size_t lo = R::u_lo + (m * NU) + j;
+                b(hi) = shifted_bound(art.b_bound(hi), -xa(NXM + j)); // u ≤ upper: Σ Δu ≤ upper − u'_prev
+                b(lo) = shifted_bound(art.b_bound(lo), xa(NXM + j));
+            }
+        }
+        pair_bounds<R::y_hi, NP * NYC>(b, xa);
+        pair_bounds<R::x_hi, NP * NXC>(b, xa);
+        constexpr size_t r_term = Artifacts::NI_box;
+        for (size_t row = r_term; row < r_term + NT_max; ++row) {
+            T sh{0};
+            for (size_t c = 0; c < NXA; ++c) {
+                sh += art.B_map(row, c) * xa_dev(c);
+            }
+            b(row) = shifted_bound(art.b_bound(row), sh);
+        }
+        b(Artifacts::NI) = art.b_bound(Artifacts::NI); // ε ≥ 0
+        if constexpr (NT_max > 0) {
+            //! Terminal rows are G·z_N + G_target·q ≤ h: the target q = [y_t; u_t] moves each offset.
+            ColVec<NY + NU, T> q{};
+            for (size_t i = 0; i < NY; ++i) {
+                q(i) = y_t(i);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                q(NY + j) = u_t(j);
+            }
+            const ColVec<NT_max, T> tq = art.G_terminal_target * q;
+            for (size_t row = 0; row < art.n_terminal; ++row) {
+                b(r_term + row) -= tq(row);
+            }
+        } else {
+            static_cast<void>(y_t);
+            static_cast<void>(u_t);
+        }
+        return b;
+    }
+
+    /** @brief The @p count pairs of rows from @p first (upper) and first + count (lower): the upper row's state term B_map·x̃0 once, its negation the lower's. */
+    template<size_t first, size_t count>
+    constexpr void pair_bounds(ColVec<NI1, T>& b, const ColVec<NXA, T>& xa) const {
+        for (size_t i = 0; i < count; ++i) {
+            const size_t hi = first + i;
+            const size_t lo = first + count + i;
+            T            sh{0};
+            for (size_t c = 0; c < NXA; ++c) {
+                sh += art.B_map(hi, c) * xa(c);
+            }
+            b(hi) = shifted_bound(art.b_bound(hi), sh);
+            b(lo) = shifted_bound(art.b_bound(lo), -sh);
+        }
+    }
+
+    /** @brief A row's bound moved by the state term @p sh, or the unbounded sentinel for a row its limit leaves out. */
+    [[nodiscard]] static constexpr T shifted_bound(T bound, T sh) {
+        constexpr T sentinel = design::unbounded_bound<T>();
+        return (bound >= sentinel / T{4}) ? sentinel : bound + sh;
     }
 
     [[nodiscard]] constexpr bool hard_output_or_terminal() const {
@@ -3540,6 +3720,9 @@ private:
     [[no_unique_address]] MeasuredState  x_{};                 ///< The last measured state (no storage with an estimator)
     [[no_unique_address]] Target         target_{};            ///< The maps to the steady-state target (none for a regulator without a disturbance)
     [[no_unique_address]] HeldMap        y_r_{};               ///< The target's outputs per unit reference (0 < NH < NY)
+    ColVec<NU, T>                        inv_scale_u_{};       ///< 1/s_u: the inputs into the QP's scaled units, formed where the law is built
+    [[no_unique_address]] InvScaleY      inv_scale_y_{};       ///< 1/s_y: the references into the QP's scaled units (NH > 0)
+    [[no_unique_address]] HeldGradient   F_r_held_{};          ///< F_r's NP blocks of columns summed: a held reference's gradient term (NH = NY)
     [[no_unique_address]] HeldMeasured   measured_{};          ///< The measured disturbance the last control took, for the filter's next predict (with a filter and ND > 0)
     detail::AppliedRecord<NU, T>         applied_{};           ///< The held input (the base of Δu)
     InputPreview                         u_target_{};          ///< The input target of each move: the target's input the last control used, or the one set
@@ -3630,7 +3813,7 @@ class MPC : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, E
     using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>;
 
 public:
-    using Reference = Core::Reference;       ///< r: held (a ColVec, one value per held output in braces, or a scalar for one), or a Preview of the NP steps
+    using Reference = Core::Reference;       ///< r held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place
     using Preview = Core::Preview;           ///< The reference at steps 1 … NP
     using InputPreview = Core::InputPreview; ///< The input target per move
     using InputTarget = Core::InputTarget;   ///< The input target: held, braced, scalar or per move
@@ -3665,31 +3848,35 @@ public:
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
     /** @brief The move at the state of the last update: u = u_prev + Δu₀, clamped to the u and Δu boxes. */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        return Core::control(r, ColVec<0, T>{});
+        return Core::control(Core::reference_of(r), ColVec<0, T>{});
     }
 
     /** @brief The move at the state of the last update under the measured disturbance @p d, held over the horizon. */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<ND, T>& d)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<ND, T>& d)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        return Core::control(r, d);
+        return Core::control(Core::reference_of(r), d);
     }
 
     /** @brief control(@p r) about the planned trajectory (@p x_ref, @p u_ref), which adds to the target's: feedforward, as LQR's control(r, x_ref, u_ref). */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        return Core::control(r, x_ref, u_ref, ColVec<0, T>{});
+        return Core::control(Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{});
     }
 
     /** @brief control(@p r, @p d) about the planned trajectory (@p x_ref, @p u_ref): the reference and its feedforward, then the measured disturbance. */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        return Core::control(r, x_ref, u_ref, d);
+        return Core::control(Core::reference_of(r), x_ref, u_ref, d);
     }
 
     /** @brief The regulator's move at the state of the last update (NH = 0): the QP about x = 0, u = 0, as LQR's control(). */
@@ -3721,59 +3908,67 @@ public:
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p r). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        return Core::step(r, ColVec<0, T>{}, m);
+        return Core::step(Core::reference_of(r), ColVec<0, T>{}, m);
     }
 
     /** @brief In place of step(r, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        Core::track(u, r, ColVec<0, T>{}, m);
+        Core::track(u, Core::reference_of(r), ColVec<0, T>{}, m);
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p r, @p d). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        return Core::step(r, d, m);
+        return Core::step(Core::reference_of(r), d, m);
     }
 
     /** @brief In place of step(r, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        Core::track(u, r, d, m);
+        Core::track(u, Core::reference_of(r), d, m);
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref), the feedforward form. */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        return Core::step(r, x_ref, u_ref, ColVec<0, T>{}, m);
+        return Core::step(Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{}, m);
     }
 
     /** @brief In place of step(r, x_ref, u_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0)
+    template<typename R = Reference>
+    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
     {
-        Core::track(u, r, x_ref, u_ref, ColVec<0, T>{}, m);
+        Core::track(u, Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{}, m);
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref, @p d). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        return Core::step(r, x_ref, u_ref, d, m);
+        return Core::step(Core::reference_of(r), x_ref, u_ref, d, m);
     }
 
     /** @brief In place of step(r, x_ref, u_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const Reference& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0)
+    template<typename R = Reference>
+    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
+        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
     {
-        Core::track(u, r, x_ref, u_ref, d, m);
+        Core::track(u, Core::reference_of(r), x_ref, u_ref, d, m);
     }
 
     /** @brief The regulator's tick: predict(), update(@p m), then control(). */
