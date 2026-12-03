@@ -243,10 +243,11 @@ TEST_SUITE("Law of a constexpr design") {
         static constexpr auto kTracked = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2, .tracking_time = 0.05}, design::InputLimits{.lower = {-0.2}, .upper = {0.2}});
         static_assert(kTracked.success);
         //! The Law holds neither: its step is the design's Ts and its tracking time 0.05 s, both in the
-        //! type; ::Tunable holds both, for set_gains(res) to replace.
+        //! type; ::Tunable holds both, for set_gains(res) to replace, and the share min(Ts/T_t, 1) of
+        //! the excess back-calculation takes, formed from them there and not on a tick.
         Law<kTracked, float>          law;
         Law<kTracked, float>::Tunable tunable;
-        static_assert(sizeof(Law<kTracked, float>) + (2 * sizeof(float)) <= sizeof(Law<kTracked, float>::Tunable));
+        static_assert(sizeof(Law<kTracked, float>) + (3 * sizeof(float)) <= sizeof(Law<kTracked, float>::Tunable));
         CHECK(law.tracking_time() == 0.05f);
         CHECK(tunable.tracking_time() == 0.05f);
         for (int k = 0; k < 300; ++k) {

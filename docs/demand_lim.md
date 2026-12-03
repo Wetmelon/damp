@@ -62,9 +62,9 @@ A position error that asks for a lean of 0.5 rad gets 0.26. The robot drives bac
 
 ## On the tick
 
-The runtime computes $`u^* - K z`$ as ever, a plain product with the gain. The clamp corrects it afterwards ([`limit_demand`](../inc/damp/controllers/detail/state_feedback_core.hpp)): per input i, it forms the outer terms' share $`o_i = -\sum_{j \in O} K_{ij} z_j`$ again, takes $`z_{c,i} = o_i / K_{is}`$, and where the clamp changes it adds $`K_{is}\operatorname{sat}(z_{c,i}) - o_i`$ to $`u_i`$. K itself never changes. An input whose gain on s is rounding, $`|K_{is}| \le 4\varepsilon`$ times its row's largest gain, is left as it is. Then the command is clamped into its input limits.
+The runtime splits each row of K at the outer terms ([`command`](../inc/damp/controllers/detail/state_feedback_core.hpp)): per input i, $`u_i = u^*_i - (K_{\text{in}} z)_i - o_i`$, with $`o_i = \sum_{j \in O} K_{ij} z_j`$ the outer terms' share, each term of the row once. They ask $`z_{c,i} = -o_i / K_{is}`$ of s, and the command moves by $`K_{is}\,(\operatorname{sat}(z_{c,i}) - z_{c,i})`$, which is 0 where the clamp leaves the setpoint as it is. K itself never changes. An input whose gain on s is rounding, $`|K_{is}| \le 4\varepsilon`$ times its row's largest gain on the limit's terms, is left as it is. Then the command is clamped into its input limits.
 
-Off, the limit costs one comparison per tick. On, it costs a second pass over each row of K, $`N_U (N_X + N_I)`$ multiply-adds, and $`N_U`$ divisions. A `constexpr` design's `Law<kRes, T>` holds the limit as a constant of the type; its `Law<kRes, T>::Tunable`, as a member that `set_limits` moves.
+On a `constexpr` design's `Law<kRes, T>` the split is structure: the outer terms' columns of K and the others are two masked products, $`K_{is}`$ and $`1/K_{is}`$ are constants of the type, and an input that does not act on s has no code for the limit at all. Without a limit there is none. Its `Law<kRes, T>::Tunable` holds the limit as a member that `set_limits` moves, and $`K_{is}`$ and $`1/K_{is}`$ per input, formed where the gain or the limit is set: on a tick the outer terms it picks at run time cost $`N_U (N_X + N_I)`$ more multiply-adds, and no division. `Law<kRes, T>::Dense` holds them the same way, two values per input.
 
 ## The integrators
 

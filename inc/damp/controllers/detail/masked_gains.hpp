@@ -186,12 +186,33 @@ struct ConstantMaskValues {
 
 /** @brief Held entry @p K of a store's values: a constant expression on a constant store, a member's load otherwise. */
 template<size_t K, typename Values>
+    requires requires { Values::constant; }
 [[nodiscard]] constexpr auto mask_value_at(const Values& v) {
     if constexpr (Values::constant) {
         static_cast<void>(v);
         return Values::template entry<K>;
     } else {
         return v.values[K];
+    }
+}
+
+/** @brief Held entry @p K of a dense matrix, every entry held: the full mask's slots are its entries by row. */
+template<size_t K, size_t R, size_t C, typename T>
+[[nodiscard]] constexpr T mask_value_at(const Matrix<R, C, T>& m) {
+    return m(K / C, K % C);
+}
+
+/**
+ * @brief Entry @p C of @p x: x[C] of a vector, or x.at<C>() of a reader that forms the entry from
+ *        the pieces it reads (a law's deviation from its reference, StateFeedbackCore's), so a masked
+ *        product reads a vector that is never built
+ */
+template<size_t C, typename X>
+[[nodiscard]] constexpr auto column_entry(const X& x) {
+    if constexpr (requires { x.template at<C>(); }) {
+        return x.template at<C>();
+    } else {
+        return x[C];
     }
 }
 
@@ -210,6 +231,42 @@ template<const auto& Mask, size_t Begin, typename Values, size_t N, typename T, 
         return T{0};
     } else {
         return (... + (mask_value_at<Begin + I>(v) * x[mask_layout<Mask>.col[Begin + I]]));
+    }
+}
+
+/**
+ * @brief The slots of row @p R of @p Mask in the columns @p Cols takes, in column order: the held
+ *        entries a product over part of the columns reads (a law's outer terms, or its others)
+ *
+ * @tparam Cols One flag per column, with static storage: whether the product reads that column
+ */
+template<const auto& Mask, const auto& Cols, size_t R>
+inline constexpr auto row_slots = [] {
+    using MaskType = damp::remove_cvref_t<decltype(Mask)>;
+    constexpr size_t NC = MaskType::cols();
+    struct Slots {
+        damp::array<size_t, (NC > 0) ? NC : 1> slot{};   ///< The slots, in column order
+        size_t                                 count{0}; ///< How many
+    };
+    Slots out{};
+    for (size_t k = mask_layout<Mask>.row_begin[R]; k < mask_layout<Mask>.row_begin[R + 1]; ++k) {
+        if (Cols[mask_layout<Mask>.col[k]]) {
+            out.slot[out.count] = k;
+            ++out.count;
+        }
+    }
+    return out;
+}();
+
+/** @brief The terms of the slots @p Slots lists, each times its column's entry of @p x (column_entry): their sum in column order, 0 for none. */
+template<const auto& Mask, const auto& Slots, typename T, typename Values, typename X, size_t... I>
+[[nodiscard]] constexpr T slot_terms(const Values& v, const X& x, damp::index_sequence<I...> /*listed*/) {
+    if constexpr (sizeof...(I) == 0) {
+        static_cast<void>(v);
+        static_cast<void>(x);
+        return T{0};
+    } else {
+        return (... + (mask_value_at<Slots.slot[I]>(v) * column_entry<mask_layout<Mask>.col[Slots.slot[I]]>(x)));
     }
 }
 
@@ -380,6 +437,43 @@ struct MaskedMatrix {
         return sparse_mul_leading<R, C, Mask>(values, x);
     }
 };
+
+/**
+ * @brief Row @p R of a gain store times @p x over the columns @p Cols takes: its held entries'
+ *        terms there, expanded at compile time as sparse_mul's are, and nothing else
+ *
+ * A masked store reads its own mask; a dense matrix every entry, the full mask's product (the
+ * overload below). @p x is a vector or a reader of one (column_entry), one entry per column. A
+ * row split over complementary column sets is the row's terms, each once: a law's outer terms and
+ * its others.
+ */
+template<size_t R, const auto& Cols, const auto& Mask, typename T, typename Values, typename X>
+[[nodiscard]] constexpr T store_row_times(const MaskedMatrix<Mask, T, Values>& m, const X& x) {
+    return slot_terms<Mask, row_slots<Mask, Cols, R>, T>(m.values, x, damp::make_index_sequence<row_slots<Mask, Cols, R>.count>{});
+}
+
+/** @brief store_row_times of a dense matrix: every entry held, the full mask's. */
+template<size_t R, const auto& Cols, size_t NR, size_t NC, typename T, typename X>
+[[nodiscard]] constexpr T store_row_times(const Matrix<NR, NC, T>& m, const X& x) {
+    return slot_terms<full_mask<NR, NC>, row_slots<full_mask<NR, NC>, Cols, R>, T>(m, x, damp::make_index_sequence<row_slots<full_mask<NR, NC>, Cols, R>.count>{});
+}
+
+/** @brief Entry (@p R, @p C) of a gain store, at indices the compiler knows: the held value, or 0 off a masked store's mask with no load. */
+template<size_t R, size_t C, const auto& Mask, typename T, typename Values>
+[[nodiscard]] constexpr T store_entry(const MaskedMatrix<Mask, T, Values>& m) {
+    if constexpr (Mask(R, C)) {
+        return mask_value_at<mask_layout<Mask>.slot[(R * damp::remove_cvref_t<decltype(Mask)>::cols()) + C]>(m.values);
+    } else {
+        static_cast<void>(m);
+        return T{0};
+    }
+}
+
+/** @brief store_entry of a dense matrix: the entry. */
+template<size_t R, size_t C, size_t NR, size_t NC, typename T>
+[[nodiscard]] constexpr T store_entry(const Matrix<NR, NC, T>& m) {
+    return m(R, C);
+}
 
 /** @brief The held entries of @p M, by row, then by column: the values of its constant store. */
 template<const auto& M>

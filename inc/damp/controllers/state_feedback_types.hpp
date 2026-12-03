@@ -120,6 +120,61 @@ template<size_t NI, size_t NU, size_t NK, typename T>
     return mat::pseudo_inverse(du_dxi);
 }
 
+/**
+ * @brief The share of a clamp's excess that back-calculation takes back per tick, min(@p h/@p tt, 1),
+ *        for a tracking time @p tt > 0 at the integrators' step @p h; 0 for tt = 0 (conditional
+ *        integration). Formed where the tracking time or the step is set, so the tick has no division.
+ */
+template<typename T>
+[[nodiscard]] constexpr T tracking_share(T h, T tt) {
+    return (tt > T{0}) ? damp::min(h / tt, T{1}) : T{0}; // the whole excess at most: past it, an overshoot
+}
+
+/**
+ * @brief What a DemandLimit takes of K, per input: the gain k_s = K(i, s) on the state s it asks of,
+ *        and 1/k_s, both 0 for an input that does not act on s and for a limit that is off
+ *
+ * An input acts on s when |k_s| > 4·eps·max|K(i, j)| over the limit's terms (the plant's states and
+ * the integrators): a gain at rounding of its row's largest is no gain. Formed where K or the limit
+ * is set (the design, set_gains, set_limits) and a constant of a `constexpr` design's Law, so the
+ * tick multiplies by 1/k_s, with no division and no scan of the row. The tick's correction is
+ * k_s·(clamp(demand) − demand), which the zeros of an input that does not act make 0.
+ */
+template<size_t NU, typename T>
+struct DemandGains {
+    ColVec<NU, T> k_s{};     ///< K(i, s), or 0
+    ColVec<NU, T> inv_k_s{}; ///< 1/K(i, s), or 0
+};
+
+/**
+ * @brief The DemandGains of @p K, NU × (NXL + NI) on the law's model (the plant, its delay states)
+ *        and the integrators, for @p demand, whose N = NX + NI terms are the plant's states and the
+ *        integrators
+ */
+template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
+[[nodiscard]] constexpr DemandGains<NU, T> demand_gains(const Matrix<NU, NK, T>& K, const DemandTerms<N, T>& demand) {
+    static_assert(NK >= NXL && N + NXL >= NK, "K is on the law's model and the integrators, the limit's terms on the plant's states and the integrators.");
+    constexpr size_t   NX = N - (NK - NXL);
+    DemandGains<NU, T> g{};
+    const size_t       s = demand.state;
+    if (s >= NX) {
+        return g; // off
+    }
+    for (size_t i = 0; i < NU; ++i) {
+        T row{0}; // the row's largest gain on the limit's terms
+        for (size_t j = 0; j < N; ++j) {
+            const size_t c = (j < NX) ? j : (NXL + (j - NX)); // the integrators sit after the delay states
+            row = damp::max(row, damp::abs(K(i, c)));
+        }
+        const T k_s = K(i, s);
+        if (damp::abs(k_s) > T{4} * eps<T>() * row) {
+            g.k_s(i) = k_s;
+            g.inv_k_s(i) = T{1} / k_s;
+        }
+    }
+    return g;
+}
+
 } // namespace detail
 
 namespace design {

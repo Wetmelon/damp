@@ -414,8 +414,10 @@ TEST_SUITE("LQ limits") {
         static constexpr auto        kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0});
         static constexpr auto        kPlain = design::state_feedback(kMass, kTs, kFree, kIntegral);
         static_assert(kBounded.success);
-        static_assert(sizeof(Law<kBounded, float>) == sizeof(Law<kPlain, float>));                  // a constant of the type
-        static_assert(sizeof(Law<kPlain, float>::Tunable) < sizeof(Law<kBounded, float>::Tunable)); // the Law holds one only where its design gives it
+        static_assert(sizeof(Law<kBounded, float>) == sizeof(Law<kPlain, float>)); // a constant of the type
+        //! ::Tunable holds one only where its design gives it: the limit, and the gain on its state and that
+        //! gain's reciprocal, k_s and 1/k_s per input, formed where the gain or the limit is set.
+        static_assert(sizeof(Law<kPlain, float>::Tunable) + sizeof(detail::DemandTerms<3, float>) + (2 * sizeof(float)) <= sizeof(Law<kBounded, float>::Tunable));
         Law<kBounded, float>::Tunable constant{};
         LQI                           held{kBounded.as<float>()};
         CHECK(held.limits().demand.state == 1);

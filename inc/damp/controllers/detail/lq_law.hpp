@@ -116,8 +116,9 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< The target per unit r
-    static constexpr auto kDemand = design.limits.demand;                       ///< The limit on what the outer terms ask of a state (off without one)
-    static constexpr bool kInputLimited = bounds_anything(design.limits.input); ///< The design bounds u: an InputLimits that bounds something
+    static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
+    static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
+    static constexpr bool kInputLimited = bounds_anything(design.limits.input);  ///< The design bounds u: an InputLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
         if constexpr (Design::kIntegral) {
             return bounds_anything(design.limits.integral);
@@ -140,7 +141,8 @@ struct LqMatrices {
             return T{0};
         }
     }(); ///< [s] The integrators' tracking time, IntegralAction::tracking_time (0 without integrators)
-    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts); ///< The box on one tick's move at T_s (empty without an InputRateLimits)
+    static constexpr T    kTrackingShare = tracking_share(kIntegratorStep, kTrackingTime); ///< The share of a clamp's excess back-calculation takes back per tick, min(Ts/T_t, 1) (0: conditional integration)
+    static constexpr auto kMove = move_box(design.limits.input_rate, design.Ts);           ///< The box on one tick's move at T_s (empty without an InputRateLimits)
     static constexpr T    kFadeDecay = [] {
         if constexpr (Design::kHandover) {
             return damp::exp(-design.Ts / design.fade_time);
