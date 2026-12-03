@@ -256,6 +256,11 @@ fallthrough, shadowing); clang-tidy.
   `-fno-exceptions` is the guarantee.
 - No `final` / `override` (there are no virtuals). No trap paths: nothing
   reachable at run time is `[[noreturn]]`.
+- No forced inlining (#306): no `always_inline`, `flatten` or unroll pragma in
+  `inc/`. A pack fold carries a design's structure (masked gains, `PatternMatrix`,
+  `ConstMatrix`) in a function template whose parameters are the data, never a
+  capturing lambda; a dense loop is a loop, past the 16 entries an entry-wise
+  operation writes at constant indices (`detail::kConstantIndexEntries`).
 
 ### Scope
 

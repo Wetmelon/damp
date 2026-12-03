@@ -20,7 +20,7 @@ using namespace damp;
 
 namespace {
 
-constexpr size_t kBig = 16; // past for_each_entry's 64 entries, so loops do the writing
+constexpr size_t kBig = 16; // 256 entries, past the 16 an entry-wise operation writes at constant indices: loops do the writing
 
 /// Leave non-zero junk where the next call's frame goes, so a read of an entry never written shows.
 [[gnu::noinline]] float dirty_stack() {
@@ -157,8 +157,8 @@ TEST_SUITE("Matrix without a zero-fill") {
     }
 
     TEST_CASE_TEMPLATE("conversions and small results are whole on a dirty stack", T, float, double) {
-        //! A conversion fills through elements_of, and a result of at most 64 entries through
-        //! for_each_entry's constant-index fold rather than a loop.
+        //! A conversion fills through elements_of, and a result of at most 16 entries through
+        //! detail::zip_entries at constant indices (kConstantIndexEntries) rather than a loop.
         const auto big = wiggly<kBig, kBig, T>(0.1);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(big.template as<double>(), [&](size_t i, size_t j) { return big(i, j); }); }) == 0);
         CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(Matrix<kBig, kBig, T>(big.t()), [&](size_t i, size_t j) { return big(j, i); }); }) == 0);

@@ -19,6 +19,61 @@
 
 namespace damp::detail {
 
+/** @brief The columns any row of @p P reads, in order: pattern_read_columns as a list. */
+template<const auto& P>
+inline constexpr auto pattern_read_column_list = [] {
+    using Pattern = damp::remove_cvref_t<decltype(P)>;
+    struct Columns {
+        size_t                               n{0};
+        damp::array<size_t, Pattern::cols()> col{};
+    };
+    Columns out{};
+    for (size_t c = 0; c < Pattern::cols(); ++c) {
+        if (pattern_read_columns<P>[c]) {
+            out.col[out.n] = c;
+            ++out.n;
+        }
+    }
+    return out;
+}();
+
+/** @brief Entry (@p i, @p l) of A P with A = I − K H: P(i, l) − Σₘ K(i, m) (H P)(m, l). */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr T joseph_ap_entry(const Matrix<NX, NX, T>& P, const Matrix<NX, NY, T>& K, const Matrix<NY, NX, T>& HP, size_t i, size_t l) {
+    T s = P(i, l);
+    for (size_t m = 0; m < NY; ++m) {
+        s -= K(i, m) * HP(m, l);
+    }
+    return s;
+}
+
+/** @brief Row @p i of A P past its diagonal, in the columns H reads (the @p I-th of them each): the only ones the result reads there. */
+template<const auto& Pattern, size_t NX, size_t NY, typename T, size_t... I>
+constexpr void joseph_ap_read_columns(
+    const Matrix<NX, NX, T>& P,
+    const Matrix<NX, NY, T>& K,
+    const Matrix<NY, NX, T>& HP,
+    T (&AP)[NX][NX],
+    size_t i,
+    damp::index_sequence<I...> /*read columns*/
+) {
+    constexpr auto& read = pattern_read_column_list<Pattern>;
+    ((read.col[I] > i ? void(AP[i][read.col[I]] = joseph_ap_entry(P, K, HP, i, read.col[I])) : void()), ...);
+}
+
+/** @brief d(m) = (K R)(i, m) − row m of H times row @p i of A P, for each reading @p M. */
+template<const auto& Pattern, size_t NX, size_t NY, typename T, size_t... M>
+constexpr void joseph_row_residual(
+    const PatternMatrix<Pattern, T>& H,
+    const Matrix<NX, NY, T>&         KR,
+    const T (&ap_row)[NX],
+    size_t i,
+    T (&d)[NY],
+    damp::index_sequence<M...> /*readings*/
+) {
+    ((d[M] = KR(i, M) - pattern_row_dot<M, 1>(H, ap_row)), ...);
+}
+
 /**
  * @brief P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ with K = P Hᵀ S⁻¹ and S = H P Hᵀ + R, for an H whose
  *        zeros and ones are known at compile time
@@ -46,38 +101,30 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
         return false;
     }
     const auto& Kt = K_opt.value();
-    for_each_entry<NX, NY>([&](size_t i, size_t m) { K(i, m) = Kt(m, i); }); // the transpose, in place: no temporary to copy
+    for (size_t i = 0; i < NX; ++i) { // the transpose, in place: no temporary to copy
+        for (size_t m = 0; m < NY; ++m) {
+            K(i, m) = Kt(m, i);
+        }
+    }
 
     const Matrix<NX, NY, T> KR = K * R;
-    constexpr auto&         read_by_H = pattern_read_columns<Pattern>;
     // A P with A = I − K H, row by row: its lower triangle, and past the diagonal only the columns H reads.
     T AP[NX][NX]; // written before it is read, only where the result reads it
     for (size_t i = 0; i < NX; ++i) {
-        const auto ap_entry = [&](size_t l) __attribute__((always_inline)) {
-            T s = P(i, l);
-            [&]<size_t... M>(damp::index_sequence<M...>) __attribute__((always_inline)) {
-                ((s -= K(i, M) * HP(M, l)), ...);
-            }(damp::make_index_sequence<NY>{});
-            AP[i][l] = s;
-        };
         for (size_t l = 0; l <= i; ++l) {
-            ap_entry(l);
+            AP[i][l] = joseph_ap_entry(P, K, HP, i, l);
         }
-        [&]<size_t... C>(damp::index_sequence<C...>) __attribute__((always_inline)) {
-            ((read_by_H[C] && C > i ? ap_entry(C) : void()), ...);
-        }(damp::make_index_sequence<NX>{});
+        joseph_ap_read_columns<Pattern>(P, K, HP, AP, i, damp::make_index_sequence<pattern_read_column_list<Pattern>.n>{});
     }
     // P ← A P Aᵀ + K R Kᵀ, row by row: the part of each row that does not depend on the column once.
     for (size_t i = 0; i < NX; ++i) {
         T d[NY];
-        [&]<size_t... M>(damp::index_sequence<M...>) __attribute__((always_inline)) {
-            ((d[M] = KR(i, M) - H.template row_dot<M>([&](auto c) __attribute__((always_inline)) { return AP[i][decltype(c)::value]; })), ...);
-        }(damp::make_index_sequence<NY>{});
+        joseph_row_residual(H, KR, AP[i], i, d, damp::make_index_sequence<NY>{});
         for (size_t j = 0; j <= i; ++j) {
             T s = AP[i][j];
-            [&]<size_t... M>(damp::index_sequence<M...>) __attribute__((always_inline)) {
-                ((s += K(j, M) * d[M]), ...);
-            }(damp::make_index_sequence<NY>{});
+            for (size_t m = 0; m < NY; ++m) {
+                s += K(j, m) * d[m];
+            }
             P(i, j) = s;
             P(j, i) = s;
         }
