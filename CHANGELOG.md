@@ -31,6 +31,7 @@ and [known limitations](docs/known_limitations.md)).
 - `docs/design_calls.md` is down to the rules every design call shares, the option matrices and one line per design: each design's inputs, refusals and runtime are in its header's Doxygen, which now holds what only the page said.
 - `AGENTS.md` is a page of rules and links again: the API narrative it held (design calls, delays, ticks, limits, errors, the `Law` spellings) is `docs/architecture.md`, linked from it and from the guide.
 - The guide and `docs/known_limitations.md` split their long paragraphs and table cells into bullets, one claim each, and each gives delays a section of its own.
+- `make` compiles a reference tick of each family with GCC and clang at the optimization levels and for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call, until `make codegen-budget` records the change.
 
 ### Fixed
 

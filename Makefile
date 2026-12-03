@@ -8,13 +8,14 @@
 #   make ci              the lean gate: style, tests, contracts, smoke
 #   make refs            regenerate REFERENCE*.md: on main after merges, not in a PR
 #   make option-table    rewrite docs/design_calls.md's option matrices from the headers
+#   make codegen-budget  rewrite checks/codegen/budget.txt from the reference ticks' build
 #   make tidy | iwyu | fix_includes    clang-based hygiene (see "Code hygiene")
 #
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
         refs docs doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
-        clangdb tidy iwyu fix_includes target-smoke targets
+        codegen-check codegen-budget clangdb tidy iwyu fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -74,7 +75,10 @@ endef
 # arm-none-eabi-g++). Name each one last, where it is seen, so a pass says what it covered.
 SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/build/clang_budget/*.ok" \
             "the ARM asm dumps:checks/build/*.asm" \
-            "the pay-for-use check:checks/build/pay_for_use.ok"
+            "the pay-for-use check:checks/build/pay_for_use.ok" \
+            "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \
+            "the codegen budget on clang 19:checks/codegen/build/clang19-*/*.asm" \
+            "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm"
 define report_skips
 	@for c in $(SKIPPABLE); do \
 		why=$$(cat $${c#*:} 2>/dev/null | grep -m1 '^skipped'); \
@@ -91,6 +95,7 @@ endef
 # which only make clang-tests builds.
 all: format build doxygen-style-check option-table-check detail-namespace-check
 	$(run_tests)
+	@$(PYTHON) tools/codegen_budget.py
 	$(report_skips)
 
 build: format compiledb
@@ -163,6 +168,19 @@ option-table-check:
 
 option-table:
 	@$(PYTHON) tools/option_table.py --write
+
+# The reference ticks' codegen (checks/codegen/, which tup builds with checks/) against
+# checks/codegen/budget.txt: make fails when a tick grows past its row or gains a division, a square
+# root or a library call (tools/codegen_budget.py). codegen-budget rewrites the table from the build,
+# to commit with the change that moved a tick. A compiler of another version than the table's is
+# reported skipped until it does.
+codegen-check:
+	@$(TUP) checks/codegen
+	@$(PYTHON) tools/codegen_budget.py
+
+codegen-budget:
+	@$(TUP) checks/codegen
+	@$(PYTHON) tools/codegen_budget.py --write
 
 # Every internal in the detail of the side that calls it (AGENTS.md, `detail` namespaces): no
 # ::damp::detail:: in the designs (or mat, sim, ...) but the using-declarations that name a shared

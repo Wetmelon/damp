@@ -1,0 +1,19 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Reference tick (#307): a 4th-order Butterworth low-pass, two biquads in cascade.
+
+#include "damp/filters/biquad.hpp"
+
+namespace {
+
+constexpr float kTs = 1e-3f;
+
+} // namespace
+
+extern "C" float tick__biquad(const float* x) {
+    static constinit damp::BiquadCascade<2, float> lpf{damp::design::lowpass_sections<4>(100.0f, kTs)};
+    return lpf(*x);
+}

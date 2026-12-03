@@ -1,6 +1,7 @@
 import re
+import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter
 
 # Approximate Cortex-M7 (Thumb-2 + FPv5-D16 hardware FPU) cycle costs, keyed by the
 # *base* mnemonic (suffixes like .f32/.w/.n and condition codes are stripped first).
@@ -59,11 +60,13 @@ CONDITIONS = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
 INSN_RE = re.compile(r"^\s*[0-9a-fA-F]+:\t")
 # A function symbol label: "00000000 <damp::sincos(float)>:".
 LABEL_RE = re.compile(r"^[0-9a-fA-F]+ <(.+)>:\s*$")
-# A new function section starts here; the next label line names it.
-SECTION_RE = re.compile(r"^Disassembly of section ")
-# Branch-and-link relocation carrying the *real* callee (the bl operand in a .o is bogus).
+# A new function section starts here, named; the next label line names its function. A relocation
+# against a local function may name its section instead of its symbol.
+SECTION_RE = re.compile(r"^Disassembly of section (\S+):")
+# Relocation of a branch carrying the *real* callee (the operand in a .o is bogus): a bl, or a
+# b.w / b<cond>.w that is a tail call (JUMP24 / JUMP19).
 # "\t\t\t 3a: R_ARM_THM_CALL\tdamp::detail::sin_poly(float)"
-RELOC_CALL_RE = re.compile(r"R_ARM\S*CALL\s+(.+?)\s*$")
+RELOC_CALL_RE = re.compile(r"R_ARM\S*(?:CALL|JUMP24|JUMP19)\s+(.+?)\s*$")
 
 
 def base_mnemonic(mnemonic):
@@ -110,7 +113,7 @@ def insn_cost(mnemonic, operands):
     return cycles, base
 
 
-def simplify(name):
+def simplified(name):
     """Drop template args, parameter lists, and the damp:: prefix for a readable label."""
     out, depth = [], 0
     for ch in name:
@@ -126,24 +129,31 @@ def simplify(name):
 def parse_functions(text):
     """Split objdump -drC into per-function bodies with self cost and call edges.
 
-    Returns {name: {'cyc','instr','vdiv','callees':[name,...]}}. Falls back to a single
-    synthetic '<input>' function when there are no section/label markers (piped raw blob).
+    Returns {name: {'cyc','instr','vdiv','ops','callees':[name,...]}}: 'vdiv' counts VDIV and
+    VSQRT together, 'ops' every base mnemonic apart. Falls back to a single synthetic '<input>'
+    function when there are no section/label markers (piped raw blob). A call edge is a bl or a
+    tail call (b.w); one whose relocation names a section is resolved to that section's function.
     """
     funcs = {}
+    section_function = {}
 
     def get(name):
-        return funcs.setdefault(name, {"cyc": 0, "instr": 0, "vdiv": 0, "callees": []})
+        return funcs.setdefault(name, {"cyc": 0, "instr": 0, "vdiv": 0, "ops": Counter(), "callees": []})
 
     cur = None
+    section = None
     expect_label = False
     for line in text.splitlines():
-        if SECTION_RE.match(line):
+        sm = SECTION_RE.match(line)
+        if sm:
+            section = sm.group(1)
             expect_label = True
             continue
         m = LABEL_RE.match(line)
         if m and expect_label:
             cur = m.group(1)
             get(cur)
+            section_function.setdefault(section, cur)
             expect_label = False
             continue
         rm = RELOC_CALL_RE.search(line)
@@ -162,8 +172,14 @@ def parse_functions(text):
             f = get(cur if cur is not None else "<input>")
             f["cyc"] += cycles
             f["instr"] += 1
+            f["ops"][base or mnemonic.lower()] += 1
             if base in ("vdiv", "vsqrt"):
                 f["vdiv"] += 1
+    # A call names its callee's section, or one of its symbols: GCC can give a function two (a
+    # mangling ABI alias), the label one and the relocation the other. With -ffunction-sections the
+    # section of a function is named after it, .text.<symbol>.
+    for f in funcs.values():
+        f["callees"] = [c if c in funcs else section_function.get(c, section_function.get(".text." + c, c)) for c in f["callees"]]
     return funcs
 
 
@@ -197,6 +213,39 @@ def inclusive(funcs):
     return {n: rec(n, frozenset()) for n in funcs}
 
 
+def reachable(funcs, root):
+    """(the functions of this TU that @p root runs, each once, root included; the external callees
+    they call, sorted): the code a tick needs, whatever the compiler inlined or left out of line."""
+    seen, external, todo = set(), set(), [root]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        if name not in funcs:
+            external.add(name)
+            continue
+        seen.add(name)
+        todo.extend(funcs[name]["callees"])
+    return seen, sorted(external)
+
+
+def demangled(names):
+    """{name: its readable form}: a mangled name (a dump made with --mangled) through c++filt when
+    one is on PATH, every other name as it is."""
+    out = {n: n for n in names}
+    mangled = [n for n in names if n.startswith("_Z")]
+    for tool in ("arm-none-eabi-c++filt", "c++filt"):
+        if not mangled:
+            break
+        try:
+            done = subprocess.run([tool], input="\n".join(mangled), capture_output=True, text=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        out.update(zip(mangled, done.stdout.splitlines()))
+        break
+    return out
+
+
 def report(text):
     funcs = parse_functions(text)
     if not funcs:
@@ -206,6 +255,10 @@ def report(text):
     incl = inclusive(funcs)
     called = {c for f in funcs.values() for c in f["callees"]}
     externals = sorted(c for c in called if c not in funcs)
+    readable = demangled(set(funcs) | called)
+
+    def simplify(name):
+        return simplified(readable[name])
 
     rows = sorted(funcs, key=lambda n: -incl[n][0])
     name_w = min(54, max(len(simplify(n)) for n in rows))
@@ -248,6 +301,8 @@ def _selftest():
         "\t\t\t8: R_ARM_THM_CALL\tB",
         "   c:\tf7ff fffe \tbl\t0 <ext>",
         "\t\t\tc: R_ARM_THM_CALL\text",
+        "  10:\tf7ff bffe \tb.w\t0 <tail>",
+        "\t\t\t10: R_ARM_THM_JUMP24\ttail",
         "",
         "Disassembly of section .text.B:",
         "",
@@ -255,20 +310,37 @@ def _selftest():
         "   0:\tee80 0a00 \tvdiv.f32\ts0, s0, s0",
         "   4:\tf7ff fffe \tbl\t0 <B>",
         "\t\t\t4: R_ARM_THM_CALL\tB",
+        "   8:\tf7ff fffe \tbl\t0 <C>",
+        "\t\t\t8: R_ARM_THM_CALL\t.text.C",
+        "",
+        "Disassembly of section .text.C:",
+        "",
+        "00000000 <C_alias>:",
+        "   0:\teeb1 0ac0 \tvsqrt.f32\ts0, s0",
+        "",
+        "Disassembly of section .text.D:",
+        "",
+        "00000000 <D>:",
+        "   0:\tf7ff fffe \tbl\t0 <C>",
+        "\t\t\t0: R_ARM_THM_CALL\tC",
     ])
     funcs = parse_functions(sample)
-    assert funcs["A"]["cyc"] == 10, funcs["A"]                       # nop(1) + 3*bl(3)
-    assert funcs["A"]["callees"] == ["B", "B", "ext"], funcs["A"]
-    assert funcs["B"]["cyc"] == 17 and funcs["B"]["vdiv"] == 1, funcs["B"]  # vdiv(14)+bl(3)
+    assert funcs["A"]["cyc"] == 12, funcs["A"]                       # nop(1) + 3*bl(3) + b.w(2)
+    assert funcs["A"]["callees"] == ["B", "B", "ext", "tail"], funcs["A"]  # the tail call is a call
+    assert funcs["B"]["cyc"] == 20 and funcs["B"]["vdiv"] == 1, funcs["B"]  # vdiv(14)+2*bl(3)
+    assert funcs["B"]["callees"] == ["B", "C_alias"], funcs["B"]     # the section .text.C is C_alias
+    assert funcs["D"]["callees"] == ["C_alias"], funcs["D"]          # and so is its other symbol, C
+    assert funcs["C_alias"]["ops"]["vsqrt"] == 1 and funcs["B"]["ops"]["vdiv"] == 1, funcs["C_alias"]
 
     incl = inclusive(funcs)
-    # B expands to self(17) + recursion back-edge self(17) = 34; A = self(10) + 2*34; ext skipped.
-    assert incl["A"] == (78, 4, True), incl["A"]
-    assert incl["B"] == (34, 2, True), incl["B"]
+    # B expands to self(20) + C_alias(14) + recursion back-edge self(20) = 54; A = self(12) + 2*54.
+    assert incl["A"] == (120, 6, True), incl["A"]
+    assert incl["B"] == (54, 3, True), incl["B"]
 
     called = {c for f in funcs.values() for c in f["callees"]}
     assert "ext" in called and "ext" not in funcs, "external not detected"
     assert "A" not in called, "A should be an entry point"
+    assert reachable(funcs, "A") == ({"A", "B", "C_alias"}, ["ext", "tail"]), reachable(funcs, "A")
     print("selftest OK")
 
 
