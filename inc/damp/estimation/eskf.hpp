@@ -221,7 +221,7 @@ template<size_t NY, typename T>
  *
  * @code
  * constexpr auto kDesign = design::eskf_imu({.gyro_density = 0.003, .gyro_bias_walk = 1e-4, .accel_std = 0.3});
- * static constinit ESKFOrientationFilter<float, 3> filt{kDesign.as<float>()};
+ * static constinit ESKFOrientationFilter filt{kDesign.as<float>()}; // NY = 3, deduced from the design
  * @endcode
  *
  * Refused with bad_weights for a field that is negative or not finite, or an accel_std not above

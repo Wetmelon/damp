@@ -144,7 +144,7 @@ examples-force:
 sils:
 	@$(TUP) examples/plots/control/cart_pole_lqg.html \
 		examples/plots/control/pendulum_upright.html \
-		examples/plots/estimation/imu_pose_3d.html
+		examples/plots/estimation/eskf_3d.html
 
 # ---------------------------------------------------------------------------
 # Docs and checks

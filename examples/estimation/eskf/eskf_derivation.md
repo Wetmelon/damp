@@ -1,8 +1,8 @@
 # MARG attitude ESKF — design / deploy model
 
 Teaching notes for [`eskf_estimator.hpp`](eskf_estimator.hpp) /
-[`eskf_sketch.cpp`](eskf_sketch.cpp).
-Design path: `design::eskf_marg` → `ESKFOrientationFilter<float, 6>`.
+[`eskf_sketch.cpp`](eskf_sketch.cpp) / [`eskf_sil.cpp`](eskf_sil.cpp).
+Design path: `design::eskf_marg` → `ESKFOrientationFilter filt{kDesign.as<float>()}`, its size (6 readings) deduced from the design.
 
 Canonical reference: Solà et al., *Quaternion kinematics for the error-state Kalman filter* (2017).
 
@@ -12,33 +12,35 @@ Canonical reference: Solà et al., *Quaternion kinematics for the error-state Ka
 
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
-| $`\Delta t`$ | `dt` | $`0.01`$ s | Sample period (100 Hz) |
-| $`\sigma_g`$ | `kGyroNd` | $`0.003`$ rad/s/√Hz | Gyro noise density |
-| $`\sigma_a`$ | `kAccelStd` | $`0.3`$ m/s² | Accel noise of one reading, 1σ (a $`0.03`$ m/s²/√Hz density over a 100 Hz noise bandwidth) |
-| $`\sigma_m`$ | `kMagStd` | $`3`$ | Mag noise of one reading, 1σ (same units as mag meas) |
-| $`\sigma_{bg}`$ | `kBgRw` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias random-walk density |
-| $`g`$ | default `g_nav` | $`9.81`$ m/s² | Gravity magnitude (ENU) |
+| $`\Delta t`$ | `kTs` | $`0.01`$ s | IMU period (100 Hz) |
+| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density (angle random walk) |
+| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s/√s | Gyro bias random-walk density |
+| $`\sigma_a`$ | `kAccelStd` | $`0.3`$ m/s² | Accelerometer noise of one reading, 1σ (a $`0.03`$ m/s²/√Hz density over a 100 Hz noise bandwidth) |
+| $`\sigma_m`$ | `kMagStd` | $`3`$ µT | Magnetometer noise of one reading, 1σ |
+| $`\sigma_{\theta,0}`$ | `kInitialAttitudeStd` | $`0.5`$ rad | The attitude at power-up, unknown to about 30° |
+| $`\sigma_{b,0}`$ | `kInitialGyroBiasStd` | $`0.05`$ rad/s | The gyro's turn-on bias, up to about 3°/s |
+| $`m_n`$ | `kField` | $`(0, 20, -45)`$ µT | The local magnetic field in ENU: 20 µT north, 45 µT down |
+| $`g`$ | `gravity_nav(ENU)` | $`9.80665`$ m/s² | Gravity magnitude (ENU) |
 
 Call site:
 
 ```text
-design::eskf_marg({.gyro_density = kGyroNd, .gyro_bias_walk = kBgRw, .accel_std = kAccelStd, .mag_std = kMagStd})
+design::eskf_marg({.gyro_density = kGyroDensity, .gyro_bias_walk = kGyroBiasWalk, .accel_std = kAccelStd, .mag_std = kMagStd,
+                   .initial_attitude_std = kInitialAttitudeStd, .initial_gyro_bias_std = kInitialGyroBiasStd})
 ```
 
-The design takes no sample period: the gyro's densities are integrated over each step's own $`\Delta t`$ (`filt.step(…, dt)`).
+The design takes no sample period: the gyro's densities are integrated over each step's own $`\Delta t`$ (`filt.step(…, dt, …)`).
 
-Default initial 1-σ (not overridden in the sketch): attitude $`0.1`$ rad, gyro bias $`0.01`$ rad/s.
-
-Nav / body convention. Quaternion $`q`$ is body → world. Default gravity and field in the MARG `step`:
+Nav / body convention. Quaternion $`q`$ is body → world (ENU). The sketch passes gravity and the local field to the MARG `step`:
 
 ```math
 g_n = \begin{bmatrix} 0 \\ 0 \\ -g \end{bmatrix}
 \quad\text{(ENU)},
 \qquad
-m_n = \begin{bmatrix} 0 \\ 1 \\ 0 \end{bmatrix}
+m_n = \begin{bmatrix} 0 \\ 20 \\ -45 \end{bmatrix}\ \mu\mathrm{T}
 ```
 
-Mock sensors at rest, $`q = I`$: specific force $`a \approx (0,0,+g)`$, gyro zero, mag $`m_b = m_n`$.
+The field is the site's (a model such as the WMM gives it), in the units the magnetometer reads; `step`'s default, $`m_n = (0, 1, 0)`$, is a field normalized and level, with no dip. Mock sensors in the sketch, at rest at $`q = I`$: specific force $`a = (0,0,+g)`$, gyro zero, mag $`m_b = m_n`$.
 
 ---
 
@@ -195,23 +197,80 @@ R_m = \sigma_m^2\, I_3
 R = \operatorname{diag}(R_a, R_m)
 ```
 
-Initial covariance (diagonal, design defaults):
+Initial covariance (diagonal, from the nameplate's initial 1σ):
 
 ```math
-P_0(\delta\theta_i,\delta\theta_i) = (0.1)^2
+P_0(\delta\theta_i,\delta\theta_i) = (0.5)^2
 ,\qquad
-P_0(\delta b_{g,i},\delta b_{g,i}) = (0.01)^2
+P_0(\delta b_{g,i},\delta b_{g,i}) = (0.05)^2
 ```
 
 ---
 
 ## Design → deploy
 
-1. `design::eskf_marg({.gyro_density = σ_g, .gyro_bias_walk = σ_bg, .accel_std = σ_a, .mag_std = σ_m})` → `ESKFResult` with $`Q_c,R,P_0`$ and its `status`.
-2. `static constinit ESKFOrientationFilter<float, 6> filt = kDesign.as<float>()`.
-3. Loop: `estimate_period(filt, accel, gyro, mag)` → `filt.orientation().to_euler<ZYX>()`.
+1. `design::eskf_marg({…})` with the nameplate above → `ESKFResult<6, 6>` with $`Q_c,R,P_0`$ and its `status`, at compile time.
+2. `static constinit ESKFOrientationFilter filt{kDesign.as<float>()};`: the deduction guide reads the size from the design (6 readings: accelerometer and magnetometer).
+3. Loop: `filt.step(accel, gyro, mag, dt, g_n, m_n)` → `filt.orientation()` (body → ENU), `filt.gyro_bias()`.
 
-Observability: accel observes pitch/roll via gravity; mag observes yaw when $`m_n`$ is usable. Without mag, use `design::eskf_imu` / `NY=3`.
+Observability: accel observes pitch/roll via gravity; mag observes yaw through the field's horizontal component. Without mag, use `design::eskf_imu`, and the same filter deduces 3 readings.
+
+---
+
+## SIL: a rotating body, a gyro bias, a wrong start
+
+[`eskf_sil.cpp`](eskf_sil.cpp) ticks the sketch's filter, `ESKFOrientationFilter` in float, at $`\Delta t`$ on a body that turns about each of its axes in turn and then rests. The IMU is at the centre of rotation, so the accelerometer reads gravity alone.
+
+True body rate $`\omega(t)`$ [rad/s] (`body_rate`):
+
+```math
+\omega(t) =
+\begin{cases}
+(0,\; 0,\; 0.6) & t < 3~\mathrm{s} \quad\text{(yaw about body }z\text{)} \\
+(0,\; 0.5,\; 0) & 3 \le t < 6~\mathrm{s} \quad\text{(pitch about body }y\text{)} \\
+(0.4,\; 0,\; 0) & 6 \le t < 9~\mathrm{s} \quad\text{(roll about body }x\text{)} \\
+(0,\; 0,\; 0) & 9 \le t \le 30~\mathrm{s}
+\end{cases}
+```
+
+The truth turns exactly over each period, $`q \leftarrow q \otimes \exp(\omega\,\Delta t)`$. It starts at yaw 0.5, pitch −0.2, roll 0.3 rad (ZYX), 0.64 rad from the identity where the filter starts. The sensors read, in the body frame:
+
+```math
+\omega_m = \omega + b_g + n_g,
+\qquad
+a_m = -R(q)^\top g_n + n_a,
+\qquad
+m_m = R(q)^\top m_n + n_m
+```
+
+with a constant turn-on bias $`b_g = (0.02, -0.03, 0.05)`$ rad/s, within the design's 1σ, and white noise at the design's numbers: $`n_g`$ of $`\sigma_g/\sqrt{\Delta t} = 0.03`$ rad/s per sample, $`n_a`$ of $`\sigma_a`$, $`n_m`$ of $`\sigma_m`$ (a fixed seed, so the run repeats).
+
+The gyro integrated alone, from the true start, shows why the filter exists: the bias turns it away from the truth by up to $`|b_g|\,t`$, 1.8 rad in 30 s, less what the turns cancel.
+
+### What the SIL checks
+
+What the design promises, per reading and at steady state:
+
+- One reading's angle: the accelerometer gives the tilt to $`\sigma_a/g \approx 0.031`$ rad, the field's 20 µT north gives the yaw to $`\sigma_m/20 = 0.15`$ rad.
+- The prior's 1σ (0.5 rad) is far above both, so the first readings take out most of the 0.64 rad start, within 0.2 s.
+- At steady state an angle that walks by $`\sigma_g^2\Delta t`$ a step, under readings of it with variance $`\sigma_r^2`$, settles at a variance $`P \approx \sigma_g\,\sigma_r\sqrt{\Delta t}`$, with a time constant $`\sigma_r\sqrt{\Delta t}/\sigma_g`$: a 1σ of about 0.003 rad and 1 s on each tilt axis, 0.007 rad and 5 s on yaw, 0.008 rad for the three together. The filter's own covariance, which carries the bias's share too, reads 0.009 rad.
+
+Until the filter has learned the bias, the yaw carries it, and the magnetometer corrects that over seconds. So the SIL fails when:
+
+| Check | Band | Why |
+| ----- | ---- | --- |
+| The attitude error from 1 s on, through the turns | 0.15 rad | The start taken out; the yaw holds the unlearned bias for a few seconds |
+| The attitude error over the last 10 s, at rest | 0.04 rad | About 4σ of the filter's 0.009 rad, the largest of 1000 ticks |
+| The gyro bias estimate at the end | 0.005 rad/s | About 4σ of the filter's 0.0012 rad/s, a tenth of the bias |
+| The gyro alone's drift | at least half of $`\lvert b_g\rvert\,t`$ | The scenario's bias has to test the filter |
+
+```text
+Attitude error: 0.638 rad at the start, 0.0365 at most from 1 s on, 0.0173 at most over the last 10 s at rest (the filter's 1σ: 0.0090)
+Gyro bias: true (0.0200, -0.0300, 0.0500), estimated (0.0204, -0.0302, 0.0505) rad/s, error 0.0007 (filter's 1σ 0.0012)
+The gyro integrated alone drifts 1.544 rad in 30 s (|b_g|·t = 1.849 rad)
+```
+
+Host plot: `plots/estimation/eskf_3d.html` (Play): world axes, the true body (solid), the filter from its wrong start (dashed), the gyro alone (dotted).
 
 ---
 
@@ -220,8 +279,8 @@ Observability: accel observes pitch/roll via gravity; mag observes yaw when $`m_
 | File | Role |
 | ---- | ---- |
 | [`eskf_derivation.md`](eskf_derivation.md) | This derivation |
-| [`eskf_estimator.hpp`](eskf_estimator.hpp) | Nameplate, design, `estimate_period` |
-| [`eskf_sketch.cpp`](eskf_sketch.cpp) | Flashable sketch (mock IMU) |
-| [`eskf_sil.cpp`](eskf_sil.cpp) | Finite-tick host smoke |
+| [`eskf_estimator.hpp`](eskf_estimator.hpp) | Nameplate, the local field, the design |
+| [`eskf_sketch.cpp`](eskf_sketch.cpp) | Flashable sketch: the three sensors in, the attitude out |
+| [`eskf_sil.cpp`](eskf_sil.cpp) | A rotating body under the sketch's filter, checked and animated |
 | `inc/damp/estimation/eskf.hpp` | Design $`Q_c/R/P_0`$ |
 | `inc/damp/estimation/sensor_fusion.hpp` | `ESKFOrientationFilter` runtime |

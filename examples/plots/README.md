@@ -27,10 +27,8 @@ Open a file in a browser after generation. Shared Plotly JS: `js/plotly.min.js`.
 
 | Plot | Example folder |
 | ---- | -------------- |
-| `imu_pose_3d.html` | [`../estimation/imu_pose/`](../estimation/imu_pose/) |
+| `eskf_3d.html` | [`../estimation/eskf/`](../estimation/eskf/) |
 | `ins_eskf_3d.html` | [`../estimation/ins_eskf/`](../estimation/ins_eskf/) |
 | `ins_mechanization_3d.html` | [`../estimation/ins_mechanization/`](../estimation/ins_mechanization/) |
 | `encoder_velocity_*.html` | [`../estimation/encoder_velocity/`](../estimation/encoder_velocity/) |
-
-ESKF finite-tick smoke has no HTML plot; see [`../estimation/eskf/`](../estimation/eskf/).
 
