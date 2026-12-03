@@ -1298,6 +1298,21 @@ TEST_SUITE("the square-root covariance kernel") {
         }
     }
 
+    TEST_CASE_TEMPLATE("reading_noise_factor keeps its pivots' reciprocals and where its perfect rows end, in its own scalar", T, float, double) {
+        //! Taken where R is set, so an update multiplies by them; a constexpr design's are constants.
+        static constexpr auto noise = detail::reading_noise_factor(Matrix<3, 3, double>::diagonal({4.0, 0.0, 9.0}));
+        static_assert(noise.valid && noise.scale.perfect_end == 2);
+        static_assert(noise.scale.inv_pivot[0] == 0.5 && noise.scale.inv_pivot[1] == 0.0);
+        const auto in_t = noise.template as<T>();
+        CHECK(in_t.valid);
+        CHECK(in_t.scale.perfect_end == 2);
+        CHECK(in_t.scale.inv_pivot[2] == T{1} / T{3});
+        const auto definite = detail::reading_noise_factor(Matrix<2, 2, T>{{T{4}, T{2}}, {T{2}, T{5}}});
+        CHECK(definite.scale.perfect_end == 0); // no perfect row: no row's terms followed, no pivot tested
+        CHECK(definite.scale.inv_pivot[0] == static_cast<T>(0.5));
+        CHECK(definite.scale.inv_pivot[1] == T{1} / T{2}); // L(1, 1) = √(5 − 1) = 2
+    }
+
     TEST_CASE_TEMPLATE("triangularize: S Sᵀ = W Wᵀ + E Eᵀ, S lower triangular with a non-negative diagonal", T, float, double) {
         const auto e = static_cast<double>(eps<T>());
         Normal     noise{3ULL};

@@ -103,10 +103,13 @@ template<size_t N, typename T>
  * finite means P is not a covariance, and it is refused.
  *
  * There is no pivoting: the factor has to be triangular in the state's own order. Each pivot's
- * test is therefore against the states before it only, as in mat::cholesky().
+ * test is therefore against the states before it only, as in mat::cholesky(). Each pivot's
+ * reciprocal is taken once, for a caller that scales by it (reading_noise_factor()); the entries
+ * below the pivot are divided by it, as mat::cholesky()'s are.
  *
  * @param P Symmetric positive semidefinite matrix (only the lower triangle is read)
  * @param S The factor, lower triangular with a non-negative diagonal; written only on success
+ * @param inv_pivot 1/S(j, j) for each pivot, 0 for a zero one; written only on success
  * @return false if P has a non-finite entry or is indefinite by more than roundoff: S is unchanged
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §4.2
@@ -115,7 +118,7 @@ template<size_t N, typename T>
  *      triangular factor of the state cannot take
  */
 template<size_t N, typename T>
-[[nodiscard]] constexpr bool semidefinite_factor(const Matrix<N, N, T>& P, Matrix<N, N, T>& S) {
+[[nodiscard]] constexpr bool semidefinite_factor(const Matrix<N, N, T>& P, Matrix<N, N, T>& S, damp::array<T, N>& inv_pivot) {
     T top{0};
     for (size_t i = 0; i < N; ++i) {
         if (!damp::isfinite(P(i, i))) {
@@ -123,8 +126,9 @@ template<size_t N, typename T>
         }
         top = damp::max(top, damp::abs(P(i, i)));
     }
-    const T         floor = static_cast<T>(N) * T{64} * eps<T>() * top; // roundoff of the computation that produced P
-    Matrix<N, N, T> L{};
+    const T           floor = static_cast<T>(N) * T{64} * eps<T>() * top; // roundoff of the computation that produced P
+    Matrix<N, N, T>   L{};
+    damp::array<T, N> inv_l{};
     for (size_t j = 0; j < N; ++j) {
         T d = P(j, j);
         T mag = damp::abs(P(j, j));
@@ -142,21 +146,31 @@ template<size_t N, typename T>
             return false; // indefinite
         }
         const T ljj = zero ? T{0} : damp::sqrt(d);
+        const T inv = zero ? T{0} : (T{1} / ljj); // for the caller: ljj ≥ √min, so 1/ljj is finite
         L(j, j) = ljj;
+        inv_l[j] = inv;
         for (size_t i = j + 1; i < N; ++i) {
             T r = P(i, j);
             for (size_t k = 0; k < j; ++k) {
                 r -= L(i, k) * L(j, k);
             }
             if (!zero) {
-                L(i, j) = r / ljj;
+                L(i, j) = r / ljj; // divided, not multiplied by inv: a factor's rounding compounds in what reads it
             } else if (!damp::isfinite(r) || ((r * r) > (T{4} * band * (damp::abs(P(i, i)) + floor)))) {
                 return false; // a zero variance with a covariance: indefinite
             }
         }
     }
     S = L;
+    inv_pivot = inv_l;
     return true;
+}
+
+/** @brief semidefinite_factor() without the pivots' reciprocals. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr bool semidefinite_factor(const Matrix<N, N, T>& P, Matrix<N, N, T>& S) {
+    damp::array<T, N> inv_pivot{};
+    return semidefinite_factor(P, S, inv_pivot);
 }
 
 /**
@@ -278,14 +292,17 @@ constexpr void reflect_rows_below(Matrix<N, N, T>& W, Matrix<N, M, T>& E, size_t
  *                   process_noise_factor() returns for NW ≥ NX
  * @param W N × N, read in full; on return lower triangular with a non-negative diagonal
  * @param E N × M; overwritten with the reflections' workspace
+ * @param load load(E, i) at the start of step i: ColumnsInPlace, or ColumnsFrom Γ for a
+ *             trapezoidal E, whose columns are read one more at each step
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.1.2–5.1.3 and §5.2.2
  * @see "Accuracy and Stability of Numerical Algorithms" (Higham, 2002), §19.3 (error analysis of
  *      Householder computations)
  */
-template<bool Trapezoid, size_t N, size_t M, typename T>
-constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E) {
+template<bool Trapezoid, size_t N, size_t M, typename T, typename Load>
+constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E, const Load& load) {
     for (size_t i = 0; i < N; ++i) {
+        load(E, i);
         const size_t width = (Trapezoid && (i + 1 < M)) ? (i + 1) : M; // E's columns row i reaches
         T            tail{0};
         for (size_t j = i + 1; j < N; ++j) {
@@ -311,10 +328,43 @@ constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E) {
             }
             W(i, i) = mu;
         }
-        for (size_t j = i + 1; j < N; ++j) {
-            W(i, j) = T{0};
+        for (size_t j = 0; j < N; ++j) {
+            W(i, j) = (j > i) ? T{0} : W(i, j); // N entries, not a run of variable length (a memset call per row)
         }
     }
+}
+
+/** @brief E as it is: triangularize() on an E whose every column is in place. */
+struct ColumnsInPlace {
+    template<size_t N, size_t M, typename T>
+    constexpr void operator()(Matrix<N, M, T>& /*E*/, size_t /*i*/) const {}
+};
+
+/**
+ * @brief Column i of a lower-trapezoidal E, its rows i…, from Γ: what triangularize<true>() reads
+ *        first at its step i, loaded there, so E is never copied whole
+ *
+ * A trapezoidal E is read a column at a time: step i reaches columns 0 … i, and column i's rows
+ * from i on only. Copied whole, Γ was a library call per row, or one for the whole array (a memcpy
+ * of a constant Γ out of flash); a column is strided, a fixed number of loads and stores.
+ */
+template<size_t N, size_t M, typename T>
+struct ColumnsFrom {
+    const Matrix<N, M, T>& gamma; ///< Γ, lower trapezoidal
+
+    constexpr void operator()(Matrix<N, M, T>& E, size_t i) const {
+        if (i < M) {
+            for (size_t k = i; k < N; ++k) {
+                E(k, i) = gamma(k, i);
+            }
+        }
+    }
+};
+
+/** @brief triangularize() on an E already in place. */
+template<bool Trapezoid, size_t N, size_t M, typename T>
+constexpr void triangularize(Matrix<N, N, T>& W, Matrix<N, M, T>& E) {
+    triangularize<Trapezoid>(W, E, ColumnsInPlace{});
 }
 
 /** @brief Columns of the process-noise factor of an NX-state model with NW noise inputs: NW when there are fewer inputs than states, else NX. */
@@ -481,14 +531,13 @@ constexpr void times_factor_in_place(const PatternMatrix<P, T>& A, Matrix<N, N, 
 template<bool Triangular, size_t NX, size_t NQ, typename T, typename AMatrix>
 constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Matrix<NX, NQ, T>& Gamma) {
     times_factor_in_place(A, S);
-    Matrix<NX, NQ, T> E{detail::unfilled}; // the reflections overwrite it: a copy, of the part they read
-    for (size_t i = 0; i < NX; ++i) {
-        const size_t width = (Triangular && (i + 1 < NQ)) ? (i + 1) : NQ;
-        for (size_t j = 0; j < width; ++j) {
-            E(i, j) = Gamma(i, j);
-        }
+    if constexpr (Triangular) {
+        Matrix<NX, NQ, T> E{detail::unfilled}; // the reflections overwrite it: Γ's columns, loaded as they are reached
+        triangularize<true>(S, E, ColumnsFrom<NX, NQ, T>{Gamma});
+    } else {
+        Matrix<NX, NQ, T> E{Gamma}; // the reflections overwrite it: a dense Γ is read whole by the first
+        triangularize<false>(S, E);
     }
-    triangularize<Triangular>(S, E);
 }
 
 /**
@@ -500,8 +549,8 @@ constexpr void sqrt_time_update(Matrix<NX, NX, T>& S, const AMatrix& A, const Ma
  */
 template<size_t NX, typename T>
 constexpr void sqrt_add_noise(Matrix<NX, NX, T>& S, const Matrix<NX, NX, T>& Gamma) {
-    Matrix<NX, NX, T> E{Gamma}; // the reflections overwrite it
-    triangularize<true>(S, E);
+    Matrix<NX, NX, T> E{detail::unfilled}; // the reflections overwrite it: Γ's columns, loaded as they are reached
+    triangularize<true>(S, E, ColumnsFrom<NX, NX, T>{Gamma});
 }
 
 /** @brief @p CS = C S for a lower-triangular S and a dense C. */
@@ -526,22 +575,59 @@ constexpr void reading_times_factor(const PatternMatrix<P, T>& C, const Matrix<N
 }
 
 /**
- * @brief A reading's noise covariance R factored for sqrt_measurement_update(): R = L Lᵀ, and
- *        whether R is a covariance at all
+ * @brief What whiten_reading() reads of a reading's noise factor L besides L: the reciprocal of each
+ *        pivot and where the perfect rows end, taken once where L is set and not on every update
+ */
+template<size_t NY, typename T>
+struct ReadingNoiseScale {
+    damp::array<T, NY> inv_pivot{};    ///< 1/L(m, m) for a row with noise of its own; 0 for a perfect row, whose pivot is 0
+    size_t             perfect_end{0}; ///< One past the last perfect row: every row from it on has noise of its own
+};
+
+/** @brief One past the last zero on the diagonal of a noise factor @p L: ReadingNoiseScale::perfect_end. */
+template<size_t NY, typename T>
+[[nodiscard]] constexpr size_t perfect_rows_end(const Matrix<NY, NY, T>& L) {
+    size_t end = 0;
+    for (size_t m = 0; m < NY; ++m) {
+        if (!(L(m, m) > T{0})) {
+            end = m + 1;
+        }
+    }
+    return end;
+}
+
+/** @brief The scale of a noise factor @p L (lower triangular, a non-negative diagonal): ReadingNoiseScale. */
+template<size_t NY, typename T>
+[[nodiscard]] constexpr ReadingNoiseScale<NY, T> reading_noise_scale(const Matrix<NY, NY, T>& L) {
+    ReadingNoiseScale<NY, T> out{};
+    for (size_t m = 0; m < NY; ++m) {
+        out.inv_pivot[m] = (L(m, m) > T{0}) ? (T{1} / L(m, m)) : T{0};
+    }
+    out.perfect_end = perfect_rows_end(L);
+    return out;
+}
+
+/**
+ * @brief A reading's noise covariance R factored for sqrt_measurement_update(): R = L Lᵀ, the
+ *        reciprocals of L's pivots, and whether R is a covariance at all
  *
  * L is semidefinite_factor()'s, so R may be singular: a row of the reading with no noise of its
  * own, a perfect measurement, has a zero on L's diagonal. An R that is not positive semidefinite
- * or not finite has no factor: @c valid is false, and an update with it is refused.
+ * or not finite has no factor: @c valid is false, and an update with it is refused. Where R is
+ * set once (a filter's own reading, a `constexpr` design's), so are the reciprocals: an update
+ * multiplies by them, and a ConstantKalman's are constants of its type.
  */
 template<size_t NY, typename T>
 struct [[nodiscard]] ReadingNoiseFactor {
-    Matrix<NY, NY, T> L{};          ///< Lower-triangular factor of R; a zero column for a row with no noise of its own
-    bool              valid{false}; ///< R is positive semidefinite and finite
+    Matrix<NY, NY, T>        L{};          ///< Lower-triangular factor of R; a zero column for a row with no noise of its own
+    ReadingNoiseScale<NY, T> scale{};      ///< L's pivots' reciprocals, and where its perfect rows end
+    bool                     valid{false}; ///< R is positive semidefinite and finite
 
-    /** @brief The same factor in another scalar. */
+    /** @brief The same factor in another scalar, its reciprocals taken in that scalar. */
     template<typename U>
     [[nodiscard]] constexpr ReadingNoiseFactor<NY, U> as() const {
-        return {L.template as<U>(), valid};
+        const Matrix<NY, NY, U> Lu = L.template as<U>();
+        return {Lu, reading_noise_scale(Lu), valid};
     }
 };
 
@@ -549,7 +635,8 @@ struct [[nodiscard]] ReadingNoiseFactor {
 template<size_t NY, typename T>
 [[nodiscard]] constexpr ReadingNoiseFactor<NY, T> reading_noise_factor(const Matrix<NY, NY, T>& R) {
     ReadingNoiseFactor<NY, T> out{};
-    out.valid = semidefinite_factor(R, out.L);
+    out.valid = semidefinite_factor(R, out.L, out.scale.inv_pivot); // the reciprocals the factorization took
+    out.scale.perfect_end = perfect_rows_end(out.L);
     return out;
 }
 
@@ -569,6 +656,23 @@ template<size_t NX, typename T, typename CMatrix>
     }
     return damp::sqrt(sum);
 }
+
+/** @brief reading_row_reach() of a C and a factor S, row by row: what a perfect row's test reads, as a function object. */
+template<typename CMatrix, size_t NX, typename T>
+struct FactorRowReach {
+    const CMatrix&           C; ///< The reading's C
+    const Matrix<NX, NX, T>& S; ///< The factor
+
+    [[nodiscard]] constexpr T operator()(size_t m) const { return reading_row_reach(C, S, m); }
+};
+
+/** @brief Row sizes given as a vector, reach[m]: the UnscentedKalmanFilter's, from its sigma points. */
+template<size_t NY, typename T>
+struct GivenRowReach {
+    const ColVec<NY, T>& reach; ///< The size of the terms each row was summed from
+
+    [[nodiscard]] constexpr T operator()(size_t m) const { return reach[m]; }
+};
 
 /**
  * @brief The scale of row @p m of a reading that has no noise of its own: 1/√(eps·‖f‖²), its noise
@@ -602,17 +706,56 @@ template<size_t NX, size_t NY, typename T>
 }
 
 /**
+ * @brief Row @p m of CS and of ν less the rows before it through L: the returned ν(m) − Σ L(m, j) ν(j),
+ *        and CS(m, ·) − Σ L(m, j) CS(j, ·) in place
+ *
+ * A zero of L (an uncorrelated pair, every pair of a diagonal R) is no term: one test per pair, and
+ * none per entry. The rows before m are finite, as whiten_reading() has tested them, so leaving out
+ * a product with zero changes nothing.
+ */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr T subtract_earlier_rows(Matrix<NY, NX, T>& CS, const ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, size_t m) {
+    T v = nu[m];
+    for (size_t j = 0; j < m; ++j) {
+        const T l = L(m, j);
+        if (l == T{0}) {
+            continue;
+        }
+        v -= l * nu[j];
+        for (size_t k = 0; k < NX; ++k) {
+            CS(m, k) -= l * CS(j, k);
+        }
+    }
+    return v;
+}
+
+/** @brief Row @p m scaled to unit noise by @p scale, ν(m) = v·scale: false if its 1 + ‖f‖² is not finite. */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr bool scale_whitened_row(Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, size_t m, T v, T scale) {
+    nu[m] = v * scale;
+    T alpha{1};
+    for (size_t k = 0; k < NX; ++k) {
+        CS(m, k) *= scale;
+        alpha += CS(m, k) * CS(m, k);
+    }
+    return damp::isfinite(alpha);
+}
+
+/**
  * @brief Whiten a reading in place with the factor L of its noise: each row of CS and of ν less the
  *        rows before it through L, then scaled to unit noise
  *
  * The whitened reading has unit, uncorrelated noise, so its rows can be taken one at a time. A
- * row with a positive pivot is divided by it. A row with a zero pivot has no noise left once the
- * earlier rows are subtracted, a perfect measurement, and is scaled by perfect_row_scale().
- * Only then are the sizes of the rows' terms followed, for that row's test.
+ * row with a positive pivot is multiplied by the pivot's reciprocal, taken where L was set
+ * (ReadingNoiseScale). A row with a zero pivot has no noise left once the earlier rows are
+ * subtracted, a perfect measurement, and is scaled by perfect_row_scale(). Up to the last perfect
+ * row the sizes of the rows' terms are followed, for that row's test; past it no row reads them,
+ * so a reading with no perfect row (any positive definite R) follows none.
  *
  * @param CS    C S on entry, C̃ S on return
  * @param nu    The innovation on entry, whitened on return
  * @param L     Factor of the reading's noise covariance (ReadingNoiseFactor::L)
+ * @param scale L's pivots' reciprocals and where its perfect rows end (reading_noise_scale(L))
  * @param row_reach row_reach(m): the size of the terms row m of C S was summed from
  *                  (reading_row_reach() for a C and S), called for a perfect row's test only
  * @return false if a perfect row has no prior variance either, or if a row's 1 + ‖f‖² is not
@@ -620,44 +763,28 @@ template<size_t NX, size_t NY, typename T>
  *         are scratch; nothing of the filter is written.
  */
 template<size_t NX, size_t NY, typename T, typename Reach>
-[[nodiscard]] constexpr bool whiten_reading(Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, const Reach& row_reach) {
-    size_t perfect_end = 0; // one past the last row with no noise of its own
+[[nodiscard]] constexpr bool whiten_reading(
+    Matrix<NY, NX, T>& CS, ColVec<NY, T>& nu, const Matrix<NY, NY, T>& L, const ReadingNoiseScale<NY, T>& scale, const Reach& row_reach
+) {
+    T reach[NY]; // the size of each whitened row's terms, up to the last perfect row: written before it is read
     for (size_t m = 0; m < NY; ++m) {
-        if (!(L(m, m) > T{0})) {
-            perfect_end = m + 1;
-        }
-    }
-    T reach[NY] = {}; // the size of each whitened row's terms, kept up to the last perfect row
-    for (size_t m = 0; m < NY; ++m) {
-        const bool followed = m < perfect_end;
-        T          terms = followed ? static_cast<T>(row_reach(m)) : T{0};
-        T          v = nu[m];
-        for (size_t j = 0; j < m; ++j) {
-            const T l = L(m, j);
-            v -= l * nu[j];
-            for (size_t k = 0; k < NX; ++k) {
-                CS(m, k) -= l * CS(j, k);
-            }
-            if (followed) {
-                terms += damp::abs(l) * reach[j];
-            }
-        }
-        T scale{0};
-        if (L(m, m) > T{0}) {
-            scale = T{1} / L(m, m);
-        } else if (!perfect_row_scale(CS, m, terms, scale)) {
-            return false; // nothing to learn from it: no noise and no prior variance
-        }
-        nu[m] = v * scale;
+        const bool followed = m < scale.perfect_end; // a perfect row at m or past it reads this row's terms
+        T          terms{0};
         if (followed) {
-            reach[m] = terms * scale;
+            terms = static_cast<T>(row_reach(m));
+            for (size_t j = 0; j < m; ++j) {
+                terms += damp::abs(L(m, j)) * reach[j];
+            }
         }
-        T alpha{1};
-        for (size_t k = 0; k < NX; ++k) {
-            CS(m, k) *= scale;
-            alpha += CS(m, k) * CS(m, k);
+        const T v = subtract_earlier_rows(CS, nu, L, m);
+        T       s = scale.inv_pivot[m];
+        if (followed && !(L(m, m) > T{0}) && !perfect_row_scale(CS, m, terms, s)) { // a perfect row is a followed one
+            return false;                                                           // nothing to learn from it: no noise and no prior variance
         }
-        if (!damp::isfinite(alpha)) {
+        if (followed) {
+            reach[m] = terms * s;
+        }
+        if (!scale_whitened_row(CS, nu, m, v, s)) {
             return false;
         }
     }
@@ -749,21 +876,28 @@ constexpr void carlson_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, Matrix<NY,
  * @param S     Factor of the covariance, lower triangular; updated in place
  * @param x     Estimate; corrected in place
  * @param nu    Innovation y − ŷ (NY rows)
- * @param CS    The reading on the factor, C S (scratch: taken by value)
+ * @param CS    The reading on the factor, C S: scratch, overwritten (by reference, not copied in)
  * @param L     Lower-triangular factor of the reading's noise covariance; a zero on its diagonal
  *              for a row with no noise of its own
+ * @param scale L's pivots' reciprocals and where its perfect rows end (reading_noise_scale(L))
  * @param reach reach(m): the size of the terms row m of CS was summed from, for a perfect row's test
  * @return false if the reading cannot be used: S and x are unchanged
  */
 template<size_t NX, size_t NY, typename T, typename Reach>
 [[nodiscard]] constexpr bool sqrt_measurement_update_on_factor(
-    Matrix<NX, NX, T>& S, ColVec<NX, T>& x, const ColVec<NY, T>& nu, Matrix<NY, NX, T> CS, const Matrix<NY, NY, T>& L, const Reach& reach
+    Matrix<NX, NX, T>&              S,
+    ColVec<NX, T>&                  x,
+    const ColVec<NY, T>&            nu,
+    Matrix<NY, NX, T>&              CS,
+    const Matrix<NY, NY, T>&        L,
+    const ReadingNoiseScale<NY, T>& scale,
+    const Reach&                    reach
 ) {
     if (!mat::all_of(nu, [](T v) { return damp::isfinite(v); })) {
         return false; // a NaN or ±Inf reading: the estimate would take it
     }
     ColVec<NY, T> whitened = nu;
-    if (!whiten_reading(CS, whitened, L, reach)) {
+    if (!whiten_reading(CS, whitened, L, scale, reach)) {
         return false;
     }
     for (size_t m = 0; m < NY; ++m) {
@@ -806,7 +940,8 @@ template<size_t NX, size_t NY, typename T, typename Reach>
  * the same thing twice are both taken, the second against the rounding the first left.
  *
  * Cost for NX states and NY readings: about 2·NY·NX² multiply-adds, NY·NX square roots and
- * divisions, and NY × NX + 2·NX + NY scalars of stack: 0.5 kB for the whole update at (12, 4) in
+ * divisions (Carlson's, one per column a row moves; the noise's pivots are multiplied by their
+ * reciprocals), and NY × NX + 2·NX + NY scalars of stack: 0.5 kB for the whole update at (12, 4) in
  * float on a Cortex-M4F, against the 4.6 kB of the Joseph form. A reading with a perfect row
  * costs ½·NX² more multiply-adds for each row up to it.
  *
@@ -814,12 +949,23 @@ template<size_t NX, size_t NY, typename T, typename Reach>
  * @param x     Estimate; corrected in place
  * @param nu    Innovation y − ŷ (NY rows)
  * @param C     Output matrix of the reading, dense or on a pattern
- * @param noise The reading's noise covariance, factored (reading_noise_factor())
+ * @param L     Lower-triangular factor of the reading's noise covariance (a valid one)
+ * @param scale L's pivots' reciprocals and where its perfect rows end (reading_noise_scale(L))
  * @return false if the reading cannot be used: S and x are unchanged
  *
  * @see "Fast triangular formulation of the square root filter" (Carlson, 1973), AIAA Journal 11(9)
  * @see "Factorization Methods for Discrete Sequential Estimation" (Bierman, 1977), ch. V
  */
+template<size_t NX, size_t NY, typename T, typename CMatrix>
+[[nodiscard]] constexpr bool sqrt_measurement_update(
+    Matrix<NX, NX, T>& S, ColVec<NX, T>& x, const ColVec<NY, T>& nu, const CMatrix& C, const Matrix<NY, NY, T>& L, const ReadingNoiseScale<NY, T>& scale
+) {
+    Matrix<NY, NX, T> CS{detail::unfilled};
+    reading_times_factor(C, S, CS);
+    return sqrt_measurement_update_on_factor(S, x, nu, CS, L, scale, FactorRowReach<CMatrix, NX, T>{C, S});
+}
+
+/** @brief sqrt_measurement_update() with the reading's noise factored by reading_noise_factor(): false, and nothing changed, when it is not valid. */
 template<size_t NX, size_t NY, typename T, typename CMatrix>
 [[nodiscard]] constexpr bool sqrt_measurement_update(Matrix<NX, NX, T>& S, ColVec<NX, T>& x, const ColVec<NY, T>& nu, const CMatrix& C, const ReadingNoiseFactor<NY, T>& noise) {
     if (!noise.valid) {
@@ -827,7 +973,7 @@ template<size_t NX, size_t NY, typename T, typename CMatrix>
     }
     Matrix<NY, NX, T> CS{detail::unfilled};
     reading_times_factor(C, S, CS);
-    return sqrt_measurement_update_on_factor(S, x, nu, CS, noise.L, [&](size_t m) { return reading_row_reach(C, S, m); });
+    return sqrt_measurement_update_on_factor(S, x, nu, CS, noise.L, noise.scale, FactorRowReach<CMatrix, NX, T>{C, S});
 }
 
 /**

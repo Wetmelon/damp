@@ -40,6 +40,9 @@ template<size_t N>
 /** @brief One reading of the first of two states, on its pattern. */
 inline constexpr auto kOneReading = SparsityPattern<1, 2>{}.values(0, 0, 1, 1);
 
+/** @brief The identity transition of six error states, on its pattern. */
+inline constexpr auto kIdentity6 = SparsityPattern<6, 6>::identity();
+
 } // namespace
 
 constexpr double kPi = std::numbers::pi_v<double>;
@@ -76,6 +79,65 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         for (size_t i = 0; i < 6; ++i) {
             for (size_t j = 0; j < 6; ++j) {
                 CHECK(eskf.covariance()(i, j) == doctest::Approx(expect(i, j)).epsilon(1e-12));
+            }
+        }
+    }
+
+    TEST_CASE("predict adds Q_c's symmetric part whatever G is: G = I, G = -I and F on its pattern agree") {
+        //! The filter keeps ½(Q_c + Q_cᵀ) where Q_c is set. Before, G = I and F on its pattern added the
+        //! symmetric part and any other G added G Q_c Gᵀ of Q_c as given, its lower triangle for G = -I.
+        Mat6d Qc = Mat6d::identity() * 1e-3;
+        Qc(1, 0) = 4e-4; // an asymmetric pair
+        Qc(0, 1) = 0.0;
+        const Mat6d                       P0 = Mat6d::identity() * 0.2;
+        const Mat6d                       sym = (Qc + Qc.t()) * 0.5;
+        ErrorStateKalmanFilter<6, double> by_identity{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> by_minus{{.Qc = Qc, .P0 = P0}};
+        ErrorStateKalmanFilter<6, double> by_pattern{{.Qc = Qc, .P0 = P0}};
+        REQUIRE(by_identity.valid());
+        CHECK(by_identity.process_noise_density() == sym);
+        const double dt = 0.01;
+        by_identity.predict([](double) { return PredictJac6{Mat6d::identity(), Mat6d::identity()}; }, dt);
+        by_minus.predict([](double) { return PredictJac6{Mat6d::identity(), Mat6d::identity() * -1.0}; }, dt);
+        by_pattern.predict(PatternMatrix<kIdentity6, double>{}, dt);
+        const Mat6d expect = P0 + (sym * dt);
+        for (size_t i = 0; i < 6; ++i) {
+            for (size_t j = 0; j < 6; ++j) {
+                CHECK(by_identity.covariance()(i, j) == doctest::Approx(expect(i, j)).epsilon(1e-14));
+                CHECK(by_minus.covariance()(i, j) == doctest::Approx(expect(i, j)).epsilon(1e-14));
+                CHECK(by_pattern.covariance()(i, j) == doctest::Approx(expect(i, j)).epsilon(1e-14));
+            }
+        }
+        // A symmetric Q_c is kept as it is, to the bit.
+        const Matrix<3, 3> Qs{{2.0, 0.3, -0.1}, {0.3, 1.0, 0.2}, {-0.1, 0.2, 3.0}};
+        CHECK(ErrorStateKalmanFilter<3, double>{{.Qc = Qs, .P0 = Matrix<3, 3>::identity()}}.process_noise_density() == Qs);
+    }
+
+    TEST_CASE_TEMPLATE("the dense update and the update on H's pattern give the same gain and covariance", T, float, double) {
+        //! Both run the Joseph form row by row from (I − K H) P (detail::joseph_update), H P formed once.
+        const Matrix<6, 6, T> P0{
+            {T(0.5), T(0.1), T(0), T(0.02), T(0), T(0)},
+            {T(0.1), T(0.4), T(0.05), T(0), T(0.01), T(0)},
+            {T(0), T(0.05), T(0.6), T(0), T(0), T(0.03)},
+            {T(0.02), T(0), T(0), T(0.01), T(0), T(0)},
+            {T(0), T(0.01), T(0), T(0), T(0.01), T(0)},
+            {T(0), T(0), T(0.03), T(0), T(0), T(0.01)},
+        };
+        PatternMatrix<detail::kAttitudeVectorPattern, T> Hp{};
+        Hp.template set_block<0, 0>(detail::skew_sym(Vec3<T>{T(0.1), T(-0.2), T(9.8)}));
+        const Matrix<3, 6, T>        H = Hp.to_matrix();
+        const Matrix<3, 3, T>        R = Matrix<3, 3, T>::identity() * T(0.09);
+        const ColVec<3, T>           nu{T(0.05), T(-0.02), T(0.01)};
+        ErrorStateKalmanFilter<6, T> dense{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
+        ErrorStateKalmanFilter<6, T> sparse{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
+        REQUIRE(dense.update_innovation(nu, H, R));
+        REQUIRE(sparse.update_innovation(nu, Hp, R));
+        const double tol = 64.0 * static_cast<double>(eps<T>());
+        for (size_t i = 0; i < 6; ++i) {
+            CHECK(static_cast<double>(dense.error_state()[i]) == doctest::Approx(static_cast<double>(sparse.error_state()[i])).epsilon(tol).scale(1e-3));
+            for (size_t j = 0; j < 6; ++j) {
+                CHECK(dense.covariance()(i, j) == dense.covariance()(j, i));
+                CHECK(static_cast<double>(dense.covariance()(i, j)) == doctest::Approx(static_cast<double>(sparse.covariance()(i, j))).epsilon(tol).scale(1e-2));
             }
         }
     }

@@ -1129,7 +1129,7 @@ public:
      *        time valid() is false and step() holds the last estimate, skipping the QP (last_status() Refused).
      */
     constexpr MHE(const Result& result) // NOLINT(google-explicit-constructor): assign-from-design
-        : art(result), Ma_(result.M_a), S_(result.arrival_factor), valid_(result.success) {
+        : art(result), Ma_(result.M_a), S_(result.arrival_factor), arrival_scale_(detail::reading_noise_scale(result.reading_factor)), valid_(result.success) {
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
@@ -1217,7 +1217,6 @@ public:
             return false;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);
-        const ColVec<NXW, T> prediction = predicted(uw);
         slide(y, uw);
         v_ = shifted(v_, u_held_);
         const auto qp = detail::solve_tick_qp(qp_solver_, art.H, gradient(), art.A_con, art.b_bound, art.max_qp_iterations);
@@ -1232,6 +1231,9 @@ public:
                 last_slack_ = qp.x(NV);
             }
         } else {
+            // Only here is the prediction read: A ĉ + B [u; d; v] from the last estimate, which
+            // neither the slide nor the solve has moved.
+            const ColVec<NXW, T> prediction = predicted(uw);
             for (size_t v = 0; v + NXW < NV; ++v) {
                 z(v) = z(v + NXW); // the window moves on, the prediction its last state
             }
@@ -1463,9 +1465,8 @@ private:
             arrival_status_ = reading ? UpdateStatus::ok : UpdateStatus::refused;
             return;
         }
-        const detail::ReadingNoiseFactor<NY, T> noise{art.reading_factor, true};
-        bool                                    taken = reading && detail::correct_estimate(x_bar, [this, &y0, &noise](ColVec<NXW, T>& xb) {
-            return detail::sqrt_measurement_update(S_, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, noise);
+        bool taken = reading && detail::correct_estimate(x_bar, [this, &y0](ColVec<NXW, T>& xb) {
+            return detail::sqrt_measurement_update(S_, xb, ColVec<NY, T>(y0 - (art.C * xb)), art.C, art.reading_factor, arrival_scale_);
         });
         x_bar = (art.A * x_bar) + (art.Ap_u * u0);
         detail::sqrt_time_update<true>(S_, art.A, art.process_factor);
@@ -1484,17 +1485,21 @@ private:
                 return false; // a direction of no variance: no weight
             }
         }
-        Matrix<NXW, NXW, T> Si{}; // S⁻¹, lower triangular
+        T inv[NXW]; // 1/S(i, i), once each: finite, as the test above found S(i, i) finite and positive
+        for (size_t i = 0; i < NXW; ++i) {
+            inv[i] = T{1} / S(i, i);
+        }
+        Matrix<NXW, NXW, T> Si{detail::unfilled}; // S⁻¹, lower triangular: its strict upper triangle is neither written nor read
         for (size_t j = 0; j < NXW; ++j) {
             for (size_t i = j; i < NXW; ++i) {
                 T s = (i == j) ? T{1} : T{0};
                 for (size_t k = j; k < i; ++k) {
                     s -= S(i, k) * Si(k, j);
                 }
-                Si(i, j) = s / S(i, i);
+                Si(i, j) = s * inv[i];
             }
         }
-        Matrix<NXW, NXW, T> Ma{}; // 2 S⁻ᵀ S⁻¹, exactly symmetric
+        Matrix<NXW, NXW, T> Ma{detail::unfilled}; // 2 S⁻ᵀ S⁻¹, exactly symmetric: every entry written
         for (size_t i = 0; i < NXW; ++i) {
             for (size_t j = 0; j <= i; ++j) {
                 T s{0};
@@ -1600,13 +1605,14 @@ private:
     damp::array<ColVec<NY, T>, NH + 1>  ys{};
     damp::array<ColVec<NUW, T>, NH>     us{};
     ColVec<NV, T>                       z{};
-    ColVec<NXW, T>                      x_bar{};   ///< The arrival prior, the a-priori mean of the window's first state
-    ColVec<NXW, T>                      c_last_{}; ///< The window's part of the estimate at the last update (or the seed)
-    ColVec<NXD, T>                      v_{};      ///< The input delay states at the last update: the inputs applied before it
-    ColVec<NUT, T>                      u_held_{}; ///< The input of the last predict, which the plant holds
-    ColVec<NXE, T>                      x_hat_{};  ///< What state() returns
-    Matrix<Result::nxw, Result::nxw, T> Ma_{};     ///< The arrival gradient map in force, 2P⁻¹
-    Matrix<Result::nxw, Result::nxw, T> S_{};      ///< The arrival covariance's factor, P = S Sᵀ (propagated with a RecursiveArrival)
+    ColVec<NXW, T>                      x_bar{};          ///< The arrival prior, the a-priori mean of the window's first state
+    ColVec<NXW, T>                      c_last_{};        ///< The window's part of the estimate at the last update (or the seed)
+    ColVec<NXD, T>                      v_{};             ///< The input delay states at the last update: the inputs applied before it
+    ColVec<NUT, T>                      u_held_{};        ///< The input of the last predict, which the plant holds
+    ColVec<NXE, T>                      x_hat_{};         ///< What state() returns
+    Matrix<Result::nxw, Result::nxw, T> Ma_{};            ///< The arrival gradient map in force, 2P⁻¹
+    Matrix<Result::nxw, Result::nxw, T> S_{};             ///< The arrival covariance's factor, P = S Sᵀ (propagated with a RecursiveArrival)
+    detail::ReadingNoiseScale<NY, T>    arrival_scale_{}; ///< The reciprocals of the reading factor's pivots, taken once: what the arrival's measurement update multiplies by
     design::QPStatus                    last_status_{design::QPStatus::Success};
     size_t                              last_iterations_{0};
     T                                   last_slack_{0};

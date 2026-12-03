@@ -507,18 +507,28 @@ template<typename T>
     return up_meas.cross(up_est) + m_norm.cross(m_est);
 }
 
-/** @brief The direction of a field reading, @p v / |v|, or zero (its term left out) when |v| is zero or not finite. */
+/** @brief A field reading's direction and whether it is one: usable_direction()'s result. */
 template<typename T>
-[[nodiscard]] constexpr Vec3<T> usable_direction(const Vec3<T>& v) {
-    const T n = v.norm();
-    return damp::finite_positive(n) ? Vec3<T>(v / n) : Vec3<T>{};
+struct FieldDirection {
+    Vec3<T> dir{};         ///< @p v / |v|, or zero (its term left out)
+    bool    usable{false}; ///< |v| finite and positive: dir is a unit vector
+};
+
+/**
+ * @brief The direction of a field reading, @p v / |v|, or zero (its term left out) when |v| is zero or
+ *        not finite, with that test's outcome, so no step takes the norm of the direction again
+ */
+template<typename T>
+[[nodiscard]] constexpr FieldDirection<T> usable_direction(const Vec3<T>& v) {
+    const T    n = v.norm();
+    const bool usable = damp::finite_positive(n);
+    return {usable ? Vec3<T>(v / n) : Vec3<T>{}, usable};
 }
 
 /** @brief A field-aided orientation step's status: ok when both readings were used, refused when one was left out. */
 template<typename T>
-[[nodiscard]] constexpr UpdateStatus field_readings_status(const Vec3<T>& a_norm, const Vec3<T>& m_norm) {
-    const bool both = damp::finite_positive(a_norm.norm()) && damp::finite_positive(m_norm.norm());
-    return both ? UpdateStatus::ok : UpdateStatus::refused;
+[[nodiscard]] constexpr UpdateStatus field_readings_status(const FieldDirection<T>& a, const FieldDirection<T>& m) {
+    return (a.usable && m.usable) ? UpdateStatus::ok : UpdateStatus::refused;
 }
 
 } // namespace detail
@@ -566,9 +576,11 @@ public:
             last_status_ = UpdateStatus::refused;
             return;
         }
-        const Vec3<T> a_norm = detail::usable_direction(accel);
-        const Vec3<T> m_norm = detail::usable_direction(mag);
-        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const auto    a_dir = detail::usable_direction(accel);
+        const auto    m_dir = detail::usable_direction(mag);
+        const Vec3<T> a_norm = a_dir.dir;
+        const Vec3<T> m_norm = m_dir.dir;
+        last_status_ = detail::field_readings_status(a_dir, m_dir);
         detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
             const Vec3<T> e = detail::attitude_field_error(qhat, a_norm, m_norm);
 
@@ -654,9 +666,11 @@ public:
             return;
         }
         // Without the magnetometer term yaw drift is uncorrected.
-        const Vec3<T> a_norm = detail::usable_direction(accel);
-        const Vec3<T> m_norm = detail::usable_direction(mag);
-        last_status_ = detail::field_readings_status(a_norm, m_norm);
+        const auto    a_dir = detail::usable_direction(accel);
+        const auto    m_dir = detail::usable_direction(mag);
+        const Vec3<T> a_norm = a_dir.dir;
+        const Vec3<T> m_norm = m_dir.dir;
+        last_status_ = detail::field_readings_status(a_dir, m_dir);
         detail::correct_estimate(q, [this, a_norm, m_norm, gyro, dt](Quaternion<T>& qhat) {
             const Vec3<T> error = detail::attitude_field_error(qhat, a_norm, m_norm);
             integral_error += error * dt;
