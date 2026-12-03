@@ -125,14 +125,14 @@ using pll_options = option_set<kind::InputLimits>;
  * Kp = 2ζω_n/(2π) and Kᵢ = ω_n²/(2π) (PLLSpec), a continuous design that holds while ω_n·Ts is
  * small. The loop filter's tracking time is Tᵢ = Kp/Kᵢ, and its output is clamped to ±f_nom/2
  * unless an InputLimits among @p opts gives the box on the offset [Hz].
- * SinglePhasePLL, ThreePhasePLL and DsogiPll each run the result; each steps at the period it
- * is given, the design's Ts being the one the loop filter's fixed-rate coefficients are for.
+ * SinglePhasePLL, ThreePhasePLL and DsogiPll each run the result: step(…) at the design's Ts, on
+ * the loop filter's fixed-rate coefficients, or step(…, Ts) at a period measured each tick.
  *
  * @code
  * constexpr double kTs = 1e-4;
  * constexpr auto kPll = design::pll(50.0, kTs, {.bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707});
  * static constinit ThreePhasePLL<float> pll{kPll.as<float>()};
- * // each tick: pll.step(v_abc, Ts); theta = pll.phase();
+ * // each tick: pll.step(v_abc); theta = pll.phase();
  * @endcode
  *
  * @see "Grid Converters for Photovoltaic and Wind Power Systems" (Teodorescu, Liserre &
@@ -178,16 +178,19 @@ template<typename T, typename... Opts>
 
 namespace detail {
 
-/** @brief PLL phase error v_q / |v| = sin(θ − θ̂); 0 below the smallest normal amplitude.
+/** @brief PLL phase error v_q / |v| = sin(θ − θ̂); 0 where |v|² is below the smallest normal number.
  *
+ * |v| is √(d² + q²), one square root and one division: a PLL's input is a voltage or a signal in
+ * its own units, whose square cannot overflow, so hypot's scaling (a second division) buys nothing.
  * A lost input decays into the subnormals and can stop there, where a step too small to round
- * leaves the SOGI state unchanged. Without this floor the ratio stays full scale and keeps driving
- * the loop filter on any CPU that does not flush subnormals to zero.
+ * leaves the SOGI state unchanged. Without the floor the ratio stays full scale and keeps driving
+ * the loop filter on any CPU that does not flush subnormals to zero; it reads an amplitude below
+ * √min (1.1·10⁻¹⁹ in float) as no signal.
  */
 template<typename T>
 [[nodiscard]] constexpr T normalized_phase_error(const DirectQuadrature<T>& dq) {
-    const T amplitude = damp::hypot(dq.d, dq.q);
-    return (amplitude >= damp::numeric_limits<T>::min()) ? (dq.q / amplitude) : T{0};
+    const T m2 = (dq.d * dq.d) + (dq.q * dq.q);
+    return (m2 >= damp::numeric_limits<T>::min()) ? (dq.q / damp::sqrt(m2)) : T{0};
 }
 
 /**
@@ -200,9 +203,10 @@ template<typename T>
 template<typename T>
 struct PllLoop {
     /**
-     * @brief PI loop filter (continuous gains; `step` supplies the measured Ts). Its output is the
-     *        frequency offset [Hz] about nominal; its limits().input bound that offset and its
-     *        tracking time back-calculates the integrator out of saturation.
+     * @brief PI loop filter, ticked at its fixed rate (the design's Ts) by `step(…)` and over the
+     *        measured period by `step(…, Ts)`. Its output is the frequency offset [Hz] about
+     *        nominal; its limits().input bound that offset and its tracking time back-calculates
+     *        the integrator out of saturation.
      */
     PIController<T> loop_filter{};
 
@@ -241,6 +245,28 @@ struct PllLoop {
     [[nodiscard]] constexpr bool valid() const { return valid_ && loop_filter.valid(); }
 
 protected:
+    /**
+     * @brief One tick of the loop: the frequency [Hz], nominal plus the loop filter's offset on the
+     *        phase error @p e, and @p theta advanced by 2π·f·@p Ts into [0, 2π)
+     *
+     * A step moves θ̂ by less than a turn, so one conditional 2π wraps it (detail::wrap_once).
+     *
+     * @tparam Fixed The loop filter's fixed-rate tick at the design's T_s (@p Ts is sample_time()),
+     *               or its tick over the measured @p Ts
+     */
+    template<bool Fixed>
+    [[nodiscard]] constexpr T lock(T& theta, T e, T Ts) {
+        T offset{};
+        if constexpr (Fixed) {
+            offset = loop_filter.step(e, T{0});
+        } else {
+            offset = loop_filter.step(e, T{0}, Ts);
+        }
+        const T f = nominal_frequency_ + offset;
+        theta = detail::wrap_once(theta + (T{2} * damp::numbers::pi_v<T> * f * Ts), T{0}, T{2} * damp::numbers::pi_v<T>);
+        return f;
+    }
+
     T                  nominal_frequency_{}; ///< [Hz] f_nom
     design::PLLSpec<T> gains_{};             ///< ω_n and ζ
     bool               valid_{false};        ///< Built from a successful design
@@ -259,19 +285,20 @@ protected:
  * amplitude, @f$ \sin(\theta - \hat\theta) @f$, so the loop gains are per unit and
  * the lock dynamics do not depend on the input level.
  *
- * Built from design::pll. The loop filter is a @ref PIController ticked at the measured Ts, acting
- * on the phase error and producing a frequency *offset* about nominal; gains() / set_gains() read
+ * Built from design::pll. The loop filter is a @ref PIController, acting on the phase error and
+ * producing a frequency *offset* about nominal: `step(input)` ticks it at its fixed rate, the
+ * design's Ts, and `step(input, Ts)` over a period measured each tick. gains() / set_gains() read
  * and retune it as the phase loop's ω_n and ζ. The inverter-style output clamp
  * plus back-calculation give proper anti-windup (the integrator is bled back out
- * of saturation rather than merely clipped). The phase is a wrapping integrator —
- * @ref damp::wrap_two_pi keeps it in @f$[0,2\pi)@f$ each step so the seam is a full
- * turn (lock about 0 is away from the discontinuity; 180° split-phase is not on
+ * of saturation rather than merely clipped). The phase is a wrapping integrator, kept in
+ * @f$[0,2\pi)@f$ each step (a step moves it less than a turn: one conditional 2π) so the seam is a
+ * full turn (lock about 0 is away from the discontinuity; 180° split-phase is not on
  * an edge). Long runs also stay inside the accurate range of the fast @ref damp
  * math backend.
  *
  * @note A phase-locked loop is a tracker, not a reference-following controller,
- *       and does not satisfy SISOController -- its entry point is
- *       `step(T input, T Ts)` returning `void`, with state read out via member
+ *       and does not satisfy SISOController -- its entry points are
+ *       `step(T input)` and `step(T input, T Ts)` returning `void`, with state read out via member
  *       accessors. Use it as a frequency / phase estimator that feeds *into* a
  *       SISOController (e.g. a current-loop PR controller riding the PLL's
  *       phase estimate), not as a block inside `Cascade<Outer, Inner>`.
@@ -298,35 +325,18 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     constexpr SinglePhasePLL(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step on the input sample @p input; nothing on a PLL that is not valid(). */
-    constexpr void step(T input, const T Ts) {
-        if (!this->valid()) {
-            return;
+    /** @brief One synchronization step on the input sample @p input at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). */
+    constexpr void step(T input) {
+        if (this->valid()) {
+            tick<true>(input, this->loop_filter.sample_time());
         }
-        // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
-        // (90° lag). Treat (v′, qv′) as a stationary αβ vector and Park it onto the
-        // current estimate: v_q = A·sin(θ − θ̂) is the phase detector (SOGI-PLL).
-        const auto [in_phase, quadrature] = mstogi(input, frequency_estimate, damp::numbers::sqrt2_v<T>, Ts);
-        const AlphaBeta<T> v{in_phase, quadrature};
+    }
 
-        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
-        detail::correct_estimate(phase_estimate, [this, v, Ts](T& theta) {
-            const T phase_error = detail::normalized_phase_error(park_transform(v, theta));
-
-            // Optional leaky integrator: bleed any parked offset toward zero (skip on a
-            // non-positive Ts, which would bleed with the wrong sign).
-            if (integrator_leak != T{0} && Ts > T{0}) {
-                this->loop_filter.set_integral(this->loop_filter.integral() - (integrator_leak * this->loop_filter.integral() * Ts));
-            }
-
-            // PI loop filter (with anti-windup) on the phase error → frequency offset.
-            // r = phase_error, y = 0 ⇒ output = Kp·phase_error + Ki·∫phase_error.
-            frequency_estimate = this->nominal_frequency_ + this->loop_filter.step(phase_error, T{0}, Ts);
-
-            // Wrapping integrator: integrate frequency [Hz] to phase [rad] in [0, 2π).
-            const T pi = damp::numbers::pi_v<T>;
-            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
-        });
+    /** @brief One synchronization step on the input sample @p input over the measured period @p Ts [s]; nothing on a PLL that is not valid(). */
+    constexpr void step(T input, const T Ts) {
+        if (this->valid()) {
+            tick<false>(input, Ts);
+        }
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -348,6 +358,31 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     }
 
 private:
+    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    template<bool Fixed>
+    constexpr void tick(T input, T Ts) {
+        // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
+        // (90° lag). Treat (v′, qv′) as a stationary αβ vector and Park it onto the
+        // current estimate: v_q = A·sin(θ − θ̂) is the phase detector (SOGI-PLL).
+        const auto [in_phase, quadrature] = mstogi(input, frequency_estimate, damp::numbers::sqrt2_v<T>, Ts);
+        const AlphaBeta<T> v{in_phase, quadrature};
+
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, v, Ts](T& theta) {
+            const T phase_error = detail::normalized_phase_error(park_transform(v, theta));
+
+            // Optional leaky integrator: bleed any parked offset toward zero (skip on a
+            // non-positive Ts, which would bleed with the wrong sign).
+            if (integrator_leak != T{0} && Ts > T{0}) {
+                this->loop_filter.set_integral(this->loop_filter.integral() - (integrator_leak * this->loop_filter.integral() * Ts));
+            }
+
+            // PI loop filter (with anti-windup) on the phase error → frequency offset, r = phase_error
+            // and y = 0: Kp·phase_error + Ki·∫phase_error; the phase integrates it into [0, 2π).
+            frequency_estimate = this->template lock<Fixed>(theta, phase_error, Ts);
+        });
+    }
+
     MSTOGI<T> mstogi{}; // MSTOGI is used to reject DC offset
 
     T phase_estimate{};     // Estimated phase of the input signal
@@ -362,15 +397,16 @@ private:
  * At lock @f$ v_q = |v|\sin(\varphi - \hat\theta) \to 0 @f$ and @f$ v_d \to +|v| @f$.
  * The phase error is @f$ v_q / |v| @f$, so the loop gains are per unit.
  *
- * Built from design::pll. The loop filter is a @ref PIController ticked at the measured Ts (same
- * proper-anti-windup and wrapping-integrator treatment as @ref SinglePhasePLL).
+ * Built from design::pll. The loop filter is a @ref PIController ticked at the design's Ts by
+ * `step(abc)` and at the measured one by `step(abc, Ts)` (same proper-anti-windup and
+ * wrapping-integrator treatment as @ref SinglePhasePLL).
  *
  * Assumes a balanced set (no negative- or zero-sequence). For unbalanced or
  * distorted grids use @ref DsogiPll, which adds SOGI-based sequence separation
  * ahead of the same loop filter.
  *
  * @note Like @ref SinglePhasePLL this is a tracker, not a SISOController:
- *       its entry point is `step(abc, Ts)` returning `void`, with state read out
+ *       its entry points are `step(abc)` and `step(abc, Ts)` returning `void`, with state read out
  *       via accessors.
  */
 template<typename T>
@@ -389,27 +425,27 @@ struct ThreePhasePLL : detail::PllLoop<T> {
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
     /**
-     * @brief One synchronization step; nothing on a PLL that is not valid().
+     * @brief One synchronization step at the design's Ts, the loop filter's fixed-rate tick;
+     *        nothing on a PLL that is not valid()
+     *
+     * @param abc [V] Phase voltages (balanced)
+     */
+    constexpr void step(const damp::ColVec<3, T>& abc) {
+        if (this->valid()) {
+            tick<true>(abc, this->loop_filter.sample_time());
+        }
+    }
+
+    /**
+     * @brief One synchronization step over the measured period @p Ts; nothing on a PLL that is not valid()
      *
      * @param abc [V] Phase voltages (balanced)
      * @param Ts  [s] Sample time
      */
     constexpr void step(const damp::ColVec<3, T>& abc, const T Ts) {
-        if (!this->valid()) {
-            return;
+        if (this->valid()) {
+            tick<false>(abc, Ts);
         }
-        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
-        detail::correct_estimate(phase_estimate, [this, abc, Ts](T& theta) {
-            // q-axis projection on the current phase estimate, over |v|, is the phase error.
-            const T phase_error = detail::normalized_phase_error(clarke_park_transform(abc, theta));
-
-            // PI loop filter (with anti-windup) → frequency estimate [Hz].
-            frequency_estimate = this->nominal_frequency_ + this->loop_filter.step(phase_error, T{0}, Ts);
-
-            // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
-            const T pi = damp::numbers::pi_v<T>;
-            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
-        });
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -430,6 +466,18 @@ struct ThreePhasePLL : detail::PllLoop<T> {
     }
 
 private:
+    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    template<bool Fixed>
+    constexpr void tick(const damp::ColVec<3, T>& abc, T Ts) {
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, abc, Ts](T& theta) {
+            // q-axis projection on the current phase estimate, over |v|, is the phase error; the PI
+            // loop filter (with anti-windup) turns it into the frequency, which the phase integrates.
+            const T phase_error = detail::normalized_phase_error(clarke_park_transform(abc, theta));
+            frequency_estimate = this->template lock<Fixed>(theta, phase_error, Ts);
+        });
+    }
+
     T phase_estimate{};     // [rad] Estimated phase of the input signal
     T frequency_estimate{}; // [Hz] Estimated frequency of the input signal
 };
@@ -499,16 +547,17 @@ template<typename T = float>
  *   3. Park to dq on the current phase estimate; the q-axis is the phase error.
  *   4. PI loop filter → frequency, integrated to phase.
  *
- * Built from design::pll. The loop filter is a @ref PIController ticked at the measured Ts and
- * the phase a wrapping integrator — the same treatment as @ref SinglePhasePLL. The phase error is
- * @f$ v_q^+ / |v^+| @f$, so the loop gains are per unit.
+ * Built from design::pll. The loop filter is a @ref PIController ticked at the design's Ts by
+ * `step(v_ab)` and at the measured one by `step(v_ab, Ts)`, and the phase a wrapping integrator —
+ * the same treatment as @ref SinglePhasePLL. The phase error is @f$ v_q^+ / |v^+| @f$, so the
+ * loop gains are per unit.
  *
  * The quadrature generator is a template parameter: the default SOGI is adequate
  * for clean inputs; substitute MSTOGI when the αβ signals carry DC offset (its
  * extra TOGI state rejects DC in the quadrature channel).
  *
  * @note Like SinglePhasePLL this is a tracker, not a SISOController: its entry
- *       point is `step(const AlphaBeta&, T Ts)` returning void, with state read
+ *       points are `step(const AlphaBeta&)` and `step(const AlphaBeta&, T Ts)` returning void, with state read
  *       via accessors. The negative-sequence component is also exposed for
  *       unbalance monitoring / sequence-domain control.
  *
@@ -537,34 +586,18 @@ public:
     constexpr DsogiPll(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step from the stationary-frame αβ grid vector; nothing on a PLL that is not valid(). */
-    constexpr void step(const AlphaBeta<T>& v_ab, const T Ts) {
-        if (!this->valid()) {
-            return;
+    /** @brief One synchronization step from the stationary-frame αβ grid vector at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). */
+    constexpr void step(const AlphaBeta<T>& v_ab) {
+        if (this->valid()) {
+            tick<true>(v_ab, this->loop_filter.sample_time());
         }
-        // Per-axis quadrature signal generation at the current frequency estimate.
-        const auto [va, qva] = sogi_alpha(v_ab.alpha, frequency_estimate, sogi_gain, Ts);
-        const auto [vb, qvb] = sogi_beta(v_ab.beta, frequency_estimate, sogi_gain, Ts);
+    }
 
-        const AlphaBeta<T> v = {va, vb};
-        const AlphaBeta<T> qv = {qva, qvb};
-        positive_ab_ = positive_sequence_ab(v, qv);
-        negative_ab_ = negative_sequence_ab(v, qv);
-
-        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
-        detail::correct_estimate(phase_estimate, [this, Ts](T& theta) {
-            // SRF-PLL: q-axis projection of the positive sequence is the phase error
-            // (v_q = |v⁺|·sin(φ − θ̂) → 0 at lock, with v_d → +|v⁺|).
-            positive_dq_ = park_transform(positive_ab_, theta);
-            const T phase_error = detail::normalized_phase_error(positive_dq_);
-
-            // PI loop filter (with anti-windup) → frequency estimate [Hz].
-            frequency_estimate = this->nominal_frequency_ + this->loop_filter.step(phase_error, T{0}, Ts);
-
-            // Wrapping integrator: frequency [Hz] → phase [rad] in [0, 2π).
-            const T pi = damp::numbers::pi_v<T>;
-            theta = damp::wrap_two_pi(theta + (T{2} * pi * frequency_estimate * Ts));
-        });
+    /** @brief One synchronization step from the stationary-frame αβ grid vector over the measured period @p Ts [s]; nothing on a PLL that is not valid(). */
+    constexpr void step(const AlphaBeta<T>& v_ab, const T Ts) {
+        if (this->valid()) {
+            tick<false>(v_ab, Ts);
+        }
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -588,6 +621,29 @@ public:
     }
 
 private:
+    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    template<bool Fixed>
+    constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
+        // Per-axis quadrature signal generation at the current frequency estimate.
+        const auto [va, qva] = sogi_alpha(v_ab.alpha, frequency_estimate, sogi_gain, Ts);
+        const auto [vb, qvb] = sogi_beta(v_ab.beta, frequency_estimate, sogi_gain, Ts);
+
+        const AlphaBeta<T> v = {va, vb};
+        const AlphaBeta<T> qv = {qva, qvb};
+        positive_ab_ = positive_sequence_ab(v, qv);
+        negative_ab_ = negative_sequence_ab(v, qv);
+
+        // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
+        detail::correct_estimate(phase_estimate, [this, Ts](T& theta) {
+            // SRF-PLL: q-axis projection of the positive sequence is the phase error
+            // (v_q = |v⁺|·sin(φ − θ̂) → 0 at lock, with v_d → +|v⁺|); the PI loop filter (with
+            // anti-windup) turns it into the frequency, which the phase integrates.
+            positive_dq_ = park_transform(positive_ab_, theta);
+            const T phase_error = detail::normalized_phase_error(positive_dq_);
+            frequency_estimate = this->template lock<Fixed>(theta, phase_error, Ts);
+        });
+    }
+
     Resonator<T> sogi_alpha{};
     Resonator<T> sogi_beta{};
 

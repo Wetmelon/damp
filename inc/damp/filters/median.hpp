@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/filters/detail/ring.hpp"
 
 namespace damp {
 /**
@@ -49,7 +50,7 @@ public:
     /** @brief Push one sample, return the current windowed median. */
     constexpr T operator()(T x) {
         buffer_[idx_] = x;
-        idx_ = (idx_ + 1) % n_;
+        idx_ = detail::ring_next(idx_, n_ - 1);
         if (count_ < n_) {
             ++count_;
         }

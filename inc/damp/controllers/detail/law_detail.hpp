@@ -26,14 +26,6 @@ namespace damp {
 namespace detail {
 
 /**
- * @brief The slot after @p i in a ring of @p last + 1 slots (i ≤ last): a compare and a wrap, no
- *        division. SmithPredictor's ring of commands advances with it.
- */
-[[nodiscard]] constexpr size_t ring_next(size_t i, size_t last) {
-    return (i < last) ? (i + 1) : 0;
-}
-
-/**
  * @brief Which optional member an Off stands in for. Two `[[no_unique_address]]` empty members of
  *        one object must have distinct types, so each slot is used at most once per object.
  */

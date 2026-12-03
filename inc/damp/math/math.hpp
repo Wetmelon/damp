@@ -658,6 +658,31 @@ template<typename T = double>
 namespace detail {
 
 /**
+ * @brief @p x folded into [@p min, @p max) with one add or subtract of the period, for an x less
+ *        than a period outside it; wrap() for one further out
+ *
+ * A phase advanced each tick by less than a turn from inside the interval (a PLL's θ̂, a tone's
+ * phase) needs one compare and one add, not wrap()'s reduction: the subtraction is exact (Sterbenz),
+ * so the result is wrap()'s. An addition that rounds onto @p max, and an x a period or more
+ * outside, take wrap(), whose result is the same angle.
+ */
+template<typename T>
+    requires damp::is_floating_point_v<T>
+[[nodiscard]] constexpr T wrap_once(T x, T min, T max) {
+    const T range = max - min;
+    T       y = x;
+    if (y >= max) {
+        y -= range;
+    } else if (y < min) {
+        y += range;
+    }
+    if (y >= min && y < max) {
+        return y;
+    }
+    return damp::wrap(x, min, max);
+}
+
+/**
  * @brief 1 − e^{−x} over x, without the cancellation of 1 − e^{−x} at small |x|: x·f(x) is a
  *        first-order lag's step over a period, 1 − e^{−ω·Ts}, to working precision (design::pid's
  *        sampled placement, the DOB's and the PLL's per-sample gains)

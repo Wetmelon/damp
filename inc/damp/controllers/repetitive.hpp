@@ -58,6 +58,7 @@
 #include "damp/design/detail/repetitive_rules.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"                  // damp::finite_positive
 #include "damp/matrix/matrix_traits.hpp"       // scalar_type_t
 #include "damp/systems/detail/delay_split.hpp" // nearest_samples
@@ -389,10 +390,10 @@ public:
         //! cut off by a clamp and this error would push the next period's further past it. With no
         //! lead that command is this tick's, and back_calculate takes the error back: the slot here
         //! still holds the flag of the tick a ring ago.
-        e_last_ = (k_.config.lead_samples > 0 && winds_up(e, clamp_[(write_idx_ + MaxPeriod - k_.config.lead_samples) % MaxPeriod])) ? T{0} : e;
+        e_last_ = (k_.config.lead_samples > 0 && winds_up(e, clamp_[detail::ring_back(write_idx_, k_.config.lead_samples, kLast)])) ? T{0} : e;
         mem_[write_idx_] = filtered(n) + e_last_;
         clamp_[write_idx_] = 0;
-        write_idx_ = (write_idx_ + 1) % MaxPeriod;
+        write_idx_ = detail::ring_next(write_idx_, kLast);
         u_cmd_ = u_rc;
 
         return u_rc;
@@ -420,7 +421,7 @@ public:
         const T      asked = u_cmd_ + u_ff;
         const T      diff = u_sat - asked;
         const T      tol = T{4} * eps<T>() * (damp::abs(u_sat) + damp::abs(asked));
-        const size_t last = (write_idx_ + MaxPeriod - 1) % MaxPeriod; // this tick's slot
+        const size_t last = detail::ring_back(write_idx_, 1, kLast); // this tick's slot
         clamp_[last] = (damp::abs(diff) > tol) ? ((diff < T{0}) ? static_cast<signed char>(-1) : static_cast<signed char>(1)) : static_cast<signed char>(0);
         if (k_.config.lead_samples == 0 && winds_up(e_last_, clamp_[last])) {
             mem_[last] -= e_last_; // no lead: this tick's own command is the one the error answers
@@ -446,7 +447,7 @@ public:
         }
         mem_[write_idx_] = filtered(k_.config.period);
         clamp_[write_idx_] = 0;
-        write_idx_ = (write_idx_ + 1) % MaxPeriod;
+        write_idx_ = detail::ring_next(write_idx_, kLast);
         e_last_ = T{0};
         u_cmd_ = u;
     }
@@ -477,16 +478,23 @@ private:
      *
      * Needs d > q_half (the newest tap is in the past) and d + q_half ≤ MaxPeriod (the oldest is
      * still buffered), which valid() and the constructor's capacity check guarantee for d = N − m and d = N.
+     * The centre slot is found once, and the older and newer taps step out from it one slot at a
+     * time, each with a compare and a wrap: no division and no modulo per access.
      */
     [[nodiscard]] constexpr T filtered(size_t d) const {
-        T qw = static_cast<T>(k_.config.q_filter) * mem_[(write_idx_ + MaxPeriod - d) % MaxPeriod];
+        const size_t centre = detail::ring_back(write_idx_, d, kLast); // w[k-d]
+        T            qw = static_cast<T>(k_.config.q_filter) * mem_[centre];
+        size_t       older = centre;
+        size_t       newer = centre;
         for (size_t i = 1; i <= k_.config.q_half; ++i) {
-            const T older = mem_[(write_idx_ + MaxPeriod - d - i) % MaxPeriod]; // w[k-d-i]
-            const T newer = mem_[(write_idx_ + MaxPeriod - d + i) % MaxPeriod]; // w[k-d+i]
-            qw += static_cast<T>(k_.config.q_side[i - 1]) * (older + newer);
+            older = detail::ring_back(older, 1, kLast); // w[k-d-i]
+            newer = detail::ring_next(newer, kLast);    // w[k-d+i]
+            qw += static_cast<T>(k_.config.q_side[i - 1]) * (mem_[older] + mem_[newer]);
         }
         return qw;
     }
+
+    static constexpr size_t kLast = MaxPeriod - 1; ///< The ring's last slot
 
     /** @brief Whether learning the error @p e would push a command cut off towards @p cut (−1 from above, +1 from below, 0 not cut) further past the limit. The learning gain is positive. */
     [[nodiscard]] static constexpr bool winds_up(T e, signed char cut) { return (cut < 0 && e > T{0}) || (cut > 0 && e < T{0}); }
