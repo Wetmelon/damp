@@ -1,9 +1,12 @@
-# Workflow end-to-end — nonlinear plant and linearization
+# Workflow end-to-end — nonlinear plant, linearization, LQGI, margins
 
-Teaching notes for [`workflow_end_to_end_sil.cpp`](workflow_end_to_end_sil.cpp).
+Teaching notes for [`workflow_end_to_end_controller.hpp`](workflow_end_to_end_controller.hpp) /
+[`workflow_end_to_end_sil.cpp`](workflow_end_to_end_sil.cpp).
+Read this before forking the sketch. Code numbers must match the equations here.
 
-Design Is Deploy fence: linearize a nonlinear plant → discrete LQGI + PR →
-frequency analysis → nonlinear SIL calling the same float runtime.
+Design Is Deploy fence: one nonlinear model, linearized at compile time → a discrete LQGI designed
+at compile time → `Law<kLqgi, float>` in the sketch and the SIL → the loop's margins from the
+design's own blocks → the nonlinear plant under the float law.
 
 ---
 
@@ -12,17 +15,17 @@ frequency analysis → nonlinear SIL calling the same float runtime.
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
 | $`T_s`$ | `kTs` | $`0.001`$ s | 1 kHz sample |
-| $`x_{\mathrm{op}}`$ | `kXop` | $`[0,\,0]^\top`$ | Linearization point |
-| $`u_{\mathrm{op}}`$ | `kUop` | $`0`$ | Input at equilibrium |
-| $`r`$ | `reference` | $`0.5`$ | Closed-loop setpoint (SIL) |
-| $`x_0`$ | | $`[0.25,\,0]^\top`$ | SIL initial state |
-| horizon | | $`[0,\,2]`$ s | Simulation |
+| $`u_{max}`$ | `u_max` | $`1`$ | The actuator's limit |
+| $`x_{\mathrm{op}}`$, $`u_{\mathrm{op}}`$ | `origin` | $`[0,\,0]^\top`$, $`0`$ | Linearization point |
+| $`r`$ | `reference` | $`0.5`$ rad | Setpoint (sketch and SIL) |
+| $`x_0`$ | | $`[0,\,0]^\top`$ | SIL initial state |
+| horizon | | $`[0,\,10]`$ s | Simulation |
 
 ---
 
-## Nonlinear plant
+## Nonlinear plant (the one model)
 
-State $`x = [x_1,\, x_2]^\top`$, scalar input $`u`$, output $`y = x_1`$:
+State $`x = [x_1,\, x_2]^\top`$, an angle [rad] and its rate, scalar input $`u`$, output $`y = x_1`$:
 
 ```math
 \begin{aligned}
@@ -36,39 +39,16 @@ x_2
 \end{aligned}
 ```
 
-(`plant_nonlinear(x, u)` / `plant_output(x, u)` in the example: a `Dynamics` and a
-`Measurement`, [concepts.hpp](../../../inc/damp/concepts.hpp).) First-order mechanical
-analogy: position $`x_1`$, rate $`x_2`$, viscous damping, nonlinear “gravity-like”
-$`\sin`$ restoring, force gain 1.5.
-
----
-
-## Design plant vs SIL truth
-
-The same `plant_nonlinear` is used for central-difference linearization and for
-the nonlinear closed-loop SIL (no second plant); an EKF or UKF would take it too. Design is at
-$`(x_{\mathrm{op}}, u_{\mathrm{op}}) = (0, 0)`$ while SIL tracks $`r = 0.5`$ from
-$`x_0 = [0.25, 0]^\top`$ — intentional op-point ≠ setpoint so the LQGI integral
-(and PR) must supply the equilibrium bias
-$`u_{\mathrm{eq}} = (2/1.5)\sin(0.5)`$ on the nonlinear plant.
+`plant_nonlinear(x, u)` / `plant_output(x, u)` in the header: a `Dynamics` and a `Measurement`
+([concepts.hpp](../../../inc/damp/concepts.hpp)), `constexpr`. A damped pendulum about where it
+hangs: viscous damping, a restoring term nonlinear in the angle, a drive gain of 1.5. The design
+linearizes them at compile time and the SIL integrates the same function; an EKF or UKF would
+take them too.
 
 ## Linearization at the origin
 
-At $`(x,u)=(0,0)`$: $`\sin(x_1)\approx x_1`$, so
-
-```math
-\begin{aligned}
-\dot x_1
-&=
-x_2
-\\
-\dot x_2
-&=
--2.0\, x_1 - 0.8\, x_2 + 1.5\, u
-\end{aligned}
-```
-
-In matrix form $`\dot x = A x + B u`$, $`y = C x`$:
+`origin` is `design::linearize(plant_nonlinear, plant_output, [0, 0], [0])`, central differences
+at compile time. At $`(x,u)=(0,0)`$, $`\sin(x_1)\approx x_1`$:
 
 ```math
 A
@@ -94,24 +74,17 @@ C
 D = 0
 ```
 
-Code uses `design::linearize(f, h, x_op, u_op)` (central finite differences); analytic
-Jacobians match the above at the origin. Noise embedding for Kalman design:
-
-```math
-G = I_2
-,\qquad
-H = 1
-```
-
-Discrete plant: `discretize(sys_c, Ts, ZOH)`.
+The design is at the origin while the SIL holds $`r = 0.5`$: there the nonlinear plant needs
+$`u_{\mathrm{eq}} = (2/1.5)\sin 0.5 = 0.6392`$, where the linear model says $`(2/1.5)\cdot 0.5 = 0.6667`$.
+The integrator supplies the difference.
 
 ---
 
-## Design artifacts (deploy path)
+## Design (what the controller header does)
 
-1. PID seed (optional side path): `design::pid(sys_c, Ts, design::LoopShape{.wc = 20.0, .phase_margin = PM})`,
-   PID, with PM from `phase_margin_from_damping_ratio` at the damping of a 10% overshoot.
-2. LQGI: `design::state_feedback(sys_d, {.Q = Q, .R = R}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = Q_integral})` with
+`kLqgi = design::state_feedback(origin.to_state_space(), kTs, {.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`:
+the continuous plant plus `kTs` discretizes the dynamics (ZOH), the cost and the process noise
+(Van Loan), then solves the regulator's DARE (with the integrator) and the filter's, at compile time.
 
 ```math
 Q
@@ -123,32 +96,43 @@ Q_{\mathrm{integral}} = 80
 R = 0.25
 ```
 
-```math
-Q_{\mathrm{kf}}
-=
-\begin{bmatrix}
-10^{-3} & 0 \\
-0 & 10^{-2}
-\end{bmatrix}
-,\qquad
-R_{\mathrm{kf}} = 5\cdot 10^{-3}
-```
+- `KalmanNoise`: the process noise is the model's error on $`\dot x_2`$, a density of $`10^{-2}`$
+  (the sine it linearizes away, an actuator not quite as modeled), none on $`\dot x_1`$; the angle's
+  variance as read is $`(1\ \text{mrad})^2 = 10^{-6}`$.
+- `IntegralAction{.Q = 80.0}`: an integrator on $`r - y`$, which holds the angle at $`r`$ on the
+  nonlinear plant. (An LQGI holds r through its integrator; `TrackedOutputs` is for a law without one.)
+- `InputLimits`: the command is clamped to $`\pm u_{max}`$; the filter runs on the clamped command
+  and the integrator holds while the clamp is against it.
 
-Success gated before runtime use. Float runtime `LQGI runtime{lqgi_design.as<float>()}`, one tick `runtime.step(r, y)`.
+Deploy: `static constinit Law<kLqgi, float> law;` in the sketch and the SIL, the design's gains,
+filter, integrator and limits constants of the type; one tick is `law.step(r, y)`.
 
-3. PR: `design::pr({.Kp = 0, .Ki = 10, .w0 = 2\pi, .wc = 6}, Ts)` — resonant path on the tracking error;
-   float `PRController`.
+## Margins (host)
 
-SIL control law (double plant, float controllers):
+`kLqgi.to_ss()` is the law as a discrete block from $`[r;\,y]`$ to $`u`$. Its $`y \to u`$ channel
+$`K_y`$ (`select(…, 0, 1)`), negated, after the plant the design discretized (`kLqgi.observer.sys`),
+is the loop broken at the plant's input, $`L = -K_y P`$ under unity negative feedback.
+`analysis::loop_response` and `summarize_loop_response` give its gain and phase margins,
+`analysis::disk_margin` the gain interval it holds with phase varying at the same time:
 
-```math
-u
-=
-u_{\mathrm{LQGI}}(r,\, y) + u_{\mathrm{PR}}(r - y)
-```
+| Margin | Value |
+| ------ | ----- |
+| Gain | 22.1 dB at 59.6 rad/s |
+| Phase | 62.3° at 6.84 rad/s |
+| Disk | gain from 0.26 to 3.78, phase ±60.4° |
 
-Integrator: RK4 fixed step $`T_s`$. Host also computes discrete Bode / Nyquist on
-the open-loop linearized plant.
+An LQG loop, a filter in it, has no guaranteed margins: the LQR's $`[1/2, \infty)`$ and 60° do not
+carry over. So the SIL checks the usual targets, 6 dB, 45° and a disk from 1/2 to 2, and fails a
+retune (a slower filter, say) that loses them.
+
+## SIL
+
+The SIL integrates `plant_nonlinear` with RK4 at 1 ms and ticks the sketch's float law at
+$`T_s`$ through `sim::simulate_sampled`, from rest at the origin to $`r = 0.5`$, for 10 s. The
+command peaks at 0.87, inside its limit. From 8 s to 10 s the angle is within 0.1 mrad of $`r`$
+(3 µrad: in float the integrator's step $`T_s e`$ falls under half an ulp of its state once $`e`$
+is a few µrad, where it stops) and the command within 0.001 of $`u_{\mathrm{eq}}`$, not the linear
+model's 0.6667.
 
 ---
 
@@ -156,9 +140,10 @@ the open-loop linearized plant.
 
 | File | Role |
 | ---- | ---- |
-| [`workflow_end_to_end_derivation.md`](workflow_end_to_end_derivation.md) | This plant + design map |
-| [`workflow_end_to_end_controller.hpp`](workflow_end_to_end_controller.hpp) | Nameplate plant, rates, ops |
-| [`workflow_end_to_end_sketch.cpp`](workflow_end_to_end_sketch.cpp) | Float PR smoke (LQGI baked on host) |
-| [`workflow_end_to_end_sil.cpp`](workflow_end_to_end_sil.cpp) | Linearize → LQGI+PR → nonlinear SIL |
+| [`workflow_end_to_end_derivation.md`](workflow_end_to_end_derivation.md) | This derivation |
+| [`workflow_end_to_end_controller.hpp`](workflow_end_to_end_controller.hpp) | Rates, the model, its linearization, the LQGI |
+| [`workflow_end_to_end_sketch.cpp`](workflow_end_to_end_sketch.cpp) | Flashable sketch: the angle in, the command out |
+| [`workflow_end_to_end_sil.cpp`](workflow_end_to_end_sil.cpp) | The loop's margins, then the model under the sketch's law, checked and plotted |
 
-No dedicated plot file in this example (console summary only).
+Host plots: `examples/plots/control/workflow_end_to_end_step.html` (the step),
+`workflow_end_to_end_loop.html` (the loop's Bode).
