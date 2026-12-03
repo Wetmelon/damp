@@ -142,7 +142,7 @@ Copy an example folder. Task table: [docs/guide.md](docs/guide.md).
 | ---- | ------- | ------- |
 | LQI with a force limit | [`control/lqi/`](examples/control/lqi/) | `controllers/lqi.hpp` |
 | PID / LQR / cart-pole | [`control/cart_pole/`](examples/control/cart_pole/), [`pendulum/`](examples/control/pendulum/), [`pid/`](examples/control/pid/) | `controllers/lqr.hpp` or `pid.hpp` |
-| Attitude ESKF / INS | [`estimation/eskf/`](examples/estimation/eskf/), [`ins_navigator/`](examples/estimation/ins_navigator/) | `estimation/eskf.hpp` |
+| Attitude ESKF / INS | [`estimation/eskf/`](examples/estimation/eskf/), [`ins_navigator/`](examples/estimation/ins_navigator/) | `estimation/eskf.hpp`, `ins_eskf.hpp` |
 
 ```text
 examples/<domain>/<name>/

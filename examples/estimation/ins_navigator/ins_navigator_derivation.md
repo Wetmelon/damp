@@ -1,9 +1,8 @@
 # 15-state INS navigator — design / deploy model
 
 Teaching notes for [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) /
-[`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp).
-Same sensor densities as the host SIL [`../ins_eskf/`](../ins_eskf/)
-(DiD parity). Design path: `design::ins_eskf` → `InsNavigator<float>`.
+[`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp) / [`ins_navigator_sil.cpp`](ins_navigator_sil.cpp).
+Design path: `design::ins_eskf` → `InsNavigator nav{kIns.as<float>(), kFrame}`, its scalar deduced from the design.
 
 Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation* (2nd ed.).
 
@@ -15,21 +14,21 @@ Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial,
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`0.01`$ s | IMU period (100 Hz) |
 | Frame | `kFrame` | ENU | East–North–Up local level |
-| $`\sigma_g`$ | `kGyroNd` | $`0.003`$ rad/s/√Hz | Gyro noise density |
-| $`\sigma_a`$ | `kAccelNd` | $`0.03`$ m/s²/√Hz | Accel noise density |
-| $`\sigma_{bg}`$ | `kBgRw` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias RW density |
-| $`\sigma_{ba}`$ | `kBaRw` | $`0.001`$ m/s^{5/2} (≡ m/s³/√Hz) | Accel bias RW density |
-| $`\sigma_p`$ | `kPosStd` | $`1.0`$ m | Default position aid 1-σ |
-| $`\ell_b`$ | `kBaselineBody` | $`(1,0,0)`$ m | Dual-antenna baseline (body +x) |
-| $`R_\psi`$ | sketch | $`(0.02)^2`$ | Heading aid variance (~1°) |
+| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density |
+| $`\sigma_a`$ | `kAccelDensity` | $`0.03`$ m/s²/√Hz | Accel noise density |
+| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias RW density |
+| $`\sigma_{ba}`$ | `kAccelBiasWalk` | $`10^{-3}`$ m/s^{5/2} (≡ m/s³/√Hz) | Accel bias RW density |
+| $`\sigma_p`$ | `kPositionStd` | $`1.0`$ m | A GPS fix, 1σ per axis |
+| $`\sigma_\psi`$ | `kHeadingStd` | $`0.02`$ rad | A dual-antenna heading along body x, 1σ (about 1°) |
 
 Design call:
 
 ```text
-design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd}).as<float>()
+design::ins_eskf({.gyro_density = kGyroDensity, .accel_density = kAccelDensity, .gyro_bias_walk = kGyroBiasWalk,
+                  .accel_bias_walk = kAccelBiasWalk, .position_std = kPositionStd})
 ```
 
-Default $`P_0`$ 1-σ (library defaults, not overridden): attitude $`0.1`$ rad, velocity $`1`$ m/s, position $`10`$ m, $`b_g`$ $`0.01`$ rad/s, $`b_a`$ $`0.1`$ m/s².
+Default $`P_0`$ 1σ (library defaults, not overridden): attitude $`0.1`$ rad, velocity $`1`$ m/s, position $`10`$ m, $`b_g`$ $`0.01`$ rad/s, $`b_a`$ $`0.1`$ m/s².
 
 ---
 
@@ -75,7 +74,7 @@ q^+ &= q \otimes \Delta q(\omega\,\Delta t)
 ```
 
 ENU gravity: $`g_n = (0,0,-g)`$ with $`g = 9.80665`$ (`kStandardGravity`).
-At rest, body specific force $`a_b = -R(q)^\top g_n`$ (`specific_force_at_rest`); mock accel in the sketch uses that helper.
+At rest, body specific force $`a_b = -R(q)^\top g_n`$ (`specific_force_at_rest`): the sketch's mock IMU, level, reads $`(0, 0, +g)`$.
 
 ---
 
@@ -219,25 +218,79 @@ R_p = \sigma_p^2\, I_3
 
 Position (`update_position`): $`z = p_m - p`$, selector $`H`$ = $`I_3`$ on $`\delta p`$.
 
-Heading (`update_heading`): dual-antenna / yaw aid. Forward direction from baseline $`\ell_b`$ mapped to nav; ENU heading
+Heading (`update_heading`): dual-antenna / yaw aid. The direction of the antennas' baseline, body x by default, mapped to nav; ENU heading
 
 ```math
 \psi = \operatorname{atan2}(E, N)
 ```
 
-Sketch variance $`R_\psi = (0.02)^2`$. Optional body baseline $`\ell_b = (1,0,0)`$ m.
+from north toward east, so $`\psi = \pi/2`$ faces east. Its variance $`R_\psi = \sigma_\psi^2 = (0.02)^2`$; another baseline is `update_heading`'s third argument, a body axis.
 
-Control period (sketch): `predict(imu, kTs)` every tick; if GPS mock true → `update_position`; if dual-antenna mock true → `update_heading`.
+Control period (sketch): `predict(imu, kTs)` every tick; when a GPS fix arrived, `update_position`; when a heading arrived, `update_heading`. In the sketch both arrive every 50 ticks (2 Hz).
 
 ---
 
 ## Design → deploy
 
 1. Bake $`Q_c,R,P_0`$ at compile time with `design::ins_eskf({...})`.
-2. `static constinit InsNavigator<float> nav{kInsDesign, kFrame}`.
+2. `static constinit InsNavigator nav{kIns.as<float>(), kFrame};`: the deduction guide reads the scalar from the design.
 3. ISR / RTOS: `nav.predict` + sparse absolute aids; read `nav.state().p/v/q/b_g/b_a`.
 
 No plant ODE is closed on target — the “plant” is the vehicle + IMU; the navigator is open-loop mechanization corrected by absolute measurements.
+
+---
+
+## SIL: a vehicle with a biased IMU, fixed at 2 Hz
+
+[`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) runs the sketch's navigator, `InsNavigator` in float, on the same calls at $`\Delta t`$ for 60 s. The vehicle starts at rest at the origin facing east, where the navigator starts:
+
+```math
+a_n(t) =
+\begin{cases}
+(1.2,\; 0,\; 0) & t < 3~\mathrm{s} \\
+(0,\; 0,\; 0) & \text{otherwise}
+\end{cases}
+,\qquad
+\omega_b(t) =
+\begin{cases}
+(0,\; 0,\; 0.35) & 4 \le t < 7~\mathrm{s} \\
+(0,\; 0,\; 0) & \text{otherwise}
+\end{cases}
+```
+
+($`a_n`$ in m/s² east, then 3.6 m/s; $`\omega_b`$ a 1.05 rad left turn about up.) The truth moves exactly over each period (a constant acceleration, a constant rate), in the SIL's own lines, not through `mechanize_step`. Its IMU reads the motion with each sensor's bias and white noise at the design's densities:
+
+```math
+\omega_m = \omega_b + b_g + n_g
+,\qquad
+a_m = R(q)^\top \bigl(a_n - g_n\bigr) + b_a + n_a
+```
+
+with $`b_g = (0.003, -0.002, 0.005)`$ rad/s and $`b_a = (0.05, 0, 0)`$ m/s², within the design's priors, and $`n_g`$, $`n_a`$ of $`\sigma_g/\sqrt{\Delta t}`$ and $`\sigma_a/\sqrt{\Delta t}`$ per sample. Every 50 samples (2 Hz) a GPS fix reads the true position with noise of $`\sigma_p`$ per axis, and the dual antenna the true heading with noise of $`\sigma_\psi`$ (a fixed seed, so the run repeats).
+
+Beside the navigator the same IMU is mechanized open loop, with no fixes (`mechanize_step`): the biases integrate into position, $`\tfrac12 |b_a|\,t^2 = 90`$ m in the minute from the accelerometer's alone, and far more from the tilt the gyro's bias builds, $`g\,|b_g|\,t^3/6`$.
+
+### What the SIL checks
+
+Over the last 30 s, with the navigator settled:
+
+| Check | Band | Why |
+| ----- | ---- | --- |
+| Position error, rms | below the GPS fixes' own rms ($`\approx\sqrt3\,\sigma_p`$) | Between fixes the IMU carries the position, so the navigator averages many fixes: fusion beats the fix |
+| Position error, largest | 5 m | About 3 fixes' rms: no divergence between fixes |
+| Heading error, largest | 0.06 rad | 3σ of one heading fix; the gyro carries the heading between them |
+| Gyro bias error at the end | 0.003 rad/s | About 3σ of the navigator's own covariance, half the bias: the heading fixes show the bias about up, the position through the tilt the two others |
+| The IMU alone's drift | at least half of $`\tfrac12 \lvert b_a\rvert\,t^2`$ | The scenario's biases have to test the navigator |
+
+The accelerometer's bias is not checked: with position fixes alone, a horizontal accelerometer bias looks like a tilt, $`g\,\delta\theta`$, and the two separate only as the vehicle turns, slowly. The navigator estimates their sum, which is what the position needs.
+
+```text
+Over the last 30 s: position error 0.94 m rms, 1.77 m at most (the GPS fixes': 1.65 m rms); heading error 0.0133 rad at most
+Gyro bias: true (0.0030, -0.0020, 0.0050), estimated (0.0037, -0.0024, 0.0052) rad/s, error 0.0008 (the navigator's 1σ: 0.0011)
+The IMU alone, mechanized open loop: 1243 m from the truth at most
+```
+
+Host plot: `plots/estimation/ins_navigator_3d.html` (Play): the truth (green), the IMU alone (orange, off the scene), the navigator (cyan), the vehicle's body axes.
 
 ---
 
@@ -246,9 +299,8 @@ No plant ODE is closed on target — the “plant” is the vehicle + IMU; the n
 | File | Role |
 | ---- | ---- |
 | [`ins_navigator_derivation.md`](ins_navigator_derivation.md) | This derivation |
-| [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) | Nameplate, design, `estimate_period` |
-| [`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp) | Flashable sketch |
-| [`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) | Finite-tick host smoke |
-| [`../ins_eskf/`](../ins_eskf/) | Host 3D SIL of the same design |
+| [`ins_navigator_estimator.hpp`](ins_navigator_estimator.hpp) | Nameplate, the aids' noise, the design |
+| [`ins_navigator_sketch.cpp`](ins_navigator_sketch.cpp) | Flashable sketch: the IMU every tick, GPS and heading fixes when they arrive |
+| [`ins_navigator_sil.cpp`](ins_navigator_sil.cpp) | A vehicle with a biased IMU under the sketch's navigator, checked and animated |
 | `inc/damp/estimation/ins_eskf.hpp` | Design + `InsNavigator` |
 | `inc/damp/estimation/ins_mechanization.hpp` | Strapdown step, frames, `InsState` |
