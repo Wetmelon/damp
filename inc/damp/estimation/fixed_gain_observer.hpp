@@ -245,10 +245,11 @@ public:
         if constexpr (Store::feedthrough) {
             u_prev_ = u_applied;
         }
-        x_ = (sys_.A * x_) + (sys_.B * deviation(u_applied));
+        ColVec<NX, T> next = (sys_.A * x_) + (sys_.B * deviation(u_applied));
         if constexpr (ND > 0) {
-            x_.template segment<NXE>(0) += anchor_.drift; // the reference point's motion over the period
+            detail::add_entries<0, NXE>(next, anchor_.drift); // the reference point's motion over the period, in the same pass
         }
+        x_ = next;
     }
 
     /** @brief Measurement update with @p y (absolute units); the feedthrough takes the input the plant holds now. last_status() says whether it was taken. */
@@ -256,25 +257,27 @@ public:
 
     /**
      * @brief Measurement update with an explicit feedthrough input (absolute units):
-     *        x̂ ← x̂ + M (y − C x̂ − D u), on one stored x̂ (detail::correct_estimate).
+     *        x̂ ← x̂ + M (y − C x̂ − D u), on one stored x̂ (detail::EstimateFence).
      *
      * Refused, the estimate and the innovation left as they were, on an observer that is not
      * valid() and for an innovation that is not finite (a NaN or ±Inf in the reading or in u):
-     * last_status() says which happened.
+     * last_status() says which happened. The update runs here, not in a callable the compiler
+     * could leave out of line; with a disturbance model the anchor is read in place, and the
+     * finite test is one branch for the whole innovation (detail::entries_finite).
      */
     constexpr void update(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-        detail::correct_estimate(x_, [this, y, u](ColVec<NX, T>& xhat) {
-            const ColVec<NY, T> innovation = reading_deviation(y) - ((sys_.C * xhat) + (sys_.D * deviation(u)));
-            if (!valid_ || !mat::all_of(innovation, [](T v) { return damp::isfinite(v); })) {
-                last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
-                return;
-            }
-            if constexpr (Store::innovation_record) {
-                innov_ = innovation;
-            }
-            xhat += M_ * innovation;
-            last_status_ = UpdateStatus::ok;
-        });
+        detail::EstimateFence<ColVec<NX, T>> fence{x_}; // the innovation and the correction read one stored x̂
+        ColVec<NX, T>&                       xhat = fence.estimate();
+        const ColVec<NY, T>                  innovation = innovation_at(xhat, y, u);
+        if (!valid_ || !detail::entries_finite(innovation)) {
+            last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
+            return;
+        }
+        if constexpr (Store::innovation_record) {
+            innov_ = innovation;
+        }
+        xhat += M_ * innovation;
+        last_status_ = UpdateStatus::ok;
     }
 
     /**
@@ -307,12 +310,8 @@ public:
     )
         requires(ND > 0)
     {
-        const ColVec<ND, T> d_hat = disturbance_estimate();
-        x_.template segment<NXE>(0) += ColVec<NXE, T>(anchor_.x - x_t);
-        x_.template segment<ND>(NXE) = ColVec<ND, T>{};
-        anchor_.x = x_t;
+        move_anchor(x_t); // the deviation by the anchor's change, in one pass
         anchor_.u = u_t;
-        anchor_.d = d_hat;
         anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
     }
 
@@ -590,16 +589,73 @@ private:
         }
     }
 
-    /** @brief A reading in the observer's units: y − C [x_a; d_a] − D u_a when ND > 0. */
-    [[nodiscard]] constexpr ColVec<NY, T> reading_deviation(const ColVec<NY, T>& y) const {
-        if constexpr (ND > 0) {
-            ColVec<NX, T> a{};
-            a.template segment<NXE>(0) = anchor_.x;
-            a.template segment<ND>(NXE) = anchor_.d;
-            return ColVec<NY, T>(y - (sys_.C * a) - (sys_.D * anchor_.u));
-        } else {
-            return y;
+    /** @brief The anchor a = [x_a; d_a], read in place by a masked product in its two pieces: no buffer to build. */
+    struct AnchorPoint {
+        const Anchor* anchor{}; ///< The anchor
+
+        /** @brief Entry @p C of a. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            if constexpr (C < NXE) {
+                return anchor->x(C);
+            } else {
+                return anchor->d(C - NXE);
+            }
         }
+    };
+
+    /**
+     * @brief The innovation y − C x̂ − D u at @p xhat; with ND > 0 in deviations, the reading's from
+     *        the anchor's first, y − C a − D u_a, a = [x_a; d_a] read in place, then less C x̂ + D (u − u_a):
+     *        y and C a are the large terms, close, and their difference is formed before the small
+     *        deviation's, as the deviation observer's precision asks. No D where the design's D is 0.
+     */
+    [[nodiscard]] constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
+        ColVec<NY, T> innovation = y;
+        if constexpr (ND > 0) {
+            innovation -= detail::store_times(sys_.C, AnchorPoint{&anchor_});
+            if constexpr (Store::feedthrough) {
+                innovation -= sys_.D * anchor_.u;
+            }
+        }
+        innovation -= sys_.C * xhat;
+        if constexpr (Store::feedthrough) {
+            innovation -= sys_.D * deviation(u);
+        } else {
+            static_cast<void>(u);
+        }
+        return innovation;
+    }
+
+    /** @brief The anchor moved to @p x_t under the current d̂: x̂'s leading entries by the anchor's change and its disturbance's to 0, each in one pass. */
+    constexpr void move_anchor(const ColVec<NXE, T>& x_t)
+        requires(ND > 0)
+    {
+        if constexpr (NX <= detail::kConstantIndexEntries) {
+            shift_states(x_t, damp::make_index_sequence<NXE>{});
+            take_disturbance(damp::make_index_sequence<ND>{});
+        } else {
+            for (size_t i = 0; i < NXE; ++i) {
+                x_(i) += anchor_.x(i) - x_t(i);
+                anchor_.x(i) = x_t(i);
+            }
+            for (size_t i = 0; i < ND; ++i) {
+                anchor_.d(i) += x_(NXE + i);
+                x_(NXE + i) = T{0};
+            }
+        }
+    }
+
+    /** @brief x̂ᵢ += x_a,ᵢ − x_t,ᵢ and x_a,ᵢ = x_t,ᵢ, for the states @p I. */
+    template<size_t... I>
+    constexpr void shift_states(const ColVec<NXE, T>& x_t, damp::index_sequence<I...> /*states*/) {
+        ((x_(I) += anchor_.x(I) - x_t(I), anchor_.x(I) = x_t(I)), ...);
+    }
+
+    /** @brief d_a,ᵢ = d̂ᵢ, the deviation's d̂ᵢ to 0, for the disturbance states @p I. */
+    template<size_t... I>
+    constexpr void take_disturbance(damp::index_sequence<I...> /*disturbances*/) {
+        ((anchor_.d(I) += x_(NXE + I), x_(NXE + I) = T{0}), ...);
     }
 };
 

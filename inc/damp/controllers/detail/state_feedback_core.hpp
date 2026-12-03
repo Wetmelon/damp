@@ -1015,15 +1015,6 @@ private:
         return (j < NX) ? j : (NXL + (j - NX));
     }
 
-    /** @brief Every column of K. */
-    static constexpr damp::array<bool, NK> kEveryColumn = [] {
-        damp::array<bool, NK> c{};
-        for (size_t j = 0; j < NK; ++j) {
-            c[j] = true;
-        }
-        return c;
-    }();
-
     /** @brief The columns of a demand limit's terms, which its outer terms are among: every column but the delay states'. */
     static constexpr damp::array<bool, NK> kTermColumns = [] {
         damp::array<bool, NK> c{};
@@ -1126,11 +1117,11 @@ private:
     constexpr void command_row(ColVec<NU, T>& asked, ColVec<NU, T>& u, T u_a, const Z& z) const {
         if constexpr (!Demand::constant) {
             const T outer = detail::store_row_times<I, kTermColumns>(K, OuterTerms<Z>{&z, &demand_lim_});
-            asked(I) = u_a - detail::store_row_times<I, kEveryColumn>(K, z);
+            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             const T demand = -outer * demand_gains_.inv_k_s(I);
             u(I) = asked(I) + (demand_gains_.k_s(I) * (demand_lim_.lim.saturate(demand) - demand));
         } else if constexpr (Store::kDemandGains.inv_k_s(I) == T{0}) {
-            asked(I) = u_a - detail::store_row_times<I, kEveryColumn>(K, z); // no limit, or this input does not act on its state
+            asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z); // no limit, or this input does not act on its state
             u(I) = asked(I);
         } else {
             const T outer = detail::store_row_times<I, kOuterColumns>(K, z);

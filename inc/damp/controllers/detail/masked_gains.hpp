@@ -234,6 +234,16 @@ template<const auto& Mask, size_t Begin, typename Values, size_t N, typename T, 
     }
 }
 
+/** @brief Every one of @p N columns: the column set of a whole row (store_row_times, store_times). */
+template<size_t N>
+inline constexpr auto every_column = [] {
+    damp::array<bool, (N > 0) ? N : 1> c{};
+    for (size_t j = 0; j < N; ++j) {
+        c[j] = true;
+    }
+    return c;
+}();
+
 /**
  * @brief The slots of row @p R of @p Mask in the columns @p Cols takes, in column order: the held
  *        entries a product over part of the columns reads (a law's outer terms, or its others)
@@ -456,6 +466,32 @@ template<size_t R, const auto& Cols, const auto& Mask, typename T, typename Valu
 template<size_t R, const auto& Cols, size_t NR, size_t NC, typename T, typename X>
 [[nodiscard]] constexpr T store_row_times(const Matrix<NR, NC, T>& m, const X& x) {
     return slot_terms<full_mask<NR, NC>, row_slots<full_mask<NR, NC>, Cols, R>, T>(m, x, damp::make_index_sequence<row_slots<full_mask<NR, NC>, Cols, R>.count>{});
+}
+
+/** @brief Rows @p R of a gain store times @p x, into @p out: store_row_times over every column, one each. */
+template<size_t NC, typename S, size_t NOut, typename T, typename X, size_t... R>
+constexpr void store_rows_times(ColVec<NOut, T>& out, const S& m, const X& x, damp::index_sequence<R...> /*rows*/) {
+    ((out[R] = store_row_times<R, every_column<NC>>(m, x)), ...);
+}
+
+/**
+ * @brief A gain store times @p x, a vector or a reader of one (column_entry): every row's held
+ *        terms, as sparse_mul's, of a vector that need not be built (an observer's anchor, read in
+ *        its two pieces)
+ */
+template<const auto& Mask, typename T, typename Values, typename X>
+[[nodiscard]] constexpr ColVec<MaskedMatrix<Mask, T, Values>::NR, T> store_times(const MaskedMatrix<Mask, T, Values>& m, const X& x) {
+    ColVec<MaskedMatrix<Mask, T, Values>::NR, T> out{};
+    store_rows_times<MaskedMatrix<Mask, T, Values>::NC>(out, m, x, damp::make_index_sequence<MaskedMatrix<Mask, T, Values>::NR>{});
+    return out;
+}
+
+/** @brief store_times of a dense matrix: every entry held, the full mask's. */
+template<size_t NR, size_t NC, typename T, typename X>
+[[nodiscard]] constexpr ColVec<NR, T> store_times(const Matrix<NR, NC, T>& m, const X& x) {
+    ColVec<NR, T> out{};
+    store_rows_times<NC>(out, m, x, damp::make_index_sequence<NR>{});
+    return out;
 }
 
 /** @brief Entry (@p R, @p C) of a gain store, at indices the compiler knows: the held value, or 0 off a masked store's mask with no load. */
