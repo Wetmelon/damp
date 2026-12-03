@@ -1,8 +1,8 @@
-# Position LQI with a clamp
+# Position LQI with a force limit
 
-The shortest path that still shows design-is-deploy: a mass-spring-damper, `design::state_feedback` with an `IntegralAction`, an actuator that cannot do what the law asked, and `back_calculate` so the integrator sees the force that actually went out.
+The shortest path that still shows design-is-deploy: a mass-spring-damper, `design::state_feedback` on the continuous plant with an `IntegralAction` and an `InputLimits`, and an actuator that cannot do what a step asks. The law clamps its own force and holds its integrator while the clamp is against it, so the tick is `law.step(r, x)`.
 
-Numbers match [`lqi_controller.hpp`](lqi_controller.hpp) ($`m`$, $`k`$, $`c`$). The sketch and the SIL call [`control_period`](lqi_controller.hpp): update → control → clamp → `back_calculate` → predict.
+Numbers match [`lqi_controller.hpp`](lqi_controller.hpp) ($`m`$, $`k`$, $`c`$, $`u_{max}`$). The sketch and the SIL tick the same `Law<lqi, float>`.
 
 ## Plant
 
@@ -15,23 +15,42 @@ Mass, spring, damper. The state is what you measure: $`x = [\mathrm{position},\;
 y = \begin{bmatrix} 1 & 0 \end{bmatrix} x
 ```
 
-Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $`k = 1\,\mathrm{N/m}`$, $`c = 0.5\,\mathrm{N\cdot s/m}`$. Same input-output map as $`G(s) = 1/(m s^2 + c s + k)`$. `discretize(sys, Ts)`, with `Ts = 0.01`, is the 100 Hz model the design and the SIL share. The actuator is $`|u| \le 1.2`$ (steady force at $`r = 1`$ is $`k = 1`$).
+Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $`k = 1\,\mathrm{N/m}`$, $`c = 0.5\,\mathrm{N\cdot s/m}`$. Same input-output map as $`G(s) = 1/(m s^2 + c s + k)`$. The actuator is $`|u| \le u_{max} = 1.2\,\mathrm{N}`$; the steady force at $`r = 1\,\mathrm{m}`$ is $`k r = 1\,\mathrm{N}`$.
 
-## Why LQI
+## Design
 
-A step r = 1 saturates. Without `back_calculate`, the integrator keeps charging on the unsaturated request and overshoots. With `back_calculate(u_sat)`, predict holds the integrator while the clamp is against it, then the loop settles on r.
+```cpp
+design::state_feedback(plant, Ts, {.Q = diag(10.0, 1.0), .R = 0.1},
+                       design::IntegralAction{.Q = 80.0},
+                       design::InputLimits{.lower = {-u_max}, .upper = {u_max}})
+```
 
-LQR with `TrackedOutputs` would hold r only if the model and the plant match and nothing loads the input. LQI is the path when they will not.
+The continuous plant and `Ts = 0.01` (100 Hz): the design discretizes the dynamics (ZOH) and the cost (Van Loan), adds an integrator on the position error with weight 80, and solves the DARE at compile time. $`R = 0.1`$ makes the law fast enough to need the clamp: unclamped, it asks 2.8 N per metre of step, so a 1 m step holds the force at 1.2 N for most of the rise. On a step small enough not to saturate it overshoots about 1 % and settles within 2 % in 1.6 s.
+
+## Why the limit belongs in the design
+
+With `InputLimits` the law clamps its command, and its integrator sees the clamp: it holds while the force is against the limit (conditional integration). The law leaves the clamp near the target with nothing to unwind and finishes as the unsaturated design does.
+
+Clamped outside the law, the integrator never hears of the clamp. It charges on the force the law asked for, about $`\int (r - y)\,dt`$ over the whole rise, and only an error of the other sign past $`r`$ discharges it: windup. A clamp that has to sit after the law (a driver's own limit) is reported with `law.back_calculate(u_sat)` before the next tick, to the same effect.
+
+LQR with `TrackedOutputs` would hold $`r`$ only if the model and the plant match and nothing loads the input. LQI is the path when they will not.
+
+## SIL
+
+[`lqi_sil.cpp`](lqi_sil.cpp) integrates the plant with RK4 at 1 kHz under `sim::simulate_sampled`, the force held over each 10 ms period, from rest to $`r = 1\,\mathrm{m}`$. It runs the sketch's law and the same LQI designed without `InputLimits`, its force clamped after it:
+
+| | Overshoot | 2 % settling |
+| - | --------- | ------------ |
+| `InputLimits` in the design | 0.4 % | 2.1 s |
+| Clamped outside the law | 24 % | 5.0 s |
+
+It fails `make` when the law's force leaves its limit, when the law overshoots 5 % or takes 3 s to settle (the full 1.2 N alone needs 1.6 s to cover the metre), when the clamped-outside one stops showing windup (15 % overshoot, 2 s later), or when either misses $`r`$ by 1 mm at 12 s.
 
 ## Tick
 
-Low-latency ISR, the same objects on the board and in SIL:
+The same object on the board and in the SIL:
 
 ```cpp
-law.update(x);
-auto u = law.control(r);
-auto u_sat = clamp(u, u_min, u_max);
-law.back_calculate(u_sat);
-law.predict();
-write(u_sat);
+static constinit Law<lqi, float> law;
+write_force(law.step(ColVec{r}, read_state())(0));
 ```

@@ -5,47 +5,89 @@
 
 /**
  * @file lqi_sil.cpp
- * @brief Position LQI — host plant, same tick as the sketch; clamp-aware vs naive
+ * @brief Position LQI — host SIL: the sketch's law, its force limit in the design, against the same LQI clamped outside it
+ *
+ * The mass-spring-damper is integrated with RK4 at 1 kHz; every 10 ms a law reads the state and its
+ * force is held until the next tick. A step r = 1 m asks for more force than the actuator's 1.2 N.
+ * The sketch's law, Law<lqi, float>, clamps its force and holds its integrator against the clamp.
+ * The same LQI designed without InputLimits, its force clamped after it, charges its integrator on
+ * the force it asked for and overshoots (windup). Host only. Flashable path: lqi_sketch.cpp +
+ * lqi_controller.hpp.
  */
 
-#include "damp/control.hpp"
+#include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "lqi_controller.hpp"
 
 using namespace damp;
 using namespace damp::examples_lqi;
+using namespace damp::sim;
 
-static constinit Law<lqi_result, float> aware;
-static constinit Law<lqi_result, float> naive;
+// The same law as the sketch: the design's LQI in float, its force clamped inside it
+static constinit Law<lqi, float> law;
 
-static constexpr auto kModel = *sysd;
+// The counterexample: the same plant, weights and integrator, no InputLimits. Its force is clamped
+// after the law, which never hears of it, so its integrator charges on the force it asked for.
+static constexpr auto                  unlimited = design::state_feedback(plant, Ts, weights, design::IntegralAction{.Q = 80.0});
+static constinit Law<unlimited, float> windup;
+
+namespace {
+
+constexpr double target = 1.0; // [m] the step
+constexpr double t_end = 12.0; // [s]
+
+struct Response {
+    double overshoot{0.0};   ///< [m] the peak past the target
+    double settle_time{0.0}; ///< [s] the last time |y − r| was 2 % of r or more
+    double final_error{0.0}; ///< [m] |y − r| at the end
+    double force_peak{0.0};  ///< [N] max |u| sent
+    bool   success{false};   ///< the simulation reached t_end
+};
+
+/** @brief The mass-spring-damper from rest under @p tick, every Ts, its force held over each period */
+template<typename Tick>
+[[nodiscard]] Response run(Tick tick) {
+    const auto mass = [](const ColVec<2, double>& x, const ColVec<1, double>& u) -> ColVec<2, double> {
+        return (plant.A * x) + (plant.B * u);
+    };
+    const auto read = [](const ColVec<2, double>& x) -> ColVec<2, double> {
+        return x; // position and speed, measured
+    };
+    RK4<2>          rk4;
+    FixedStepSolver solver(rk4, 0.001);
+    const auto      sim = simulate_sampled(mass, read, tick, solver, Ts, ColVec{0.0, 0.0}, {0.0, t_end});
+
+    Response res{.success = sim.success};
+    for (size_t i = 0; i < sim.x.size(); ++i) {
+        const double e = sim.x[i](0) - target;
+        res.overshoot = damp::max(res.overshoot, e);
+        res.force_peak = damp::max(res.force_peak, damp::abs(sim.u[i](0)));
+        if (damp::abs(e) >= 0.02 * target) {
+            res.settle_time = sim.t[i];
+        }
+    }
+    res.final_error = damp::abs(sim.x.back()(0) - target);
+    return res;
+}
+
+} // namespace
 
 int main() {
-    fmt::print("===== LQI + clamp (host SIL, same tick as the sketch) =====\n\n");
-    fmt::print("Ts={:.0f} Hz, |u|≤{:.2f}, r=1\n\n", 1.0 / Ts, u_max);
+    fmt::print("===== Position LQI, force limited (host SIL, the sketch's law) =====\n\n");
+    fmt::print("m={:.1f} kg, k={:.1f} N/m, c={:.1f} N·s/m, {:.0f} Hz, |u| <= {:.1f} N, r = {:.1f} m\n\n", m, k, c, 1.0 / Ts, u_max, target);
 
-    ColVec<2> x_a{};
-    ColVec<2> x_n{};
-    double    peak_a = 0.0;
-    double    peak_n = 0.0;
-    for (int tick = 0; tick < 800; ++tick) {
-        const float ua = control_period(aware, x_a.as<float>(), 1.0f);
-        naive.update(x_n.as<float>());
+    const auto r = ColVec{static_cast<float>(target)};
+    const auto aware = run([&r](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
+        return law.step(r, x.as<float>()).as<double>();
+    });
+    const auto naive = run([&r](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
+        const float u = windup.step(r, x.as<float>())(0);
+        return ColVec{static_cast<double>(damp::clamp(u, static_cast<float>(-u_max), static_cast<float>(u_max)))};
+    });
 
-        const float u_req = naive.control(1.0f)[0];
-        const float un = damp::clamp(u_req, static_cast<float>(u_min), static_cast<float>(u_max));
-        naive.back_calculate(u_req); // unsaturated request
-        naive.predict();
-
-        x_a = kModel.A * x_a + kModel.B * ColVec{static_cast<double>(ua)};
-        x_n = kModel.A * x_n + kModel.B * ColVec{static_cast<double>(un)};
-        peak_a = damp::max(peak_a, x_a[0]);
-        peak_n = damp::max(peak_n, x_n[0]);
-    }
-    fmt::print("aware  overshoot={:.3f}  final={:.3f}\n", peak_a - 1.0, x_a[0]);
-    fmt::print("naive  overshoot={:.3f}  final={:.3f}\n", peak_n - 1.0, x_n[0]);
-    fmt::print("aware uses back_calculate(u_sat); naive reports the unsaturated request.\n");
+    fmt::print("InputLimits in the design: overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N\n", aware.overshoot, aware.settle_time, t_end, aware.final_error, aware.force_peak);
+    fmt::print("Clamped outside the law:   overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N\n", naive.overshoot, naive.settle_time, t_end, naive.final_error, naive.force_peak);
 
     bool       ok = true;
     const auto check = [&ok](bool cond, const char* what) {
@@ -54,8 +96,19 @@ int main() {
             ok = false;
         }
     };
-    check(peak_a - 1.0 < 0.05, "the clamp-aware law overshoots under 5%");
-    check(peak_n > peak_a + 0.02, "the naive one, which reports the request, overshoots clearly more");
-    check(damp::abs(x_a[0] - 1.0) < 0.01 && damp::abs(x_n[0] - 1.0) < 0.01, "both settle at r = 1");
+    // The bands. Unclamped, this LQI asks 2.8 N per metre of step, so r = 1 m holds the force at
+    // its 1.2 N for most of the rise; on a step it does not saturate it overshoots about 1 % and
+    // settles within 2 % in 1.6 s, and the full 1.2 N alone needs 1.6 s to cover the metre.
+    check(aware.success && naive.success, "both simulations reach the end");
+    check(aware.force_peak <= u_max + 1e-6, "the law's force stays inside its InputLimits (u_max in float)");
+    // Its integrator held while the force is clamped, the law leaves the clamp with nothing to
+    // unwind and finishes as the unsaturated design does: under 5 %, within about a second of it.
+    check(aware.overshoot < 0.05 * target, "with the limit in its design, the LQI overshoots under 5 %");
+    check(aware.settle_time < 3.0, "and settles within 2 % in under 3 s");
+    // Clamped outside, the integrator charges on the force the law asked for over the whole rise,
+    // about ∫(r − y)dt, and only an error of the other sign past r discharges it.
+    check(naive.overshoot > 0.15 * target, "clamped outside, the LQI winds up: it overshoots more than 15 %");
+    check(naive.settle_time > aware.settle_time + 2.0, "and settles more than 2 s later");
+    check(aware.final_error < 1e-3 && naive.final_error < 1e-3, "both hold r = 1 m to 1 mm at the end (the integrator)");
     return ok ? 0 : 1;
 }

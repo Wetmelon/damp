@@ -5,10 +5,10 @@
 
 /**
  * @file lqi_sketch.cpp
- * @brief Position LQI with a clamp — flashable sketch
+ * @brief Position LQI with a force limit — flashable sketch
  *
  * Target: copy this file + lqi_controller.hpp; replace read_state / write_force.
- * SIL: lqi_sil.cpp (same tick).
+ * SIL: lqi_sil.cpp (same law).
  */
 
 #include "damp/control.hpp"
@@ -31,23 +31,26 @@ static constexpr int OUTPUT = 1;
 #define loop loop_
 #endif
 
-// Create an instance of an LQI runtime from the LQI "Law"
-static constinit Law<lqi_result, float> controller; // the design's LQI in float, its gains' nonzeros constants folded into the tick (::Tunable holds them as members)
+// The design's LQI in float: its gains and force limit constants of the type, folded into the
+// tick (::Tunable holds them as members, which set_gains and set_limits retune)
+static constinit Law<lqi, float> law;
 
+// Where the mass should be [m]
+static constexpr float position_target = 1.0f;
+
+// Mock sensors: position [m] and speed [m/s]
 static ColVec<2, float> read_state() {
     return ColVec{0.0f, 0.0f};
 }
 
-static void write_force(float /*u*/) {}
+static void write_force(float /*newtons*/) {}
 
 void setup() {
     pinMode(5, OUTPUT);
 }
 
 void loop() {
-    const auto  x = read_state();
-    const float u = control_period(controller, x, 1.0f);
-    write_force(u);
+    write_force(law.step(ColVec{position_target}, read_state())(0));
     delay(static_cast<int>(Ts * 1000.0));
 }
 

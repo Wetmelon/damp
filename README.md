@@ -99,7 +99,7 @@ That is the design-is-deploy path. The deploy line chooses where the design runs
 
 `Law<result, float>` is the default when the plant and the weights are known at build time. The design cannot slip to run time unnoticed: a template argument has to be a constant expression, so a result computed at run time does not compile there. `::Tunable` retunes a compile-time design at run time within its structure, `::Dense` takes any redesign of the same shape, and the last row is for a plant measured or identified at start-up. More in [docs/guide.md](docs/guide.md#where-the-design-runs).
 
-PID, LQG, MPC, ESKF look the same: design result → runtime → `step`. Flagship (LQI + clamp + `back_calculate`): [`examples/control/lqi/`](examples/control/lqi/).
+PID, LQG, MPC, ESKF look the same: design result → runtime → `step`. Flagship (an LQI, its force limit in the design): [`examples/control/lqi/`](examples/control/lqi/).
 
 If you know MATLAB® (`c2d`, `lqr`, `pidtune`, `kalman`) or you are writing an ISR:
 [docs/guide.md](docs/guide.md) maps those names onto Damp.
@@ -140,7 +140,7 @@ Copy an example folder. Task table: [docs/guide.md](docs/guide.md).
 
 | Want | Example | Headers |
 | ---- | ------- | ------- |
-| LQI + clamp | [`control/lqi/`](examples/control/lqi/) | `controllers/lqi.hpp` |
+| LQI with a force limit | [`control/lqi/`](examples/control/lqi/) | `controllers/lqi.hpp` |
 | PID / LQR / cart-pole | [`control/cart_pole/`](examples/control/cart_pole/), [`pendulum/`](examples/control/pendulum/), [`pid/`](examples/control/pid/) | `controllers/lqr.hpp` or `pid.hpp` |
 | Attitude ESKF / INS | [`estimation/eskf/`](examples/estimation/eskf/), [`ins_navigator/`](examples/estimation/ins_navigator/) | `estimation/eskf.hpp` |
 

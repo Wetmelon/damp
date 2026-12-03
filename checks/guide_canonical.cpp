@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BSL-1.0
 // Keep in sync with the Canonical path snippet in docs/guide.md.
 
-#include "damp/backend.hpp"
 #include "damp/control.hpp"
 using namespace damp;
 
@@ -10,47 +9,39 @@ using namespace damp;
 static void write_force(float /*u*/) {}
 
 namespace {
-constexpr double Ts = 0.01; // [sec] Controller sample time
+constexpr double kTs = 0.01; // [s] Controller sample time
 
 constexpr double m = 1.0; // kg
 constexpr double k = 1.0; // N/m
 constexpr double c = 0.5; // N·s/m
 
 // x = [position, speed], u = force, y = position. G(s) = 1 / (m s² + c s + k)
-constexpr auto sys = StateSpace{
-    .A = Matrix<2, 2>{{0.0, 1.0}, {-k / m, -c / m}},
-    .B = Matrix<2, 1>{{0.0}, {1.0 / m}},
-    .C = Matrix<1, 2>{{1.0, 0.0}},
+constexpr auto plant = StateSpace{
+    .A = {{0.0, 1.0}, {-k / m, -c / m}},
+    .B = {{0.0}, {1.0 / m}},
+    .C = {{1.0, 0.0}},
 };
 } // namespace
 
-// Configure tuning parameters (control weights) for an LQI
-constexpr auto weights = design::LQRWeights{
-    .Q = Matrix<2, 2>{
-        {10.0, 0.0},
-        {0.0, 1.0},
-    },
-    .R = 1.0,
-};
+// Configure tuning parameters (control weights) for an LQI: on position and speed, and on the force
+constexpr auto weights = design::LQRWeights{.Q = diag(10.0, 1.0), .R = 0.1};
 
-// Discretize the plant and solve the DARE
-constexpr auto res = design::state_feedback(sys, Ts, weights, design::IntegralAction{.Q = 80.0}); // on the position
+// Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N
+constexpr auto kRes = design::state_feedback(
+    plant,
+    kTs,
+    weights,
+    design::IntegralAction{.Q = 80.0},
+    design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
+);
 
-// The design's LQI in single precision, its gains' nonzeros members; a failed design does not compile
-constinit Law<res, float> law;
+// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile
+constinit Law<kRes, float> law;
 
 int main() {
-    ColVec<2, float> x{}; // position, speed from sensors
+    const ColVec x{0.0f, 0.0f}; // position, speed from sensors
+    const ColVec r{1.0f};       // where the mass should be
 
-    // Update the state (measurements)
-    law.update(x);
-
-    const float r = 1.0f;
-    const float u = law.control(r)[0];         // Tick the controller and get the first output
-    const float u_sat = clamp(u, -1.2f, 1.2f); // Saturate the control output
-    law.back_calculate(u_sat);                 // Make the controller aware of the saturation
-    law.predict();                             // Run the integrator (internally clamped)
-
-    // Apply the saturated control
-    write_force(u_sat);
+    // One tick: the force, clamped into the InputLimits, the integrator held while the clamp is against it
+    write_force(law.step(r, x)(0));
 }
