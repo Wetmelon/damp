@@ -115,6 +115,42 @@ TEST_CASE("warm-start solver stays correct across a shifting constraint set") {
     }
 }
 
+TEST_CASE("warm-start policy reads a two-sided limit's rows in pairs and hands back its active set") {
+    //! Box limits on two variables and a slack, each written as aᵢᵀz ≤ u and −aᵢᵀz ≤ −l with its
+    //! own softness in the last column, as design::mpc writes them, and the slack's own row: the
+    //! scan forms each pair's aᵢᵀz once. The answer is the cold solve's, row for row.
+    const Matrix<3, 3> H{{2.0, 0.5, 0.0}, {0.5, 1.0, 0.0}, {0.0, 0.0, 200.0}};
+    const ColVec<3>    f{-4.0, 3.0, 0.0};
+    const Matrix<5, 3> A{{1.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {-1.0, 0.0, -0.5}, {0.0, -1.0, 0.0}, {0.0, 0.0, -1.0}};
+    for (const double width : {0.2, 0.6, 1.0, 5.0}) {
+        const ColVec<5>                        b{width, width, width, width, 0.0};
+        design::WarmStartActiveSetSolver<3, 5> warm{};
+        const auto                             cold = design::solve_qp(H, f, A, b);
+        REQUIRE(cold.success);
+        REQUIRE(warm.prepare(H, A)); // the caches before the first solve, as a runtime is built
+        for (size_t tick = 0; tick < 2; ++tick) {
+            const auto active = warm.solve_active_set(H, f, A, b, 50);
+            REQUIRE(active.success);
+            const auto dense = active.dense<5>();
+            for (size_t v = 0; v < 3; ++v) {
+                CHECK(within_ulps(dense.x(v), cold.x(v), 64.0, 1.0));
+            }
+            for (size_t i = 0; i < 5; ++i) {
+                CHECK(within_ulps(dense.lambda(i), cold.lambda(i), 64.0, 1.0));
+            }
+            CHECK(active.active <= 3);
+            CHECK(dense.objective == doctest::Approx(cold.objective).epsilon(1e-12));
+        }
+    }
+    // A NaN on one side of a pair: that row stands alone, and the solve is refused.
+    Matrix<5, 3> bad = A;
+    bad(2, 0) = runtime_nan<double>();
+    design::WarmStartActiveSetSolver<3, 5> warm{};
+    const auto                             refused = warm.solve_active_set(H, f, bad, ColVec<5>{0.2, 0.2, 0.2, 0.2, 0.0}, 50);
+    CHECK(refused.status == design::QPStatus::NonFinite);
+    CHECK(refused.active == 0);
+}
+
 TEST_CASE("warm-start solver is constexpr") {
     constexpr auto twice = [] {
         constexpr QuadprogExample              qp;

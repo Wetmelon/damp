@@ -2770,6 +2770,7 @@ public:
         : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
+        prepare_solver();
     }
 
     /** @brief Construct with a specific solver instance (for stateful solver policies) */
@@ -2779,6 +2780,7 @@ public:
         : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
+        prepare_solver();
     }
 
     /**
@@ -3211,6 +3213,16 @@ private:
         return a;
     }
 
+    /**
+     * @brief The solver's caches of the QP, formed where the law is built (WarmStartActiveSetSolver::
+     *        prepare): a law built at compile time does not factor H or read A on its first tick.
+     */
+    constexpr void prepare_solver() {
+        if (art.success) {
+            detail::prepare_tick_qp(qp_solver_, art.H, art.A_con);
+        }
+    }
+
     /** @brief A design the law does not run (failed, or its limits refused) does not compile when constant-evaluated. */
     template<typename Observer>
     constexpr void refuse_unusable(const ResultWith<Observer>& result) const {
@@ -3455,7 +3467,7 @@ private:
         // The default WarmStartActiveSetSolver caches chol(H) across ticks and
         // seeds each solve with the previous active set; the artifacts' QP
         // matrices are constant by construction, so its cache contract holds.
-        const auto qp = qp_solver_(art.H, f, art.A_con, b, art.max_qp_iterations);
+        const auto qp = detail::solve_tick_qp(qp_solver_, art.H, f, art.A_con, b, art.max_qp_iterations);
         last_status_ = qp.status;
         last_iterations_ = qp.iterations;
         last_slack_ = qp.x(NZ);
