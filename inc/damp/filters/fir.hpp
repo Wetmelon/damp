@@ -24,6 +24,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/status.hpp"
+#include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp" // eps
 
@@ -398,6 +399,30 @@ template<size_t MaxTaps, typename T = double>
 
 } // namespace design
 
+namespace detail {
+
+/**
+ * @brief Σₖ b[k]·x[newest − k] for k = 0 … n − 1, x a ring of n samples whose newest is at @p newest
+ *
+ * Two contiguous stretches of the ring, newest first: x[newest] down to x[0], then x[n − 1] down
+ * to x[newest + 1], with k carrying on across both. The sum is in the order of one pass around the
+ * ring, with no wrap test and no division per tap.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr T fir_dot(const damp::array<T, N>& b, const damp::array<T, N>& x, size_t newest, size_t n) {
+    T      y = T{0};
+    size_t k = 0;
+    for (size_t j = newest + 1; j-- > 0; ++k) {
+        y += b[k] * x[j];
+    }
+    for (size_t j = n; j-- > newest + 1; ++k) {
+        y += b[k] * x[j];
+    }
+    return y;
+}
+
+} // namespace detail
+
 /**
  * @brief Direct-form FIR filter runtime (tapped delay line + dot product)
  *
@@ -468,16 +493,17 @@ public:
         return true;
     }
 
-    /** @brief Process one sample */
+    /**
+     * @brief Process one sample
+     *
+     * The taps run newest first in two contiguous stretches of the delay line, from the newest
+     * sample down to x_[0], then from x_[N−1] down past the newest, the coefficients carrying on
+     * across both: no wrap test and no division per tap, and the sum in the same order as one pass.
+     */
     constexpr T operator()(T x) {
         x_[write_] = x;
-        T      y = T{0};
-        size_t j = write_;
-        for (size_t k = 0; k < n_taps_; ++k) {
-            y += b_[k] * x_[j];
-            j = (j == 0) ? (n_taps_ - 1) : (j - 1);
-        }
-        write_ = (write_ + 1) % n_taps_;
+        const T y = detail::fir_dot(b_, x_, write_, n_taps_);
+        write_ = detail::ring_next(write_, n_taps_ - 1);
         return y;
     }
 
@@ -554,29 +580,33 @@ public:
     constexpr T operator()(T x, T d) {
         x_[write_] = x;
 
-        // y = b · x  (same circular indexing as FirFilter)
+        // y = b · x and ‖x‖², newest first in the ring's two stretches (as FirFilter's detail::fir_dot)
         T      y = T{0};
         T      power = T{0};
-        size_t j = write_;
-        for (size_t k = 0; k < n_taps_; ++k) {
-            const T xk = x_[j];
-            y += b_[k] * xk;
-            power += xk * xk;
-            j = (j == 0) ? (n_taps_ - 1) : (j - 1);
+        size_t k = 0;
+        for (size_t j = write_ + 1; j-- > 0; ++k) {
+            y += b_[k] * x_[j];
+            power += x_[j] * x_[j];
+        }
+        for (size_t j = n_taps_; j-- > write_ + 1; ++k) {
+            y += b_[k] * x_[j];
+            power += x_[j] * x_[j];
         }
 
         const T e = d - y;
         const T denom = eps_ + power;
         if (denom > T{0}) {
             const T step = (mu_ * e) / denom;
-            j = write_;
-            for (size_t k = 0; k < n_taps_; ++k) {
+            k = 0;
+            for (size_t j = write_ + 1; j-- > 0; ++k) {
                 b_[k] += step * x_[j];
-                j = (j == 0) ? (n_taps_ - 1) : (j - 1);
+            }
+            for (size_t j = n_taps_; j-- > write_ + 1; ++k) {
+                b_[k] += step * x_[j];
             }
         }
 
-        write_ = (write_ + 1) % n_taps_;
+        write_ = detail::ring_next(write_, n_taps_ - 1);
         last_error_ = e;
         return y;
     }

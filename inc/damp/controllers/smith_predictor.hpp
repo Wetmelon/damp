@@ -77,6 +77,7 @@
 #include "damp/controllers/pid.hpp"
 #include "damp/design/pid_design.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
+#include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"
 #include "damp/systems/discretization.hpp"
 #include "damp/systems/state_space.hpp"

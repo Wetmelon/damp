@@ -260,7 +260,8 @@ public:
      * @brief Evaluate multi-sine at internal time and advance by `Ts`.
      *
      * Each tone keeps its own phase, advanced by 2π·f·Ts per call and wrapped to [−π, π), so
-     * the sine argument stays bounded however long the generator runs.
+     * the sine argument stays bounded however long the generator runs. The advance is itself in
+     * [−π, π), less than a turn: one compare and one add of 2π wrap it (detail::wrap_once).
      *
      * @return Excitation value at current internal time.
      */
@@ -271,7 +272,7 @@ public:
         T y = T{0};
         for (size_t i = 0; i < NTones; ++i) {
             y += config_.tones[i].amplitude * damp::sin(phase_[i]);
-            phase_[i] = damp::wrap_pi(phase_[i] + step_[i]);
+            phase_[i] = detail::wrap_once(phase_[i] + step_[i], -damp::numbers::pi_v<T>, damp::numbers::pi_v<T>);
         }
         return y;
     }

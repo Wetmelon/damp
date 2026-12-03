@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 
 #include "damp/backend.hpp"
 #include "damp/design/input_limits.hpp"
@@ -148,15 +149,22 @@ TEST_SUITE("Single-Phase PLL") {
         CHECK(freq_bled == doctest::Approx(Fnom).epsilon(0.05f));
     }
 
-    TEST_CASE("A subnormal amplitude is no signal, whether or not the CPU flushes subnormals") {
+    TEST_CASE("An amplitude whose square is subnormal is no signal, whether or not the CPU flushes subnormals") {
         // Constant evaluation keeps subnormals, unlike this runner: linking with -ffast-math
         // flushes them on x86, which hides the leak test above failing on a CPU that does not.
+        // The floor is on |v|² = d² + q²: √min = 2⁻⁶³ in float is the smallest amplitude read.
         constexpr float smallest = std::numeric_limits<float>::min();
+        constexpr float floor = 0x1p-63f;
+        static_assert(floor * floor == smallest);
         constexpr float subnormal = detail::normalized_phase_error(DirectQuadrature<float>{smallest / 4.0f, smallest / 4.0f});
-        constexpr float normal = detail::normalized_phase_error(DirectQuadrature<float>{0.0f, smallest});
+        constexpr float below = detail::normalized_phase_error(DirectQuadrature<float>{0.0f, floor / 2.0f});
+        constexpr float normal = detail::normalized_phase_error(DirectQuadrature<float>{0.0f, floor});
+        constexpr float halfway = detail::normalized_phase_error(DirectQuadrature<float>{floor, floor});
 
         CHECK(subnormal == 0.0f);
+        CHECK(below == 0.0f);
         CHECK(normal == 1.0f);
+        CHECK(halfway == doctest::Approx(std::sqrt(0.5f)));
     }
 
     TEST_CASE("Reset restores nominal frequency and zero phase") {
@@ -393,6 +401,44 @@ TEST_SUITE("design::pll") {
         ThreePhasePLL<T> pll{design::pll(T{50}, static_cast<T>(1e-4), kLoop<T>, design::InputLimits{.lower = {T{1}}, .upper = {T{-1}}})};
         CHECK_FALSE(pll.valid());
         CHECK(pll.nominal_frequency() == T{0});
+    }
+
+    TEST_CASE_TEMPLATE("step(…) at the design's Ts is step(…, Ts) at that Ts, on the loop filter's fixed-rate tick", T, float, double) {
+        //! The fixed-rate tick reads Kᵢ·T_s formed when the gains were set, the measured one forms
+        //! Kᵢ·dt: at dt = T_s the same value, so the two agree to rounding over a lock from 0.7 rad off.
+        const T           Ts = static_cast<T>(1e-4);
+        const T           two_pi = T{2} * std::numbers::pi_v<T>;
+        const T           tp = two_pi / T{3};
+        ThreePhasePLL<T>  three_fixed{loop_at(T{50})};
+        ThreePhasePLL<T>  three_measured{loop_at(T{50})};
+        SinglePhasePLL<T> single_fixed{loop_at(T{50})};
+        SinglePhasePLL<T> single_measured{loop_at(T{50})};
+        DsogiPll<T>       dsogi_fixed{loop_at(T{50})};
+        DsogiPll<T>       dsogi_measured{loop_at(T{50})};
+        REQUIRE(three_fixed.loop_filter.sample_time() == Ts);
+        T wt = static_cast<T>(0.7);
+        for (int k = 0; k < 4000; ++k) {
+            wt += two_pi * T{52} * Ts;
+            const ColVec<3, T> abc = {std::cos(wt), std::cos(wt - tp), std::cos(wt + tp)};
+            three_fixed.step(abc);
+            three_measured.step(abc, Ts);
+            single_fixed.step(abc(0));
+            single_measured.step(abc(0), Ts);
+            dsogi_fixed.step(clarke_transform(abc));
+            dsogi_measured.step(clarke_transform(abc), Ts);
+        }
+        const T tol = std::is_same_v<T, float> ? static_cast<T>(1e-3) : static_cast<T>(1e-9);
+        CHECK(three_fixed.frequency() == doctest::Approx(three_measured.frequency()).epsilon(tol));
+        CHECK(single_fixed.frequency() == doctest::Approx(single_measured.frequency()).epsilon(tol));
+        CHECK(dsogi_fixed.frequency() == doctest::Approx(dsogi_measured.frequency()).epsilon(tol));
+        CHECK(std::cos(three_fixed.phase() - three_measured.phase()) > T{1} - tol);
+        CHECK(std::cos(single_fixed.phase() - single_measured.phase()) > T{1} - tol);
+        CHECK(std::cos(dsogi_fixed.phase() - dsogi_measured.phase()) > T{1} - tol);
+        CHECK(three_fixed.frequency() == doctest::Approx(T{52}).epsilon(static_cast<T>(1e-2)));
+        //! A PLL that is not valid() does nothing at either rate.
+        ThreePhasePLL<T> idle{};
+        idle.step({T{1}, static_cast<T>(-0.5), static_cast<T>(-0.5)});
+        CHECK(idle.phase() == T{0});
     }
 
     TEST_CASE_TEMPLATE("set_gains retunes the phase loop with the integral kept, all or none", T, float, double) {

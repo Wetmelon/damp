@@ -23,14 +23,6 @@ namespace damp {
 namespace detail {
 
 /**
- * @brief The slot @p j commands before the newest, @p newest, in a ring of @p last + 1 slots
- *        (j ≤ last): a compare and a wrap, no division
- */
-[[nodiscard]] constexpr size_t ring_back(size_t newest, size_t j, size_t last) {
-    return (newest >= j) ? (newest - j) : (newest + last + 1 - j);
-}
-
-/**
  * @brief A SmithPredictor's model: its pole, its gains and the delay's whole samples, the members
  *        a SmithPredictor holds or the constants of a `constexpr` design's Law<kRes, T> (ConstantSmithGains)
  *

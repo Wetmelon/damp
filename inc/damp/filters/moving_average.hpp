@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/filters/detail/ring.hpp"
 #include "damp/math/math.hpp"
 
 namespace damp {
@@ -84,7 +85,7 @@ public:
     constexpr T operator()(T x) {
         const T old = buffer_[idx_];
         buffer_[idx_] = x;
-        idx_ = (idx_ + 1) % n_;
+        idx_ = detail::ring_next(idx_, n_ - 1);
         if (idx_ == 0) {
             // Exact resum once per full window bounds float round-off drift to a
             // single window. Plain sum (stable under -ffast-math);

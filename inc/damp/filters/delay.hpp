@@ -12,6 +12,7 @@
 
 
 #include "damp/backend.hpp"
+#include "damp/filters/detail/ring.hpp"
 #include "damp/systems/detail/delay_split.hpp" // split_delay
 
 namespace damp {
@@ -76,15 +77,9 @@ public:
         // Store current input
         buffer_[write_idx_] = input;
 
-        // Calculate read position
-        size_t read_idx = (write_idx_ + MaxDelay - delay_samples_) % MaxDelay;
-
-        // Get delayed output
-        T output = buffer_[read_idx];
-
-        // Update write index
-        write_idx_ = (write_idx_ + 1) % MaxDelay;
-
+        // The sample delay_samples_ ticks back, then the next slot: a compare and a wrap each, no division
+        const T output = buffer_[detail::ring_back(write_idx_, delay_samples_, MaxDelay - 1)];
+        write_idx_ = detail::ring_next(write_idx_, MaxDelay - 1);
         return output;
     }
 
