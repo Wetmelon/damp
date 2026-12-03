@@ -699,10 +699,11 @@ constexpr size_t estrin_terms(size_t n, size_t level) {
  * @brief One Estrin level on b[0…Terms−1]: b[i] = b[2i] + p·b[2i + 1], an odd last term carried up;
  * then p = p² if another level follows
  *
- * Always inlined: a call per level would pass b through memory.
+ * A function whose parameters are the data, not a closure: each level is small and called once,
+ * so the compilers inline it at every level they optimize at, with no attribute to force it.
  */
 template<size_t Terms, typename T, size_t N, size_t... I>
-[[gnu::always_inline]] constexpr void estrin_level(T& p, T (&b)[N], damp::index_sequence<I...> /*pairs*/) {
+constexpr void estrin_level(T& p, T (&b)[N], damp::index_sequence<I...> /*pairs*/) {
     ((b[I] = assoc_barrier(b[2 * I] + (p * b[(2 * I) + 1]))), ...);
     if constexpr (Terms % 2 != 0) {
         b[Terms / 2] = b[Terms - 1];
@@ -735,6 +736,14 @@ constexpr T estrin_eval(T x, const T (&coeffs)[N]) {
     return estrin_levels(x, coeffs, damp::make_index_sequence<N>{}, damp::make_index_sequence<static_cast<size_t>(damp::bit_width(N - 1))>{});
 }
 
+/** @brief horner_strided over its @p Count coefficients, steps @p J: a function whose parameters are the data, not a closure. */
+template<size_t First, size_t Stride, size_t Count, typename T, size_t N, size_t... J>
+inline T horner_steps(T x, const T (&coeffs)[N], damp::index_sequence<J...> /*steps*/) {
+    T p = coeffs[First + (Stride * (Count - 1))];
+    ((p = coeffs[First + (Stride * (Count - 2 - J))] + (x * p)), ...);
+    return p;
+}
+
 /**
  * @brief Σ coeffs[First + Stride·j]·x^j by Horner, unrolled at compile time
  */
@@ -742,11 +751,7 @@ template<size_t First, size_t Stride, typename T, size_t N>
 inline T horner_strided(T x, const T (&coeffs)[N]) {
     constexpr size_t count = (N - First + Stride - 1) / Stride;
     static_assert(count >= 1, "horner_strided requires at least one coefficient");
-    return [&]<size_t... J>(damp::index_sequence<J...>) {
-        T p = coeffs[First + (Stride * (count - 1))];
-        ((p = coeffs[First + (Stride * (count - 2 - J))] + (x * p)), ...);
-        return p;
-    }(damp::make_index_sequence<count - 1>{});
+    return horner_steps<First, Stride, count>(x, coeffs, damp::make_index_sequence<count - 1>{});
 }
 
 /**

@@ -228,50 +228,44 @@ inline constexpr Unfilled unfilled{};
 /** @brief Largest array any supported ABI may return in registers: four doubles on AArch64. */
 inline constexpr size_t kReturnedInRegistersBytes = 32;
 
-/** @brief Largest shape for_each_entry folds over: a local this size is worth keeping in registers. */
-inline constexpr size_t kConstantIndexEntries = 64;
-
-/** @brief One row of for_index_pairs: @p f<R, C>() for each column. */
-template<size_t R, typename F, size_t... C>
-[[gnu::always_inline]] constexpr void for_index_pairs_in_row(F& f, damp::index_sequence<C...> /*columns*/) {
-    (f.template operator()<R, C>(), ...);
-}
-
 /**
- * @brief Call @p f<R, C>() for every pair of a Rows × Cols shape, the indices compile-time constants
+ * @brief Largest shape an entry-wise operation writes at constant indices: the trip count GCC
+ *        unrolls completely on its own (its max-completely-peel-times, 16)
  *
- * One Cols-wide fold per row, never a Rows·Cols pack: the arity stays within the compilers' default
- * limits and the frontend's cost stays low, as in Matrix's copy. Everything is forced inline, so @p f
- * reads the same data through no closure pointer and the compiler can keep it in registers.
+ * GCC keeps a local matrix in registers (scalar replacement) only when every access has a constant
+ * index, and that pass runs before its loop unroller, which at -O2 and -Os then leaves a loop that
+ * would grow the code rolled: a ColVec<9> summed in a loop stays on the stack, every value stored
+ * and reloaded. Written at constant indices, a shape this small gives the code GCC -O3 and clang
+ * make of the loop anyway, at every level, and less code at -Os than the loop. Past it the
+ * operations are plain loops, which each compiler unrolls or not as its options say (#306).
  */
-template<size_t Rows, size_t Cols, typename F>
-[[gnu::always_inline]] constexpr void for_index_pairs(F&& f) {
-    [&]<size_t... R>(damp::index_sequence<R...>) __attribute__((always_inline)) {
-        (for_index_pairs_in_row<R>(f, damp::make_index_sequence<Cols>{}), ...);
-    }(damp::make_index_sequence<Rows>{});
-}
+inline constexpr size_t kConstantIndexEntries = 16;
 
-/**
- * @brief Call @p f(r, c) for every entry of a Rows × Cols shape: on a small shape at run time with
- *        constant indices, otherwise in a plain loop.
- *
- * GCC scalar-replaces a local only if every access has a constant index, and it stops unrolling a
- * loop past 16 iterations, so a loop over a ColVec<18> leaves that vector, and everything assigned
- * to it, in memory. for_index_pairs keeps the indices constant. Constant evaluation keeps the
- * loop: it costs less there.
- */
-template<size_t Rows, size_t Cols, typename F>
-[[gnu::always_inline]] constexpr void for_each_entry(F&& f) {
-    if constexpr (Rows * Cols > 0 && Rows * Cols <= kConstantIndexEntries) {
-        if (!damp::is_constant_evaluated()) {
-            // Not forced as a whole: a dense operation inlines into its caller only where the compiler judges it worthwhile.
-            [&] { for_index_pairs<Rows, Cols>([&]<size_t R, size_t C>() __attribute__((always_inline)) { f(R, C); }); }();
-            return;
-        }
+/** @brief out(r, c) = op(a(r, c), b(r, c)) for the entries @p K of a Cols-wide shape, at constant indices. @p op captures nothing. */
+template<size_t Cols, typename Out, typename A, typename B, typename Op, size_t... K>
+constexpr void zip_entries_at(Out& out, const A& a, const B& b, Op op, damp::index_sequence<K...> /*entries*/) {
+    if constexpr (sizeof...(K) == 0) {
+        static_cast<void>(op); // an empty shape
     }
-    for (size_t r = 0; r < Rows; ++r) {
-        for (size_t c = 0; c < Cols; ++c) {
-            f(r, c);
+    ((out(K / Cols, K % Cols) = op(a(K / Cols, K % Cols), b(K / Cols, K % Cols))), ...);
+}
+
+/**
+ * @brief out(r, c) = op(a(r, c), b(r, c)) for every entry of a Rows × Cols shape: at constant
+ *        indices up to kConstantIndexEntries, in a plain loop past it
+ *
+ * A function whose parameters are the data, and an @p op that captures nothing: out of line, it
+ * reads its operands as arguments, never a closure's captures through a pointer.
+ */
+template<size_t Rows, size_t Cols, typename Out, typename A, typename B, typename Op>
+constexpr void zip_entries(Out& out, const A& a, const B& b, Op op) {
+    if constexpr (Rows * Cols <= kConstantIndexEntries) {
+        zip_entries_at<Cols>(out, a, b, op, damp::make_index_sequence<Rows * Cols>{});
+    } else {
+        for (size_t r = 0; r < Rows; ++r) {
+            for (size_t c = 0; c < Cols; ++c) {
+                out(r, c) = op(a(r, c), b(r, c));
+            }
         }
     }
 }
@@ -311,27 +305,6 @@ protected:
 
     template<size_t, size_t, typename>
     friend struct Matrix;
-
-    /** @brief One row of constant-index stores (fold arity = Cols, not Rows*Cols). */
-    template<size_t R>
-    constexpr void copy_row_from(const Matrix& other) {
-        [&]<size_t... C>(damp::index_sequence<C...>) {
-            ((data_[(R * Cols) + C] = other.data_[(R * Cols) + C]), ...);
-        }(damp::make_index_sequence<Cols>{});
-    }
-
-    /**
-     * @brief Element-wise copy via per-row folds
-     *
-     * Each store uses a compile-time constant index so GCC can SROA small local
-     * matrices. Fold arity is Cols (one row), with an outer pack over Rows —
-     * not a single pack of length Rows*Cols.
-     */
-    constexpr void copy_from(const Matrix& other) {
-        [&]<size_t... R>(damp::index_sequence<R...>) {
-            (copy_row_from<R>(other), ...);
-        }(damp::make_index_sequence<Rows>{});
-    }
 
     /*
      * Constructors build the elements in a local and hand it to the data_
@@ -405,25 +378,6 @@ protected:
         return unset_elements();
     }
 
-    /**
-     * @brief Copy-constructor seed: the whole array under constant evaluation; at run
-     * time no values yet, for the constant-index folds that GCC can SROA to write.
-     *
-     * The unset array is built here rather than by unset_elements: GCC 14 crashes (an internal
-     * compiler error in build_data_member_initialization) when a copy constructor reached from a
-     * member's default initializer, in a local of a `constexpr` constructor, calls a function that is
-     * not `constexpr`.
-     */
-    [[nodiscard]] static constexpr damp::array<T, Rows * Cols> copy_seed(const Matrix& other) {
-        damp::array<T, Rows * Cols> out; // NOLINT(cppcoreguidelines-pro-type-member-init): copy_from writes every entry
-        if (damp::is_constant_evaluated()) {
-            out = other.data_;
-        } else if constexpr (sizeof(damp::array<T, Rows * Cols>) <= detail::kReturnedInRegistersBytes) {
-            out = {};
-        }
-        return out; // the only return, so built in the caller's storage: no copy reads the unset entries
-    }
-
 public:
     using value_type = T;
 
@@ -443,32 +397,14 @@ public:
     constexpr explicit Matrix(const detail::Unfilled& /*tag*/) : data_(seed_elements()) {}
 
     /**
-     * @brief Copy constructor and assignment operator
+     * @brief Copy constructor and assignment operator: the array, whole
      *
-     * Copies per row with a Cols-wide index_sequence fold (constant indices for
-     * GCC SROA of small locals). Arity is Cols rather than Rows*Cols, which
-     * keeps g++ frontend cost reasonable for typical matrix shapes.
+     * Defaulted, so a Matrix is trivially copyable: a small one (a Vec3, a quaternion's parts)
+     * returned from a function the compiler leaves out of line comes back in registers, and the
+     * compiler copies as the user's settings say, with no unrolling forced on it.
      */
-#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 12)
-    // GCC 11 crashes (an internal compiler error in build_data_member_initialization) on a copy
-    // constructor that branches on is_constant_evaluated, reached from a member's default
-    // initializer in a local of a `constexpr` constructor, as RlsLimits' Bounds is. It copies the
-    // array whole instead.
-    constexpr Matrix(const Matrix& other) : data_(other.data_) {}
-#else
-    constexpr Matrix(const Matrix& other) : data_(copy_seed(other)) {
-        if (!damp::is_constant_evaluated()) {
-            copy_from(other);
-        }
-    }
-#endif
-
-    constexpr Matrix& operator=(const Matrix& other) {
-        if (this != &other) {
-            copy_from(other);
-        }
-        return *this;
-    }
+    constexpr Matrix(const Matrix&) = default;
+    constexpr Matrix& operator=(const Matrix&) = default;
 
     /**
      * @brief Move constructor and assignment operator
@@ -713,7 +649,7 @@ public:
                     tmp.data_[(r * Cols) + c] = static_cast<T>(other(r, c));
                 }
             }
-            copy_from(tmp);
+            data_ = tmp.data_;
         } else {
             for (size_t r = 0; r < Rows; ++r) {
                 for (size_t c = 0; c < Cols; ++c) {
@@ -887,7 +823,7 @@ public:
         if (aliases(other)) {
             return *this += Matrix(other); // A += A.t(): read before writing
         }
-        detail::for_each_entry<Rows, Cols>([&](size_t r, size_t c) { data_[(r * Cols) + c] += static_cast<T>(other(r, c)); });
+        detail::zip_entries<Rows, Cols>(*this, *this, other, [](T x, auto y) { return x + static_cast<T>(y); });
         return *this;
     }
 
@@ -900,7 +836,7 @@ public:
         if (aliases(other)) {
             return *this -= Matrix(other);
         }
-        detail::for_each_entry<Rows, Cols>([&](size_t r, size_t c) { data_[(r * Cols) + c] -= static_cast<T>(other(r, c)); });
+        detail::zip_entries<Rows, Cols>(*this, *this, other, [](T x, auto y) { return x - static_cast<T>(y); });
         return *this;
     }
 
@@ -1305,7 +1241,7 @@ template<MatrixLike A, MatrixLike B>
 [[nodiscard]] constexpr auto operator+(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
     Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::for_each_entry<A::rows(), A::cols()>([&](size_t i, size_t j) { result(i, j) = static_cast<T>(a(i, j)) + static_cast<T>(b(i, j)); });
+    detail::zip_entries<A::rows(), A::cols()>(result, a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
     if constexpr (damp::is_same_v<A, B> && detail::keeps_operand_type<A>) {
         return A(result);
     } else {
@@ -1323,7 +1259,7 @@ template<MatrixLike A, MatrixLike B>
 [[nodiscard]] constexpr auto operator-(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
     Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::for_each_entry<A::rows(), A::cols()>([&](size_t i, size_t j) { result(i, j) = static_cast<T>(a(i, j)) - static_cast<T>(b(i, j)); });
+    detail::zip_entries<A::rows(), A::cols()>(result, a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
     if constexpr (damp::is_same_v<A, B> && detail::keeps_operand_type<A>) {
         return A(result);
     } else {
@@ -1437,7 +1373,7 @@ template<MatrixLike A>
 [[nodiscard]] constexpr auto operator-(const A& a) {
     using T = A::value_type;
     Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::for_each_entry<A::rows(), A::cols()>([&](size_t i, size_t j) { result(i, j) = -static_cast<T>(a(i, j)); });
+    detail::zip_entries<A::rows(), A::cols()>(result, a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
     if constexpr (detail::keeps_operand_type<A>) {
         return A(result);
     } else {

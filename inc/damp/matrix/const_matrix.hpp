@@ -47,20 +47,26 @@ template<const auto& M, size_t R, size_t C>
 inline constexpr auto const_entry = M(R, C);
 
 /**
- * @brief Row @p R of @p M times @p x: a sum over the nonzero entries, with no term for the others.
+ * @brief Row @p R of @p M times @p x: a sum over the nonzero entries @p I, with no term for the others.
  *
  * The fold has no initial zero, so no zero is added under IEEE rules, and its arity is one row's
- * nonzero count, never Rows·Cols (Matrix's copy folds per row for the same reason).
+ * nonzero count, never Rows·Cols. Its parameters are the data, so no product reads a closure's
+ * captures through a pointer when the compiler leaves it out of line.
  */
-template<const auto& M, size_t R, typename T, size_t N>
-[[nodiscard, gnu::always_inline]] constexpr T const_row_times(const ColVec<N, T>& x) {
-    return [&]<size_t... I>(damp::index_sequence<I...>) -> T {
-        if constexpr (sizeof...(I) == 0) {
-            return T{0};
-        } else {
-            return (... + (const_entry<M, R, nonzero_columns<M, R>.col[I]> * x[nonzero_columns<M, R>.col[I]]));
-        }
-    }(damp::make_index_sequence<nonzero_columns<M, R>.n>{});
+template<const auto& M, size_t R, typename T, size_t N, size_t... I>
+[[nodiscard]] constexpr T const_row_times(const ColVec<N, T>& x, damp::index_sequence<I...> /*nonzeros*/) {
+    if constexpr (sizeof...(I) == 0) {
+        static_cast<void>(x);
+        return T{0};
+    } else {
+        return (... + (const_entry<M, R, nonzero_columns<M, R>.col[I]> * x[nonzero_columns<M, R>.col[I]]));
+    }
+}
+
+/** @brief Rows @p R of @p M times @p x, into @p out: one const_row_times each, over its nonzero entries. */
+template<const auto& M, typename T, size_t NR, size_t NC, size_t... R>
+constexpr void const_rows_times(ColVec<NR, T>& out, const ColVec<NC, T>& x, damp::index_sequence<R...> /*rows*/) {
+    ((out[R] = const_row_times<M, R>(x, damp::make_index_sequence<nonzero_columns<M, R>.n>{})), ...);
 }
 
 } // namespace detail
@@ -101,11 +107,9 @@ struct ConstMatrix {
     constexpr operator const Stored&() const { return M; } // NOLINT(google-explicit-constructor): reads as the matrix it is
 
     /** @brief The nonzero terms of each row, and nothing else. Each store has a constant index, so a small result stays in registers. */
-    [[nodiscard, gnu::always_inline]] constexpr ColVec<Stored::rows(), Scalar> operator*(const ColVec<Stored::cols(), Scalar>& x) const {
+    [[nodiscard]] constexpr ColVec<Stored::rows(), Scalar> operator*(const ColVec<Stored::cols(), Scalar>& x) const {
         ColVec<Stored::rows(), Scalar> out{};
-        [&]<size_t... R>(damp::index_sequence<R...>) {
-            ((out[R] = detail::const_row_times<M, R>(x)), ...);
-        }(damp::make_index_sequence<Stored::rows()>{});
+        detail::const_rows_times<M>(out, x, damp::make_index_sequence<Stored::rows()>{});
         return out;
     }
 };

@@ -71,6 +71,12 @@ static_assert(MatrixLikeOf<Matrix<2, 3, double>, 2, 3>);
 static_assert(!MatrixLikeOf<Matrix<2, 3, double>, 3, 2>); // wrong dims
 static_assert(!MatrixLikeOf<double, 1, 1>);
 
+// The copy is defaulted (#306), so a matrix is trivially copyable: a small one returned from a
+// function the compiler leaves out of line comes back in registers, and it copies as any array does.
+static_assert(std::is_trivially_copyable_v<Matrix<3, 3, float>> && std::is_trivially_copyable_v<Matrix<20, 20, double>>);
+static_assert(std::is_trivially_copyable_v<ColVec<3, float>> && std::is_trivially_copyable_v<RowVec<4, double>>);
+static_assert(std::is_trivially_copyable_v<Matrix<2, 2, damp::complex<float>>>);
+
 TEST_SUITE("matrix_traits") {
     TEST_CASE("default_tol is type-appropriate") {
         CHECK(default_tol<float>() == doctest::Approx(1e-6f));

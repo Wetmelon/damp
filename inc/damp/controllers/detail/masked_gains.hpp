@@ -186,7 +186,7 @@ struct ConstantMaskValues {
 
 /** @brief Held entry @p K of a store's values: a constant expression on a constant store, a member's load otherwise. */
 template<size_t K, typename Values>
-[[nodiscard, gnu::always_inline]] constexpr auto mask_value_at(const Values& v) {
+[[nodiscard]] constexpr auto mask_value_at(const Values& v) {
     if constexpr (Values::constant) {
         static_cast<void>(v);
         return Values::template entry<K>;
@@ -196,22 +196,37 @@ template<size_t K, typename Values>
 }
 
 /**
+ * @brief The terms of held entries @p Begin + I of @p v, each times its column's entry of @p x:
+ *        their sum in column order, with no initial zero (0 for none)
+ *
+ * A fold over the mask in a function whose parameters are the data, so no product reads a
+ * closure's captures through a pointer when the compiler leaves it out of line.
+ */
+template<const auto& Mask, size_t Begin, typename Values, size_t N, typename T, size_t... I>
+[[nodiscard]] constexpr T masked_terms(const Values& v, const ColVec<N, T>& x, damp::index_sequence<I...> /*held*/) {
+    if constexpr (sizeof...(I) == 0) {
+        static_cast<void>(v);
+        static_cast<void>(x);
+        return T{0};
+    } else {
+        return (... + (mask_value_at<Begin + I>(v) * x[mask_layout<Mask>.col[Begin + I]]));
+    }
+}
+
+/**
  * @brief Row @p R of the masked matrix whose held values are @p v, times @p x, over its first
  *        @p NCol columns: the sum of the held entries' terms in column order, with no term for any
  *        other entry and no initial zero. A row that holds none is 0, whatever @p x holds.
  */
 template<const auto& Mask, size_t R, size_t NCol, typename Values, size_t N, typename T>
-[[nodiscard, gnu::always_inline]] constexpr T masked_row_times(const Values& v, const ColVec<N, T>& x) {
-    constexpr size_t begin = mask_layout<Mask>.row_begin[R];
-    return [&]<size_t... I>(damp::index_sequence<I...>) __attribute__((always_inline)) -> T {
-        if constexpr (sizeof...(I) == 0) {
-            static_cast<void>(v);
-            static_cast<void>(x);
-            return T{0};
-        } else {
-            return (... + (mask_value_at<begin + I>(v) * x[mask_layout<Mask>.col[begin + I]]));
-        }
-    }(damp::make_index_sequence<mask_row_leading<Mask, R, NCol>>{});
+[[nodiscard]] constexpr T masked_row_times(const Values& v, const ColVec<N, T>& x) {
+    return masked_terms<Mask, mask_layout<Mask>.row_begin[R]>(v, x, damp::make_index_sequence<mask_row_leading<Mask, R, NCol>>{});
+}
+
+/** @brief Rows @p R of the masked product over the first @p NCol columns, into @p out: one masked_row_times each. */
+template<const auto& Mask, size_t NCol, typename Values, size_t NOut, size_t N, typename T, size_t... R>
+constexpr void masked_rows(ColVec<NOut, T>& out, const Values& v, const ColVec<N, T>& x, damp::index_sequence<R...> /*rows*/) {
+    ((out[R] = masked_row_times<Mask, R, NCol>(v, x)), ...);
 }
 
 /**
@@ -228,13 +243,11 @@ template<const auto& Mask, size_t R, size_t NCol, typename Values, size_t N, typ
  * @param x The vector, one entry per column
  */
 template<const auto& Mask, typename Values, size_t N, typename T>
-[[nodiscard, gnu::always_inline]] constexpr ColVec<damp::remove_cvref_t<decltype(Mask)>::rows(), T> sparse_mul(const Values& v, const ColVec<N, T>& x) {
+[[nodiscard]] constexpr ColVec<damp::remove_cvref_t<decltype(Mask)>::rows(), T> sparse_mul(const Values& v, const ColVec<N, T>& x) {
     using MaskType = damp::remove_cvref_t<decltype(Mask)>;
     static_assert(N == MaskType::cols(), "The masked product takes a vector with one entry per column.");
     ColVec<MaskType::rows(), T> out{};
-    [&]<size_t... R>(damp::index_sequence<R...>) __attribute__((always_inline)) {
-        ((out[R] = masked_row_times<Mask, R, N>(v, x)), ...);
-    }(damp::make_index_sequence<MaskType::rows()>{});
+    masked_rows<Mask, N>(out, v, x, damp::make_index_sequence<MaskType::rows()>{});
     return out;
 }
 
@@ -244,13 +257,11 @@ template<const auto& Mask, typename Values, size_t N, typename T>
  *        law's states, without the disturbance's)
  */
 template<size_t NRow, size_t NCol, const auto& Mask, typename Values, typename T>
-[[nodiscard, gnu::always_inline]] constexpr ColVec<NRow, T> sparse_mul_leading(const Values& v, const ColVec<NCol, T>& x) {
+[[nodiscard]] constexpr ColVec<NRow, T> sparse_mul_leading(const Values& v, const ColVec<NCol, T>& x) {
     using MaskType = damp::remove_cvref_t<decltype(Mask)>;
     static_assert(NRow <= MaskType::rows() && NCol <= MaskType::cols(), "The leading block is inside the matrix.");
     ColVec<NRow, T> out{};
-    [&]<size_t... R>(damp::index_sequence<R...>) __attribute__((always_inline)) {
-        ((out[R] = masked_row_times<Mask, R, NCol>(v, x)), ...);
-    }(damp::make_index_sequence<NRow>{});
+    masked_rows<Mask, NCol>(out, v, x, damp::make_index_sequence<NRow>{});
     return out;
 }
 
@@ -361,11 +372,11 @@ struct MaskedMatrix {
     }
 
     /** @brief The masked product: the held entries' terms and nothing else (sparse_mul). */
-    [[nodiscard, gnu::always_inline]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return sparse_mul<Mask>(values, x); }
+    [[nodiscard]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const { return sparse_mul<Mask>(values, x); }
 
     /** @brief The leading @p R × @p C block times @p x, over its held entries (sparse_mul_leading). */
     template<size_t R, size_t C>
-    [[nodiscard, gnu::always_inline]] constexpr ColVec<R, T> leading_times(const ColVec<C, T>& x) const {
+    [[nodiscard]] constexpr ColVec<R, T> leading_times(const ColVec<C, T>& x) const {
         return sparse_mul_leading<R, C, Mask>(values, x);
     }
 };
@@ -435,7 +446,7 @@ template<size_t R, size_t C, size_t NR, size_t NC, typename T>
 
 /** @brief The leading @p R × @p C block of a masked @p m times @p x, over its held entries. */
 template<size_t R, size_t C, const auto& Mask, typename T, typename Values>
-[[nodiscard, gnu::always_inline]] constexpr ColVec<R, T> leading_times(const MaskedMatrix<Mask, T, Values>& m, const ColVec<C, T>& x) {
+[[nodiscard]] constexpr ColVec<R, T> leading_times(const MaskedMatrix<Mask, T, Values>& m, const ColVec<C, T>& x) {
     return m.template leading_times<R, C>(x);
 }
 

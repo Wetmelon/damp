@@ -32,6 +32,7 @@ and [known limitations](docs/known_limitations.md)).
 - `AGENTS.md` is a page of rules and links again: the API narrative it held (design calls, delays, ticks, limits, errors, the `Law` spellings) is `docs/architecture.md`, linked from it and from the guide.
 - The guide and `docs/known_limitations.md` split their long paragraphs and table cells into bullets, one claim each, and each gives delays a section of its own.
 - `make` compiles a reference tick of each family with GCC and clang at the optimization levels and for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call, until `make codegen-budget` records the change.
+- Damp forces no inlining, so the compiler's optimization level decides: the filter and LQ ticks get faster at -O2 and smaller at -Os, the ESKF update by about a third, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
 
 ### Fixed
 

@@ -212,12 +212,31 @@ template<typename M, typename V>
     }
 }
 
+/** @brief Entries @p I of @p in into @p out from @p Offset on, at constant indices. */
+template<size_t Offset, size_t NOut, size_t NIn, typename T, size_t... I>
+constexpr void put_entries_at(ColVec<NOut, T>& out, const ColVec<NIn, T>& in, damp::index_sequence<I...> /*entries*/) {
+    ((out(Offset + I) = in(I)), ...);
+}
+
+/** @brief The first @p N entries of @p in into @p out from @p Offset on: at constant indices up to kConstantIndexEntries (core.hpp), a loop past it. */
+template<size_t Offset, size_t N, size_t NOut, size_t NIn, typename T>
+constexpr void put_entries(ColVec<NOut, T>& out, const ColVec<NIn, T>& in) {
+    static_assert(Offset + N <= NOut && N <= NIn, "The entries fit both vectors.");
+    if constexpr (NOut <= kConstantIndexEntries) {
+        put_entries_at<Offset>(out, in, damp::make_index_sequence<N>{});
+    } else {
+        for (size_t i = 0; i < N; ++i) {
+            out(Offset + i) = in(i);
+        }
+    }
+}
+
 /** @brief The law's state [x; xi] from the state @p x and the integrators @p tail. */
 template<size_t NX, size_t NI, typename T>
 [[nodiscard]] constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>& tail) {
     ColVec<NX + NI, T> z{};
-    for_each_entry<NX, 1>([&](size_t i, size_t) { z(i) = x(i); });
-    for_each_entry<NI, 1>([&](size_t i, size_t) { z(NX + i) = tail(i); });
+    put_entries<0, NX>(z, x);
+    put_entries<NX, NI>(z, tail);
     return z;
 }
 
@@ -226,7 +245,7 @@ template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr ColVec<N, T> leading(const ColVec<M, T>& z) {
     static_assert(N <= M, "The leading part is at most the whole vector.");
     ColVec<N, T> x{};
-    for_each_entry<N, 1>([&](size_t i, size_t) { x(i) = z(i); });
+    put_entries<0, N>(x, z);
     return x;
 }
 
