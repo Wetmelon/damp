@@ -187,11 +187,16 @@ inline T horner2_eval(T x, const T (&coeffs)[N]);
 /**
  * @brief Fast square root (float)
  *
- * Emits VSQRT on 32-bit ARM FP targets; otherwise @c __builtin_sqrtf. Returns NaN
- * for x < 0 (IEEE FPU behaviour: no errno, no trap).
+ * @c __builtin_sqrtf where the build sets no errno for it (-ffast-math, -fno-math-errno): one
+ * VSQRT on an FPU, which the compiler can schedule, speculate and select, so a guard such as
+ * damp::sqrt's x < 0 can become a conditional VSQRT or a VSEL. Otherwise VSQRT through an asm on
+ * 32-bit ARM FP targets, which the builtin would follow with a call to sqrtf for errno, and the
+ * builtin elsewhere. Returns NaN for x < 0 (IEEE FPU behaviour: no errno, no trap).
  */
 inline float fast_sqrt(float x) {
-#if defined(__arm__) && defined(__ARM_FP) // AArch64 has no "t" constraint
+#if defined(__FAST_MATH__) || defined(__NO_MATH_ERRNO__)
+    return __builtin_sqrtf(x);
+#elif defined(__arm__) && defined(__ARM_FP) // AArch64 has no "t" constraint
     float result;
     asm("vsqrt.f32 %0, %1" : "=t"(result) : "t"(x));
     return result;

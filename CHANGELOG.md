@@ -44,6 +44,7 @@ and [known limitations](docs/known_limitations.md)).
 - `ActionGovernor` and `design::project_affine` project on the known factor of the identity: no factorization, triangular solve or array of multipliers per call, about a third less at GCC -O2.
 - An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it and back-calculation take of the gain is formed where gains or limits are set, as a `ClassicalDOB`'s filter now is; an LQI with a demand limit takes about a quarter fewer cycles at GCC -O2.
 - The filter of an LQG, an OFLQG or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite, and an OFLQG's filter reads its anchor in place and moves it in one pass, so the OFLQG tick takes about a fifth fewer cycles at GCC -O2.
+- The matrix arithmetic every tick runs on does less work: a vector result is built in place, a Cholesky solve zero-fills and copies nothing and a Joseph-form gain's divides once per pivot, `norm()` and `normalized()` take one pass in the usual range, a product sums each entry in a register, and `damp::sqrt` is the compiler's own under fast-math; the 15-state INS ESKF update needs 16% fewer estimated cycles at GCC -O2.
 
 ### Fixed
 

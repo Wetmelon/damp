@@ -154,24 +154,12 @@ struct ColVec : public detail::VectorEntries<Matrix<N, 1, T>, T, damp::make_inde
     }
 
     /**
-     * @brief Normalized vector (unit length; Euclidean norm() is inherited)
+     * @brief Normalized vector (unit length; Euclidean norm() is inherited), or the vector itself
+     *        when its norm is zero: one square root and one reciprocal in the plain range
+     *        (detail::normalized_vector)
      * @return Normalized vector
      */
-    [[nodiscard]] constexpr ColVec normalized() const {
-        using R = scalar_type_t<T>;
-        const R n = this->norm();
-        if (n == R{0}) {
-            return *this;
-        }
-        // Under -freciprocal-math x / n is x · (1/n), and 1/n is subnormal (flushed) near max.
-        // Scale by ε (an exact power of two), then divide the copy by its own norm, whose
-        // reciprocal is normal. Dividing x·ε by n·ε instead lets the compiler cancel ε.
-        if (n > R{0.25} / damp::numeric_limits<R>::min()) {
-            const ColVec y = *this * damp::numeric_limits<R>::epsilon();
-            return y / static_cast<T>(y.norm());
-        }
-        return *this / static_cast<T>(n);
-    }
+    [[nodiscard]] constexpr ColVec normalized() const { return detail::normalized_vector(*this); }
 
     [[nodiscard]] constexpr size_t size() const { return N; }
 
