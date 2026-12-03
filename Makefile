@@ -72,7 +72,7 @@ endef
 
 # A check whose tool is missing writes a "skipped" stamp and passes (no clang++ 19+, no
 # arm-none-eabi-g++). Name each one last, where it is seen, so a pass says what it covered.
-SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok" \
+SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/build/clang_budget/*.ok" \
             "the ARM asm dumps:checks/build/*.asm" \
             "the pay-for-use check:checks/build/pay_for_use.ok"
 define report_skips

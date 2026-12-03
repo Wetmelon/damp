@@ -13,6 +13,7 @@ and [known limitations](docs/known_limitations.md)).
 
 - A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
 - `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
+- A test runs `design::linearize` at compile time into an LQG and its `Law`, the examples' path for a nonlinear plant, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
 
 ### Changed
 
