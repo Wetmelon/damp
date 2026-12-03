@@ -95,6 +95,9 @@ local plot_outputs = {
     adrc_sil = {
         'plots/control/adrc_vs_pid.html',
     },
+    heater_lqg_sil = {
+        'plots/control/heater_lqg.html',
+    },
     heater_ofmpc_sil = {
         'plots/control/heater_ofmpc.html',
         'plots/control/heater_ofmpc_preview.html',

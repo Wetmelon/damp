@@ -12,16 +12,28 @@
  * 0.1 s; every 5 s the sketch's law, Law<kLaw, float>, reads the thermistor through
  * heater_period, and its power reaches the block one period later, held over the next. Cold
  * start to 210 °C. Host only. Flashable path: heater_lqg_sketch.cpp + heater_lqg_controller.hpp.
+ *
+ * Plot: examples/plots/control/heater_lqg.html (the temperature over the setpoint; the power
+ * and the law's disturbance estimate d̂ below it).
  */
 
+#include <vector>
+
+#include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
 #include "heater_lqg_controller.hpp"
+#include "plotlypp/figure.hpp"
+#include "plotlypp/layout/layout.hpp"
+#include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
 using namespace damp::examples_heater_lqg;
 using namespace damp::sim;
+using plotlypp::Figure;
+using plotlypp::Layout;
+using plotlypp::Scatter;
 
 // The same law as the sketch: the design's offset-free LQG in float
 static constinit Law<kLaw, float> law;
@@ -38,6 +50,21 @@ constexpr double kEnd = 480.0;      // [s]
 // at the next
 static_assert(damp::abs(kDeadTime - kTs) < 1e-9 * kTs, "the dead time is one period");
 
+/// One line in panel 1 (temperature) or 2 (power); a power is held over each period.
+void add_line(Figure& fig, const std::vector<double>& t, const std::vector<double>& y, const char* name, size_t color, int panel, bool held) {
+    auto tr = Scatter().x(t).y(y).mode({Scatter::Mode::Lines}).name(name).legend(plot::panel_legend_id(panel));
+    tr.line([color, held](auto& ln) {
+        ln.color(plot::panel_color(color));
+        if (held) {
+            ln.shape(Scatter::Line::Shape::Hv);
+        }
+    });
+    if (panel == 2) {
+        tr.xaxis("x2").yaxis("y2");
+    }
+    fig.addTrace(damp::move(tr));
+}
+
 } // namespace
 
 int main() {
@@ -53,13 +80,19 @@ int main() {
         return ColVec{x(0) + kRoom};
     };
 
-    double     sent = 0.0; // the power on its way to the block
-    double     p_min = kPmax;
-    double     p_max = 0.0;
-    const auto tick = [&](double /*t*/, const ColVec<1, double>& y) -> ColVec<1, double> {
+    double              sent = 0.0; // the power on its way to the block
+    double              p_min = kPmax;
+    double              p_max = 0.0;
+    std::vector<double> t_tick;
+    std::vector<double> power;
+    std::vector<double> d_hat; // the law's disturbance estimate [W], at the heater's input
+    const auto          tick = [&](double t, const ColVec<1, double>& y) -> ColVec<1, double> {
         const auto p = static_cast<double>(heater_period(law, static_cast<float>(kSetpoint), static_cast<float>(y(0))));
         p_min = damp::min(p_min, p);
         p_max = damp::max(p_max, p);
+        t_tick.push_back(t);
+        power.push_back(p);
+        d_hat.push_back(static_cast<double>(law.disturbance_estimate()(0)));
         const double arrived = sent;
         sent = p;
         return ColVec{arrived};
@@ -84,6 +117,33 @@ int main() {
         }
     }
     fmt::print("heat-up overshoot {:.2f} °C   worst |e| after the fan {:.2f} °C   last-minute |e| {:.3f} °C   power {:.1f} … {:.1f} W\n", overshoot, worst_after_fan, worst_last_minute, p_min, p_max);
+
+    std::vector<double> t;
+    std::vector<double> temperature;
+    std::vector<double> setpoint;
+    for (size_t i = 0; i < sim.y.size(); ++i) {
+        t.push_back(sim.t[i]);
+        temperature.push_back(sim.y[i](0));
+        setpoint.push_back(kSetpoint);
+    }
+    Figure fig;
+    add_line(fig, t, setpoint, "setpoint", 2, 1, false);
+    add_line(fig, t, temperature, "thermistor", 0, 1, false);
+    add_line(fig, t_tick, power, "heater power P", 0, 2, true);
+    add_line(fig, t_tick, d_hat, "disturbance estimate d̂", 1, 2, true);
+    const auto xd = plot::panel_x_domain();
+    auto       layout = Layout()
+                            .title([](auto& tt) { tt.text("Hotend, 5 s dead time: offset-free LQG from a cold start, a 5 W fan from 240 s"); })
+                            .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
+                            .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("T [°C]"); }).domain({0.45, 1.0}))
+                            .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& tt) { tt.text("Time (s)"); }).anchor("y2"))
+                            .yaxis(2, Layout::Yaxis().title([](auto& tt) { tt.text("P, d̂ [W]"); }).domain({0.0, 0.40}))
+                            .legend(plot::panel_legend(1.0))
+                            .legend(2, plot::panel_legend(0.40))
+                            .height(800);
+    fig.setLayout(damp::move(layout));
+    plot::write_html(fig, "plots/control/heater_lqg.html");
+    fmt::print("Plot written to plots/control/heater_lqg.html\n");
 
     bool       ok = true;
     const auto check = [&ok](bool cond, const char* what) {
