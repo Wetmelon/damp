@@ -297,7 +297,8 @@ concept ESKFPredictFn = requires(Fn&& fn, T dt) {
  *
  * An aggregate; name the fields you set: `ErrorStateKalmanFilter<15, float> eskf{{.Qc = Qc, .P0 = P0}}`.
  * Q_c is a density on δẋ (through G), as the ExtendedKalmanFilter's: each predict integrates it
- * over its own dt. A covariance Q per step of a fixed Ts is the density Q/Ts to first order.
+ * over its own dt. A covariance Q per step of a fixed Ts is the density Q/Ts to first order. The
+ * filter keeps and runs on Q_c's symmetric part, ½(Q_c + Q_cᵀ), whatever G is.
  *
  * @tparam NDX Error-state size
  */
@@ -369,9 +370,9 @@ struct ErrorStateKalmanFilter {
      */
     constexpr explicit ErrorStateKalmanFilter(const ErrorStateKalmanFilterConfig<NDX, T>& config)
         : P(config.P0),
-          Qc(config.Qc),
-          q_is_diagonal(is_diagonal(config.Qc)),
-          noise_valid_(detail::runnable_covariance(config.Qc)),
+          Qc(symmetric_part(config.Qc)),
+          q_is_diagonal(is_diagonal(Qc)),
+          noise_valid_(detail::runnable_covariance(Qc)),
           covariance_valid_(detail::runnable_covariance(config.P0)) {}
 
     /** @brief The same filter in another scalar, its validity and last status with it. */
@@ -395,7 +396,7 @@ struct ErrorStateKalmanFilter {
     template<typename U, size_t NY>
     constexpr ErrorStateKalmanFilter(const design::ESKFResult<NDX, NY, U>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : P(result.P0.template as<T>()),
-          Qc(result.Qc.template as<T>()),
+          Qc(symmetric_part(result.Qc.template as<T>())),
           q_is_diagonal(is_diagonal(Qc)),
           noise_valid_(detail::design_runs(result.success, result.status) && detail::runnable_covariance(Qc)),
           covariance_valid_(detail::runnable_covariance(P)) {}
@@ -408,8 +409,9 @@ struct ErrorStateKalmanFilter {
      *     δx[k+1|k] = F δx[k|k]
      *     P[k+1|k]  = F (P[k|k] + Q_d) Fᵀ + Q_d,   Q_d = (dt/2)·G Q_c Gᵀ
      *
-     * An invalid filter, or a dt that is not finite and positive, changes nothing (the callable is
-     * not called).
+     * Q_c is the symmetric part the filter keeps, so G = I adds it as it is and any other G adds
+     * G Q_c Gᵀ of the same matrix. An invalid filter, or a dt that is not finite and positive,
+     * changes nothing (the callable is not called).
      *
      * @param propagate_nominal (dt) → ErrorStateJacobian{F, G}
      * @param dt                Step [s] the density is integrated over (> 0)
@@ -436,7 +438,7 @@ struct ErrorStateKalmanFilter {
                 }
             }
         }
-        const Matrix<NDX, NDX, T> half = (g_is_I ? Matrix<NDX, NDX, T>(static_cast<T>(0.5) * (Qc + Qc.transpose())) : quadratic_form(ej.G, Qc)) * (dt * T{0.5});
+        const Matrix<NDX, NDX, T> half = (g_is_I ? Qc : quadratic_form(ej.G, Qc)) * (dt * T{0.5});
         P = quadratic_form(ej.F, Matrix<NDX, NDX, T>(P + half)) + half;
     }
 
@@ -470,8 +472,9 @@ struct ErrorStateKalmanFilter {
      *
      * ν̄ = ν − H δx is the residual against the corrected estimate, which is ν itself after
      * reset_error_state (δx = 0). S = H P Hᵀ + R is symmetric positive definite, so
-     * K = P Hᵀ S⁻¹ comes from S Kᵀ = H P by Cholesky. Then δx ← δx + K ν̄ and
-     * P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ.
+     * K = P Hᵀ S⁻¹ comes from S Kᵀ = H P by Cholesky, H P formed once for both. Then
+     * δx ← δx + K ν̄ and P ← (I − K H) P (I − K H)ᵀ + K R Kᵀ, row by row from (I − K H) P
+     * (detail::joseph_update): no I − K H and no triple product.
      *
      * @param innovation ν = y − h(x_nom), with any wrap the reading needs (a heading residual on (−π, π])
      * @param H          ∂h/∂δx at the nominal state (NY × NDX)
@@ -487,19 +490,13 @@ struct ErrorStateKalmanFilter {
         if (!valid() || !finite(innovation)) {
             return record(false);
         }
-        // S = HPHᵀ + R with exact symmetry (quadratic_form); fail closed if not positive definite.
-        const Matrix<NY, NY, T> S = quadratic_form(H, P) + R;
-        const auto              K_opt = mat::cholesky_solve(S, Matrix<NY, NDX, T>(H * P));
-        if (!K_opt) {
+        Matrix<NDX, NY, T> K{detail::unfilled};
+        if (!detail::joseph_update(P, H, R, K)) { // fail closed if S = H P Hᵀ + R is not positive definite
             return record(false);
         }
-        const Matrix<NDX, NY, T> K = K_opt.value().transpose();
         // Stack on any correction not yet injected. A single update after
         // reset_error_state (δx = 0) matches δx = K (y − h).
         correct(innovation, H, K);
-        // Joseph form: P = (I − KH) P (I − KH)ᵀ + K R Kᵀ (exact P symmetry)
-        const Matrix<NDX, NDX, T> I_KH = Matrix<NDX, NDX, T>::identity() - (K * H);
-        P = quadratic_form(I_KH, P) + quadratic_form(K, R);
         return record(true);
     }
 
@@ -558,7 +555,7 @@ struct ErrorStateKalmanFilter {
     [[nodiscard]] constexpr const ColVec<NDX, T>& error_state() const { return delta_x; }
     /** @brief The error covariance P. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P; }
-    /** @brief The process-noise density Q_c on δẋ, which each predict integrates over its dt. */
+    /** @brief The process-noise density Q_c on δẋ, which each predict integrates over its dt: the symmetric part of the one given. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc; }
     /** @brief What the last measurement update did: taken, or refused (update_innovation returned false). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
@@ -594,12 +591,30 @@ private:
     friend struct ErrorStateKalmanFilter;
 
     Matrix<NDX, NDX, T> P{};                            ///< Error covariance
-    Matrix<NDX, NDX, T> Qc{};                           ///< Process-noise density on δẋ
+    Matrix<NDX, NDX, T> Qc{};                           ///< Process-noise density on δẋ, its symmetric part
     ColVec<NDX, T>      delta_x{};                      ///< Error state δx
     bool                q_is_diagonal{true};            ///< Q_c has no off-diagonal entries: predict adds only its diagonal
     UpdateStatus        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     bool                noise_valid_{false};            ///< From a successful design, or a Q_c that is a covariance
     bool                covariance_valid_{true};        ///< P₀, at construction or the last reset, a covariance
+
+    /**
+     * @brief ½(M + Mᵀ), the density a predict adds whatever its G: kept once, where Q_c is set, so
+     *        no predict symmetrizes it and G = I and any other G add the same matrix. A symmetric
+     *        M is returned as it is, to the bit.
+     */
+    [[nodiscard]] static constexpr Matrix<NDX, NDX, T> symmetric_part(const Matrix<NDX, NDX, T>& m) {
+        Matrix<NDX, NDX, T> s{detail::unfilled};
+        for (size_t i = 0; i < NDX; ++i) {
+            s(i, i) = m(i, i);
+            for (size_t j = 0; j < i; ++j) {
+                const T v = T{0.5} * (m(i, j) + m(j, i));
+                s(i, j) = v;
+                s(j, i) = v;
+            }
+        }
+        return s;
+    }
 
     [[nodiscard]] static constexpr bool is_diagonal(const Matrix<NDX, NDX, T>& m) {
         for (size_t i = 0; i < NDX; ++i) {
@@ -636,21 +651,19 @@ private:
         return mat::all_of(v, [](T e) { return damp::isfinite(e); });
     }
 
-    /** @brief P ← P + Q_c·@p scale, exactly symmetric; only the diagonal when Q_c is diagonal. */
+    /** @brief P ← P + Q_c·@p scale, exactly symmetric (Q_c is): the diagonal, then the pairs off it when Q_c has any. */
     constexpr void add_noise(T scale) {
+        for (size_t i = 0; i < NDX; ++i) {
+            P(i, i) += Qc(i, i) * scale;
+        }
         if (q_is_diagonal) {
-            for (size_t i = 0; i < NDX; ++i) {
-                P(i, i) += Qc(i, i) * scale;
-            }
             return;
         }
         for (size_t i = 0; i < NDX; ++i) {
-            for (size_t j = 0; j <= i; ++j) {
-                const T q = (T{0.5} * (Qc(i, j) + Qc(j, i))) * scale;
+            for (size_t j = 0; j < i; ++j) {
+                const T q = Qc(i, j) * scale;
                 P(i, j) += q;
-                if (i != j) {
-                    P(j, i) += q;
-                }
+                P(j, i) += q;
             }
         }
     }

@@ -68,12 +68,16 @@ concept shaped_model = requires {
     model_shape<F>::outputs;
 };
 
-/** @brief Default relative central-difference step ∛eps. */
+/**
+ * @brief Default relative central-difference step ∛eps, a constant: evaluated by the compiler, so a
+ *        tick that differentiates numerically calls no cbrt (clang does not fold one at run time)
+ */
 template<typename T>
 [[nodiscard]] constexpr T default_jacobian_step() {
     // Central differences: the optimal step ~ ε^(1/3) balances the O(h²) truncation error
     // against round-off, unlike the ε^(1/2) of one-sided differences.
-    return damp::cbrt(eps<T>());
+    constexpr T step = damp::cbrt(eps<T>());
+    return step;
 }
 
 /**
@@ -85,7 +89,7 @@ template<typename T>
  */
 template<size_t NOUT, size_t NP, typename T, typename G>
 [[nodiscard]] constexpr Matrix<NOUT, NP, T> central_difference(const G& g, const ColVec<NP, T>& p, T rel) {
-    Matrix<NOUT, NP, T> J{};
+    Matrix<NOUT, NP, T> J{unfilled}; // every column written
     for (size_t i = 0; i < NP; ++i) {
         const T       mag = damp::abs(p[i]);
         const T       h = rel * ((mag > T{1}) ? mag : T{1});

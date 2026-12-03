@@ -61,6 +61,22 @@ constexpr void joseph_ap_read_columns(
     ((read.col[I] > i ? void(AP[i][read.col[I]] = joseph_ap_entry(P, K, HP, i, read.col[I])) : void()), ...);
 }
 
+/** @brief K = (S⁻¹ H P)ᵀ from S and H P by Cholesky on its pivots' reciprocals, into @p K: false if S is not positive definite, K then unchanged. */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr bool joseph_gain(const Matrix<NY, NY, T>& S, const Matrix<NY, NX, T>& HP, Matrix<NX, NY, T>& K) {
+    const auto K_opt = mat::detail::cholesky_solve_by_reciprocals(S, HP); // a gain applied once: no solve compounds the reciprocal's rounding
+    if (!K_opt) {
+        return false;
+    }
+    const auto& Kt = K_opt.value();
+    for (size_t i = 0; i < NX; ++i) { // the transpose, in place: no temporary to copy
+        for (size_t m = 0; m < NY; ++m) {
+            K(i, m) = Kt(m, i);
+        }
+    }
+    return true;
+}
+
 /** @brief d(m) = (K R)(i, m) − row m of H times row @p i of A P, for each reading @p M. */
 template<const auto& Pattern, size_t NX, size_t NY, typename T, size_t... M>
 constexpr void joseph_row_residual(
@@ -97,15 +113,8 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
     static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NX, "H is NY × NX.");
     const Matrix<NY, NX, T> HP = H * P;
     const Matrix<NY, NY, T> S = times_transpose(HP, H) + R;
-    const auto              K_opt = mat::detail::cholesky_solve_by_reciprocals(S, HP); // a gain applied once: no solve compounds the reciprocal's rounding
-    if (!K_opt) {
+    if (!joseph_gain(S, HP, K)) {
         return false;
-    }
-    const auto& Kt = K_opt.value();
-    for (size_t i = 0; i < NX; ++i) { // the transpose, in place: no temporary to copy
-        for (size_t m = 0; m < NY; ++m) {
-            K(i, m) = Kt(m, i);
-        }
     }
 
     const Matrix<NX, NY, T> KR = K * R;
@@ -121,6 +130,67 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
     for (size_t i = 0; i < NX; ++i) {
         T d[NY];
         joseph_row_residual(H, KR, AP[i], i, d, damp::make_index_sequence<NY>{});
+        for (size_t j = 0; j <= i; ++j) {
+            T s = AP[i][j];
+            for (size_t m = 0; m < NY; ++m) {
+                s += K(j, m) * d[m];
+            }
+            P(i, j) = s;
+            P(j, i) = s;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief The Joseph-form update of joseph_update() above for a dense H: P ← (I − K H) P (I − K H)ᵀ +
+ *        K R Kᵀ, H P formed once and S = H P Hᵀ + R taken from it
+ *
+ * The same sum of two positive semidefinite terms, row by row: (I − K H) P, then each row of the
+ * result from it, so neither I − K H nor a triple product is formed. About 2.5·NX²·NY
+ * multiply-adds against the NX³ of two quadratic forms on I − K H. The result is exactly symmetric.
+ *
+ * @param P Covariance, updated in place
+ * @param H Measurement matrix
+ * @param R Covariance of the reading's noise
+ * @param K The gain, every entry written on success (it may start unfilled)
+ * @return false if S is not positive definite: P and K are unchanged
+ *
+ * @see "Optimal State Estimation" (Simon, 2006), §5.1, §7.6.2 (Joseph form)
+ */
+template<size_t NX, size_t NY, typename T>
+[[nodiscard]] constexpr bool joseph_update(Matrix<NX, NX, T>& P, const Matrix<NY, NX, T>& H, const Matrix<NY, NY, T>& R, Matrix<NX, NY, T>& K) {
+    const Matrix<NY, NX, T> HP = H * P;
+    Matrix<NY, NY, T>       S{detail::unfilled}; // H P Hᵀ + R from H P, exactly symmetric
+    for (size_t i = 0; i < NY; ++i) {
+        for (size_t j = 0; j <= i; ++j) {
+            T s = R(i, j);
+            for (size_t k = 0; k < NX; ++k) {
+                s += HP(i, k) * H(j, k);
+            }
+            S(i, j) = s;
+            S(j, i) = s;
+        }
+    }
+    if (!joseph_gain(S, HP, K)) {
+        return false;
+    }
+    const Matrix<NX, NY, T> KR = K * R;
+    T                       AP[NX][NX]; // A P with A = I − K H, every entry written before it is read
+    for (size_t i = 0; i < NX; ++i) {
+        for (size_t l = 0; l < NX; ++l) {
+            AP[i][l] = joseph_ap_entry(P, K, HP, i, l);
+        }
+    }
+    for (size_t i = 0; i < NX; ++i) {
+        T d[NY]; // (K R)(i, m) − row m of H times row i of A P
+        for (size_t m = 0; m < NY; ++m) {
+            T s = KR(i, m);
+            for (size_t l = 0; l < NX; ++l) {
+                s -= H(m, l) * AP[i][l];
+            }
+            d[m] = s;
+        }
         for (size_t j = 0; j <= i; ++j) {
             T s = AP[i][j];
             for (size_t m = 0; m < NY; ++m) {

@@ -247,24 +247,24 @@ struct UnscentedKalmanFilter {
         Matrix<NX, NX, T> drawn = S_;
         detail::sqrt_add_noise(drawn, Gamma_); // P + Q_c·Ts/2: the half carried through the step
         const auto step = [&](const ColVec<NX, T>& x) { return detail::rk4_step<NX, NU, T>(model_, x, u, Ts_); };
-        const auto images = spread<NX>(step, x_, drawn);
-        if (!images) {
+        Images<NX> images{detail::unfilled};
+        if (!spread(step, x_, drawn, images)) {
             covariance_valid_ = false; // f is not finite at a sigma point: nothing to carry
             return;
         }
-        Matrix<NX, NX, T>           S = images->first;
-        Matrix<NX, (2 * NX) + 1, T> E{}; // [E, √w·m, Γ]
+        Matrix<NX, NX, T>           S = images.first;
+        Matrix<NX, (2 * NX) + 1, T> E{detail::unfilled}; // [E, √w·m, Γ]: every column written, column NX by center_term
         for (size_t i = 0; i < NX; ++i) {
             for (size_t j = 0; j < NX; ++j) {
-                E(i, j) = images->second(i, j);
+                E(i, j) = images.second(i, j);
                 E(i, NX + 1 + j) = Gamma_(i, j); // the half added after the step
             }
         }
-        if (!center_term(S, E, images->offset)) {
+        if (!center_term(S, E, images.offset)) {
             covariance_valid_ = false; // its downdate failed: the transform's weights give no covariance
             return;
         }
-        x_ = images->center + images->offset;
+        x_ = images.center + images.offset;
         S_ = S;
         u_ = u;
     }
@@ -299,22 +299,23 @@ struct UnscentedKalmanFilter {
             return record(false); // R is not a covariance
         }
         return record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
-            const auto images = spread<NY>([this, &h](const ColVec<NX, T>& x) { return h(x, u_); }, xhat, S_);
-            if (!images) {
+            Images<NY> images{detail::unfilled};
+            if (!spread([this, &h](const ColVec<NX, T>& x) { return h(x, u_); }, xhat, S_, images)) {
                 return false; // h is not finite at a sigma point
             }
             Matrix<NY, NY, T>     L = noise.L;
-            Matrix<NY, NX + 1, T> E{}; // [E, √w·m]
+            Matrix<NY, NX + 1, T> E{detail::unfilled}; // [E, √w·m]: every column written, column NX by center_term
             for (size_t i = 0; i < NY; ++i) {
                 for (size_t j = 0; j < NX; ++j) {
-                    E(i, j) = images->second(i, j);
+                    E(i, j) = images.second(i, j);
                 }
             }
-            if (!center_term(L, E, images->offset)) {
+            if (!center_term(L, E, images.offset)) {
                 return false; // Pyy is not a covariance: the transform's weights give none
             }
-            const ColVec<NY, T> nu = y - (images->center + images->offset);
-            return detail::sqrt_measurement_update_on_factor(S_, xhat, nu, images->first, L, [&](size_t m) { return images->reach[m]; });
+            const ColVec<NY, T> nu = y - (images.center + images.offset);
+            // L is this update's factor of R̃, so its pivots' reciprocals are taken here, once.
+            return detail::sqrt_measurement_update_on_factor(S_, xhat, nu, images.first, L, detail::reading_noise_scale(L), detail::GivenRowReach<NY, T>{images.reach});
         }));
     }
 
@@ -373,6 +374,10 @@ private:
         Matrix<N, NX, T> first{};  ///< D: (g(x̂ + γs_j) − g(x̂ − γs_j))/(2γ) in column j
         Matrix<N, NX, T> second{}; ///< E: (g(x̂ + γs_j) + g(x̂ − γs_j) − 2g(x̂))/(2γ), less m/γ when taken about the mean
         ColVec<N, T>     reach{};  ///< The size of the terms each row of D is a difference of
+
+        constexpr Images() = default;
+        /** @brief What spread() writes whole, unfilled; reach, which it sums into, zero. */
+        constexpr explicit Images(const detail::Unfilled& tag) : center{tag}, offset{tag}, first{tag}, second{tag} {}
     };
 
     /** @brief S ← the factor of @p P0, and whether it factored: the identity when it does not, which does not compile when constant-evaluated. */
@@ -390,16 +395,19 @@ private:
 
     /**
      * @brief The images of the 2n+1 sigma points about @p xhat with factor @p S through @p image,
-     *        as differences; nullopt if one is not finite
+     *        as differences, into @p out (its reach zero on entry): false if one is not finite, @p out then
+     *        not to be used
+     *
+     * Written into the caller's Images, not returned in an optional, which would copy it out. The
+     * divisions by γ are multiplications by the reciprocals compute_weights() took.
      */
     template<size_t N, typename Image>
-    [[nodiscard]] constexpr damp::optional<Images<N>> spread(const Image& image, const ColVec<NX, T>& xhat, const Matrix<NX, NX, T>& S) const {
-        Images<N> out{};
+    [[nodiscard]] constexpr bool spread(const Image& image, const ColVec<NX, T>& xhat, const Matrix<NX, NX, T>& S, Images<N>& out) const {
         out.center = image(xhat);
-        const T      half = T{1} / (T{2} * gamma_);
+        const T      half = half_inv_gamma_;
         ColVec<N, T> sum{};
         for (size_t j = 0; j < NX; ++j) {
-            ColVec<NX, T> along{};
+            ColVec<NX, T> along{detail::unfilled}; // every entry written
             for (size_t i = 0; i < NX; ++i) {
                 along[i] = gamma_ * S(i, j);
             }
@@ -414,21 +422,24 @@ private:
                 out.reach[r] += terms * terms;
             }
         }
-        out.offset = sum / gamma_;
+        out.offset = sum * inv_gamma_;
         const auto finite = [](T v) { return damp::isfinite(v); };
         if (!mat::all_of(out.center, finite) || !mat::all_of(out.first, finite) || !mat::all_of(out.second, finite) || !mat::all_of(out.offset, finite)
             || !mat::all_of(out.reach, finite)) {
-            return damp::nullopt;
+            return false;
         }
         for (size_t r = 0; r < N; ++r) {
             out.reach[r] = damp::sqrt(out.reach[r]);
-            if (about_mean_) {
+        }
+        if (about_mean_) {
+            for (size_t r = 0; r < N; ++r) {
+                const T shift = out.offset[r] * inv_gamma_;
                 for (size_t j = 0; j < NX; ++j) {
-                    out.second(r, j) -= out.offset[r] / gamma_;
+                    out.second(r, j) -= shift;
                 }
             }
         }
-        return out;
+        return true;
     }
 
     /**
@@ -439,7 +450,7 @@ private:
      */
     template<size_t N, size_t M>
     [[nodiscard]] constexpr bool center_term(Matrix<N, N, T>& W, Matrix<N, M, T>& E, const ColVec<N, T>& m) const {
-        const T root = damp::sqrt(damp::abs(center_weight_));
+        const T root = center_root_;
         const T added = (center_weight_ >= T{0}) ? root : T{0};
         for (size_t i = 0; i < N; ++i) {
             E(i, NX) = added * m[i];
@@ -450,7 +461,8 @@ private:
 
     /**
      * @brief The scaled transform's constants: γ = √(n + λ) and the centre's term, about g(x̂) with
-     *        the weight β − α² when it is ≥ 0, else about the mean with the weight W₀ᶜ
+     *        the weight β − α² when it is ≥ 0, else about the mean with the weight W₀ᶜ; and what a
+     *        tick reads of them, 1/γ, 1/(2γ) and √|w|, taken here once
      *
      * A non-finite α, β or κ (or one whose λ or prior term is not finite) has no transform to
      * scale: the plain unscented transform, λ = 0 and no prior term. An n + λ = α²(n + κ) that is
@@ -470,8 +482,11 @@ private:
         }
         const T denom = n + lambda;
         gamma_ = damp::sqrt(denom);
+        inv_gamma_ = T{1} / gamma_;
+        half_inv_gamma_ = T{1} / (T{2} * gamma_);
         about_mean_ = !((prior - T{1}) >= T{0});
         center_weight_ = about_mean_ ? ((lambda / denom) + prior) : (prior - T{1});
+        center_root_ = damp::sqrt(damp::abs(center_weight_));
     }
 
     Model              model_{};                       ///< Continuous dynamics ẋ = f(x, u)
@@ -486,9 +501,12 @@ private:
     bool               model_valid_{false};            ///< A Ts finite and positive and a density that factors
     bool               covariance_valid_{true};        ///< P₀ factored, and every predict since carried
 
-    T    gamma_{T{1}};         ///< γ = √(n + λ): the sigma points' spread along each column of S
-    T    center_weight_{T{0}}; ///< The weight of the centre's term m mᵀ: β − α², or W₀ᶜ about the mean
-    bool about_mean_{true};    ///< The second differences taken about the mean (β < α² or no prior term)
+    T    gamma_{T{1}};            ///< γ = √(n + λ): the sigma points' spread along each column of S
+    T    inv_gamma_{T{1}};        ///< 1/γ
+    T    half_inv_gamma_{T{0.5}}; ///< 1/(2γ), the differences' scale
+    T    center_weight_{T{0}};    ///< The weight of the centre's term m mᵀ: β − α², or W₀ᶜ about the mean
+    T    center_root_{T{0}};      ///< √|center_weight_|
+    bool about_mean_{true};       ///< The second differences taken about the mean (β < α² or no prior term)
 };
 
 /** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}}`. */
