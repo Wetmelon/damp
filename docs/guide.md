@@ -3,6 +3,7 @@
 Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENCE.md).
 Rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
 Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
+How the API is shaped (design calls, delays, ticks, limits, errors, the `Law` spellings): [architecture.md](architecture.md).
 From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
