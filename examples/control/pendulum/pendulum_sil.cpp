@@ -5,14 +5,15 @@
 
 /**
  * @file pendulum_sil.cpp
- * @brief Upright pendulum LQR — host nonlinear SIL (calls pendulum_controller.hpp)
+ * @brief Pendulum LQR — host SIL: the model the designs linearized, under the sketch's law, upright and held at 0.5 rad
  *
- * Host only. Flashable path: pendulum_sketch.cpp + pendulum_controller.hpp.
- * Also prints gains and a host-only redesign about another linearization point
- * (folded from the former example_lqr_pendulum gain-print demo).
+ * The nonlinear pendulum (pendulum_f, the function the designs linearized) is integrated with RK4
+ * at 1 kHz; every 10 ms the sketch's law, Law<lqr, float>::Dense, reads the state through the
+ * sketch's tick (torque_command), and its torque is held until the next tick. First the law the
+ * compiler designed for upright rights the pendulum from a 30° tip; then the redesign the sketch
+ * makes at start-up for 0.5 rad, assigned to the same law, takes it from upright to 0.5 rad and
+ * holds it there. Host only. Flashable path: pendulum_sketch.cpp + pendulum_controller.hpp.
  */
-
-#include <vector>
 
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
@@ -24,136 +25,96 @@ using namespace damp;
 using namespace damp::examples_pendulum;
 using namespace damp::sim;
 
-// Same law as the sketch, in double for the host plant numerics
-static constinit Law<lqr_d, double> controller;
+// The same law as the sketch, and where it holds the pendulum
+static constinit Law<lqr, float>::Dense law{lqr.as<float>()};
+static constinit OperatingPoint         held{};
 
-/**
- * Nonlinear pendulum: θ̈ = (g/L)sinθ − (b/mL²)θ̇ + (1/mL²)u
- * Jacobian at the origin matches pendulum_controller.hpp linearization.
- */
-static ColVec<2, double> pendulum_f(double /*t*/, const ColVec<2, double>& x, const ColVec<1, double>& u) {
-    const double theta = x(0);
-    const double theta_dot = x(1);
-    const double torque = u(0);
-
-    const double theta_ddot = ((g / L) * damp::sin(theta)) - ((b_damp / (m * L * L)) * theta_dot)
-                            + ((1.0 / (m * L * L)) * torque);
-
-    return ColVec{theta_dot, theta_ddot};
+// The pendulum from x0 for 5 s under the sketch's tick, on the exact state
+static auto run(const ColVec<2, double>& x0) {
+    const auto read = [](const ColVec<2, double>& x) { return x; };
+    const auto tick = [](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
+        return ColVec{static_cast<double>(torque_command(law, held, x.as<float>()))};
+    };
+    RK4<2>          rk4;
+    FixedStepSolver solver(rk4, 0.001);
+    return simulate_sampled(pendulum_f, read, tick, solver, kTs, x0, {0.0, 5.0});
 }
 
 int main() {
-    fmt::print("===== Pendulum LQR (host SIL) =====\n\n");
-    fmt::print("g={:.2f}, L={:.1f} m, m={:.1f} kg, b={:.1f}, Ts={:.0f} Hz\n", g, L, m, b_damp, 1.0 / Ts);
-    fmt::print("K = [{:.4f}, {:.4f}]\n\n", controller.K(0, 0), controller.K(0, 1));
-
-    // One-tick smoke (same float deploy path as sketch / former lqr print)
-    {
-        ColVec            x_smoke{0.1f, 0.0f};
-        Law<lqr_d, float> ctrl_f;
-        const float       u_smoke = control_period(ctrl_f, x_smoke)(0);
-        fmt::print("u at θ=0.1 rad (float): {:.4f}\n\n", u_smoke);
-    }
-
-    auto output = [](const ColVec<2, double>& x) -> ColVec<2, double> { return x; };
-    auto ctrl = [](const ColVec<2, double>& x) -> ColVec<1, double> {
-        return control_period(controller, x);
-    };
-
-    RK4<2>          rk4;
-    FixedStepSolver solver(rk4, 0.001);
-
-    ColVec x0{0.5236, 0.0}; // ~30° tip
-
-    auto sim = simulate_state_feedback(pendulum_f, output, ctrl, solver, x0, {0.0, 5.0});
-
-    fmt::print("Simulated {} time steps\n", sim.t.size());
-    fmt::print(
-        "Final state: theta = {:.4f} rad, theta_dot = {:.4f} rad/s\n",
-        sim.x.back()(0),
-        sim.x.back()(1)
-    );
-
-    auto fig = plot::plot_simulation(sim, "Pendulum LQR Simulation");
-    plot::write_html(fig, "plots/control/pendulum_sim.html");
-    fmt::print("\nPlot written to plots/control/pendulum_sim.html\n");
-
-    // Runtime redesign (host only) — still gates on success
-    fmt::print("\n===== Runtime LQR Redesign (Q = 50 I) =====\n");
-    auto Q2 = Matrix<2, 2>::identity() * 50.0;
-    auto lqr_d2 = design::state_feedback(sys, Ts, {.Q = Q2, .R = R});
-    if (!lqr_d2.success) {
-        fmt::print("LQR redesign failed\n");
-        return 1;
-    }
-    LQR controller2{lqr_d2};
-    fmt::print("New LQR Gain K = [{:.4f}, {:.4f}]\n", lqr_d2.K(0, 0), lqr_d2.K(0, 1));
-
-    auto ctrl2 = [&](const ColVec<2, double>& x) -> ColVec<1, double> {
-        return controller2.step(x);
-    };
-
-    auto sim2 = simulate_state_feedback(pendulum_f, output, ctrl2, solver, x0, {0.0, 5.0});
-    fmt::print(
-        "Final state: theta = {:.4f} rad, theta_dot = {:.4f} rad/s\n",
-        sim2.x.back()(0),
-        sim2.x.back()(1)
-    );
-
-    auto fig2 = plot::plot_simulation(sim2, "Pendulum LQR (Higher Q) Simulation");
-    plot::write_html(fig2, "plots/control/pendulum_sim_high_q.html");
-    fmt::print("Plot written to plots/control/pendulum_sim_high_q.html\n");
-
-    {
-        std::vector<double> th1, thd1, th2, thd2;
-        th1.reserve(sim.x.size());
-        thd1.reserve(sim.x.size());
-        th2.reserve(sim2.x.size());
-        thd2.reserve(sim2.x.size());
-        for (const auto& x : sim.x) {
-            th1.push_back(x(0));
-            thd1.push_back(x(1));
-        }
-        for (const auto& x : sim2.x) {
-            th2.push_back(x(0));
-            thd2.push_back(x(1));
-        }
-        auto fig_phase = plot::plot_xy(
-            {
-                {.name = "Q = 10 I", .x = th1, .y = thd1, .lines = true, .markers = false, .color = "#1f77b4"},
-                {.name = "Q = 50 I", .x = th2, .y = thd2, .lines = true, .markers = false, .color = "#ff7f0e"},
-            },
-            "Pendulum phase portrait (θ vs θ̇)",
-            "θ [rad]",
-            "θ̇ [rad/s]",
-            /*equal_aspect=*/false
-        );
-        plot::write_html(fig_phase, "plots/control/pendulum_phase.html");
-        fmt::print("Plot written to plots/control/pendulum_phase.html\n");
-    }
-
-    // Host-only: redesign about another angle (not the flash path)
-    fmt::print("\nHost-only redesign at θ=0.5 rad:\n");
-    const double theta_op = 0.5;
-    const double a21 = (g / L) * damp::cos(theta_op);
-    const double a22 = -b_damp / (m * L * L);
-    auto         sys_op = sys;
-    sys_op.A = Matrix{{0.0, 1.0}, {a21, a22}};
-    const auto res_op = design::state_feedback(sys_op, Ts, {.Q = Q, .R = R});
-    if (res_op.success) {
-        fmt::print("  K_op = [{:.4f}, {:.4f}]\n", res_op.K(0, 0), res_op.K(0, 1));
-    }
-
-    bool       ok = true;
-    const auto check = [&ok](bool cond, const char* what) {
+    constexpr double tip = 0.5236;  // [rad] the start of the first run, 30°
+    constexpr double to_hold = 0.5; // [rad] the angle the start-up redesign holds
+    constexpr double settled = 4.0; // [s] the bands below hold from here to the end
+    bool             ok = true;
+    const auto       check = [&ok](bool cond, const char* claim) {
         if (!cond) {
-            fmt::print("FAIL: {}\n", what);
+            fmt::print("FAIL: {}\n", claim);
             ok = false;
         }
     };
-    const auto settled = [](const ColVec<2, double>& x) { return damp::abs(x(0)) < 0.005 && damp::abs(x(1)) < 0.01; };
-    check(settled(sim.x.back()), "the flashed LQR brings the pendulum upright and at rest within 5 s");
-    check(settled(sim2.x.back()), "so does the redesign with Q = 50 I");
-    check(res_op.success, "the redesign about θ = 0.5 rad succeeds");
+
+    fmt::print("===== Pendulum LQR (host SIL) =====\n\n");
+    fmt::print("m={:.1f} kg, L={:.1f} m, b={:.1f} N·m·s/rad, {:.0f} Hz, |torque| <= {:.0f} N·m\n\n", m, L, b_damp, 1.0 / kTs, torque_max);
+
+    // 1. Upright: the law the compiler designed, from a 30° tip. The motor's 8 N·m beat gravity's
+    // 4.9 N·m there, so the law turns the pendulum back from its first tick, the torque at its
+    // limit for the first ticks. The closed loop's slower pole, 0.980 a tick (2.0 /s), brings the
+    // 0.52 rad tip to about 0.3 mrad by 4 s: 1 mrad from then on.
+    const auto upright = run(ColVec{tip, 0.0});
+    double     tilt_max = 0.0;
+    double     torque_seen = 0.0;
+    double     tilt_end = 0.0;
+    for (size_t k = 0; k < upright.x.size(); ++k) {
+        tilt_max = damp::max(tilt_max, damp::abs(upright.x[k](0)));
+        torque_seen = damp::max(torque_seen, damp::abs(upright.u[k](0)));
+        if (upright.t[k] >= settled) {
+            tilt_end = damp::max(tilt_end, damp::abs(upright.x[k](0)));
+        }
+    }
+    fmt::print("Upright, K = [{:.3f}, {:.3f}], from a 30° tip:\n", lqr.K(0, 0), lqr.K(0, 1));
+    fmt::print("  max |theta| = {:.4f} rad, max |torque| = {:.2f} N·m\n", tilt_max, torque_seen);
+    fmt::print("  from 4 s to 5 s: max |theta| = {:.2e} rad\n\n", tilt_end);
+    check(upright.success, "the upright run stopped before 5 s");
+    check(tilt_max <= tip + 1e-3, "the pendulum tipped further than its 30° start");
+    check(torque_seen <= torque_max, "the torque left its limit upright");
+    check(tilt_end <= 1e-3, "the pendulum strays more than 1 mrad from upright between 4 s and 5 s");
+
+    // 2. Held at 0.5 rad: the sketch's setup(), the model linearized there with the torque that
+    // holds it and the LQR designed on it, at run time, assigned to the same law. From upright at
+    // rest it takes the pendulum to 0.5 rad. There the model's equilibrium is exact, so the torque
+    // comes to the holding torque; the redesign's slower pole, 0.981 a tick (1.9 /s), leaves about
+    // 0.6 mrad of the 0.5 rad move by 4 s: 2 mrad, and the torque within 0.05 N·m (1 %) of holding.
+    const OperatingPoint at = held_at(to_hold);
+    const auto           redesign = lqr_at(at);
+    if (!redesign.success) {
+        fmt::print("FAIL: the start-up redesign at 0.5 rad failed\n");
+        return 1;
+    }
+    law = redesign.as<float>();
+    held = at;
+    const auto tilted = run(ColVec{0.0, 0.0});
+    double     torque_seen_held = 0.0;
+    double     hold_error = 0.0;
+    double     torque_error = 0.0;
+    for (size_t k = 0; k < tilted.x.size(); ++k) {
+        torque_seen_held = damp::max(torque_seen_held, damp::abs(tilted.u[k](0)));
+        if (tilted.t[k] >= settled) {
+            hold_error = damp::max(hold_error, damp::abs(tilted.x[k](0) - to_hold));
+            torque_error = damp::max(torque_error, damp::abs(tilted.u[k](0) - static_cast<double>(at.torque)));
+        }
+    }
+    fmt::print("Held at {:.2f} rad, K = [{:.3f}, {:.3f}], the torque that holds it {:.3f} N·m:\n", to_hold, redesign.K(0, 0), redesign.K(0, 1), static_cast<double>(at.torque));
+    fmt::print("  the model's stiffness there d(theta'')/d(theta) = {:.3f} /s² (upright {:.3f})\n", linearized_at(at).A(1, 0), linearized_at(OperatingPoint{}).A(1, 0));
+    fmt::print("  max |torque| = {:.2f} N·m\n", torque_seen_held);
+    fmt::print("  from 4 s to 5 s: max |theta - {:.2f}| = {:.2e} rad, max |torque - hold| = {:.2e} N·m\n", to_hold, hold_error, torque_error);
+    check(tilted.success, "the held run stopped before 5 s");
+    // The law's limits are about the holding torque, so the sum carries a float's rounding of both
+    check(torque_seen_held <= torque_max + 1e-5, "the torque left its limit while held");
+    check(hold_error <= 2e-3, "the pendulum strays more than 2 mrad from 0.5 rad between 4 s and 5 s");
+    check(torque_error <= 0.05, "the torque strays more than 0.05 N·m from the holding torque between 4 s and 5 s");
+
+    plot::write_html(plot::plot_simulation(upright, "Pendulum LQR: upright, from a 30° tip"), "plots/control/pendulum_upright.html");
+    plot::write_html(plot::plot_simulation(tilted, "Pendulum LQR: redesigned at start-up, held at 0.5 rad"), "plots/control/pendulum_held.html");
+    fmt::print("\nPlots written to plots/control/pendulum_upright.html and pendulum_held.html\n");
+
     return ok ? 0 : 1;
 }

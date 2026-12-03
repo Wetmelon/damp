@@ -79,7 +79,7 @@ constexpr auto sys = StateSpace{
     .B = Matrix{{0.0}, {1.0 / (m * L * L)}},
     .C = Matrix{{1.0, 0.0}},
 };
-constexpr auto result = design::state_feedback(sys, Ts, {.Q = Matrix<2, 2>::identity() * 10.0, .R = 1.0});
+constexpr auto result = design::state_feedback(sys, Ts, {.Q = diag(10.0, 10.0), .R = 1.0});
 
 constinit Law<result, float> pendulum; // the design's LQR, in float
 
