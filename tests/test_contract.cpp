@@ -1000,6 +1000,45 @@ TEST_SUITE("Runtime contract") {
         inert_eso.update(C1{T{1}});
         CHECK(inert_eso.last_status() == UpdateStatus::refused);
     }
+
+    TEST_CASE_TEMPLATE("an observer's finite test reads every entry of an innovation of many readings, and takes the largest finite ones", T, float, double) {
+        //! detail::entries_finite: one test on the or of the entries' exponent carries, so a NaN or ±Inf
+        //! in any entry refuses, at constant indices and in the loop past them, and ±max() does not.
+        const T nan = damp::test::runtime_nan<T>();
+        const T inf = damp::test::runtime_inf<T>();
+        const T big = damp::numeric_limits<T>::max();
+        CHECK(detail::entries_finite(ColVec<3, T>{big, -big, T{0}}));
+        CHECK(detail::entries_finite(ColVec<3, T>{damp::numeric_limits<T>::denorm_min(), -damp::numeric_limits<T>::min(), T{-0.0}}));
+        for (size_t i = 0; i < 3; ++i) {
+            for (const T bad : {nan, inf, -inf}) {
+                ColVec<3, T> v{T{1}, T{2}, T{3}};
+                v(i) = bad;
+                CHECK_FALSE(detail::entries_finite(v));
+            }
+        }
+        ColVec<20, T> wide = Matrix<20, 1, T>::constant(big);
+        CHECK(detail::entries_finite(wide));
+        wide(19) = -inf;
+        CHECK_FALSE(detail::entries_finite(wide));
+
+        //! An observer of two readings refuses a reading with either one not finite, and leaves its estimate.
+        const StateSpace<2, 1, 2, T> model{.A = Matrix<2, 2, T>{{T{1}, static_cast<T>(0.1)}, {T{0}, T{1}}}, .B = Matrix<2, 1, T>{{T{0}}, {static_cast<T>(0.1)}}, .C = Matrix<2, 2, T>::identity(), .Ts = static_cast<T>(0.1)};
+        FixedGainObserver            observer{model, Matrix<2, 2, T>(Matrix<2, 2, T>::identity() * static_cast<T>(0.5))};
+        REQUIRE(observer.valid());
+        observer.update(ColVec<2, T>{T{1}, T{-1}});
+        CHECK(observer.last_status() == UpdateStatus::ok);
+        for (size_t i = 0; i < 2; ++i) {
+            for (const T bad : {nan, inf}) {
+                observer.predict(ColVec<1, T>{T{0}});
+                const ColVec<2, T> predicted = observer.state();
+                ColVec<2, T>       y{T{1}, T{-1}};
+                y(i) = bad;
+                observer.update(y);
+                CHECK(observer.last_status() == UpdateStatus::refused);
+                CHECK((observer.state() - predicted).norm() == T{0});
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

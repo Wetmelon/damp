@@ -43,6 +43,7 @@ and [known limitations](docs/known_limitations.md)).
 - An MPC tick on a held reference forms no preview of it: no reference or input-target product when the target holds fewer outputs than the QP reads, one folded product when it holds them all; each pair of bound rows is formed once and `set_limits` scales each limit once, so that tick takes about a third less again at GCC -O2. `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
 - `ActionGovernor` and `design::project_affine` project on the known factor of the identity: no factorization, triangular solve or array of multipliers per call, about a third less at GCC -O2.
 - An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it and back-calculation take of the gain is formed where gains or limits are set, as a `ClassicalDOB`'s filter now is; an LQI with a demand limit takes about a quarter fewer cycles at GCC -O2.
+- The filter of an LQG, an OFLQG or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite, and an OFLQG's filter reads its anchor in place and moves it in one pass, so the OFLQG tick takes about a fifth fewer cycles at GCC -O2.
 
 ### Fixed
 

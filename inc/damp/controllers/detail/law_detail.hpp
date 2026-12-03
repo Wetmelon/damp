@@ -227,6 +227,25 @@ constexpr void put_entries(ColVec<NOut, T>& out, const ColVec<NIn, T>& in) {
     }
 }
 
+/** @brief Entries @p I of @p in added to @p out's from @p Offset on, at constant indices. */
+template<size_t Offset, size_t NOut, size_t NIn, typename T, size_t... I>
+constexpr void add_entries_at(ColVec<NOut, T>& out, const ColVec<NIn, T>& in, damp::index_sequence<I...> /*entries*/) {
+    ((out(Offset + I) += in(I)), ...);
+}
+
+/** @brief The first @p N entries of @p in added to @p out's from @p Offset on: at constant indices up to kConstantIndexEntries (core.hpp), a loop past it. */
+template<size_t Offset, size_t N, size_t NOut, size_t NIn, typename T>
+constexpr void add_entries(ColVec<NOut, T>& out, const ColVec<NIn, T>& in) {
+    static_assert(Offset + N <= NOut && N <= NIn, "The entries fit both vectors.");
+    if constexpr (NOut <= kConstantIndexEntries) {
+        add_entries_at<Offset>(out, in, damp::make_index_sequence<N>{});
+    } else {
+        for (size_t i = 0; i < N; ++i) {
+            out(Offset + i) += in(i);
+        }
+    }
+}
+
 /** @brief The law's state [x; xi] from the state @p x and the integrators @p tail. */
 template<size_t NX, size_t NI, typename T>
 [[nodiscard]] constexpr ColVec<NX + NI, T> stacked(const ColVec<NX, T>& x, const ColVec<NI, T>& tail) {
