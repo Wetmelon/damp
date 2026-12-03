@@ -166,7 +166,7 @@ a_{43}
 \end{aligned}
 ```
 
-Outputs: the two encoders, the cart's on its motor and the pole's on the pivot (`encoders`); no velocity is measured, so the law estimates $`\dot p`$ and $`\dot	heta`$:
+Outputs: the two encoders, the cart's on its motor and the pole's on the pivot (`encoders`); no velocity is measured, so the law estimates $`\dot p`$ and $`\dot\theta`$:
 
 ```math
 C =
