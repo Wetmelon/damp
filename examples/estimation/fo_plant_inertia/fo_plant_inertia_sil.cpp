@@ -5,58 +5,64 @@
 
 /**
  * @file fo_plant_inertia_sil.cpp
- * @brief Online J,b from FirstOrderPlantEstimator — host identification demo
+ * @brief Online J and b — host SIL: an axis under the sketch's identification
  *
- * Calls fo_plant_inertia_estimator.hpp for config, discrete plant, tick, and map.
+ * The axis J ω̇ + b ω = τ, discretized exactly at kTs (a torque held over each period), runs
+ * under the sketch's tick: the PRBS's torque out, the speed in, the estimator updated, both in
+ * float. After one period of the PRBS the SIL maps K and τ_m to J and b and checks them against
+ * the axis's.
+ * Host only. Flashable path: fo_plant_inertia_sketch.cpp + fo_plant_inertia_estimator.hpp.
  */
-
-#include <fmt/base.h>
 
 #include <cstddef>
 
 #include "damp/control.hpp"
+#include "damp/workbench.hpp"
+#include "fmt/base.h"
 #include "fmt/core.h"
 #include "fo_plant_inertia_estimator.hpp"
 
 using namespace damp;
 using namespace damp::examples_fo_plant_inertia;
 
+// The axis
+static constexpr double J = 0.01; // inertia [kg·m²]
+static constexpr double b = 0.05; // viscous friction [N·m·s/rad]
+
+// The same estimator and excitation as the sketch, in float
+static constinit FirstOrderPlantEstimator est{kEst.as<float>()};
+static constinit PRBS                     excitation{kPrbs.as<float>()};
+
 int main() {
-    const double a = discrete_a();
-    const double b_disc = discrete_b();
+    fmt::print("===== Online J and b: FirstOrderPlantEstimator under a PRBS torque (host SIL) =====\n\n");
 
-    FirstOrderPlantEstimator est{kEst};
+    // x = ω, u = τ, y = ω: J ω̇ = τ − b ω, discretized with the torque held over each period
+    const auto axis = *discretize(StateSpace{.A = {{-b / J}}, .B = {{1.0 / J}}, .C = {{1.0}}}, kTs);
 
-    double omega = 0.0;
-    double torque_prev = 0.0;
-    for (std::size_t k = 0; k < 1200; ++k) {
-        const double torque = 0.5 * excitation(k, 10);
-        omega = estimate_period(est, omega, torque_prev, a, b_disc, torque);
-        torque_prev = torque;
-    }
+    // The flashable tick at each period: the torque for the next one, the speed it answers
+    const auto tick = [](const ColVec<1, double>& y) {
+        const float torque = excitation.step();
+        (void)est.update(static_cast<float>(y(0)), torque);
+        return ColVec{static_cast<double>(torque)};
+    };
+    const std::size_t n = excitation.period_bits() * static_cast<std::size_t>((kChipTime / kTs) + 0.5);
+    const auto        sim = sim::simulate_discrete(axis, tick, ColVec{0.0}, n);
 
-    const auto mech = map_mechanical(est);
+    const MechanicalParams mech = map_mechanical(est);
+    fmt::print("{} samples ({:.1f} s) of a ±{:.1f} N·m PRBS, {} levels of {:.1f} s\n", sim.t.size(), sim.t.back(), kTorque, excitation.period_bits(), kChipTime);
+    fmt::print("First-order plant: K = {:.4f} rad/s per N·m (true {:.4f}), τ_m = {:.4f} s (true {:.4f}), confidence {:.3f}\n", est.gain(), 1.0 / b, est.time_constant(), J / b, est.confidence());
+    fmt::print("Mechanics: J = {:.5f} kg·m² (true {:.5f}), b = {:.5f} N·m·s/rad (true {:.5f})\n", mech.J, J, mech.b, b);
+
+    // The band: the speed readings are exact and the axis is the estimator's model, discretized
+    // the way the regression reads it, so the RLS converges on the axis's own a and b. 1% leaves
+    // room for the float regression and what remains of the prior.
+    bool ok = mech.valid;
     if (!mech.valid) {
-        fmt::print("FO plant estimate not valid yet (need excitation).\n");
-        return 1;
+        fmt::print("FAIL: the estimator gives no J and b after the excitation\n");
     }
-
-    fmt::print(
-        "First-order plant: K={:.4f}, tau={:.4f} s (conf={:.3f})\n",
-        est.gain(),
-        est.time_constant(),
-        est.confidence()
-    );
-    fmt::print(
-        "Mechanical map:    J={:.5f} kg m^2 (true {:.5f}), b={:.5f} N m s/rad (true {:.5f})\n",
-        mech.J,
-        J_true,
-        mech.b,
-        b_true
-    );
-    const bool ok = (damp::abs(mech.J - J_true) < 0.01 * J_true) && (damp::abs(mech.b - b_true) < 0.01 * b_true);
-    if (!ok) {
-        fmt::print("FAIL: J or b more than 1% from the plant's\n");
+    if (damp::abs(static_cast<double>(mech.J) - J) > 0.01 * J || damp::abs(static_cast<double>(mech.b) - b) > 0.01 * b) {
+        fmt::print("FAIL: J or b more than 1% from the axis's\n");
+        ok = false;
     }
     return ok ? 0 : 1;
 }

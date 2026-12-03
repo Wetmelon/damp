@@ -5,12 +5,12 @@
 
 /**
  * @file fo_plant_inertia_sketch.cpp
- * @brief FO plant inertia ID — thin deploy-shaped smoke
+ * @brief Online J and b — flashable sketch (Design Is Deploy)
  *
- * Host SIL with true plant + print: fo_plant_inertia_sil.cpp.
+ * Host: examples toolchain. Target: copy this file + fo_plant_inertia_estimator.hpp; replace the
+ * speed read and the torque write. SIL: fo_plant_inertia_sil.cpp (same estimator header, same
+ * estimator and excitation).
  */
-
-#include <cstddef>
 
 #include "damp/control.hpp"
 #include "fo_plant_inertia_estimator.hpp"
@@ -26,26 +26,32 @@ static void delay(int) {}
 #define loop loop_
 #endif
 
-static constinit FirstOrderPlantEstimator<float> est{kEst}; // the double design, run in float
-static float                                     omega = 0.0f;
-static std::size_t                               k = 0;
+// The design's estimator and excitation in float
+static constinit FirstOrderPlantEstimator est{kEst.as<float>()};
+static constinit PRBS                     excitation{kPrbs.as<float>()};
 
-// Mock measured omega / commanded torque on target
-static float read_omega() {
-    return omega;
+static MechanicalParams mechanics{}; // J and b, once the excitation has run
+
+// Mock sensor and actuator (replace with the speed estimate and the torque command)
+static float read_speed() {
+    return 0.0f; // [rad/s]
 }
-static float command_torque() {
-    return static_cast<float>(0.5 * excitation(k, 10));
-}
+
+static void write_torque(float /*newton_metres*/) {}
 
 void setup() {}
 
 void loop() {
-    const float torque = command_torque();
-    // On target the plant is the motor; here we only update the estimator
-    (void)est.update(read_omega(), torque);
-    ++k;
-    delay(static_cast<int>(Ts * 1000.0));
+    if (!excitation.done()) {
+        // The torque for the next period, and the speed it answers, paired with the last one
+        const float torque = excitation.step();
+        (void)est.update(read_speed(), torque);
+        write_torque(torque);
+    } else {
+        write_torque(0.0f);
+        mechanics = map_mechanical(est);
+    }
+    delay(static_cast<int>(kTs * 1000.0));
 }
 
 #if !defined(ARDUINO)

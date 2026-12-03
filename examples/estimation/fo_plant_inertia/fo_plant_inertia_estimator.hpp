@@ -5,20 +5,20 @@
 
 /**
  * @file fo_plant_inertia_estimator.hpp
- * @brief Online J,b from FirstOrderPlantEstimator — nameplate + tick + map
+ * @brief Online J and b — the nameplate, the estimator and the excitation the firmware deploys (single source of truth)
  *
- * Mechanical axis $`J\dot\omega + b\,\omega = \tau`$ is a first-order plant
- * with $`K = 1/b`$ and $`\tau_m = J/b`$. Use the shared grey-box RLS estimator,
- * then map physical units in application code:
+ * A mechanical axis J ω̇ + b ω = τ is a first-order plant with gain K = 1/b and time constant
+ * τ_m = J/b. The grey-box estimator identifies K and τ_m from the torque it commands and the
+ * speed it reads; the firmware maps them to b = 1/K and J = τ_m/K.
  *
- * $`b = 1/K`$, $`J = \tau_m / K`$ ($`K > 0`$).
+ * Folder layout (Arduino-style example):
  *
- * Folder layout:
+ *   fo_plant_inertia_estimator.hpp  — this file (nameplate, the estimator and PRBS designs, the J and b map)
+ *   fo_plant_inertia_sketch.cpp     — the firmware loop: a PRBS torque out, the speed in, J and b at the end (float deploy)
+ *   fo_plant_inertia_sil.cpp        — host SIL: the axis under the sketch's identification, checked
+ *   fo_plant_inertia_derivation.md  — the plant, the regression and the map
  *
- *   fo_plant_inertia_estimator.hpp  — this file
- *   fo_plant_inertia_sketch.cpp     — thin smoke
- *   fo_plant_inertia_sil.cpp        — host identification demo
- *   fo_plant_inertia_derivation.md  — plant / estimator notes
+ * Copy this header + sketch onto target; replace the speed read and the torque write.
  */
 
 #pragma once
@@ -29,64 +29,34 @@
 
 namespace damp::examples_fo_plant_inertia {
 
-inline constexpr double Ts = 0.01;
-inline constexpr double J_true = 0.01; // kg·m²
-inline constexpr double b_true = 0.05; // N·m·s/rad
-
-// The RLS remembers about 10 s (λ = e^(−Ts/τ) ≈ 0.999 per sample) and starts from a weak prior.
-inline constexpr auto kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, Ts);
-
-// Short PRBS-like levels (hold long enough to see the mechanical pole).
-inline constexpr damp::array<double, 8> kPattern{1, -1, 1, 1, -1, -1, 1, -1};
-
-[[nodiscard]] constexpr double excitation(std::size_t k, std::size_t hold) {
-    return kPattern[(k / hold) % kPattern.size()];
-}
+// Nameplate
+inline constexpr double      kTs = 0.01;      // 100 Hz identification loop [s]
+inline constexpr double      kTorque = 0.5;   // the excitation's level [N·m]
+inline constexpr double      kChipTime = 0.1; // how long the excitation holds a level [s], on the order of the axis's τ_m
+inline constexpr std::size_t kPrbsOrder = 7;  // 2⁷ − 1 = 127 levels, 12.7 s
 
 /**
- * @brief One identification period: plant step + estimator update
- *
- * @return updated omega (discrete plant state)
+ * @brief The grey-box estimator: an RLS on y_k = a·y_{k−1} + b·u_{k−1} that remembers about 10 s
+ *        (λ = e^(−Ts/τ) ≈ 0.999 a sample) from a weak prior, read back as K and τ_m
  */
-template<typename Est>
-[[nodiscard]] double estimate_period(
-    Est&   est,
-    double omega,
-    double torque_prev,
-    double a,
-    double b_disc,
-    double torque_cmd
-) {
-    omega = (a * omega) + (b_disc * torque_prev);
-    (void)est.update(omega, torque_cmd);
-    return omega;
-}
+inline constexpr auto kEst = design::first_order_plant_estimator({.memory = 10.0, .p0 = 1e4}, kTs);
 
-/** Application map — not a dedicated library estimator. */
+/** @brief The excitation: a maximal-length PRBS of ±kTorque, one level every kChipTime, one period */
+inline constexpr auto kPrbs = design::prbs({.amplitude = kTorque, .lfsr_order = kPrbsOrder, .clock_period_s = kChipTime}, kTs);
+
+/** @brief The axis's inertia and viscous friction, and whether the estimate gives them */
 struct MechanicalParams {
-    double J{};
-    double b{};
-    bool   valid{false};
+    float J{};          ///< [kg·m²]
+    float b{};          ///< [N·m·s/rad]
+    bool  valid{false}; ///< The estimator runs and its gain is positive
 };
 
-template<typename Est>
-[[nodiscard]] MechanicalParams map_mechanical(const Est& est) {
-    MechanicalParams out{};
-    if (!est.valid() || !(est.gain() > 0.0)) {
-        return out;
+/** @brief J and b from the identified first-order plant: b = 1/K, J = τ_m/K, for a K that is finite and positive */
+[[nodiscard]] inline MechanicalParams map_mechanical(const FirstOrderPlantEstimator<float>& est) {
+    if (!est.valid() || !damp::finite_positive(est.gain())) {
+        return {};
     }
-    out.b = 1.0 / est.gain();
-    out.J = est.time_constant() / est.gain();
-    out.valid = true;
-    return out;
-}
-
-[[nodiscard]] constexpr double discrete_a() {
-    return damp::exp(-b_true * Ts / J_true);
-}
-
-[[nodiscard]] constexpr double discrete_b() {
-    return (1.0 / b_true) * (1.0 - discrete_a());
+    return {.J = est.time_constant() / est.gain(), .b = 1.0f / est.gain(), .valid = true};
 }
 
 } // namespace damp::examples_fo_plant_inertia
