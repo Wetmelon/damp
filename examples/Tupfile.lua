@@ -38,8 +38,6 @@ local product_dirs = {
     'control/heater_lqg',
     'estimation/eskf',
     'estimation/ins_navigator',
-    'estimation/ins_eskf',
-    'estimation/ins_mechanization',
     'estimation/encoder_velocity',
     'estimation/fo_plant_inertia',
     'motor/foc',
@@ -90,8 +88,7 @@ local plot_outputs = {
         'plots/estimation/encoder_velocity_hall.html',
     },
     eskf_sil = {'plots/estimation/eskf_3d.html'},
-    ins_eskf_sil = {'plots/estimation/ins_eskf_3d.html'},
-    ins_mechanization_sil = {'plots/estimation/ins_mechanization_3d.html'},
+    ins_navigator_sil = {'plots/estimation/ins_navigator_3d.html'},
     cart_pole_sil = {
         'plots/control/cart_pole_lqg.html',
     },

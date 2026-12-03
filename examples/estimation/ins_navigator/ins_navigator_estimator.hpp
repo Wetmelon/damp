@@ -5,19 +5,18 @@
 
 /**
  * @file ins_navigator_estimator.hpp
- * @brief 15-state INS navigator — flashable design + tick (single source of truth)
+ * @brief 15-state INS navigator — the nameplate and the design the firmware deploys (single source of truth)
  *
  * Folder layout (Arduino-style example):
  *
- *   ins_navigator_estimator.hpp  — this file (nameplate, design::ins_eskf, estimate_period)
- *   ins_navigator_sketch.cpp     — thin setup/loop smoke (float deploy)
- *   ins_navigator_sil.cpp        — finite-tick host smoke
- *   ins_navigator_derivation.md  — design / deploy model
+ *   ins_navigator_estimator.hpp  — this file (nameplate, the aids' noise, design::ins_eskf)
+ *   ins_navigator_sketch.cpp     — the firmware loop: the IMU every tick, GPS and heading fixes when they arrive (float deploy)
+ *   ins_navigator_sil.cpp        — host SIL: a vehicle with a biased IMU, under the sketch's navigator, checked and animated
+ *   ins_navigator_derivation.md  — the mechanization, the error state, the noise and the aids
  *
- * Same sensor densities as estimation/ins_eskf/ (DiD parity). Copy header + sketch
- * onto target; replace mock IMU/GPS/heading. Do not put plant or plotly here.
- *
- * @see estimation/ins_eskf/ for the 3D SIL of this design
+ * Copy this header + sketch onto target; replace the IMU, GPS and heading reads. The design runs
+ * at compile time and holds no sample time: the navigator integrates the IMU's densities over
+ * each predict's dt.
  */
 
 #pragma once
@@ -26,47 +25,30 @@
 
 namespace damp::examples_ins_navigator {
 
-// Nameplate / rates (shared with ins_eskf DiD SIL)
-inline constexpr float    kTs = 0.01f; // 100 Hz IMU
-inline constexpr NavFrame kFrame = NavFrame::ENU;
-inline constexpr float    kGyroNd = 0.003f; // rad/s/√Hz
-inline constexpr float    kAccelNd = 0.03f; // m/s²/√Hz
-inline constexpr float    kBgRw = 0.0001f;  // rad/s^{3/2} (≡ rad/s²/√Hz)
-inline constexpr float    kBaRw = 0.001f;   // m/s^{5/2} class (≡ m/s³/√Hz)
-inline constexpr float    kPosStd = 1.0f;   // m (position aid)
-
-// design::ins_eskf → float design payload (Q/R/P0 baked at compile time)
-inline constexpr auto kInsDesign = design::ins_eskf({.gyro_density = kGyroNd, .accel_density = kAccelNd, .gyro_bias_walk = kBgRw, .accel_bias_walk = kBaRw, .position_std = kPosStd});
-
-// Optional dual-antenna baseline along body +x [m]
-inline constexpr Vec3<float> kBaselineBody{1.0f, 0.0f, 0.0f};
-
-// Heading aid 1-σ (~1°); R_ψ = kHeadingStd² in estimate_period
-inline constexpr float kHeadingStd = 0.02f;
+// Nameplate
+inline constexpr double   kTs = 0.01;             // 100 Hz IMU [s]
+inline constexpr NavFrame kFrame = NavFrame::ENU; // the local level: east, north, up
+inline constexpr double   kGyroDensity = 0.003;   // gyro white noise [rad/s/√Hz] (angle random walk)
+inline constexpr double   kAccelDensity = 0.03;   // accelerometer white noise [m/s²/√Hz] (velocity random walk)
+inline constexpr double   kGyroBiasWalk = 1e-4;   // gyro bias random walk [rad/s/√s]
+inline constexpr double   kAccelBiasWalk = 1e-3;  // accelerometer bias random walk [m/s²/√s]
+inline constexpr double   kPositionStd = 1.0;     // a GPS fix, 1σ per axis [m]
+inline constexpr double   kHeadingStd = 0.02;     // a dual-antenna heading along body x, 1σ [rad] (about 1°)
 
 /**
- * @brief One estimation period: IMU predict + optional absolute aids
+ * @brief The 15-state INS ESKF's design: the IMU's densities drive the error state between fixes,
+ *        and a position fix's 1σ is the navigator's default R for update_position
  *
- * Call from a 100 Hz ISR / RTOS task. No heap. Pass nullptr-style flags via bools.
+ * No sample time: each predict integrates the densities over its own dt. The priors are the
+ * design's defaults (attitude 0.1 rad, velocity 1 m/s, position 10 m, gyro bias 0.01 rad/s,
+ * accelerometer bias 0.1 m/s²). Deployed as InsNavigator, its scalar deduced from the result.
  */
-template<typename T>
-void estimate_period(
-    InsNavigator<T>&    nav,
-    const ImuSample<T>& imu,
-    bool                have_gps,
-    const Vec3<T>&      p_gps,
-    bool                have_heading,
-    T                   psi,
-    const Vec3<T>&      baseline_body
-) {
-    nav.predict(imu, static_cast<T>(kTs));
-    if (have_gps) {
-        (void)nav.update_position(p_gps);
-    }
-    if (have_heading) {
-        const T R_psi = static_cast<T>(kHeadingStd) * static_cast<T>(kHeadingStd);
-        (void)nav.update_heading(psi, R_psi, baseline_body);
-    }
-}
+inline constexpr auto kIns = design::ins_eskf({
+    .gyro_density = kGyroDensity,
+    .accel_density = kAccelDensity,
+    .gyro_bias_walk = kGyroBiasWalk,
+    .accel_bias_walk = kAccelBiasWalk,
+    .position_std = kPositionStd,
+});
 
 } // namespace damp::examples_ins_navigator

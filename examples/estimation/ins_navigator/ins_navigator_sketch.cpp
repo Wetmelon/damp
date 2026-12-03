@@ -7,10 +7,9 @@
  * @file ins_navigator_sketch.cpp
  * @brief 15-state INS navigator — flashable sketch (Design Is Deploy)
  *
- * Firmware-shaped. Copy onto an MCU with an IMU + absolute aids (GPS position
- * and optional dual-antenna heading). Host build runs a finite number of ticks.
- *
- * Host 3D SIL of the same densities: estimation/ins_eskf/
+ * Host: examples toolchain. Target: copy this file + ins_navigator_estimator.hpp; replace the
+ * IMU, GPS and heading reads. Closed-loop SIL: ins_navigator_sil.cpp (same estimator header,
+ * same navigator).
  */
 
 #include "damp/control.hpp"
@@ -27,41 +26,50 @@ static void delay(int) {}
 #define loop loop_
 #endif
 
-static constinit InsNavigator<float> nav{kInsDesign.as<float>(), kFrame};
+// The design's navigator in float, in the ENU frame
+static constinit InsNavigator nav{kIns.as<float>(), kFrame};
 
-// Mock sensors — replace with driver reads on target
-static Vec3<float> read_gyro() {
-    return {0.0f, 0.0f, 0.0f};
-}
-static Vec3<float> read_accel() {
-    // ENU at rest, q = I → specific force ≈ (0,0,-g) in nav; body via state
-    return specific_force_at_rest(nav.state().q, kFrame);
-}
-static bool read_gps_position(Vec3<float>& p_out) {
-    p_out = nav.state().p; // mock: “perfect” hold — replace with GPS ECEF→ENU
-    return true;
-}
-static bool read_dual_antenna_heading(float& psi_out) {
-    psi_out = nav.heading(kBaselineBody);
-    return true;
+// A heading fix's variance [rad²]: update_heading's R
+static constexpr float heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
+
+// Mock sensors at rest, level, body x east (replace with the drivers' reads). The GPS and the
+// heading report true when a fix arrived since the last tick, here every 50 ticks (2 Hz).
+static unsigned ticks = 0;
+
+static ImuSample<float> read_imu() {
+    return ImuSample<float>{
+        .gyro = Vec3{0.0f, 0.0f, 0.0f},      // [rad/s], body
+        .accel = Vec3{0.0f, 0.0f, 9.80665f}, // specific force [m/s²], body: +g on z at rest
+    };
 }
 
-void setup() {
-    // Optional: seed pose from first GPS fix
+static bool read_gps(Vec3<float>& fix) {
+    fix = Vec3{0.0f, 0.0f, 0.0f}; // [m] in ENU about the start point (convert the fix's latitude, longitude and height)
+    return (ticks % 50) == 0;
 }
+
+static bool read_heading(float& heading) {
+    heading = numbers::pi_v<float> / 2.0f; // [rad] of body x, from north toward east: π/2 faces east
+    return (ticks % 50) == 0;
+}
+
+static Vec3<float> position{}; // [m], for the guidance or the log
+
+void setup() {}
 
 void loop() {
-    const ImuSample<float> imu{.gyro = read_gyro(), .accel = read_accel()};
-    Vec3<float>            p_gps{};
-    const bool             have_gps = read_gps_position(p_gps);
-    float                  psi = 0.0f;
-    const bool             have_psi = read_dual_antenna_heading(psi);
-
-    estimate_period(nav, imu, have_gps, p_gps, have_psi, psi, kBaselineBody);
-
-    // Use nav.state().p / .v / .q / .b_g / .b_a for guidance, logging, etc.
-    (void)nav.state();
-    delay(static_cast<int>(kTs * 1000.0f));
+    nav.predict(read_imu(), static_cast<float>(kTs));
+    Vec3<float> fix{};
+    if (read_gps(fix)) {
+        (void)nav.update_position(fix);
+    }
+    float heading = 0.0f;
+    if (read_heading(heading)) {
+        (void)nav.update_heading(heading, heading_variance);
+    }
+    position = nav.state().p;
+    ++ticks;
+    delay(static_cast<int>(kTs * 1000.0));
 }
 
 #if !defined(ARDUINO)

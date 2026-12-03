@@ -70,7 +70,7 @@ Reference layout: `control/cart_pole/`.
 | Folder | Content |
 | ------ | ------- |
 | `control/` | Classic control example folders (`cart_pole/`, `pid/`, …) |
-| `estimation/` | `eskf/`, `ins_navigator/`, `ins_eskf/`, … |
+| `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/` |
 | *(root)* | Shared helpers (`animate_*.hpp`, `damp_profile.hpp`) + small utilities |
 
 ## Plots

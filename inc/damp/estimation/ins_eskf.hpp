@@ -59,7 +59,7 @@
  * Example (design → deploy):
  * @code
  * constexpr auto d = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2, .gyro_bias_walk = 1e-4, .accel_bias_walk = 1e-3}).as<float>();
- * static constinit InsNavigator<float> nav(d, NavFrame::ENU);
+ * static constinit InsNavigator nav{d, NavFrame::ENU}; // InsNavigator<float>, deduced from the design
  * // ISR: nav.predict(imu, dt); nav.update_position(p_gps); nav.update_heading(psi, R_psi);
  * @endcode
  */
