@@ -34,13 +34,15 @@ namespace damp::design {
  * @brief The limits on a law's command u, per input: among design::state_feedback's,
  *        design::mpc's and every SISO design's options, a PLL's and a relay test's
  *
- * Not part of the cost: the weights are the same with or without them, so they are an option,
- * and left out the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
+ * Not part of an LQ law's cost: its gain is the same with or without them, so they are an
+ * option, and left out the inputs are unbounded. design::mpc's weights act on u scaled by this
+ * range, so there a limit retunes the loop (#255). An end left out is unbounded too, as a Bounds' is. The
  * ends are written flat, one entry per input, and the braces give the count and the scalar:
  * `InputLimits{.lower = {-12.0}, .upper = {12.0}}` for one input, `InputLimits{.lower = {0.0,
  * -1.0}, .upper = {40.0, 1.0}}` for two, `InputLimits{.upper = {40.0, 1.0}}` for two bounded above
  * alone, inside a template on clang too. Entries of mixed types (`{0, 1.5}`) name the type,
- * `InputLimits<2>{…}`, as a Matrix literal's do.
+ * `InputLimits<2>{…}`, as a Matrix literal's do. A count other than the design's inputs (one on a
+ * SISO law) does not compile.
  *
  * | Design | What the limits are |
  * | --- | --- |
@@ -144,8 +146,9 @@ struct InputRateLimits {
  * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
  * holds one, unbounded, for set_limits to move (StateFeedbackLimits::disturbance,
  * MPCLimits::disturbance). An LQ or MPC design without a disturbance model does not compile with
- * one, and every design refuses an end that is NaN or ±Inf, or a lower end above its upper one,
- * with DesignStatus::invalid_parameter.
+ * one, nor does any design with a count other than its disturbance states (one on a DOB), and
+ * every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
+ * DesignStatus::invalid_parameter.
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {

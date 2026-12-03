@@ -93,8 +93,9 @@ struct Timeout {};              ///< Timeout: how long an experiment may run bef
  * integer's double (or `InitialEstimate{{1.25, -0.5}}`, @ref values in its braces, the scalar
  * theirs); left out, 0. For an RLS, θ₀: a prior from a nameplate starts the
  * estimate near the answer, and p₀ says how far the data may move it, projected into the
- * ParameterLimits. For an EncoderTracker, [position (counts), speed (counts/s)]. The design refuses
- * an entry that is not finite with invalid_parameter.
+ * ParameterLimits. For an EncoderTracker, [position (counts), speed (counts/s)]. Another count than
+ * the design's parameters (two for an EncoderTracker) does not compile. The design refuses an entry
+ * that is not finite with invalid_parameter.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {

@@ -26,7 +26,7 @@ namespace damp::design {
  * delay states come after the plant's states). `StateLimits{.states = {2}, .lower = {-0.26},
  * .upper = {0.26}}` bounds state 2; states is an array, so the limits take NXC from its list, and
  * an end left out is unbounded. The QP carries rows for the listed states alone, so a design
- * without a StateLimits has none.
+ * without a StateLimits has none. It lists one state at least: StateLimits<0> does not compile.
  *
  * | Design | What the limits are |
  * | --- | --- |

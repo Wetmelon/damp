@@ -126,7 +126,8 @@ struct [[nodiscard]] SMCResult {
  * @brief A first-order sliding-mode law from the gains you pick, deployed at @p Ts
  *
  * There is no synthesis: SMC is tuned by choosing λ and k (SMCController says how). The design
- * checks them and deploys them at the loop's period, with the limits among the options.
+ * checks them and deploys them at the loop's period, with the limits among the options. The
+ * scalar follows Ts, so braced gains need no template argument.
  *
  * @code
  * constexpr double kTs = 1e-3;

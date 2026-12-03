@@ -36,9 +36,10 @@ namespace damp::design {
  * Not IntegralAction, which an LQ design takes: there the integrators themselves are the option, so
  * their tracking time is a field of it, and its `.limits` bound ξ ≈ ∫e dt, which a gain row turns
  * into u. A PID or a PR holds its memory as a term of the command, already in u's units, so a
- * clamp on it is in u's units too. A tracking time below 0 or not finite, or limits that are not a
- * box, are refused with DesignStatus::invalid_parameter, and on a PR limits that do not hold 0 too
- * (a resonant term has no constant part).
+ * clamp on it is in u's units too: design::pid and design::pr refuse an IntegralAction at compile
+ * time, with a message that names AntiWindup in its place. A tracking time below 0 or not finite,
+ * or limits that are not a box, are refused with DesignStatus::invalid_parameter, and on a PR
+ * limits that do not hold 0 too (a resonant term has no constant part).
  *
  * The same T_t governs the law's own clamp and a clamp after it, reported with back_calculate(u_sat,
  * u_ff), and holding suits both: a clamp is a clamp wherever it sits. An input from another source

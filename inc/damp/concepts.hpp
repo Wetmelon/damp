@@ -144,7 +144,10 @@ concept ReportsValidity = requires(const C& c) {
  *
  * Every spelling meets it: the runtime and a `constexpr` design's ::Tunable hold their limits too
  * (HoldsLimits), and its Law reads them as constants of the type. tests/test_contract.cpp checks
- * every SISO runtime against it, and lists each gap a law still has.
+ * every SISO runtime against it, and lists each gap a law still has. Two runtimes are outside it,
+ * checked there on the parts they have: ExtremumSeekingController, an optimizer with no reference,
+ * tracks with track(u), and RepetitiveController, an add-on clamped with the law it adds to, holds
+ * no limits.
  */
 template<typename C, typename T>
 concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> && ReportsCommand<C, T> && ReportsValidity<C>;

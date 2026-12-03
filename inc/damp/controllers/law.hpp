@@ -27,19 +27,24 @@ namespace damp {
  * - `Law<kRes, T>`, the default: the structure is the design's (which terms exist, the sizes,
  *   which entries of each matrix are exactly 0, which limits it gives), and the values, the gains
  *   and the limits, are constants of the type, in flash and folded into the tick: no RAM for them,
- *   and no set_gains or set_limits. A term or a limit the design does not have costs no code. For
+ *   and no set_gains or set_limits. A term or a limit the design does not have costs no code and
+ *   no RAM. For
  *   deploying a fixed design; where flash has wait states and no cache, keep the tick in RAM or
  *   tightly coupled memory.
  * - `Law<kRes, T>::Tunable`: the same structure with the values members, which set_gains and
  *   set_limits retune at run time within that structure, refusing (false, nothing changed) a gain
- *   that needs a term or a nonzero, or a limit, the design does not have. For gains or limits that
- *   move at run time.
+ *   that needs a term or a nonzero, or a limit, the design does not have. A limit the design left
+ *   out reads back unbounded from limits(), and set_limits takes it unbounded again. For gains or
+ *   limits that move at run time.
  * - `Law<kRes, T>::Dense`: the family's runtime class on dense members, which any design of the
  *   same shape fits: a retune that changes the structure (a PI becoming a PID, a new nonzero in
- *   K), a member a redesign assigns, `Law<kRes, T>::Dense law{kRes.as<T>()};`.
+ *   K, a limit the design left out), a member a redesign assigns, `Law<kRes, T>::Dense
+ *   law{kRes.as<T>()};`.
  *
  * Nothing is assigned to the Law or to its ::Tunable: assigning is a compile error that names
- * set_gains and ::Dense.
+ * set_gains and ::Dense. Their design is checked where they are declared, a failed one a compile
+ * error, so their valid() is true with no flag and no branch in the tick. An MPC on the measured
+ * state and an MHE are the exceptions: their Law is their runtime, which keeps the flag.
  *
  * Every product with a matrix of a `constexpr` design's Law or ::Tunable goes through one masked
  * product (controllers/detail/masked_gains.hpp: sparse_mul), expanded at compile time over the

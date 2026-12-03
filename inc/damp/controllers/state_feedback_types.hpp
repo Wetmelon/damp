@@ -154,7 +154,8 @@ struct Integrators {
  *
  * The weights Q, R and N, in the plant's own time domain: a cost integral on a continuous plant
  * (with a Ts argument it is discretized exactly), per step on a discrete one. Braces size it from
- * the call: `{.Q = Q, .R = R}`. Named, it takes its sizes from its fields, as inline:
+ * the call: `{.Q = Q, .R = R}`, a 1 × 1 weight there a bare scalar or braced (`.R = 0.5` or
+ * `.R = {0.5}` for one input). Named, it takes its sizes from its fields, as inline:
  * `LQRWeights{.Q = diag(1.0, 0.1), .R = 0.5}` is LQRWeights<2, 1>, a scalar one input's weight
  * (or one state's, `.Q = 1.0`), and NU is 1 unless a field says otherwise. Q gives the scalar,
  * double for an integer. Integral action brings its own cost:
@@ -345,8 +346,10 @@ template<typename Terms, typename... Opts>
  *
  * The law holds its integrators against the clamp of the InputLimits (and of an InputRateLimits),
  * with no back_calculate. limits is on ξ itself, in the units of ∫e dt (the error's times seconds):
- * through the gain, ξ moves input j by K(j, NX + i)·ξᵢ. The runtime moves it at run time with
- * set_limits (StateFeedbackLimits::integral), and refuses it as it refuses the InputLimits.
+ * through the gain, ξ moves input j by K(j, NX + i)·ξᵢ. The design refuses limits that are not a
+ * box (an end NaN or ±Inf, or a lower end above its upper one) with DesignStatus::invalid_parameter.
+ * The runtime moves them at run time with set_limits (StateFeedbackLimits::integral), and refuses
+ * them as it refuses the InputLimits.
  *
  * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the default, an
  * integrator holds where integrating its error would push a clamped input further (conditional
@@ -371,7 +374,9 @@ template<typename Terms, typename... Opts>
  * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a
  * member of the result, and the runtime reads it with `law.tracking_time()` and takes a new one with
  * the redesign set_gains(res) installs; one that is negative or not finite is refused, by the design
- * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed.
+ * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed. A tracking time
+ * above 0 on a gain whose (∂u/∂ξ)⁺ cannot be formed (its SVD does not converge) is refused with
+ * DesignStatus::not_converged.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration

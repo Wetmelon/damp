@@ -9,17 +9,25 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
+- `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
+
 ### Changed
 
 - The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
 - `make` names, on its last lines, each check that passed without running because its tool is missing (clang++ 19+, `arm-none-eabi-g++`, an AVX2 and FMA CPU), and the option-table check fails on a design list it can't read instead of leaving it out.
-### Added
-
-- A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
+- The README and the guide deploy a `constexpr` design as `Law<kRes, float>`, `::Tunable` or `::Dense`, and a design made at start-up as its runtime, `LQR law{res.as<float>()}`.
+- `docs/known_limitations.md` gives the constexpr budget each kind of design needs, measured on g++ and clang: every example fits both compilers' defaults, and an `InvariantSet` MPC needs 185 M g++ operations.
+- `docs/design_calls.md` is down to the rules every design call shares, the option matrices and one line per design: each design's inputs, refusals and runtime are in its header's Doxygen, which now holds what only the page said.
+- `AGENTS.md` is a page of rules and links again: the API narrative it held (design calls, delays, ticks, limits, errors, the `Law` spellings) is `docs/architecture.md`, linked from it and from the guide.
+- The guide and `docs/known_limitations.md` split their long paragraphs and table cells into bullets, one claim each, and each gives delays a section of its own.
 
 ### Fixed
 
 - A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries, `.B = {{0}, {200}}` beside a double A and a float `.Ts` deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
+- Docs that disagreed with 0.4: a filter's innovation and a reading that is not finite, `design::mpc`'s weights scaled by its limits' ranges (#255), stale `lqr(…)` cites, dead `foc_switching` links, and two Doxygen blocks that documented nothing, which `doxygen-style-check` now catches.
 
 ## [0.4.0] — 2026-12-01
 

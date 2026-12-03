@@ -38,6 +38,10 @@
  * design::PIDGains, as MATLAB®'s pid object is continuous, and @c c2d deploys them. Frequency aliases
  * (@c bode, @c nyquist, @c sigma, @c rlocus, …) skip contour poles honestly (shorter
  * grids) via @c analysis::.
+ *
+ * No alias maps onto design::pr, the lead-lag designs, design::repetitive, design::smc,
+ * design::stsmc, design::adrc, design::esc, design::smith_predictor, design::steady_state_target,
+ * design::mpc, design::observer, design::mhe or design::eso: those are called by their own names.
  */
 
 #include <cstddef>
@@ -976,8 +980,9 @@ template<size_t NX, size_t NU, typename T = double>
  * @brief Robust multi-input pole placement (MATLAB®'s place)
  *
  * Forwards to the placement kernel, design::detail::place: Kautsky–Nichols–Van Dooren robust eigenvalue assignment,
- * spending the multi-input freedom to minimize eigenvector conditioning. The
- * eigenvalues are read as continuous, as for acker.
+ * spending the multi-input freedom to minimize eigenvector conditioning. design::state_feedback's
+ * Poles{…} and design::observer's poles go through the same kernel. The eigenvalues are read as
+ * continuous, as for acker.
  *
  * @param A State matrix
  * @param B Input matrix

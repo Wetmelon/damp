@@ -5,11 +5,10 @@
 
 /**
  * @file foc_controller.hpp
- * @brief PMSM FOC current-loop setup (host teaching; prefer foc_switching for DiD)
+ * @brief PMSM FOC current-loop setup (host teaching)
  *
  * Shared nameplate + current-loop designs used by foc_sil (PI vs I-P plots)
- * and foc_sketch (thin smoke). Not the product Design-Is-Deploy path —
- * see motor/foc_switching/.
+ * and foc_sketch (thin smoke).
  */
 
 #pragma once

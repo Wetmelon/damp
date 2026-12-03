@@ -416,14 +416,6 @@ public:
         : integrator_(damp::move(integrator)), opts_(opts) {}
 
     /**
-     * @brief Solve dx/dt = f(t, x) over [t0, tf] with adaptive stepping
-     *
-     * @param f      Right-hand side callable: f(t, x) -> ColVec<NX,T>
-     * @param x0     Initial state
-     * @param t_span Pair {t0, tf}
-     * @return SolveResult with full time/state history
-     */
-    /**
      * @brief Whether the options can drive a solve: tolerances, first and min step finite and ≥ 0, max
      *        step, safety and the step factors finite and > 0. solve() fails on any other.
      */
@@ -437,6 +429,14 @@ public:
             && damp::finite_positive(opts_.safety) && damp::finite_positive(opts_.min_factor) && damp::finite_positive(opts_.max_factor);
     }
 
+    /**
+     * @brief Solve dx/dt = f(t, x) over [t0, tf] with adaptive stepping
+     *
+     * @param f      Right-hand side callable: f(t, x) -> ColVec<NX,T>
+     * @param x0     Initial state
+     * @param t_span Pair {t0, tf}
+     * @return SolveResult with full time/state history
+     */
     template<typename F>
     SolveResult<NX, T> solve(const F& f, const ColVec<NX, T>& x0, const damp::pair<T, T>& t_span) const {
         if constexpr (requires { integrator_.reset(); }) {

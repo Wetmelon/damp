@@ -237,7 +237,7 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  *
  * Only plant orders NX = 1 and NX = 2 are supported (same surface as typical
  * linear ADRC toolboxes / MATLAB® discrete ADRC). Higher-order ADRC is out of
- * scope.
+ * scope. The scalar follows Ts, so braced gains need no template argument.
  *
  * @code
  * constexpr double kTs = 1e-3;

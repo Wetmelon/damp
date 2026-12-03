@@ -10,6 +10,7 @@ Fails (exit 1) if any of the following appear in inc/damp/**/*.hpp:
   - LaTeX @f$ / @f[ on one-line API tags (@brief / @param / @return /
     @retval / @tparam) or on ///< member one-liners — use Unicode there;
     LaTeX is fine in the detailed description body
+  - a /** doc block right after another: the first documents nothing
 
 Also requires every header to contain exactly one @file tag.
 
@@ -51,6 +52,7 @@ BOLD = re.compile(r"(?<!/)\*\*(?!\*)([^*\n]+)\*\*")
 ONE_LINE_TAG = re.compile(r"@(?:brief|param|return|retval|tparam)\b")
 MEMBER_ONE_LINE = re.compile(r"///(?:/)?<")  # ///< or ////<
 LATEX_INLINE = re.compile(r"@f[\$\[]")
+DOC_OPEN = re.compile(r"^\s*/\*\*(?![<*])")
 
 # Math-symbol shapes (no spaces, no sentence punctuation):
 #   v, x, A, R0, x1, i_q, v_d, ω (single Greek)
@@ -123,10 +125,18 @@ def check_file(path: Path) -> list[str]:
         issues.append(f"{rel}: multiple @file tags ({n_file})")
 
     in_block = False
+    in_doc = False  # inside a /** block that is not @file's
+    after_doc = False  # the line before closed one
     for i, line in enumerate(text.splitlines(), 1):
         if not in_block and LEADING_TRIPLE.match(line):
             issues.append(f"{rel}:{i}: use a /** @brief … */ block, not a leading /// doc (///< is for members)")
+        opens_doc = not in_block and bool(DOC_OPEN.match(line))
+        if opens_doc and after_doc:
+            issues.append(f"{rel}:{i - 1}: a doc block right before another documents nothing: move it to its declaration")
+        in_doc = (in_doc or opens_doc) and "@file" not in line
         in_block = block_open_after(line, in_block)
+        after_doc = in_doc and not in_block
+        in_doc = in_doc and in_block
         if BANG_MEMBER.search(line):
             issues.append(f"{rel}:{i}: use ///< not //! < for member docs")
         if NOTE_EQUIV.search(line):

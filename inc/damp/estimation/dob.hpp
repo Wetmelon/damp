@@ -556,6 +556,8 @@ classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_
 /**
  * @brief design::classical_dob on a discrete nominal plant: its own Ts, and Q's poles at
  *        e^{−ω_q·Ts} as on the sampled form
+ *
+ * Refused as the sampled form is, and with invalid_sample_time for a plant that is not discrete.
  */
 template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const ClassicalDobSpec<T>& spec, const Opts&... opts) {

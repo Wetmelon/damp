@@ -53,8 +53,10 @@ namespace design {
  * leaves an offset; integral action (lqi, lqgi) or a disturbance model (oflqg, an offset-free
  * mpc, whose model's outputs are the held ones) removes it. An MPC's QP still weighs every output,
  * those it does not list toward C·x*. Beside a disturbance model it does not compile: the model's
- * .outputs are the held ones. Nor does a list longer than the plant's inputs, or TrackedOutputs{}
- * on a plant with more outputs than inputs: a steady state holds at most one output per input.
+ * .outputs are the held ones. Nor does it beside an IntegralAction, whose integrators hold r, nor a
+ * list longer than the plant's inputs, or TrackedOutputs{} on a plant with more outputs than
+ * inputs: a steady state holds at most one output per input. An index past the plant's outputs or
+ * listed twice is refused with DesignStatus::bad_weights.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
  *      input of state-space design (N_x, N_u)
@@ -92,7 +94,7 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
  * then the measured one's NM, as every law's target is: SteadyStateTarget::equilibrium(r, [d̂; d])
  * gives the (x_t, u_t) the law holds under that d.
  *
- * @tparam NX States of the filter's model before the disturbance (the plant)
+ * @tparam NX States of the filter's model before the disturbance (the plant, then the delay states of an InputDelay and an OutputDelay)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
  * @tparam NZ Controlled outputs (the listed measured outputs, or all of them)
  */
@@ -559,16 +561,24 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * its target unchanged and gives the target the law holds. The options that do not move the
  * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles, ObserverGain), the
  * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DisturbanceLimits, DemandLimit), a Handover, an
- * MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
- * its command, or its QP its plan, about the target.
+ * InnovationRecord, an MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
+ * its command, or its QP its plan, about the target. A disturbance model needs no filter here; a
+ * law needs one beside it.
  *
  * Refused with DesignStatus::singular when NZ = NU and the steady state is not unique, or
- * NZ < NU and no steady state holds every r (the system is rank deficient); with
+ * NZ < NU and no steady state holds every r (the system is rank deficient); with not_converged
+ * when the minimum-norm solve (NZ < NU) does not converge; with
  * DesignStatus::bad_weights for a controlled or integrated output out of range or listed twice,
- * or a non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d. An option of
+ * or a non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d; and with
+ * invalid_sample_time for a continuous plant on this form. An option of
  * a kind given twice, a TrackedOutputs beside a disturbance model, an IntegralAction beside
- * either, or more held outputs than inputs does not compile, as in design::state_feedback and
- * design::mpc.
+ * either, more held outputs than inputs, or a delay on this form does not compile, as in
+ * design::state_feedback and design::mpc.
+ *
+ * @code
+ * constexpr auto tgt = design::steady_state_target(kPlantD, design::InputDisturbance{});
+ * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
+ * @endcode
  *
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
@@ -600,6 +610,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * A MeasuredDisturbance's B_d is continuous, ZOH'd with the plant (d held over the period). It
  * enters the plant's states, none of an InputDelay's delay states, and an OutputDelay's as the
  * plant moved under it until each reading was taken: the channel design::kalman's filter takes.
+ *
+ * Refused with DesignStatus::invalid_sample_time when @p sys is already discrete or @p Ts is not
+ * finite and positive, with not_converged for a model that overflows within one period, and
+ * otherwise as the discrete form.
  *
  * @param sys   Continuous plant (sys.Ts = 0)
  * @param Ts    Sampling time of the law [s]

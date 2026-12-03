@@ -185,7 +185,7 @@ struct PRGains {
  * or a resonance at or above Nyquist is refused with DesignStatus::invalid_parameter. Its length is
  * deduced from the list, `Harmonics{1, 5, 7}` (or `Harmonics{{1, 5, 7}}`, @ref orders in its braces).
  *
- * @tparam N The resonators: the orders listed (≥ 1)
+ * @tparam N The resonators: the orders listed (≥ 1: an empty list does not compile)
  */
 template<size_t N>
 struct Harmonics {
@@ -380,8 +380,8 @@ template<size_t NH, typename... Opts>
  *         time (0 without one); refused, with zero gains, with invalid_sample_time for a Ts that is
  *         not finite and positive, and with invalid_parameter for a gain out of its domain, a
  *         tracking time below 0 or not finite, an order of 0, orders listed twice or out of
- *         increasing order, a resonance at or above Nyquist π/Ts, a limit that is not a box, or
- *         resonant limits that do not hold 0
+ *         increasing order, a resonance at or above Nyquist π/Ts, a resonator coefficient that
+ *         overflows at Ts, a limit that is not a box, or resonant limits that do not hold 0
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
