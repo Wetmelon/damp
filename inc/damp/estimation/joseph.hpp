@@ -79,7 +79,8 @@ constexpr void joseph_row_residual(
  *        zeros and ones are known at compile time
  *
  * The sum of two positive semidefinite terms, not the shorter P − K H P, which can lose symmetry and
- * positive definiteness to rounding. S is solved by Cholesky. Only the entries of (I − K H) P that
+ * positive definiteness to rounding. S is solved by Cholesky, multiplying by its pivots' reciprocals
+ * (mat::detail::cholesky_solve_by_reciprocals). Only the entries of (I − K H) P that
  * the result reads are computed: its lower triangle, and past the diagonal the columns H reads. The
  * result is exactly symmetric.
  *
@@ -96,7 +97,7 @@ template<const auto& Pattern, size_t NX, size_t NY, typename T>
     static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NX, "H is NY × NX.");
     const Matrix<NY, NX, T> HP = H * P;
     const Matrix<NY, NY, T> S = times_transpose(HP, H) + R;
-    const auto              K_opt = mat::cholesky_solve(S, HP);
+    const auto              K_opt = mat::detail::cholesky_solve_by_reciprocals(S, HP); // a gain applied once: no solve compounds the reciprocal's rounding
     if (!K_opt) {
         return false;
     }

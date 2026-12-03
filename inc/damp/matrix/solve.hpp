@@ -51,7 +51,7 @@ template<typename M, typename Fill>
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
-    ColVec<N, T> x;
+    ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
 
     for (size_t i = 0; i < N; ++i) {
         T sum = b(i);
@@ -75,7 +75,7 @@ constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> backward_substitute_transpose(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
-    ColVec<N, T> x;
+    ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
 
     for (size_t i = N; i-- > 0;) {
         T sum = b(i);
@@ -89,94 +89,173 @@ constexpr ColVec<N, T> backward_substitute_transpose(const Matrix<N, N, T>& L, c
     return x;
 }
 
+namespace detail {
+
+/** @brief Whether every diagonal entry of a triangular factor @p D is finite and nonzero: the pivots a substitution divides by. */
+template<size_t N, typename Tri>
+[[nodiscard]] constexpr bool usable_pivots(const Tri& D) {
+    for (size_t i = 0; i < N; ++i) {
+        if (!is_finite_entry(D(i, i)) || !(damp::abs(D(i, i)) > 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @brief X with L X = B by forward substitution, built in its optional: one variable and one return, for pivots already accepted. */
+template<size_t N, size_t M, typename VT, typename Tri, typename Rhs>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> forward_solved(const Tri& L, const Rhs& B) {
+    damp::optional<Matrix<N, M, VT>> out{damp::in_place, unfilled};
+    Matrix<N, M, VT>&                X = *out;
+    for (size_t col = 0; col < M; ++col) {
+        for (size_t i = 0; i < N; ++i) {
+            VT sum = B(i, col);
+            for (size_t j = 0; j < i; ++j) {
+                sum -= L(i, j) * X(j, col);
+            }
+            X(i, col) = sum / L(i, i);
+        }
+    }
+    return out;
+}
+
+/** @brief X with U X = B by backward substitution, built in its optional, for pivots already accepted. */
+template<size_t N, size_t M, typename VT, typename Tri, typename Rhs>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> backward_solved(const Tri& U, const Rhs& B) {
+    damp::optional<Matrix<N, M, VT>> out{damp::in_place, unfilled};
+    Matrix<N, M, VT>&                X = *out;
+    for (size_t col = 0; col < M; ++col) {
+        for (size_t i = N; i-- > 0;) {
+            VT sum = B(i, col);
+            for (size_t j = i + 1; j < N; ++j) {
+                sum -= U(i, j) * X(j, col);
+            }
+            X(i, col) = sum / U(i, i);
+        }
+    }
+    return out;
+}
+
+/** @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional. */
+template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_swept(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B) {
+    damp::optional<Matrix<N, M, T>> out{damp::in_place, unfilled};
+    Matrix<N, M, T>&                X = *out;
+    for (size_t col = 0; col < M; ++col) { // L Y = B, Y into X
+        for (size_t i = 0; i < N; ++i) {
+            T sum = B(i, col);
+            for (size_t j = 0; j < i; ++j) {
+                sum -= L(i, j) * X(j, col);
+            }
+            if constexpr (Reciprocals) {
+                X(i, col) = sum * inv[i];
+            } else {
+                X(i, col) = sum / L(i, i);
+            }
+        }
+    }
+    for (size_t col = 0; col < M; ++col) { // Lᴴ X = Y, in place
+        for (size_t i = N; i-- > 0;) {
+            T sum = X(i, col);
+            for (size_t j = i + 1; j < N; ++j) {
+                sum -= damp::conj(L(j, i)) * X(j, col);
+            }
+            if constexpr (Reciprocals) {
+                X(i, col) = sum * inv[i];
+            } else {
+                X(i, col) = sum / damp::conj(L(i, i));
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief cholesky_solve() for a tick: the sweeps multiply by the pivots' reciprocals, taken once
+ *        with the factor, instead of dividing twice per entry of X
+ *
+ * N(N+1)/2 divisions in all, those of the factor itself, against N(N−1)/2 + 2·N·M: 6 against 93
+ * for a Kalman gain of 15 states on 3 readings. The reciprocal rounds once more than a division,
+ * and a solve on the result compounds it: on a design (an MPC's closed form against its QP), it
+ * took the gap between two computations of one law from 10 to 164 ulps, past the Hessian's
+ * condition. A tick that solves once for a gain it applies (detail::joseph_update) does not
+ * compound it, and trades each of those divisions for a multiply.
+ */
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_solve_by_reciprocals(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    Matrix<N, N, T>                  L{unfilled}; // its strict upper triangle is neither written nor read
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (!cholesky_lower<true>(A, L, inv)) {
+        return damp::nullopt;
+    }
+    return cholesky_swept<true>(L, inv, B);
+}
+
+} // namespace detail
+
 /**
  * @brief Solve lower-triangular system LX = B via forward substitution
  *
- * Requires nonsingular lower-triangular @p L. Returns damp::nullopt if any
- * diagonal entry is exactly zero or is not finite (tested on its bits, which
- * -ffinite-math-only cannot fold away).
+ * Requires nonsingular lower-triangular @p L. Returns damp::nullopt if any diagonal entry is
+ * exactly zero or is not finite (tested on its bits, which -ffinite-math-only cannot fold away).
+ * The result is built in its optional, with no zero-fill.
+ *
+ * Each entry is divided by its pivot, not multiplied by the pivot's reciprocal as
+ * cholesky_solve() does: x·(1/d) rounds twice, and the back substitutions of an LU solve
+ * compound it, as in expm()'s Padé solve in float, where it took sinh and cosh past the double
+ * angle's error. A Cholesky factor's pivots are square roots, whose reciprocals the solve reads
+ * N·M times on a tick.
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>& B) {
     using VT = damp::remove_const_t<T>;
-    using Result = Matrix<N, M, VT>;
-
-    for (size_t i = 0; i < N; ++i) {
-        if (!detail::is_finite_entry(L(i, i)) || !(damp::abs(L(i, i)) > 0)) {
-            return damp::nullopt;
-        }
+    if (!detail::usable_pivots<N>(L)) {
+        return damp::nullopt;
     }
-    return detail::built_in_place<Result>([&](Result& X) {
-        for (size_t col = 0; col < M; ++col) {
-            for (size_t i = 0; i < N; ++i) {
-                VT sum = B(i, col);
-                for (size_t j = 0; j < i; ++j) {
-                    sum -= L(i, j) * X(j, col);
-                }
-                X(i, col) = sum / L(i, i);
-            }
-        }
-    });
+    return detail::forward_solved<N, M, VT>(L, B);
 }
 
 /**
  * @brief Solve upper-triangular system UX = B via backward substitution
  *
- * Returns damp::nullopt if any diagonal entry is exactly zero or is not finite
- * (tested on its bits, which -ffinite-math-only cannot fold away).
+ * Returns damp::nullopt if any diagonal entry is exactly zero or is not finite (tested on its
+ * bits, which -ffinite-math-only cannot fold away). The result is built in its optional, with no
+ * zero-fill; each entry is divided by its pivot, as in solve() on a LowerTriangle.
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const UpperTriangle<N, T>& U, const Matrix<N, M, damp::remove_const_t<T>>& B) {
     using VT = damp::remove_const_t<T>;
-    using Result = Matrix<N, M, VT>;
-
-    for (size_t i = 0; i < N; ++i) {
-        if (!detail::is_finite_entry(U(i, i)) || !(damp::abs(U(i, i)) > 0)) {
-            return damp::nullopt;
-        }
+    if (!detail::usable_pivots<N>(U)) {
+        return damp::nullopt;
     }
-    return detail::built_in_place<Result>([&](Result& X) {
-        for (size_t col = 0; col < M; ++col) {
-            for (size_t i = N; i-- > 0;) {
-                VT sum = B(i, col);
-                for (size_t j = i + 1; j < N; ++j) {
-                    sum -= U(i, j) * X(j, col);
-                }
-                X(i, col) = sum / U(i, i);
-            }
-        }
-    });
+    return detail::backward_solved<N, M, VT>(U, B);
 }
 
 /**
  * @brief Solve AX = B via Cholesky (A = LLᴴ)
  *
  * @p A must be Hermitian positive definite. Returns damp::nullopt if Cholesky
- * fails or a triangular solve hits a zero diagonal.
+ * fails (cholesky()'s test).
+ *
+ * L Y = B is swept into the result, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j): one
+ * N × M array, built in its optional, and no copy of L. Every pivot cholesky() accepts is
+ * positive and finite, so neither sweep tests it again. Each entry is divided by its pivot; a
+ * tick's gain multiplies by the pivots' reciprocals instead
+ * (detail::cholesky_solve_by_reciprocals(), which says what that costs a design).
  *
  * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
  * @see cholesky(), solve()
  */
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, T>> cholesky_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    auto Lopt = cholesky(A);
-    if (!Lopt) {
+    Matrix<N, N, T>                  L{detail::unfilled}; // its strict upper triangle is neither written nor read
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (!detail::cholesky_lower<false>(A, L, inv)) {
         return damp::nullopt;
     }
-
-    const auto& L = Lopt.value();
-
-    // Forward substitution: solve L * Y = B
-    auto Y_opt = solve(L.lower_triangle(), B);
-    if (!Y_opt) {
-        return damp::nullopt;
-    }
-
-    // Backward substitution: solve Lᴴ * X = Y
-    const auto Lh = L.conjugate_transpose();
-    return solve(Lh.upper_triangle(), Y_opt.value());
+    return detail::cholesky_swept<false>(L, inv, B);
 }
 
 /**
@@ -197,6 +276,16 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
         return damp::nullopt;
     }
     using Result = Matrix<N, M, T>;
+    // D's 2×2 blocks, each scaled by its off-diagonal once for every column.
+    damp::array<detail::LDLTBlock<T>, N> block{};
+    for (size_t i = 0; i + 1 < N;) {
+        if (f->e[i] != T{0}) {
+            block[i] = detail::LDLTBlock<T>::of(f->d[i], f->d[i + 1], f->e[i]);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
     return detail::built_in_place<Result>([&](Result& X) {
         for (size_t col = 0; col < M; ++col) {
             damp::array<T, N> y{};
@@ -206,10 +295,9 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
                     y[i] -= f->L(i, j) * y[j];
                 }
             }
-            size_t i = 0;
-            while (i < N) { // D z = y, block by block
+            for (size_t i = 0; i < N;) { // D z = y, block by block
                 if (i + 1 < N && f->e[i] != T{0}) {
-                    detail::LDLTBlock<T>::of(f->d[i], f->d[i + 1], f->e[i]).solve(y[i], y[i + 1]);
+                    block[i].solve(y[i], y[i + 1]);
                     i += 2;
                 } else {
                     y[i] = y[i] / f->d[i];
@@ -248,7 +336,7 @@ constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, con
     const auto& piv = damp::get<2>(lu);
 
     // Apply row permutation to B
-    Matrix<N, M, T> B_perm;
+    Matrix<N, M, T> B_perm{detail::unfilled}; // every entry written
     for (size_t r = 0; r < N; ++r) {
         for (size_t c = 0; c < M; ++c) {
             B_perm(r, c) = B(piv[r], c);

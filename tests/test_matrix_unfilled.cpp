@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <type_traits>
 
 #include "damp/math/complex.hpp"
 #include "damp/matrix/colvec.hpp"
@@ -244,6 +245,60 @@ TEST_SUITE("Matrix without a zero-fill") {
             const auto x = mat::cholesky_solve(spd, b);
             return x.has_value() ? wrong_entries(spd * (*x), [&](size_t i, size_t j) { return b(i, j); }) : size_t{1};
         }) == 0);
+    }
+
+    TEST_CASE_TEMPLATE("a Cholesky factor and the vector substitutions are whole on a dirty stack", T, float, double) {
+        //! The factor and the substitutions' results are built unfilled: the strict upper triangle of
+        //! L is written as zeros, and every entry of x before it is read.
+        Matrix<kBig, kBig, T> spd = wiggly<kBig, kBig, T>(0.3) * wiggly<kBig, kBig, T>(0.3).transpose();
+        for (size_t i = 0; i < kBig; ++i) {
+            spd(i, i) += static_cast<T>(kBig);
+        }
+        const auto b = ColVec<kBig, T>(wiggly<kBig, 1, T>(0.5));
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) {
+            const auto l = mat::cholesky(spd);
+            if (!l.has_value()) {
+                return size_t{1};
+            }
+            size_t upper = 0;
+            for (size_t i = 0; i < kBig; ++i) {
+                for (size_t j = i + 1; j < kBig; ++j) {
+                    upper += ((*l)(i, j) != T{0}) ? 1U : 0U;
+                }
+            }
+            return upper + wrong_entries((*l) * l->transpose(), [&](size_t i, size_t j) { return spd(i, j); });
+        }) == 0);
+        const auto l = mat::cholesky(spd);
+        REQUIRE(l.has_value());
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) {
+            const ColVec<kBig, T> y = mat::forward_substitute(*l, b);
+            return wrong_entries((*l) * y, [&](size_t i, size_t) { return b(i); });
+        }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) {
+            const ColVec<kBig, T> x = mat::backward_substitute_transpose(*l, b);
+            return wrong_entries(l->transpose() * x, [&](size_t i, size_t) { return b(i); });
+        }) == 0);
+    }
+
+    TEST_CASE_TEMPLATE("vector results keep their type and are whole on a dirty stack", T, float, double) {
+        //! A ColVec or RowVec result is built in its own storage, at constant indices up to 16 entries
+        //! and in a loop past them.
+        const auto x3 = ColVec<3, T>(wiggly<3, 1, T>(0.2));
+        const auto y3 = ColVec<3, T>(wiggly<3, 1, T>(0.7));
+        const auto x = ColVec<kBig * 2, T>(wiggly<kBig * 2, 1, T>(0.2));
+        const auto y = ColVec<kBig * 2, T>(wiggly<kBig * 2, 1, T>(0.7));
+        const auto r = RowVec<kBig * 2, T>(wiggly<1, kBig * 2, T>(0.4));
+        const T    s = static_cast<T>(-1.5);
+        static_assert(std::is_same_v<decltype(x3 + y3), ColVec<3, T>> && std::is_same_v<decltype(x * s), ColVec<kBig * 2, T>>);
+        static_assert(std::is_same_v<decltype(-r), RowVec<kBig * 2, T>> && std::is_same_v<decltype(s - r), RowVec<kBig * 2, T>>);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(x3 + y3, [&](size_t i, size_t) { return x3(i) + y3(i); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(x3 * s, [&](size_t i, size_t) { return x3(i) * s; }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(x - y, [&](size_t i, size_t) { return x(i) - y(i); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(x * s, [&](size_t i, size_t) { return x(i) * s; }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(x / s, [&](size_t i, size_t) { return x(i) / s; }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(-r, [&](size_t, size_t j) { return -r(j); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(s - r, [&](size_t, size_t j) { return s - r(j); }); }) == 0);
+        CHECK(on_dirty_stack([&]() __attribute__((noinline)) { return wrong_entries(r + s, [&](size_t, size_t j) { return r(j) + s; }); }) == 0);
     }
 
     TEST_CASE("a triangular solve refuses a zero anywhere on the diagonal") {

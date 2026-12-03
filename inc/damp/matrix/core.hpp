@@ -159,7 +159,8 @@ template<typename T, typename Src>
  * NaN or ±Inf entry gives a NaN or +Inf norm, as a plain sum of squares would and as LAPACK's
  * xNRM2 has since 3.10. damp::max drops a NaN against the running maximum, so without the
  * test an all-NaN vector, or a NaN among zeros, read as norm 0 and passed every ‖r‖ ≤ tol
- * certificate.
+ * certificate. The first pass gathers the test over every magnitude and branches once after it;
+ * only a vector that fails it is walked again, for its first magnitude that is not finite.
  *
  * @see "A portable Fortran program to find the Euclidean norm of a vector" (Blue, 1978), ACM TOMS 4(1)
  * @see "Algorithm 978: Safe Scaling in the Level 1 BLAS" (Anderson, 2017), ACM TOMS 44(1)
@@ -170,13 +171,20 @@ template<typename T, typename Src>
  */
 template<typename R, typename Mag>
 [[nodiscard]] constexpr R scaled_norm2(size_t n, Mag mag) {
-    R amax = R{0};
+    R    amax = R{0};
+    bool finite = true;
     for (size_t k = 0; k < n; ++k) {
         const R a = mag(k);
-        if (!damp::isfinite(a)) {
-            return a;
-        }
+        finite = damp::isfinite(a) && finite; // the test on every entry, and no branch on it
         amax = damp::max(amax, a);
+    }
+    if (!finite) {
+        for (size_t k = 0; k < n; ++k) {
+            const R a = mag(k);
+            if (!damp::isfinite(a)) {
+                return a;
+            }
+        }
     }
     if (!(amax > R{0})) {
         return R{0};
@@ -190,6 +198,81 @@ template<typename R, typename Mag>
     }
     return d * damp::sqrt(ssq);
 }
+
+/**
+ * @brief Whether √@p ssq of a plain sum of squares is the norm to rounding: @p ssq finite and at
+ *        least min/ε, by one test on its bits
+ *
+ * A square that overflowed makes the sum infinite, and a NaN entry makes it NaN; the sum of
+ * non-negative terms never passes the largest of them on the way, so a finite sum had no square
+ * overflow. Below min/ε (9.9e-32 in float) a square that flushed to zero or went subnormal could
+ * be a part of the sum larger than its rounding. Inside the range, each square below min is less
+ * than ε of the sum, so the squares that lost precision change it by no more than the n·ε its
+ * additions round to. The test is an unsigned range check on the bit pattern: non-negative floats
+ * order as their bits do, and NaN's bits lie past +Inf's. The bits pass through opaque_bits, so
+ * -ffinite-math-only cannot fold the test to "in range".
+ */
+template<typename R>
+[[nodiscard]] constexpr bool plain_sum_of_squares(R ssq) {
+    constexpr R least = damp::numeric_limits<R>::min() / damp::numeric_limits<R>::epsilon();
+    if constexpr (damp::is_same_v<R, float>) {
+        constexpr uint32_t lo = damp::bit_cast<uint32_t>(least);
+        constexpr uint32_t inf = 0x7f800000u;
+        return (opaque_bits(damp::bit_cast<uint32_t>(ssq) & 0x7fffffffu) - lo) < (inf - lo);
+    } else if constexpr (damp::is_same_v<R, double>) {
+        constexpr uint64_t lo = damp::bit_cast<uint64_t>(least);
+        constexpr uint64_t inf = 0x7ff0000000000000ull;
+        return (opaque_bits(damp::bit_cast<uint64_t>(ssq) & 0x7fffffffffffffffull) - lo) < (inf - lo);
+    } else {
+        return damp::isfinite(ssq) && (ssq >= least);
+    }
+}
+
+/**
+ * @brief Euclidean norm of n magnitudes mag(0) … mag(n−1): √(Σ mag(k)²) in one pass when that sum
+ *        is in range (plain_sum_of_squares), scaled_norm2 otherwise
+ *
+ * The sum is one chain of multiply-adds and one test on its bits, then a square root: no branch per
+ * entry and no division. Anything else, an entry that is NaN or ±Inf, a square that overflows or a
+ * sum so small that its squares lost precision, takes scaled_norm2's two passes, so a NaN or ±Inf
+ * entry gives the norm it always did and normal input differs from scaled_norm2 by rounding only.
+ *
+ * @param n    Number of magnitudes
+ * @param mag  Callable size_t → R returning |x_k| (≥ 0, or NaN / +Inf for a non-finite x_k)
+ * @return √(Σ mag(k)²), or the first magnitude that is not finite
+ */
+template<typename R, typename Mag>
+[[nodiscard]] constexpr R norm2(size_t n, Mag mag) {
+    R ssq{0};
+    for (size_t k = 0; k < n; ++k) {
+        const R a = mag(k);
+        ssq += a * a;
+    }
+    if (plain_sum_of_squares(ssq)) {
+        return damp::sqrt(ssq);
+    }
+    return scaled_norm2<R>(n, mag);
+}
+
+/** @brief |x[k]|, the magnitudes of a real array, for norm2 and scaled_norm2. */
+template<typename R>
+struct EntryMagnitudes {
+    const R* x{}; ///< The first entry
+
+    [[nodiscard]] constexpr R operator()(size_t k) const { return damp::abs(x[k]); }
+};
+
+/** @brief |re z₀|, |im z₀|, |re z₁|, …: the magnitudes of a complex array's parts, for norm2 and scaled_norm2. */
+template<typename C>
+struct PartMagnitudes {
+    const C* z{}; ///< The first entry
+
+    /** @brief Over the parts: |z| = hypot(re, im) reads (NaN, 0) as 0. */
+    [[nodiscard]] constexpr auto operator()(size_t k) const {
+        const C& v = z[k / 2];
+        return damp::abs((k % 2 == 0) ? v.real() : v.imag());
+    }
+};
 
 /** @brief e with |x| = 2^e·f, f ∈ [1, 2); 0 for x = 0 or non-finite x. */
 template<typename T>
@@ -358,24 +441,30 @@ protected:
      * @brief Elements with no values yet: every entry must be written before it is read. Not constexpr,
      * so constant evaluation cannot reach it and GCC does not fold away the constructor that calls it
      * (on ARM a constructor returns `this`, and an empty one warns "value computed is not used").
-     *
-     * An array small enough to come back in registers would be read by the return itself, so it gets
-     * zeros: the compiler removes that small a fill anyway. A larger one is built in the caller's storage.
+     * Built in the caller's storage.
      */
     [[nodiscard]] static damp::array<T, Rows * Cols> unset_elements() {
         damp::array<T, Rows * Cols> out; // NOLINT(cppcoreguidelines-pro-type-member-init): see detail::Unfilled
-        if constexpr (sizeof(damp::array<T, Rows * Cols>) <= detail::kReturnedInRegistersBytes) {
-            out = {};
-        }
-        return out; // one variable at function scope: GCC before 14 elides no other
+        return out;                      // one variable at function scope: GCC before 14 elides no other
     }
 
-    /** @brief What a matrix about to be overwritten starts from: zeros under constant evaluation, else nothing. */
+    /**
+     * @brief What a matrix about to be overwritten starts from: zeros under constant evaluation, else nothing
+     *
+     * An array small enough to come back in registers would be read by the return itself, so it gets
+     * zeros, here and not in unset_elements(): a constant fill every compiler removes once the entries
+     * are written, with no call to a constructor it may leave out of line (GCC -Os did, with a memset
+     * of 16 bytes in it).
+     */
     [[nodiscard]] static constexpr damp::array<T, Rows * Cols> seed_elements() {
-        if (damp::is_constant_evaluated()) {
+        if constexpr (sizeof(damp::array<T, Rows * Cols>) <= detail::kReturnedInRegistersBytes) {
             return {};
+        } else {
+            if (damp::is_constant_evaluated()) {
+                return {};
+            }
+            return unset_elements();
         }
-        return unset_elements();
     }
 
 public:
@@ -976,24 +1065,22 @@ public:
      * a measure of overall magnitude, analogous to the Euclidean norm but
      * applied to all entries.
      *
-     * Always returns a real value, even for complex-valued matrices. Entries are
-     * divided by the largest magnitude before squaring (detail::scaled_norm2), so
-     * no square overflows or underflows, under -ffast-math as well; the result
-     * overflows only when the norm itself exceeds the largest finite value. A NaN
-     * or ±Inf entry (in either part of a complex one) gives a norm that is not
-     * finite, so a residual certificate cannot read an all-NaN residual as 0.
+     * Always returns a real value, even for complex-valued matrices. The plain sum
+     * of squares is taken in one pass when it is in range, finite and above the
+     * squares' underflow, and otherwise the entries are divided by the largest
+     * magnitude before squaring (detail::norm2, detail::scaled_norm2), so no square
+     * overflows or underflows, under -ffast-math as well; the result overflows only
+     * when the norm itself exceeds the largest finite value. A NaN or ±Inf entry (in
+     * either part of a complex one) gives a norm that is not finite, so a residual
+     * certificate cannot read an all-NaN residual as 0.
      *
      * @return Frobenius norm (real scalar)
      */
     [[nodiscard]] constexpr scalar_type_t<T> norm() const {
         if constexpr (is_complex_v<T>) {
-            // Over the real and imaginary parts: |z| = hypot(re, im) reads (NaN, 0) as 0.
-            return detail::scaled_norm2<scalar_type_t<T>>(2 * Rows * Cols, [&](size_t k) {
-                const T& z = data_[k / 2];
-                return damp::abs((k % 2 == 0) ? z.real() : z.imag());
-            });
+            return detail::norm2<scalar_type_t<T>>(2 * Rows * Cols, detail::PartMagnitudes<T>{data_.data()});
         } else {
-            return detail::scaled_norm2<scalar_type_t<T>>(Rows * Cols, [&](size_t k) { return damp::abs(data_[k]); });
+            return detail::norm2<T>(Rows * Cols, detail::EntryMagnitudes<T>{data_.data()});
         }
     }
 
@@ -1228,6 +1315,46 @@ template<typename A>
 inline constexpr bool keeps_operand_type = !damp::is_same_v<A, Matrix<A::rows(), A::cols(), typename A::value_type>>
                                         && damp::is_base_of_v<Matrix<A::rows(), A::cols(), typename A::value_type>, A>
                                         && damp::is_constructible_v<A, Matrix<A::rows(), A::cols(), typename A::value_type>>;
+
+/** @brief Every entry of the shape reads one scalar: the second operand of an element-wise operation with a scalar. */
+template<typename T>
+struct Broadcast {
+    T value{}; ///< The scalar
+
+    [[nodiscard]] constexpr T operator()(size_t /*row*/, size_t /*col*/) const { return value; }
+};
+
+/**
+ * @brief out(r, c) = op(a(r, c), b(r, c)) into a new @p Result (zip_entries), built in its own
+ *        storage: one variable of the return type and one return, so nothing is copied out
+ */
+template<typename Result, typename A, typename B, typename Op>
+[[nodiscard]] constexpr Result zipped(const A& a, const B& b, Op op) {
+    Result result{unfilled};
+    zip_entries<Result::rows(), Result::cols()>(result, a, b, op);
+    return result;
+}
+
+/**
+ * @brief op over the entries of @p a and @p b, elements @p T: of @p a's own type when it keeps it
+ *        and @p MayKeep (a sum of two operands of one type, a negation, a scalar's operation), else
+ *        a Matrix
+ *
+ * A ColVec or a RowVec is built in its own storage (zipped), so nothing is copied out of a Matrix
+ * into it. A type that keeps its own but has no unfilled constructor (Quaternion) is converted
+ * from the Matrix.
+ */
+template<typename T, bool MayKeep, typename A, typename B, typename Op>
+[[nodiscard]] constexpr auto entrywise(const A& a, const B& b, Op op) {
+    using M = Matrix<A::rows(), A::cols(), T>;
+    if constexpr (MayKeep && keeps_operand_type<A> && damp::is_constructible_v<A, const Unfilled&>) {
+        return zipped<A>(a, b, op);
+    } else if constexpr (MayKeep && keeps_operand_type<A>) {
+        return A(zipped<M>(a, b, op));
+    } else {
+        return zipped<M>(a, b, op);
+    }
+}
 } // namespace detail
 
 /**
@@ -1240,13 +1367,7 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator+(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::zip_entries<A::rows(), A::cols()>(result, a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
-    if constexpr (damp::is_same_v<A, B> && detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) + static_cast<T>(y); });
 }
 
 /**
@@ -1258,13 +1379,7 @@ template<MatrixLike A, MatrixLike B>
     requires(A::rows() == B::rows() && A::cols() == B::cols() && SamePrecision<typename A::value_type, typename B::value_type>)
 [[nodiscard]] constexpr auto operator-(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::zip_entries<A::rows(), A::cols()>(result, a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
-    if constexpr (damp::is_same_v<A, B> && detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, damp::is_same_v<A, B>>(a, b, [](auto x, auto y) { return static_cast<T>(x) - static_cast<T>(y); });
 }
 
 /**
@@ -1275,51 +1390,55 @@ template<MatrixLike A, MatrixLike B>
 [[nodiscard]] constexpr auto operator*(const A& a, const B& b) {
     using T = detail::common_element_t<typename A::value_type, typename B::value_type>;
     using Result = Matrix<A::rows(), B::cols(), T>;
-    //! Each row is written from its first term, added to +0 as a zero-filled sum would be, so a sum
-    //! of -0 terms is +0 as it always was. One result at function scope: GCC before 14 elides no other.
+    //! Each entry is summed from its first term, added to +0 as a zero-filled sum would be, so a sum
+    //! of -0 terms is +0 as it always was, and the terms in k's order, so every evaluation order
+    //! below rounds alike. One result at function scope: GCC before 14 elides no other.
     Result result{detail::unfilled};
     if constexpr (A::cols() == 0) {
         result = Result{}; // an empty sum on every entry
     } else if constexpr (damp::is_base_of_v<Matrix<A::rows(), A::cols(), T>, A> && damp::is_base_of_v<Matrix<B::rows(), B::cols(), T>, B> && A::rows() * A::cols() * B::cols() > 0) {
-        // Owning operands: walk the storage directly. Same arithmetic as the view
-        // path; it only spares constant evaluation the per-element accessor calls,
-        // and there skips the zero entries that block-structured design matrices
-        // are full of, adding to the zeros that evaluation starts from.
+        // Owning operands: walk the storage directly. At run time each entry is a dot product
+        // summed in a register and stored once; summed into the result's row, as below, every
+        // multiply-add loads and stores its entry wherever the compiler does not unroll the row.
+        // Constant evaluation runs a row at a time from the zeros it starts with, and skips the
+        // zero entries that block-structured design matrices are full of.
         const T* const ap = a.data();
         const T* const bp = b.data();
         T* const       rp = result.data();
-        for (size_t i = 0; i < A::rows(); ++i) {
-            T* const rrow = rp + (i * B::cols());
-            size_t   first = 0;
-            if (!damp::is_constant_evaluated()) {
-                const T ai0 = ap[i * A::cols()];
+        if (!damp::is_constant_evaluated()) {
+            for (size_t i = 0; i < A::rows(); ++i) {
+                const T* const arow = ap + (i * A::cols());
                 for (size_t j = 0; j < B::cols(); ++j) {
-                    rrow[j] = T{} + (ai0 * bp[j]);
+                    T acc = T{} + (arow[0] * bp[j]);
+                    for (size_t k = 1; k < A::cols(); ++k) {
+                        acc += arow[k] * bp[(k * B::cols()) + j];
+                    }
+                    rp[(i * B::cols()) + j] = acc;
                 }
-                first = 1;
             }
-            for (size_t k = first; k < A::cols(); ++k) {
-                const T aik = ap[(i * A::cols()) + k];
-                if (damp::is_constant_evaluated() && aik == T{0}) {
-                    continue;
-                }
-                const T* const brow = bp + (k * B::cols());
-                for (size_t j = 0; j < B::cols(); ++j) {
-                    rrow[j] += aik * brow[j];
+        } else {
+            for (size_t i = 0; i < A::rows(); ++i) {
+                T* const rrow = rp + (i * B::cols());
+                for (size_t k = 0; k < A::cols(); ++k) {
+                    const T aik = ap[(i * A::cols()) + k];
+                    if (aik == T{0}) {
+                        continue;
+                    }
+                    const T* const brow = bp + (k * B::cols());
+                    for (size_t j = 0; j < B::cols(); ++j) {
+                        rrow[j] += aik * brow[j];
+                    }
                 }
             }
         }
     } else {
         for (size_t i = 0; i < A::rows(); ++i) {
-            const T ai0 = static_cast<T>(a(i, 0));
             for (size_t j = 0; j < B::cols(); ++j) {
-                result(i, j) = T{} + (ai0 * static_cast<T>(b(0, j)));
-            }
-            for (size_t k = 1; k < A::cols(); ++k) {
-                const T aik = static_cast<T>(a(i, k));
-                for (size_t j = 0; j < B::cols(); ++j) {
-                    result(i, j) += aik * static_cast<T>(b(k, j));
+                T acc = T{} + (static_cast<T>(a(i, 0)) * static_cast<T>(b(0, j)));
+                for (size_t k = 1; k < A::cols(); ++k) {
+                    acc += static_cast<T>(a(i, k)) * static_cast<T>(b(k, j));
                 }
+                result(i, j) = acc;
             }
         }
     }
@@ -1372,13 +1491,7 @@ template<MatrixLike Mat, MatrixLike Sym>
 template<MatrixLike A>
 [[nodiscard]] constexpr auto operator-(const A& a) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    detail::zip_entries<A::rows(), A::cols()>(result, a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, true>(a, a, [](auto x, auto /*same*/) { return -static_cast<T>(x); });
 }
 
 // MatrixLike + Scalar
@@ -1386,17 +1499,7 @@ template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
 [[nodiscard]] constexpr auto operator+(const A& a, Scalar scalar) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    for (size_t i = 0; i < A::rows(); ++i) {
-        for (size_t j = 0; j < A::cols(); ++j) {
-            result(i, j) = static_cast<T>(a(i, j)) + static_cast<T>(scalar);
-        }
-    }
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) + s; });
 }
 
 // MatrixLike - Scalar
@@ -1404,17 +1507,7 @@ template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
 [[nodiscard]] constexpr auto operator-(const A& a, Scalar scalar) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    for (size_t i = 0; i < A::rows(); ++i) {
-        for (size_t j = 0; j < A::cols(); ++j) {
-            result(i, j) = static_cast<T>(a(i, j)) - static_cast<T>(scalar);
-        }
-    }
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) - s; });
 }
 
 // Scalar - MatrixLike
@@ -1422,17 +1515,7 @@ template<typename Scalar, MatrixLike A>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
 [[nodiscard]] constexpr auto operator-(Scalar scalar, const A& a) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    for (size_t i = 0; i < A::rows(); ++i) {
-        for (size_t j = 0; j < A::cols(); ++j) {
-            result(i, j) = static_cast<T>(scalar) - static_cast<T>(a(i, j));
-        }
-    }
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return s - static_cast<T>(x); });
 }
 
 // MatrixLike * Scalar
@@ -1440,17 +1523,7 @@ template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
 [[nodiscard]] constexpr auto operator*(const A& a, Scalar scalar) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    for (size_t i = 0; i < A::rows(); ++i) {
-        for (size_t j = 0; j < A::cols(); ++j) {
-            result(i, j) = static_cast<T>(a(i, j)) * static_cast<T>(scalar);
-        }
-    }
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
-    }
+    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) * s; });
 }
 
 // Scalar * MatrixLike
@@ -1465,18 +1538,47 @@ template<MatrixLike A, typename Scalar>
     requires(damp::is_arithmetic_v<Scalar> || is_matrix_element_v<Scalar>)
 [[nodiscard]] constexpr auto operator/(const A& a, Scalar scalar) {
     using T = A::value_type;
-    Matrix<A::rows(), A::cols(), T> result{detail::unfilled};
-    for (size_t i = 0; i < A::rows(); ++i) {
-        for (size_t j = 0; j < A::cols(); ++j) {
-            result(i, j) = static_cast<T>(a(i, j)) / static_cast<T>(scalar);
+    return detail::entrywise<T, true>(a, detail::Broadcast<T>{static_cast<T>(scalar)}, [](auto x, T s) { return static_cast<T>(x) / s; });
+}
+
+namespace detail {
+
+/**
+ * @brief @p v / ‖v‖ for a vector type @p V (ColVec, RowVec): @p v itself when its norm is zero
+ *
+ * A real vector whose sum of squares is in range (plain_sum_of_squares) is scaled by one
+ * reciprocal of one square root, with no other division: 1/√s is normal there, since s lies in
+ * [min/ε, max]. Anything else takes the scaled norm. Under -freciprocal-math x / n is x · (1/n),
+ * and 1/n is subnormal (flushed) near max: past 0.25/min the vector is scaled by ε (an exact
+ * power of two) first and divided by its own norm, whose reciprocal is normal. Dividing x·ε by
+ * n·ε instead lets the compiler cancel ε.
+ */
+template<typename V>
+[[nodiscard]] constexpr V normalized_vector(const V& v) {
+    using T = typename V::value_type;
+    using R = scalar_type_t<T>;
+    constexpr size_t N = V::rows() * V::cols();
+    if constexpr (damp::is_floating_point_v<T>) {
+        R ssq{0};
+        for (size_t k = 0; k < N; ++k) {
+            ssq += v.data()[k] * v.data()[k];
+        }
+        if (plain_sum_of_squares(ssq)) {
+            return v * (R{1} / damp::sqrt(ssq));
         }
     }
-    if constexpr (detail::keeps_operand_type<A>) {
-        return A(result);
-    } else {
-        return result;
+    const R n = v.norm();
+    if (n == R{0}) {
+        return v;
     }
+    if (n > R{0.25} / damp::numeric_limits<R>::min()) {
+        const V y = v * damp::numeric_limits<R>::epsilon();
+        return y / static_cast<T>(y.norm());
+    }
+    return v / static_cast<T>(n);
 }
+
+} // namespace detail
 
 namespace mat {
 

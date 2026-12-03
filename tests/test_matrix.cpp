@@ -3,7 +3,9 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <type_traits>
 
@@ -1280,6 +1282,27 @@ TEST_CASE("norm of a lone large entry and of near-max entries at run time") {
     const float half = f_max * 0.5f;
     CHECK(ColVec<4, float>{f_max, half, half, half}.norm() == doctest::Approx(2.6457513e38f));
     CHECK(ColVec<2, double>{d_max, d_max}.norm() == doctest::Approx(1.4142135623730951e308));
+}
+
+TEST_CASE_TEMPLATE("norm and normalized agree on both sides of the plain sum's range", T, float, double) {
+    //! The sum of squares is taken plainly in [min/ε, max] and scaled outside it (detail::norm2):
+    //! the two give the norm to rounding, run time and constant evaluation alike.
+    const T eps = std::numeric_limits<T>::epsilon();
+    const T low = std::sqrt(std::numeric_limits<T>::min() / eps); // the plain sum's lower end, as a norm
+    for (const T scale : {low * T(0.25), low * T(4), T(1), T(1e9), T(1e18)}) {
+        volatile T   s = scale; // run time: the suite's -ffast-math code
+        const ColVec v{T(3) * s, T(-4) * s, T(12) * s};
+        const RowVec w{T(3) * s, T(-4) * s, T(12) * s};
+        const T      want = T(13) * scale;
+        const ColVec u = v.normalized();
+        CHECK(v.norm() == doctest::Approx(want).epsilon(4 * eps));
+        CHECK(Matrix<1, 3, T>(w).norm() == doctest::Approx(want).epsilon(4 * eps));
+        CHECK(u[2] == doctest::Approx(T(12) / T(13)).epsilon(4 * eps));
+        CHECK(w.normalized()[1] == doctest::Approx(T(-4) / T(13)).epsilon(4 * eps));
+    }
+    static_assert(ColVec<3, T>{T(3), T(-4), T(12)}.norm() == T(13));
+    static_assert(ColVec<2, T>{T(3e-30), T(4e-30)}.normalized()[0] > T(0.5999) && ColVec<2, T>{T(3e-30), T(4e-30)}.normalized()[0] < T(0.6001));
+    CHECK(ColVec<3, T>{}.normalized() == ColVec<3, T>{}); // a zero vector is its own
 }
 
 TEST_CASE("brace assignment takes every entry, as the constructor does") {

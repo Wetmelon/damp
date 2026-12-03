@@ -119,6 +119,11 @@ template<size_t N, typename T>
  * -ffinite-math-only GCC folds the negated comparison into ≤, which a NaN fails, so a NaN
  * pivot factored and cholesky_solve() returned NaN.
  *
+ * An entry below the diagonal is divided by its pivot, not multiplied by the pivot's reciprocal:
+ * the reciprocal rounds once more, and in a factor that a solve then reads, the error compounds
+ * (expm()'s Padé solve in float, on a symmetric A, came out up to 1.45 times less accurate).
+ * A solve takes the reciprocals of the pivots instead (cholesky_solve()), once each.
+ *
  * @note Compare with MATLAB®'s chol(A, 'lower').
  * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §4.2
  *
@@ -126,42 +131,100 @@ template<size_t N, typename T>
  * @return Lower-triangular L, or damp::nullopt if A is not positive definite
  */
 template<size_t N, typename T>
-constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
+constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A);
+
+namespace detail {
+
+/**
+ * @brief cholesky()'s recursion into @p L, its lower triangle and diagonal only, and the
+ *        reciprocals of the diagonal into @p inv when @p Reciprocals: what a solve reads. The
+ *        strict upper triangle is not written.
+ *
+ * A pivot is the square root of a value above a floor relative to its terms, so it is at least
+ * the square root of the smallest normal number, and its reciprocal is finite.
+ *
+ * @return false if A is not positive definite (cholesky()'s test): L and inv are then partly written
+ */
+template<bool Reciprocals, size_t N, typename T>
+[[nodiscard]] constexpr bool cholesky_lower(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
     using real_t = scalar_type_t<T>;
-    Matrix<N, N, T> L = Matrix<N, N, T>::zeros();
-
     for (size_t i = 0; i < N; ++i) {
-        for (size_t j = 0; j <= i; ++j) {
-
+        for (size_t j = 0; j < i; ++j) {
             T sum = A(i, j);
             for (size_t k = 0; k < j; ++k) {
                 sum -= L(i, k) * damp::conj(L(j, k));
             }
-
-            if (i == j) {
-                real_t diag_val{};
-                real_t mag = damp::abs(A(i, i)); // size of the terms that formed the pivot
-                for (size_t k = 0; k < j; ++k) {
-                    const real_t l = damp::abs(L(i, k));
-                    mag += l * l;
-                }
-                if constexpr (damp::is_floating_point_v<T>) {
-                    diag_val = sum;
-                } else {
-                    diag_val = damp::real(sum);
-                }
-                // Finiteness first: -ffinite-math-only folds !(d > floor) into d ≤ floor, false for a NaN d.
-                if (!detail::is_finite_entry(sum) || !(diag_val > real_t{16} * static_cast<real_t>(i + 1) * eps<T>() * mag)) {
-                    return damp::nullopt;
-                }
-                L(i, j) = damp::sqrt(diag_val);
-            } else {
-                L(i, j) = sum / L(j, j);
-            }
+            L(i, j) = sum / L(j, j);
+        }
+        T      sum = A(i, i);
+        real_t mag = damp::abs(A(i, i)); // size of the terms that formed the pivot
+        for (size_t k = 0; k < i; ++k) {
+            sum -= L(i, k) * damp::conj(L(i, k));
+            const real_t l = damp::abs(L(i, k));
+            mag += l * l;
+        }
+        real_t diag_val{};
+        if constexpr (damp::is_floating_point_v<T>) {
+            diag_val = sum;
+        } else {
+            diag_val = damp::real(sum);
+        }
+        // Finiteness first: -ffinite-math-only folds !(d > floor) into d ≤ floor, false for a NaN d.
+        if (!is_finite_entry(sum) || !(diag_val > real_t{16} * static_cast<real_t>(i + 1) * eps<T>() * mag)) {
+            return false;
+        }
+        const real_t d = damp::sqrt(diag_val);
+        L(i, i) = d;
+        if constexpr (Reciprocals) {
+            inv[i] = real_t{1} / d;
         }
     }
+    return true;
+}
 
-    return L;
+} // namespace detail
+
+namespace detail {
+
+/**
+ * @brief cholesky() at run time: the factor built in the optional's storage, its strict upper
+ *        triangle zeroed, and the optional emptied when A is not positive definite. One variable and
+ *        one return, so nothing is copied out.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, N, T>> cholesky_in_place(const Matrix<N, N, T>& A) {
+    damp::optional<Matrix<N, N, T>>  out{damp::in_place, unfilled};
+    Matrix<N, N, T>&                 L = *out;
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (cholesky_lower<false>(A, L, inv)) {
+        for (size_t i = 0; i < N; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                if (j > i) {
+                    L(i, j) = T{0}; // a fixed trip count with a test, not a run of variable length (a memset call per row)
+                }
+            }
+        }
+    } else {
+        out.reset();
+    }
+    return out;
+}
+
+} // namespace detail
+
+template<size_t N, typename T>
+constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A) {
+    if (damp::is_constant_evaluated()) {
+        // Constant evaluation copies a returned optional, and clang reads an emptied one's value as
+        // uninitialized: the factor in a local, from zeros, and a fresh optional either way.
+        Matrix<N, N, T>                  L{};
+        damp::array<scalar_type_t<T>, N> inv{};
+        if (!detail::cholesky_lower<false>(A, L, inv)) {
+            return damp::nullopt;
+        }
+        return L;
+    }
+    return detail::cholesky_in_place(A);
 }
 
 /**

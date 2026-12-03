@@ -418,7 +418,7 @@ struct PatternMatrix {
 
     /** @brief This matrix times a vector. */
     [[nodiscard]] constexpr ColVec<NR, T> operator*(const ColVec<NC, T>& x) const {
-        ColVec<NR, T> out{};
+        ColVec<NR, T> out{detail::unfilled}; // every row written
         detail::pattern_rows_times<1>(*this, x.data(), out.data(), damp::make_index_sequence<NR>{});
         return out;
     }
@@ -426,7 +426,7 @@ struct PatternMatrix {
     /** @brief This matrix times a dense one, column by column: a loop over the columns, the pattern's terms in each. */
     template<size_t K>
     [[nodiscard]] constexpr Matrix<NR, K, T> operator*(const Matrix<NC, K, T>& m) const {
-        Matrix<NR, K, T> out{};
+        Matrix<NR, K, T> out{detail::unfilled}; // every entry written
         for (size_t l = 0; l < K; ++l) {
             detail::pattern_rows_times<K>(*this, m.data() + l, out.data() + l, damp::make_index_sequence<NR>{});
         }
@@ -451,7 +451,7 @@ template<const auto& P, typename T, size_t K, size_t NC>
 [[nodiscard]] constexpr Matrix<K, PatternMatrix<P, T>::NR, T> times_transpose(const Matrix<K, NC, T>& a, const PatternMatrix<P, T>& h) {
     static_assert(NC == PatternMatrix<P, T>::NC, "A Hᵀ needs A with as many columns as H.");
     constexpr size_t NR = PatternMatrix<P, T>::NR;
-    Matrix<K, NR, T> out{};
+    Matrix<K, NR, T> out{detail::unfilled}; // every entry written
     for (size_t i = 0; i < K; ++i) {
         detail::pattern_rows_times<1>(h, a.data() + (i * NC), out.data() + (i * NR), damp::make_index_sequence<NR>{});
     }
