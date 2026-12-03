@@ -22,6 +22,7 @@ and [known limitations](docs/known_limitations.md)).
 - `docs/known_limitations.md` gives the constexpr budget each kind of design needs, measured on g++ and clang: every example fits both compilers' defaults, and an `InvariantSet` MPC needs 185 M g++ operations.
 - `docs/design_calls.md` is down to the rules every design call shares, the option matrices and one line per design: each design's inputs, refusals and runtime are in its header's Doxygen, which now holds what only the page said.
 - `AGENTS.md` is a page of rules and links again: the API narrative it held (design calls, delays, ticks, limits, errors, the `Law` spellings) is `docs/architecture.md`, linked from it and from the guide.
+- The guide and `docs/known_limitations.md` split their long paragraphs and table cells into bullets, one claim each, and each gives delays a section of its own.
 
 ### Fixed
 

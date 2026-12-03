@@ -8,14 +8,96 @@
 | Example coverage | Teaching demos for the main paths; not one example per REFERENCE row |
 | H∞ synthesis / mixsyn, μ | Not implemented; `norm_hinf` and SISO / loop-at-a-time disk margins ship |
 | Motor / power / motion packs | Not in this public tree; the FOC slice (`foc.hpp`, `modulation.hpp`, `spm.hpp`) is the exception |
-| No C++ standard headers | The core builds on ETL with `ETL_NO_STL`, math `FREESTANDING` or `HEADER` ([README](../README.md#using-etl-instead-of-the-standard-library)). `make nostd-check` emulates this with `-nostdinc++` on GCC; also checked by hand on Clang 19 and 23 and arm-none-eabi. Not tried on a toolchain that truly ships none, such as avr-gcc. `damp/workbench.hpp` still needs the standard library |
-| Delay in a design | On the input, in the design: the sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `steady_state_target`, `mpc`) take the continuous plant and the `InputDelay`, `design::state_feedback(sys, Ts, weights, noise, InputDelay<N>{θ})`, N·NU delay states after the plant's, one delay per channel or one for all. On the measurement, in the filter's design: `kalman`, `observer` and `mhe`, and `state_feedback` and `mpc` with a filter (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`), take the `OutputDelay`, M·NY delay states the filter's alone, the model `discretize(sys, Ts, InputDelay<N>{θ}, OutputDelay<M>{θ})` with NX + N·NU + M·NY states. An LQGI's integrators integrate the late reading: they agree with the gain's model at a steady state, not in a transient. Every disturbance reaches a late reading exactly, as it was when the reading was taken: an estimated d as a state of the plant held over the period, through its B_d and C_d (an `InputDisturbance`'s through u), and a `MeasuredDisturbance`'s as the plant moved under it. An `InputDisturbance` on a delayed plant reaches it through the delay states, and its walk moves x only through them: exact for a delay of a sample or more, it leaves out the part of the last period after a shorter delay's switch. An `MHE`'s window reads the input's delay states as inputs and estimates the late readings', whose shift holds no noise of its own for a delay of a whole sample or more: it weights that by 1/δ, δ = √ε of the window's noise, so its Hessian's condition grows to about 1/√ε and such a design in double does not deploy in float (`as<float>()` refuses it); a fraction of one sample does. With an `InputDisturbance` the input's delay states hold u + d, so the window estimates them, their shift weighted by 1/δ the same way: such a design does not deploy in float either, where `CustomDisturbance{.Bd = B}`, a load on the plant, keeps them held. A `constexpr` design's `Law` pays only for the delay states' nonzero terms; a runtime holding its matrices pays a dense square of the state per tick for a filter. Every channel gets the longest delay's delay states. On a discrete model with the delay built in, a fraction of a sample on the measurement is exact for the noise held over each period (discretize's convention for G), not for white noise of a density; the design option's filter takes the density exactly. Many samples of dead time: sample slower, or `SmithPredictor`. A delay that changes from tick to tick is not modelled. An LQ design, and an MPC its Ru and RΔu, books the input cost on the command: exact for each input's own weight, not for an R that couples inputs of different delays, and a cross term N on a delayed input is refused (`bad_weights`) |
-| Limits and anti-windup | One contract ([guide](guide.md#limits-and-anti-windup)), with these gaps: `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state; of the disturbance estimates `OFLQG`'s, `OFMPC`'s and the DOBs' have a limit (`disturbance`, through `set_limits()`; a DOB's also a `DisturbanceLimits` among its design's options), not `ESO`'s or `ADRCController`'s; `STSMCController`'s integral state holds against its `InputLimits` and `InputRateLimits` but has no limit of its own; a `DemandLimit` is a heuristic on the gain with no stability certificate while it binds. An integrator limit is the I term in output units on a PID (`PIDLimits::integral`) and ξ ≈ ∫e·dt on the LQ laws (`IntegralAction::limits`). An `InputRateLimits` is a rate per second, as `SlewLimiter`'s rates are, on an MPC, an LQ law and every SISO law but the ESC (a move limit would clip its dither), times T_s a tick, or times the measured dt on `PIDController::step(r, y, dt)` |
-| NaN and ±Inf | A parameter (a gain, cutoff, time constant, sample time, limit or config field) that is NaN or ±Inf is refused, as each documents, under `-ffast-math` too; +Inf is refused wherever the value must be finite, and unbounded is `numeric_limits::max()`. A `StateSpace` whose `Ts` is NaN, ±Inf or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`). Signal values on a tick are not checked: a NaN reading gives a NaN command, so the firmware should check its readings (`damp::isfinite`, which holds under `-ffast-math`) before it ticks a law |
+| No C++ standard headers | The core builds without them; `damp/workbench.hpp` does not: [below](#no-c-standard-headers) |
+| Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
+| Limits and anti-windup | One contract, with the gaps [below](#limits-and-anti-windup) |
+| NaN and ±Inf | A parameter is refused; on a tick, a filter refuses a reading that is not finite and a law checks nothing else: [below](#nan-and-inf) |
 
-Implementation notes:
+## No C++ standard headers
 
-- Compile-time budget: a `constexpr` design counts against the compiler's constant-evaluation budget. g++ 14's `-fconstexpr-ops-limit` defaults to 2^25 (33,554,432) operations, and clang's `-fconstexpr-steps` to 2^20 (1,048,576) steps. Clang counts about 7.5 times fewer steps than g++ counts operations for the same design. Every example sketch fits both defaults; the largest, cart_pole's LQG, needs 3.9 M operations on g++, and `make` checks each sketch against clang's default. A design past a default needs the flag raised to the next power of two above its count. Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang. Measured with g++ 14.2 and clang 23 (#107):
+- The core builds on ETL with `ETL_NO_STL`, math `FREESTANDING` or `HEADER` ([README](../README.md#using-etl-instead-of-the-standard-library)).
+- `make nostd-check` emulates this with `-nostdinc++` on GCC.
+- It is also checked by hand on Clang 19 and 23 and arm-none-eabi.
+- It is not tried on a toolchain that truly ships none, such as avr-gcc.
+- `damp/workbench.hpp` still needs the standard library.
+
+## Delay in a design
+
+On the input, in the design:
+
+- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `steady_state_target`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, weights, noise, InputDelay<N>{θ})`.
+- The model has N·NU delay states after the plant's, one delay per channel or one for all.
+
+On the measurement, in the filter's design:
+
+- `kalman`, `observer` and `mhe`, and `state_feedback` and `mpc` with a filter (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`), take the `OutputDelay`.
+- Its M·NY delay states are the filter's alone.
+- The model, `discretize(sys, Ts, InputDelay<N>{θ}, OutputDelay<M>{θ})`, has NX + N·NU + M·NY states.
+- An LQGI's integrators integrate the late reading: they agree with the gain's model at a steady state, not in a transient.
+
+Disturbances:
+
+- Every disturbance reaches a late reading exactly, as it was when the reading was taken.
+- An estimated d reaches it as a state of the plant held over the period, through its B_d and C_d (an `InputDisturbance`'s through u).
+- A `MeasuredDisturbance`'s reaches it as the plant moved under it.
+- An `InputDisturbance` on a delayed plant reaches the plant through the delay states, and its walk moves x only through them.
+- That is exact for a delay of a sample or more. After a shorter delay's switch, it leaves out the part of the last period.
+
+The MHE:
+
+- An `MHE`'s window reads the input's delay states as inputs, and estimates the late readings'.
+- For a delay of a whole sample or more, the late readings' shift holds no noise of its own. The window weights it by 1/δ, δ = √ε of the window's noise.
+- Its Hessian's condition then grows to about 1/√ε, so such a design in double does not deploy in float: `as<float>()` refuses it.
+- A delay of a fraction of one sample does deploy in float.
+- With an `InputDisturbance`, the input's delay states hold u + d, so the window estimates them, their shift weighted by 1/δ the same way.
+- Such a design does not deploy in float either. `CustomDisturbance{.Bd = B}`, a load on the plant, keeps the delay states held.
+
+Cost:
+
+- A `constexpr` design's `Law` pays only for the delay states' nonzero terms.
+- A runtime holding its matrices pays a dense square of the state per tick for a filter.
+- Every channel gets the longest delay's delay states.
+
+Other gaps:
+
+- On a discrete model with the delay built in, a fraction of a sample on the measurement is exact for the noise held over each period (discretize's convention for G), not for white noise of a density. The design option's filter takes the density exactly.
+- Many samples of dead time: sample slower, or use a `SmithPredictor`.
+- A delay that changes from tick to tick is not modelled.
+- An LQ design, and an MPC its Ru and RΔu, books the input cost on the command. That is exact for each input's own weight, not for an R that couples inputs of different delays.
+- A cross term N on a delayed input is refused (`bad_weights`).
+
+## Limits and anti-windup
+
+One contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
+
+- `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
+- Of the disturbance estimates, `OFLQG`'s, `OFMPC`'s and the DOBs' have a limit (`disturbance`, through `set_limits()`; a DOB's also a `DisturbanceLimits` among its design's options). `ESO`'s and `ADRCController`'s do not.
+- `STSMCController`'s integral state holds against its `InputLimits` and `InputRateLimits`, but has no limit of its own.
+- A `DemandLimit` is a heuristic on the gain, with no stability certificate while it binds.
+
+Units:
+
+- An integrator limit is the I term in output units on a PID (`PIDLimits::integral`), and ξ ≈ ∫e·dt on the LQ laws (`IntegralAction::limits`).
+- An `InputRateLimits` is a rate per second, as `SlewLimiter`'s rates are, on an MPC, an LQ law and every SISO law but the ESC (a move limit would clip its dither).
+- It is applied times T_s a tick, or times the measured dt on `PIDController::step(r, y, dt)`.
+
+## NaN and ±Inf
+
+- A parameter (a gain, cutoff, time constant, sample time, limit or config field) that is NaN or ±Inf is refused, as each documents, under `-ffast-math` too.
+- +Inf is refused wherever the value must be finite, and unbounded is `numeric_limits::max()`.
+- A `StateSpace` whose `Ts` is NaN, ±Inf or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`).
+- A filter refuses a reading that is not finite and holds its estimate (#187), so a law through a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state or input to a law without a filter gives a NaN command.
+- So the firmware should check its readings (`damp::isfinite`, which holds under `-ffast-math`) before it ticks a law.
+
+## Implementation notes
+
+- Compile-time budget: a `constexpr` design counts against the compiler's constant-evaluation budget.
+  - g++ 14's `-fconstexpr-ops-limit` defaults to 2^25 (33,554,432) operations, and clang's `-fconstexpr-steps` to 2^20 (1,048,576) steps.
+  - Clang counts about 7.5 times fewer steps than g++ counts operations for the same design.
+  - Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.9 M operations on g++, and `make` checks each sketch against clang's default.
+  - A design past a default needs the flag raised to the next power of two above its count.
+  - Damp's own build sets `-fconstexpr-ops-limit=67108864` (2^26) on g++, and `-fconstexpr-steps=100000000` for its tests on clang.
+  - Measured with g++ 14.2 and clang 23 (#107):
 
   | Design | g++ operations | clang steps |
   | --- | --- | --- |
@@ -27,29 +109,94 @@ Implementation notes:
   | Offset-free `mpc<10, 5>`, 4 states, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 55 M | 7.3 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 185 M | 25 M |
 
-  The cost grows with the size of the model a design works on, the plant with its delay and disturbance states: the Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size, and so does the DARE's Schur form. In the offset-free MPC the filter's design is still running at 17 M operations and done by 34 M; the MPC's period cost and terminal DARE take the rest. An `InvariantSet` dominates its design: it solves a QP per candidate row.
+  - The cost grows with the size of the model a design works on, the plant with its delay and disturbance states.
+  - The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size, and so does the DARE's Schur form.
+  - In the offset-free MPC the filter's design is still running at 17 M operations and done by 34 M; the MPC's period cost and terminal DARE take the rest.
+  - An `InvariantSet` dominates its design: it solves a QP per candidate row.
 - GCC 11: `Mat2 A = {{…}}` does not deduce its scalar type; write `Mat2<double>`. GCC 11.2 and older cannot assign a `std::optional` at compile time, which some designs do.
-- Clang 18 to 23, inside a template (a function template, a member of a class template, a generic lambda): a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)). `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile; `MPCWeights`, `CustomDisturbance` and `Bounds` fail alike, and so do `OutputLimits` and `StateLimits` with an end set to such a constant (a `ColVec` declared outside), and a `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`. A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, a `ColVec` local) or an index list in braces deduces, but on clang not a field set to a `ColVec{…}` literal itself, and so do the types with deduction guides (`KalmanNoise`, `LQRWeights`, `ObserverGain`, `Gain`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two). `InputLimits` and `InputRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `InputLimits{.upper = {kUpper, kUpper}}` included. In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, `DemandLimit<2, float>{…}`. GCC deduces all of them.
-- Placed designs (`state_feedback` with `Poles` or `ObserverPoles`, `design::observer` with poles, `mpc` with `ObserverPoles`): placement assigns a pole at most once per input (per reading, for a filter), as the placement kernel (`matlab::place`) does, and a deadbeat delay line is a defective block. So a gain with an `InputDelay` of two or more delay states per input on a plant with several inputs is refused (`not_placeable`), and so is a filter with an `OutputDelay` of two or more per reading and several readings; one input (one reading) takes any delay, and a filter's `InputDelay` any, since its delay states are not corrected.
+- Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.
+  - There, a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
+  - `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
+  - `MPCWeights`, `CustomDisturbance` and `Bounds` fail alike.
+  - So do `OutputLimits` and `StateLimits` with an end set to such a constant (a `ColVec` declared outside).
+  - A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
+  - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, a `ColVec` local) or an index list in braces deduces. On clang, a field set to a `ColVec{…}` literal itself does not.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRWeights`, `ObserverGain`, `Gain`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - `InputLimits` and `InputRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `InputLimits{.upper = {kUpper, kUpper}}` included.
+  - In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and `DemandLimit<2, float>{…}`.
+  - GCC deduces all of them.
+- Placed designs (`state_feedback` with `Poles` or `ObserverPoles`, `design::observer` with poles, `mpc` with `ObserverPoles`):
+  - Placement assigns a pole at most once per input (per reading, for a filter), as the placement kernel (`matlab::place`) does, and a deadbeat delay line is a defective block.
+  - So a gain with an `InputDelay` of two or more delay states per input, on a plant with several inputs, is refused (`not_placeable`).
+  - So is a filter with an `OutputDelay` of two or more per reading and several readings.
+  - One input (one reading) takes any delay, and a filter's `InputDelay` any, since its delay states are not corrected.
 - Clang 23 with `-ffast-math` on x86: float `asin` and `acos` reach 1.4e-6 near |x| = 1. Clang 19 and non-fast-math builds hold the documented 3.1e-7 and 4.8e-7.
-- Recursive filters, covariance in float: `KalmanFilter`, `ExtendedKalmanFilter` and `UnscentedKalmanFilter` carry the triangular factor S of their covariance (P = S Sᵀ, `estimation/sqrt_covariance.hpp`), which holds a prior 10¹² times a reading's variance in float. The others still store P itself, the form that lost it in `KalmanFilter` once cond(P) passed about 1/eps (in float, a prior about 10⁵ times a reading's variance on a state plus a sensor bias: P indefinite within a few ticks, nearly every later update refused). Those are `ErrorStateKalmanFilter` (Joseph form) and the INS filters built on it (`sensor_fusion.hpp`, `ins_eskf.hpp`). The ESKF stays in that form by choice: what fails is a reading of a state plus its own sensor's bias (C = [1 1]), and the ESKF's IMU biases enter through the propagation while its aiding readings carry none. The shipped INS and MARG filters tracked the double filter in float from priors up to 100 km. A square-root draft cost 1.8 to 5.7 times the cycles on a Cortex-M4F, since F mixes the bias rows into the dynamic ones and the triangularization of [F S, Q½] is dense where F P Fᵀ runs on F's pattern. MHE's arrival weight is the inverse of P∞, formed from P; with a `RecursiveArrival` it carries the factor S of the arrival covariance, propagated as `KalmanFilter`'s is, and forms the weight from S.
-- Recursive filters, readings: on the factor a perfect measurement (R = 0, or a zero-variance row of R) leaves eps times its prior variance in what it reads, not zero, and one repeated with no process noise in between is refused once that is down to the rounding of the factor. `KalmanFilter::step` returns the state; a refusal of its update is in `last_status()`, and a filter that is not `valid()` (a failed design, a model with no sample time, a noise or P₀ that does not factor) returns it unchanged. A reading that is not finite is refused, the estimate and the covariance unchanged, as the fixed-gain filters refuse one (#187); a NaN in C or R is refused too. The recursive filters expose no innovation; a fixed-gain filter keeps its last one for `innovation()` (on a `constexpr` design's `Law`, with a `design::InnovationRecord`). No filter computes its NIS.
+- Recursive filters, covariance in float:
+  - `KalmanFilter`, `ExtendedKalmanFilter` and `UnscentedKalmanFilter` carry the triangular factor S of their covariance (P = S Sᵀ, `estimation/sqrt_covariance.hpp`), which holds a prior 10¹² times a reading's variance in float.
+  - The others still store P itself, the form that lost it in `KalmanFilter` once cond(P) passed about 1/eps. In float, that was a prior about 10⁵ times a reading's variance on a state plus a sensor bias: P indefinite within a few ticks, and nearly every later update refused.
+  - Those are `ErrorStateKalmanFilter` (Joseph form) and the INS filters built on it (`sensor_fusion.hpp`, `ins_eskf.hpp`).
+  - The ESKF stays in that form by choice. What fails is a reading of a state plus its own sensor's bias (C = [1 1]), and the ESKF's IMU biases enter through the propagation while its aiding readings carry none.
+  - The shipped INS and MARG filters tracked the double filter in float from priors up to 100 km.
+  - A square-root draft cost 1.8 to 5.7 times the cycles on a Cortex-M4F. F mixes the bias rows into the dynamic ones, and the triangularization of [F S, Q½] is dense where F P Fᵀ runs on F's pattern.
+  - MHE's arrival weight is the inverse of P∞, formed from P. With a `RecursiveArrival` it carries the factor S of the arrival covariance, propagated as `KalmanFilter`'s is, and forms the weight from S.
+- Recursive filters, readings:
+  - On the factor, a perfect measurement (R = 0, or a zero-variance row of R) leaves eps times its prior variance in what it reads, not zero.
+  - One repeated with no process noise in between is refused once that is down to the rounding of the factor.
+  - `KalmanFilter::step` returns the state, and a refusal of its update is in `last_status()`.
+  - A filter that is not `valid()` (a failed design, a model with no sample time, a noise or P₀ that does not factor) returns the state unchanged.
+  - A reading that is not finite is refused, the estimate and the covariance unchanged, as the fixed-gain filters refuse one (#187). A NaN in C or R is refused too.
+  - The recursive filters expose no innovation. A fixed-gain filter keeps its last one for `innovation()` (on a `constexpr` design's `Law`, with a `design::InnovationRecord`).
+  - No filter computes its NIS.
 - Arduino: Damp's headers go before or after `Arduino.h`. After it, code outside Damp still reads `PIDMode::PI` as Arduino's `PI` macro (name the controller `PIController`), and a sketch's `abs()` is the standard library's, since Damp undefines Arduino's macro.
 - ESKF: thin-H Joseph path. Kalman/ESKF: some large-Δt Φ assumptions (documented in headers).
 - Host analysis: some FRF helpers continuous-only unless routed via discrete `StateSpace`.
 - Model inverse (`design::output_inverse`): square only, with a vector relative degree. A zero within √ε of the unit circle is refused (the −1 sampling zero of a ZOH-sampled double integrator).
-- MPC: a `StateLimits` with an `InvariantSet` does not compile, since the set's rows do not cover the states. On an estimated state (an MPC through a filter) the bound holds on the estimate's prediction: a load the filter has not caught yet carries the plant past it. `set_limits` moves only the outputs and states the design's `OutputLimits` and `StateLimits` list: to move one at run time, list it (its `lim` may start unbounded). A runtime spelled out by hand with either names their counts and needs its solver sized for the extra rows; `MPC law{res}` and `Law<kRes, T>` size it.
-- MPC: the QP weighs and predicts every output of the plant as y = C·x, so an output it weighs or bounds must have D = 0 (`bad_weights`); a reading with feedthrough is measured but left out of the cost, a zero row and column of Qy (and of a `TerminalWeight`'s) and no `OutputLimits` row. `to_ss()` is the law while no limit is active, r held: a preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it.
-- Measured disturbance (`MeasuredDisturbance`): d is held over each period, as the input is, and on an MPC over its horizon too: a d known ahead has no preview, and the law is the steady state under the d it reads now. A law whose r is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI), so a regulator whose outputs no steady state can hold under d is refused (`singular`), and one with more outputs than inputs does not compile: list the ones to hold with `TrackedOutputs`, r = 0.
-- Steady-state target (`steady_state_target`, and every law that holds r through one): at most one held output per input. A design whose target would hold more, a `TrackedOutputs` or a disturbance model's `.outputs` longer than the inputs, or one that lists none on a plant with more outputs than inputs, does not compile; MATLAB® takes the weighted least-squares compromise, which holds none of them. A regulator (no `TrackedOutputs`, no spec: an LQR, an MPC) holds nothing at r and needs no list, until a `MeasuredDisturbance` has it hold every output at 0. `steady_state_target` with neither a list nor a `MeasuredDisturbance` holds nothing and does not compile. An MPC holding every output takes r in the plant's order: a full list in another order is refused (`bad_weights`). `OFMPC` always takes r (its spec's outputs) and has no regulator form, as `OFLQG`.
-- MPC: the feedforward `x_ref`, `u_ref` is one point, not a preview: the plan carries it on the model over the horizon, so a planned trajectory that leaves the model's path (a stop the plan has not reached yet) is seen as it comes, tick by tick. The output and state limits stay absolute; one that should ride the reference is moved with `set_limits()` each tick, which recomputes the QP's bound vector.
-- MPC: the design certifies the loop with no limit active (`not_stabilizable` otherwise); a limit that becomes active leaves that region, and on an unstable plant only an `InvariantSet` keeps the constrained loop stable and its QP feasible. The DARE terminal cost, the default, needs RΔu + Ru positive definite and every mode on the unit circle weighed: an input combination that moves no weighed output at steady state while Ru = 0 (a plant with more inputs than weighed outputs) is refused (`bad_weights`), where the plain cost left it to drift; a `TerminalWeight` design is refused the same way.
-- MPC: with a hard output row or a terminal set, a MaxIterations or Degenerate iterate that fails the primal row check is held (last applied input). That hold does not restore output or terminal-set feasibility. Soft-output ticks still apply the exhausted iterate, then the u box: `last_status()` is the only sign of it.
-- MPC in float: the active set has a margin of about 100 in the slack weight `ecr_weight` over its default of 1e5; past it some ticks end Degenerate. A hard output limit the plan rides at full input can read Infeasible on a tick in a hundred, the rounded state lying past what the input can still reach. `as<float>()` refuses a design whose Hessian does not factor in float (a condition number of about 1e6 or more: a long horizon on an integrating or unstable plant, or a small move weight).
+- MPC, state and output limits:
+  - A `StateLimits` with an `InvariantSet` does not compile, since the set's rows do not cover the states.
+  - On an estimated state (an MPC through a filter), the bound holds on the estimate's prediction: a load the filter has not caught yet carries the plant past it.
+  - `set_limits` moves only the outputs and states the design's `OutputLimits` and `StateLimits` list. To move one at run time, list it; its `lim` may start unbounded.
+  - A runtime spelled out by hand with either names their counts and needs its solver sized for the extra rows; `MPC law{res}` and `Law<kRes, T>` size it.
+- MPC, outputs with feedthrough:
+  - The QP weighs and predicts every output of the plant as y = C·x, so an output it weighs or bounds must have D = 0 (`bad_weights`).
+  - A reading with feedthrough is measured but left out of the cost: a zero row and column of Qy (and of a `TerminalWeight`'s), and no `OutputLimits` row.
+  - `to_ss()` is the law while no limit is active, r held. A preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it.
+- Measured disturbance (`MeasuredDisturbance`):
+  - d is held over each period, as the input is, and on an MPC over its horizon too.
+  - A d known ahead has no preview, and the law is the steady state under the d it reads now.
+  - A law whose r is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI).
+  - So a regulator whose outputs no steady state can hold under d is refused (`singular`), and one with more outputs than inputs does not compile: list the ones to hold with `TrackedOutputs`, r = 0.
+- Steady-state target (`steady_state_target`, and every law that holds r through one): at most one held output per input.
+  - A design whose target would hold more does not compile: a `TrackedOutputs` or a disturbance model's `.outputs` longer than the inputs, or one that lists none on a plant with more outputs than inputs.
+  - MATLAB® takes the weighted least-squares compromise, which holds none of them.
+  - A regulator (no `TrackedOutputs`, no spec: an LQR, an MPC) holds nothing at r and needs no list, until a `MeasuredDisturbance` has it hold every output at 0.
+  - `steady_state_target` with neither a list nor a `MeasuredDisturbance` holds nothing, and does not compile.
+  - An MPC holding every output takes r in the plant's order: a full list in another order is refused (`bad_weights`).
+  - `OFMPC` always takes r (its spec's outputs) and has no regulator form, as `OFLQG`.
+- MPC, the feedforward `x_ref`, `u_ref`:
+  - It is one point, not a preview: the plan carries it on the model over the horizon.
+  - So a planned trajectory that leaves the model's path (a stop the plan has not reached yet) is seen as it comes, tick by tick.
+  - The output and state limits stay absolute. One that should ride the reference is moved with `set_limits()` each tick, which recomputes the QP's bound vector.
+- MPC, stability:
+  - The design certifies the loop with no limit active (`not_stabilizable` otherwise).
+  - A limit that becomes active leaves that region, and on an unstable plant only an `InvariantSet` keeps the constrained loop stable and its QP feasible.
+  - The DARE terminal cost, the default, needs RΔu + Ru positive definite and every mode on the unit circle weighed.
+  - An input combination that moves no weighed output at steady state while Ru = 0 (a plant with more inputs than weighed outputs) is refused (`bad_weights`), where the plain cost left it to drift.
+  - A `TerminalWeight` design is refused the same way.
+- MPC, an iterate that does not finish:
+  - With a hard output row or a terminal set, a MaxIterations or Degenerate iterate that fails the primal row check is held (last applied input).
+  - That hold does not restore output or terminal-set feasibility.
+  - Soft-output ticks still apply the exhausted iterate, then the u box: `last_status()` is the only sign of it.
+- MPC in float:
+  - The active set has a margin of about 100 in the slack weight `ecr_weight` over its default of 1e5; past it, some ticks end Degenerate.
+  - A hard output limit the plan rides at full input can read Infeasible on a tick in a hundred, the rounded state lying past what the input can still reach.
+  - `as<float>()` refuses a design whose Hessian does not factor in float: a condition number of about 1e6 or more, from a long horizon on an integrating or unstable plant, or a small move weight.
 
 ## Stack
 
-Matrices are passed and returned by value, so a routine's peak stack is a multiple of the matrices it works on. A `constexpr` design costs the target nothing; a design run at start-up on the target needs the stack below, and so does a recursive filter's tick. Worst-case call chain in float on Cortex-M4F (arm-none-eabi-g++ 14.2, `-O2`), one input and one output, C library frames not counted:
+- Matrices are passed and returned by value, so a routine's peak stack is a multiple of the matrices it works on.
+- A `constexpr` design costs the target nothing.
+- A design run at start-up on the target needs the stack below, and so does a recursive filter's tick.
+- The table gives the worst-case call chain in float on Cortex-M4F (arm-none-eabi-g++ 14.2, `-O2`), one input and one output, C library frames not counted:
 
 | Call | 2 states | 4 states | 8 states | 12 states |
 | ---- | -------- | -------- | -------- | --------- |
@@ -61,4 +208,6 @@ Matrices are passed and returned by value, so a routine's peak stack is a multip
 | `KalmanFilter::update(y)` | 0.2 KB | 0.8 KB | 1.8 KB | 3.7 KB |
 | `KalmanFilter::predict(u)` | under 0.1 KB | 0.3 KB | 0.8 KB | 1.8 KB |
 
-The sampled designs take most of theirs in the matrix exponential of the Van Loan block, 2·(NX + NU) rows for `lqr` and 2·NX for `kalman`. `KalmanFilter::update` holds about six NX×NX temporaries. A fixed-gain law or observer (`LQR`, `LQG`, `FixedGainObserver`) holds vectors only.
+- The sampled designs take most of theirs in the matrix exponential of the Van Loan block, 2·(NX + NU) rows for `state_feedback` and 2·NX for `kalman`.
+- `KalmanFilter::update` holds about six NX×NX temporaries.
+- A fixed-gain law or observer (`LQR`, `LQG`, `FixedGainObserver`) holds vectors only.
