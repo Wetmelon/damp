@@ -593,17 +593,11 @@ TEST_SUITE("Handover") {
         using Fade = detail::HandoverFade<1, float, true>;
         using ConstantFade = detail::HandoverFade<1, float, false>;
         static_assert(sizeof(ConstantFade) < sizeof(Fade)); // on a constexpr design's Law the factor is the type's
-        if constexpr (sizeof(void*) == 8) {
-            CHECK(sizeof(LQR{kLqr.as<float>()}) == 48); // test_lq_limits records these without track
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104);
-            CHECK(sizeof(Law<kLqr, float>) == 8);  // no box on u its design leaves out, no flag (#221)
-            CHECK(sizeof(Law<kLqi, float>) == 28); // the same, and no box on ξ; Law folds the 1×1 unwind map, the step and the tracking time
-            //! With a Handover: the mismatch and the factor (on constants the mismatch alone), the flag in the padding.
-            CHECK(sizeof(LQR{kLqrFaded.as<float>()}) == 48 + (2 * sizeof(float)));
-            CHECK(sizeof(LQI{kLqiFaded.as<float>()}) == 104 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqrFaded, float>) == 8 + (2 * sizeof(float)));
-            CHECK(sizeof(Law<kLqiFaded, float>) == 28 + (2 * sizeof(float)));
-        }
+        //! With a Handover: the mismatch and the factor, the flag in the padding; on constants the mismatch and the flag.
+        static_assert(sizeof(LQR{kLqrFaded}) == sizeof(LQR{kLqr}) + (2 * sizeof(double)));
+        static_assert(sizeof(LQI{kLqiFaded}) == sizeof(LQI{kLqi}) + (2 * sizeof(double)));
+        static_assert(sizeof(Law<kLqrFaded, float>) == sizeof(Law<kLqr, float>) + (2 * sizeof(float)));
+        static_assert(sizeof(Law<kLqiFaded, float>) == sizeof(Law<kLqi, float>) + (2 * sizeof(float)));
     }
 
     TEST_CASE("a Handover's fade time is finite and positive, else the design is refused") {

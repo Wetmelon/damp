@@ -482,7 +482,7 @@ TEST_SUITE("MeasuredDisturbance") {
         }
     }
 
-    TEST_CASE("a law without a MeasuredDisturbance is the one it was: its type, its filter's inputs and its size") {
+    TEST_CASE("a law without a MeasuredDisturbance is the one it was: its type and its filter's inputs") {
         const auto lqr = design::state_feedback(*kLags, kWeights);
         const auto lqrt = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}});
         const auto lqi = design::state_feedback(*kLags, kWeights, design::IntegralAction{.Q = Matrix<2, 2>::identity()});
@@ -497,29 +497,10 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>>>); // no input column for d
         static_assert(std::is_same_v<decltype(oflqg.observer), design::KalmanResult<3, 1, 2, double, 3, 2, 1>>);
-        static_assert(decltype(OFMPC{ofmpc})::NM == 0);
-        //! The sizes on the base this was built on (x86-64): no member, no padding for d. The MPCs'
-        //! are those without Δu rows (2992, 3184 and 3504 with them, before InputRateLimits), and the
-        //! results' hold their limits as one StateFeedbackLimits, with a two-byte empty box for each
-        //! limit the law lacks (144 and 752 before); the filter holds its error poles (776 before). A
-        //! law's record of its command keeps no flag (8 bytes with its padding), and holds the input
-        //! applied alone, not the command beside it (8 bytes less).
-        if constexpr (sizeof(size_t) == 8) {
-            CHECK(sizeof(LQR{lqr}) == 88);
-            CHECK(sizeof(LQR{lqr.as<float>()}) == 48);
-            CHECK(sizeof(LQR{lqrt}) == 120);
-            CHECK(sizeof(LQI{lqi}) == 272);
-            CHECK(sizeof(LQG{lqg}) == 272);
-            CHECK(sizeof(LQG{lqgt}) == 304);
-            CHECK(sizeof(LQGI{lqgi}) == 464);
-            CHECK(sizeof(OFLQG{oflqg}) == 472);
-            CHECK(sizeof(OFLQG{oflqg.as<float>()}) == 248);
-            CHECK(sizeof(MPC{mpc}) == 2352); // one output held, TrackedOutputs{{1}}: 2360 holding both
-            CHECK(sizeof(MPC{mpcm}) == 2480);
-            CHECK(sizeof(OFMPC{ofmpc}) == 2808);
-            CHECK(sizeof(oflqg) == 824);
-            CHECK(sizeof(lqr) == 160);
-        }
+        static_assert(std::is_same_v<decltype(LQI{lqi}), LQI<2, 1, 2, double, 2>>);
+        static_assert(std::is_same_v<decltype(LQG{lqgt}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>, 1>>);
+        static_assert(std::is_same_v<decltype(LQGI{lqgi}), LQGI<2, 1, 2, 2, double, FixedGainObserver<2, 1, 2, double>>>);
+        static_assert(decltype(MPC{mpc})::NM == 0 && decltype(MPC{mpcm})::NM == 1 && decltype(OFMPC{ofmpc})::NM == 0);
         //! A measured d on a measured state adds the target's map of it and nothing to keep between ticks.
         const auto lqrm = design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         CHECK(sizeof(LQR{lqrm}) <= sizeof(LQR{lqrt}) + (3 * sizeof(double)));
@@ -759,7 +740,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(design::steady_state_target(kLagsC, 0.0, held, nan).status == sf.status);
     }
 
-    TEST_CASE("a target without a MeasuredDisturbance is the one it was: its type and its size") {
+    TEST_CASE("a target without a MeasuredDisturbance is the one it was: its type, so no column and no member for d") {
         const auto a = design::steady_state_target(kSecond, design::TrackedOutputs{});
         const auto b = design::steady_state_target(*kLags, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
         const auto c = design::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, InputDelay<2>{0.15});
@@ -771,16 +752,6 @@ TEST_SUITE("MeasuredDisturbance") {
         static_assert(std::is_same_v<decltype(e), const design::SteadyStateTargetResult<5, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(f), const design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(std::is_same_v<decltype(SteadyStateTarget{a}), SteadyStateTarget<2, 1, 0, 1, double>>);
-        //! The sizes on the base this was built on (x86-64): no column, no member for either.
-        if constexpr (sizeof(size_t) == 8) {
-            CHECK(sizeof(a) == 40);
-            CHECK(sizeof(b) == 56);
-            CHECK(sizeof(c) == 88);
-            CHECK(sizeof(e) == 104);
-            CHECK(sizeof(f) == 40);
-            CHECK(sizeof(SteadyStateTarget{a}) == 32);
-            CHECK(sizeof(SteadyStateTarget{b}) == 48);
-        }
         //! A TrackedOutputs sizes r's map by its list, and a MeasuredDisturbance adds d's NM columns after the disturbance model's.
         static_assert(std::is_same_v<decltype(design::steady_state_target(kLagsC, kTs, design::TrackedOutputs{{1}})), design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(std::is_same_v<decltype(design::steady_state_target(kSecond, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadOnX2})), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);

@@ -972,74 +972,37 @@ TEST_SUITE("LQ limits") {
         CHECK(held.limits().demand.state == detail::DemandTerms<3, float>::none);
     }
 
-    TEST_CASE("the limits take no storage of their own: each LQ law is the size it was with public limits") {
-        //! Recorded on x86-64 with the limits public members: limits() and set_limits() read and
-        //! write the same members, and the per-tick work is the same. A Law of a design with no
-        //! InputLimits holds no box on u, and its design is checked where it is declared, so it holds
-        //! no flag either (#221): a bare LQR's is its measured state alone. A law that keeps a record of
-        //! its command keeps no flag in it (8 bytes with the padding), and the feedforward only for its
-        //! integrators or a move limit; its filter holds no input for a feedthrough its D does not have.
-        //! The record is of the input applied alone: the command itself, which no tick reads, is not
-        //! kept (8 bytes a law in double, in float where the padding does not take it). A Law's
-        //! filter holds no innovation, which its design did not ask for (InnovationRecord).
+    TEST_CASE("an InputRateLimits costs an LQ law its box and the move's, and the base of the move where it keeps no record") {
+        //! With the option a law holds the box (NU ends a side), the period its rate moves over and the
+        //! move a tick at that period, a second box formed where the limit or the period is set, so no
+        //! tick converts the rate (#219). An LQR, which keeps no record of its command, holds the base
+        //! of its next move too; the others read it from the record they keep for their integrators,
+        //! filter or delay states, and a law with a filter and no integrator keeps the feedforward in it
+        //! for the move. On Law the boxes are the type's: it holds that one scalar alone. Relations,
+        //! not sizes, so a change to every law's members leaves them be (#274).
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
         static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
         static constexpr auto                                 kLqg = design::state_feedback(plant(), kTs, kFree, kNoise);
         static constexpr auto                                 kLqgi = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral);
         static constexpr auto                                 kOflqg = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{});
-        if constexpr (sizeof(void*) == 8) {
-            CHECK(sizeof(LQR{kLqr.as<float>()}) == 48);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120);
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 168);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216);
-            CHECK(sizeof(LQR{kLqr}) == 88);
-            CHECK(sizeof(LQI{kLqi}) == 200);
-            CHECK(sizeof(LQG{kLqg}) == 224);
-            CHECK(sizeof(LQGI{kLqgi}) == 328);
-            CHECK(sizeof(OFLQG{kOflqg}) == 408);
-            CHECK(sizeof(Law<kLqr, float>) == 8);  // 20 with the box on u and the flag
-            CHECK(sizeof(Law<kLqi, float>) == 28); // 64 with the boxes on u and ξ and the flag; 68 and 80 when the back-calculation map was a member; 40 with the step and the tracking time; 32 with the last command
-            CHECK(sizeof(Law<kLqg, float>) == 20); // 24 with the innovation
-            CHECK(sizeof(Law<kLqgi, float>) == 40);
-            CHECK(sizeof(Law<kOflqg, float>) == 48); // 16 more with the box on d̂, which it holds only with a DisturbanceLimits
-        }
-    }
-
-    TEST_CASE("an InputRateLimits costs an LQ law its box, and the last command where it keeps no record; a law without one is the size it was") {
-        //! The sizes without the option are the test above's, recorded before InputRateLimits. With
-        //! it a law holds the box (NU ends a side), the period its rate moves over and the move a
-        //! tick at that period, a second box formed where the limit or the period is set, so no
-        //! tick converts the rate (#219), and an LQR,
-        //! which keeps no record of its command, the base of its next move too; the others read it
-        //! from the record they keep for their integrators, filter or delay states, and keep the
-        //! feedforward in it for the move. On Law the box and the move are the type's: it
-        //! holds only that base.
-        static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree, kRate);
-        static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
-        static constexpr auto                                 kLqg = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
-        static constexpr auto                                 kLqgi = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
-        static constexpr auto                                 kOflqg = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{}, kRate);
-        static_assert(std::is_same_v<decltype(LQR{design::state_feedback(plant(), kTs, kFree)}), LQR<2, 1, double>>); // without: the type it was
-        if constexpr (sizeof(void*) == 8) {
-            CHECK(sizeof(LQR{kLqr.as<float>()}) == 48 + 24);
-            CHECK(sizeof(LQI{kLqi.as<float>()}) == 104 + 24);
-            CHECK(sizeof(LQG{kLqg.as<float>()}) == 120 + 24); // and the feedforward
-            CHECK(sizeof(LQGI{kLqgi.as<float>()}) == 168 + 24);
-            CHECK(sizeof(OFLQG{kOflqg.as<float>()}) == 216 + 16); // and the feedforward, in padding
-            CHECK(sizeof(LQR{kLqr}) == 88 + 48);
-            CHECK(sizeof(LQI{kLqi}) == 200 + 40);
-            CHECK(sizeof(LQG{kLqg}) == 224 + 48);
-            CHECK(sizeof(LQGI{kLqgi}) == 328 + 40);
-            CHECK(sizeof(OFLQG{kOflqg}) == 408 + 48);
-            CHECK(sizeof(Law<kLqr, float>) == 8 + 4); // the sizes above, which hold no box on u or ξ (#221): the base of the next move alone
-            CHECK(sizeof(Law<kLqi, float>) == 28);    // its record already holds the feedforward
-            CHECK(sizeof(Law<kLqg, float>) == 20 + 4);
-            CHECK(sizeof(Law<kLqgi, float>) == 40);
-            CHECK(sizeof(Law<kOflqg, float>) == 48 + 4);
-        }
+        static constexpr auto                                 kLqrRate = design::state_feedback(plant(), kTs, kFree, kRate);
+        static constexpr auto                                 kLqiRate = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
+        static constexpr auto                                 kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
+        static constexpr auto                                 kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
+        static constexpr auto                                 kOflqgRate = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{}, kRate);
+        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double>>);                       // without: the type it was
+        constexpr size_t kBoxes = 5;                                                                 // the box, the period and the move's box, for one input
+        static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double))); // and the base of the move
+        static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + (kBoxes * sizeof(double)));
+        static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
+        static_assert(sizeof(LQGI{kLqgiRate}) == sizeof(LQGI{kLqgi}) + (kBoxes * sizeof(double)));
+        static_assert(sizeof(OFLQG{kOflqgRate}) == sizeof(OFLQG{kOflqg}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
+        static_assert(sizeof(Law<kLqrRate, float>) == sizeof(Law<kLqr, float>) + sizeof(float));             // the base of the move
+        static_assert(sizeof(Law<kLqiRate, float>) == sizeof(Law<kLqi, float>));                             // its record holds it
+        static_assert(sizeof(Law<kLqgRate, float>) == sizeof(Law<kLqg, float>) + sizeof(float));             // the feedforward
+        static_assert(sizeof(Law<kLqgiRate, float>) == sizeof(Law<kLqgi, float>));
+        static_assert(sizeof(Law<kOflqgRate, float>) == sizeof(Law<kOflqg, float>) + sizeof(float));
     }
 
     TEST_CASE("an LQ law's limits and an MPC's are read and set the same way, and both bind from the next tick") {

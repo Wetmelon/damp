@@ -406,10 +406,7 @@ TEST_SUITE("MPC regulator") {
         CHECK(a.control()(1) == doctest::Approx(b.control(ColVec<2>{})(1)).epsilon(1e-12));
 
         //! It stores no map of r, and no target: the (x + u) × y entries of TrackedOutputs{}'s go.
-        if constexpr (sizeof(size_t) == 8) {
-            CHECK(sizeof(a) == 9568); // 9584 with the last command beside the input applied
-            CHECK(sizeof(b) == 9640);
-        }
+        static_assert(sizeof(a) + ((2 + 2) * 2 * sizeof(double)) <= sizeof(b));
     }
 
     TEST_CASE("a regulator under a measured disturbance: the steady state that holds every output at 0, TrackedOutputs{}'s at r = 0") {
@@ -444,10 +441,7 @@ TEST_SUITE("MPC regulator") {
         b.update(x);
         CHECK(a.control(ColVec<1>{w})(0) == doctest::Approx(b.control(ColVec<2>{}, ColVec<1>{w})(0)).epsilon(1e-12));
         CHECK(a.control(ColVec<2>{}, ColVec<2>{}, ColVec<1>{w})(1) == doctest::Approx(b.control(ColVec<2>{}, ColVec<2>{}, ColVec<2>{}, ColVec<1>{w})(1)).epsilon(1e-12));
-        if constexpr (sizeof(size_t) == 8) {
-            CHECK(sizeof(a) == 9856);
-            CHECK(sizeof(b) == 9920);
-        }
+        static_assert(sizeof(a) + ((2 + 2) * 2 * sizeof(double)) <= sizeof(b)); // no map of r: the (x + u) × y entries
     }
 
     TEST_CASE("on a plant with more outputs than inputs a regulator needs no list") {

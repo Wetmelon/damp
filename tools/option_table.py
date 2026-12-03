@@ -40,6 +40,7 @@ DOC = ROOT / "docs" / "design_calls.md"
 
 KIND = re.compile(r"^struct (\w+) \{\};\s*///< (.*)$", re.M)
 LIST = re.compile(r"^[ \t]*using (\w+)_options = (?:option_set<([^;]*)>|(\w+)_options);", re.M)
+DECLARED = re.compile(r"^[ \t]*using (\w+)_options\s*=", re.M)
 MATRIX = re.compile(r"(<!-- option-matrix: ([\w ]+) -->\n)(.*?)(<!-- /option-matrix -->)", re.S)
 
 
@@ -58,7 +59,12 @@ def lists() -> dict[str, list[str]]:
     """Each design's list of kinds, by design name, an alias resolved to the list it names."""
     found: dict[str, list[str] | str] = {}
     for header in sorted(HEADERS.rglob("*.hpp")):
-        for design, listed, alias in LIST.findall(header.read_text(encoding="utf-8")):
+        text = header.read_text(encoding="utf-8")
+        unread = sorted(set(DECLARED.findall(text)) - {design for design, _, _ in LIST.findall(text)})
+        if unread:
+            sys.exit(f"option_table: {header.relative_to(ROOT)} declares {', '.join(d + '_options' for d in unread)} in a form "
+                     "this script does not read: write `using <design>_options = option_set<kind::…>;` or `= <other>_options;`")
+        for design, listed, alias in LIST.findall(text):
             if design in found:
                 sys.exit(f"option_table: {design}_options is declared twice ({header.relative_to(ROOT)})")
             found[design] = alias if alias else re.findall(r"kind::(\w+)", listed)
