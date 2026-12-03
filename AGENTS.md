@@ -34,6 +34,7 @@ tree.
 make                   # format + compiledb + build + run tests
 make tests             # build tests, then run
 make clang-tests       # build the three test runners with clang too, then run (about 70 s)
+make codegen-budget    # rewrite checks/codegen/budget.txt from the reference ticks' build
 tup --quiet tests      # compile tests only
 tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 ./tests/build/test_runner.exe -ts="Matrix Functions"              # one suite (tests/build/test_runner on Unix)
@@ -43,9 +44,9 @@ tup --quiet compiledb  # refresh compile_commands.json, no full rebuild
 **Final check: always run `make`.** Before reporting work as done, run plain
 `make` and confirm it exits 0. It is the only command that covers everything:
 formatting, the test runner, both backend runners, examples (built *and* run),
-the embedded/freestanding/workbench/no-C++-headers contract checks and the
-option matrices of `docs/design_calls.md` against the headers.
-It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
+the embedded/freestanding/workbench/no-C++-headers contract checks, the
+option matrices of `docs/design_calls.md` against the headers and the codegen
+budget. It doesn't regenerate `REFERENCE*.md`: a PR leaves them alone, so stacked PRs
 don't conflict on them, and `make refs` regenerates them on `main` after merges.
 `tup tests`, `test_runner`, or a hand-built subset are for iterating, not a
 substitute. `make` builds with g++ (and checks that the product sketches fit
@@ -55,6 +56,8 @@ also wants `make clang-tests`, which builds the runners with clang
 missing (clang++ 19+, `arm-none-eabi-g++`, a CPU with AVX2 and FMA) passes
 without running, and `make` names it on its last lines: a pass covers only
 what ran.
+
+**Codegen budget** (`checks/codegen/`, #307): a reference tick per family (PID, LQI, OFLQG, OFMPC, a Kalman and an ESKF update, a biquad, a FIR), each an `extern "C"` function in its own file, compiled with `arm-none-eabi-g++` at -O2, -O3 and -Os and with clang 19 and the newest clang at -O2, for a Cortex-M33, M4F and M7. `make` fails when a tick's static instruction count or `cycle_guesser.py` estimate grows more than 2% past `checks/codegen/budget.txt`, when it gains a VDIV, a VSQRT or a library call, or when it calls a soft-float routine. A change that moves a tick on purpose runs `make codegen-budget` and commits the table with it; a conflict in the table is resolved the same way. A compiler that is missing, or of another version than the table's, is skipped and named on `make`'s last lines; `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` in `tup.config` name the two clangs.
 
 **Windows: run `make` from PowerShell or cmd, not Git Bash.** Git Bash puts MSYS `sh` first on PATH, whose tools write `*-pipe-nt-*` files that tup rejects ("was written to, but is not in .tup/db") and whose coreutils go missing inside tup jobs (`basename: command not found`). From PowerShell, `sh` is `C:\Tools\binutils\bin\sh.exe` (busybox), which works.
 

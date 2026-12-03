@@ -12,3 +12,8 @@ CONFIG_DAMP_SELF_BUILD=y
 #   CONFIG_CXX=clang++                       # full override (wins over the path); on Windows it
 #                                            # targets MinGW, so a MinGW g++ must be on PATH too
 CONFIG_COMPILER_PATH=
+
+# The codegen budget's clang compilers (checks/codegen/Tupfile.lua): clang 19, the oldest Damp
+# supports, and the newest on hand. Each defaults to its name on PATH; a missing one is skipped.
+#   CONFIG_CODEGEN_CLANG19=C:/Tools/LLVM-19.1.0/bin/clang++   # default clang++-19
+#   CONFIG_CODEGEN_CLANG=C:/Tools/LLVM/bin/clang++            # default clang++

@@ -1,0 +1,138 @@
+# The codegen budget of the reference ticks in checks/codegen/ (#307), one row per tick and build.
+# tools/codegen_budget.py checks the build against it under make, and make codegen-budget
+# rewrites it: a change that moves a tick on purpose commits the new rows with it.
+#
+# A build is <compiler>-<level>-<core>. Per tick:
+#   instr   static instructions: the tick and every function of its TU it calls, each once
+#   cycles  checks/cycle_guesser.py's estimate, each call site expanding its callee; a loop's
+#           body counts once
+#   vdiv    VDIV instructions, vsqrt VSQRT instructions, among instr
+#   calls   the library functions it calls (- for none)
+# make fails when instr or cycles grow past the row by more than 2%, or the tick gains a VDIV,
+# a VSQRT or a call, or calls a soft-float routine.
+
+compiler gcc      arm-none-eabi-g++ 14.2.1
+compiler clang19  clang 19.1.0
+compiler clang    clang 23.1.4
+
+# tick       build           instr  cycles  vdiv  vsqrt  calls
+biquad       clang-O2-m33       61      87     0      0  -
+biquad       clang-O2-m4f       61      87     0      0  -
+biquad       clang-O2-m7        53      98     0      0  -
+biquad       clang19-O2-m33     61      87     0      0  -
+biquad       clang19-O2-m4f     61      87     0      0  -
+biquad       clang19-O2-m7      55     104     0      0  -
+biquad       gcc-O2-m33         27      52     0      0  -
+biquad       gcc-O2-m4f         27      52     0      0  -
+biquad       gcc-O2-m7          27      52     0      0  -
+biquad       gcc-O3-m33         41      88     0      0  -
+biquad       gcc-O3-m4f         39      84     0      0  -
+biquad       gcc-O3-m7          39      84     0      0  -
+biquad       gcc-Os-m33         29      54     0      0  -
+biquad       gcc-Os-m4f         29      54     0      0  -
+biquad       gcc-Os-m7          30      55     0      0  -
+eskf_update  clang-O2-m33     1893    3021     7      2  __aeabi_memclr4
+eskf_update  clang-O2-m4f     1893    3021     7      2  __aeabi_memclr4
+eskf_update  clang-O2-m7      1592    3227     7      2  __aeabi_memclr4
+eskf_update  clang19-O2-m33   2112    3363     8      2  __aeabi_memclr4
+eskf_update  clang19-O2-m4f   2112    3363     8      2  __aeabi_memclr4
+eskf_update  clang19-O2-m7    1713    3418     8      2  __aeabi_memclr4
+eskf_update  gcc-O2-m33       1182    2422     4      1  memset
+eskf_update  gcc-O2-m4f       1167    2400     4      1  memset
+eskf_update  gcc-O2-m7        1165    2400     4      1  memset
+eskf_update  gcc-O3-m33       1530    3260     6      3  memset
+eskf_update  gcc-O3-m4f       1514    3237     6      3  memset
+eskf_update  gcc-O3-m7        1513    3236     6      3  memset
+eskf_update  gcc-Os-m33       1363    3381     3      1  memset
+eskf_update  gcc-Os-m4f       1363    3381     3      1  memset
+eskf_update  gcc-Os-m7        1363    3381     3      1  memset
+fir          clang-O2-m33       96     148     0      0  -
+fir          clang-O2-m4f       96     148     0      0  -
+fir          clang-O2-m7        89     155     0      0  -
+fir          clang19-O2-m33     98     152     0      0  -
+fir          clang19-O2-m4f     98     152     0      0  -
+fir          clang19-O2-m7      92     160     0      0  -
+fir          gcc-O2-m33         34      69     0      0  -
+fir          gcc-O2-m4f         35      70     0      0  -
+fir          gcc-O2-m7          35      70     0      0  -
+fir          gcc-O3-m33         34      69     0      0  -
+fir          gcc-O3-m4f         35      70     0      0  -
+fir          gcc-O3-m7          35      70     0      0  -
+fir          gcc-Os-m33         30      67     0      0  -
+fir          gcc-Os-m4f         30      67     0      0  -
+fir          gcc-Os-m7          30      67     0      0  -
+kf_update    clang-O2-m33      748    2849     2      3  -
+kf_update    clang-O2-m4f      748    2849     2      3  -
+kf_update    clang-O2-m7       696    3064     2      3  -
+kf_update    clang19-O2-m33    818    3094     3      3  -
+kf_update    clang19-O2-m4f    818    3094     3      3  -
+kf_update    clang19-O2-m7     754    3285     3      3  -
+kf_update    gcc-O2-m33        478     896     3      3  memset
+kf_update    gcc-O2-m4f        485     907     3      3  memset
+kf_update    gcc-O2-m7         486     908     3      3  memset
+kf_update    gcc-O3-m33       1040    2073    11     11  memset
+kf_update    gcc-O3-m4f       1046    2078    11     11  memset
+kf_update    gcc-O3-m7        1042    2072    11     11  memset
+kf_update    gcc-Os-m33        584    1273     3      4  memset
+kf_update    gcc-Os-m4f        584    1273     3      4  memset
+kf_update    gcc-Os-m7         584    1273     3      4  memset
+lqi          clang-O2-m33      107     157     0      0  -
+lqi          clang-O2-m4f      121     171     0      0  -
+lqi          clang-O2-m7        96     163     0      0  -
+lqi          clang19-O2-m33    101     147     0      0  -
+lqi          clang19-O2-m4f    115     161     0      0  -
+lqi          clang19-O2-m7      93     157     0      0  -
+lqi          gcc-O2-m33        193     339     0      0  -
+lqi          gcc-O2-m4f        215     362     0      0  -
+lqi          gcc-O2-m7         193     341     0      0  -
+lqi          gcc-O3-m33         99     168     0      0  -
+lqi          gcc-O3-m4f        111     176     0      0  -
+lqi          gcc-O3-m7         100     171     0      0  -
+lqi          gcc-Os-m33        255     605     0      0  memset
+lqi          gcc-Os-m4f        269     619     0      0  memset
+lqi          gcc-Os-m7         255     605     0      0  memset
+oflqg        clang-O2-m33      409     610     0      0  -
+oflqg        clang-O2-m4f      423     624     0      0  -
+oflqg        clang-O2-m7       289     603     0      0  -
+oflqg        clang19-O2-m33    412     616     0      0  -
+oflqg        clang19-O2-m4f    426     630     0      0  -
+oflqg        clang19-O2-m7     293     608     0      0  -
+oflqg        gcc-O2-m33        544    1097     0      0  -
+oflqg        gcc-O2-m4f        543    1065     0      0  -
+oflqg        gcc-O2-m7         530    1055     0      0  -
+oflqg        gcc-O3-m33        431     878     0      0  -
+oflqg        gcc-O3-m4f        437     877     0      0  -
+oflqg        gcc-O3-m7         429     872     0      0  -
+oflqg        gcc-Os-m33        913    3343     0      0  memset
+oflqg        gcc-Os-m4f        929    3359     0      0  memset
+oflqg        gcc-Os-m7         915    3345     0      0  memset
+ofmpc        clang-O2-m33     6635   15781    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        clang-O2-m4f     6729   16023    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        clang-O2-m7      5776   14952    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        clang19-O2-m33   5572   12985    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        clang19-O2-m4f   5644   13133    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        clang19-O2-m7    4955   13059    70      5  __aeabi_memclr4,__aeabi_memcpy4
+ofmpc        gcc-O2-m33       2978    9768    26      5  memcpy,memset
+ofmpc        gcc-O2-m4f       2999    9768    26      5  memcpy,memset
+ofmpc        gcc-O2-m7        2976    9756    26      5  memcpy,memset
+ofmpc        gcc-O3-m33       7105   14253    91      5  memcpy,memset
+ofmpc        gcc-O3-m4f       7136   14231    90      5  memcpy,memset
+ofmpc        gcc-O3-m7        7373   14676    84      5  memcpy,memset
+ofmpc        gcc-Os-m33       2949    8885    16      5  memcpy,memset
+ofmpc        gcc-Os-m4f       2974    8925    16      5  memcpy,memset
+ofmpc        gcc-Os-m7        2948    8885    16      5  memcpy,memset
+pid          clang-O2-m33       63      85     0      0  -
+pid          clang-O2-m4f       76      98     0      0  -
+pid          clang-O2-m7        62      86     0      0  -
+pid          clang19-O2-m33     63      85     0      0  -
+pid          clang19-O2-m4f     71      93     0      0  -
+pid          clang19-O2-m7      62      86     0      0  -
+pid          gcc-O2-m33         60      92     0      0  -
+pid          gcc-O2-m4f         72     104     0      0  -
+pid          gcc-O2-m7          60      92     0      0  -
+pid          gcc-O3-m33         60      92     0      0  -
+pid          gcc-O3-m4f         72     104     0      0  -
+pid          gcc-O3-m7          60      92     0      0  -
+pid          gcc-Os-m33         54      82     0      0  -
+pid          gcc-Os-m4f         66      94     0      0  -
+pid          gcc-Os-m7          54      82     0      0  -
