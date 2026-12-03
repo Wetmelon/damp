@@ -449,28 +449,54 @@ constexpr int sgn(T val) {
     return (T(0) < val) - (val < T(0));
 }
 
+namespace detail {
+
+/**
+ * @brief Whether a runtime can hold 1/@p x for a divisor @p x set at run time: finite, and at least
+ *        the smallest normal number in magnitude, so 1/x is finite (at most 2¹²⁶ in float)
+ *
+ * The test a law's set_gains and its design share where they form a reciprocal once for the tick
+ * (ADRC's 1/b₀, a sliding-mode law's 1/φ, RLS's 1/λ): a divisor that is 0, NaN, ±Inf or subnormal
+ * is refused where it is set. It forms no quotient, so constant evaluation, where an overflowing
+ * one does not compile, refuses it too.
+ */
+template<typename T>
+[[nodiscard]] constexpr bool invertible(T x) {
+    return detail::isfinite(x) && (damp::abs(x) >= damp::numeric_limits<T>::min());
+}
+
+/**
+ * @brief smooth_sign()'s quintic on u = x/w clamped to [−1, 1], given @p x and 1/w: exactly ±1 at
+ *        and past the band's edges, since s(±1) = ±8/8
+ */
+template<typename T>
+[[nodiscard]] constexpr T smooth_sign_scaled(T x, T inv_width) {
+    const T u = damp::clamp(x * inv_width, T{-1}, T{1});
+    const T u2 = u * u;
+    return u * (T{15} - (T{10} * u2) + (T{3} * u2 * u2)) / T{8};
+}
+
+} // namespace detail
+
 /**
  * @brief Smoothed sign: an odd quintic through ±@p width, exactly ±1 outside it.
  *
  * @f$ s(u) = \tfrac{u}{8}(15 - 10u^2 + 3u^4) @f$ on @f$ u = x/w \in [-1, 1] @f$: value ±1 and
  * zero first and second derivatives at the band edges (C²), slope 15/(8w) through zero.
  * Unlike tanh or x/(|x|+ε) it reaches ±1 exactly, so outside the band it is the true sign,
- * and it costs a few multiplies. @p width ≤ 0, or not finite, gives the plain sign.
+ * and it costs a few multiplies. @p width ≤ 0, not finite, or subnormal (too small to invert)
+ * gives the plain sign.
+ *
+ * A law that smooths its sign by one width every tick checks the width and forms 1/w where the
+ * width is set, then calls detail::smooth_sign_scaled (STSMCController): no test and no division
+ * in its tick.
  */
 template<typename T>
 [[nodiscard]] constexpr T smooth_sign(T x, T width) {
-    if (!detail::isfinite(width) || !(width > T{0})) {
-        return static_cast<T>(sgn(x));
+    if (!(width > T{0}) || !detail::invertible(width)) {
+        return static_cast<T>(sgn(x)); // a band too narrow to scale by is the plain sign, to rounding
     }
-    if (x >= width) {
-        return T{1};
-    }
-    if (x <= -width) {
-        return T{-1};
-    }
-    const T u = x / width;
-    const T u2 = u * u;
-    return u * (T{15} - (T{10} * u2) + (T{3} * u2 * u2)) / T{8};
+    return detail::smooth_sign_scaled(x, T{1} / width);
 }
 
 /**

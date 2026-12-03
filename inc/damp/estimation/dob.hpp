@@ -569,22 +569,51 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename...
 
 namespace detail {
 
-/** @brief Direct-Form-II IIR for a digital filter H(z^-1) = num / den (den[0] ≠ 0). */
+/**
+ * @brief Direct-Form-II IIR for a digital filter H(z⁻¹) = num / den, held monic: den[0] = 1
+ *
+ * monic() divides both polynomials through by den[0] once, where the filter is built, so a sample
+ * through it divides by nothing.
+ */
 template<size_t Nnum, size_t Nden, typename T>
 struct IirDF2 {
     static constexpr size_t Nstate = ((Nnum > Nden) ? Nnum : Nden) - 1; ///< Delay states
 
-    damp::array<T, Nnum>   num{}; ///< Numerator (z⁻¹)
-    damp::array<T, Nden>   den{}; ///< Denominator (z⁻¹)
+    damp::array<T, Nnum>   num{}; ///< Numerator (z⁻¹), over the denominator's leading coefficient
+    damp::array<T, Nden>   den{}; ///< Denominator (z⁻¹), over its leading coefficient: den[0] = 1
     damp::array<T, Nstate> w{};   ///< w[0] = most recent state
 
-    /** @brief One sample through the filter. */
+    /**
+     * @brief The filter @p n / @p d with both divided through by d[0]; nullopt for a d[0] it cannot
+     *        divide by (zero, not finite or subnormal: invertible()) or a coefficient that overflows
+     */
+    [[nodiscard]] static constexpr damp::optional<IirDF2> monic(const damp::array<T, Nnum>& n, const damp::array<T, Nden>& d) {
+        if (!invertible(d[0])) {
+            return damp::nullopt;
+        }
+        IirDF2 f{};
+        bool   finite = true;
+        for (size_t i = 0; i < Nnum; ++i) {
+            f.num[i] = n[i] / d[0];
+            finite = finite && damp::isfinite(f.num[i]);
+        }
+        f.den[0] = T{1};
+        for (size_t i = 1; i < Nden; ++i) {
+            f.den[i] = d[i] / d[0];
+            finite = finite && damp::isfinite(f.den[i]);
+        }
+        if (!finite) {
+            return damp::nullopt;
+        }
+        return f;
+    }
+
+    /** @brief One sample through the filter (den[0] = 1: no division). */
     constexpr T step(T x) {
         T w0 = x;
         for (size_t i = 1; i < Nden; ++i) {
             w0 -= den[i] * w[i - 1];
         }
-        w0 /= den[0];
         T y = num[0] * w0;
         for (size_t i = 1; i < Nnum; ++i) {
             y += num[i] * w[i - 1];
@@ -799,12 +828,27 @@ public:
     constexpr ClassicalDOB(const design::ClassicalDobResult<NBn, NAn, NQn, NQd, U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : ClassicalDOB(design.template as<T>()) {}
 
-    /** @brief From its design. */
+    /**
+     * @brief From its design: Pₙ⁻¹ divided through by the plant's leading coefficient here, once, so
+     *        a tick divides by nothing
+     *
+     * A design whose Pₙ⁻¹ cannot be held so in T (a leading coefficient that underflows, a
+     * coefficient that overflows) does not compile when constant-evaluated; at run time valid() is false.
+     */
     constexpr ClassicalDOB(const result_type& design) // NOLINT(google-explicit-constructor): assign-from-design
-        : inverse_{.num = design.pn_den, .den = design.pn_num},
-          q_step_(design.q_step),
+        : q_step_(design.q_step),
           limits_(design.limits),
-          valid_(detail::design_runs(design.success, design.status)) {}
+          valid_(detail::design_runs(design.success, design.status)) {
+        const auto inverse = detail::IirDF2<NAn, NBn, T>::monic(design.pn_den, design.pn_num);
+        if (inverse) {
+            inverse_ = *inverse;
+        } else if (valid_) {
+            if (damp::is_constant_evaluated()) {
+                detail::refuse_failed_design(design::DesignStatus::singular); // constant-evaluated: Pₙ⁻¹ has no monic form in T
+            }
+            valid_ = false;
+        }
+    }
 
     /**
      * @brief One tick: estimate d̂ from measurement @p y and return the command to apply,

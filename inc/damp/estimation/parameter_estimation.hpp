@@ -407,9 +407,14 @@ public:
         return fast_ / damp::max(slow_, eps<T>() * fast_);
     }
 
-    /** @brief True once the baseline exists (≥ 2/slow_alpha samples) and the score crosses the threshold */
+    /**
+     * @brief True once the baseline exists (≥ 2/slow_alpha samples) and the score crosses the threshold
+     *
+     * drift_score() > threshold as a product, fast > threshold·max(slow, ε·fast): no division in
+     * the tick that update() runs it on.
+     */
     [[nodiscard]] constexpr bool drift_detected() const {
-        return valid_ && samples_ >= warmup_ && drift_score() > threshold_;
+        return valid_ && samples_ >= warmup_ && (fast_ > T{0}) && (fast_ > threshold_ * damp::max(slow_, eps<T>() * fast_));
     }
 
     constexpr void reset() {

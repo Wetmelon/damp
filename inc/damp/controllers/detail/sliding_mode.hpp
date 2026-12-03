@@ -20,12 +20,28 @@
 
 namespace damp::detail {
 
-/** @brief An SMC law's boundary layer: its thickness φ and 1/φ. */
+/** @brief A sliding-mode law's boundary layer: its thickness φ and 1/φ, formed where φ is set (SMC's sat(s/φ), STSMC's smoothed sign). */
 template<typename T>
 struct SMCBoundaryLayer {
-    T phi{T{0}};     ///< Boundary-layer thickness φ (0: the hard relay)
-    T inv_phi{T{0}}; ///< 1/φ, 0 for φ = 0 (the hard relay)
+    T phi{T{0}};     ///< Boundary-layer thickness φ (0: the hard relay, or the true sign)
+    T inv_phi{T{0}}; ///< 1/φ, 0 for φ = 0
 };
+
+/**
+ * @brief The boundary layer of thickness @p phi (finite, ≥ 0) with its 1/φ, or nullopt for a φ > 0
+ *        too small to invert (subnormal: invertible()): the layer both sliding-mode laws' gain sets hold
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<SMCBoundaryLayer<T>> boundary_layer_of(T phi) {
+    SMCBoundaryLayer<T> layer{.phi = phi};
+    if (phi > T{0}) {
+        if (!invertible(phi)) {
+            return damp::nullopt;
+        }
+        layer.inv_phi = T{1} / phi;
+    }
+    return layer;
+}
 
 /**
  * @brief An SMCController's gains, its fixed sample period and the coefficients at it: the
@@ -54,7 +70,7 @@ struct SMCGainSet {
  * @brief The gain set of λ, k, b₀, φ at the period @p Ts, or nullopt when a gain is outside its
  *        domain (λ, k finite and positive, b₀ finite and non-zero, < 0 for a reverse-acting plant,
  *        φ finite and ≥ 0), φ ≠ 0 where @p Layer leaves the boundary layer out, Ts is not finite
- *        and positive, or a coefficient (k/b₀, 1/T_s, 1/φ) overflows
+ *        and positive, a coefficient (k/b₀, 1/T_s) overflows, or a φ > 0 is too small to invert
  */
 template<bool Layer = true, SisoShape Shape = SisoShape{}, typename T>
 [[nodiscard]] constexpr damp::optional<SMCGainSet<T, Layer, Shape>> smc_gain_set(T lambda, T k, T b0, T phi, T Ts) {
@@ -64,15 +80,12 @@ template<bool Layer = true, SisoShape Shape = SisoShape{}, typename T>
         return damp::nullopt;
     }
     SMCGainSet<T, Layer, Shape> set{.lambda = lambda, .k = k, .b0 = b0, .Ts = Ts, .relay = k / b0, .inv_ts = T{1} / Ts};
-    SMCBoundaryLayer<T>         layer{.phi = phi};
-    if (phi > T{0}) {
-        layer.inv_phi = T{1} / phi;
-    }
-    if (!damp::isfinite(set.relay) || !damp::isfinite(set.inv_ts) || !damp::isfinite(layer.inv_phi)) {
+    const auto                  layer = boundary_layer_of(phi);
+    if (!damp::isfinite(set.relay) || !damp::isfinite(set.inv_ts) || !layer) {
         return damp::nullopt;
     }
     if constexpr (Layer) {
-        set.layer = layer;
+        set.layer = *layer;
     }
     return set;
 }
@@ -123,20 +136,20 @@ struct STSMCGainSet {
     static constexpr bool      smoothed = Smoothed; ///< φ is held
     static constexpr SisoShape siso = Shape;        ///< The command's limits held, and whether the design was checked
 
-    T                                                                  k1{T{0}};     ///< Gain on |s|^½·sign(s)
-    T                                                                  k2{T{0}};     ///< Integral gain on sign(s)
-    T                                                                  lambda{T{0}}; ///< [1/s] Slope of the (r, y) form's surface
-    T                                                                  Ts{T{0}};     ///< [s] The tick's period
-    T                                                                  inv_ts{T{0}}; ///< 1/T_s: the (r, y) form's backward difference
-    [[no_unique_address]] maybe<Linear, T, OffSlot::stsmc_linear>      k_lin{};      ///< Generalized-STA linear gain (0: the classic algorithm): none on a law designed with the classic one
-    [[no_unique_address]] maybe<Smoothed, T, OffSlot::stsmc_smoothing> phi{};        ///< Half-width φ of the smoothed sign (0: the true sign): none on a law designed with the true sign
+    T                                                                                    k1{T{0}};     ///< Gain on |s|^½·sign(s)
+    T                                                                                    k2{T{0}};     ///< Integral gain on sign(s)
+    T                                                                                    lambda{T{0}}; ///< [1/s] Slope of the (r, y) form's surface
+    T                                                                                    Ts{T{0}};     ///< [s] The tick's period
+    T                                                                                    inv_ts{T{0}}; ///< 1/T_s: the (r, y) form's backward difference
+    [[no_unique_address]] maybe<Linear, T, OffSlot::stsmc_linear>                        k_lin{};      ///< Generalized-STA linear gain (0: the classic algorithm): none on a law designed with the classic one
+    [[no_unique_address]] maybe<Smoothed, SMCBoundaryLayer<T>, OffSlot::stsmc_smoothing> layer{};      ///< Half-width φ of the smoothed sign (0: the true sign) and 1/φ, which the tick scales s by: none on a law designed with the true sign
 };
 
 /**
  * @brief The gain set of k₁, k₂, λ, k_lin, φ at the period @p Ts, or nullopt when a gain is
  *        outside its domain (k₁, k₂ finite and positive; λ, k_lin, φ finite and ≥ 0), a k_lin or a
- *        φ ≠ 0 where @p Linear or @p Smoothed leaves it out, Ts is not finite and positive, or
- *        1/T_s overflows
+ *        φ ≠ 0 where @p Linear or @p Smoothed leaves it out, Ts is not finite and positive, 1/T_s
+ *        overflows, or a φ > 0 is too small to invert (boundary_layer_of)
  */
 template<bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}, typename T>
 [[nodiscard]] constexpr damp::optional<STSMCGainSet<T, Linear, Smoothed, Shape>> stsmc_gain_set(T k1, T k2, T lambda, T k_lin, T phi, T Ts) {
@@ -146,14 +159,15 @@ template<bool Linear = true, bool Smoothed = true, SisoShape Shape = SisoShape{}
         return damp::nullopt;
     }
     STSMCGainSet<T, Linear, Smoothed, Shape> set{.k1 = k1, .k2 = k2, .lambda = lambda, .Ts = Ts, .inv_ts = T{1} / Ts};
-    if (!damp::isfinite(set.inv_ts)) {
+    const auto                               layer = boundary_layer_of(phi);
+    if (!damp::isfinite(set.inv_ts) || !layer) {
         return damp::nullopt;
     }
     if constexpr (Linear) {
         set.k_lin = k_lin;
     }
     if constexpr (Smoothed) {
-        set.phi = phi;
+        set.layer = *layer;
     }
     return set;
 }
@@ -184,7 +198,7 @@ struct ConstantSTSMCGains {
     static constexpr T    Ts = set.Ts;         ///< [s] The tick's period
     static constexpr T    inv_ts = set.inv_ts; ///< 1/T_s
     static constexpr auto k_lin = set.k_lin;   ///< Generalized-STA linear gain (none: the classic algorithm)
-    static constexpr auto phi = set.phi;       ///< Half-width φ of the smoothed sign (none: the true sign)
+    static constexpr auto layer = set.layer;   ///< Half-width φ of the smoothed sign and 1/φ (none: the true sign)
 };
 
 } // namespace damp::detail

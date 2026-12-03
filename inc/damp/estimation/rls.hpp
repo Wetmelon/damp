@@ -126,11 +126,12 @@ template<typename T>
 }
 
 /**
- * @brief Whether @p gains run at @p Ts on NP parameters: τ and p₀ finite and positive, λ positive,
- *        and the most an update can grow P before its cap, NP·p₀/λ, finite in T
+ * @brief Whether @p gains run at @p Ts on NP parameters: τ and p₀ finite and positive, λ normal
+ *        (invertible(): 1/λ, which every update scales P by, finite), and the most an update can
+ *        grow P before its cap, NP·p₀/λ, finite in T
  *
- * A memory so much shorter than Ts that λ underflows, or that one update's division by it
- * overflows the covariance, is refused.
+ * A memory so much shorter than Ts that λ underflows to 0 or the subnormals, or that one update's
+ * division by it overflows the covariance, is refused.
  */
 template<typename T>
 [[nodiscard]] constexpr bool rls_tuning_valid(const design::RlsGains<T>& gains, T Ts, size_t parameters) {
@@ -138,7 +139,13 @@ template<typename T>
         return false;
     }
     const T lambda = forgetting_factor(gains.memory, Ts);
-    return damp::finite_positive(lambda) && damp::isfinite((static_cast<T>(parameters) * gains.p0) / lambda);
+    return damp::finite_positive(lambda) && invertible(lambda) && damp::isfinite((static_cast<T>(parameters) * gains.p0) / lambda);
+}
+
+/** @brief 1/λ, which every RLS update scales P by, formed where λ is set: 1 for a λ rls_tuning_valid refuses (a failed design's, which runs no update). */
+template<typename T>
+[[nodiscard]] constexpr T inverse_forgetting_factor(T lambda) {
+    return invertible(lambda) ? (T{1} / lambda) : T{1};
 }
 
 } // namespace detail
@@ -281,7 +288,7 @@ template<size_t NP, typename T, typename... Opts>
  *              (another kind, or a wrong count, does not compile)
  * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
  *         and with invalid_parameter for a τ or p₀ that is not finite and positive, a τ so short
- *         that λ underflows or NP·p₀/λ overflows, a box that is not one, or a θ₀ that is not finite
+ *         that λ underflows (to 0 or the subnormals) or NP·p₀/λ overflows, a box that is not one, or a θ₀ that is not finite
  */
 template<size_t NP, typename T, typename... Opts>
     requires damp::floating_point<T>
@@ -373,6 +380,7 @@ public:
     constexpr RLS(const design::RlsResult<NP, T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : gains_(design.gains),
           lambda_(design.lambda),
+          inv_lambda_(detail::inverse_forgetting_factor(design.lambda)),
           Ts_(design.Ts),
           limits_(design.limits),
           theta0_(design.theta0),
@@ -420,8 +428,7 @@ public:
         }
 
         const auto phi_h = phi.conjugate_transpose();
-        const auto one_over_lambda = T{1} / static_cast<T>(lambda_);
-        state_.covariance = (state_.covariance - (state_.gain * phi_h * state_.covariance)) * one_over_lambda;
+        state_.covariance = (state_.covariance - (state_.gain * phi_h * state_.covariance)) * static_cast<T>(inv_lambda_); // 1/λ, formed where λ was set
 
         // Keep covariance numerically symmetric/Hermitian after finite-precision updates.
         state_.covariance = (state_.covariance + state_.covariance.conjugate_transpose()) * static_cast<T>(0.5);
@@ -468,6 +475,7 @@ public:
         }
         gains_ = g;
         lambda_ = detail::forgetting_factor(g.memory, Ts_);
+        inv_lambda_ = detail::inverse_forgetting_factor(lambda_);
         return true;
     }
 
@@ -527,6 +535,7 @@ private:
 
     design::RlsGains<scalar_type>      gains_{};                       ///< The memory τ and prior p₀
     scalar_type                        lambda_{scalar_type{1}};        ///< λ = e^{−Ts/τ}
+    scalar_type                        inv_lambda_{scalar_type{1}};    ///< 1/λ, which each update scales P by
     scalar_type                        Ts_{0};                         ///< [s] The design's period, for set_gains
     design::RlsLimits<NP, scalar_type> limits_{};                      ///< The box θ is projected into
     ColVec<NP, T>                      theta0_{};                      ///< The design's θ₀, for reset()

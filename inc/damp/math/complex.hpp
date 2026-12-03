@@ -192,12 +192,13 @@ struct complex {
     }
 
     /**
-     * @brief Scalar division operator
+     * @brief Scalar division operator: one division, its reciprocal scaling both parts
      * @param scalar Real scalar to divide by
      * @return Quotient of this and scalar
      */
     constexpr complex operator/(T scalar) const {
-        return {real_ / scalar, imag_ / scalar};
+        const T inv = T{1} / scalar;
+        return {real_ * inv, imag_ * inv};
     }
 
     /**

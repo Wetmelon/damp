@@ -21,6 +21,18 @@
 namespace damp::detail {
 
 /**
+ * @brief 1/b₀, the factor the tick scales the control law by, formed where b₀ is set; nullopt for a
+ *        b₀ the law cannot divide by: zero, not finite, or subnormal (invertible())
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<T> adrc_inverse_gain(T b0) {
+    if (!invertible(b0)) {
+        return damp::nullopt;
+    }
+    return T{1} / b0;
+}
+
+/**
  * @brief An ADRCController's gains, its fixed sample period and its PD gains: the members an
  *        ADRCController holds, its ESO's maps members too (HeldEso), or the constants of a
  *        `constexpr` design's Law<kRes, T> (ConstantADRCGains)
@@ -31,12 +43,13 @@ struct ADRCGainSet {
     static constexpr SisoShape siso = Shape;     ///< The command's limits held, and whether the design was checked
     using Eso = HeldEso<NX, T, Shape.checked>;   ///< The ESO's maps: members
 
-    T                                                                   wc{T{0}}; ///< [rad/s] Controller bandwidth ω_c
-    T                                                                   wo{T{0}}; ///< [rad/s] Observer bandwidth ω_o
-    T                                                                   b0{T{0}}; ///< Plant gain b₀, which the tick divides by
-    T                                                                   Kp{T{0}}; ///< Proportional gain (ω_c or ω_c²)
-    [[no_unique_address]] maybe<(NX == 2), T, OffSlot::adrc_derivative> Kd{};     ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
-    T                                                                   Ts{T{0}}; ///< [s] The tick's period, which set_gains designs at
+    T                                                                   wc{T{0}};     ///< [rad/s] Controller bandwidth ω_c
+    T                                                                   wo{T{0}};     ///< [rad/s] Observer bandwidth ω_o
+    T                                                                   b0{T{0}};     ///< Plant gain b₀
+    T                                                                   inv_b0{T{0}}; ///< 1/b₀, which the tick scales the control law by, formed where b₀ is set
+    T                                                                   Kp{T{0}};     ///< Proportional gain (ω_c or ω_c²)
+    [[no_unique_address]] maybe<(NX == 2), T, OffSlot::adrc_derivative> Kd{};         ///< Derivative gain 2ω_c: none on a first-order law, whose K_d is 0
+    T                                                                   Ts{T{0}};     ///< [s] The tick's period, which set_gains designs at
 };
 
 /**
@@ -62,11 +75,20 @@ struct ConstantADRCGains {
     static constexpr T    wc = design.gains.wc;          ///< [rad/s] Controller bandwidth ω_c
     static constexpr T    wo = design.gains.wo;          ///< [rad/s] Observer bandwidth ω_o
     static constexpr T    b0 = design.gains.b0;          ///< Plant gain b₀
+    static constexpr auto inv = adrc_inverse_gain(b0);   ///< 1/b₀, if the law can divide by b₀ in the runtime's scalar
+    static constexpr T    inv_b0 = inv ? *inv : T{0};    ///< 1/b₀, which the tick scales the control law by
     static constexpr T    Kp = design.Kp;                ///< Proportional gain
     static constexpr T    Kd = design.Kd;                ///< Derivative gain
     static constexpr T    Ts = design.Ts;                ///< [s] The tick's period
 
-    static constexpr bool ok = damp::finite_positive(damp::abs(b0)) && damp::isfinite(Kp) && damp::isfinite(Kd); ///< The tick can divide by b₀ (either sign) in the runtime's scalar
+    static constexpr bool ok = inv.has_value() && damp::isfinite(Kp) && damp::isfinite(Kd); ///< The tick can scale by 1/b₀ (either sign) in the runtime's scalar
 };
 
 } // namespace damp::detail
+
+/** @brief 1/b₀ under the designs' own detail: design::adrc refuses a b₀ as the runtime's set_gains does. */
+namespace damp::design::detail {
+
+using ::damp::detail::adrc_inverse_gain;
+
+} // namespace damp::design::detail

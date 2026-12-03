@@ -257,6 +257,21 @@ TEST_SUITE("stsmc") {
         CHECK(design::stsmc({.disturbance_bound = 2.0, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = nan}, 1e-3).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = -1.0}, 1e-3).status == design::DesignStatus::invalid_parameter);
+
+        //! The tick scales s by 1/φ, formed where φ is set: a φ too small to invert is refused there,
+        //! as SMC's boundary layer is, and the scaled quintic is smooth_sign's.
+        static_assert(!detail::stsmc_gain_set(1.0f, 1.0f, 0.0f, 0.0f, 1e-39f, 1e-3f).has_value());
+        static_assert(!detail::smc_gain_set(1.0f, 1.0f, 1.0f, 1e-39f, 1e-3f).has_value());
+        STSMCController<double> held(art);
+        auto                    g = held.gains();
+        g.phi = 1e-320; // subnormal in double too
+        CHECK_FALSE(held.set_gains(g));
+        CHECK(held.gains().phi == phi);
+        for (const double x : {-0.2, -0.05, -0.03, -1e-3, 0.0, 2e-3, 0.04, 0.05, 0.3}) {
+            CHECK(detail::smooth_sign_scaled(x, 1.0 / phi) == doctest::Approx(smooth_sign(x, phi)).epsilon(1e-15));
+        }
+        CHECK(smooth_sign(0.3, phi) == 1.0);
+        CHECK(smooth_sign(-0.05, phi) == -1.0);
     }
 
     TEST_CASE_TEMPLATE("InputLimits: the integral state holds against the clamp, the law's own or one reported", T, float, double) {
@@ -351,6 +366,9 @@ TEST_SUITE("stsmc") {
         STSMCController<float>   held{kSt};
         static_assert(std::is_same_v<Law<kSt, float>::Dense, STSMCController<float>>);
         static_assert(sizeof(Law<kSt, float>::Tunable) < sizeof(STSMCController<float>)); // the classic algorithm and the true sign: no k_lin, no φ; no limits
+        //! A design that smooths its sign holds φ and the 1/φ its tick scales by; one with the true sign holds neither.
+        static constexpr auto kSmoothed = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0, .phi = 0.05}, 1e-3);
+        static_assert(sizeof(Law<kSmoothed, float>::Tunable) == sizeof(Law<kSt, float>::Tunable) + (2 * sizeof(float)));
         for (int k = 0; k < 20; ++k) {
             const float y = 0.01f * static_cast<float>(k);
             const float a = law.step(1.0f, y);
