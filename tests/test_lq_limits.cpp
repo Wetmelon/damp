@@ -979,8 +979,9 @@ TEST_SUITE("LQ limits") {
         //! move a tick at that period, a second box formed where the limit or the period is set, so no
         //! tick converts the rate (#219). An LQR, which keeps no record of its command, holds the base
         //! of its next move too; the others read it from the record they keep for their integrators,
-        //! filter or delay states, and a law with a filter and no integrator keeps the feedforward in it
-        //! for the move. On Law the boxes are the type's: it holds that one scalar alone. Relations,
+        //! filter or delay states, and keep the feedforward in it for the move (the integrators take a
+        //! feedforward into what they compare with, and keep none). On Law the boxes are the type's: it
+        //! holds that one scalar alone. Relations,
         //! not sizes, so a change to every law's members leaves them be (#274).
         static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
@@ -993,17 +994,17 @@ TEST_SUITE("LQ limits") {
         static constexpr auto                                 kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
         static constexpr auto                                 kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
         static constexpr auto                                 kOflqgRate = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{}, kRate);
-        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double>>);                       // without: the type it was
-        constexpr size_t kBoxes = 5;                                                                 // the box, the period and the move's box, for one input
-        static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double))); // and the base of the move
-        static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + (kBoxes * sizeof(double)));
-        static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
-        static_assert(sizeof(LQGI{kLqgiRate}) == sizeof(LQGI{kLqgi}) + (kBoxes * sizeof(double)));
+        static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double>>);                               // without: the type it was
+        constexpr size_t kBoxes = 5;                                                                         // the box, the period and the move's box, for one input
+        static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double)));         // and the base of the move
+        static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
+        static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
+        static_assert(sizeof(LQGI{kLqgiRate}) == sizeof(LQGI{kLqgi}) + ((kBoxes + 1) * sizeof(double)));     // and the feedforward
         static_assert(sizeof(OFLQG{kOflqgRate}) == sizeof(OFLQG{kOflqg}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
         static_assert(sizeof(Law<kLqrRate, float>) == sizeof(Law<kLqr, float>) + sizeof(float));             // the base of the move
-        static_assert(sizeof(Law<kLqiRate, float>) == sizeof(Law<kLqi, float>));                             // its record holds it
+        static_assert(sizeof(Law<kLqiRate, float>) == sizeof(Law<kLqi, float>) + sizeof(float));             // the feedforward
         static_assert(sizeof(Law<kLqgRate, float>) == sizeof(Law<kLqg, float>) + sizeof(float));             // the feedforward
-        static_assert(sizeof(Law<kLqgiRate, float>) == sizeof(Law<kLqgi, float>));
+        static_assert(sizeof(Law<kLqgiRate, float>) == sizeof(Law<kLqgi, float>) + sizeof(float));
         static_assert(sizeof(Law<kOflqgRate, float>) == sizeof(Law<kOflqg, float>) + sizeof(float));
     }
 

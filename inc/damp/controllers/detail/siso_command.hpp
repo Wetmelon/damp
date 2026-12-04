@@ -139,7 +139,9 @@ using fixed_limits_t = typename fixed_limits<Gains>::type;
  * box (after a limit change) the two boxes do not meet and the input box wins, as on an LQ law
  * (StateFeedbackCore) and an MPC. The law compares what emit returned with the u it asked for, so
  * its memory (an integral, resonators, a last section, an ESO) holds against the move limit as
- * against the input box, its own clamp as one reported after it.
+ * against the input box, its own clamp as one reported after it: a PID's or a super-twisting
+ * law's integral on the side @ref emit_with_side reads off that comparison, a PR's resonators on
+ * the excess, a last section or an ESO on the value.
  *
  * u_prev, the base of the move, is the law's share of the input applied last tick: the command it
  * emitted, or, after a clamp downstream, what @ref applied records, u_sat − u_ff; after a
@@ -296,6 +298,24 @@ public:
         }
     }
 
+    /**
+     * @brief emit(@p u), and the side its clamps cut it from: read off the command against @p u, as
+     *        damp::clamp_with_side reads one clamp's (upper where it came down, lower where up,
+     *        none where it is u itself, bit for bit), the net side where the move's box and the
+     *        input box both bind
+     */
+    [[nodiscard]] constexpr Clamped<T> emit_with_side(T u) { return with_side(emit(u), u); }
+
+    /** @brief emit(@p u, @p h) and the side its clamps cut it from, as emit_with_side(@p u). */
+    [[nodiscard]] constexpr Clamped<T> emit_with_side(T u, T h) { return with_side(emit(u, h), u); }
+
+    /**
+     * @brief The side a clamp after the law cut its last command from: @p u_sat against that
+     *        command plus @p u_ff, as the caller summed them (an operand comparison: none where
+     *        nothing after the law clamped)
+     */
+    [[nodiscard]] constexpr ClampSide side_after(T u_sat, T u_ff) const { return with_side(u_sat, last_ + u_ff).side; }
+
     /** @brief A clamp after the law: @p u_sat went out, @p u_ff of it added outside the law, so the next move is from u_sat − u_ff. */
     constexpr void applied(T u_sat, T u_ff) {
         if constexpr (S.input_rate) {
@@ -346,6 +366,11 @@ private:
             static_cast<void>(Ts);
             return Rate{};
         }
+    }
+
+    /** @brief @p out, what clamps made of @p asked, and the side they cut it from (damp::clamp_side). */
+    [[nodiscard]] static constexpr Clamped<T> with_side(T out, T asked) {
+        return {out, damp::clamp_side(out, asked)};
     }
 
     /** @brief The base @p u as held, or nothing where no move limit is held. */

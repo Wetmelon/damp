@@ -17,6 +17,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
+- The LQ, PID and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3. `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
 - The heater LQG's SIL writes `heater_lqg.html`: the temperature over the setpoint, and the power with the law's disturbance estimate under the fan, as the MPC heater's does.
 - The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
 - The LQI example and the guide's canonical snippet design on the continuous plant and `Ts` with the force limit as an `InputLimits`, so the tick is `law.step(r, x)` with no clamp or `back_calculate` around it; the SIL shows the same LQI clamped outside its design winding up.

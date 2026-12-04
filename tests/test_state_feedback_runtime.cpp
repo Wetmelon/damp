@@ -450,7 +450,7 @@ TEST_SUITE("StateFeedback") {
         //! Relations, not sizes, so they hold on any target and through a change to every law's members
         //! (#274). A bare LQR's Law holds its measured state alone. An option adds what it keeps between
         //! ticks: a delay state, the input applied where the law kept no record of it, the base of a
-        //! move (#219), a handover's mismatch and flag; a tracked output, a measured disturbance or a
+        //! move (#219) or, in a record, the feedforward it is read with, a handover's mismatch and flag; a tracked output, a measured disturbance or a
         //! placed gain add constants of the type, nothing. The flag shares padding where there is some.
         static_assert(sizeof(Law<kLqr, float>) == sizeof(ColVec<2, float>));
         sizes_are<kLqr>();
@@ -464,7 +464,7 @@ TEST_SUITE("StateFeedback") {
         sizes_are<kLqi>();
         sizes_are<kLqiDelayed, kLqi, 1>();
         sizes_are<kLqiMeasured, kLqi>();
-        sizes_are<kLqiRate, kLqi>();
+        sizes_are<kLqiRate, kLqi, 1>();
         sizes_are<kLqiFaded, kLqi, 2>();
         sizes_are<kLqg>();
         sizes_are<kLqgTrack, kLqg>();
@@ -477,7 +477,7 @@ TEST_SUITE("StateFeedback") {
         sizes_are<kLqgi>();
         sizes_are<kLqgiDelayed, kLqgi, 1>();
         sizes_are<kLqgiMeasured, kLqgi, 1>();
-        sizes_are<kLqgiRate, kLqgi>();
+        sizes_are<kLqgiRate, kLqgi, 1>();
         sizes_are<kLqgiFaded, kLqgi, 1>();
         sizes_are<kOflqg>();
         sizes_are<kOflqgDelayed, kOflqg, 3>();

@@ -51,7 +51,7 @@ struct IntegralAction {
     [[no_unique_address]] Step         step{held_or_off<Step>(T{1})}; ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); none on a `constexpr` design's Law, whose is the type's
     ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough
     [[no_unique_address]] HeldY        y{};                           ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits: what the applied input is compared with
+    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with
     [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
 };
 
@@ -258,10 +258,10 @@ struct StateFeedbackCore {
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
     static_assert(!kEstimated || Traits::NUK == NU + NMD, "The filter takes the inputs, then the measured disturbance: design::state_feedback's with a MeasuredDisturbance.");
     static_assert(NDU == 0 || NDU == NU, "A move limit bounds every input: an InputRateLimits on the plant's NU.");
-    static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                                     ///< A steady-state target: for r, or under a measured d
-    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                                       ///< The law keeps the applied input
-    static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                               ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
-    using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NI > 0) || (NDU > 0)>, detail::NoAppliedRecord>; ///< The input applied, the feedforward where the integrators or the move read it
+    static constexpr bool kTarget = (NZ > 0) || (NMD > 0);                                                         ///< A steady-state target: for r, or under a measured d
+    static constexpr bool kRecord = (NI > 0) || kEstimated || (NID > 0);                                           ///< The law keeps the applied input
+    static constexpr bool kGainOnly = !kEstimated && (NI == 0) && !kTarget && (NDU == 0) && !HO;                   ///< K is all the law runs on: no filter, integrators, target, move limit (its period is a design's T_s) or handover fade
+    using Record = damp::conditional_t<kRecord, detail::AppliedRecord<NU, T, (NDU > 0)>, detail::NoAppliedRecord>; ///< The input applied, the feedforward where the move reads it
 
     using KStore = Store::template K<NU, NXL + NI, T>;                   ///< The gain's store: dense, its nonzeros as members, or constants of the type
     using CiStore = Store::template Ci<NI, NM, T>;                       ///< The integrated outputs' store
@@ -376,14 +376,28 @@ public:
      * @brief Record the input the plant received, @p u_sat (after the actuator's clamp), and the
      *        feedforward @p u_ff added outside the law, for the next @ref predict.
      *
-     * The clamp's excess is u_sat − (u_cmd + u_ff), u_cmd the law's last command before its own
-     * limits, so a feedforward is not taken for saturation. The estimator moves on @p u_sat, and a
-     * move limit's next box is about u_sat − u_ff, the law's share of it. A law that keeps no
-     * memory (no integrator, estimator or move limit) ignores it. Without it the applied input is
-     * the command control returned, clamped into its limits.
+     * The integrators compare @p u_sat with u_cmd + @p u_ff, u_cmd the law's last command before its
+     * own limits, so a feedforward is not taken for saturation (integrate): a report within
+     * 4·eps of that sum, a rounding of its own (the feedforward added in another order or through
+     * another stage), is taken as that sum, no clamp after the law. Call it once after a command:
+     * the feedforward goes into what the integrators compare with, and that tolerance is the only
+     * one, here, on a value the caller formed; the tick compares the stored operands as they are.
+     * The estimator moves on @p u_sat, and a move limit's next box is
+     * about u_sat − u_ff, the law's share of it. A law that keeps no memory (no integrator,
+     * estimator or move limit) ignores it. Without it the applied input is the command control
+     * returned, clamped into its limits.
      */
     constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) {
         if constexpr (kRecord) {
+            if constexpr (NI > 0) {
+                for (size_t j = 0; j < NU; ++j) {
+                    // A report within rounding of the command and its feedforward (summed in another
+                    // order, through another stage) is the command: no clamp after the law.
+                    const T sent = integral.asked(j) + u_ff(j);
+                    const T tol = T{4} * eps<T>() * (damp::abs(u_sat(j)) + damp::abs(sent));
+                    integral.asked(j) = (damp::abs(u_sat(j) - sent) > tol) ? sent : u_sat(j);
+                }
+            }
             applied_.record(u_sat, u_ff);
         } else if constexpr (NDU > 0) {
             last_ = ColVec<NU, T>(u_sat - u_ff); // the base of the next move: the law's share of what went out
@@ -1282,43 +1296,58 @@ private:
     }
 
     /**
-     * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, into the integrators' limits,
-     *        against a clamp (the input and move limits, the demand limit, or one back_calculate reported): integrator i holds
-     *        when −K(j, i)·eᵢ points into a clamped input j (conditional integration), or with a
-     *        tracking time T_t > 0 integrates and takes back min(Ts/T_t, 1) of the excess through
-     *        (∂u/∂ξ)⁺ (back-calculation, IntegralAction::tracking_time).
+     * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, into the
+     *        integrators' limits, against a clamp (the input and move limits, the demand limit, or
+     *        one back_calculate reported): integrator i holds when −K(j, i)·eᵢ, its push on input j,
+     *        points where the clamps cut input j off (conditional integration), or with a tracking
+     *        time T_t > 0 integrates and takes back min(Ts/T_t, 1) of the excess through (∂u/∂ξ)⁺
+     *        (back-calculation, IntegralAction::tracking_time)
+     *
+     * The clamps cut input j off from above where the applied input is below the command asked
+     * (with any feedforward a back_calculate reported), from below where it is above: the sign of
+     * the difference of the two stored values, with no tolerance. Where no clamp cut, the applied
+     * input is the command asked itself, bit for bit: each limit hands its input through where it
+     * does not bind (the demand limit adds k_s·(clamp(d) − d), an exact 0, the input and move limits
+     * select it), and the two are stored and read back from memory, out of the compiler's reach,
+     * so their difference is 0 exactly on every target and under any floating-point flags, not a
+     * rounding of two formulas. Back-calculation takes that difference as the excess.
      */
     constexpr void integrate()
         requires(NI > 0)
     {
         const ColVec<NI, T> e = integral.e - (integral.Ci_u * applied_.applied);
-        ColVec<NU, T>       excess{};
-        for (size_t j = 0; j < NU; ++j) {
-            const T u_req = integral.asked(j) + applied_.feedforward(j);
-            const T diff = applied_.applied(j) - u_req;
-            const T tol = T{4} * eps<T>() * (damp::abs(applied_.applied(j)) + damp::abs(u_req));
-            excess(j) = (damp::abs(diff) > tol) ? diff : T{0};
-        }
-        const T h = integrator_step();
-        if (tracking_time() > T{0}) {
-            integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * (integral.unwind * excess)));
+        const T             h = integrator_step();
+        if constexpr (Store::constant) {
+            if constexpr (Store::kTrackingTime > T{0}) { // the design's choice: the other is no code
+                unwind_against_clamp(e, h);
+            } else {
+                integrate_unless_winding(e, h, damp::make_index_sequence<NI>{});
+            }
+        } else if (tracking_time_ > T{0}) {
+            unwind_against_clamp(e, h);
         } else {
-            integrate_unless_winding(e, excess, h, damp::make_index_sequence<NI>{});
+            integrate_unless_winding(e, h, damp::make_index_sequence<NI>{});
         }
         integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls xi in
         integral.e = ColVec<NI, T>{};
     }
 
-    /** @brief Conditional integration: integrator @p I advances by h·eᵢ unless −K(j, i)·eᵢ points into a clamped input j, K read at indices the compiler knows. */
-    template<size_t... I>
-    constexpr void integrate_unless_winding(const ColVec<NI, T>& e, const ColVec<NU, T>& excess, T h, damp::index_sequence<I...> /*integrators*/) {
-        ((winds_up<I>(e(I), excess, damp::make_index_sequence<NU>{}) ? void() : void(integral.xi(I) += h * e(I))), ...);
+    /** @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the excess, the applied input less the command asked, through (∂u/∂ξ)⁺. */
+    constexpr void unwind_against_clamp(const ColVec<NI, T>& e, T h) {
+        const ColVec<NU, T> excess = applied_.applied - integral.asked;
+        integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * (integral.unwind * excess)));
     }
 
-    /** @brief Whether integrator @p I's error @p e_i winds it up against a clamped input: K(j, i)·eᵢ·excessⱼ > 0 for some input j that K couples it to. */
+    /** @brief Conditional integration: integrator @p I advances by h·eᵢ unless −K(j, i)·eᵢ points where the clamps cut input j off, K read at indices the compiler knows. */
+    template<size_t... I>
+    constexpr void integrate_unless_winding(const ColVec<NI, T>& e, T h, damp::index_sequence<I...> /*integrators*/) {
+        ((winds_up<I>(e(I), damp::make_index_sequence<NU>{}) ? void() : void(integral.xi(I) += h * e(I))), ...);
+    }
+
+    /** @brief Whether integrator @p I's error @p e_i winds it up against a clamped input: its push −K(j, i)·eᵢ where the clamps cut input j off, for some input j that K couples it to. */
     template<size_t I, size_t... J>
-    [[nodiscard]] constexpr bool winds_up(T e_i, const ColVec<NU, T>& excess, damp::index_sequence<J...> /*inputs*/) const {
-        return (false || ... || winds_up_through<I, J>(e_i, excess(J)));
+    [[nodiscard]] constexpr bool winds_up(T e_i, damp::index_sequence<J...> /*inputs*/) const {
+        return (false || ... || winds_up_through<I, J>(e_i));
     }
 
     /** @brief Whether K holds entry (@p J, @p C): a masked store's mask says, a dense one holds every entry. */
@@ -1331,14 +1360,17 @@ private:
         }
     }
 
-    /** @brief winds_up's term of input @p J: none where K holds no gain from integrator @p I to it. */
+    /**
+     * @brief winds_up's term of input @p J: none where K holds no gain from integrator @p I to it;
+     *        else whether the push −K(J, i)·eᵢ is up where the applied input is below the command
+     *        asked (a clamp cut it from above) or down where it is above
+     */
     template<size_t I, size_t J>
-    [[nodiscard]] constexpr bool winds_up_through(T e_i, T excess_j) const {
+    [[nodiscard]] constexpr bool winds_up_through(T e_i) const {
         if constexpr (gain_held<J, NXL + I>()) {
-            return detail::store_entry<J, NXL + I>(K) * e_i * excess_j > T{0};
+            return detail::store_entry<J, NXL + I>(K) * e_i * (applied_.applied(J) - integral.asked(J)) > T{0};
         } else {
             static_cast<void>(e_i);
-            static_cast<void>(excess_j);
             return false;
         }
     }

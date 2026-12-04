@@ -335,7 +335,7 @@ public:
     constexpr explicit STSMCController(const STSMCController<U, G>& other)
         : cmd_(other.cmd_, static_cast<T>(other.sample_time())),
           v_(static_cast<T>(other.v_)),
-          v_step_(static_cast<T>(other.v_step_)),
+          v_base_(static_cast<T>(other.v_base_)),
           e_prev_(static_cast<T>(other.e_prev_)),
           first_(other.first_) {
         valid_ = other.valid_ && Command::admits(other.limits().input.template as<T>(), other.limits().input_rate.template as<T>())
@@ -366,8 +366,8 @@ public:
         const T sign_s = sign_of(s);
         const T sqrt_s = damp::sqrt(abs_s);
 
-        const T u_unsat = -(k_.k1 * proportional(s, sign_s, sqrt_s)) + v_;
-        const T u = cmd_.emit(u_unsat); // the move's box over T_s, then the input's
+        const T          u_unsat = -(k_.k1 * proportional(s, sign_s, sqrt_s)) + v_;
+        const Clamped<T> u = cmd_.emit_with_side(u_unsat); // the move's box over T_s, then the input's
 
         // φ₂ = sign(s) + 3·k_lin·|s|^½·sign(s) + 2·k_lin²·s  (= classic sign(s) when k_lin = 0,
         // keeping the k₁ = 1.5√L / k₂ = 1.1L formulas valid). Explicit-Euler integral.
@@ -375,10 +375,10 @@ public:
         if constexpr (kLinear) {
             phi2 = sign_s + (T{3} * k_.k_lin * sqrt_s * sign_s) + (T{2} * k_.k_lin * k_.k_lin * s);
         }
-        v_step_ = -k_.k2 * phi2 * k_.Ts; // explicit-Euler integral
-        v_ += v_step_;
-        detail::hold_against_clamp(v_, v_step_, u - u_unsat);
-        return u;
+        v_base_ = v_;
+        v_ += -k_.k2 * phi2 * k_.Ts; // explicit-Euler integral
+        detail::hold_against_clamp(v_, v_base_, u.side, u.value - u_unsat);
+        return u.value;
     }
 
     /**
@@ -410,7 +410,7 @@ public:
         }
         const T sign_s = sign_of(s);
         v_ = cmd_.saturate(u) + (k_.k1 * proportional(s, sign_s, damp::sqrt(damp::abs(s))));
-        v_step_ = T{0};
+        v_base_ = v_;
         cmd_.hand_over(u);
     }
 
@@ -437,7 +437,7 @@ public:
      * from u_sat − u_ff, the law's share of what went out.
      */
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
-        detail::hold_against_clamp(v_, v_step_, u_sat - (cmd_.last() + u_ff));
+        detail::hold_against_clamp(v_, v_base_, cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
         cmd_.applied(u_sat, u_ff);
     }
 
@@ -453,7 +453,7 @@ public:
     /** @brief Clear v, the rate's memory and the last command, the next move's base 0; keeps the gains and the limits. */
     constexpr void reset() {
         v_ = T{0};
-        v_step_ = T{0};
+        v_base_ = T{0};
         cmd_.reset();
         e_prev_ = T{0};
         first_ = true;
@@ -562,7 +562,7 @@ private:
     [[no_unique_address]] GainSet                                 k_{};          ///< The gains, T_s and 1/T_s: members, or no storage on a constexpr design's Law<kRes, T>
     Command                                                       cmd_{};        ///< The command's limits and its move's (those held), which the integral state holds against, the command the last tick returned or track recorded, and the next move's base
     T                                                             v_{T{0}};      ///< The integral state v
-    T                                                             v_step_{T{0}}; ///< What the last tick added to v: what a clamp takes back
+    T                                                             v_base_{T{0}}; ///< v before the last tick added to it: what a clamp holds it back toward (the step is v − base)
     T                                                             e_prev_{T{0}}; ///< Previous error, for the (r, y) form's backward difference
     bool                                                          first_{true};  ///< Seed e_prev_ on the first (r, y) tick
     [[no_unique_address]] detail::Validity<GainSet::siso.checked> valid_{false}; ///< From the design's success flag; gates both entry points; always true, in no storage, on a `constexpr` design's Law and ::Tunable
