@@ -374,7 +374,7 @@ private:
             // Optional leaky integrator: bleed any parked offset toward zero (skip on a
             // non-positive Ts, which would bleed with the wrong sign).
             if (integrator_leak != T{0} && Ts > T{0}) {
-                this->loop_filter.set_integral(this->loop_filter.integral() - (integrator_leak * this->loop_filter.integral() * Ts));
+                this->loop_filter.set_i_term(this->loop_filter.i_term() - (integrator_leak * this->loop_filter.i_term() * Ts));
             }
 
             // PI loop filter (with anti-windup) on the phase error → frequency offset, r = phase_error

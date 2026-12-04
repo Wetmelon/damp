@@ -364,16 +364,16 @@ TEST_SUITE("Pay for what you use") {
         for (int k = 0; k < 20; ++k) {
             static_cast<void>(free.step(1.0, 0.0, 0.0));
         }
-        CHECK(free.outer().integral() > 1.0); // 20 ticks of Káµ¢Â·T_sÂ·1, never held
+        CHECK(free.outer().i_term() > 1.0); // 20 ticks of Káµ¢Â·T_sÂ·1, never held
     }
 
     TEST_CASE("PIDController: a back_calculate after a measured tick that did not run gives nothing back") {
         auto pid = PIController<double>{design::pid(design::Parallel{.Kp = 2.0, .Ki = 5.0}, 0.01, kBox)};
         static_cast<void>(pid.step(0.1, 0.0)); // inside the limits: the tick added Káµ¢Â·T_sÂ·0.1 to the integral
-        const double held = pid.integral();
+        const double held = pid.i_term();
         REQUIRE(held > 0.0);
         static_cast<void>(pid.step(10.0, 0.0, -1.0)); // no period: the state holds
         pid.back_calculate(-1.0);
-        CHECK(pid.integral() == held);
+        CHECK(pid.i_term() == held);
     }
 }

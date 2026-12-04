@@ -446,9 +446,9 @@ TEST_SUITE("design::pll") {
         for (int k = 0; k < 100; ++k) {
             pll.step({T{1}, static_cast<T>(-0.4), static_cast<T>(-0.6)}, static_cast<T>(1e-4));
         }
-        const T held = pll.loop_filter.integral();
+        const T held = pll.loop_filter.i_term();
         REQUIRE(pll.set_gains({.bandwidth = T{50}, .damping = T{1}}));
-        CHECK(pll.loop_filter.integral() == held);
+        CHECK(pll.loop_filter.i_term() == held);
         CHECK(pll.gains().bandwidth == T{50});
         CHECK(damp::test::within_ulps(pll.loop_filter.gains().Ki, T{2500} / (T{2} * std::numbers::pi_v<T>)));
         CHECK_FALSE(pll.set_gains({.bandwidth = T{-1}}));

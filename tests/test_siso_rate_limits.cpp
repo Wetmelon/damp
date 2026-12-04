@@ -327,7 +327,7 @@ TEST_SUITE("SISO move limits") {
             const T u_s = slewed.step(T{1}, y_s);
             if (k < 60) {
                 CHECK(within_ulps(u_s, rate * static_cast<T>(k + 1), T{64}, T{1})); // the ramp
-                held_max = std::max(held_max, std::abs(slewed.integral()));
+                held_max = std::max(held_max, std::abs(slewed.i_term()));
             }
             u_b = std::clamp(blind.step(T{1}, y_b), u_b - rate, u_b + rate); // a slew after the law it is not told of
             y_s = (a * y_s) + ((T{1} - a) * u_s);
@@ -435,8 +435,8 @@ TEST_SUITE("SISO move limits in compositions") {
             CHECK(within_ulps(held.step(1.0, 0.0, 0.0), 0.01 * (k + 1), 64.0, 1.0));
             static_cast<void>(unheld.step(1.0, 0.0, 0.0));
         }
-        CHECK(std::abs(held.outer().integral()) <= 64.0 * eps<double>());
-        CHECK(unheld.outer().integral() > 4.0);          // 50 ticks of Kᵢ·T_s·1
+        CHECK(std::abs(held.outer().i_term()) <= 64.0 * eps<double>());
+        CHECK(unheld.outer().i_term() > 4.0);            // 50 ticks of Kᵢ·T_s·1
         CHECK(held.limits().input_rate.upper(0) == 1.0); // the inner law's, per second
     }
 

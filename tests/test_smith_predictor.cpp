@@ -657,7 +657,7 @@ TEST_SUITE("Smith Law") {
         Law<kLate, float>::Dense full{law};
         CHECK(full.valid());
         CHECK(full.model_output() == law.model_output());
-        CHECK(full.primary().integral() == law.primary().integral());
+        CHECK(full.primary().i_term() == law.primary().i_term());
         CHECK(full.primary().set_gains(with_d));
     }
 
@@ -699,7 +699,7 @@ TEST_SUITE("Smith Law") {
         CHECK(copied.valid());
         CHECK(copied.model_output() == law.model_output());
         CHECK(copied.delayed_model_output() == law.delayed_model_output());
-        CHECK(copied.primary().integral() == law.primary().integral());
+        CHECK(copied.primary().i_term() == law.primary().i_term());
         CHECK(copied.delay_samples() == law.delay_samples());
         for (int k = 0; k < 50; ++k) {
             const auto a = copied.step(0.3f, 0.2f);

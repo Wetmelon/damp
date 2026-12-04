@@ -155,11 +155,11 @@ TEST_SUITE("FOC Controller") {
         // Anti-windup: the integrator must stop growing once saturated. Without
         // back-calculation it would ramp by Ki*e*Ts every step; with it, the
         // value over a further 200 saturated steps is essentially unchanged.
-        const float i_settled = foc.qctrl.integral();
+        const float i_settled = foc.qctrl.i_term();
         for (int k = 0; k < 200; ++k) {
             (void)foc.current_controller(Idq_ref, Idq, 0.0f, Ts, Vmax);
         }
-        CHECK(std::abs(foc.qctrl.integral() - i_settled) * foc.qctrl.gains().Ki < 1.0f);
+        CHECK(std::abs(foc.qctrl.i_term() - i_settled) * foc.qctrl.gains().Ki < 1.0f);
     }
 
     TEST_CASE("current_controller returns a clamped voltage command") {
@@ -296,8 +296,8 @@ TEST_SUITE("FOC Controller") {
         const auto                    cmd = foc.current_controller(idq, idq, 8000.0f, Ts, 10.0f);
         CHECK(cmd.is_saturated);
         CHECK(cmd.Vdq.abs() == doctest::Approx(10.0f).epsilon(1e-4f));
-        CHECK(std::abs(foc.qctrl.integral()) < 1.0f);
-        CHECK(std::abs(foc.dctrl.integral()) < 1.0f);
+        CHECK(std::abs(foc.qctrl.i_term()) < 1.0f);
+        CHECK(std::abs(foc.dctrl.i_term()) < 1.0f);
     }
 
     TEST_CASE("non-positive Vmax forces zero voltage") {

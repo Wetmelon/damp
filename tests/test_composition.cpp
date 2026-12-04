@@ -108,7 +108,7 @@ TEST_SUITE("Cascade and SwitchedController") {
         for (int k = 0; k < 100; ++k) {
             CHECK(cas.step(5.0, 0.0, 0.0) == 1.0); // the inner loop sits on its limit
         }
-        CHECK(cas.outer().integral() == 0.0); // was 100·Ki·Ts·5 = 50: it ran on while the inner loop could not follow
+        CHECK(cas.outer().i_term() == 0.0); // was 100·Ki·Ts·5 = 50: it ran on while the inner loop could not follow
 
         // The same through a clamp after the cascade, reported with back_calculate.
         const auto                                                 open_inner = design::pid(design::Parallel{.Kp = 2.0}, 0.01);
@@ -116,11 +116,11 @@ TEST_SUITE("Cascade and SwitchedController") {
         for (int k = 0; k < 100; ++k) {
             told.back_calculate(damp::min(told.step(5.0, 0.0, 0.0), 1.0));
         }
-        CHECK(told.outer().integral() == 0.0);
+        CHECK(told.outer().i_term() == 0.0);
 
         // Once the inner loop follows again, the outer integral moves.
         static_cast<void>(cas.step(0.4, 0.0, 0.5)); // r_inner = 0.44: inner 2·(0.44 − 0.5) inside ±1
-        CHECK(cas.outer().integral() > 0.0);
+        CHECK(cas.outer().i_term() > 0.0);
     }
 
     TEST_CASE("SwitchedController starts a PID switched in from the command the plant last received") {
