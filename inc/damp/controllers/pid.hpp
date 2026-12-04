@@ -129,7 +129,7 @@ struct PIDIntegral {
 
     [[no_unique_address]] Limits lim{};       ///< The limits on I (u's units): none where the structure leaves them out or they are the type's
     T                            value{T{0}}; ///< The integral term I (u's units)
-    T                            step{T{0}};  ///< What the last tick added to I: what a clamp takes back when T_t = 0
+    T                            base{T{0}};  ///< I before the last tick added to it: what a clamp holds it back toward when T_t = 0 (the step is value − base)
 
     /** @brief @p v clamped into the limits on I, where held. */
     [[nodiscard]] constexpr T clamp(T v) const {
@@ -769,7 +769,7 @@ public:
         valid_ = o.valid_ && admits(o.limits().template as<T>()) && take(o.gains().template as<T>(), static_cast<T>(o.sample_time()));
         if constexpr (From::kI) {
             i_.value = static_cast<T>(o.i_.value);
-            i_.step = static_cast<T>(o.i_.step);
+            i_.base = static_cast<T>(o.i_.base);
         }
         if constexpr (From::kD) {
             d_.prev_x = static_cast<T>(o.d_.prev_x);
@@ -861,7 +861,7 @@ public:
     constexpr void back_calculate(T u_sat, T u_ff = T{0}) {
         if constexpr (kI) {
             if (valid_) {
-                wind_back(u_sat, cmd_.last() + u_ff);
+                wind_back(cmd_.side_after(u_sat, u_ff), u_sat - (cmd_.last() + u_ff));
             }
         }
         cmd_.applied(u_sat, u_ff);
@@ -874,7 +874,7 @@ public:
     constexpr void reset() {
         if constexpr (kI) {
             i_.value = T{0};
-            i_.step = T{0};
+            i_.base = T{0};
         }
         if constexpr (kD) {
             d_.prev_x = T{0};
@@ -976,10 +976,10 @@ public:
         }
         if constexpr (kIntegralLimit) {
             i_.lim = Bounds<1, T>(lim.integral);
-            const T held = i_.value;
-            i_.value = i_.lim.saturate(i_.value);
-            if (i_.value != held) {
-                i_.step = T{0}; // the clamp took it: nothing of the last step left to give back
+            const Clamped<T> held = damp::clamp_with_side(i_.value, i_.lim.lower(0), i_.lim.upper(0));
+            i_.value = held.value;
+            if (held.side != ClampSide::none) {
+                i_.base = i_.value; // the clamp took it: nothing of the last step left to give back
             }
         }
         return true;
@@ -1008,7 +1008,7 @@ public:
         requires kI
     {
         i_.value = i_.clamp(value);
-        i_.step = T{0};
+        i_.base = i_.value;
     }
 
     /** @brief The filtered derivative term D (u's units; 0 on a P or a PI). */
@@ -1086,7 +1086,7 @@ private:
     constexpr void held() {
         set_period(T{0});
         if constexpr (kI) {
-            i_.step = T{0};
+            i_.base = i_.value;
         }
     }
 
@@ -1178,19 +1178,18 @@ private:
             u_unsat = u_unsat + d_.value;
         }
         if constexpr (kI) {
-            const T held = i_.value;
+            i_.base = i_.value;
             i_.value = i_.clamp(i_.value + (ki_h * (r - y)));
-            i_.step = i_.value - held;
             u_unsat = u_unsat + i_.value;
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
-        const T u = Fixed ? cmd_.emit(u_unsat) : cmd_.emit(u_unsat, h); // the move's box over the period h, then the input's
+        const Clamped<T> u = Fixed ? cmd_.emit_with_side(u_unsat) : cmd_.emit_with_side(u_unsat, h); // the move's box over the period h, then the input's
         set_period(h);
         if constexpr (kI) {
-            wind_back(u, u_unsat);
+            wind_back(u.side, u.value - u_unsat);
         }
-        return u;
+        return u.value;
     }
 
     /** @brief track's memory: the tick's derivative, then I for a next tick at (r, y) of the same period that returns u clamped, and u the next move's base. */
@@ -1204,7 +1203,7 @@ private:
         }
         if constexpr (kI) {
             i_.value = i_.clamp(cmd_.saturate(u) - next - (ki_h * (r - y)));
-            i_.step = T{0};
+            i_.base = i_.value;
         }
         static_cast<void>(ki_h);
         static_cast<void>(k);
@@ -1213,26 +1212,30 @@ private:
     }
 
     /**
-     * @brief Hold I against @p u_sat − @p u_unsat (conditional integration), or with T_t > 0 and
-     *        Kᵢ ≠ 0 unwind min(h/T_t, 1) of it; only the first where the structure leaves the
-     *        tracking time out
+     * @brief Against a clamp that cut the command from @p side, by @p excess (u_sat − u_unsat): hold
+     *        I back toward its base (conditional integration), or with T_t > 0 and Kᵢ ≠ 0 unwind
+     *        min(h/T_t, 1) of the excess; only the first where the structure leaves the tracking
+     *        time out
      *
-     * It tests nothing else: with no excess both are no-ops, and so is the hold when the last
-     * tick added nothing (Kᵢ = 0, no period: step is 0, and a measured tick that did not run zeroes
-     * it), and the unwind when h is 0. On a law designed without a tracking time it is the hold
-     * alone, what careful hand-written C does.
+     * The clamp's side decides, where it compared its operands (damp::clamp_with_side), or
+     * back_calculate compared the input applied with the command: with none, both are no-ops, the
+     * excess unread. So is the hold when the last tick added nothing (Kᵢ = 0, no period: the base
+     * is I, as a measured tick that did not run leaves it), and the unwind when h is 0. On a law
+     * designed without a tracking time it is the hold alone, what careful hand-written C does.
      */
-    constexpr void wind_back(T u_sat, T u_unsat)
+    constexpr void wind_back(ClampSide side, T excess)
         requires kI
     {
         if constexpr (kS.tracking) {
             if (k_.i.track.inv_tt != T{0} && k_.i.Ki != T{0}) {
-                // The whole excess at most: past it an overshoot of the unsaturated value, past twice divergence.
-                i_.value = i_.clamp(i_.value + (damp::min(period() * k_.i.track.inv_tt, T{1}) * (u_sat - u_unsat)));
+                if (side != ClampSide::none) {
+                    // The whole excess at most: past it an overshoot of the unsaturated value, past twice divergence.
+                    i_.value = i_.clamp(i_.value + (damp::min(period() * k_.i.track.inv_tt, T{1}) * excess));
+                }
                 return;
             }
         }
-        detail::hold_against_clamp(i_.value, i_.step, u_sat - u_unsat);
+        detail::hold_against_clamp(i_.value, i_.base, side, excess);
     }
 
 

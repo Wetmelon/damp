@@ -378,6 +378,63 @@ template<typename T>
 }
 
 /**
+ * @brief The end of an interval a clamp took a value to (damp::clamp_with_side): none, the lower
+ *        end (the value came up to lo) or the upper end (it came down to hi). Its value is the
+ *        side's sign: lower −1, upper +1.
+ */
+enum class ClampSide : int8_t {
+    lower = -1, ///< x was below lo: the value came up to the lower end
+    none = 0,   ///< x was in the interval, its ends included: the value is x
+    upper = 1,  ///< x was above hi: the value came down to the upper end
+};
+
+/**
+ * @brief The side clamps took @p x to, read off what they made of it, @p v: upper where v is below
+ *        x (it came down to an upper end), lower where above, none where they are equal (v is x
+ *        itself where nothing bound). One comparison of the operands, the rule damp::clamp_with_side
+ *        reads one clamp's side by and a law a chain of clamps' (detail::SisoCommand::emit_with_side).
+ *        A NaN gives one of the three, whichever the comparison gave.
+ */
+template<typename T>
+[[nodiscard]] constexpr ClampSide clamp_side(const T& v, const T& x) {
+    return (v < x) ? ClampSide::upper : ((x < v) ? ClampSide::lower : ClampSide::none);
+}
+
+/** @brief A value clamped to an interval and the end it was clamped to (damp::clamp_with_side). */
+template<typename T>
+struct Clamped {
+    T         value{};               ///< damp::clamp's value
+    ClampSide side{ClampSide::none}; ///< The end the value was clamped to: none where x was inside
+};
+
+/**
+ * @brief x clamped to [lo, hi] as damp::clamp clamps it, and the end it was clamped to
+ *
+ * The value is damp::clamp's, min(max(lo, x), hi), bit for bit, so where the side is not read the
+ * code is clamp's (a VMAXNM/VMINNM pair on FPv5 under -ffast-math). The side is read off that
+ * value, which is lo, hi or x itself: one comparison of it with x says which way x moved, upper
+ * where it came down, lower where it came up, none where it is x. No subtraction and no tolerance:
+ * a law that decides on the side decides on what the clamp compared, never on a cut that must
+ * round to exactly 0 (under -ffast-math the compiler may re-expand x in a difference v − x and
+ * leave a rounding where the clamp did not bind), and the side and the value cannot disagree. x
+ * at an end exactly, ±0 at a zero end included, is none. For lo > hi the value is hi, as clamp's
+ * is, and the side the way it moved from x, none at hi. A NaN x gives an unspecified value under
+ * -ffast-math (clamp's: any of the three) and a side that is one of the three, whichever the
+ * comparison gave.
+ *
+ * Read off the value, the side costs one comparison and, where the law decides on it in the same
+ * tick, a branch on its flags; taken from the clamp's own two comparisons it costs g++ 14 more on
+ * Cortex-M4F, M7 and M33, which it branches for. A side kept for the next tick costs a three-way
+ * choice from the flags, about ten instructions a clamp under g++ 14: a law that decides then
+ * compares the operands it keeps instead (StateFeedbackCore::integrate).
+ */
+template<typename T>
+[[nodiscard]] constexpr Clamped<T> clamp_with_side(const T& x, const T& lo, const T& hi) {
+    const T v = damp::clamp(x, lo, hi);
+    return {v, damp::clamp_side(v, x)};
+}
+
+/**
  * @brief Ordered {min, max} pair returned by value.
  *
  * Unlike std::minmax (which returns a pair of *references* to its arguments and

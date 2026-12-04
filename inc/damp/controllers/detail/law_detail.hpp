@@ -76,7 +76,7 @@ enum class OffSlot : uint8_t {
     filter_process_noise,  ///< ObserverResult::Q (a gain placed or given: no noise)
     filter_reading_noise,  ///< ObserverResult::R (a gain placed or given: no noise)
     filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
-    applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no integrators, no move limit)
+    applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no move limit)
     observer_input,        ///< FixedGainObserver's held input (a design whose D is 0)
     observer_innovation,   ///< FixedGainObserver's last innovation (a `constexpr` design without an InnovationRecord)
     esc_operating_limit,   ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
@@ -111,9 +111,10 @@ using maybe = damp::conditional_t<present, Feature, Off<slot>>;
  * and a back_calculate after it overwrites it, so the time update takes it with no flag to test.
  * Back-calculation in the sense of anti-windup: the law learns the input that actually went out
  * (after the actuator's clamp, with any feedforward added outside it); its integrators compare it
- * with what they asked for, which they hold themselves (IntegralAction::asked). The command itself
- * is not kept: no tick reads it once the applied input has replaced it. A command is once a
- * period: a second one moves from the first.
+ * with what they asked for, which they hold themselves with the feedforward added
+ * (IntegralAction::asked), so the record keeps the feedforward only where a move limit's base, the
+ * law's share u_sat − u_ff, reads it. The command itself is not kept: no tick reads it once the
+ * applied input has replaced it. A command is once a period: a second one moves from the first.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006): back-calculation anti-windup
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): the observer driven by the
@@ -121,7 +122,7 @@ using maybe = damp::conditional_t<present, Feature, Off<slot>>;
  *
  * @tparam NU Inputs
  * @tparam T  Scalar
- * @tparam Feedforward Whether the law reads the feedforward back (its integrators, its move's base): kept only then
+ * @tparam Feedforward Whether the law reads the feedforward back (its move's base): kept only then, and reset by each command
  */
 template<size_t NU, typename T, bool Feedforward = true>
 struct AppliedRecord {
