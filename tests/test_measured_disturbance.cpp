@@ -142,6 +142,8 @@ TEST_SUITE("MeasuredDisturbance") {
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         const double u_t = (md.target.target_r(2, 0) * 0.7) + (md.target.target_d(2, 0) * w);
+        // step's reading isn't kept: control() reads update()'s
+        law.update(x);
         CHECK(law.control(0.7, ColVec<1>{w})(0) == doctest::Approx(u_t).epsilon(1e-9)); // the steady input is the target's
         CHECK(std::abs(xb(1) - 0.7) > 0.1);                                             // without it: the load's offset
     }
@@ -580,6 +582,8 @@ TEST_SUITE("MeasuredDisturbance") {
         }
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
         CHECK(Matrix<2, 1>(xm - p.x).norm() < 1e-9);
+        // step's reading isn't kept: control() reads update()'s
+        law.update(x);
         CHECK(law.control(r, ColVec<1>{w})(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
         CHECK(ctl.applied()(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
     }

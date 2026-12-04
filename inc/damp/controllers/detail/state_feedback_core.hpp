@@ -140,7 +140,8 @@ struct HeldGains {
  * index: predict uses the input held over [k−1, k); update consumes m_k; control emits u_k.
  * The low-latency ISR is update(m_k) → control → write → back_calculate(u) → predict(): the
  * trailing predict is the next sample's time update. For a measured-state LQR, predict is
- * empty, so step(x) equals update then control.
+ * empty, and step(x) hands x straight to the law without keeping it: a control() after a step()
+ * reads the state the last update() gave.
  *
  * While another source drives the plant (an operator, another law), @ref track(u, …) takes step's
  * place, its arguments step's with the input applied first: the same predict and update, then,
@@ -462,23 +463,7 @@ public:
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
     {
-        if (!valid_) {
-            return ColVec<NU, T>{}; // a refused design: no command
-        }
-        if constexpr (ND > 0) {
-            return anchored_law(r, x_ref, u_ref);
-        } else if constexpr (NZ > 0) {
-            const auto p = target.equilibrium(r); // each delay state at u_t: the input's reference
-            return reference_law(law_x(), ColVec<NX, T>(x_ref + detail::leading<NX>(p.x)), ColVec<NU, T>(u_ref + p.u));
-        } else if constexpr (NI > 0 && kEstimated) {
-            // y was measured under the input the last predict applied: take its feedthrough out.
-            return integral_law(r, law_x(), x_ref, u_ref, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
-        } else if constexpr (NI > 0) {
-            return integral_law(r, x_, x_ref, u_ref, x_, ColVec<NI, T>{});
-        } else {
-            static_cast<void>(r);
-            return reference_law(law_x(), x_ref, u_ref);
-        }
+        return control_at(law_x(), r, x_ref, u_ref);
     }
 
     /**
@@ -492,33 +477,24 @@ public:
         if constexpr (kEstimated) {
             measured_ = d; // the plant holds it over the period, as it holds the input
         }
-        if (!valid_) {
-            return ColVec<NU, T>{}; // a refused design: no command
-        }
-        if constexpr (ND > 0) {
-            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]
-            return command(estimator.anchor_input(), estimator.state());                                                  // u = u_a − K·(the deviation the command meets), read in place
-        } else {
-            const auto          p = target.equilibrium(target_reference(r), d); // each delay state at u_t: the input's reference
-            const ColVec<NX, T> x_a = x_ref + detail::leading<NX>(p.x);
-            const ColVec<NU, T> u_a = u_ref + p.u;
-            if constexpr (NI > 0 && kEstimated) {
-                return integral_law(r, law_x(), x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
-            } else if constexpr (NI > 0) {
-                return integral_law(r, x_, x_a, u_a, x_, ColVec<NI, T>{});
-            } else {
-                return reference_law(law_x(), x_a, u_a);
-            }
-        }
+        return control_at(law_x(), r, x_ref, u_ref, d);
     }
 
-    /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref). */
+    /**
+     * @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref). On a measured
+     *        state with no delay states the reading goes straight to the law and is not kept: a
+     *        control() after a step() reads the state the last update() gave.
+     */
     [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
         predict();
-        update(m);
-        return control(r, x_ref, u_ref);
+        if constexpr (!kEstimated && NID == 0) {
+            return control_at(m, r, x_ref, u_ref); // the reading straight to the law, not kept: x_ is update()'s
+        } else {
+            update(m);
+            return control(r, x_ref, u_ref);
+        }
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref, @p d): the reference and its feedforward, then what was read. */
@@ -526,8 +502,12 @@ public:
         requires(NMD > 0)
     {
         predict();
-        update(m);
-        return control(r, x_ref, u_ref, d);
+        if constexpr (!kEstimated && NID == 0) {
+            return control_at(m, r, x_ref, u_ref, d); // the reading straight to the law, not kept: x_ is update()'s
+        } else {
+            update(m);
+            return control(r, x_ref, u_ref, d);
+        }
     }
 
     /**
@@ -992,6 +972,57 @@ private:
             return estimator.state();
         } else {
             return x_;
+        }
+    }
+
+    /** @brief control's law at the state @p x: law_x(), or on a measured state with no delay states the reading step() passes straight through. */
+    template<typename X>
+    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
+        requires(NMD == 0)
+    {
+        if (!valid_) {
+            return ColVec<NU, T>{}; // a refused design: no command
+        }
+        if constexpr (ND > 0) {
+            static_cast<void>(x);
+            return anchored_law(r, x_ref, u_ref);
+        } else if constexpr (NZ > 0) {
+            const auto p = target.equilibrium(r); // each delay state at u_t: the input's reference
+            return reference_law(x, ColVec<NX, T>(x_ref + detail::leading<NX>(p.x)), ColVec<NU, T>(u_ref + p.u));
+        } else if constexpr (NI > 0 && kEstimated) {
+            // y was measured under the input the last predict applied: take its feedthrough out.
+            return integral_law(r, x, x_ref, u_ref, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
+        } else if constexpr (NI > 0) {
+            return integral_law(r, x, x_ref, u_ref, x, ColVec<NI, T>{});
+        } else {
+            static_cast<void>(r);
+            return reference_law(x, x_ref, u_ref);
+        }
+    }
+
+    /** @brief control's law under the measured disturbance @p d at the state @p x, as control_at's. */
+    template<typename X>
+    [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d)
+        requires(NMD > 0)
+    {
+        if (!valid_) {
+            return ColVec<NU, T>{}; // a refused design: no command
+        }
+        if constexpr (ND > 0) {
+            static_cast<void>(x);
+            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]
+            return command(estimator.anchor_input(), estimator.state());                                                  // u = u_a − K·(the deviation the command meets), read in place
+        } else {
+            const auto          p = target.equilibrium(target_reference(r), d); // each delay state at u_t: the input's reference
+            const ColVec<NX, T> x_a = x_ref + detail::leading<NX>(p.x);
+            const ColVec<NU, T> u_a = u_ref + p.u;
+            if constexpr (NI > 0 && kEstimated) {
+                return integral_law(r, x, x_a, u_a, integral.y, ColVec<NI, T>(integral.Ci_u * applied_.applied));
+            } else if constexpr (NI > 0) {
+                return integral_law(r, x, x_a, u_a, x, ColVec<NI, T>{});
+            } else {
+                return reference_law(x, x_a, u_a);
+            }
         }
     }
 

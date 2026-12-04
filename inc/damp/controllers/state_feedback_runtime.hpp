@@ -72,8 +72,8 @@ namespace damp {
  *
  * The tick is step, predict then update then control, or the low-latency order update(m),
  * control, write, back_calculate, predict(): the trailing predict is the next sample's time update.
- * On a measured state without delay states predict is empty, so step(x) equals update then
- * control. The regulator is x* = 0 and u* = 0.
+ * On a measured state without delay states predict is empty, and step(x) hands x straight to
+ * the law without keeping it: a control() after a step() reads the state the last update() gave. The regulator is x* = 0 and u* = 0.
  *
  * The command is clamped into the design's InputLimits, and its move into an InputRateLimits
  * (unbounded by default, and for a gain K of its own); a DemandLimit bounds what the outer terms

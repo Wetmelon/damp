@@ -36,7 +36,7 @@ namespace damp {
  *
  * Runs design::state_feedback, with LQRWeights, Poles or a Gain, or a gain K of its own: `LQR law{res.as<float>()}`, or
  * `Law<kRes, float>` for a struct member. step(x) is predict, update(x), control; predict is empty
- * without an InputDelay, so that equals update then control. The regulator is x* = 0 and u* = 0. A design with
+ * without an InputDelay, and step hands x straight to the law without keeping it for a later control(). The regulator is x* = 0 and u* = 0. A design with
  * TrackedOutputs holds those outputs at r through its steady-state target: control(r), step(r, x).
  * Feedforward from a planned trajectory (x_ref, u_ref) adds to it: control([r,] x_ref, u_ref),
  * step([r,] x_ref, u_ref, x). The command is clamped into design::state_feedback's InputLimits, and
