@@ -628,7 +628,7 @@ using ::damp::detail::pid_gain_set;
  * | back_calculate(u_sat, u_ff) | a clamp after the law: the input the plant received |
  * | gains(), set_gains(g) | the continuous gains in force (design::PIDGains); change them at run time |
  * | limits(), set_limits(lim) | the command's, its move's and the integral's limits (design::PIDLimits); change them at run time |
- * | integral(), derivative(), set_integral(v) | the integral term I and the filtered derivative D, both in u's units |
+ * | i_term(), d_term(), set_i_term(v) | the integral term I and the filtered derivative D, both in u's units |
  * | last_command(), sample_time(), valid(), reset() | the last command; T_s; whether the design ran; clear I, D and the last command |
  *
  * Control law, at T_s or at dt in its place:
@@ -995,7 +995,7 @@ public:
     [[nodiscard]] constexpr Bounds<1, T> input_move() const { return cmd_.input_move(); }
 
     /** @brief The integral term I (u's units; 0 on a P or a PD). */
-    [[nodiscard]] constexpr T integral() const {
+    [[nodiscard]] constexpr T i_term() const {
         if constexpr (kI) {
             return i_.value;
         } else {
@@ -1004,7 +1004,7 @@ public:
     }
 
     /** @brief I ← @p value clamped into the integral limits: a preload, or a leak an outer loop applies. */
-    constexpr void set_integral(T value)
+    constexpr void set_i_term(T value)
         requires kI
     {
         i_.value = i_.clamp(value);
@@ -1012,7 +1012,7 @@ public:
     }
 
     /** @brief The filtered derivative term D (u's units; 0 on a P or a PI). */
-    [[nodiscard]] constexpr T derivative() const {
+    [[nodiscard]] constexpr T d_term() const {
         if constexpr (kD) {
             return d_.value;
         } else {
@@ -1161,7 +1161,7 @@ private:
         if constexpr (kS.filter) {
             d_.value = (k.a * d_.value) + (k.b * (x - d_.prev_x));
         } else {
-            d_.value = k.b * (x - d_.prev_x); // no pole: D is this tick's alone, held for derivative()
+            d_.value = k.b * (x - d_.prev_x); // no pole: D is this tick's alone, held for d_term()
         }
         d_.prev_x = x;
     }

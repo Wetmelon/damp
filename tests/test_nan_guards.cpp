@@ -869,7 +869,7 @@ TEST_SUITE("NaN guards") {
         settle();
         const auto gains = pid.gains();
         const auto limits = pid.limits();
-        const T    I = pid.integral();
+        const T    I = pid.i_term();
         const auto unchanged = [&] {
             const auto g = pid.gains();
             const auto l = pid.limits();
@@ -878,7 +878,7 @@ TEST_SUITE("NaN guards") {
                 && bits_of(g.b) == bits_of(gains.b) && bits_of(g.c) == bits_of(gains.c)
                 && bits_of(l.input.lower(0)) == bits_of(limits.input.lower(0)) && bits_of(l.input.upper(0)) == bits_of(limits.input.upper(0))
                 && bits_of(l.integral.lower(0)) == bits_of(limits.integral.lower(0)) && bits_of(l.integral.upper(0)) == bits_of(limits.integral.upper(0))
-                && bits_of(pid.integral()) == bits_of(I);
+                && bits_of(pid.i_term()) == bits_of(I);
         };
         for (const T bad : non_finite<T>()) {
             for (int field = 0; field < 7; ++field) {
@@ -908,10 +908,10 @@ TEST_SUITE("NaN guards") {
         CHECK(unchanged());
         auto with_d = pi.gains();
         with_d.Kd = static_cast<T>(0.1); // a PI cannot realize the D term
-        const T pi_I = pi.integral();
+        const T pi_I = pi.i_term();
         CHECK_FALSE(pi.set_gains(with_d));
         CHECK(pi.gains().Kd == T{0});
-        CHECK(pi.integral() == pi_I);
+        CHECK(pi.i_term() == pi_I);
         //! And the law runs on as it did.
         CHECK(damp::isfinite(pid.step(T{1}, T{0})));
     }

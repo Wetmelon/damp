@@ -768,7 +768,7 @@ TEST_SUITE("PID Design - No seeded tracking time") {
             const double u_held = holding.step(10.0, y_held);
             if (!met && u_held >= 1.0) {
                 met = true;
-                at_limit = holding.integral();
+                at_limit = holding.i_term();
             }
             y_held = (a * y_held) + (b * u_held);
         }
@@ -777,13 +777,13 @@ TEST_SUITE("PID Design - No seeded tracking time") {
         // u_sat + (Kᵢ·T_t − Kp − Kᵢ·Ts)·e.
         const double e = 10.0 - y;
         CHECK(y == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(law.integral() == doctest::Approx(1.0 + (((gains.Ki * tt) - gains.Kp - (gains.Ki * kPlaceTs)) * e)).epsilon(1e-6));
+        CHECK(law.i_term() == doctest::Approx(1.0 + (((gains.Ki * tt) - gains.Kp - (gains.Ki * kPlaceTs)) * e)).epsilon(1e-6));
         // With T_t = 0 the integral stops where the output met the limit and holds there: the
         // ticks of positive error that follow add nothing.
         REQUIRE(met);
         CHECK(y_held == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(holding.integral() == doctest::Approx(at_limit).epsilon(1e-12));
-        CHECK(holding.integral() < 1.0 - (gains.Kp * 10.0)); // under u_sat − Kp·e at the first error
+        CHECK(holding.i_term() == doctest::Approx(at_limit).epsilon(1e-12));
+        CHECK(holding.i_term() < 1.0 - (gains.Kp * 10.0)); // under u_sat − Kp·e at the first error
 
         // Back to an attainable reference: the back-calculating law leaves saturation within a
         // few T_t.
@@ -1058,7 +1058,7 @@ TEST_SUITE("PID Design - Gains you have") {
         CHECK(controller.gains().Kd == doctest::Approx(1.5f).epsilon(1e-4));
         // The tick's integral increment is Ki·Ts per unit error
         (void)controller.step(1.0f, 0.0f);
-        CHECK(controller.integral() == doctest::Approx(static_cast<float>(6.0 * Ts)).epsilon(1e-4));
+        CHECK(controller.i_term() == doctest::Approx(static_cast<float>(6.0 * Ts)).epsilon(1e-4));
     }
 
     TEST_CASE("PIDGains::to_tf yields Kp + Ki/s + Kd*s/(1+Tf*s)") {

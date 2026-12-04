@@ -69,7 +69,7 @@ TEST_SUITE("PID handover") {
         pi.track(-100.0f, 1.0f, 0.0f);
         CHECK(pi.step(1.0f, 0.0f) == doctest::Approx(-5.0f));
         //! The preload is toward u clamped: the integral did not wind up to −100.
-        CHECK(pi.integral() == doctest::Approx(-5.0f - 1.0f));
+        CHECK(pi.i_term() == doctest::Approx(-5.0f - 1.0f));
     }
 
     TEST_CASE("PI: tracking for a while, then stepping, is bumpless") {
@@ -79,7 +79,7 @@ TEST_SUITE("PID handover") {
         for (int i = 0; i < 20; ++i) {
             (void)pi.step(1.0f, 0.5f);
         }
-        REQUIRE(pi.integral() != doctest::Approx(0.0f));
+        REQUIRE(pi.i_term() != doctest::Approx(0.0f));
 
         const float u_track = 3.7f;
         for (int i = 0; i < 10; ++i) {
@@ -117,7 +117,7 @@ TEST_SUITE("PID handover") {
             pid.track(-1.2, 1.0, y);
             measured.track(-1.2, 1.0, y, Ts);
         }
-        REQUIRE(pid.derivative() != doctest::Approx(0.0));
+        REQUIRE(pid.d_term() != doctest::Approx(0.0));
 
         // Same (r, y) as the last track: the first step emits u_track.
         CHECK(pid.step(1.0, y) == doctest::Approx(-1.2).epsilon(1e-12));
@@ -142,7 +142,7 @@ TEST_SUITE("PID handover") {
         }
         pid.track(u, r, y);
         pi.track(u, r, y);
-        const T scale = damp::abs(g.Kp * ((g.b * r) - y)) + damp::abs(pid.integral()) + damp::abs(pid.derivative());
+        const T scale = damp::abs(g.Kp * ((g.b * r) - y)) + damp::abs(pid.i_term()) + damp::abs(pid.d_term());
         CHECK(within_ulps(pid.step(r, y), u, T{8}, scale));
         CHECK(within_ulps(pi.step(r, y), u, T{8}, scale));
 
@@ -183,10 +183,10 @@ TEST_SUITE("PID handover") {
         PIDController<float> pid{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.0f}, Ts, {.integral = {.lower = -2.0f, .upper = 2.0f}})};
 
         pid.track(100.0f, 0.0f, 0.0f);
-        CHECK(pid.integral() == doctest::Approx(2.0f));
+        CHECK(pid.i_term() == doctest::Approx(2.0f));
 
         pid.track(-100.0f, 0.0f, 0.0f);
-        CHECK(pid.integral() == doctest::Approx(-2.0f));
+        CHECK(pid.i_term() == doctest::Approx(-2.0f));
     }
 
     TEST_CASE("P: track has nothing to preload and records u; the next step is the plain law") {
@@ -205,8 +205,8 @@ TEST_SUITE("PID handover") {
             (void)pid.step(1.0f, 0.1f * static_cast<float>(k));
         }
         pid.reset();
-        CHECK(pid.integral() == 0.0f);
-        CHECK(pid.derivative() == 0.0f);
+        CHECK(pid.i_term() == 0.0f);
+        CHECK(pid.d_term() == 0.0f);
         CHECK(pid.last_command() == 0.0f);
         CHECK(pid.gains().Kd == 0.1f);
         CHECK(pid.limits().input.upper(0) == 1.0f);
@@ -231,22 +231,22 @@ TEST_SUITE("PID tick") {
     TEST_CASE("step(r, y, dt): a dt that is not positive holds the state and returns the last command") {
         PIDController<double> pid{deployed(design::PIDGains{.Kp = 2.0, .Ki = 5.0, .Kd = 0.1}, 0.01)};
         const double          u1 = pid.step(1.0, 0.0, 0.01);
-        const double          integ = pid.integral();
+        const double          integ = pid.i_term();
 
         const double u0 = pid.step(1.0, 0.0, 0.0);
-        CHECK(pid.integral() == doctest::Approx(integ));
+        CHECK(pid.i_term() == doctest::Approx(integ));
         CHECK(u0 == u1);
         // Integral state is the term (already includes Ki history)
         CHECK(u0 == doctest::Approx((2.0 * 1.0) + integ));
 
         (void)pid.step(1.0, 0.0, -0.5);
-        CHECK(pid.integral() == doctest::Approx(integ));
+        CHECK(pid.i_term() == doctest::Approx(integ));
 
         PIController<float> pi{deployed(design::PIDGains{.Kp = 1.0f, .Ki = 1.0f, .Kd = 0.0f}, 0.01f)};
         (void)pi.step(1.0f, 0.0f, 0.01f);
-        const float pinteg = pi.integral();
+        const float pinteg = pi.i_term();
         (void)pi.step(1.0f, 0.0f, 0.0f);
-        CHECK(pi.integral() == doctest::Approx(pinteg));
+        CHECK(pi.i_term() == doctest::Approx(pinteg));
     }
 
     TEST_CASE("step(r, y, dt): back_calculate after a held tick is a no-op; a NaN dt holds") {
@@ -256,16 +256,16 @@ TEST_SUITE("PID tick") {
         for (int k = 0; k < 5; ++k) {
             (void)pid.step(0.5, 0.0, 0.01);
         }
-        const double integ = pid.integral();
+        const double integ = pid.i_term();
         (void)pid.step(0.5, 0.0, -0.01);
         pid.back_calculate(pid.last_command() - 0.5);
-        CHECK(pid.integral() == integ);
+        CHECK(pid.i_term() == integ);
 
         const double nan = runtime_nan();
         const double u = pid.step(0.5, 0.0, nan);
         CHECK(damp::isfinite(u)); // by the bits: std::isfinite may fold to true under -ffinite-math-only
-        CHECK(damp::isfinite(pid.integral()));
-        CHECK(damp::isfinite(pid.derivative()));
+        CHECK(damp::isfinite(pid.i_term()));
+        CHECK(damp::isfinite(pid.d_term()));
         CHECK(damp::isfinite(pid.step(0.5, 0.0, 0.01)));
     }
 
@@ -284,7 +284,7 @@ TEST_SUITE("PID tick") {
             const T ud = fixed.step(r, y);
             const T uc = measured.step(r, y, Ts);
             clamped += (damp::abs(ud) >= T{10}) ? 1 : 0;
-            CHECK(within_ulps(ud, uc, T{64}, damp::abs(fixed.integral()) + damp::abs(fixed.derivative()) + T{1}));
+            CHECK(within_ulps(ud, uc, T{64}, damp::abs(fixed.i_term()) + damp::abs(fixed.d_term()) + T{1}));
         }
         CHECK(clamped > 0);
     }
@@ -318,7 +318,7 @@ TEST_SUITE("PID tick") {
         CHECK(disc.Ts == doctest::Approx(Ts));
         PIController<double> pi{disc};
         (void)pi.step(1.0, 0.9);
-        CHECK(pi.integral() == doctest::Approx(20.0 * Ts * 0.1));
+        CHECK(pi.i_term() == doctest::Approx(20.0 * Ts * 0.1));
         CHECK(pi.sample_time() == Ts);
     }
 
@@ -373,8 +373,8 @@ TEST_SUITE("PID tick") {
         CHECK(f.gains().Kd == doctest::Approx(static_cast<float>(d.gains().Kd)));
         CHECK(f.limits().input.upper(0) == 2.0f);
         CHECK(f.sample_time() == doctest::Approx(0.01f));
-        CHECK(f.integral() == doctest::Approx(static_cast<float>(d.integral())));
-        CHECK(f.derivative() == doctest::Approx(static_cast<float>(d.derivative())));
+        CHECK(f.i_term() == doctest::Approx(static_cast<float>(d.i_term())));
+        CHECK(f.d_term() == doctest::Approx(static_cast<float>(d.d_term())));
         CHECK(f.last_command() == doctest::Approx(static_cast<float>(d.last_command())));
         CHECK(f.step(1.0f, 0.25f) == doctest::Approx(static_cast<float>(d.step(1.0, 0.25))).epsilon(1e-5));
     }
@@ -397,15 +397,15 @@ TEST_SUITE("PID tick") {
             const double r = wrap_pi(theta + lead);                              // reference wraps first, at k = 10
             const double y = turn * unwrap.update(theta / turn).value();
             const double u = pid.step(y + wrap_pi(r - y), y);
-            CHECK(u - pid.integral() - pid.derivative() == doctest::Approx(res.gains.Kp * lead)); // P on the short-way error
-            d_max = damp::max(d_max, damp::abs(pid.derivative()));
+            CHECK(u - pid.i_term() - pid.d_term() == doctest::Approx(res.gains.Kp * lead)); // P on the short-way error
+            d_max = damp::max(d_max, damp::abs(pid.d_term()));
 
             (void)wrapped_y.step(theta + wrap_pi(r - theta), theta);
-            wrapped_d_max = damp::max(wrapped_d_max, damp::abs(wrapped_y.derivative()));
+            wrapped_d_max = damp::max(wrapped_d_max, damp::abs(wrapped_y.d_term()));
         }
-        CHECK(pid.integral() == doctest::Approx(40.0 * res.gains.Ki * Ts * lead)); // I took +lead every tick
-        CHECK(d_max <= doctest::Approx(res.gains.Kd * rate / Ts));                 // D ≤ Kd·ẏ: no 2π step
-        CHECK(wrapped_d_max == doctest::Approx(d_b * turn).epsilon(0.01));         // a wrapped y steps D by d_b·2π
+        CHECK(pid.i_term() == doctest::Approx(40.0 * res.gains.Ki * Ts * lead)); // I took +lead every tick
+        CHECK(d_max <= doctest::Approx(res.gains.Kd * rate / Ts));               // D ≤ Kd·ẏ: no 2π step
+        CHECK(wrapped_d_max == doctest::Approx(d_b * turn).epsilon(0.01));       // a wrapped y steps D by d_b·2π
     }
 } // TEST_SUITE
 
@@ -439,7 +439,7 @@ TEST_SUITE("PID gains and limits at run time") {
         PIDController<double> kd_ref = law;
         (void)kd.step(1.0, y + 0.01);
         (void)kd_ref.step(1.0, y + 0.01);
-        CHECK(kd.derivative() - kd_ref.derivative() == doctest::Approx((0.05 / (Ts + 0.02)) * -0.01).epsilon(1e-9));
+        CHECK(kd.d_term() - kd_ref.d_term() == doctest::Approx((0.05 / (Ts + 0.02)) * -0.01).epsilon(1e-9));
     }
 
     TEST_CASE("a new Ki does not bump the command: the integral is held as the I term") {
@@ -448,19 +448,19 @@ TEST_SUITE("PID gains and limits at run time") {
         for (int k = 0; k < 50; ++k) {
             (void)pi.step(1.0, 0.0); // e = 1 each tick
         }
-        const double I_before = pi.integral();
+        const double I_before = pi.i_term();
         REQUIRE(I_before != doctest::Approx(0.0));
         const double u_before = pi.step(0.0, 0.0); // e = 0: u = I (Kp = 0)
         auto         g = pi.gains();
         g.Ki *= 2.0;
         REQUIRE(pi.set_gains(g));
         const double u_after = pi.step(0.0, 0.0);
-        CHECK(pi.integral() == I_before);
+        CHECK(pi.i_term() == I_before);
         CHECK(u_after == u_before);
         CHECK(u_after == I_before);
         //! It changes the rate: the next error integrates at the new Ki.
         (void)pi.step(1.0, 0.0);
-        CHECK(pi.integral() - I_before == doctest::Approx(20.0 * Ts).epsilon(1e-9));
+        CHECK(pi.i_term() - I_before == doctest::Approx(20.0 * Ts).epsilon(1e-9));
     }
 
     TEST_CASE("set_limits moves the rails at the next tick and pulls the integral into its new limits") {
@@ -468,12 +468,12 @@ TEST_SUITE("PID gains and limits at run time") {
         for (int k = 0; k < 100; ++k) {
             (void)pi.step(1.0f, 0.5f);
         }
-        REQUIRE(pi.integral() > 2.0f);
+        REQUIRE(pi.i_term() > 2.0f);
         auto lim = pi.limits();
         lim.input = {.lower = -1.0f, .upper = 1.0f};
         lim.integral = {.lower = -0.75f, .upper = 0.75f};
         REQUIRE(pi.set_limits(lim));
-        CHECK(pi.integral() == 0.75f); // at once
+        CHECK(pi.i_term() == 0.75f); // at once
         CHECK(pi.step(1.0f, 0.5f) == 1.0f);
         CHECK(pi.limits().input.lower(0) == -1.0f);
     }
@@ -483,7 +483,7 @@ TEST_SUITE("PID gains and limits at run time") {
         PIController<double> pi{deployed(design::PIDGains{.Kp = 1.0, .Ki = 2.0, .tracking_time = 0.5}, Ts)};
         (void)pi.step(1.0, 0.0);
         const auto   before = pi.gains();
-        const double I = pi.integral();
+        const double I = pi.i_term();
 
         auto neg_tf = before;
         neg_tf.Tf = -0.001;
@@ -498,7 +498,7 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK(pi.gains().Ki == before.Ki);
         CHECK(pi.gains().Tf == before.Tf);
         CHECK(pi.gains().tracking_time == before.tracking_time);
-        CHECK(pi.integral() == I);
+        CHECK(pi.i_term() == I);
 
         PDController<double> pd{deployed(design::PIDGains{.Kp = 1.0, .Ki = 0.0, .Kd = 0.1}, Ts)};
         CHECK_FALSE(pd.set_gains(design::PIDGains{.Kp = 1.0, .Ki = 0.5, .Kd = 0.1})); // a PD cannot realize the I term
@@ -519,9 +519,9 @@ TEST_SUITE("PID gains and limits at run time") {
         CHECK(pi.step(0.25f, 0.0f, 0.01f) == doctest::Approx(0.5f + 0.025f));
         CHECK(pi.step(5.0f, 0.0f, 0.01f) == 1.0f);
         //! Its step(r, y) has no period: the integral holds.
-        const float I = pi.integral();
+        const float I = pi.i_term();
         (void)pi.step(0.1f, 0.0f);
-        CHECK(pi.integral() == I);
+        CHECK(pi.i_term() == I);
     }
 } // TEST_SUITE
 
@@ -536,10 +536,10 @@ TEST_SUITE("PID limits") {
         for (int k = 0; k < 1000; ++k) {
             CHECK(pi.step(T{5}, T{0}) == T{1});
         }
-        CHECK(pi.integral() == T{0});         // P alone is past the limit: nothing of I is needed
+        CHECK(pi.i_term() == T{0});           // P alone is past the limit: nothing of I is needed
         CHECK(pi.step(T{0.5}, T{0}) < T{1});  // off the rail on the first tick the error allows it
         CHECK(pi.step(T{-5}, T{0}) == T{-1}); // and onto the other
-        CHECK(pi.integral() >= T{0});         // without the integral having gone the wrong way
+        CHECK(pi.i_term() >= T{0});           // without the integral having gone the wrong way
     }
 
     TEST_CASE_TEMPLATE("the integral stops where the output meets the limit", T, float, double) {
@@ -549,16 +549,16 @@ TEST_SUITE("PID limits") {
             u = pi.step(T{0.5}, T{0}); // P = 0.5, I ramps 0.05 a tick towards 0.5
         }
         CHECK(u == T{1});
-        CHECK(damp::abs(pi.integral() - T{0.5}) <= T{8} * eps<T>());
+        CHECK(damp::abs(pi.i_term() - T{0.5}) <= T{8} * eps<T>());
         //! A step of the P term through the limit does not reset what the integral holds.
         (void)pi.step(T{3}, T{0});
-        CHECK(damp::abs(pi.integral() - T{0.5}) <= T{8} * eps<T>());
+        CHECK(damp::abs(pi.i_term() - T{0.5}) <= T{8} * eps<T>());
         //! Nor does the integral limit stop applying.
         auto lim = pi.limits();
         lim.integral = {.lower = T{-0.25}, .upper = T{0.25}};
         REQUIRE(pi.set_limits(lim));
         (void)pi.step(static_cast<T>(0.1), T{0});
-        CHECK(pi.integral() == T{0.25});
+        CHECK(pi.i_term() == T{0.25});
     }
 
     TEST_CASE_TEMPLATE("an input limit alone is the law clamped outside and told with back_calculate", T, float, double) {
@@ -595,24 +595,24 @@ TEST_SUITE("PID limits") {
         PIController<float> pi{deployed(design::PIDGains<double>{.Kp = 1.0, .Ki = 10.0, .tracking_time = 0.001}, kTs, {.input = {.lower = -1.0, .upper = 1.0}}).as<float>()};
         for (int k = 0; k < 200; ++k) {
             CHECK(pi.step(5.0F, 0.0F) == 1.0F);
-            CHECK(damp::abs(pi.integral()) <= 5.0F); // I tracks the limit less P: −4, each tick
+            CHECK(damp::abs(pi.i_term()) <= 5.0F); // I tracks the limit less P: −4, each tick
         }
     }
 
     TEST_CASE("back_calculate takes back the last increment with T_t = 0, bleeds with T_t > 0") {
         PIDController<double> pid{deployed(design::PIDGains{.Kp = 1.0, .Ki = 1.0, .Kd = 0.0}, kTs)};
         (void)pid.step(1.0, 0.0);
-        CHECK(pid.integral() == doctest::Approx(0.01));
+        CHECK(pid.i_term() == doctest::Approx(0.01));
         pid.back_calculate(0.5); // T_t = 0: the clamp cut 0.51 off, more than the tick added
-        CHECK(pid.integral() == 0.0);
+        CHECK(pid.i_term() == 0.0);
         pid.back_calculate(0.5); // nothing left of that tick to give back
-        CHECK(pid.integral() == 0.0);
+        CHECK(pid.i_term() == 0.0);
 
         PIDController<double> pid2{deployed(design::PIDGains{.Kp = 1.0, .Ki = 1.0, .tracking_time = 0.5}, kTs)};
         (void)pid2.step(1.0, 0.0);
-        const double before = pid2.integral();
+        const double before = pid2.i_term();
         pid2.back_calculate(0.5); // u_sat below the last command → integral down
-        CHECK(pid2.integral() < before);
+        CHECK(pid2.i_term() < before);
     }
 
     TEST_CASE_TEMPLATE("back_calculate(u_sat, u_ff) is ΔI = min(h/T_t, 1)·(u_sat − (u + u_ff)), h the tick's period", T, float, double) {
@@ -634,14 +634,14 @@ TEST_SUITE("PID limits") {
             const T um_sat = damp::clamp(um + u_ff, -u_lim, u_lim);
             if (u_sat != u + u_ff) {
                 ++clamped;
-                const T I = law.integral();
+                const T I = law.i_term();
                 law.back_calculate(u_sat, u_ff);
-                CHECK(within_ulps(law.integral() - I, (Ts / static_cast<T>(0.1)) * (u_sat - (u + u_ff)), T{8}, u_lim));
+                CHECK(within_ulps(law.i_term() - I, (Ts / static_cast<T>(0.1)) * (u_sat - (u + u_ff)), T{8}, u_lim));
             }
             if (um_sat != um + u_ff) {
-                const T I = measured.integral();
+                const T I = measured.i_term();
                 measured.back_calculate(um_sat, u_ff);
-                CHECK(within_ulps(measured.integral() - I, (dt / static_cast<T>(0.1)) * (um_sat - (um + u_ff)), T{8}, u_lim));
+                CHECK(within_ulps(measured.i_term() - I, (dt / static_cast<T>(0.1)) * (um_sat - (um + u_ff)), T{8}, u_lim));
             }
             y += Ts * (u_sat - y); // first-order plant
         }
@@ -676,7 +676,7 @@ TEST_SUITE("PID limits") {
             const T u = pi.step(r, y);
             clamped += (damp::abs(u) >= T{1}) ? 1 : 0;
             CHECK(within_ulps(u, u_old, T{64}, damp::abs(old.I) + T{1}));
-            CHECK(within_ulps(pi.integral(), old.I, T{64}, T{1}));
+            CHECK(within_ulps(pi.i_term(), old.I, T{64}, T{1}));
             y += Ts * (u - y);
         }
         CHECK(clamped > 50);
@@ -822,13 +822,13 @@ TEST_SUITE("PID Law") {
         CHECK(axis.law.gains().Ki == 5.0f);
         CHECK(axis.law.sample_time() == 0.01f);
         //! set_gains retunes it within its mode, and keeps the integral.
-        const float held = axis.law.integral();
+        const float held = axis.law.i_term();
         auto        g = axis.law.gains();
         g.Kp = 3.0f;
         g.Ki = 4.0f;
         REQUIRE(axis.law.set_gains(g));
         CHECK(axis.law.gains().Kp == 3.0f);
-        CHECK(axis.law.integral() == held);
+        CHECK(axis.law.i_term() == held);
         CHECK(axis.law.step(0.1f, 0.0f) == doctest::Approx((3.0f * 0.1f) + held + (4.0f * 0.01f * 0.1f)).epsilon(1e-6)); // inside the limits: the new gains at the next tick
         //! A gain outside the structure is refused, nothing changed: a PI's Law has no derivative.
         auto with_d = axis.law.gains();
@@ -845,7 +845,7 @@ TEST_SUITE("PID Law") {
         //! A retune that adds a term is the ::Dense, the full PID: built from the Law, its state carried over.
         Law<kPI, float>::Dense full{axis.law};
         CHECK(full.valid());
-        CHECK(full.integral() == axis.law.integral());
+        CHECK(full.i_term() == axis.law.i_term());
         CHECK(full.limits().input.upper(0) == 0.5f);
         CHECK(full.set_gains(with_d));
         CHECK(full.gains().Kd == 0.1f);
@@ -885,9 +885,9 @@ TEST_SUITE("PID Law") {
         // law = kPI.as<float>(); // ill-formed: nothing replaces the type's gains (ConstantLaw::operator=)
         //! Its state carries over to ::Tunable's runtime and to the full one.
         const PIController<float> copied{law};
-        CHECK(copied.integral() == law.integral());
+        CHECK(copied.i_term() == law.i_term());
         const Law<kPI, float>::Dense full{law};
-        CHECK(full.integral() == law.integral());
+        CHECK(full.i_term() == law.i_term());
         CHECK(full.gains().Kp == 2.0f);
     }
 
