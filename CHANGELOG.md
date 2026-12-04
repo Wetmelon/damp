@@ -7,11 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
-## [Unreleased]
+## [0.4.1] — 2026-12-04
+
+0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and [docs/migrating_0.4.md](docs/migrating_0.4.md) lists them.
 
 ### Added
 
-- A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
+- A named `LQRWeights` and `MeasuredDisturbance` take a scalar for a 1 × 1 field as inline braces do, inside a template on clang too, and the lists take one pair of braces as `Poles` does: `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}` ([#258](https://github.com/Wetmelon/damp/issues/258)).
 - `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
 - `damp::reading_variance(asd, B)`: a reading's variance for `KalmanNoise::R` from a datasheet's noise density and the noise bandwidth of the sensor's filter.
 - A test runs `design::linearize` at compile time into an LQG and its `Law`, the examples' path for a nonlinear plant, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
@@ -19,7 +21,8 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - Breaking: `KalmanNoise` is `{.Q, .R}`, both required, and a disturbance model carries d's random walk as `.walk` (`InputDisturbance{.walk = q}`), so one noise serves a design with or without a disturbance model; the concept `DisturbanceSpec` is `DisturbanceModel`.
-- `PIDController`'s `integral()`, `set_integral()` and `derivative()` are `i_term()`, `set_i_term()` and `d_term()`: they return the I and D terms in u's units, not ∫e or de/dt.
+- Breaking: `PIDController`'s `integral()`, `set_integral()` and `derivative()` are `i_term()`, `set_i_term()` and `d_term()`: they return the I and D terms in u's units, not ∫e or de/dt.
+- Breaking: on a measured state with no delay states, `step(x)` hands x to the law without storing it, so a `control()` after a `step()` reads the state the last `update()` gave.
 - The LQ, PID and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3. `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
 - The heater LQG's SIL writes `heater_lqg.html`: the temperature over the setpoint, and the power with the law's disturbance estimate under the fan, as the MPC heater's does.
 - The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
@@ -43,14 +46,14 @@ and [known limitations](docs/known_limitations.md)).
 - `make` compiles a reference tick of each family with GCC and clang at the optimization levels and for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call, until `make codegen-budget` records the change.
 - Damp forces no inlining, so the compiler's optimization level decides: the filter and LQ ticks get faster at -O2 and smaller at -Os, the ESKF update by about a third, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
 - The ring buffers (FIR, NLMS, moving average, median, delay, repetitive) step their indices with a compare instead of a division, and the PLLs take a fixed-rate `step(…)` at the design's Ts with one division and one square root a tick: a 32-tap FIR on a Cortex-M33 runs 6 instructions a tap, not 10.
-- ADRC and super-twisting `::Tunable` and `::Dense`, the moving average, the classical DOB, RLS, the drift monitor and the excitation generators form each reciprocal where its value is set and refuse one they cannot invert there, so their ticks no longer divide by it, and a quaternion, dq, αβ or complex divided by a scalar divides once: about 14 cycles saved per division removed on a Cortex-M33.
+- ADRC and super-twisting `::Tunable` and `::Dense`, the moving average, the classical DOB, RLS, the drift monitor and the excitation generators store each reciprocal where its value is set, so their ticks no longer divide by it, and a quaternion, dq, αβ or complex divided by a scalar divides once.
 - An MPC or MHE on the default warm-started QP solver ticks faster on every compiler: the solver forms each limit's pair of rows with one set of products, divides by nothing it knew before the tick, and hands back its active set, and a law built at compile time factors nothing on its first tick; a BalanceBot-sized offset-free MPC tick with no active limit takes about 30% less at clang -O2.
-- An MPC tick on a held reference forms no preview of it: no reference or input-target product when the target holds fewer outputs than the QP reads, one folded product when it holds them all; each pair of bound rows is formed once and `set_limits` scales each limit once, so that tick takes about a third less again at GCC -O2. `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
+- An MPC tick on a held reference forms no preview of it and each pair of bound rows once, about a third less work at GCC -O2; `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
 - `ActionGovernor` and `design::project_affine` project on the known factor of the identity: no factorization, triangular solve or array of multipliers per call, about a third less at GCC -O2.
 - An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it and back-calculation take of the gain is formed where gains or limits are set, as a `ClassicalDOB`'s filter now is; an LQI with a demand limit takes about a quarter fewer cycles at GCC -O2.
 - The filter of an LQG, an OFLQG or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite, and an OFLQG's filter reads its anchor in place and moves it in one pass, so the OFLQG tick takes about a fifth fewer cycles at GCC -O2.
-- The matrix arithmetic every tick runs on does less work: a vector result is built in place, a Cholesky solve zero-fills and copies nothing and a Joseph-form gain's divides once per pivot, `norm()` and `normalized()` take one pass in the usual range, a product sums each entry in a register, and `damp::sqrt` is the compiler's own under fast-math; the 15-state INS ESKF update needs 16% fewer estimated cycles at GCC -O2.
-- The Kalman-family ticks do less work: a reading's noise factor carries its pivots' reciprocals, the square-root filters zero and copy no row through a library call, the EKF's numeric Jacobian step is a constant, the UKF's γ terms are taken where its weights are set and the ESKF's dense update forms H P once, so a `constexpr` design's 9-state KF update needs 8% fewer estimated cycles at GCC -O2. An ESKF predict adds Q_c's symmetric part whatever its G, where a G other than the identity added Q_c as given.
+- The matrix arithmetic every tick runs on does less work: results built in place, solves on reciprocal pivots with no copy, a one-pass `norm()`, products summed in a register, and `damp::sqrt` the compiler's own under fast-math; the INS ESKF update needs 16% fewer estimated cycles at GCC -O2.
+- The Kalman-family ticks do less work: no library call per row, the reading noise factor's reciprocals stored, the EKF's Jacobian step and the UKF's γ terms formed once, and the ESKF's H P formed once; a 9-state KF update needs 8% fewer estimated cycles at GCC -O2. An ESKF predict now adds Q_c's symmetric part for every G, where a G other than the identity added Q_c as given.
 - The FOC example deploys its current regulator in float from the header's PI and I-P designs, and its SIL runs the sketch's own tick, voltage circle included, on the dq windings discretized exactly at the period, the scenario out of the deploy header.
 - Examples housekeeping: every sketch includes one host stand-in for the Arduino core, `examples/arduino_host.hpp`, in place of its own copy and with no `pinMode` on a pin it doesn't use; `tools/run_example.sh` runs a failing example once, its stderr shown and its exit code kept; the unused `animate_2d.hpp` is gone.
 
@@ -426,6 +429,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.4.1]: https://github.com/Wetmelon/damp/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Wetmelon/damp/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Wetmelon/damp/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Wetmelon/damp/releases/tag/v0.3.0
