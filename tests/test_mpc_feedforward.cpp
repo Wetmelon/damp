@@ -172,10 +172,10 @@ TEST_SUITE("MPC feedforward") {
         constexpr double              v_ref = 0.5;
         constexpr StateSpace<2, 1, 1> cart{.A = {{0.0, 1.0}, {0.0, -c}}, .B = {{0.0}, {b}}, .C = {{1.0, 0.0}}};
         const auto                    truth = discretize(cart, kTs).value();
-        const design::KalmanNoise     noise{.process = diag(1e-4, 1e-2), .measurement = Matrix{{1e-6}}, .disturbance = Matrix{{1e-1}}};
+        const design::KalmanNoise     noise{.Q = diag(1e-4, 1e-2), .R = Matrix{{1e-6}}};
         design::MPCWeights<1, 1>      w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
-        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{});
-        const auto                    oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{});
+        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
+        const auto                    oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
         REQUIRE(ofmpc.success);
         REQUIRE(oflqg.success);
 
@@ -253,8 +253,8 @@ TEST_SUITE("MPC feedforward") {
         //! reads the input's delay states; the late readings' are the filter's alone, at 0 in the
         //! point as the LQ laws leave them, the anchor's motion carrying the reading of x_ref.
         constexpr StateSpace<2, 1, 2, double, 2, 2> noisy{.A = kLagsC.A, .B = kLagsC.B, .C = kLagsC.C};
-        const design::KalmanNoise                   noise{.process = diag(1e-3, 1e-3), .measurement = diag(1e-6, 1e-6), .disturbance = Matrix{{1e-1}}};
-        const design::CustomDisturbance             load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}};
+        const design::KalmanNoise                   noise{.Q = diag(1e-3, 1e-3), .R = diag(1e-6, 1e-6)};
+        const design::CustomDisturbance             load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}, .walk = 1e-1};
         const InputDelay                            in{0.4 * kTs};
         const OutputDelay<2>                        out{1.4 * kTs};
         const auto                                  art = design::mpc<20, 5>(noisy, kTs, both_weighed(), kMoveLim, noise, load, in, out);

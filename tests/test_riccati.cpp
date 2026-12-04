@@ -709,7 +709,7 @@ TEST_CASE("10-state LQI and steady-state Kalman designs fit a 2^26 constexpr bud
     constexpr auto lqi = design::state_feedback(sys, {.Q = Matrix<10, 10>::identity(), .R = Matrix<2, 2>::identity()}, design::IntegralAction{.Q = Matrix<2, 2>::identity() * (1.0 / (0.01 * 0.01))});
     static_assert(lqi.success);
     constexpr StateSpace noisy{.A = sys.A, .B = sys.B, .C = sys.C, .G = Matrix<10, 10>::identity(), .H = Matrix<2, 2>::identity(), .Ts = sys.Ts};
-    constexpr auto       kf = design::kalman(noisy, design::KalmanNoise{.process = Matrix<10, 10>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-2});
+    constexpr auto       kf = design::kalman(noisy, design::KalmanNoise{.Q = Matrix<10, 10>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-2});
     static_assert(kf.success);
     CHECK(lqi.success);
     CHECK(kf.success);
@@ -1128,7 +1128,7 @@ TEST_SUITE("DARE: RDE with a slow closed loop") {
                 .H = Matrix{{1.0}, {0.0}},
                 .Ts = 1.0,
             };
-            const auto kf = design::kalman(sys, design::KalmanNoise{.process = Matrix<2, 2>{{q, 0.0}, {0.0, 1.0}}, .measurement = Matrix{{1.0}}});
+            const auto kf = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2>{{q, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0}}});
             CHECK(kf.success);
         }
     }

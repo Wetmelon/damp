@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/sliding_mode.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"

@@ -11,15 +11,15 @@ Take the horizon away from the MPC and what is left is an offset-free LQG: an LQ
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
 constexpr auto kLaw = design::state_feedback(kPlant, kTs, {.Q = 1.0, .R = 0.2},
-                                             design::KalmanNoise{.process = 0.01, .measurement = 0.01, .disturbance = 0.05},
-                                             design::InputDisturbance{}, InputDelay{kDeadTime},
+                                             design::KalmanNoise{.Q = 0.01, .R = 0.01},
+                                             design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime},
                                              design::InputLimits{.lower = {0.0}, .upper = {kPmax}});
 static constinit Law<kLaw, float> law;  // the design's OFLQG: gains, filter, delay state and limit constants of the type
 ```
 
 `kPlant` is the continuous block. The design samples it at `kTs` with the dead time as an option: the power decided now reaches the block over the next period, so the law's model is the block temperature and one delay state, the power of the last period, which the filter carries. The delay state is not a guess, the law sent it, so it takes no process noise.
 
-Everything is per second, as the plant is, and the design integrates it exactly over the period: `Q` weights the temperature error and `R` the power's distance from what holds the setpoint, both integrated over time, the process noise is the model's error on the block, 0.01 °C²/s, and the disturbance noise how fast the unknown heat loss may drift, 0.05 W²/s. The measurement noise is per reading, the thermistor's variance as the firmware samples it (σ = 0.1 °C). They mean the same at another `kTs`.
+Everything is per second, as the plant is, and the design integrates it exactly over the period: `Q` weights the temperature error and `R` the power's distance from what holds the setpoint, both integrated over time, the process noise `.Q` is the model's error on the block, 0.01 °C²/s, and the input disturbance's `.walk` how fast the unknown heat loss may drift, 0.05 W²/s. The measurement noise `.R` is per reading, the thermistor's variance as the firmware samples it (σ = 0.1 °C). They mean the same at another `kTs`.
 
 **Choosing R.** On this model the LQ law feeds back the temperature the power already sent will produce, one period ahead, and its loop has two poles: the delay state's at 0 and $`a - \Gamma_1 k`$, with $`a = e^{-T_s/\tau}`$, $`\Gamma_1 = K(1 - a)`$ and $`k`$ the gain on that prediction. R sets that second pole. At R = 0.2 it sits at +0.03, so after the dead time the temperature reaches the setpoint in about one period and stays: the fastest response that does not ring. Below about 0.17 the law asks for more than one period can give and the pole goes negative: at R = 0.02 it is at −0.22, the error changes sign every period, and the heat-up overshoots by 0.34 °C. The cost integrates the temperature over each period, the error between the samples included, while the power already sent is acting on it; a cost on the samples alone needs about a tenth of the weight for the same loop: R = 0.2 per second is the loop a per-period design had at R = 0.02.
 

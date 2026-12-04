@@ -91,7 +91,7 @@ inline constexpr auto lqg = design::state_feedback(
     plant,
     Ts,
     {.Q = Q, .R = R},
-    design::KalmanNoise{.process = process_noise, .measurement = encoder_noise},
+    design::KalmanNoise{.Q = process_noise, .R = encoder_noise},
     design::TrackedOutputs{.outputs = {0}},
     design::InputLimits{.lower = {-force_max}, .upper = {force_max}}
 );

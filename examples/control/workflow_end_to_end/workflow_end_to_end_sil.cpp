@@ -15,6 +15,8 @@
  * + workflow_end_to_end_controller.hpp.
  */
 
+#include <cstddef>
+
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
 #include "fmt/base.h"

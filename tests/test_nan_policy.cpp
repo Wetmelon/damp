@@ -179,7 +179,7 @@ TEST_SUITE("NaN/Inf policy") {
         struct First {
             [[nodiscard]] ColVec<1, float> operator()(const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) const { return ColVec<1, float>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.process = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
+        UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
         ukf.predict({});
         CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec{1.5f}, 0.1f));
@@ -198,7 +198,7 @@ TEST_SUITE("NaN/Inf policy") {
             CHECK(u[0] == 0.0f);
         }
         using OffsetFree = OFMPC<2, 1, 1, 10, 3, float, design::WarmStartActiveSetSolver<4, 7, float>, 0, FixedGainObserver<3, 1, 1, float, 1>>;
-        const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, {}, design::KalmanNoise<2, 1, float, 1>{}, design::InputDisturbance{}); // a continuous plant: refused
+        const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, {}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
         OffsetFree ofmpc{failed};
         CHECK(all_finite(ofmpc.step(ColVec{1.0f}, ColVec{0.5f})));

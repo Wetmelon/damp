@@ -158,7 +158,7 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
     constexpr StateSpace         cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
     const auto                   cart_d = discretize(cart, h).value();
     constexpr design::MPCWeights w{.Qy = {{10.0}}, .Rdu = {0.1}};
-    const design::KalmanNoise    noise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0};
+    const design::KalmanNoise    noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
     struct Run {
         double last{};
         double peak{};
@@ -182,11 +182,11 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
     //! The plain cost, MATLAB®'s default: nothing weighs the state left at NP, so a horizon short
     //! of the loop's settling closes a loop that diverges (x ≈ −57 and −1.3e6 at 30 s, when it
     //! designed). The design certifies its unconstrained loop and refuses each.
-    CHECK(design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
-    CHECK(design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
-    CHECK(design::mpc<50, 50>(cart, h, w, noise, design::InputDisturbance{}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<50, 50>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
     //! Two seconds of horizon cover it: stable, with a 50 % overshoot, settled in 8.5 s.
-    const auto long_plain = design::mpc<200, 10>(cart, h, w, noise, design::InputDisturbance{}, design::TerminalWeight{});
+    const auto long_plain = design::mpc<200, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{});
     REQUIRE(long_plain.success);
     const Run slow = run(long_plain);
     CHECK(slow.last == doctest::Approx(1.0).epsilon(1e-6));
@@ -194,8 +194,8 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
     CHECK(slow.settled == doctest::Approx(8.46).epsilon(0.02));
 
     //! The default terminal cost: stable at 0.1 s and 0.5 s of horizon, settled in 5.3 s and 5.5 s.
-    const auto short_default = design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{});
-    const auto mid_default = design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{});
+    const auto short_default = design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0});
+    const auto mid_default = design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0});
     REQUIRE(short_default.success);
     REQUIRE(mid_default.success);
     const Run fast = run(short_default);

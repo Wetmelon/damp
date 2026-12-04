@@ -171,7 +171,7 @@
  * // From the position reading alone, offset-free under an unmeasured load at the input:
  * constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = 0.1};
  * constexpr auto of = design::mpc<15, 5>(plant, {}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
- *                                          design::KalmanNoise{Qn, Rn, Qd}, design::InputDisturbance{});
+ *                                          design::KalmanNoise{.Q = Qn, .R = Rn}, design::InputDisturbance{.walk = Qd});
  * static constinit OFMPC offset_free{of.as<float>()};
  * // each tick: u = offset_free.step(ColVec<1, float>{r}, ColVec<1, float>{y});
  * @endcode
@@ -2110,7 +2110,7 @@ template<
     const Delay&                                  delay = Delay{},
     const DisturbanceBox&                         disturbance_limits = DisturbanceBox{}
 ) {
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;   // a KalmanNoise's NDN, sized by noise_of
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;   // the disturbance model's, its walk checked by check_disturbance
     constexpr size_t NXL = NX + (input_delay_states<Delay> * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
     const auto       Bm = measured_channel<D>(sys, Ts, measured, delay); // on the filter's model
@@ -2154,7 +2154,8 @@ template<
 template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCWeights<NU, NY, T>& weights, const Opts&... opts) {
     constexpr bool kEstimated = mpc_estimated<Opts...>;
-    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
+    constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
+    constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool   kFilterCount = filter_spec_sized<FilterOption, NX, NU, NY, NW, Opts...>; // ObserverPoles' count, an ObserverGain's size
     constexpr size_t NT_max = terminal_rows<Opts...>;
@@ -2320,7 +2321,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * force on a load that an accelerometer also feels).
  *
  * The filter estimates @f$ [\hat x;\, \hat d] @f$ from the readings (design::observer with the
- * same options, design::kalman for a noise, whose @c noise.disturbance is the random walk of d,
+ * same options, design::kalman for a noise, the disturbance model's @c walk the random walk of d,
  * how fast the estimate may move against the measurement noise; ObserverPoles place d̂'s poles
  * with the plant's instead). The estimate rides the QP's disturbance channels
  * @f$ B_d @f$ and @f$ C_d @f$, so the predictions and the output limits carry it. Each

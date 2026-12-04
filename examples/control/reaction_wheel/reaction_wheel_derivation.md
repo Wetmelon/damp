@@ -140,7 +140,7 @@ All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$:
 | LQR | `design::state_feedback(plant, Ts, lqr_weights, motor_limits)` | The same call, weighted |
 | LQI | `… lqr_weights, integral, motor_limits)` | An integrator on $`r-y`$ |
 | LQGI | `… lqr_weights, estimator_noise, integral, motor_limits)` | Separation: a Kalman filter on $`y`$, and the integrator |
-| OF-MPC | `design::mpc<10, 4>(plant, Ts, {.Qy, .Rdu}, motor_limits, KalmanNoise{…}, InputDisturbance{})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
+| OF-MPC | `design::mpc<10, 4>(plant, Ts, {.Qy, .Rdu}, motor_limits, estimator_noise, InputDisturbance{.walk})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
 
 The options pick the law: `IntegralAction` makes the LQR an LQI, a `KalmanNoise` an LQG, both an LQGI; `Poles` or `LQRWeights` in the weights' slot give the same runtime. The LQG, `lqr_weights, estimator_noise`, is not in the gallery: without a disturbance model its filter reads a constant torque as a tilt, and it settles further off than the LQR.
 

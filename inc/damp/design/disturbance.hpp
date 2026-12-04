@@ -10,8 +10,10 @@
  * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
  * A disturbance model is an option recognized by type among design::steady_state_target's
- * options, and the disturbance option of design::observer (and design::kalman), design::mhe, and design::state_feedback and design::mpc with a filter: ND integrating
- * disturbances d_{k+1} = d_k enter the filter's model through B_d and the readings through C_d.
+ * options, and the disturbance option of design::observer (and design::kalman), design::mhe, and design::state_feedback and design::mpc with a filter: ND
+ * unmeasured inputs or offsets, constant between kicks, estimated as random-walk states
+ * d_{k+1} = d_k + w_d that enter the filter's model through B_d and the readings through C_d. The
+ * walk's covariance is the model's own .walk, which a Kalman filter reads.
  * A disturbance model's .outputs are the ones the target holds at r, every measured output when it lists none,
  * and at most one per input: a longer list, or none on a plant with more outputs than inputs,
  * does not compile. On readings that arrive late (OutputDelay) d is a state of the plant held
@@ -44,25 +46,80 @@ struct NoDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
 };
 
+namespace detail {
+
+/** @brief The shape of a disturbance model's walk given as @p W: none for anything else. */
+template<typename W>
+struct walk_shape {};
+
+/** @brief A floating-point scalar: one disturbance's walk. */
+template<typename T>
+    requires damp::is_floating_point_v<T>
+struct walk_shape<T> {
+    static constexpr size_t size = 1; ///< The disturbances it is the walk of
+    using scalar = T;                 ///< Its scalar
+};
+
+/** @brief A square matrix: the walk of as many disturbances. */
+template<size_t N, typename T>
+struct walk_shape<Matrix<N, N, T>> {
+    static constexpr size_t size = N; ///< The disturbances it is the walk of
+    using scalar = T;                 ///< Its scalar
+};
+
+/** @brief What a disturbance model's .walk deduces from: a floating-point scalar or a square Matrix. */
+template<typename W>
+concept WalkLike = requires { walk_shape<W>::size; };
+
+} // namespace detail
+
 /**
- * @brief An input disturbance: d adds to u, B_d = B and C_d = D, one disturbance per input.
+ * @brief An input disturbance: an unmeasured load or actuator bias on each input, constant between
+ *        kicks, estimated as a random-walk state that adds to u (B_d = B, C_d = D)
  *
- * The usual offset-free model for a load or an actuator bias (Pannocchia & Rawlings, 2003).
+ * The usual offset-free model for a load or an actuator bias: one disturbance per input. A filter
+ * on [x; d] estimates d and the target the law holds is the steady state under d̂, so a constant
+ * load leaves no offset at the held outputs.
  *
  * NZ is the count listed, `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`, @ref outputs in
- * its braces); `InputDisturbance{}` holds every measured output.
- * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * its braces); `InputDisturbance{}` holds every measured output. @ref walk is d's random walk, which
+ * a Kalman filter reads: `InputDisturbance{.walk = 10.0}`, `InputDisturbance{.outputs = {0}, .walk =
+ * diag(1.0, 4.0)}`; a scalar is one disturbance's, a matrix gives its size.
+ *
+ * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * @tparam NDW The disturbances @ref walk is sized for, one per input (0: no walk given)
+ * @tparam T   The walk's scalar, the plant's
+ *
+ * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
+ *      2003), AIChE Journal 49(2)
+ * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
+ *      Badgwell, 2002), Journal of Process Control 12(5)
  */
-template<size_t NZ = 0>
+template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct InputDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
     size_t outputs[NZ]{};                  ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    /**
+     * @brief d's random walk q (ND × ND, positive definite): a density in (units of d)²/s on a
+     *        continuous plant, a covariance per step on a discrete one
+     *
+     * d drifts σ = √(q·τ) in τ seconds (√(q·k) in k steps on a discrete plant), so q = σ²/τ says how
+     * far the disturbance may move between readings and how fast the filter lets d̂ follow it.
+     * Here d is in the units of u. A Kalman filter's design reads it (a KalmanNoise among
+     * design::state_feedback's or design::mpc's options, design::kalman, design::mhe): there a
+     * model without one does not compile, and one that is not positive definite (a d that never
+     * moves, which no filter learns) is refused with DesignStatus::bad_weights. A placed or given
+     * filter (ObserverPoles, ObserverGain) and design::steady_state_target do not read it, and a
+     * walk given there is only checked for its size.
+     */
+    Matrix<NDW, NDW, T> walk{};
 };
 
 /** @brief An input disturbance, every measured output held offset-free: no list. */
-template<>
-struct InputDisturbance<0> {
+template<size_t NDW, typename T>
+struct InputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
+    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of u)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief InputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -72,26 +129,45 @@ InputDisturbance(I, Rest...) -> InputDisturbance<1 + sizeof...(Rest)>;
 /** @brief InputDisturbance{{0, 2}} and InputDisturbance{.outputs = {0, 2}}: NZ from the braces. */
 template<size_t NZ>
 InputDisturbance(size_t (&&)[NZ]) -> InputDisturbance<NZ>;
+/** @brief InputDisturbance{.walk = q}: the walk's size and scalar from it. */
+template<detail::WalkLike W>
+InputDisturbance(W) -> InputDisturbance<0, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
+/** @brief InputDisturbance{.outputs = {0}, .walk = q}: NZ from the braces, the walk's size and scalar from it. */
+template<size_t NZ, detail::WalkLike W>
+InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief An output disturbance: a bias on each reading, B_d = 0 and C_d = I, one per output.
+ * @brief An output disturbance: an unmeasured offset on each reading, constant between kicks,
+ *        estimated as a random-walk state that adds to y (B_d = 0, C_d = I)
  *
- * The model of MATLAB®'s default MPC estimator (a step on each measured output).
+ * The model of MATLAB®'s default MPC estimator (a step on each measured output): one disturbance
+ * per output.
  *
  * NZ is the count listed, `OutputDisturbance{0, 2}` (or `OutputDisturbance{{0, 2}}`, @ref outputs
- * in its braces); `OutputDisturbance{}` holds every measured output.
- * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * in its braces); `OutputDisturbance{}` holds every measured output. @ref walk is d's random walk,
+ * in (units of y)²/s on a continuous plant, as InputDisturbance::walk.
+ *
+ * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * @tparam NDW The disturbances @ref walk is sized for, one per output (0: no walk given)
+ * @tparam T   The walk's scalar, the plant's
+ *
+ * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
+ *      2003), AIChE Journal 49(2)
+ * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
+ *      Badgwell, 2002), Journal of Process Control 12(5)
  */
-template<size_t NZ = 0>
+template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct OutputDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
-    size_t outputs[NZ]{};                  ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    size_t              outputs[NZ]{};     ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of y)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief An output disturbance, every measured output held offset-free: no list. */
-template<>
-struct OutputDisturbance<0> {
+template<size_t NDW, typename T>
+struct OutputDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
+    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of y)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief OutputDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -101,30 +177,48 @@ OutputDisturbance(I, Rest...) -> OutputDisturbance<1 + sizeof...(Rest)>;
 /** @brief OutputDisturbance{{0, 2}} and OutputDisturbance{.outputs = {0, 2}}: NZ from the braces. */
 template<size_t NZ>
 OutputDisturbance(size_t (&&)[NZ]) -> OutputDisturbance<NZ>;
+/** @brief OutputDisturbance{.walk = q}: the walk's size and scalar from it. */
+template<detail::WalkLike W>
+OutputDisturbance(W) -> OutputDisturbance<0, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
+/** @brief OutputDisturbance{.outputs = {0}, .walk = q}: NZ from the braces, the walk's size and scalar from it. */
+template<size_t NZ, detail::WalkLike W>
+OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief The plant's own disturbance channel: B_d = G and C_d = H, one disturbance per column of
- *        G (H needs as many columns), on a plant that names both (NV = NW > 0; else it does not
- *        compile, as the noise convention G = I is not a channel).
+ * @brief The plant's own disturbance channel: an unmeasured force on the plant, constant between
+ *        kicks, estimated as a random-walk state entering through B_d = G and C_d = H, one per
+ *        column of G (H needs as many columns), on a plant that names both (NV = NW > 0; else it
+ *        does not compile, as the noise convention G = I is not a channel)
  *
  * For a plant whose G and H describe how an unmeasured force enters the dynamics and the
  * sensors (a force on the carriage that an accelerometer also reads). The process and
  * measurement noise still enter through G and H.
  *
  * NZ is the count listed, `PlantDisturbance{0, 2}` (or `PlantDisturbance{{0, 2}}`, @ref outputs in
- * its braces); `PlantDisturbance{}` holds every measured output.
- * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * its braces); `PlantDisturbance{}` holds every measured output. @ref walk is d's random walk, as
+ * InputDisturbance::walk.
+ *
+ * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * @tparam NDW The disturbances @ref walk is sized for, one per column of G (0: no walk given)
+ * @tparam T   The walk's scalar, the plant's
+ *
+ * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
+ *      2003), AIChE Journal 49(2)
+ * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
+ *      Badgwell, 2002), Journal of Process Control 12(5)
  */
-template<size_t NZ = 0>
+template<size_t NZ = 0, size_t NDW = 0, typename T = double>
 struct PlantDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
-    size_t outputs[NZ]{};                  ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    size_t              outputs[NZ]{};     ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of d)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief The plant's own disturbance channel, every measured output held offset-free: no list. */
-template<>
-struct PlantDisturbance<0> {
+template<size_t NDW, typename T>
+struct PlantDisturbance<0, NDW, T> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
+    Matrix<NDW, NDW, T> walk{};            ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of d)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief PlantDisturbance{0, 2}: NZ from the indices, as TrackedOutputs{0, 2}. */
@@ -134,10 +228,17 @@ PlantDisturbance(I, Rest...) -> PlantDisturbance<1 + sizeof...(Rest)>;
 /** @brief PlantDisturbance{{0, 2}} and PlantDisturbance{.outputs = {0, 2}}: NZ from the braces. */
 template<size_t NZ>
 PlantDisturbance(size_t (&&)[NZ]) -> PlantDisturbance<NZ>;
+/** @brief PlantDisturbance{.walk = q}: the walk's size and scalar from it. */
+template<detail::WalkLike W>
+PlantDisturbance(W) -> PlantDisturbance<0, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
+/** @brief PlantDisturbance{.outputs = {0}, .walk = q}: NZ from the braces, the walk's size and scalar from it. */
+template<size_t NZ, detail::WalkLike W>
+PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief A custom disturbance model: d enters the plant's state through the B_d and the readings
- *        through the C_d it gives.
+ * @brief A custom disturbance model: an unmeasured input or offset, constant between kicks,
+ *        estimated as a random-walk state that enters the plant's state through the B_d and the
+ *        readings through the C_d it gives
  *
  * B_d is in the plant's time domain (continuous on a continuous plant, discretized with it by
  * ZOH; per step on a discrete one), one row per plant state. On readings that arrive late
@@ -152,9 +253,24 @@ PlantDisturbance(size_t (&&)[NZ]) -> PlantDisturbance<NZ>;
  * CustomDisturbance<NX, 0, ND>, and the design reads C_d as zero on the plant's outputs. Its sizes
  * and scalar are the plant's (C_d left out or NY rows): another does not compile. A B_d or C_d entry
  * that is not finite is refused with DesignStatus::bad_weights.
- * @tparam NZ Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ *
+ * @ref walk is d's random walk, as InputDisturbance::walk, in B_d's scalar: `CustomDisturbance{.Bd =
+ * Bd, .Cd = Cd, .walk = 0.25}`. A scalar walk takes any of the forms. With two or more
+ * disturbances, a square ND × ND matrix right after B_d is read as the walk and any other shape as
+ * C_d, so `CustomDisturbance{.Bd = Bd, .walk = q}` deduces with a matrix q; with one, a 1 × 1 matrix
+ * there is C_d (a SISO plant's D), and its walk is a scalar. A square C_d of two or more rows with
+ * neither a walk nor outputs, which only a design without a Kalman filter takes, needs the type
+ * named; it does not compile otherwise.
+ *
+ * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
+ * @tparam NDW The disturbances @ref walk is sized for, ND (0: no walk given)
+ *
+ * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
+ *      2003), AIChE Journal 49(2)
+ * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
+ *      Badgwell, 2002), Journal of Process Control 12(5)
  */
-template<size_t NX, size_t NY = 0, size_t ND = 1, size_t NZ = 0, typename T = double>
+template<size_t NX, size_t NY = 0, size_t ND = 1, size_t NZ = 0, typename T = double, size_t NDW = 0>
 struct CustomDisturbance {
     using option_kind = kind::Disturbance; ///< Its kind of design option
     static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
@@ -162,17 +278,56 @@ struct CustomDisturbance {
     Matrix<NX, ND, T>       Bd{};          ///< How d enters the state update
     Matrix<NY, ND, T>       Cd{};          ///< How d enters the readings directly
     size_t                  outputs[NZ]{}; ///< Indices of the measured outputs held offset-free, each once (an array, so bare braces give NZ)
+    Matrix<NDW, NDW, T>     walk{};        ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of d)²/s on a continuous plant, per step on a discrete one
 };
 
 /** @brief An explicit disturbance model holding every measured output offset-free: no list. */
-template<size_t NX, size_t NY, size_t ND, typename T>
-struct CustomDisturbance<NX, NY, ND, 0, T> {
+template<size_t NX, size_t NY, size_t ND, typename T, size_t NDW>
+struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
     using option_kind = kind::Disturbance; ///< Its kind of design option
     static constexpr size_t ny = NY;       ///< Readings C_d is on (0: left out)
     static constexpr size_t nd = ND;       ///< Disturbance states
     Matrix<NX, ND, T>       Bd{};          ///< How d enters the state update
     Matrix<NY, ND, T>       Cd{};          ///< How d enters the readings directly
+    Matrix<NDW, NDW, T>     walk{};        ///< d's random walk q, ND × ND (see InputDisturbance::walk): (units of d)²/s on a continuous plant, per step on a discrete one
 };
+
+// Sizes from the fields, in order: B_d, then C_d, the outputs and the walk, each or none. B_d gives
+// NX, ND and the scalar. A guide reads the fields in order, not by name, so a matrix right after B_d
+// is the walk when it is ND × ND with ND ≥ 2 and C_d otherwise: a Kalman filter requires the walk, so
+// B_d and a walk is the form written; one disturbance's walk is a scalar, which leaves 1 × 1 to C_d
+// (a SISO plant's D); a square C_d of two or more rows alone (no filter reads a walk) names the type.
+
+/** @brief CustomDisturbance{.Bd = Bd}: d reaches no reading. */
+template<size_t NX, size_t ND, typename T>
+CustomDisturbance(Matrix<NX, ND, T>) -> CustomDisturbance<NX, 0, ND, 0, T>;
+/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd}: a C_d that is not ND × ND, or 1 × 1 (a square one of two or more rows alone names the type). */
+template<size_t NX, size_t NY, size_t ND, typename T>
+    requires(NY != ND || ND == 1)
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>) -> CustomDisturbance<NX, NY, ND, 0, T>;
+/** @brief CustomDisturbance{.Bd = Bd, .walk = q}: a matrix walk, ND × ND, two or more disturbances (one's is a scalar). */
+template<size_t NX, size_t ND, typename T>
+    requires(ND > 1)
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<ND, ND, T>) -> CustomDisturbance<NX, 0, ND, 0, T, ND>;
+/** @brief CustomDisturbance{.Bd = Bd, .outputs = {0}}: NZ from the braces. */
+template<size_t NX, size_t ND, size_t NZ, typename T>
+CustomDisturbance(Matrix<NX, ND, T>, size_t (&&)[NZ]) -> CustomDisturbance<NX, 0, ND, NZ, T>;
+/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}}: NZ from the braces. */
+template<size_t NX, size_t NY, size_t ND, size_t NZ, typename T>
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ]) -> CustomDisturbance<NX, NY, ND, NZ, T>;
+/** @brief CustomDisturbance{.Bd = Bd, .walk = q}: a scalar walk, one disturbance's. */
+template<size_t NX, size_t ND, typename T, typename W>
+    requires damp::is_floating_point_v<W>
+CustomDisturbance(Matrix<NX, ND, T>, W) -> CustomDisturbance<NX, 0, ND, 0, T, 1>;
+/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd, .walk = q}. */
+template<size_t NX, size_t NY, size_t ND, typename T, detail::WalkLike W>
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, W) -> CustomDisturbance<NX, NY, ND, 0, T, detail::walk_shape<W>::size>;
+/** @brief CustomDisturbance{.Bd = Bd, .outputs = {0}, .walk = q}: NZ from the braces. */
+template<size_t NX, size_t ND, size_t NZ, typename T, detail::WalkLike W>
+CustomDisturbance(Matrix<NX, ND, T>, size_t (&&)[NZ], W) -> CustomDisturbance<NX, 0, ND, NZ, T, detail::walk_shape<W>::size>;
+/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}, .walk = q}: NZ from the braces. */
+template<size_t NX, size_t NY, size_t ND, size_t NZ, typename T, detail::WalkLike W>
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> CustomDisturbance<NX, NY, ND, NZ, T, detail::walk_shape<W>::size>;
 
 /**
  * @brief A measured disturbance: a known input the controller does not command, entering the
@@ -356,7 +511,7 @@ template<size_t R, size_t CL, size_t CR, typename T>
 
 /** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but NoDisturbance). */
 template<typename S>
-concept DisturbanceSpec = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, NoDisturbance>;
+concept DisturbanceModel = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, NoDisturbance>;
 
 namespace detail {
 
@@ -365,24 +520,24 @@ template<typename Spec, size_t NX, size_t NY, typename T>
 inline constexpr bool disturbance_fits = true;
 
 /** @brief A CustomDisturbance fits a plant of its sizes and scalar (NYD 0: C_d left out). */
-template<size_t NXD, size_t NYD, size_t ND, size_t NZ, typename U, size_t NX, size_t NY, typename T>
-inline constexpr bool disturbance_fits<CustomDisturbance<NXD, NYD, ND, NZ, U>, NX, NY, T> = (NXD == NX) && (NYD == NY || NYD == 0) && damp::is_same_v<U, T>;
+template<size_t NXD, size_t NYD, size_t ND, size_t NZ, typename U, size_t NDW, size_t NX, size_t NY, typename T>
+inline constexpr bool disturbance_fits<CustomDisturbance<NXD, NYD, ND, NZ, U, NDW>, NX, NY, T> = (NXD == NX) && (NYD == NY || NYD == 0) && damp::is_same_v<U, T>;
 
 } // namespace detail
 
 /** @brief A disturbance model on a plant of NX states and NY outputs in T: a CustomDisturbance of those sizes and scalar, or one that takes the plant's own. */
 template<typename S, size_t NX, size_t NY, typename T>
-concept DisturbanceModelFor = DisturbanceSpec<S> && detail::disturbance_fits<damp::remove_cvref_t<S>, NX, NY, T>;
+concept DisturbanceModelFor = DisturbanceModel<S> && detail::disturbance_fits<damp::remove_cvref_t<S>, NX, NY, T>;
 
 namespace detail {
 
-/** @brief Whether @p S is the template @p Tmpl of some size: InputDisturbance<NZ>, OutputDisturbance<NZ>, PlantDisturbance<NZ>, TrackedOutputs<NZ>. */
-template<typename S, template<size_t> class Tmpl>
+/** @brief Whether @p S is the disturbance model @p Tmpl of some list and walk: InputDisturbance<NZ, NDW, T>, OutputDisturbance<…>, PlantDisturbance<…>. */
+template<typename S, template<size_t, size_t, typename> class Tmpl>
 inline constexpr bool instance_of = false;
 
-/** @brief @p Tmpl<N>. */
-template<size_t N, template<size_t> class Tmpl>
-inline constexpr bool instance_of<Tmpl<N>, Tmpl> = true;
+/** @brief @p Tmpl<NZ, NDW, T>. */
+template<size_t NZ, size_t NDW, typename T, template<size_t, size_t, typename> class Tmpl>
+inline constexpr bool instance_of<Tmpl<NZ, NDW, T>, Tmpl> = true;
 
 /** @brief An option that lists outputs: a disturbance model or TrackedOutputs with an .outputs list (none: every output). */
 template<typename S>
@@ -412,26 +567,70 @@ inline constexpr size_t disturbance_states = [] {
         return NY;
     } else if constexpr (instance_of<Spec, PlantDisturbance>) {
         return NW;
-    } else if constexpr (DisturbanceSpec<Spec>) {
+    } else if constexpr (DisturbanceModel<Spec>) {
         return Spec::nd;
     } else {
         return size_t{0};
     }
 }();
 
+/** @brief The disturbances a disturbance model's .walk is sized for: 0 for one that gives none, and for NoDisturbance and TrackedOutputs. */
+template<typename Spec>
+inline constexpr size_t walk_states = [] {
+    if constexpr (requires(const Spec& spec) { spec.walk; }) {
+        return decltype(Spec::walk)::rows();
+    } else {
+        return size_t{0};
+    }
+}();
+
+/** @brief Whether a disturbance model's walk fits its ND disturbances in T: none given, or ND × ND in T. */
+template<typename Spec, size_t ND, typename T>
+inline constexpr bool walk_fits = [] {
+    if constexpr (walk_states<Spec> == 0) {
+        return true;
+    } else {
+        return walk_states<Spec> == ND && damp::is_same_v<typename decltype(Spec::walk)::value_type, T>;
+    }
+}();
+
 /**
- * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
- *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor), and a
- *        PlantDisturbance on a plant that names its G and H (NW > 0 columns of each). A plant that
- *        names none has its noise read on every state (G = I) by a filter's design and none at all
- *        by steady_state_target's, so the channel would be NX disturbances in one and none in the
- *        other.
+ * @brief The compile-time check of a disturbance model's walk, on a model that fits its plant: given
+ *        where a Kalman filter reads it (@p ReadsWalk), and ND × ND in T wherever it is given.
  * @return It is
  */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+template<typename Spec, size_t ND, typename T, bool ReadsWalk>
+consteval bool check_walk() {
+    constexpr bool given = !ReadsWalk || walk_states<Spec> > 0;
+    constexpr bool sized = walk_fits<Spec, ND, T>;
+    static_assert(
+        given,
+        "A Kalman filter on [x; d] reads d's random walk from the disturbance model: InputDisturbance{.walk = q}, and so on OutputDisturbance, PlantDisturbance "
+        "and CustomDisturbance. q is ND x ND, a density in (units of d)^2/s on a continuous plant (d drifts sqrt(q*tau) in tau seconds), a covariance per step on a discrete one."
+    );
+    static_assert(
+        sized,
+        "A disturbance model's .walk is ND x ND in the plant's scalar, ND its disturbances: one per input (InputDisturbance), per output (OutputDisturbance), "
+        "per column of G (PlantDisturbance), per column of B_d (CustomDisturbance). A scalar is one disturbance's: diag(q1, q2) for two."
+    );
+    return given && sized;
+}
+
+/**
+ * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
+ *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor), a
+ *        PlantDisturbance on a plant that names its G and H (NW > 0 columns of each), and its walk
+ *        (check_walk): given where a Kalman filter reads it (@p ReadsWalk: a KalmanNoise among
+ *        design::state_feedback's or design::mpc's options, design::kalman, design::mhe), and
+ *        sized wherever it is given. A plant that names no G has its noise read on every state
+ *        (G = I) by a filter's design and none at all by steady_state_target's, so the channel would
+ *        be NX disturbances in one and none in the other.
+ * @return It is
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, bool ReadsWalk, typename... Opts>
 consteval bool check_disturbance() {
     using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
-    constexpr bool fits = !DisturbanceSpec<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
+    constexpr bool fits = !DisturbanceModel<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
     constexpr bool named = !instance_of<Spec, PlantDisturbance> || (NW > 0 && NV == NW);
     static_assert(fits, "A CustomDisturbance is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
     static_assert(
@@ -439,7 +638,11 @@ consteval bool check_disturbance() {
         "PlantDisturbance is the plant's own channel, B_d = G and C_d = H: a plant that names both, StateSpace<NX, NU, NY, T, NW, NV> with NV = NW > 0. "
         "On a plant that names neither, give the channel: CustomDisturbance{.Bd = ..., .Cd = ...}."
     );
-    return fits && named;
+    if constexpr (fits && named && DisturbanceModel<Spec>) {
+        return check_walk<Spec, disturbance_states<Spec, NU, NY, NW>, T, ReadsWalk>(); // NW > 0 where a PlantDisturbance reads it
+    } else {
+        return fits && named;
+    }
 }
 
 /**
@@ -505,7 +708,7 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
         } else {
             return Channels{}; // the message says why: nothing further
         }
-    } else if constexpr (DisturbanceSpec<Spec>) {
+    } else if constexpr (DisturbanceModel<Spec>) {
         Channels out{.Bd_c = spec.Bd};
         if constexpr (Spec::ny > 0) {
             out.Cd = spec.Cd;
@@ -531,7 +734,7 @@ template<typename Spec, size_t NX, size_t NU, size_t NY, typename T, size_t NW, 
  *        with states but InputDisturbance, whose d adds to u and so rides the model's own B and D.
  */
 template<typename Spec, typename Delay>
-inline constexpr bool held_on_late_readings = DisturbanceSpec<Spec> && !instance_of<Spec, InputDisturbance> && (output_delay_states<Delay> > 0);
+inline constexpr bool held_on_late_readings = DisturbanceModel<Spec> && !instance_of<Spec, InputDisturbance> && (output_delay_states<Delay> > 0);
 
 /**
  * @brief A disturbance's channels @p ch (disturbance_channels) on the filter's model with the

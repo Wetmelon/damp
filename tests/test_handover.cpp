@@ -68,12 +68,11 @@ constexpr StateSpace<2, 2, 1, double, 2, 1> two_forces() {
     };
 }
 
-constexpr Matrix                               kQ{{10.0, 0.0}, {0.0, 1.0}};
-constexpr design::LQRWeights<2, 1>             kWeights{.Q = kQ, .R = 1.0};
-constexpr design::KalmanNoise<2, 1>            kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
-constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-constexpr design::IntegralAction               kIntegral{.Q = 80.0};
-constexpr design::Handover                     kHandover{.fade_time = kFade};
+constexpr Matrix                    kQ{{10.0, 0.0}, {0.0, 1.0}};
+constexpr design::LQRWeights<2, 1>  kWeights{.Q = kQ, .R = 1.0};
+constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
+constexpr design::IntegralAction    kIntegral{.Q = 80.0};
+constexpr design::Handover          kHandover{.fade_time = kFade};
 
 const auto kSampled = discretize(plant(), kTs).value();
 
@@ -283,8 +282,8 @@ TEST_SUITE("Handover") {
         constexpr double w = -0.25; // a load on the force
         constexpr double y_r = 0.6;
         constexpr double u = y_r - w; // the force that holds y at r against it
-        const auto       of = design::state_feedback(plant(), kTs, kWeights, kWalk, design::InputDisturbance{});
-        const auto       ofmpc = design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, kWalk, design::InputDisturbance{});
+        const auto       of = design::state_feedback(plant(), kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
+        const auto       ofmpc = design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, kNoise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
         REQUIRE(ofmpc.success);
         OFLQG     lq{of};
@@ -538,7 +537,7 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqgFaded = design::state_feedback(plant(), kTs, kWeights, kNoise, kHandover);
-        static constexpr auto kOfmpc = design::mpc<6, 2>(plant(), kTs, design::MPCWeights<1, 1>{}, kWalk, design::InputDisturbance{});
+        static constexpr auto kOfmpc = design::mpc<6, 2>(plant(), kTs, design::MPCWeights<1, 1>{}, kNoise, design::InputDisturbance{.walk = 1.0});
         static const auto     kAtInit = design::state_feedback(plant(), kTs, kWeights, kNoise, kIntegral);
         static_assert(detail::constant_design<kLqrFaded> && !detail::constant_design<kAtInit>);
 

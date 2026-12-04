@@ -321,7 +321,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     /// The same run with C on its pattern and dense, comparing the whole filter after every reading.
     template<const auto& CPattern, bool WithFeedthrough>
     void check_kalman_run() {
-        KalmanFilter       sparse{wiggled_plant(), {.process = Matrix<NK, NK>::identity() * 1e-3, .measurement = Matrix<3, 3>::identity()}, {}, spd<NK>(0.4)};
+        KalmanFilter       sparse{wiggled_plant(), {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}, {}, spd<NK>(0.4)};
         auto               dense = sparse;
         const Matrix       D{{0.2}, {-0.1}, {0.4}};
         const Matrix<3, 3> R = Matrix<3, 3>::identity() * 0.5;
@@ -363,7 +363,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     }
 
     TEST_CASE("KalmanFilter: a reading on its pattern that cannot be solved leaves the filter as it was") {
-        KalmanFilter         f{wiggled_plant(), {.process = Matrix<NK, NK>{}, .measurement = Matrix<3, 3>::identity()}, {}, Matrix<NK, NK>{}};
+        KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, {}, Matrix<NK, NK>{}};
         const Matrix<NK, NK> before = f.covariance();
         CHECK_FALSE(f.update(ColVec{1.0, 1.0, 1.0}, PatternMatrix<kSelector, double>{}, Matrix<3, 3>{})); // S = 0
         CHECK(gap(f.covariance(), before) == 0.0);
@@ -373,7 +373,7 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     TEST_CASE("KalmanFilter: a filter that is not valid refuses a reading on its pattern too") {
         auto continuous = wiggled_plant();
         continuous.Ts = 0.0;
-        KalmanFilter f{continuous, {.process = Matrix<NK, NK>::identity() * 1e-3, .measurement = Matrix<3, 3>::identity()}};
+        KalmanFilter f{continuous, {.Q = Matrix<NK, NK>::identity() * 1e-3, .R = Matrix<3, 3>::identity()}};
         REQUIRE_FALSE(f.valid());
         PatternMatrix<kLever, double> C{};
         fill(C, 0.4);
@@ -416,8 +416,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
 
     TEST_CASE("EKF: a measurement whose Jacobian is on its pattern is the dense filter's") {
         const ColVec         x0{0.3, 0.0, 1.0, 0.2};
-        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.process = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
-        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.process = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        ExtendedKalmanFilter sparse{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
+        ExtendedKalmanFilter dense{PendulumCart{}, 0.01, {.Q = Matrix<4, 4>::identity() * 1e-2}, x0, spd<4>(0.9)};
         const Matrix         R{{1e-2, 0.0}, {0.0, 4e-2}};
         double               worst = 0.0;
         for (int k = 0; k < 50; ++k) {

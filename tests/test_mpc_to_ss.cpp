@@ -528,8 +528,8 @@ TEST_SUITE("MPC to_ss") {
     }
 
     TEST_CASE("an offset-free MPC: x̂ and d̂ from its filter on the block's x and d, the load rejected") {
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = diag(1e-4, 1e-4), .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1e-2}}};
-        const auto                                 res = design::mpc<15, 5>(kDouble, weights(), kLoose, noise, design::InputDisturbance{});
+        const design::KalmanNoise<2, 1> noise{.Q = diag(1e-4, 1e-4), .R = Matrix{{1e-4}}};
+        const auto                      res = design::mpc<15, 5>(kDouble, weights(), kLoose, noise, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
         const auto   c = res.to_ss();                    // in [r; d̂; x̂]
@@ -593,9 +593,9 @@ TEST_SUITE("MPC to_ss") {
     }
 
     TEST_CASE("an offset-free MPC on a late reading: its filter carries the readings' delay states, the block reads x̂ and d̂ alone") {
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = diag(1e-4, 1e-4), .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1e-2}}};
-        const OutputDelay<2>                       late{1.4 * kTs};
-        const auto                                 res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, noise, design::InputDisturbance{}, late);
+        const design::KalmanNoise<2, 1> noise{.Q = diag(1e-4, 1e-4), .R = Matrix{{1e-4}}};
+        const OutputDelay<2>            late{1.4 * kTs};
+        const auto                      res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, noise, design::InputDisturbance{.walk = 1e-2}, late);
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc);                 // the ulps two computations of the law agree to
         const auto   truth = discretize(kDampedMass, kTs, late).value(); // [x; the readings on their way]

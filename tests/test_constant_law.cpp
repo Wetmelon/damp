@@ -65,13 +65,13 @@ inline constexpr auto kLqrDelayed = design::state_feedback(kDelayed, {.Q = kQ3, 
 inline constexpr auto kLqrTrack = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::TrackedOutputs{{0}});
 inline constexpr auto kLqi = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::IntegralAction{.Q = 1e2});
 inline constexpr auto kLqiDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kLqg = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-inline constexpr auto kLqgDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-inline constexpr auto kLqgTrack = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::TrackedOutputs{{0}});
-inline constexpr auto kLqgi = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kLqgiDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kOflqg = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
-inline constexpr auto kOflqgDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+inline constexpr auto kLqg = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+inline constexpr auto kLqgDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+inline constexpr auto kLqgTrack = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::TrackedOutputs{{0}});
+inline constexpr auto kLqgi = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
+inline constexpr auto kLqgiDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
+inline constexpr auto kOflqg = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kOflqgDelayed = design::state_feedback(kDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /// The same design on the runtime with dense members.
 template<const auto& Res, typename T>
@@ -280,7 +280,7 @@ TEST_SUITE("Law of a constexpr design") {
 
     TEST_CASE("a constexpr design runs on constants; one initialized at start-up deploys as ::Dense, members that can be replaced") {
         static_assert(detail::constant_design<kLqg>);
-        static const auto kAtInit = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        static const auto kAtInit = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         static_assert(!detail::constant_design<kAtInit>);
         static_assert(std::is_same_v<Law<kLqg, float>::Dense, Law<kAtInit, float>::Dense>);
         static_assert(sizeof(Law<kLqg, float>) < sizeof(Law<kAtInit, float>::Dense) / 2);
@@ -288,13 +288,13 @@ TEST_SUITE("Law of a constexpr design") {
         Law<kAtInit, float>::Dense law{kAtInit.as<float>()};
         CHECK(law.K(0, 0) == static_cast<float>(kAtInit.K(0, 0)));
         const float before = law.K(0, 0);
-        law = LQG{design::state_feedback(kPlant, {.Q = kQ2 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}).as<float>()};
+        law = LQG{design::state_feedback(kPlant, {.Q = kQ2 * 10.0, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}).as<float>()};
         CHECK(law.K(0, 0) > before);
 
         // The two forms are the same law.
         check_same_commands<double>(Law<kAtInit, double>::Dense{kAtInit}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
 
-        static const auto                kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        static const auto                kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         Law<kKalmanAtInit, float>::Dense observer{kKalmanAtInit.as<float>()};
         observer.update(ColVec{0.5F});
         CHECK(observer.valid());
@@ -389,9 +389,9 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("an observer design: the same estimate as FixedGainObserver, a Kalman gain and a placed one") {
-        static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
+        static constexpr auto kKalman = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InnovationRecord{});
         static constexpr auto kPlaced = design::observer(kPlant, {0.9, 0.92}, design::InnovationRecord{});
-        static constexpr auto kAnchored = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+        static constexpr auto kAnchored = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
         static_assert(sizeof(Law<kKalman, float>) < sizeof(Law<kKalman, float>::Dense) / 2);
         static_assert(sizeof(Law<kKalman, float>::Tunable) < sizeof(Law<kKalman, float>::Dense));
 
@@ -453,9 +453,9 @@ TEST_SUITE("Law of a constexpr design") {
         static_assert(sizeof(Law<kBare, float>::Tunable) < sizeof(Law<kKept, float>::Tunable));
 
         //! A law through a filter: an LQG's estimator and an MPC's, the option given to the law's design.
-        static constexpr auto kLqgKept = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
-        static constexpr auto kMpcBare = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-        static constexpr auto kMpcKept = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::InnovationRecord{});
+        static constexpr auto kLqgKept = design::state_feedback(kPlant, {.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InnovationRecord{});
+        static constexpr auto kMpcBare = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+        static constexpr auto kMpcKept = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InnovationRecord{});
         static_assert(!ReadsInnovation<decltype(Law<kLqg, float>::estimator)> && ReadsInnovation<decltype(Law<kLqgKept, float>::estimator)>);
         static_assert(!ReadsInnovation<decltype(Law<kLqg, float>::Tunable::estimator)> && ReadsInnovation<decltype(Law<kLqg, float>::Dense::estimator)>);
         static_assert(!ReadsInnovation<decltype(Law<kMpcBare, float>::estimator)> && ReadsInnovation<decltype(Law<kMpcKept, float>::Tunable::estimator)>);
@@ -480,7 +480,7 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("Law<kRes, T>::Recursive: the recursive filter on constants, the same estimate and covariance as KalmanFilter") {
-        static constexpr auto kNamed = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+        static constexpr auto kNamed = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         static_assert(std::is_same_v<Law<kNamed, double>::Recursive, Law<kNamed, double>::Recursive>); // no set_gains: constants on both
         //! Run both on the same readings: a slowly moving input and a deterministic wobble on y.
         const auto gap = [](const auto& a, const auto& b) {
@@ -517,7 +517,7 @@ TEST_SUITE("Law of a constexpr design") {
         };
 
         SUBCASE("one delay state, a model with no disturbance") {
-            static constexpr auto           kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+            static constexpr auto           kKalman = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
             Law<kKalman, double>::Recursive on_constants;
             KalmanFilter                    held{kKalman};
             static_assert(sizeof(on_constants) < sizeof(held));
@@ -535,28 +535,28 @@ TEST_SUITE("Law of a constexpr design") {
 
         SUBCASE("three delay states: their zeros cost nothing, and the numbers are the same") {
             static constexpr auto           kModel = *discretize(mass_spring(), kTs, InputDelay<3>{3.0 * kTs});
-            static constexpr auto           kKalman = design::kalman(kModel, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+            static constexpr auto           kKalman = design::kalman(kModel, design::KalmanNoise{.Q = kQn, .R = 1e-4});
             Law<kKalman, double>::Recursive on_constants;
             KalmanFilter                    held{kKalman};
             compare(on_constants, held, 1e-12);
         }
 
         SUBCASE("a disturbance design runs on [x; d], as KalmanFilter from it does") {
-            static constexpr auto           kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+            static constexpr auto           kKalman = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
             Law<kKalman, double>::Recursive on_constants;
             KalmanFilter                    held{kKalman};
             compare(on_constants, held, 1e-12);
         }
 
         SUBCASE("in float, to float's precision") {
-            static constexpr auto          kKalman = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+            static constexpr auto          kKalman = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
             Law<kKalman, float>::Recursive on_constants;
             KalmanFilter                   held{kKalman.as<float>()};
             compare(on_constants, held, 1e-4);
         }
 
         SUBCASE("a design initialized at start-up names the filter with members") {
-            static const auto kAtInit = design::kalman(kDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+            static const auto kAtInit = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
             static_assert(std::is_same_v<Law<kAtInit, double>::Recursive, KalmanFilter<3, 1, 1, double, 2, 1>>);
         }
     }
@@ -638,7 +638,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
     }
 
     TEST_CASE("OFMPC: the same commands, its filter on the design's nonzeros (members, or constants on Law) and its QP unchanged") {
-        static constexpr auto kOfmpc = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+        static constexpr auto kOfmpc = design::mpc<12, 3>(kDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(kOfmpc.success);
         static_assert(sizeof(Law<kOfmpc, float>) < sizeof(Law<kOfmpc, float>::Tunable));
         static_assert(sizeof(Law<kOfmpc, float>::Tunable) < sizeof(Law<kOfmpc, float>::Dense));

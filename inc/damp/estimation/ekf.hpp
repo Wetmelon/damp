@@ -12,7 +12,7 @@
  * The model is the continuous Dynamics ẋ = f(x, u) of concepts.hpp, a struct or a captureless
  * lambda: the same object design::linearize and the sim::simulate* plants take. The filter is
  * built from it, its sample time and its process noise, a design::KalmanNoise whose density the
- * filter integrates over each step: `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}}`. Each
+ * filter integrates over each step: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. Each
  * reading comes with its Measurement y = h(x, u) and its R. The filter integrates f over its
  * sample time with one RK4 step and linearizes f and h with the jacobian(x, u) the model
  * provides, or by central differences when it has none.
@@ -58,10 +58,10 @@ namespace damp {
  * @f$ I + M + M^2/2 @f$ leaves out the same term, and the stage-by-stage RK4 Jacobian keeps it at
  * four Jacobian evaluations per tick instead of one.
  *
- * Process noise. The noise is a design::KalmanNoise whose @c process is a power spectral density
+ * Process noise. The noise is a design::KalmanNoise whose @c Q is a power spectral density
  * @f$ Q_c @f$ on ẋ (G = I, NX × NX, positive semidefinite), the model being continuous, as
  * design::kalman reads it on a continuous plant: the same density means the same at any rate. The
- * noise has no @c measurement, since each reading brings its own R. The time update integrates
+ * noise has no @c R, since each reading brings its own. The time update integrates
  * the density over the step by the trapezoidal rule, half of it before the transition and half
  * after:
  * @f[
@@ -116,14 +116,14 @@ namespace damp {
  *     return ColVec{x[1], (9.81F * damp::sin(x[0])) - (0.5F * x[1]) + u[0]};
  * };
  * constexpr auto angle = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{x[0]}; };
- * static constinit ExtendedKalmanFilter ekf{pendulum, kTs, {.process = Qc}, x0, P0};
+ * static constinit ExtendedKalmanFilter ekf{pendulum, kTs, {.Q = Qc}, x0, P0};
  * // each tick:
  * (void)ekf.update(angle, y, 1e-6F); // y[k], with the input the plant holds
  * u = law.step(ekf.state());
  * ekf.predict(u);                    // to k + 1 with the input applied now
  * @endcode
  *
- * A struct member names a model struct: `ExtendedKalmanFilter<Pendulum> ekf_{Pendulum{}, kTs, {.process = Qc}};`.
+ * A struct member names a model struct: `ExtendedKalmanFilter<Pendulum> ekf_{Pendulum{}, kTs, {.Q = Qc}};`.
  *
  * @see "Optimal State Estimation" (Simon, 2006), §13.2.3 (discrete-time EKF) and §8.1
  *      (discrete-time and continuous-time white noise)
@@ -153,7 +153,7 @@ struct ExtendedKalmanFilter {
      *
      * @param model Continuous dynamics ẋ = f(x, u)
      * @param Ts    [s] Sample time predict integrates over (> 0)
-     * @param noise The process noise: @c process, a density on ẋ (NX × NX, positive semidefinite)
+     * @param noise The process noise: @c Q, a density on ẋ (NX × NX, positive semidefinite)
      * @param x0    Initial estimate x̂₀ (zero by default)
      * @param P0    Initial covariance P₀, positive semidefinite (the identity by default)
      */
@@ -166,11 +166,11 @@ struct ExtendedKalmanFilter {
     )
         : model_(model),
           x_(x0),
-          Qc_(noise.process),
+          Qc_(noise.Q),
           Ts_(damp::finite_positive(Ts) ? Ts : T{0}),
-          model_valid_(detail::continuous_filter_usable(Ts, noise.process)) {
+          model_valid_(detail::continuous_filter_usable(Ts, noise.Q)) {
         if (model_valid_) {
-            Gamma_ = detail::half_step_noise_factor(noise.process, Ts);
+            Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
         start_covariance(P0);
     }
@@ -317,12 +317,12 @@ private:
     bool              covariance_valid_{true};        ///< P₀ factored, at construction or the last reset(x0, P0), and every predict since carried
 };
 
-/** @brief Deduce the filter from its model, a struct or a captureless lambda: `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}}`. */
+/** @brief Deduce the filter from its model, a struct or a captureless lambda: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}}`. */
 template<typename Model>
 ExtendedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
     -> ExtendedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from its model, with the initial estimate: `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0}`. */
+/** @brief Deduce the filter from its model, with the initial estimate: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0}`. */
 template<typename Model>
 ExtendedKalmanFilter(
     const Model&,
@@ -331,7 +331,7 @@ ExtendedKalmanFilter(
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
 ) -> ExtendedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from its model, with the initial estimate and covariance: `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0, P0}`. */
+/** @brief Deduce the filter from its model, with the initial estimate and covariance: `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}`. */
 template<typename Model>
 ExtendedKalmanFilter(
     const Model&,

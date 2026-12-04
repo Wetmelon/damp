@@ -49,33 +49,33 @@ constexpr design::StateLimits kHardLevel{.states = {0}, .lower = {0.0}, .lower_e
 constexpr design::StateLimits kSoftLevel{.states = {0}, .lower = {0.0}};
 
 /// The tank's noise: a model trusted to 0.01 a tick, a sensor of σ = 0.05.
-constexpr design::KalmanNoise<1, 1> kTankNoise{.process = 1e-4, .measurement = 2.5e-3};
+constexpr design::KalmanNoise<1, 1> kTankNoise{.Q = 1e-4, .R = 2.5e-3};
 
 /// A design at namespace scope, for Law<kRes, T>.
-inline constexpr auto kLawRes = design::mhe<4>(kTank, {.process = 1e-4, .measurement = 2.5e-3}, kHardLevel);
+inline constexpr auto kLawRes = design::mhe<4>(kTank, {.Q = 1e-4, .R = 2.5e-3}, kHardLevel);
 
 /// A damped cart, continuous: the position read, the speed decaying at 0.5 /s, the force its input.
 constexpr StateSpace kCart{.A = {{0.0, 1.0}, {0.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 constexpr double     kTs = 0.1;
 
 /// The cart's noise: a density on each state, the variance of one reading.
-constexpr design::KalmanNoise<2, 1> kCartNoise{.process = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .measurement = 2.5e-3};
+constexpr design::KalmanNoise<2, 1> kCartNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 2.5e-3};
 
 /// The tank as a continuous plant, at the sample time kTs about what kTank is.
 constexpr StateSpace kTankC{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
 
 /// A delayed design at namespace scope, its arrival recursive, for Law<kRes, T>.
-inline constexpr auto kDelayedLawRes = design::mhe<4>(kTankC, kTs, {.process = 1e-3, .measurement = 2.5e-3}, kHardLevel, InputDelay{0.05}, design::RecursiveArrival{});
+inline constexpr auto kDelayedLawRes = design::mhe<4>(kTankC, kTs, {.Q = 1e-3, .R = 2.5e-3}, kHardLevel, InputDelay{0.05}, design::RecursiveArrival{});
 
 /// The ticks a run with a disturbance takes before worst_gap compares: its slowest pole is d's.
 constexpr size_t kSettle = 600;
 
-/// The cart's noise with an unknown load on its force: d's walk a density, as the plant's noise.
-constexpr design::KalmanNoise<2, 1, double, 1> kCartLoadNoise{.process = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .measurement = 2.5e-3, .disturbance = 1e-2};
+/// The cart's noise with an unknown load on its force; the load's walk (a density, as the plant's noise) is on its model.
+constexpr design::KalmanNoise<2, 1> kCartLoadNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 2.5e-3};
 
 /// An offset-free design at namespace scope, the level sensor's offset estimated, a delay and its arrival recursive, for Law<kRes, T>.
 inline constexpr auto kOffsetFreeLawRes = design::mhe<4>(
-    kTankC, kTs, {.process = 1e-3, .measurement = 2.5e-3, .disturbance = 1e-3}, kHardLevel, design::OutputDisturbance{}, InputDelay{0.05}, design::RecursiveArrival{}
+    kTankC, kTs, {.Q = 1e-3, .R = 2.5e-3}, kHardLevel, design::OutputDisturbance{.walk = 1e-3}, InputDelay{0.05}, design::RecursiveArrival{}
 );
 
 /**
@@ -146,7 +146,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     const design::StateLimits limits{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
 
     // 4. Synthesize with an 8-sample window and construct the runtime.
-    const auto art = design::mhe<8>(tank, {.process = Q, .measurement = R}, limits);
+    const auto art = design::mhe<8>(tank, {.Q = Q, .R = R}, limits);
     REQUIRE(art.success);
     MHE estimator{art};
     estimator.set_initial_state(ColVec{0.5}); // prior for the first window
@@ -157,7 +157,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     tank_noise.B = tank.B;
     tank_noise.C = tank.C;
     tank_noise.Ts = tank.Ts;
-    const auto kf_design = design::kalman(tank_noise, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto kf_design = design::kalman(tank_noise, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
     KalmanFilter<1, 1, 1, double, 1, 1> kf{kf_design};
     kf.set_state(ColVec{0.5});
@@ -206,11 +206,11 @@ TEST_CASE("unconstrained MHE matches the steady-state Kalman filter") {
     const Matrix Q{{1.0e-4, 0.0}, {0.0, 1.0e-3}};
     const Matrix R{{2.5e-3}};
 
-    const auto art = design::mhe<8>(plant, {.process = Q, .measurement = R});
+    const auto art = design::mhe<8>(plant, {.Q = Q, .R = R});
     REQUIRE(art.success);
     MHE estimator{art};
 
-    const auto kf_design = design::kalman(plant, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto kf_design = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
     KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
 
@@ -241,7 +241,7 @@ TEST_CASE("MHE warm start settles to a few iterations per tick") {
         .C = {{1.0}},
         .Ts = 0.1,
     };
-    const auto art = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3});
+    const auto art = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3});
     REQUIRE(art.success);
     MHE estimator{art};
 
@@ -263,7 +263,7 @@ TEST_CASE("mhe rejects invalid inputs") {
     continuous.B = Matrix{{0.1}};
     continuous.C = Matrix{{1.0}};
     continuous.Ts = 0.0; // not discrete
-    const design::KalmanNoise<1, 1> noise{.process = 1e-4, .measurement = 1e-3};
+    const design::KalmanNoise<1, 1> noise{.Q = 1e-4, .R = 1e-3};
     CHECK(design::mhe<4>(continuous, noise).status == design::DesignStatus::invalid_sample_time);
 
     StateSpace<1, 1, 1, double, 1, 1> feedthrough = continuous;
@@ -273,7 +273,7 @@ TEST_CASE("mhe rejects invalid inputs") {
 
     StateSpace<1, 1, 1, double, 1, 1> ok = feedthrough;
     ok.D = Matrix<1, 1>{};
-    CHECK(design::mhe<4>(ok, {.process = 0.0, .measurement = 1e-3}).status == design::DesignStatus::bad_weights); // zero Q
+    CHECK(design::mhe<4>(ok, {.Q = 0.0, .R = 1e-3}).status == design::DesignStatus::bad_weights); // zero Q
 
     StateSpace<1, 1, 1, double, 1, 1> nan_b = ok;
     nan_b.B(0, 0) = runtime_nan<double>();
@@ -309,7 +309,7 @@ TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") 
     plant.C = Matrix{{1.0, 0.0}};
     plant.G = Matrix{{0.0}, {1.0}};
     plant.Ts = Ts;
-    const design::KalmanNoise<1, 1> noise{.process = 1e-3, .measurement = 2.5e-3};
+    const design::KalmanNoise<1, 1> noise{.Q = 1e-3, .R = 2.5e-3};
 
     const auto art = design::mhe<8>(plant, noise);
     REQUIRE(art.success);
@@ -342,7 +342,7 @@ TEST_CASE("MHE on a tight QP budget still returns an estimate inside the box") {
         .C = {{1.0}},
         .Ts = 0.1,
     };
-    const auto art = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, kHardLevel, design::QPIterations{2});
+    const auto art = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3}, kHardLevel, design::QPIterations{2});
     REQUIRE(art.success);
     CHECK(art.max_qp_iterations == 2);
     MHE estimator{art};
@@ -360,27 +360,27 @@ TEST_CASE("MHE on a tight QP budget still returns an estimate inside the box") {
 
 TEST_CASE("MHE takes its QP budget as QPIterations, in any order with the limits: left out the default, 0 refused") {
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
-    const auto                                  plain = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3});
+    const auto                                  plain = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3});
     REQUIRE(plain.success);
     CHECK(plain.max_qp_iterations == 10 * 9); // 10·(NZ + NI): 9 window states, no rows
-    const auto bounded = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, kHardLevel);
+    const auto bounded = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3}, kHardLevel);
     REQUIRE(bounded.success);
     CHECK(bounded.max_qp_iterations == 10 * (10 + 19)); // the 9 window states and ε; 18 box rows and ε ≥ 0
 
     //! The same window QP, its budget the option's.
-    const auto budget = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{20});
+    const auto budget = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{20});
     REQUIRE(budget.success);
     CHECK(budget.max_qp_iterations == 20);
     CHECK(within_ulps(budget.H, plain.H, 64.0)); // two instantiations of one design: to rounding
-    static_assert(design::mhe<3>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{7}).max_qp_iterations == 7);
-    const auto either = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{20}, kHardLevel);
+    static_assert(design::mhe<3>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{7}).max_qp_iterations == 7);
+    const auto either = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{20}, kHardLevel);
     REQUIRE(either.success);
     CHECK(either.max_qp_iterations == 20);
     CHECK(within_ulps(either.H, bounded.H, 64.0));
     CHECK(either.b_bound == bounded.b_bound);
 
     //! Not one active-set step, as design::mpc refuses it.
-    const auto none = design::mhe<8>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::QPIterations{0});
+    const auto none = design::mhe<8>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::QPIterations{0});
     CHECK_FALSE(none.success);
     CHECK(none.status == design::DesignStatus::invalid_parameter);
 }
@@ -395,7 +395,7 @@ TEST_CASE("MHE with a state pinned at zero by equal limits solves every tick") {
     plant.C = Matrix{{1.0, 0.0}};
     plant.Ts = Ts;
     const design::StateLimits limits{.states = {1}, .lower = {0.0}, .upper = {0.0}, .lower_ecr = {0.0}, .upper_ecr = {0.0}};
-    const auto                art = design::mhe<4>(plant, {.process = Matrix{{1e-4, 0.0}, {0.0, 1e-3}}, .measurement = 2.5e-3}, limits);
+    const auto                art = design::mhe<4>(plant, {.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-3}}, .R = 2.5e-3}, limits);
     REQUIRE(art.success);
     MHE estimator{art};
 
@@ -417,7 +417,7 @@ TEST_CASE("mhe is constexpr") {
         .C = {{1.0}},
         .Ts = 0.1,
     };
-    constexpr auto art = design::mhe<3>(tank, {.process = 1e-4, .measurement = 2.5e-3});
+    constexpr auto art = design::mhe<3>(tank, {.Q = 1e-4, .R = 2.5e-3});
     static_assert(art.success);
     const MHE<1, 1, 1, 3, double> estimator = art; // assign-from-design
     CHECK(estimator.valid());
@@ -430,7 +430,7 @@ TEST_CASE("MHE deploys in float") {
         .C = {{1.0}},
         .Ts = 0.1,
     };
-    const auto art = design::mhe<6>(tank, {.process = 1e-4, .measurement = 2.5e-3}, kHardLevel);
+    const auto art = design::mhe<6>(tank, {.Q = 1e-4, .R = 2.5e-3}, kHardLevel);
     REQUIRE(art.success);
 
     MHE   estimator{art.as<float>()};
@@ -456,7 +456,7 @@ TEST_CASE("MHE refuses a float deployment whose window Hessian does not factor i
     plant.C = Matrix{{1.0, 0.0}};
     plant.G = Matrix{{0.0}, {1.0}};
     plant.Ts = Ts;
-    const auto art = design::mhe<8>(plant, {.process = 1e-3, .measurement = 2.5e-3});
+    const auto art = design::mhe<8>(plant, {.Q = 1e-3, .R = 2.5e-3});
     REQUIRE(art.success);
 
     const auto deployed = art.as<float>();
@@ -481,10 +481,10 @@ TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {
     const Matrix Q{{1.0e-4, 0.0}, {0.0, 1.0e-3}};
     const Matrix R{{2.5e-3}};
 
-    const auto art = design::mhe<8>(plant, {.process = Q, .measurement = R});
+    const auto art = design::mhe<8>(plant, {.Q = Q, .R = R});
     REQUIRE(art.success);
     MHE        estimator{art};
-    const auto kf_design = design::kalman(plant, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto kf_design = design::kalman(plant, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(kf_design.success);
     KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
 
@@ -511,8 +511,8 @@ TEST_CASE("mhe reads a plant with no noise inputs as noise on every state and re
     const Matrix                                Q{{1.0e-4, 0.0}, {0.0, 1.0e-3}};
     const Matrix                                R{{2.5e-3}};
 
-    const auto by_bare = design::mhe<4>(bare, {.process = Q, .measurement = R});
-    const auto by_full = design::mhe<4>(full, {.process = Q, .measurement = R});
+    const auto by_bare = design::mhe<4>(bare, {.Q = Q, .R = R});
+    const auto by_full = design::mhe<4>(full, {.Q = Q, .R = R});
     REQUIRE(by_bare.success);
     CHECK((by_bare.H - by_full.H).norm() <= 1e-12 * by_full.H.norm());
 }
@@ -521,7 +521,7 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
     constexpr double                            Ts = 0.1;
     constexpr double                            big = damp::numeric_limits<double>::max();
     constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = {{1.0, Ts}, {0.0, 1.0}}, .B = {{0.5 * Ts * Ts}, {Ts}}, .C = {{1.0, 0.0}}, .Ts = Ts};
-    const design::KalmanNoise<2, 1>             cov{.process = Matrix{{1e-4, 0.0}, {0.0, 1e-3}}, .measurement = 2.5e-3};
+    const design::KalmanNoise<2, 1>             cov{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-3}}, .R = 2.5e-3};
 
     //! The speed hard at ±0.05, the position free; then both listed, the position unbounded: the
     //! rows a box on every state carried.
@@ -568,7 +568,7 @@ TEST_CASE("A StateLimits bounds only the states it lists, and the QP carries row
 
 TEST_CASE("A soft StateLimits gives way to a strong pull of the readings, a hard one does not") {
     //! The level reads 0.2 below empty, tick after tick: a sensor offset the limit disagrees with.
-    const design::KalmanNoise<1, 1> noise{.process = 1e-4, .measurement = 1e-3};
+    const design::KalmanNoise<1, 1> noise{.Q = 1e-4, .R = 1e-3};
     const auto                      hard = design::mhe<8>(kTank, noise, kHardLevel);
     const auto                      soft = design::mhe<8>(kTank, noise, kSoftLevel);
     const auto                      softer = design::mhe<8>(kTank, noise, design::StateLimits{.states = {0}, .lower = {0.0}, .lower_ecr = {10.0}});
@@ -610,13 +610,13 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     constexpr double          R = 2.5e-3;                                                                    // the variance of one reading, either form
     const design::StateLimits speed{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
 
-    const auto sampled = design::mhe<6>(plant, Ts, {.process = Qc, .measurement = R}, speed);
+    const auto sampled = design::mhe<6>(plant, Ts, {.Q = Qc, .R = R}, speed);
     REQUIRE(sampled.success);
     const auto d = discretize(plant, Ts);
     REQUIRE(d);
     const auto Qd = design::discretize_process_noise(plant.A, Matrix<2, 2>::identity(), Qc, Ts);
     REQUIRE(Qd);
-    const auto discrete = design::mhe<6>(*d, {.process = *Qd, .measurement = R}, speed);
+    const auto discrete = design::mhe<6>(*d, {.Q = *Qd, .R = R}, speed);
     REQUIRE(discrete.success);
 
     //! A few ulps of each matrix: the same window on the same model and noise.
@@ -632,9 +632,9 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     CHECK(sampled.b_bound == discrete.b_bound);
 
     //! Unbounded, its window endpoint is design::kalman(plant, Ts, …)'s filter on the same density.
-    const auto unbounded = design::mhe<8>(plant, Ts, {.process = Qc, .measurement = R});
+    const auto unbounded = design::mhe<8>(plant, Ts, {.Q = Qc, .R = R});
     REQUIRE(unbounded.success);
-    const auto kf_design = design::kalman(plant, Ts, design::KalmanNoise{.process = Qc, .measurement = R});
+    const auto kf_design = design::kalman(plant, Ts, design::KalmanNoise{.Q = Qc, .R = R});
     REQUIRE(kf_design.success);
     MHE                                 estimator{unbounded};
     KalmanFilter<2, 1, 1, double, 2, 1> kf{kf_design};
@@ -654,17 +654,17 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
     CHECK(max_err < 1e-6);
 
     //! One time domain per form: a discrete plant takes no Ts, a continuous one a finite positive one.
-    CHECK(design::mhe<4>(kTank, 0.1, {.process = 1e-4, .measurement = 1e-3}).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mhe<4>(plant, {.process = Qc, .measurement = R}).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mhe<4>(plant, 0.0, {.process = Qc, .measurement = R}).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mhe<4>(plant, runtime_nan<double>(), {.process = Qc, .measurement = R}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mhe<4>(kTank, 0.1, {.Q = 1e-4, .R = 1e-3}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mhe<4>(plant, {.Q = Qc, .R = R}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mhe<4>(plant, 0.0, {.Q = Qc, .R = R}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mhe<4>(plant, runtime_nan<double>(), {.Q = Qc, .R = R}).status == design::DesignStatus::invalid_sample_time);
     Matrix<2, 2> Qc_nan = Qc;
     Qc_nan(1, 1) = runtime_nan<double>();
-    CHECK(design::mhe<4>(plant, Ts, {.process = Qc_nan, .measurement = R}).status == design::DesignStatus::bad_weights);
+    CHECK(design::mhe<4>(plant, Ts, {.Q = Qc_nan, .R = R}).status == design::DesignStatus::bad_weights);
 }
 
 TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one that is not a box", T, double, float) {
-    const auto art = design::mhe<6>(kTank, {.process = 1e-4, .measurement = 2.5e-3}, kHardLevel).template as<T>();
+    const auto art = design::mhe<6>(kTank, {.Q = 1e-4, .R = 2.5e-3}, kHardLevel).template as<T>();
     REQUIRE(art.success);
     MHE est{art};
     CHECK(est.limits().state.lower(0) == T{0});
@@ -714,7 +714,7 @@ TEST_CASE_TEMPLATE("MHE set_limits moves a bound at run time and refuses one tha
     CHECK(est.state()(0) < static_cast<T>(-0.04));
 
     //! A design without a StateLimits has no state limits to move.
-    MHE free{design::mhe<6>(kTank, {.process = 1e-4, .measurement = 2.5e-3}).template as<T>()};
+    MHE free{design::mhe<6>(kTank, {.Q = 1e-4, .R = 2.5e-3}).template as<T>()};
     static_assert(damp::is_same_v<typename decltype(free)::Limits, design::MHELimits<0, T>>);
     CHECK(free.set_limits({}));
 }
@@ -946,7 +946,7 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     //! outage over which the level fell to 0.25, the estimators restarted from the last estimate. The
     //! model is trusted far more than the sensor (σ = 0.001 a tick against 0.05), so P∞ is small
     //! and its inverse holds a guess hard.
-    const design::KalmanNoise<1, 1> trusted{.process = 1e-6, .measurement = 2.5e-3};
+    const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
     MHE                             a{design::mhe<8>(kTank, trusted).template as<T>()};
     MHE                             b{design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>()};
     const Matrix<1, 1, T>           unsure{{T{1}}};
@@ -1091,12 +1091,12 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveA
 
 TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with the same disturbance model, to a tolerance scaled to the data", T, double, float) {
     //! A constant load of 0.4 on the cart's force, which the plant's model does not hold.
-    const auto art = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{});
+    const auto art = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(art.success);
     using Art = decltype(art);
     static_assert(Art::nd == 1 && Art::nxe == 3 && Art::nxw == 3 && Art::holds_input_delay); // each window state [x; d], d last
     static_assert(Art::NDB == 2 * 21 && Art::NI == Art::NDB && Art::NS == 0);                // d̂'s rows, unbounded: no StateLimits, no slack
-    const auto kf_design = design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{});
+    const auto kf_design = design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(kf_design.success);
 
     //! The band: √ε of the scalar the MHE runs in, the scale of the window's δ in double (the gap
@@ -1117,7 +1117,7 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
     }
     {
         //! A RecursiveArrival from P∞ is the steady-state estimator, to rounding: the same filter.
-        const auto recursive = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{}, design::RecursiveArrival{});
+        const auto recursive = design::mhe<20>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::RecursiveArrival{});
         REQUIRE(recursive.success);
         MHE          est{recursive.template as<T>()};
         KalmanFilter kf{kf_design};
@@ -1128,28 +1128,28 @@ TEST_CASE_TEMPLATE("An offset-free MHE is design::kalman's filter on [x; d] with
 TEST_CASE("Each disturbance model is design::kalman's, through the same checks, on a discrete plant and from a continuous one") {
     //! A sensor offset on the tank's level (a stable plant: an offset on a reading is detectable).
     {
-        const design::KalmanNoise<1, 1, double, 1> noise{.process = 1e-3, .measurement = 2.5e-3, .disturbance = 1e-3};
-        const auto                                 art = design::mhe<16>(kTankC, kTs, noise, design::OutputDisturbance{});
+        const design::KalmanNoise<1, 1> noise{.Q = 1e-3, .R = 2.5e-3};
+        const auto                      art = design::mhe<16>(kTankC, kTs, noise, design::OutputDisturbance{.walk = 1e-3});
         REQUIRE(art.success);
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kTankC, kTs, noise, design::OutputDisturbance{})};
+        KalmanFilter kf{design::kalman(kTankC, kTs, noise, design::OutputDisturbance{.walk = 1e-3})};
         CHECK(worst_gap(est, kf, ColVec<2>{0.2, -0.3}, kSettle) < damp::sqrt(eps<double>())); // 8e-12
     }
     //! The plant's own channel, G and H: a force on the cart that also offsets the reading.
     {
         constexpr StateSpace<2, 1, 1, double, 1, 1> cart{.A = kCart.A, .B = kCart.B, .C = kCart.C, .G = {{0.0}, {1.0}}, .H = {{1.0}}};
-        const design::KalmanNoise<1, 1, double, 1>  noise{.process = 1e-2, .measurement = 2.5e-3, .disturbance = 1e-2};
-        const auto                                  art = design::mhe<16>(cart, kTs, noise, design::PlantDisturbance{});
+        const design::KalmanNoise<1, 1>             noise{.Q = 1e-2, .R = 2.5e-3};
+        const auto                                  art = design::mhe<16>(cart, kTs, noise, design::PlantDisturbance{.walk = 1e-2});
         REQUIRE(art.success);
         MHE          est{art};
-        KalmanFilter kf{design::kalman(cart, kTs, noise, design::PlantDisturbance{})};
+        KalmanFilter kf{design::kalman(cart, kTs, noise, design::PlantDisturbance{.walk = 1e-2})};
         CHECK(worst_gap(est, kf, ColVec<3>{0.1, 0.0, 0.3}, kSettle) < damp::sqrt(eps<double>())); // 4e-12
     }
     //! A custom channel on the discrete tank, B_d per step: an unknown inflow.
     {
-        const design::KalmanNoise<1, 1, double, 1> noise{.process = 1e-4, .measurement = 2.5e-3, .disturbance = 1e-4};
-        const design::CustomDisturbance            inflow{.Bd = Matrix{{0.1}}};
-        const auto                                 art = design::mhe<16>(kTank, noise, inflow);
+        const design::KalmanNoise<1, 1> noise{.Q = 1e-4, .R = 2.5e-3};
+        const design::CustomDisturbance inflow{.Bd = Matrix{{0.1}}, .walk = 1e-4};
+        const auto                      art = design::mhe<16>(kTank, noise, inflow);
         REQUIRE(art.success);
         MHE          est{art};
         KalmanFilter kf{design::kalman(kTank, noise, inflow)};
@@ -1170,14 +1170,13 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
         CHECK(mhe.status == kf.status);
         return mhe.status;
     };
-    CHECK(status_pair(design::mhe<8>(kCart, kTs, kCartLoadNoise, design::OutputDisturbance{}), design::kalman(kCart, kTs, kCartLoadNoise, design::OutputDisturbance{})) == design::DesignStatus::not_detectable);
-    design::KalmanNoise<2, 1, double, 1> still = kCartLoadNoise;
-    still.disturbance = Matrix<1, 1>{{0.0}};
-    CHECK(status_pair(design::mhe<8>(kCart, kTs, still, design::InputDisturbance{}), design::kalman(kCart, kTs, still, design::InputDisturbance{})) == design::DesignStatus::bad_weights);
-    still.disturbance(0, 0) = runtime_nan<double>();
-    CHECK(status_pair(design::mhe<8>(kCart, kTs, still, design::InputDisturbance{}), design::kalman(kCart, kTs, still, design::InputDisturbance{})) == design::DesignStatus::bad_weights);
-    const design::KalmanNoise<1, 1, double, 1> tank_noise{.process = 1e-4, .measurement = 2.5e-3, .disturbance = 1e-4};
-    const design::CustomDisturbance            bad{.Bd = Matrix{{runtime_nan<double>()}}};
+    CHECK(status_pair(design::mhe<8>(kCart, kTs, kCartLoadNoise, design::OutputDisturbance{.walk = 1e-2}), design::kalman(kCart, kTs, kCartLoadNoise, design::OutputDisturbance{.walk = 1e-2})) == design::DesignStatus::not_detectable);
+    design::InputDisturbance still{.walk = 0.0};
+    CHECK(status_pair(design::mhe<8>(kCart, kTs, kCartLoadNoise, still), design::kalman(kCart, kTs, kCartLoadNoise, still)) == design::DesignStatus::bad_weights);
+    still.walk(0, 0) = runtime_nan<double>();
+    CHECK(status_pair(design::mhe<8>(kCart, kTs, kCartLoadNoise, still), design::kalman(kCart, kTs, kCartLoadNoise, still)) == design::DesignStatus::bad_weights);
+    const design::KalmanNoise<1, 1> tank_noise{.Q = 1e-4, .R = 2.5e-3};
+    const design::CustomDisturbance bad{.Bd = Matrix{{runtime_nan<double>()}}, .walk = 1e-4};
     CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::kalman(kTank, tank_noise, bad).status);
     CHECK(design::mhe<8>(kTank, tank_noise, bad).status == design::DesignStatus::bad_weights); // a channel that is not finite, as steady_state_target says
 }
@@ -1186,19 +1185,19 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     //! An InputDisturbance rides u through the input's delay states, so they hold u + d: the window
     //! estimates them, with no noise of their own, and the design does not deploy in float.
     {
-        const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{}, InputDelay<2>{0.15});
+        const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(!Art::holds_input_delay && Art::nxe == 5 && Art::nxw == 5 && Art::nxd == 0 && Art::nuw == 1);
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{}, InputDelay<2>{0.15})};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < 10.0 * damp::sqrt(eps<double>())); // 8e-8: the delay states' shift weighted by 1/δ
         CHECK(art.as<float>().status == design::DesignStatus::singular);
     }
     //! A load on the plant itself, CustomDisturbance{.Bd = B}, leaves them held: the window the
     //! plant's and d's, and a float deployment.
     {
-        const design::CustomDisturbance load{.Bd = kCart.B};
+        const design::CustomDisturbance load{.Bd = kCart.B, .walk = 1e-2};
         const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
@@ -1213,16 +1212,16 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     //! was when taken, the measured d a known input after u.
     {
         const design::MeasuredDisturbance measured{Matrix{{0.0}, {0.5}}};
-        const auto                        art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{}, OutputDelay{0.05}, measured);
+        const auto                        art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay{0.05}, measured);
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(Art::nxe == 4 && Art::nxw == 4 && Art::nut == 2); // [x; late reading; d], the input [u; d_measured]
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{}, OutputDelay{0.05}, measured)};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay{0.05}, measured)};
         CHECK(worst_gap(est, kf, ColVec<4>{0.1, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>())); // 7e-12
     }
     {
-        const design::CustomDisturbance load{.Bd = kCart.B};
+        const design::CustomDisturbance load{.Bd = kCart.B, .walk = 1e-2};
         const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, InputDelay{0.04}, OutputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
@@ -1236,10 +1235,10 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
 TEST_CASE("A StateLimits lists the plant's states only, and MHELimits::disturbance bounds d̂ at every window state, hard") {
     //! d is the window's last state, never a StateLimits': index 2 is refused, as a delay state's.
     const design::StateLimits<1> on_d{.states = {2}, .lower = {-0.1}};
-    CHECK(design::mhe<8>(kCart, kTs, kCartLoadNoise, on_d, design::InputDisturbance{}).status == design::DesignStatus::invalid_parameter);
+    CHECK(design::mhe<8>(kCart, kTs, kCartLoadNoise, on_d, design::InputDisturbance{.walk = 1e-2}).status == design::DesignStatus::invalid_parameter);
 
     const design::StateLimits speed{.states = {1}, .lower = {-1.0}, .upper = {1.0}};
-    const auto                art = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{});
+    const auto                art = design::mhe<10>(kCart, kTs, kCartLoadNoise, speed, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(art.success);
     using Art = decltype(art);
     static_assert(Art::NIB == 2 * 11 && Art::NDB == 2 * 11 && Art::NI == Art::NIB + Art::NDB + 1); // the speed's rows, d̂'s, then ε ≥ 0
@@ -1312,9 +1311,9 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
 }
 
 TEST_CASE("An offset-free MHE's update and predict are step split, and predict holds d̂ and moves x with it") {
-    const auto art = design::mhe<8>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{});
+    const auto art = design::mhe<8>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(art.success);
-    const auto kf_design = design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{});
+    const auto kf_design = design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(kf_design.success);
     const auto& model = kf_design.sys; // [A, B; 0, I] on [x; d]
     MHE         fused{art};

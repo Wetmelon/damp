@@ -58,7 +58,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> plant() {
 }
 
 constexpr Matrix                    Q{{10.0, 0.0}, {0.0, 1.0}};
-constexpr design::KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr design::LQRWeights<2, 1>  kFree{.Q = Q, .R = 1.0};
 constexpr design::InputLimits       kBound{.lower = {-kLimit}, .upper = {kLimit}};
 constexpr design::IntegralAction    kIntegral{.Q = 80.0};                                   // on kFree, with kBound or without, the LQI of each
@@ -239,9 +239,9 @@ TEST_SUITE("LQ limits") {
         CHECK(saturated > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 of_bound = design::state_feedback(plant(), kTs, kFree, kBound, noise, design::InputDisturbance{});
-        const auto                                 of_free = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{});
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        const auto                      of_bound = design::state_feedback(plant(), kTs, kFree, kBound, noise, design::InputDisturbance{.walk = 1.0});
+        const auto                      of_free = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of_bound.success);
         OFLQG of_bounded{of_bound.template as<T>()};
         OFLQG of_clamped{of_free.template as<T>()};
@@ -286,8 +286,8 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE_TEMPLATE("the disturbance limit clamps OFLQG's disturbance estimate, and moves at run time", T, float, double) {
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 res = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{});
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        const auto                      res = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
         OFLQG        law{res.template as<T>()};
         const auto   model = sampled<T>();
@@ -363,9 +363,9 @@ TEST_SUITE("LQ limits") {
         CHECK(worst <= T{64} * tol<T> * T{5});
         CHECK(static_cast<double>(xa(0)) == doctest::Approx(5.0).epsilon(1e-3)); // the integrator held, then settled
         // OFLQG: the same on the deviation from its target, d̂ standing in for the integral.
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        constexpr StateSpace                       noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
-        const auto                                 of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{});
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        constexpr StateSpace            noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
+        const auto                      of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
         OFLQG of_bounded{of.template as<T>()};
         OFLQG of_clamped{of.template as<T>()};
@@ -604,9 +604,8 @@ TEST_SUITE("LQ limits") {
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
-        const design::KalmanNoise<2, 1, double, 1> walk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        OFLQG                                      of{design::state_feedback(plant(), kTs, kFree, kRate, walk, design::InputDisturbance{}).template as<T>()};
-        OFLQG                                      of_out{design::state_feedback(plant(), kTs, kFree, walk, design::InputDisturbance{}).template as<T>()};
+        OFLQG of{design::state_feedback(plant(), kTs, kFree, kRate, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
+        OFLQG of_out{design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
         CHECK(slew_gap(sampled<T>(), of, of_out, read, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -635,17 +634,16 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("an LQ design refuses an InputRateLimits that is not a box (invalid_parameter) and ships no limits") {
-        const double                               nan = runtime_nan();
-        constexpr design::InputRateLimits          inverted{.lower = {0.1}, .upper = {-0.1}};
-        const design::KalmanNoise<2, 1, double, 1> walk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 refused = [](const auto& res) { return !res.success && res.status == design::DesignStatus::invalid_parameter; };
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, kBound, inverted)));                           // LQR
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kIntegral)));                        // LQI
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise)));                           // LQG
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, kIntegral)));                // LQGI
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, walk, design::InputDisturbance{}))); // OFLQG
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, InputDelay<2>{0.014})));             // on the delayed plant
-        CHECK(refused(design::state_feedback(discretize(plant(), kTs).value(), kFree, inverted)));               // a discrete plant
+        const double                      nan = runtime_nan();
+        constexpr design::InputRateLimits inverted{.lower = {0.1}, .upper = {-0.1}};
+        const auto                        refused = [](const auto& res) { return !res.success && res.status == design::DesignStatus::invalid_parameter; };
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, kBound, inverted)));                                        // LQR
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kIntegral)));                                     // LQI
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise)));                                        // LQG
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, kIntegral)));                             // LQGI
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, design::InputDisturbance{.walk = 1.0}))); // OFLQG
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, InputDelay<2>{0.014})));                          // on the delayed plant
+        CHECK(refused(design::state_feedback(discretize(plant(), kTs).value(), kFree, inverted)));                            // a discrete plant
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, design::InputRateLimits{.upper = {nan}})));
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, design::InputRateLimits{.lower = {nan}})));
         const auto none = design::state_feedback(plant(), kTs, kFree, kBound, inverted);
@@ -910,11 +908,10 @@ TEST_SUITE("LQ limits") {
             l.input = inverted;
             return !runtime.set_limits(l) && runtime.limits().input.lower(0) == u.lower(0) && runtime.limits().input.upper(0) == u.upper(0);
         };
-        const design::KalmanNoise<2, 1, double, 1> walk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
         CHECK(inverted_refused(LQR{design::state_feedback(plant(), kTs, kFree, kBound)}));
         CHECK(inverted_refused(LQG{design::state_feedback(plant(), kTs, kFree, kBound, kNoise)}));
         CHECK(inverted_refused(LQGI{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, kIntegral)}));
-        OFLQG of{design::state_feedback(plant(), kTs, kFree, kBound, walk, design::InputDisturbance{})};
+        OFLQG of{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, design::InputDisturbance{.walk = 1.0})};
         CHECK(inverted_refused(of));
         auto d = of.limits();
         d.disturbance = inverted;
@@ -983,17 +980,16 @@ TEST_SUITE("LQ limits") {
         //! feedforward into what they compare with, and keep none). On Law the boxes are the type's: it
         //! holds that one scalar alone. Relations,
         //! not sizes, so a change to every law's members leaves them be (#274).
-        static constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        static constexpr auto                                 kLqr = design::state_feedback(plant(), kTs, kFree);
-        static constexpr auto                                 kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
-        static constexpr auto                                 kLqg = design::state_feedback(plant(), kTs, kFree, kNoise);
-        static constexpr auto                                 kLqgi = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral);
-        static constexpr auto                                 kOflqg = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{});
-        static constexpr auto                                 kLqrRate = design::state_feedback(plant(), kTs, kFree, kRate);
-        static constexpr auto                                 kLqiRate = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
-        static constexpr auto                                 kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
-        static constexpr auto                                 kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
-        static constexpr auto                                 kOflqgRate = design::state_feedback(plant(), kTs, kFree, kWalk, design::InputDisturbance{}, kRate);
+        static constexpr auto kLqr = design::state_feedback(plant(), kTs, kFree);
+        static constexpr auto kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
+        static constexpr auto kLqg = design::state_feedback(plant(), kTs, kFree, kNoise);
+        static constexpr auto kLqgi = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral);
+        static constexpr auto kOflqg = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0});
+        static constexpr auto kLqrRate = design::state_feedback(plant(), kTs, kFree, kRate);
+        static constexpr auto kLqiRate = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
+        static constexpr auto kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
+        static constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
+        static constexpr auto kOflqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
         static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double>>);                               // without: the type it was
         constexpr size_t kBoxes = 5;                                                                         // the box, the period and the move's box, for one input
         static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double)));         // and the base of the move

@@ -237,6 +237,7 @@ fallthrough, shadowing); clang-tidy.
 **Types and initialization**
 
 - Every member has a default member initializer.
+  - A field the user must give, for which no value can stand in when left out (`KalmanNoise`'s `.Q` and `.R`: zero is a legal covariance), has one that refuses at compile time where it is used (`design::detail::required_noise`), so braces that leave it out do not compile. A field with no entries stays optional.
 - `detail::unfilled` skips `Matrix`'s run-time zero-fill. Use it only for a result whose
   every entry is written before it is read; constant evaluation still starts from zeros.
 - Single-argument constructors are `explicit`, except documented

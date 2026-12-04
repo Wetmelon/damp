@@ -262,7 +262,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! LQG-shaped: the model is the plant's, M design::observer's.
         const auto lqg = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         REQUIRE(lqg.success);
-        const auto lqg_kalman = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01});
+        const auto lqg_kalman = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         static_assert(same_runtime<decltype(lqg), decltype(lqg_kalman)>); // a filter of the same shape, so the same runtime
         static_assert(same_type<decltype(lqg.observer.sys), decltype(lqg_kalman.observer.sys)>);
         const auto z = to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs);
@@ -277,7 +277,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! OFLQG-shaped: the poles are the plant's and the disturbance's.
         static_assert(kPlacedObserver.success);
         const auto oflqg_kalman = design::state_feedback(
-            kCart, kTs, design::Poles{-8.0, -12.0}, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{}
+            kCart, kTs, design::Poles{-8.0, -12.0}, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0}
         );
         static_assert(same_runtime<decltype(kPlacedObserver), decltype(oflqg_kalman)>);
         CHECK(within_ulps(kPlacedObserver.observer.sys.A, oflqg_kalman.observer.sys.A, 64.0)); // constant-evaluated, and at run time: to rounding
@@ -299,7 +299,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! An InputDelay: its delay states hold the inputs sent, and M has no rows on them.
         const auto in = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, InputDelay<2>{0.015});
         REQUIRE(in.success);
-        static_assert(same_runtime<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}, InputDelay<2>{0.015}))>);
+        static_assert(same_runtime<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, InputDelay<2>{0.015}))>);
         CHECK(characteristic_residual(error_dynamics(in.observer), {zp[0], zp[1], Cplx{}, Cplx{}}) <= 1e-12);
         CHECK(in.observer.M(2, 0) == 0.0);
         CHECK(in.observer.M(3, 0) == 0.0);
@@ -330,7 +330,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     }
 
     TEST_CASE("the mixed combinations: LQRWeights with ObserverPoles, Poles with a KalmanNoise") {
-        const design::KalmanNoise noise{.process = Matrix<2, 2>::identity(), .measurement = 0.01};
+        const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto                lq_kalman = design::state_feedback(kCart, kTs, kWeights, noise);
         const auto                lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         const auto                placed_kalman = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, noise);
@@ -464,7 +464,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
 
         //! The same types as the LQ designs of the same shape, so the same runtimes and sizes.
         constexpr auto lq = design::state_feedback(kCartD, kWeights);
-        constexpr auto lq_of = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{});
+        constexpr auto lq_of = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         static_assert(same_type<decltype(kPlacedDiscrete), decltype(lq)>);
         static_assert(same_runtime<decltype(kPlacedObserver), decltype(lq_of)>);
         static_assert(std::is_same_v<Law<kPlacedObserver, float>::Dense, decltype(OFLQG{lq_of.as<float>()})>);
@@ -488,7 +488,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(has_spectrum(error_dynamics(of.observer), to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs), 1e-10));
         //! A filter of the Kalman design's shape, so the same runtime.
         const auto of_kalman = design::mpc<50, 10>(
-            kCart, kTs, w, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{}, design::DareCost{}
+            kCart, kTs, w, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0}, design::DareCost{}
         );
         static_assert(same_mpc_runtime<decltype(of), decltype(of_kalman)>);
 

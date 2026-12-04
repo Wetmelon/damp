@@ -51,7 +51,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 - What every call needs is positional: the plant, `Ts` for a continuous one, and the weights.
 - `state_feedback`'s weights are `LQRWeights`, `Poles{…}` for the gain placed there, or `Gain{.K}` for one given.
 - A filter design's weights are its gain spec, `observer(plant, kTs, spec)`:
-  - Designated braces, `{.process, .measurement}`, are a noise, and give the Kalman gain.
+  - Designated braces, `{.Q, .R}`, are a noise, and give the Kalman gain.
   - `kalman(plant, kTs, noise)` is the same call, and `mhe` takes the noise too.
   - Plain braces, `{p, …}`, are the error poles.
   - `ObserverGain{.M}` is a gain given.
@@ -87,7 +87,8 @@ What the gain does not depend on is an option, not a weight.
 - An operating point is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the weights are the same with or without it:
   - `IntegralAction{.Q, .limits, .tracking_time, .outputs}` carries the integrators' cost and limits.
-  - `KalmanNoise` carries the noise and the disturbance's walk.
+  - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', with no Ts scaling (`damp::reading_variance` from a noise density). Both are required: no value stands for one left out.
+  - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
 
 ### The reference and the target
@@ -134,7 +135,7 @@ What the gain does not depend on is an option, not a weight.
 ### How an option is spelled
 
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
-- `KalmanNoise` deduces its sizes from its fields.
+- `KalmanNoise` deduces its sizes from its fields, and a disturbance model its walk's from `.walk`, beside its list.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
   - Vectors are written flat: `{-0.5}` for one channel.
   - A `DemandLimit`'s ends are scalars.

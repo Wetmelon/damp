@@ -56,7 +56,7 @@ TEST_SUITE("LQG") {
         constexpr Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         constexpr Matrix R_kf{{0.1}};
 
-        constexpr auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf});
+        constexpr auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.Q = Q_kf, .R = R_kf});
         static_assert(result.success, "LQG design must converge at compile time");
         static_assert(result.observer.success);
 
@@ -77,7 +77,7 @@ TEST_SUITE("LQG") {
         const Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         const Matrix R_kf{{0.1}};
 
-        const auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf});
+        const auto result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.Q = Q_kf, .R = R_kf});
         REQUIRE(result.success);
 
         // Built straight from the result — exercises kf(result.observer).
@@ -102,7 +102,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -127,7 +127,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -158,7 +158,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -203,7 +203,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -215,7 +215,7 @@ TEST_SUITE("LQG") {
 
     TEST_CASE("an LQG design is its halves: the regulator's gain and design::kalman's filter") {
         const auto                sys = make_plant();
-        const design::KalmanNoise noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        const design::KalmanNoise noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
         const auto                kf = design::kalman(sys, noise);
         const auto                lqr = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
         REQUIRE(kf.success);
@@ -233,7 +233,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -256,7 +256,7 @@ TEST_SUITE("LQG") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         REQUIRE(result.success);
 
@@ -302,7 +302,7 @@ TEST_SUITE("LQG") {
             StateSpace<2, 1, 1, double, 2, 1>{
                 A, B, C, Matrix<1, 1>::zeros(), Matrix<2, 2>::identity(), Matrix<1, 1>::identity(), 1.0
             },
-            {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}
+            {.Q = Q_lqr, .R = R_lqr}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}
         );
         static_assert(result.success);
         static_assert(result.observer.success);
@@ -324,7 +324,7 @@ TEST_SUITE("LQG") {
                 1.0
             },
             {.Q = 1.0, .R = 1.0},
-            design::KalmanNoise{.process = 0.1, .measurement = 0.5}
+            design::KalmanNoise{.Q = 0.1, .R = 0.5}
         );
         constexpr auto lqg_f = lqg_d.as<float>();
         static_assert(lqg_f.success);
@@ -336,7 +336,7 @@ TEST_SUITE("LQG") {
     TEST_CASE("LQG deduces sizes and scalar from its design") {
         static constexpr auto res = design::state_feedback(
             make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         static constinit LQG law{res.as<float>()}; // sizes and scalar deduced from the result
         static_assert(std::is_same_v<decltype(law), LQG<2, 1, 1, float, FixedGainObserver<2, 1, 1, float>>>);
@@ -350,7 +350,7 @@ TEST_SUITE("LQG") {
         StateSpace<2, 1, 1, double, 2, 1> sys = make_plant();
         sys.A = Matrix{{1.0, 0.1}, {-0.2, 0.95}};
         const auto res = design::state_feedback(
-            sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1},
+            sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1},
             design::TrackedOutputs{}
         );
         REQUIRE(res.success);
@@ -368,7 +368,7 @@ TEST_SUITE("LQG") {
     TEST_CASE("Law names a member's type by its design") {
         static constexpr auto res = design::state_feedback(
             make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         );
         struct Axis {
             Law<res, float>::Tunable law; // the design's law
@@ -384,7 +384,7 @@ TEST_SUITE("LQG") {
         Law<res, float>::Dense replaceable{res.as<float>()};
         replaceable = LQG{design::state_feedback(
                               make_plant(), {.Q = Matrix<2, 2>::identity() * 10.0, .R = 0.1},
-                              design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}
+                              design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}
         )
                               .as<float>()};
         CHECK(replaceable.K(0, 0) > deduced.K(0, 0));
@@ -395,7 +395,7 @@ TEST_SUITE("LQG status") {
     TEST_CASE("a continuous plant is refused; the first failure is the result's status") {
         auto continuous = make_plant();
         continuous.Ts = 0.0;
-        const auto refused = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
+        const auto refused = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
         CHECK(refused.observer.status == design::DesignStatus::invalid_sample_time);
@@ -403,12 +403,12 @@ TEST_SUITE("LQG status") {
         //! Measuring velocity only leaves the position (a mode at z = 1) undetectable.
         auto blind = make_plant();
         blind.C = Matrix{{0.0, 1.0}};
-        const auto undetectable = design::state_feedback(blind, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
+        const auto undetectable = design::state_feedback(blind, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0});
         CHECK_FALSE(undetectable.is_stable()); // a failed design reports no stable closed loop, even when its gain half succeeded
         CHECK_FALSE(undetectable.success);
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
 
-        constexpr auto ok = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{});
+        constexpr auto ok = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0});
         static_assert(ok.success && ok.status == design::DesignStatus::ok && ok.Ts == 0.1);
         CHECK(ok.as<float>().status == design::DesignStatus::ok);
     }
@@ -422,7 +422,7 @@ TEST_SUITE("LQG status") {
             .H = Matrix{{1.0}},
         };
         constexpr design::LQRWeights<2, 1>  w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-        constexpr design::KalmanNoise<1, 1> noise{.process = 0.5, .measurement = 0.01};
+        constexpr design::KalmanNoise<1, 1> noise{.Q = 0.5, .R = 0.01};
         constexpr double                    Ts = 0.05;
 
         static constexpr auto res = design::state_feedback(continuous, Ts, w, noise);
@@ -431,7 +431,7 @@ TEST_SUITE("LQG status") {
         //! Each half is its own sampled-data design.
         constexpr auto lqr_d = design::state_feedback(continuous, Ts, w);
         constexpr auto kf_d = design::kalman(continuous, Ts, noise);
-        static_assert(res.observer.R == noise.measurement); // per-reading variance, no R/Ts
+        static_assert(res.observer.R == noise.R); // per-reading variance, no R/Ts
         static_assert(res.K == lqr_d.K);
         static_assert(res.observer.M == kf_d.M);
         CHECK(res.is_stable());

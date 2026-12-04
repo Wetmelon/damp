@@ -389,10 +389,10 @@ TEST_CASE("an OFMPC on the sampled form with InputLimits is the QP and the comma
         .G = Matrix<2, 2>::identity(),
         .H = Matrix<1, 1>::identity(),
     };
-    const design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
-    const design::InputLimits                  limits{.lower = {-1.05}, .upper = {1.05}};
-    const design::InputRateLimits              moves{.lower = {-0.1 / 0.05}, .upper = {0.1 / 0.05}};                                                                                // 0.1 a tick
-    const auto                                 of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1), limits, moves, noise, design::InputDisturbance{}, design::TerminalWeight{}); // the plain cost it was recorded on
+    const design::KalmanNoise<2, 1> noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
+    const design::InputLimits       limits{.lower = {-1.05}, .upper = {1.05}};
+    const design::InputRateLimits   moves{.lower = {-0.1 / 0.05}, .upper = {0.1 / 0.05}};                                                                                           // 0.1 a tick
+    const auto                      of = design::mpc<20, 5>(spring, 0.05, move_weight(0.1), limits, moves, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}); // the plain cost it was recorded on
     REQUIRE(of.success);
     CHECK(of.mpc.H(0, 0) == doctest::Approx(4.3012663890329419).epsilon(1e-10));
     CHECK(of.mpc.b_bound(0) == doctest::Approx(0.047619047619047616).epsilon(1e-14)); // 0.1 over the range 2.1
@@ -1022,7 +1022,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
     CHECK(within_ulps(capped_law.step(r, x)(0), capped_plain.step(r, x)(0), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
-    static constexpr auto                              of = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, cap);
+    static constexpr auto                              of = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, cap);
     Law<of, double>::Tunable                           of_law{};
     OFMPC                                              of_plain{of};
     CHECK(of_law.step(r, ColVec{0.0})(0) == doctest::Approx(of_plain.step(r, ColVec{0.0})(0)).epsilon(1e-12));
@@ -1032,7 +1032,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     //! design::mpc with a KalmanNoise and no disturbance model: the filter reconstructs the state
     //! from the position alone and the QP is posed about the target of r. The plant starts away
     //! from the filter's estimate, so the filter has to find it, and then the loop settles on r.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4}, design::TrackedOutputs{});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4}, design::TrackedOutputs{});
     static_assert(kRes.success);
     MPC law{kRes};
     using Filtered = decltype(law);
@@ -1061,7 +1061,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
 TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance model is a regulator: step(y)") {
     //! The noise alone: the regulator of the measured state, through the filter. It takes no r,
     //! brings an unknown state to rest at 0, and its Law on constants gives the same commands.
-    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.process = diag(1e-4, 1e-4), .measurement = 1e-4});
+    static constexpr auto kRes = design::mpc<15, 5>(double_integrator, design::MPCWeights<1, 1>{.Rdu = 0.05}, design::KalmanNoise{.Q = diag(1e-4, 1e-4), .R = 1e-4});
     static_assert(kRes.success);
     MPC law{kRes};
     using Regulator = decltype(law);
@@ -1102,7 +1102,7 @@ TEST_CASE("Law<kRes, T>::Tunable of an OFMPC on the design's constants takes set
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr design::OutputLimits              kSoftCap{.outputs = {0}, .upper = {0.8}};
     static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}}; // without one its Law holds no box on d̂ to move (#228)
-    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}, kSoftCap, kLoad);
+    static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, {}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, kSoftCap, kLoad);
     Law<kOnConstants, double>::Tunable                 law{};
     OFMPC                                              plain{kOnConstants};
     auto                                               lim = law.limits();
@@ -1152,12 +1152,12 @@ TEST_CASE("an MPC without an InputRateLimits holds no Δu rows, and each Law no 
     static constexpr design::StateLimits               kSlow{.states = {1}, .lower = {-0.3}, .upper = {0.3}};
     static constexpr auto                              kMpc = design::mpc<10, 4>(double_integrator, {}, kHalf, kMoves, design::TrackedOutputs{});
     static constexpr auto                              kCapped = design::mpc<10, 4>(double_integrator, {}, kHalf, kMoves, kCap, kSlow, design::TrackedOutputs{});
-    static constexpr auto                              kOf = design::mpc<10, 4>(measured, {}, kHalf, kMoves, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
-    static constexpr auto                              kOfCapped = design::mpc<10, 4>(measured, {}, kHalf, kMoves, kCap, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
+    static constexpr auto                              kOf = design::mpc<10, 4>(measured, {}, kHalf, kMoves, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
+    static constexpr auto                              kOfCapped = design::mpc<10, 4>(measured, {}, kHalf, kMoves, kCap, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
     static constexpr auto                              kFree = design::mpc<10, 4>(double_integrator, {}, kHalf, design::TrackedOutputs{});
     static constexpr auto                              kFreeCapped = design::mpc<10, 4>(double_integrator, {}, kHalf, kCap, kSlow, design::TrackedOutputs{});
-    static constexpr auto                              kFreeOf = design::mpc<10, 4>(measured, {}, kHalf, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
-    static constexpr auto                              kFreeOfCapped = design::mpc<10, 4>(measured, {}, kHalf, kCap, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
+    static constexpr auto                              kFreeOf = design::mpc<10, 4>(measured, {}, kHalf, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
+    static constexpr auto                              kFreeOfCapped = design::mpc<10, 4>(measured, {}, kHalf, kCap, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
     static_assert(std::is_same_v<decltype(MPC{kMpc}.limits().disturbance), Bounds<0>>);
     static_assert(std::is_same_v<decltype(OFMPC{kOf}.limits().disturbance), Bounds<1>>);
     holds_more<kMpc, kFree>();
@@ -1207,9 +1207,9 @@ TEST_CASE("InputRateLimits: the QP has its 2·NC·NU rows on Δu only with one, 
     same(design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, design::DareCost{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
     constexpr design::OutputLimits kBox{.outputs = {0}, .lower = {-1.5}, .upper = {1.5}};
     same(design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, design::TrackedOutputs{}), design::mpc<8, 8>(double_integrator, w, kUnit, kBox, design::InvariantSet<128>{}, kUnbounded, design::TrackedOutputs{}), mpc, state);
-    constexpr StateSpace<2, 1, 1, double, 2, 1>    measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
-    constexpr design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix<2, 2>::identity() * 1e-3, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1e-2}}};
-    same(design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{}), design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{}, kUnbounded), ofmpc, position);
+    constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
+    constexpr design::KalmanNoise<2, 1>         noise{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
+    same(design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{.walk = 1e-2}), design::mpc<10, 4>(measured, w, kUnit, noise, design::InputDisturbance{.walk = 1e-2}, kUnbounded), ofmpc, position);
 }
 
 TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, set_limits moves it, and an InvariantSet keeps it") {
@@ -1807,12 +1807,12 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
     }
 
     SUBCASE("the offset-free design too") {
-        const StateSpace<1, 1, 1, double, 1, 1>    lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = Ts};
-        const auto                                 model = discretize(lag, Ts, InputDelay{Ts}).value();
-        const design::KalmanNoise<1, 1, double, 1> noise{.process = 0.01, .measurement = 0.001, .disturbance = 0.01};
-        const design::InputLimits<1>               none{};
-        CHECK(design::mpc<1, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<2, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{}, design::TerminalWeight{}).success);
+        const StateSpace<1, 1, 1, double, 1, 1> lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = Ts};
+        const auto                              model = discretize(lag, Ts, InputDelay{Ts}).value();
+        const design::KalmanNoise<1, 1>         noise{.Q = 0.01, .R = 0.001};
+        const design::InputLimits<1>            none{};
+        CHECK(design::mpc<1, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{.walk = 0.01}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<2, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{.walk = 0.01}, design::TerminalWeight{}).success);
     }
 }
 

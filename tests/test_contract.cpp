@@ -453,8 +453,8 @@ TEST_SUITE("Runtime contract") {
         CHECK(eskf.last_status() == UpdateStatus::refused);
 
         // The same filters from a model and its noise run, and take the reading.
-        EKF running_ekf{Cart{}, 0.01F, {.process = Matrix<2, 2, float>::identity()}};
-        UKF running_ukf{Cart{}, 0.01F, {.process = Matrix<2, 2, float>::identity()}};
+        EKF running_ekf{Cart{}, 0.01F, {.Q = Matrix<2, 2, float>::identity()}};
+        UKF running_ukf{Cart{}, 0.01F, {.Q = Matrix<2, 2, float>::identity()}};
         REQUIRE(running_ekf.valid());
         REQUIRE(running_ukf.valid());
         running_ekf.predict(u);
@@ -696,15 +696,15 @@ inline constexpr Matrix kRAxes{{0.1, 0.0}, {0.0, 0.2}};
 inline constexpr auto kLqrAxes = design::state_feedback(two_axes(), 0.001, {.Q = kQAxes, .R = kRAxes});
 inline constexpr auto kLqrSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
 inline constexpr auto kLqiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
-inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
-inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
-inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn, .measurement = 1e-4});
+inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
+inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, {.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, {0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
 inline constexpr auto kRecordedSpring = design::observer(kSpring, {0.9, 0.92}, design::InnovationRecord{}); // its Law keeps the last innovation
 inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.process = kQn, .measurement = 1e-4, .disturbance = 1e-2}, design::InputDisturbance{});
+inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCWeights<1, 1>{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /** @brief An LQ law that retunes its gain: it takes back the K it reports. */
 template<typename L>
@@ -855,7 +855,7 @@ TEST_SUITE("Runtime contract") {
 
         // A redesign of the same shape installs, its filter included; one with a nonzero off the mask is refused.
         Law<kLqgiSpring, double>::Tunable lqgi;
-        const auto                        heavier = design::state_feedback(kSpringDelayed, {.Q = kQ3 * 10.0, .R = 1e-2}, design::KalmanNoise{.process = kQn * 4.0, .measurement = 1e-4}, design::IntegralAction{.Q = 1e3});
+        const auto                        heavier = design::state_feedback(kSpringDelayed, {.Q = kQ3 * 10.0, .R = 1e-2}, design::KalmanNoise{.Q = kQn * 4.0, .R = 1e-4}, design::IntegralAction{.Q = 1e3});
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
@@ -886,7 +886,7 @@ TEST_SUITE("Runtime contract") {
         M(0, 0) = damp::test::runtime_nan<float>();
         CHECK(!kf.set_gain(M));
         CHECK(static_cast<double>(kf.gain()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
-        CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.process = kQn * 9.0, .measurement = 1e-4})));
+        CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4})));
         CHECK(kf.valid());
 
         Law<kEsoChain, float>::Tunable eso;

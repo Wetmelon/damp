@@ -37,7 +37,7 @@ TEST_CASE("Kalman predict/update 1D") {
     sys.H(0, 0) = 1.0;
     sys.Ts = 1.0; // discrete system
 
-    KalmanFilter kf{sys, {.process = 0.1, .measurement = 0.25}};
+    KalmanFilter kf{sys, {.Q = 0.1, .R = 0.25}};
 
     ColVec u = {0.0};
     kf.predict(u);
@@ -58,7 +58,7 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     sys.H(0, 0) = 1.0;
     sys.Ts = 1.0;
 
-    const auto result = design::kalman(sys, design::KalmanNoise{.process = 0.1, .measurement = 0.25});
+    const auto result = design::kalman(sys, design::KalmanNoise{.Q = 0.1, .R = 0.25});
     REQUIRE(result.success);
 
     KalmanFilter<1, 1, 1, double, 1, 1> kf{result};
@@ -83,7 +83,7 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gain and re
     sys.H(0, 0) = 1.0;
     sys.Ts = 1.0;
 
-    const auto result = design::kalman(sys, design::KalmanNoise{.process = 0.1, .measurement = 0.1});
+    const auto result = design::kalman(sys, design::KalmanNoise{.Q = 0.1, .R = 0.1});
     REQUIRE(result.success);
 
     FixedGainObserver sskf{result};
@@ -116,7 +116,7 @@ TEST_CASE("Kalman design R!=0, square C (NY=NX=2)") {
     Matrix Q_proc = {{1e-4, 0.0}, {0.0, 1e-2}};
     Matrix R_meas = {{1e-2, 0.0}, {0.0, 5e-2}};
 
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Q_proc, .measurement = R_meas});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Q_proc, .R = R_meas});
     REQUIRE(result.success);
 
     // scipy: solve_discrete_are(A.T, C.T, Q, R)
@@ -141,7 +141,7 @@ TEST_CASE("Kalman design R!=0, square C (NY=NX=2)") {
         s.Ts = dt;
         Matrix Qp = {{1e-4, 0.0}, {0.0, 1e-2}};
         Matrix Rm = {{1e-2, 0.0}, {0.0, 5e-2}};
-        return design::kalman(s, design::KalmanNoise{.process = Qp, .measurement = Rm});
+        return design::kalman(s, design::KalmanNoise{.Q = Qp, .R = Rm});
     }();
     static_assert(dresult.success);
     CHECK(dresult.P(0, 0) == doctest::Approx(0.002606406390998).epsilon(1e-8));
@@ -163,7 +163,7 @@ TEST_CASE("Kalman design R!=0, non-square C (NY=1, NX=2)") {
     Matrix Q_proc = {{1e-4, 0.0}, {0.0, 1e-2}};
     Matrix R_meas = {{5e-2}};
 
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Q_proc, .measurement = R_meas});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Q_proc, .R = R_meas});
     REQUIRE(result.success);
 
     // scipy: solve_discrete_are(A.T, C.T, Q, R) with C = [[1,0]], R = [[0.05]]
@@ -187,7 +187,7 @@ TEST_CASE("Kalman design R!=0, non-square C (NY=1, NX=2)") {
         s.Ts = dt;
         Matrix Qp = {{1e-4, 0.0}, {0.0, 1e-2}};
         Matrix Rm = {{5e-2}};
-        return design::kalman(s, design::KalmanNoise{.process = Qp, .measurement = Rm});
+        return design::kalman(s, design::KalmanNoise{.Q = Qp, .R = Rm});
     }();
     static_assert(dresult.success);
     CHECK(dresult.P(0, 0) == doctest::Approx(0.017691003582802).epsilon(1e-8));
@@ -211,7 +211,7 @@ TEST_CASE("Kalman design with R=0 (perfect measurements)") {
     Matrix<2, 2> R_zero = Matrix<2, 2, double>::zeros();
 
     // kalman() should now succeed for the R=0 + square-C case
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Q_proc, .measurement = R_zero});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Q_proc, .R = R_zero});
     CHECK(result.success);
 
     // P_ss = Q_eff = G*Q*G' = Q_proc (G=I here).
@@ -240,7 +240,7 @@ TEST_CASE("Kalman design with R=0 (perfect measurements)") {
 
     Matrix       Q2 = {{0.01, 0.0}, {0.0, 0.01}};
     Matrix<1, 1> R1_zero = Matrix<1, 1, double>::zeros();
-    auto         result1d = design::kalman(sys1d, design::KalmanNoise{.process = Q2, .measurement = R1_zero});
+    auto         result1d = design::kalman(sys1d, design::KalmanNoise{.Q = Q2, .R = R1_zero});
     CHECK(result1d.success);
 }
 
@@ -286,7 +286,7 @@ TEST_CASE("Kalman design R!=0, non-square C (NY=2, NX=4)") {
         R_meas(i, i) = 0.1;
     }
 
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Q_proc, .measurement = R_meas});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Q_proc, .R = R_meas});
     REQUIRE(result.success);
 
     // P is 4x4 symmetric
@@ -328,7 +328,7 @@ TEST_CASE("Kalman design R!=0, non-square C (NY=2, NX=4)") {
         for (size_t i = 0; i < 2; ++i) {
             Rm(i, i) = 0.1;
         }
-        return design::kalman(s, design::KalmanNoise{.process = Qp, .measurement = Rm});
+        return design::kalman(s, design::KalmanNoise{.Q = Qp, .R = Rm});
     }();
 
     static_assert(dresult.success);
@@ -370,7 +370,7 @@ TEST_CASE("Kalman design R=0, non-square C (NY=2, NX=4)") {
 
     Matrix<2, 2> R_zero = Matrix<2, 2, double>::zeros();
 
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Q_proc, .measurement = R_zero});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Q_proc, .R = R_zero});
     REQUIRE(result.success);
     CHECK(result.P(0, 0) == doctest::Approx(1.105124921972504e-02).epsilon(1e-8));
     CHECK(result.P(0, 1) == doctest::Approx(1.051249219725040e-02).epsilon(1e-8));
@@ -425,7 +425,7 @@ TEST_CASE("Kalman design R=0 (NY=1, NX=4)") {
 
     Matrix<1, 1> R_zero = Matrix<1, 1, double>::zeros();
 
-    auto result = design::kalman(sys, design::KalmanNoise{.process = Qd, .measurement = R_zero});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = R_zero});
     REQUIRE(result.success);
 
     // Kalman gain (4x1): scipy reference
@@ -455,7 +455,7 @@ TEST_CASE("Kalman set_state clamps the estimate to a physical bound") {
     sys.H(0, 0) = 1.0;
     sys.Ts = 1.0;
 
-    KalmanFilter kf{sys, {.process = 0.1, .measurement = 0.25}};
+    KalmanFilter kf{sys, {.Q = 0.1, .R = 0.25}};
 
     kf.predict({});
     REQUIRE(kf.update(ColVec{-5.0})); // measurement drives estimate negative
@@ -479,7 +479,7 @@ TEST_CASE("design::kalman rejects continuous plant (Ts=0)") {
     sys.G(0, 0) = 1.0;
     sys.H(0, 0) = 1.0;
     sys.Ts = 0.0; // continuous
-    auto result = design::kalman(sys, design::KalmanNoise{.process = 0.1, .measurement = 0.1});
+    auto result = design::kalman(sys, design::KalmanNoise{.Q = 0.1, .R = 0.1});
     CHECK_FALSE(result.success);
 }
 
@@ -492,7 +492,7 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     sys.H = Matrix<1, 1, double>::identity();
     sys.Ts = 0.1;
 
-    KalmanFilter kf{sys, {.process = Matrix<2, 2, double>::identity() * 0.01, .measurement = 0.1}};
+    KalmanFilter kf{sys, {.Q = Matrix<2, 2, double>::identity() * 0.01, .R = 0.1}};
 
     kf.predict(ColVec{0.0});
     REQUIRE(kf.update(ColVec{1.0}));
@@ -502,7 +502,7 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     CHECK(P(1, 1) > 0.0);
 
     // Zero R and zero prior on the measured channel → S singular → update rejects.
-    KalmanFilter kf_sing{sys, {.process = Matrix<2, 2, double>::zeros(), .measurement = 0.0}, {}, Matrix<2, 2, double>::zeros()};
+    KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, {}, Matrix<2, 2, double>::zeros()};
     kf_sing.predict(ColVec{0.0});
     CHECK(kf_sing.last_status() == UpdateStatus::ok); // no update yet
     CHECK_FALSE(kf_sing.update(ColVec{1.0}));
@@ -526,7 +526,7 @@ TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) a
     sys.H = Matrix<1, 1, double>::identity();
     sys.Ts = 1.0;
 
-    KalmanFilter kf{sys, {.process = Matrix<2, 2, double>::zeros(), .measurement = 1.0}};
+    KalmanFilter kf{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 1.0}};
     static_assert(std::is_same_v<decltype(kf), KalmanFilter<2, 1, 1, double, 2, 1>>);
     kf.predict(ColVec{0.0});
 
@@ -570,7 +570,7 @@ TEST_CASE("design::kalman R≈0 square C uses LU solve path (L = C^{-1})") {
     sys.H = Matrix<2, 2, double>::identity();
     sys.Ts = 0.01;
     // Near-zero R → analytical L = C^{-1} = I
-    const auto result = design::kalman(sys, design::KalmanNoise{.process = Matrix<2, 2, double>::identity() * 0.01, .measurement = Matrix<2, 2, double>::zeros()});
+    const auto result = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2, double>::identity() * 0.01, .R = Matrix<2, 2, double>::zeros()});
     REQUIRE(result.success);
     CHECK(result.M(0, 0) == doctest::Approx(1.0).epsilon(1e-9));
     CHECK(result.M(1, 1) == doctest::Approx(1.0).epsilon(1e-9));
@@ -588,7 +588,7 @@ TEST_CASE("design::kalman matches scipy/control golden data") {
         StateSpace<2, 1, 1, double, 2, 1>{
             A, B, C, Matrix<1, 1>::zeros(), Matrix<2, 2>::identity(), Matrix<1, 1>::identity(), 1.0
         },
-        design::KalmanNoise{.process = Q, .measurement = R}
+        design::KalmanNoise{.Q = Q, .R = R}
     );
     static_assert(result.success);
     CHECK(doctest::Approx(result.M(0, 0)).epsilon(1e-3) == 0.323);
@@ -606,7 +606,7 @@ TEST_CASE("KalmanResult carries MATLAB's two gains: the innovation gain M and th
     sys.Ts = 1.0;
     constexpr Matrix Q{{0.1, 0.0}, {0.0, 0.1}};
     constexpr Matrix R{{0.5}};
-    const auto       res = design::kalman(sys, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto       res = design::kalman(sys, design::KalmanNoise{.Q = Q, .R = R});
     REQUIRE(res.success);
     const Matrix<1, 1> S = (sys.C * res.P * sys.C.t()) + R;
     CHECK((res.M * S - (res.P * sys.C.t())).norm() < 1e-14);
@@ -622,7 +622,7 @@ TEST_CASE("KalmanResult carries MATLAB's two gains: the innovation gain M and th
     CHECK(p0 == doctest::Approx(c0).epsilon(1e-12));
 
     //! A design on [x; d]: both gains on the augmented model
-    const auto aug = design::kalman(sys, design::KalmanNoise{.process = Q, .measurement = R, .disturbance = Matrix{{1e-3}}}, design::InputDisturbance{});
+    const auto aug = design::kalman(sys, design::KalmanNoise{.Q = Q, .R = R}, design::InputDisturbance{.walk = 1e-3});
     REQUIRE(aug.success);
     CHECK((aug.L - (aug.sys.A * aug.M)).norm() <= 3.0 * damp::eps<double>() * aug.sys.A.norm() * aug.M.norm());
 
@@ -643,7 +643,7 @@ TEST_CASE("KalmanResult::as<U>() conversion") {
             Matrix<1, 1>::identity(),
             1.0
         },
-        design::KalmanNoise{.process = 0.1, .measurement = 0.5}
+        design::KalmanNoise{.Q = 0.1, .R = 0.5}
     );
     constexpr auto kalman_f = kalman_d.as<float>();
     static_assert(kalman_f.success);
@@ -663,7 +663,7 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
     const Matrix<2, 2> Q = Matrix<2, 2>::identity();
     const Matrix       R{{1.0}};
 
-    const auto undetectable = design::kalman(sys, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto undetectable = design::kalman(sys, design::KalmanNoise{.Q = Q, .R = R});
     CHECK_FALSE(undetectable.success);
     CHECK(undetectable.status == design::DesignStatus::not_detectable);
 
@@ -671,13 +671,13 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
     auto continuous = sys;
     continuous.Ts = 0.0;
     continuous.C = Matrix{{1.0, 1.0}};
-    const auto refused = design::kalman(continuous, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto refused = design::kalman(continuous, design::KalmanNoise{.Q = Q, .R = R});
     CHECK_FALSE(refused.success);
     CHECK(refused.status == design::DesignStatus::invalid_sample_time);
 
     auto detectable = sys;
     detectable.C = Matrix{{1.0, 1.0}};
-    const auto ok = design::kalman(detectable, design::KalmanNoise{.process = Q, .measurement = R});
+    const auto ok = design::kalman(detectable, design::KalmanNoise{.Q = Q, .R = R});
     CHECK(ok.success);
     CHECK(ok.status == design::DesignStatus::ok);
     CHECK(ok.as<float>().status == design::DesignStatus::ok);
@@ -696,10 +696,10 @@ TEST_CASE("design::kalman status: undetectable, continuous, ok") {
         } else {
             bad.D(0, 0) = nan;
         }
-        const auto plain = design::kalman(bad, design::KalmanNoise{.process = Q, .measurement = R});
+        const auto plain = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R});
         CHECK_FALSE(plain.success);
         CHECK(plain.status == design::DesignStatus::bad_weights);
-        const auto with_disturbance = design::kalman(bad, design::KalmanNoise{.process = Q, .measurement = R, .disturbance = Matrix{{1e-3}}}, design::InputDisturbance{});
+        const auto with_disturbance = design::kalman(bad, design::KalmanNoise{.Q = Q, .R = R}, design::InputDisturbance{.walk = 1e-3});
         CHECK(with_disturbance.status == design::DesignStatus::bad_weights);
     }
 }
@@ -713,7 +713,7 @@ TEST_CASE("design::kalman refuses process noise that leaves a unit-circle mode u
     sys.G = Matrix{{1.0}, {0.0}};
     sys.H = Matrix{{1.0}};
     sys.Ts = 0.1;
-    const auto bias = design::kalman(sys, design::KalmanNoise{.process = 1.0, .measurement = 1.0});
+    const auto bias = design::kalman(sys, design::KalmanNoise{.Q = 1.0, .R = 1.0});
     CHECK_FALSE(bias.success);
     CHECK(bias.status == design::DesignStatus::bad_weights);
 
@@ -725,9 +725,9 @@ TEST_CASE("design::kalman refuses process noise that leaves a unit-circle mode u
     plant.G = Matrix{{1.0}};
     plant.H = Matrix{{1.0}};
     plant.Ts = 0.1;
-    const auto no_walk = design::kalman(plant, design::KalmanNoise{.process = 1.0, .measurement = 1.0, .disturbance = 0.0}, design::InputDisturbance{});
+    const auto no_walk = design::kalman(plant, design::KalmanNoise{.Q = 1.0, .R = 1.0}, design::InputDisturbance{.walk = 0.0});
     CHECK(no_walk.status == design::DesignStatus::bad_weights);
-    CHECK(design::kalman(plant, design::KalmanNoise{.process = 1.0, .measurement = 1.0, .disturbance = 1e-12}, design::InputDisturbance{}).success);
+    CHECK(design::kalman(plant, design::KalmanNoise{.Q = 1.0, .R = 1.0}, design::InputDisturbance{.walk = 1e-12}).success);
 }
 
 namespace {
@@ -787,13 +787,40 @@ TEST_CASE_TEMPLATE("discretize_process_noise keeps a fast stable mode", T, float
     CHECK(static_cast<double>((*Qd)(1, 1)) == doctest::Approx(0.0125).epsilon(tol));
 }
 
+TEST_CASE_TEMPLATE("reading_variance: a reading's variance from its noise density and its filter's noise bandwidth", T, float, double) {
+    //! σ² = ASD²·B, in the scalar given, at compile time.
+    static_assert(damp::is_same_v<decltype(reading_variance(T{0.5}, T{8})), T>);
+    static_assert(reading_variance(T{0.5}, T{8}) == T{2});
+
+    //! A first-order filter at f_c passes the noise of (π/2)·f_c: the −3 dB cutoff in its place
+    //! understates the variance by π/2.
+    constexpr T asd = static_cast<T>(2e-3); // units/√Hz
+    constexpr T fc = T{50};
+    constexpr T enbw = damp::numbers::pi_v<T> / T{2} * fc;
+    CHECK(reading_variance(asd, enbw) / reading_variance(asd, fc) == doctest::Approx(1.5707963267948966).epsilon(1e-6));
+
+    //! An average over T_avg: B = 1/(2 T_avg), MATLAB's R/Ts with R the two-sided density ASD²/2.
+    constexpr T t_avg = static_cast<T>(0.01);
+    CHECK(reading_variance(asd, T{1} / (T{2} * t_avg)) == doctest::Approx(asd * asd / T{2} / t_avg).epsilon(1e-6));
+
+    //! Two readings on R's diagonal, which a filter design takes as it is.
+    constexpr StateSpace<2, 1, 2, T> plant{.A = {{T{1}, static_cast<T>(0.01)}, {T{0}, T{1}}}, .B = {{T{0}}, {static_cast<T>(0.01)}}, .C = {{T{1}, T{0}}, {T{0}, T{1}}}, .Ts = static_cast<T>(0.01)};
+    constexpr auto                   noise = design::KalmanNoise{.Q = diag(static_cast<T>(1e-6), static_cast<T>(1e-4)), .R = diag(reading_variance(asd, enbw), reading_variance(static_cast<T>(1e-4), static_cast<T>(1.11) * fc))};
+    static_assert(damp::is_same_v<decltype(noise), const design::KalmanNoise<2, 2, T>>);
+    const auto res = design::kalman(plant, noise);
+    REQUIRE(res.success);
+    CHECK(res.R(0, 0) == reading_variance(asd, enbw));
+    CHECK(res.R(1, 1) == reading_variance(static_cast<T>(1e-4), static_cast<T>(1.11) * fc));
+    CHECK(res.R(0, 1) == T{0});
+}
+
 TEST_CASE("kalman(sys, Ts, noise): a continuous plant and a noise density, against SciPy") {
     constexpr auto   sys = make_continuous_oscillator();
     constexpr Matrix Qc{{0.3}}; // process-noise density
     constexpr Matrix Rd{{0.2}}; // variance of each reading
     constexpr double Ts = 0.1;
 
-    constexpr auto res = design::kalman(sys, Ts, design::KalmanNoise{.process = Qc, .measurement = Rd});
+    constexpr auto res = design::kalman(sys, Ts, design::KalmanNoise{.Q = Qc, .R = Rd});
     static_assert(res.success && res.status == design::DesignStatus::ok);
     static_assert(res.sys.Ts == Ts);
 
@@ -817,7 +844,7 @@ TEST_CASE("kalman(sys, Ts, noise): a continuous plant and a noise density, again
     CHECK(filt.gain()(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-5));
 
     //! A float plant designs in float.
-    constexpr auto res_fd = design::kalman(sys.as<float>(), 0.1f, design::KalmanNoise{.process = Qc.as<float>(), .measurement = Rd.as<float>()});
+    constexpr auto res_fd = design::kalman(sys.as<float>(), 0.1f, design::KalmanNoise{.Q = Qc.as<float>(), .R = Rd.as<float>()});
     static_assert(res_fd.success);
     CHECK(res_fd.M(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-4));
 }
@@ -828,13 +855,13 @@ TEST_CASE("kalman(sys, Ts, noise) is the discrete design on the ZOH plant, the V
     constexpr Matrix sigma2{{0.05}};
 
     for (const double Ts : {1e-3, 1e-2, 0.1}) {
-        const auto res = design::kalman(sys, Ts, design::KalmanNoise{.process = Qc, .measurement = sigma2});
+        const auto res = design::kalman(sys, Ts, design::KalmanNoise{.Q = Qc, .R = sigma2});
         REQUIRE(res.success);
         CHECK(res.R == sigma2); // no R/Ts: the per-reading variance goes in as given
 
         const auto       zoh = discretize(StateSpace{.A = sys.A, .B = sys.B, .C = sys.C}, Ts, DiscretizationMethod::ZOH);
         const StateSpace sys_d{.A = zoh->A, .B = zoh->B, .C = sys.C, .D = sys.D, .G = Matrix<2, 2>::identity(), .H = sys.H, .Ts = Ts};
-        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.process = design::discretize_process_noise(sys.A, sys.G, Qc, Ts).value(), .measurement = sigma2});
+        const auto       by_hand = design::kalman(sys_d, design::KalmanNoise{.Q = design::discretize_process_noise(sys.A, sys.G, Qc, Ts).value(), .R = sigma2});
         REQUIRE(by_hand.success);
         for (size_t i = 0; i < 2; ++i) {
             CHECK(res.M(i, 0) == doctest::Approx(by_hand.M(i, 0)).epsilon(1e-12));
@@ -842,9 +869,9 @@ TEST_CASE("kalman(sys, Ts, noise) is the discrete design on the ZOH plant, the V
     }
 
     //! Constant-evaluated, in double and float.
-    constexpr auto res_c = design::kalman(sys, 0.01, design::KalmanNoise{.process = Qc, .measurement = sigma2});
+    constexpr auto res_c = design::kalman(sys, 0.01, design::KalmanNoise{.Q = Qc, .R = sigma2});
     static_assert(res_c.success && res_c.R(0, 0) == 0.05);
-    constexpr auto res_f = design::kalman(sys.as<float>(), 0.01f, design::KalmanNoise{.process = Qc.as<float>(), .measurement = sigma2.as<float>()});
+    constexpr auto res_f = design::kalman(sys.as<float>(), 0.01f, design::KalmanNoise{.Q = Qc.as<float>(), .R = sigma2.as<float>()});
     static_assert(res_f.success);
     CHECK(res_f.M(0, 0) == doctest::Approx(res_c.M(0, 0)).epsilon(1e-4));
 }
@@ -856,55 +883,55 @@ TEST_CASE("kalman(sys, Ts, noise) dispatch: one discretization, at a valid Ts") 
 
     auto discrete = sys;
     discrete.Ts = 0.1;
-    const auto twice = design::kalman(discrete, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}); // even at the same Ts
+    const auto twice = design::kalman(discrete, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}); // even at the same Ts
     CHECK_FALSE(twice.success);
     CHECK(twice.status == design::DesignStatus::invalid_sample_time);
 
     for (const double bad : {0.0, -0.1, runtime_nan(), runtime_inf()}) {
-        const auto refused = design::kalman(sys, bad, design::KalmanNoise{.process = Qc, .measurement = Rc});
+        const auto refused = design::kalman(sys, bad, design::KalmanNoise{.Q = Qc, .R = Rc});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
     }
 
     //! Continuous plant without Ts: still refused (there is no Kalman–Bucy design).
-    CHECK(design::kalman(sys, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::kalman(sys, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::invalid_sample_time);
 
     //! The plant takes discretize's status: a non-finite entry, or a model past the range of T.
     auto bad = sys;
     bad.B(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
     bad.G(1, 0) = runtime_nan();
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
     bad.C(0, 0) = runtime_nan(); // not sampled: refused before the DARE
-    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::bad_weights);
+    CHECK(design::kalman(bad, 0.1, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::bad_weights);
     bad = sys;
     bad.A = Matrix{{1000.0, 1.0}, {0.0, 1000.0}};
-    CHECK(design::kalman(bad, 10.0, design::KalmanNoise{.process = Qc, .measurement = Rc}).status == design::DesignStatus::not_converged);
+    CHECK(design::kalman(bad, 10.0, design::KalmanNoise{.Q = Qc, .R = Rc}).status == design::DesignStatus::not_converged);
 }
 
 TEST_CASE("A plant with no noise inputs takes noise on every state and reading: G = I, H = I") {
     //! The plant as most are written, with no G or H, and the same plant with G = I and H = I.
-    constexpr StateSpace                           bare{.A = {{0.0, 1.0}, {-2.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-    constexpr StateSpace<2, 1, 1, double, 2, 1>    full{.A = bare.A, .B = bare.B, .C = bare.C}; // G and H default to I when square
-    constexpr design::KalmanNoise<2, 1>            noise{.process = diag(0.1, 0.3), .measurement = 0.2};
-    constexpr design::KalmanNoise<2, 1, double, 1> noise_d{.process = diag(0.1, 0.3), .measurement = 0.2, .disturbance = 0.05};
-    constexpr double                               Ts = 0.1;
-    constexpr InputDelay<2>                        late{0.15};
-    constexpr auto                                 bare_d = discretize(bare, Ts).value();
-    constexpr StateSpace<2, 1, 1, double, 2, 1>    full_d{.A = bare_d.A, .B = bare_d.B, .C = bare_d.C, .Ts = Ts}; // discretize would map G too
+    constexpr StateSpace                        bare{.A = {{0.0, 1.0}, {-2.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+    constexpr StateSpace<2, 1, 1, double, 2, 1> full{.A = bare.A, .B = bare.B, .C = bare.C}; // G and H default to I when square
+    constexpr design::KalmanNoise<2, 1>         noise{.Q = diag(0.1, 0.3), .R = 0.2};
+    constexpr design::KalmanNoise<2, 1>         noise_d{.Q = diag(0.1, 0.3), .R = 0.2};
+    constexpr double                            Ts = 0.1;
+    constexpr InputDelay<2>                     late{0.15};
+    constexpr auto                              bare_d = discretize(bare, Ts).value();
+    constexpr StateSpace<2, 1, 1, double, 2, 1> full_d{.A = bare_d.A, .B = bare_d.B, .C = bare_d.C, .Ts = Ts}; // discretize would map G too
     static_assert(full.G == Matrix<2, 2>::identity() && full.H == Matrix<1, 1>::identity());
 
     //! The noise sized to the states and readings goes in as on the full plant, braced at the call too.
-    constexpr auto sampled = design::kalman(bare, Ts, design::KalmanNoise{.process = diag(0.1, 0.3), .measurement = 0.2});
+    constexpr auto sampled = design::kalman(bare, Ts, design::KalmanNoise{.Q = diag(0.1, 0.3), .R = 0.2});
     static_assert(sampled.success);
     static_assert(sampled.M == design::kalman(full, Ts, noise).M && sampled.P == design::kalman(full, Ts, noise).P);
     static_assert(design::kalman(bare_d, noise).M == design::kalman(full_d, noise).M);
-    static_assert(design::kalman(bare_d, noise_d, design::InputDisturbance{}).M == design::kalman(full_d, noise_d, design::InputDisturbance{}).M);
-    static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{}).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{}).M);
+    static_assert(design::kalman(bare_d, noise_d, design::InputDisturbance{.walk = 0.05}).M == design::kalman(full_d, noise_d, design::InputDisturbance{.walk = 0.05}).M);
+    static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{.walk = 0.05}).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{.walk = 0.05}).M);
     static_assert(design::kalman(bare, Ts, noise, late).M == design::kalman(full, Ts, noise, late).M);
-    static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{}, late).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{}, late).M);
+    static_assert(design::kalman(bare, Ts, noise_d, design::InputDisturbance{.walk = 0.05}, late).M == design::kalman(full, Ts, noise_d, design::InputDisturbance{.walk = 0.05}, late).M);
 
     //! A non-finite entry in the plant is refused on this path too.
     auto bad = bare_d;
@@ -915,7 +942,7 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     CHECK(design::kalman(bad, noise).status == design::DesignStatus::bad_weights);
 
     //! A plant that declares its noise inputs keeps them: one process input, as written.
-    constexpr auto one_input = design::kalman(make_continuous_oscillator(), Ts, design::KalmanNoise{.process = 0.3, .measurement = 0.2});
+    constexpr auto one_input = design::kalman(make_continuous_oscillator(), Ts, design::KalmanNoise{.Q = 0.3, .R = 0.2});
     static_assert(one_input.success);
     CHECK(one_input.M != sampled.M);
 }
@@ -925,8 +952,8 @@ TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the design
     //! readings without noise, which design::kalman on the same plant and noise is not.
     constexpr StateSpace                        bare{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
     constexpr StateSpace<2, 1, 1, double, 2, 1> full{.A = bare.A, .B = bare.B, .C = bare.C, .Ts = 0.1};
-    constexpr design::KalmanNoise<2, 1>         noise{.process = diag(1e-3, 1e-2), .measurement = 0.05};
-    KalmanFilter                                from_bare{bare, {.process = diag(1e-3, 1e-2), .measurement = 0.05}};
+    constexpr design::KalmanNoise<2, 1>         noise{.Q = diag(1e-3, 1e-2), .R = 0.05};
+    KalmanFilter                                from_bare{bare, {.Q = diag(1e-3, 1e-2), .R = 0.05}};
     KalmanFilter                                from_full{full, noise};
     static_assert(std::is_same_v<decltype(from_bare), KalmanFilter<2, 1, 1, double, 2, 1>>);
     REQUIRE(from_bare.valid());
@@ -969,7 +996,7 @@ template<typename T>
 ColVec<2> filtered_regulator_run() {
     constexpr double                Ts = 0.1;
     const InputDelay<2>             delay{0.14};
-    const design::KalmanNoise<2, 1> noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+    const design::KalmanNoise<2, 1> noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
     const design::LQRWeights<2, 1>  weights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
     const auto                      model = discretize(unstable_plant(), Ts, delay).value();
     const auto                      filter = design::kalman(unstable_plant(), Ts, noise, delay);

@@ -16,7 +16,7 @@
  * Jacobian. The model is the continuous Dynamics ẋ = f(x, u) of concepts.hpp, a struct or a
  * captureless lambda (the same object design::linearize and the sim::simulate* plants take),
  * built with its sample time and its process noise, a design::KalmanNoise whose density the
- * filter integrates over each step: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}}`. Each
+ * filter integrates over each step: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}}`. Each
  * reading comes with its Measurement y = h(x, u) and R; each sigma point is carried over the
  * sample time by one RK4 step of f. The unscented transform is accurate to at least
  * second order for any nonlinearity (third order for Gaussian priors),
@@ -89,7 +89,7 @@ struct UnscentedParams {
  * mean and covariance by the weighted unscented transform. Its surface is KalmanFilter's:
  * valid(), last_status(), predict, update returning whether the reading was taken, reset(x0, P0).
  *
- * Process noise. The noise is a design::KalmanNoise whose @c process is a power spectral density
+ * Process noise. The noise is a design::KalmanNoise whose @c Q is a power spectral density
  * @f$ Q_c @f$ on ẋ (G = I), as the ExtendedKalmanFilter reads it, integrated over the step by the
  * trapezoidal rule the same way: half before the sigma points are drawn, half after they are
  * carried,
@@ -161,7 +161,7 @@ struct UnscentedParams {
  *     return ColVec{x[1], (-9.81F * damp::sin(x[0])) + u[0]};
  * };
  * constexpr auto sin_theta = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{damp::sin(x[0])}; };
- * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.process = Qc}, x0, P0};
+ * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = Qc}, x0, P0};
  * (void)ukf.update(sin_theta, y_meas, 1e-4F);
  * ukf.predict(u);
  * @endcode
@@ -199,7 +199,7 @@ struct UnscentedKalmanFilter {
      *
      * @param model     Continuous dynamics ẋ = f(x, u)
      * @param Ts        [s] Sample time predict integrates over (> 0)
-     * @param noise     The process noise: @c process, a density on ẋ (NX × NX, positive semidefinite)
+     * @param noise     The process noise: @c Q, a density on ẋ (NX × NX, positive semidefinite)
      * @param x0        Initial estimate x̂₀ (zero by default)
      * @param P0        Initial covariance P₀, positive semidefinite (the identity by default)
      * @param unscented The scaled unscented transform's α, β, κ
@@ -214,12 +214,12 @@ struct UnscentedKalmanFilter {
     )
         : model_(model),
           x_(x0),
-          Qc_(noise.process),
+          Qc_(noise.Q),
           Ts_(damp::finite_positive(Ts) ? Ts : T{0}),
           p_(unscented),
-          model_valid_(detail::continuous_filter_usable(Ts, noise.process)) {
+          model_valid_(detail::continuous_filter_usable(Ts, noise.Q)) {
         if (model_valid_) {
-            Gamma_ = detail::half_step_noise_factor(noise.process, Ts);
+            Gamma_ = detail::half_step_noise_factor(noise.Q, Ts);
         }
         start_covariance(P0);
         compute_weights();
@@ -509,12 +509,12 @@ private:
     bool about_mean_{true};       ///< The second differences taken about the mean (β < α² or no prior term)
 };
 
-/** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}}`. */
+/** @brief Deduce the filter from its model, a struct or a captureless lambda: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}}`. */
 template<typename Model>
 UnscentedKalmanFilter(const Model&, typename detail::model_shape<Model>::scalar, const damp::type_identity_t<design::KalmanNoise<detail::model_shape<Model>::states, 0, typename detail::model_shape<Model>::scalar>>&)
     -> UnscentedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from its model, with the initial estimate: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}, x0}`. */
+/** @brief Deduce the filter from its model, with the initial estimate: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0}`. */
 template<typename Model>
 UnscentedKalmanFilter(
     const Model&,
@@ -523,7 +523,7 @@ UnscentedKalmanFilter(
     const damp::type_identity_t<ColVec<detail::model_shape<Model>::states, typename detail::model_shape<Model>::scalar>>&
 ) -> UnscentedKalmanFilter<Model>;
 
-/** @brief Deduce the filter from its model, with the initial estimate and covariance: `UnscentedKalmanFilter ukf{f, kTs, {.process = Qc}, x0, P0}`. */
+/** @brief Deduce the filter from its model, with the initial estimate and covariance: `UnscentedKalmanFilter ukf{f, kTs, {.Q = Qc}, x0, P0}`. */
 template<typename Model>
 UnscentedKalmanFilter(
     const Model&,

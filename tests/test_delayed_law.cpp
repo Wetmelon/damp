@@ -232,7 +232,7 @@ TEST_SUITE("Delayed laws") {
 
 namespace {
 
-const design::KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+const design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 const design::LQRWeights<2, 1>  kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
 const design::IntegralAction    kIntegral{.Q = 5.0};
 
@@ -439,8 +439,8 @@ TEST_SUITE("Delayed laws with a filter") {
     }
 
     TEST_CASE("to_ss of an OFLQG with an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{}, InputDelay<2>{kTheta});
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        const auto                      res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{kTheta});
         REQUIRE(res.success);
         const auto ctrl = res.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 5); // [x; v(k−1); v(k−2); d]
@@ -525,8 +525,8 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(within_ulps((*dc)(0, 1), 0.0, 64.0, 1.0)); // the load rejected
 
         //! An OFLQG at r = 0: d̂ after the readings' delay states, the target's u_t read past them.
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 of = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{}, late);
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        const auto                      of = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, late);
         REQUIRE(of.success);
         const auto co = of.to_ss();
         static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
@@ -587,9 +587,9 @@ TEST_SUITE("Delayed laws with a filter") {
     }
 
     TEST_CASE("OFLQG with an InputDelay holds r against a constant disturbance, through the delay or on the plant at once") {
-        const design::KalmanNoise<2, 1, double, 1> noise{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-        const auto                                 model = delayed_model();
-        const auto                                 run = [&](const auto& res, const ColVec<4>& on_plant, double at_input) {
+        const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
+        const auto                      model = delayed_model();
+        const auto                      run = [&](const auto& res, const ColVec<4>& on_plant, double at_input) {
             OFLQG     law{res};
             ColVec<4> z{};
             for (int k = 0; k < 600; ++k) {
@@ -603,12 +603,12 @@ TEST_SUITE("Delayed laws with a filter") {
         };
 
         // An InputDisturbance adds to u, so it reaches the plant through the delay.
-        const auto at_input = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{}, InputDelay<2>{kTheta});
+        const auto at_input = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{kTheta});
         REQUIRE(at_input.success);
         CHECK(run(at_input, ColVec<4>{}, 0.4) == doctest::Approx(0.2).epsilon(1e-6));
 
         // A load on the plant itself acts at once: its channel is the plant's, the delay states untouched.
-        const auto on_plant = design::state_feedback(noisy(), kTs, kW, noise, design::CustomDisturbance{.Bd = noisy().B}, InputDelay<2>{kTheta});
+        const auto on_plant = design::state_feedback(noisy(), kTs, kW, noise, design::CustomDisturbance{.Bd = noisy().B, .walk = 1.0}, InputDelay<2>{kTheta});
         REQUIRE(on_plant.success);
         const auto gamma = discretize(plant(), kTs).value().B;
         CHECK(run(on_plant, ColVec<4>{gamma(0, 0), gamma(1, 0), 0.0, 0.0}, 0.0) == doctest::Approx(0.2).epsilon(1e-6));
@@ -617,7 +617,7 @@ TEST_SUITE("Delayed laws with a filter") {
     TEST_CASE("a constexpr LQG with an InputDelay deploys in float on constants") {
         static constexpr auto kRes = design::state_feedback(
             noisy(), 0.01, {.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}},
-            design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}},
+            design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}},
             InputDelay<3>{0.022}
         );
         static_assert(kRes.success);
@@ -679,11 +679,11 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     static_assert(design::state_feedback(plant(), kTs, lq, late, design::IntegralAction{.Q = 5.0}).K == design::state_feedback(plant(), kTs, lq, late, design::IntegralAction{.Q = 5.0, .outputs = {0}}).K); // every output, by default
 
     //! The disturbance and the delay, of the filter, its target and the offset-free law.
-    constexpr design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix{{1e-3, 0.0}, {0.0, 1e-2}}, .measurement = 1e-3, .disturbance = 1e-2};
-    static_assert(design::kalman(plant(), kTs, noise, design::InputDisturbance{}, late).M == design::kalman(plant(), kTs, noise, late, design::InputDisturbance{}).M);
+    constexpr design::KalmanNoise<2, 1> noise{.Q = Matrix{{1e-3, 0.0}, {0.0, 1e-2}}, .R = 1e-3};
+    static_assert(design::kalman(plant(), kTs, noise, design::InputDisturbance{.walk = 1e-2}, late).M == design::kalman(plant(), kTs, noise, late, design::InputDisturbance{.walk = 1e-2}).M);
     static_assert(design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d == design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d);
-    constexpr auto ab = design::state_feedback(plant(), kTs, lq, noise, design::InputDisturbance{}, late);
-    constexpr auto ba = design::state_feedback(plant(), kTs, lq, noise, late, design::InputDisturbance{});
+    constexpr auto ab = design::state_feedback(plant(), kTs, lq, noise, design::InputDisturbance{.walk = 1e-2}, late);
+    constexpr auto ba = design::state_feedback(plant(), kTs, lq, noise, late, design::InputDisturbance{.walk = 1e-2});
     static_assert(ab.success && ab.K == ba.K && ab.observer.M == ba.observer.M);
 
     //! One result type, whatever the options: the regulator's has no integrators and no filter.

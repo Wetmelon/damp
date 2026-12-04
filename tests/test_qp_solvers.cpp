@@ -695,7 +695,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
 
     //! An MHE's rows.
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
-    auto                                        mhe = design::mhe<4>(tank, {.process = 1e-4, .measurement = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
+    auto                                        mhe = design::mhe<4>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
     REQUIRE(mhe.success);
     mhe.b_bound(0) = wide;
     mhe.b_bound(1) = -wide;

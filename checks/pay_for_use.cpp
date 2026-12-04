@@ -98,13 +98,12 @@ constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
 constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0});
 constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower = -1.0, .upper = 1.0}});
 
-constexpr KalmanNoise<2, 1> kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
+constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
 constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.0}, .upper = {1.0}});
 
-constexpr KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-constexpr auto                         kOflqgBare = lqr_of(kWalk, InputDisturbance{});
-constexpr auto                         kOflqgDisturbance = lqr_of(kWalk, InputDisturbance{}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto                         kOflqgBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
+constexpr auto                         kOflqgDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
 
 } // namespace
 

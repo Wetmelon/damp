@@ -9,7 +9,7 @@
  * @file lqg.hpp
  * @brief The linear-quadratic Gaussian law: LQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and LQGResult
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.process, .measurement}[, TrackedOutputs{{i, …}}][, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.Q, .R}[, TrackedOutputs{{i, …}}][, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGResult → LQG. With an InputDelay the filter carries the inputs still on their way.
  * step(y) is predict, update(y), control. The low-latency tick is update(y), control(),
  * back_calculate, predict. With tracked outputs: control(r), step(r, y). With

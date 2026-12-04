@@ -39,17 +39,17 @@ inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, 
  * The cost is on the temperature error at Q = 1 per °C² and on the power's distance from what
  * holds the setpoint at R = 0.2 per W², which puts both of the loop's poles at about 0: the
  * temperature the power already sent will reach is brought to the setpoint in one period, with
- * no overshoot (see the derivation). The noise is the model's error on the block (0.01 °C²/s),
- * how fast the unknown heat loss may drift (0.05 W²/s) and the thermistor's variance per
- * reading (σ = 0.1 °C). The power is clamped to 0 … Pmax and the filter runs on the clamped
+ * no overshoot (see the derivation). The noise is the model's error on the block (0.01 °C²/s)
+ * and the thermistor's variance per reading (σ = 0.1 °C); the heat loss, an input disturbance,
+ * may drift 0.05 W²/s. The power is clamped to 0 … Pmax and the filter runs on the clamped
  * power, so its estimate of the heat loss stays true while the heater is at full power.
  */
 inline constexpr auto kLaw = design::state_feedback(
     kPlant,
     kTs,
     {.Q = 1.0, .R = 0.2},
-    design::KalmanNoise{.process = 0.01, .measurement = 0.01, .disturbance = 0.05},
-    design::InputDisturbance{},
+    design::KalmanNoise{.Q = 0.01, .R = 0.01},
+    design::InputDisturbance{.walk = 0.05},
     InputDelay{kDeadTime},
     design::InputLimits{.lower = {0.0}, .upper = {kPmax}}
 );

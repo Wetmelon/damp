@@ -155,7 +155,7 @@ TEST_SUITE("assign from design") {
         CHECK(static_cast<bool>(lqr));
         CHECK_FALSE(static_cast<bool>(lqr_bad));
 
-        const auto kalman = design::kalman(plant, design::KalmanNoise{.process = Matrix{{0.1}}, .measurement = Matrix{{0.25}}});
+        const auto kalman = design::kalman(plant, design::KalmanNoise{.Q = Matrix{{0.1}}, .R = Matrix{{0.25}}});
         REQUIRE(kalman.success);
         CHECK(static_cast<bool>(kalman));
         CHECK_FALSE(static_cast<bool>(decltype(kalman){}));

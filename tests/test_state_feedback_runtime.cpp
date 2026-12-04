@@ -52,13 +52,12 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> plant() {
     };
 }
 
-constexpr design::LQRWeights<2, 1>             kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
-constexpr design::KalmanNoise<2, 1>            kNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .measurement = Matrix{{1e-4}}};
-constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = kNoise.process, .measurement = kNoise.measurement, .disturbance = Matrix{{1.0}}};
-constexpr design::IntegralAction               kInt{.Q = 80.0};
-constexpr design::InputRateLimits              kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
-constexpr design::Handover                     kFade{.fade_time = 0.1};
-constexpr Matrix                               kLoad{{0.0}, {1.0}};
+constexpr design::LQRWeights<2, 1>  kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
+constexpr design::IntegralAction    kInt{.Q = 80.0};
+constexpr design::InputRateLimits   kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
+constexpr design::Handover          kFade{.fade_time = 0.1};
+constexpr Matrix                    kLoad{{0.0}, {1.0}};
 
 // One design of each kind, with each option that changes the law's type: tracked outputs, a
 // delayed input, a late reading, a measured disturbance, a move limit, a handover's fade, a gain
@@ -89,12 +88,12 @@ inline constexpr auto kLqgiDelayed = design::state_feedback(plant(), kTs, kW, kN
 inline constexpr auto kLqgiMeasured = design::state_feedback(plant(), kTs, kW, kNoise, kInt, design::MeasuredDisturbance{kLoad});
 inline constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kW, kNoise, kInt, kRate);
 inline constexpr auto kLqgiFaded = design::state_feedback(plant(), kTs, kW, kNoise, kInt, kFade);
-inline constexpr auto kOflqg = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{});
-inline constexpr auto kOflqgDelayed = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{}, InputDelay{kTs});
-inline constexpr auto kOflqgLate = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{}, OutputDelay{kTs});
-inline constexpr auto kOflqgMeasured = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{}, design::MeasuredDisturbance{kLoad});
-inline constexpr auto kOflqgRate = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{}, kRate);
-inline constexpr auto kOflqgFaded = design::state_feedback(plant(), kTs, kW, kWalk, design::InputDisturbance{}, kFade);
+inline constexpr auto kOflqg = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto kOflqgDelayed = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
+inline constexpr auto kOflqgLate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, OutputDelay{kTs});
+inline constexpr auto kOflqgMeasured = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, design::MeasuredDisturbance{kLoad});
+inline constexpr auto kOflqgRate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
+inline constexpr auto kOflqgFaded = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kFade);
 
 template<const auto& kRes>
 using Res = damp::remove_cvref_t<decltype(kRes)>;

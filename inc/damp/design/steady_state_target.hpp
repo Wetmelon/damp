@@ -138,7 +138,7 @@ template<typename Spec>
 
 /** @brief Whether a design's options name its held outputs in one place: no TrackedOutputs beside a disturbance model, whose .outputs are the held ones. */
 template<typename... Opts>
-inline constexpr bool held_in_one_place = (option_count<kind::TrackedOutputs, Opts...> == 0) || !(DisturbanceSpec<Opts> || ...);
+inline constexpr bool held_in_one_place = (option_count<kind::TrackedOutputs, Opts...> == 0) || !(DisturbanceModel<Opts> || ...);
 
 /** @brief The controlled outputs of a target under @p Spec on NY outputs: those it lists, else every output. */
 template<typename Spec, size_t NY>
@@ -163,7 +163,7 @@ template<size_t NU, size_t NY, size_t NI, typename... Opts>
 consteval size_t held_count() {
     using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
     using Held = option_t<kind::TrackedOutputs, NoDisturbance, Opts...>;
-    if constexpr (DisturbanceSpec<Spec>) {
+    if constexpr (DisturbanceModel<Spec>) {
         return target_outputs<Spec, NY>;
     } else if constexpr (OptionOf<Held, kind::TrackedOutputs>) {
         return target_outputs<Held, NY>;
@@ -212,7 +212,7 @@ template<typename Spec, typename Held>
 [[nodiscard]] constexpr auto target_spec_of(const Spec& spec, const Held& held) {
     static_cast<void>(spec);
     static_cast<void>(held);
-    if constexpr (DisturbanceSpec<Spec>) {
+    if constexpr (DisturbanceModel<Spec>) {
         return spec;
     } else if constexpr (OptionOf<Held, kind::TrackedOutputs>) {
         return held;
@@ -508,7 +508,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     steady_state_target_options::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed (0: every output)
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>() && check_integral_alone<Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && check_integral_alone<Opts...>();
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
@@ -563,7 +563,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DisturbanceLimits, DemandLimit), a Handover, an
  * InnovationRecord, an MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
  * its command, or its QP its plan, about the target. A disturbance model needs no filter here; a
- * law needs one beside it.
+ * law needs one beside it. Its .walk is not read here, and only checked for its size when given.
  *
  * Refused with DesignStatus::singular when NZ = NU and the steady state is not unique, or
  * NZ < NU and no steady state holds every r (the system is rank deficient); with not_converged

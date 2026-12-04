@@ -267,8 +267,8 @@ template<
     const DisturbanceBox&                             disturbance_limits
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
-    constexpr bool kHeld = DisturbanceSpec<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
-    constexpr bool kTarget = kHeld || (NM > 0);                                                  // a measured d moves every law's target
+    constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
+    constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
     const auto     spec = target_spec_of(offset_free, track);
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
     const auto     estimator = [&] {

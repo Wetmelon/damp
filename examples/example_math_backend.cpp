@@ -55,6 +55,8 @@
  */
 
 // This example uses the std:: backend via examples/damp_profile.hpp.
+#include <cstddef>
+
 #include "damp/control.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"

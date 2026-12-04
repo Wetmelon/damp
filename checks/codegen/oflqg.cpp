@@ -16,7 +16,7 @@ namespace {
 using namespace damp::design;
 
 constexpr auto kOflqg = state_feedback(
-    codegen::kBalancer, codegen::kTs, codegen::kWeights, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}}, damp::InputDelay<3>{codegen::kDelay},
+    codegen::kBalancer, codegen::kTs, codegen::kWeights, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, damp::InputDelay<3>{codegen::kDelay},
     damp::DemandLimit{.state = 2, .outer = {0, 1}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
 );
 
