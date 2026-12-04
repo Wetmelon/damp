@@ -21,9 +21,7 @@ using namespace damp::examples_fo_plant_inertia;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void delay(int) {}
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's estimator and excitation in float
@@ -53,13 +51,3 @@ void loop() {
     }
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 100; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

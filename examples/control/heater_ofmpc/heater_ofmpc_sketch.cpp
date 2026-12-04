@@ -20,13 +20,7 @@ using namespace damp::examples_heater_ofmpc;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void analogWrite(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 static constexpr int kHeaterPin = 5;
@@ -50,13 +44,3 @@ void loop() {
     analogWrite(kHeaterPin, static_cast<int>((power_w / static_cast<float>(kPmax)) * 255.0f)); // duty = P / Pmax
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

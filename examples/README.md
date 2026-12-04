@@ -22,7 +22,8 @@ Also useful: [`control/pid/`](control/pid/), [`control/pendulum/`](control/pendu
 [`control/adrc/`](control/adrc/) (ADRC vs PI-D SIL),
 [`estimation/ins_navigator/`](estimation/ins_navigator/).
 
-Motor, power, and full motion pack demos are not in this public tree.
+[`motor/foc/`](motor/foc/) is a PMSM's current loop on `damp/motor/` (outside `control.hpp`); power
+and full motion pack demos are not in this public tree.
 
 ## Design-is-deploy layout
 
@@ -56,7 +57,8 @@ SIL validates the same objects that flash:
    `static constinit EncoderTracker tracker{kTracker.as<float>()}`, its sizes deduced),
    and calls the law's own tick (`law.step(…)`) in a thin `setup`/`loop` with mock I/O. No
    wrapper that only forwards to the tick; a header function earns its place at a boundary
-   (units, a reference offset).
+   (units, a reference offset). On the host, `arduino_host.hpp` stands in for `<Arduino.h>`
+   and runs `setup` and `loop`; the sketch builds unchanged in the Arduino IDE.
 3. SIL includes the same deploy header and runs the same `Law<kRes, float>` (or runtime) at its
    period (`sim::simulate_sampled`, `sim::simulate_discrete`) — never a second law, a double
    copy or a re-derived cascade for the sim. It checks what it prints: nonzero exit with
@@ -73,7 +75,8 @@ Reference layout: `control/cart_pole/`.
 | ------ | ------- |
 | `control/` | Classic control example folders (`cart_pole/`, `pid/`, …) |
 | `estimation/` | `eskf/`, `ins_navigator/`, `encoder_velocity/`, `fo_plant_inertia/` |
-| *(root)* | Shared helpers (`animate_*.hpp`, `damp_profile.hpp`) + small utilities |
+| `motor/` | `foc/` |
+| *(root)* | Shared helpers (`animate_3d.hpp`, `arduino_host.hpp`, `damp_profile.hpp`) + small utilities |
 
 ## Plots
 

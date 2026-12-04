@@ -5,10 +5,18 @@
 
 /**
  * @file foc_controller.hpp
- * @brief PMSM FOC current-loop setup (host teaching)
+ * @brief PMSM FOC current loop — the nameplate, the designs and the regulator the firmware deploys
  *
- * Shared nameplate + current-loop designs used by foc_sil (PI vs I-P plots)
- * and foc_sketch (thin smoke).
+ * Folder layout (Arduino-style example):
+ *
+ *   foc_controller.hpp  — this file (nameplate, the current-loop designs, the float regulator)
+ *   foc_sketch.cpp      — the firmware loop: dq currents and speed in, the dq voltage out (float deploy)
+ *   foc_sil.cpp         — host SIL: the windings at a fixed speed under the sketch's tick, PI against I-P, checked and plotted
+ *   foc_derivation.md   — the dq model, the gains and the scenario
+ *
+ * Copy this header + sketch onto target; replace the current and speed reads and the voltage
+ * write. The designs run at compile time; the firmware ticks current_regulator(kLoopD, kLoopQ)
+ * at Ts, inside the voltage circle Vmax.
  */
 
 #pragma once
@@ -20,42 +28,54 @@
 namespace damp::examples_foc {
 
 using namespace damp::motor;
-using T = double;
 
-// ---- Motor nameplate (Turnigy D5065 270KV surface-PMSM, Ld = Lq) -----------
-inline constexpr T Rs = 0.039;      // [ohm] phase resistance (phase-neutral)
-inline constexpr T Ls = 16e-6;      // [H]   phase inductance (Ld = Lq, phase-neutral)
-inline constexpr T Kt_spec = 0.031; // [Nm/A] torque constant (amplitude / peak per-phase)
-inline constexpr T pole_pairs = 7.0;
-inline constexpr T Vdc = 24.0;      // [V]  DC bus
-inline constexpr T omega_e = 600.0; // [erad/s] fixed electrical speed
+// Nameplate (Turnigy D5065 270KV surface PMSM, Ld = Lq)
+inline constexpr double Rs = 0.039;      // [ohm] phase resistance (phase-neutral)
+inline constexpr double Ls = 16e-6;      // [H]   phase inductance (Ld = Lq, phase-neutral)
+inline constexpr double Kt_spec = 0.031; // [Nm/A] torque constant (amplitude / peak per-phase)
+inline constexpr double pole_pairs = 7.0;
+inline constexpr double Vdc = 24.0; // [V]  DC bus
 
-// ---- Loop timing -----------------------------------------------------------
-inline constexpr T   fsw = 20000.0;  // [Hz] PWM / current-loop rate
-inline constexpr T   Ts = 1.0 / fsw; // [s]  control period
-inline constexpr int substeps = 100; // plant Euler sub-steps per control tick
-inline constexpr T   t_end = 6.0e-3; // [s]
+// Loop timing
+inline constexpr double fsw = 20000.0;  // [Hz] PWM / current-loop rate
+inline constexpr double Ts = 1.0 / fsw; // [s]  control period
 
 // omega_bw ~ fsw/13 keeps the continuous design of the current loop, ω/(s + ω), close to the
 // sampled loop at fsw (current_loop_pi: Kp = ω·L, Ki = ω·R).
-inline constexpr T bw = 2.0 * numbers::pi_v<T> * fsw / 13.0;
-
-// ---- Scenario --------------------------------------------------------------
-inline constexpr T Iq_ref = 8.0;    // [A]   torque-current step target
-inline constexpr T t_step = 0.5e-3; // [s]   reference step time
-inline constexpr T t_dist = 3.0e-3; // [s]   disturbance onset
-inline constexpr T vq_dist = -1.0;  // [V]   unmodeled q-axis voltage disturbance
+inline constexpr double bw = 2.0 * numbers::pi_v<double> * fsw / 13.0;
 
 // Plant flux linkage recovered from the datasheet Kt.
-inline constexpr T lambda_pm = damp::motor::spm::flux_from_torque_constant(pole_pairs, Kt_spec);
-inline constexpr T Vmax = damp::motor::voltage_circle_radius(Vdc);
+inline constexpr double lambda_pm = damp::motor::spm::flux_from_torque_constant(pole_pairs, Kt_spec);
+inline constexpr double Vmax = damp::motor::voltage_circle_radius(Vdc);
 
 // Inductance in DQ frame
-inline constexpr DirectQuadrature<T> Ldq{Ls, Ls};
+inline constexpr DirectQuadrature<double> Ldq{Ls, Ls};
 
 // Each axis's current-loop PI: design::pid of Kp = bw·L, Ki = bw·R, deployed at Ts.
 inline constexpr auto kLoopD = current_loop_pi(Ldq.d, Rs, bw, Ts);
 inline constexpr auto kLoopQ = current_loop_pi(Ldq.q, Rs, bw, Ts);
-static_assert(kLoopD.success && kLoopQ.success);
+
+// The same gains as I-P, P on the measurement alone: the reference sees the R/L pole the PI
+// cancels, so the step is slower and asks less voltage. The SIL runs it against the PI.
+inline constexpr design::SetpointWeights<double> kIP{.b = 0.0};
+inline constexpr auto                            kLoopD_IP = current_loop_pi(Ldq.d, Rs, bw, Ts, kIP);
+inline constexpr auto                            kLoopQ_IP = current_loop_pi(Ldq.q, Rs, bw, Ts, kIP);
+
+/**
+ * @brief The current regulator on this motor in float, as the firmware deploys it: the
+ *        decoupling feedforward on L and λ, and each axis's PI from its design
+ *
+ * Its tick is current_controller(Idq_ref, Idq, ω_e, Ts, Vmax), in float. A failed design does not
+ * compile where the regulator is constant-initialized (constinit).
+ */
+[[nodiscard]] constexpr FOController<float> current_regulator(const design::PIDResult<double>& d, const design::PIDResult<double>& q) {
+    return FOController<float>{
+        DirectQuadrature<float>{static_cast<float>(Ldq.d), static_cast<float>(Ldq.q)},
+        static_cast<float>(Rs),
+        static_cast<float>(lambda_pm),
+        d,
+        q,
+    };
+}
 
 } // namespace damp::examples_foc

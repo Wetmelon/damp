@@ -5,10 +5,12 @@
 
 /**
  * @file foc_sketch.cpp
- * @brief FOC current-loop — thin smoke sketch (host teaching demo)
+ * @brief PMSM FOC current loop — flashable sketch (Design Is Deploy)
  *
- * This sketch only smokes FOController::current_controller.
- * Full PI vs I-P plots: foc_sil.cpp.
+ * Host: examples toolchain. Target: copy this file + foc_controller.hpp; replace the current and
+ * speed reads and the voltage write.
+ *
+ * Closed-loop SIL: foc_sil.cpp (same controller header, same regulator, same tick).
  */
 
 #include "damp/control.hpp"
@@ -22,31 +24,33 @@ using namespace damp::motor;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void delayMicroseconds(int) {}
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
-// Create Field Oriented (current) Controller
-static constinit FOController<T> foc{Ldq, Rs, lambda_pm, kLoopD, kLoopQ};
+// The design's current regulator in float: the decoupling feedforward and each axis's PI
+static constinit FOController<float> foc = current_regulator(kLoopD, kLoopQ);
 
-void setup() {
+// The currents to hold [A]: no d current on a surface PMSM, the torque's q current (on a drive,
+// the speed loop's command)
+static constexpr DirectQuadrature<float> current_target{0.0f, 8.0f};
+
+// Mock sensors (replace with the phase currents through Clarke and Park at the rotor's electrical
+// angle, and the encoder's speed times the pole pairs)
+static DirectQuadrature<float> read_currents() {
+    return DirectQuadrature<float>{0.0f, 0.0f}; // [A]
 }
+
+static float read_electrical_speed() {
+    return 0.0f; // [rad/s]
+}
+
+static void write_voltage(const DirectQuadrature<float>& /*Vdq*/) {
+    // Inverse Park at the rotor's electrical angle into the SVPWM's duties on target
+}
+
+void setup() {}
 
 void loop() {
-    const DirectQuadrature<T> Idq_ref{T{0}, Iq_ref};
-    const DirectQuadrature<T> Idq{T{0}, T{0}};
-
-    (void)foc.current_controller(Idq_ref, Idq, omega_e, Ts, Vmax);
+    write_voltage(foc.current_controller(current_target, read_currents(), read_electrical_speed(), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq);
     delayMicroseconds(static_cast<int>(Ts * 1e6));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

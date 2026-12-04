@@ -20,9 +20,7 @@ using namespace damp::examples_eskf;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void delay(int) {}
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's filter in float, its size (accelerometer and magnetometer) deduced from the design
@@ -55,13 +53,3 @@ void loop() {
     attitude = filt.orientation().to_euler<EulerOrder::ZYX>();
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 100; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif
