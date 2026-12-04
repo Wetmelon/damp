@@ -255,8 +255,12 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * that is not finite is refused with DesignStatus::bad_weights.
  *
  * @ref walk is d's random walk, as InputDisturbance::walk, in B_d's scalar: `CustomDisturbance{.Bd =
- * Bd, .Cd = Cd, .walk = 0.25}`. A scalar walk takes any of the forms; a matrix walk is read after
- * C_d, so with C_d left out it would be read as C_d: name C_d, or the type.
+ * Bd, .Cd = Cd, .walk = 0.25}`. A scalar walk takes any of the forms. With two or more
+ * disturbances, a square ND × ND matrix right after B_d is read as the walk and any other shape as
+ * C_d, so `CustomDisturbance{.Bd = Bd, .walk = q}` deduces with a matrix q; with one, a 1 × 1 matrix
+ * there is C_d (a SISO plant's D), and its walk is a scalar. A square C_d of two or more rows with
+ * neither a walk nor outputs, which only a design without a Kalman filter takes, needs the type
+ * named; it does not compile otherwise.
  *
  * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
  * @tparam NDW The disturbances @ref walk is sized for, ND (0: no walk given)
@@ -289,14 +293,22 @@ struct CustomDisturbance<NX, NY, ND, 0, T, NDW> {
 };
 
 // Sizes from the fields, in order: B_d, then C_d, the outputs and the walk, each or none. B_d gives
-// NX, ND and the scalar. A matrix after B_d is C_d, so a matrix walk without C_d needs the type named.
+// NX, ND and the scalar. A guide reads the fields in order, not by name, so a matrix right after B_d
+// is the walk when it is ND × ND with ND ≥ 2 and C_d otherwise: a Kalman filter requires the walk, so
+// B_d and a walk is the form written; one disturbance's walk is a scalar, which leaves 1 × 1 to C_d
+// (a SISO plant's D); a square C_d of two or more rows alone (no filter reads a walk) names the type.
 
 /** @brief CustomDisturbance{.Bd = Bd}: d reaches no reading. */
 template<size_t NX, size_t ND, typename T>
 CustomDisturbance(Matrix<NX, ND, T>) -> CustomDisturbance<NX, 0, ND, 0, T>;
-/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd}. */
+/** @brief CustomDisturbance{.Bd = Bd, .Cd = Cd}: a C_d that is not ND × ND, or 1 × 1 (a square one of two or more rows alone names the type). */
 template<size_t NX, size_t NY, size_t ND, typename T>
+    requires(NY != ND || ND == 1)
 CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>) -> CustomDisturbance<NX, NY, ND, 0, T>;
+/** @brief CustomDisturbance{.Bd = Bd, .walk = q}: a matrix walk, ND × ND, two or more disturbances (one's is a scalar). */
+template<size_t NX, size_t ND, typename T>
+    requires(ND > 1)
+CustomDisturbance(Matrix<NX, ND, T>, Matrix<ND, ND, T>) -> CustomDisturbance<NX, 0, ND, 0, T, ND>;
 /** @brief CustomDisturbance{.Bd = Bd, .outputs = {0}}: NZ from the braces. */
 template<size_t NX, size_t ND, size_t NZ, typename T>
 CustomDisturbance(Matrix<NX, ND, T>, size_t (&&)[NZ]) -> CustomDisturbance<NX, 0, ND, NZ, T>;

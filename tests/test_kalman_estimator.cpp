@@ -244,6 +244,11 @@ static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd, .Cd 
 static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd, .outputs = {0}, .walk = 0.25}), design::CustomDisturbance<2, 0, 1, 1, double, 1>>);
 static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd, .Cd = kCd, .outputs = {0}, .walk = Matrix{{0.25}}}), design::CustomDisturbance<2, 1, 1, 1, double, 1>>);
 static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd, .Cd = kCd, .outputs = {0}}), design::CustomDisturbance<2, 1, 1, 1>>);
+//! Right after B_d, a square ND × ND matrix is the walk with two or more disturbances, any other shape C_d; with one, 1 × 1 is C_d (test_lqi.cpp).
+constexpr Matrix<3, 2> kBd2{{1.0, 0.0}, {0.0, 1.0}, {0.0, 0.0}};
+constexpr auto         kWalk2 = diag(0.1, 0.2);
+static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd2, .walk = kWalk2}), design::CustomDisturbance<3, 0, 2, 0, double, 2>>);
+static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = kBd2, .Cd = Matrix<1, 2>{{0.5, 0.5}}}), design::CustomDisturbance<3, 1, 2>>);
 
 template<typename T>
 constexpr bool noise_and_walks_deduce_in_a_template() {
@@ -253,9 +258,11 @@ constexpr bool noise_and_walks_deduce_in_a_template() {
     constexpr design::OutputDisturbance held{.outputs = {0}, .walk = T{0.5}};       // a literal, beside a list
     constexpr design::PlantDisturbance  two{.walk = diag(T{1}, T{2})};              // a matrix computed in the template
     constexpr design::CustomDisturbance custom{.Bd = kBd, .Cd = kCd, .walk = 0.25}; // B_d and C_d declared outside
+    constexpr design::CustomDisturbance loads{.Bd = kBd2, .walk = kWalk2};          // a matrix walk right after B_d, both declared outside
     return damp::is_same_v<decltype(outside), const design::KalmanNoise<2, 1>> && damp::is_same_v<decltype(own), const design::KalmanNoise<2, 1, T>>
         && damp::is_same_v<decltype(walked), const design::InputDisturbance<0, 1>> && damp::is_same_v<decltype(held), const design::OutputDisturbance<1, 1, T>>
-        && damp::is_same_v<decltype(two), const design::PlantDisturbance<0, 2, T>> && damp::is_same_v<decltype(custom), const design::CustomDisturbance<2, 1, 1, 0, double, 1>>;
+        && damp::is_same_v<decltype(two), const design::PlantDisturbance<0, 2, T>> && damp::is_same_v<decltype(custom), const design::CustomDisturbance<2, 1, 1, 0, double, 1>>
+        && damp::is_same_v<decltype(loads), const design::CustomDisturbance<3, 0, 2, 0, double, 2>>;
 }
 static_assert(noise_and_walks_deduce_in_a_template<float>() && noise_and_walks_deduce_in_a_template<double>());
 

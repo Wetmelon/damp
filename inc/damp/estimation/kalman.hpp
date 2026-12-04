@@ -1177,7 +1177,7 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  *   shifts the applied input in, their covariance is zero and no reading moves them. A
  *   disturbance enters where its model says on that model: an InputDisturbance adds to u, so it
  *   reaches the plant through the delay states; a load on the plant itself, which acts at once,
- *   is CustomDisturbance{.Bd = sys.B, .Cd = sys.D} or PlantDisturbance. A delay discretize
+ *   is CustomDisturbance{.Bd = sys.B, .Cd = sys.D, .walk = q} or PlantDisturbance. A delay discretize
  *   refuses (negative, not finite or longer than N samples) is refused with its status.
  * - OutputDelay<M>{θ}: each reading arrives θ late, one θ for every output or a ColVec of one
  *   per output. The filter is on discretize(sys, Ts, [InputDelay,] OutputDelay): the plant, the
