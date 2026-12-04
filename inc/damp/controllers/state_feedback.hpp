@@ -234,8 +234,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     check_one_filter<Opts...>();
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
-    constexpr bool   kIntegralAlone = check_integral_alone<Opts...>(); // the target's: no disturbance model or TrackedOutputs beside an IntegralAction
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NY, T, NW, NV, Opts...>();
+    constexpr bool   kIntegralAlone = check_integral_alone<Opts...>();       // the target's: no disturbance model or TrackedOutputs beside an IntegralAction
+    constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
     constexpr bool   kOptionsFit = kModelFits && kIntegralAlone;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
@@ -297,11 +298,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   compile, as no steady state holds them all, nor does a TrackedOutputs beside an IntegralAction,
  *   whose integrators hold r. A model error or a constant disturbance leaves an
  *   offset: an IntegralAction removes it.
- * - KalmanNoise{.process, .measurement[, .disturbance]}: the law runs on a steady-state Kalman
- *   filter's estimate of the state (design::kalman's): LQG, LQGI with an IntegralAction. The noise is
- *   sized to the plant: NX × NX process noise (the columns of G when it names them), NY × NY readings,
- *   and with a disturbance model the ND × ND .disturbance it must then carry; a noise of another size
- *   does not compile.
+ * - KalmanNoise{.Q, .R}: the law runs on a steady-state Kalman filter's estimate of the state
+ *   (design::kalman's): LQG, LQGI with an IntegralAction. The noise is sized to the plant: Q NX × NX
+ *   (the columns of G when it names them), R NY × NY; a noise of another size does not compile. It
+ *   is the same with a disturbance model, whose own .walk the filter then reads.
  * - ObserverPoles{…}, in place of the KalmanNoise: the same filter on the same model, its gain
  *   placed. The poles are those of its error dynamics, (I − M·C)·A in the current form it runs
  *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay
@@ -317,7 +317,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   OFLQG, the filter on [x; d] and the target under
  *   d̂. It says where d enters: InputDisturbance (B_d = B), OutputDisturbance (a bias on each
  *   reading), PlantDisturbance (the plant's own G and H) or CustomDisturbance (B_d and C_d given, with the
- *   outputs held offset-free); the noise's .disturbance is the random walk of d (ND × ND). The filter's model is
+ *   outputs held offset-free); its .walk is the random walk of d (ND × ND), which a KalmanNoise's
+ *   filter reads (a model without one does not compile there) and ObserverPoles or an ObserverGain
+ *   do not. The filter's model is
  *   @f[
  *     x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad y_k = C x_k + C_d d_k + D u_k ,
  *   @f]
@@ -390,8 +392,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @code
  * constexpr double kTs = 0.01;
  * constexpr auto lqi = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
- * constexpr auto lqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01}, OutputDelay<2>{0.015});
- * constexpr auto oflqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.process = Qn, .measurement = 0.01, .disturbance = 0.25}, InputDisturbance{});
+ * constexpr auto lqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.Q = Qn, .R = 0.01}, OutputDelay<2>{0.015});
+ * constexpr auto oflqg = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, KalmanNoise{.Q = Qn, .R = 0.01}, InputDisturbance{.walk = 0.25});
  * static constinit Law<lqi, float> law;
  * // each tick: law.update(x); u = law.control(r); write(sat(u)); law.back_calculate(sat(u)); law.predict();
  * @endcode

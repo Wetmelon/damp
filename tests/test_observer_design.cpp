@@ -152,7 +152,7 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK((res.L - law.observer.L).norm() <= 1e-10 * law.observer.L.norm());
         CHECK((res.sys.A - law.observer.sys.A).norm() <= 1e-15 * res.sys.A.norm());
         CHECK((res.sys.C - law.observer.sys.C).norm() <= 1e-15 * res.sys.C.norm());
-        const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::InputDisturbance{});
+        const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         static_assert(same_type<decltype(res.sys), decltype(kf.sys)>);   // design::kalman's model
         static_assert(!decltype(res)::kKalman && decltype(kf)::kKalman); // the kinds apart
         CHECK((res.sys.A - kf.sys.A).norm() <= 1e-15 * res.sys.A.norm());
@@ -169,7 +169,7 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK((plain.L - bare.L).norm() <= 1e-12 * bare.L.norm());
         CHECK((plain.sys.A - kCartD.A).norm() <= 1e-15 * kCartD.A.norm());
         CHECK((plain.sys.B - kCartD.B).norm() <= 1e-15 * kCartD.B.norm());
-        static_assert(same_type<decltype(plain.sys), decltype(design::kalman(kCart, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}).sys)>);
+        static_assert(same_type<decltype(plain.sys), decltype(design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}).sys)>);
 
         //! A discrete plant: z-plane poles, the same placement on it.
         const auto discrete = design::observer(kCartD, {0.6, 0.65});
@@ -247,13 +247,13 @@ TEST_SUITE("design::observer: the placed filter") {
         const auto late = design::observer(kCart, kTs, {-30.0, -35.0}, OutputDelay{0.005});
         REQUIRE(late.success);
         CHECK(characteristic_residual(error_dynamics(late), {zp[0], zp[1], Cplx{}}) <= 1e-12);
-        const auto late_kf = design::kalman(kCart, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}, OutputDelay{0.005});
+        const auto late_kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, OutputDelay{0.005});
         static_assert(same_type<decltype(late.sys), decltype(late_kf.sys)>);
         CHECK((late.sys.A - late_kf.sys.A).norm() <= 1e-15 * late.sys.A.norm());
 
         //! A bias on a late reading: d reaches the reading as it was when it was taken, as design::kalman's model has it.
         const auto late_bias = design::observer(kLags, kTs, {-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.005});
-        const auto late_bias_kf = design::kalman(kLags, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0}, design::OutputDisturbance{}, OutputDelay{0.005});
+        const auto late_bias_kf = design::kalman(kLags, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::OutputDisturbance{.walk = 1.0}, OutputDelay{0.005});
         REQUIRE(late_bias.success);
         REQUIRE(late_bias_kf.success);
         static_assert(same_type<decltype(late_bias.sys), decltype(late_bias_kf.sys)>);
@@ -278,7 +278,7 @@ TEST_SUITE("design::observer: the placed filter") {
         const auto both = *discretize(StateSpace{.A = kCart.A, .B = Matrix{{0.0, 0.0}, {1.0, 1.0}}, .C = kCart.C}, kTs);
         CHECK((res.sys.B - both.B).norm() <= 1e-15);
         CHECK(res.sys.D(0, 1) == 0.0);
-        const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01}, measured);
+        const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, measured);
         static_assert(same_type<decltype(res.sys), decltype(kf.sys)>);
         CHECK((res.sys.B - kf.sys.B).norm() <= 1e-15);
 
@@ -383,7 +383,7 @@ constexpr StateSpace kOneNoise{
 /// A first-order lag: one state, one reading.
 constexpr StateSpace kLag{.A = Matrix{{-2.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .D = Matrix{{0.0}}};
 
-constexpr auto kKalmanCart = design::observer(kCart, kTs, {.process = Matrix<2, 2>::identity(), .measurement = 0.01});
+constexpr auto kKalmanCart = design::observer(kCart, kTs, {.Q = Matrix<2, 2>::identity(), .R = 0.01});
 constexpr auto kPlacedCart = design::observer(kCart, kTs, {-30.0, -35.0});
 constexpr auto kGivenCart = design::observer(kCart, kTs, design::ObserverGain{.M = kPlacedCart.M});
 
@@ -416,16 +416,16 @@ TEST_SUITE("design::observer: one call for every filter gain") {
     TEST_CASE("designated braces are the noise, design::kalman's design; plain braces the poles; ObserverGain a gain") {
         //! The noise: design::kalman's result, under either name and spelling (a constant and a run-time
         //! design to the rounding of the two evaluations).
-        const auto kf = design::kalman(kCart, kTs, {.process = Matrix<2, 2>::identity(), .measurement = 0.01});
+        const auto kf = design::kalman(kCart, kTs, {.Q = Matrix<2, 2>::identity(), .R = 0.01});
         static_assert(same_type<decltype(kKalmanCart), decltype(kf)>);
         static_assert(same_type<decltype(kf), design::KalmanResult<2, 1, 1, double, 2, 1>>);
         static_assert(same_type<design::KalmanResult<2, 1, 1, double, 2, 1>, design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::KalmanNoise>>);
         CHECK((kKalmanCart.M - kf.M).norm() <= 1e-12 * kf.M.norm());
         CHECK((kKalmanCart.P - kf.P).norm() <= 1e-12 * kf.P.norm());
-        const auto named = design::observer(kCart, kTs, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01});
+        const auto named = design::observer(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         CHECK((named.M - kf.M).norm() <= 1e-12 * kf.M.norm());
-        const auto discrete = design::observer(kCartD, {.process = Matrix<2, 2>::identity() * 1e-4, .measurement = 0.01});
-        const auto discrete_kf = design::kalman(kCartD, {.process = Matrix<2, 2>::identity() * 1e-4, .measurement = 0.01});
+        const auto discrete = design::observer(kCartD, {.Q = Matrix<2, 2>::identity() * 1e-4, .R = 0.01});
+        const auto discrete_kf = design::kalman(kCartD, {.Q = Matrix<2, 2>::identity() * 1e-4, .R = 0.01});
         CHECK((discrete.M - discrete_kf.M).norm() <= 1e-12 * discrete_kf.M.norm());
 
         //! The error poles of every kind: eig((I − M·C)·A), inside the unit circle.
@@ -436,7 +436,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
 
         //! A plant whose process noise has one input: a plain list is the poles, designated braces the noise.
         const auto poles = design::observer(kOneNoise, kTs, {-30.0, -35.0});
-        const auto noise = design::observer(kOneNoise, kTs, {.process = 1.0, .measurement = 0.01});
+        const auto noise = design::observer(kOneNoise, kTs, {.Q = 1.0, .R = 0.01});
         REQUIRE(poles.success);
         REQUIRE(noise.success);
         static_assert(!decltype(poles)::kKalman && decltype(noise)::kKalman);
@@ -444,7 +444,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
 
         //! One state: braces of one number are a pole, designated braces a noise.
         const auto lag_pole = design::observer(kLag, kTs, {-30.0});
-        const auto lag_noise = design::observer(kLag, kTs, {.process = 1.0, .measurement = 0.01});
+        const auto lag_noise = design::observer(kLag, kTs, {.Q = 1.0, .R = 0.01});
         REQUIRE(lag_pole.success);
         REQUIRE(lag_noise.success);
         CHECK(lag_pole.e[0].real() == doctest::Approx(std::exp(-30.0 * kTs)).epsilon(1e-12));
@@ -569,7 +569,7 @@ constexpr auto kAtReading = design::observer(kAxis, kEvery* kTick, {-40.0, -45.0
 constexpr auto kEncoder = design::observer(kAxis, kTick, design::ObserverGain{.M = kAtReading.M}, design::InputDisturbance{});
 
 /// The steady-state Kalman design at the tick: its recursive filter takes readings at any interval.
-constexpr auto kEncoderKalman = design::observer(kAxis, kTick, {.process = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .measurement = 1e-8, .disturbance = 10.0}, design::InputDisturbance{});
+constexpr auto kEncoderKalman = design::observer(kAxis, kTick, {.Q = Matrix{{0.0, 0.0}, {0.0, 1.0}}, .R = 1e-8}, design::InputDisturbance{.walk = 10.0});
 
 /// A force that keeps the axis moving: a 3 Hz sine, less most of the load.
 double force_at(int k) {

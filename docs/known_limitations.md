@@ -117,11 +117,12 @@ Units:
 - Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.
   - There, a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
-  - `MPCWeights`, `CustomDisturbance` and `Bounds` fail alike.
+  - `MPCWeights` and `Bounds` fail alike.
   - So do `OutputLimits` and `StateLimits` with an end set to such a constant (a `ColVec` declared outside).
   - A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, a `ColVec` local) or an index list in braces deduces. On clang, a field set to a `ColVec{…}` literal itself does not.
-  - The types with deduction guides deduce: `KalmanNoise`, `LQRWeights`, `ObserverGain`, `Gain`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRWeights`, `ObserverGain`, `Gain`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - A `CustomDisturbance`'s guides read its fields in order, B_d, C_d, the outputs, the walk: a matrix `.walk` with C_d and the outputs left out would be read as C_d, so name C_d or the type there; a scalar walk deduces in every form.
   - `InputLimits` and `InputRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `InputLimits{.upper = {kUpper, kUpper}}` included.
   - In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.

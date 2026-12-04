@@ -151,16 +151,16 @@ Matrix<2, 2> rk4_covariance(const Matrix<2, 2>& A, double Ts, const Matrix<2, 2>
 
 // The model as a captureless lambda: the filter deduces from it, the scalar from its ColVec.
 constexpr auto                        kConstantVelocityLambda = [](const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) { return ColVec<2, float>{x[1], 0.0F}; };
-static constinit ExtendedKalmanFilter kLambdaEKF{kConstantVelocityLambda, 0.1F, {.process = Matrix<2, 2, float>::identity() * 1e-2F}};
+static constinit ExtendedKalmanFilter kLambdaEKF{kConstantVelocityLambda, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
 static_assert(std::is_same_v<decltype(kLambdaEKF), ExtendedKalmanFilter<std::remove_cvref_t<decltype(kConstantVelocityLambda)>, float>>);
 
 // A struct model deduces too, and its scalar is the default.
-static constinit ExtendedKalmanFilter kStructEKF{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}};
+static constinit ExtendedKalmanFilter kStructEKF{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}};
 static_assert(std::is_same_v<decltype(kStructEKF), ExtendedKalmanFilter<ConstantVelocity, double>>);
 
 // A struct member names the model type.
 struct HoldsFilter {
-    ExtendedKalmanFilter<ConstantVelocityF> ekf_{ConstantVelocityF{}, 0.1F, {}};
+    ExtendedKalmanFilter<ConstantVelocityF> ekf_{ConstantVelocityF{}, 0.1F, {.Q = Matrix<2, 2, float>::identity()}};
 };
 
 } // namespace
@@ -174,7 +174,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix       Q{{1e-4, 0.0}, {0.0, 1e-4}};
         const Matrix<1, 1> R{1e-2};
 
-        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.process = Q * (1.0 / Ts)}};
+        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.Q = Q * (1.0 / Ts)}};
 
         // Truth propagates with the same A; feed noiseless position measurements.
         ColVec x_true{0.0, 1.0}; // moving at 1 m/s
@@ -213,7 +213,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> half = Qc * (0.5 * Ts);
         const Matrix<2, 2> P_expected = (Phi * (P0 + half) * Phi.transpose()) + half;
 
-        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.process = Qc}, x0, P0};
+        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, x0, P0};
         REQUIRE(ekf.valid());
         ekf.predict(u);
 
@@ -231,7 +231,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Oscillator                         osc{};
         const double                             Ts = 0.05;
         const Matrix<2, 2>                       Qc = Matrix<2, 2>::diagonal({0.0, 0.3}); // noise on the rate only: singular
-        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.process = Qc}, ColVec<2>{}, Matrix<2, 2>::zeros()};
+        ExtendedKalmanFilter<Oscillator, double> ekf{osc, Ts, {.Q = Qc}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         ekf.predict(ColVec{0.0});
         const auto exact = design::discretize_process_noise(osc.A, Matrix<2, 2>::identity(), Qc, Ts);
         REQUIRE(exact);
@@ -264,7 +264,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> P_expected = rk4_covariance(Matrix<2, 2>{{0.0, 1.0}, {2.0 * 9.81 / static_cast<double>(gap), 0.0}}, Ts, P0);
         const auto         p10 = [&]<typename Model>(const Model& model) {
             const float                        unit = model.per_metre;
-            ExtendedKalmanFilter<Model, float> ekf{model, static_cast<float>(Ts), {.process = Matrix<2, 2, float>{}}, ColVec<2, float>{gap * unit, 0.0F}, P0.as<float>() * (unit * unit)};
+            ExtendedKalmanFilter<Model, float> ekf{model, static_cast<float>(Ts), {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{gap * unit, 0.0F}, P0.as<float>() * (unit * unit)};
             ekf.predict(ColVec<1, float>{});
             return static_cast<double>(ekf.covariance()(1, 0) / (unit * unit)) / P_expected(1, 0);
         };
@@ -279,14 +279,14 @@ TEST_SUITE("Extended Kalman Filter") {
         SUBCASE("documented pendulum, P₀ = 1e6·I at θ = 0") {
             const Matrix<2, 2>                     P0 = Matrix<2, 2>::identity() * 1e6;
             const Matrix<2, 2>                     P_expected = rk4_covariance(Matrix{{0.0, 1.0}, {9.81, -0.5}}, 0.01, P0);
-            ExtendedKalmanFilter<PendulumF, float> ekf{PendulumF{}, 0.01F, {.process = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
+            ExtendedKalmanFilter<PendulumF, float> ekf{PendulumF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
             ekf.predict(ColVec<1, float>{});
             CHECK(static_cast<double>(ekf.covariance()(1, 0)) / P_expected(1, 0) == doctest::Approx(1.0).epsilon(1e-2));
         }
         SUBCASE("gyro bias with std(b) = 1e-5 rad/s at b = 0, ω = 3 rad/s") {
             const Matrix                              P0{{1e-4, 0.0}, {0.0, 1e-10}};
             const Matrix<2, 2>                        P_expected = rk4_covariance(Matrix{{0.0, -1.0}, {0.0, 0.0}}, 0.01, P0);
-            ExtendedKalmanFilter<HeadingBiasF, float> ekf{HeadingBiasF{}, 0.01F, {.process = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
+            ExtendedKalmanFilter<HeadingBiasF, float> ekf{HeadingBiasF{}, 0.01F, {.Q = Matrix<2, 2, float>{}}, ColVec<2, float>{}, P0.as<float>()};
             ekf.predict(ColVec{3.0F});
             CHECK(static_cast<double>(ekf.covariance()(0, 1)) / P_expected(0, 1) == doctest::Approx(1.0).epsilon(1e-2)); // −Ts·P₁₁: the ∂θ̇/∂b column
         }
@@ -301,8 +301,8 @@ TEST_SUITE("Extended Kalman Filter") {
         const ColVec       x0{2.5, 4.5};
         const Matrix<1, 1> R{1e-4};
 
-        ExtendedKalmanFilter<Stationary, double> analytic{Stationary{}, 0.01, {.process = Qc}, x0};
-        ExtendedKalmanFilter<Stationary, double> numeric{Stationary{}, 0.01, {.process = Qc}, x0};
+        ExtendedKalmanFilter<Stationary, double> analytic{Stationary{}, 0.01, {.Q = Qc}, x0};
+        ExtendedKalmanFilter<Stationary, double> numeric{Stationary{}, 0.01, {.Q = Qc}, x0};
 
         const ColVec y{5.0}; // true point (3, 4)
         for (int k = 0; k < 50; ++k) {
@@ -329,7 +329,7 @@ TEST_SUITE("Extended Kalman Filter") {
         // x₀ by P₀₀/(P₀₀ + R₁)·2 = 1 and leaves P = diag(0.5, 1). The 2-axis reading
         // y = (4, 2) with R = I then moves x₀ by 0.5/1.5·(4 − 1) = 1 and x₁ by 1/2·2 = 1, and
         // leaves P = diag(1/3, 1/2).
-        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.process = Matrix<2, 2>::zeros()}};
+        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}};
 
         REQUIRE(ekf.update(Component<0>{}, ColVec{2.0}, 1.0));
         CHECK(ekf.state()[0] == doctest::Approx(1.0).epsilon(1e-12));
@@ -344,7 +344,7 @@ TEST_SUITE("Extended Kalman Filter") {
     }
 
     TEST_CASE("predict-only grows covariance; update shrinks it") {
-        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
+        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
 
         const double p0 = ekf.covariance()(0, 0);
         ekf.predict(kNoInput);
@@ -359,7 +359,7 @@ TEST_SUITE("Extended Kalman Filter") {
     TEST_CASE("update returns false on singular innovation covariance") {
         // R = 0 and a measurement that sees nothing makes S = C P Cᵀ + R = 0,
         // not positive definite; the update must fail gracefully (false), not crash.
-        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.process = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
+        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         ekf.predict(kNoInput);
         CHECK_FALSE(ekf.update(Blind{}, ColVec{1.0}, 0.0));
         CHECK(ekf.last_status() == UpdateStatus::refused);
@@ -375,7 +375,7 @@ TEST_SUITE("Extended Kalman Filter") {
         // clamping between scalar updates can. Here state[0] is physically bounded to
         // [0, 1] (e.g. a duty cycle / SoC) and must never leave that box even
         // though a noisy measurement pushes the raw estimate past 1.
-        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.01, {.process = Matrix<2, 2>::identity() * 0.1}, ColVec{0.5, 0.5}};
+        ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 0.1}, ColVec{0.5, 0.5}};
         const Matrix<1, 1>                       R{1e-2};
 
         for (int k = 0; k < 200; ++k) {
@@ -413,7 +413,7 @@ TEST_SUITE("Extended Kalman Filter") {
         const Matrix<2, 2> Qc = Matrix<2, 2>::identity() * 1e-2;
         const ColVec       x0{1.0, 2.0};
         for (const double Ts : {0.0, -0.1, runtime_nan(), runtime_inf()}) {
-            ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.process = Qc}, x0};
+            ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, Ts, {.Q = Qc}, x0};
             CHECK_FALSE(ekf.valid());
             CHECK(ekf.sample_time() == 0.0);
             ekf.predict(kNoInput);
@@ -424,13 +424,13 @@ TEST_SUITE("Extended Kalman Filter") {
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.state()[0] == 1.0);
         }
-        ExtendedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.process = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, x0};
+        ExtendedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}, x0};
         CHECK_FALSE(indefinite_noise.valid());
-        ExtendedKalmanFilter<ConstantVelocity, double> nan_noise{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * runtime_nan()}, x0};
+        ExtendedKalmanFilter<ConstantVelocity, double> nan_noise{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * runtime_nan()}, x0};
         CHECK_FALSE(nan_noise.valid());
 
         // A P₀ that is not a covariance: the identity, not valid until a reset with one that is.
-        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.process = Qc}, x0, Matrix{{1.0, 2.0}, {2.0, 1.0}}};
+        ExtendedKalmanFilter<ConstantVelocity, double> ekf{ConstantVelocity{}, 0.1, {.Q = Qc}, x0, Matrix{{1.0, 2.0}, {2.0, 1.0}}};
         CHECK_FALSE(ekf.valid());
         CHECK(ekf.covariance()(0, 0) == 1.0);
         ekf.reset(x0, Matrix<2, 2>::identity());
@@ -455,7 +455,7 @@ TEST_SUITE("Extended Kalman Filter") {
     TEST_CASE("the default scalar is the model's") {
         static_assert(std::is_same_v<ExtendedKalmanFilter<ConstantVelocityF>, ExtendedKalmanFilter<ConstantVelocityF, float>>);
         static_assert(std::is_same_v<ExtendedKalmanFilter<ConstantVelocity>, ExtendedKalmanFilter<ConstantVelocity, double>>);
-        ExtendedKalmanFilter<ConstantVelocityF> ekf{ConstantVelocityF{}, 0.1F, {.process = Matrix<2, 2, float>::identity() * 1e-2F}};
+        ExtendedKalmanFilter<ConstantVelocityF> ekf{ConstantVelocityF{}, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
         ekf.predict({});
         CHECK(ekf.update(PositionF{}, ColVec{0.5F}, 1e-2F));
         CHECK(ekf.sample_time() == doctest::Approx(0.1));

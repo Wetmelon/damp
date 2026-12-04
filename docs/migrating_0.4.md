@@ -1,8 +1,22 @@
-# Migrating from 0.3 to 0.4
+# Migrating to 0.4
 
-Most of the 0.4 API breaks, and the compiler doesn't say what replaced a name: `design::lqr(...)` is "'lqr' is not a member of 'damp::design'". This page lists the old spelling and the new one, by topic. The [CHANGELOG](../CHANGELOG.md#040--2026-12-01) has every entry; [design_calls.md](design_calls.md) has each design's options.
+Most of the 0.4 API breaks, and the compiler doesn't say what replaced a name: `design::lqr(...)` is "'lqr' is not a member of 'damp::design'". This page lists the old spelling and the new one, by topic: from 0.4.0 to 0.4.1 first, then from 0.3. The [CHANGELOG](../CHANGELOG.md#040--2026-12-01) has every entry; [design_calls.md](design_calls.md) has each design's options.
 
 A 0.4 design call is one positional core, then options in any order: `design::fn(plant, Ts, weights, opts...)`. Most rows below follow from that.
+
+## From 0.4.0 to 0.4.1
+
+The filters' noise takes Kalman's letters, and the disturbance's random walk moves to the disturbance model. The 0.3 rows further down use the 0.4.1 spelling.
+
+| 0.4.0 | 0.4.1 |
+| --- | --- |
+| `KalmanNoise{.process = Q, ...}`, `{.process = Qc}` for an EKF or UKF | `KalmanNoise{.Q = Q, ...}`, `{.Q = Qc}` |
+| `KalmanNoise{..., .measurement = R}` | `KalmanNoise{..., .R = R}`; `damp::reading_variance(asd, B)` gives a reading's variance from a noise density |
+| A `KalmanNoise` field left out, read as the identity | both fields given: one left out does not compile |
+| `KalmanNoise{.process, .measurement, .disturbance = q}, design::InputDisturbance{}` | `KalmanNoise{.Q, .R}, design::InputDisturbance{.walk = q}`, and the same on `OutputDisturbance`, `PlantDisturbance` and `CustomDisturbance`; a disturbance model without one does not compile where a Kalman filter reads it |
+| `design::kalman(plant, Ts, {.process, .measurement}, design::InputDisturbance{})`, the walk the identity | `design::kalman(plant, Ts, {.Q, .R}, design::InputDisturbance{.walk = q})` |
+| `KalmanNoise<NW, NV, T, ND>` | `KalmanNoise<NW, NV, T>`; the walk's size is the disturbance model's, `InputDisturbance<NZ, ND, T>` |
+| `design::DisturbanceSpec<S>` | `design::DisturbanceModel<S>` |
 
 ## LQ designs and laws
 
@@ -12,12 +26,12 @@ A 0.4 design call is one positional core, then options in any order: `design::fn
 | `design::lqi(sys, {.Q, .R, .Q_integral = Qi})` | `design::state_feedback(sys, {.Q, .R}, design::IntegralAction{.Q = Qi})` |
 | `design::lqg(sys, w, noise)` | `design::state_feedback(sys, w, noise)`, the noise a `design::KalmanNoise` |
 | `design::lqgi(...)` | `design::state_feedback(sys, w, design::KalmanNoise{...}, design::IntegralAction{...})` |
-| `design::oflqg(...)` | `design::state_feedback(sys, w, design::KalmanNoise{...}, design::InputDisturbance{})`, or another disturbance model |
+| `design::oflqg(...)` | `design::state_feedback(sys, w, design::KalmanNoise{...}, design::InputDisturbance{.walk = q})`, or another disturbance model |
 | `design::lqg_from_parts(kest, reg)` | one `design::state_feedback` call; `matlab::lqgreg(kest, k)` still assembles the halves |
 | `LQR law{K}`, `LQR law{place_result}` | `design::state_feedback(plant, Ts, design::Poles{...})`, or `design::Gain{.K = K}` |
 | `design::discrete_lqr`, `continuous_lqr`, `place`, `lqr_gain` | `matlab::dlqr`, `lqr`, `place`, `acker` for a bare gain; `design::dare` and `care` stay public |
 | `design::OFLQGResult` | `design::StateFeedbackResult`, as every LQ design returns |
-| `DisturbanceModel{.Bd, .Cd, .outputs}` | `design::CustomDisturbance{.Bd, .Cd, .outputs}` |
+| `DisturbanceModel{.Bd, .Cd, .outputs}` | `design::CustomDisturbance{.Bd, .Cd, .outputs, .walk}`; since 0.4.1 `design::DisturbanceModel` is the concept every disturbance model meets (0.4.0's `DisturbanceSpec`) |
 | `IntegralAction::outputs` as a member array | a C array, last, its length from the braces: `.outputs = {0, 2}` |
 | `law.tracking_time` (member) | `law.tracking_time()`; a new one through `set_gains(res)` |
 | `law.getK()` by reference | `law.getK()` by value |
@@ -28,12 +42,12 @@ A 0.4 design call is one positional core, then options in any order: `design::fn
 
 | 0.3 | 0.4 |
 | --- | --- |
-| `design::kalman(plant, Ts, InputDelay{theta}, noise)` | `design::kalman(plant, Ts, noise, InputDelay{theta})`: the noise right after `Ts`, so bare braces size it, `{.process = Qc, .measurement = R}` |
+| `design::kalman(plant, Ts, InputDelay{theta}, noise)` | `design::kalman(plant, Ts, noise, InputDelay{theta})`: the noise right after `Ts`, so bare braces size it, `{.Q = Qc, .R = R}` |
 | `design::place_observer(plant, Ts, poles)` | `design::observer(plant, Ts, {p1, p2, ...})` |
 | `design::reduced_order_observer` | `design::observer`, full order |
 | `res.kalman` on an LQ or MPC design | `res.observer` |
-| `KalmanFilterConfig` | `KalmanFilter kf{sys, {.process = Q, .measurement = R}, x0, P0}` |
-| EKF / UKF config structs, a per-step Q | `ExtendedKalmanFilter ekf{f, kTs, {.process = Qc}, x0, P0}`, Qc a density (an old per-step Q is about Q/Ts) |
+| `KalmanFilterConfig` | `KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}` |
+| EKF / UKF config structs, a per-step Q | `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}`, Qc a density (an old per-step Q is about Q/Ts) |
 | `UKF` | `UnscentedKalmanFilter` |
 | `design::eskf_imu(..., Ts)`, `ins_eskf_design` | `design::eskf_imu(...)` and `design::ins_eskf(...)` with no Ts, the noise a `design::AttitudeNoise` or `design::InsNoise` |
 | `Complementary`, `filters/complementary.hpp` | `ComplementaryFilter<T, T>` |
@@ -79,7 +93,7 @@ A 0.4 design call is one positional core, then options in any order: `design::fn
 
 | 0.3 | 0.4 |
 | --- | --- |
-| `design::ofmpc(...)` | `design::mpc<NP, NC>(plant, w, design::KalmanNoise{...}, a disturbance model)` |
+| `design::ofmpc(...)` | `design::mpc<NP, NC>(plant, w, design::KalmanNoise{...}, a disturbance model with its .walk)` |
 | `MPCConstraints` fields | `OutputLimits{.outputs, .lower, .upper}`, `StateLimits{.states, .lower, .upper}`, `InputLimits`, `InputRateLimits` |
 | `MPCWeights::Qy_terminal`, `terminal`, `MPCTerminal` | `design::DareCost{}` (the default), `design::InvariantSet<N>{...}`, `design::TerminalWeight{.Qy}` |
 | `max_qp_iterations` | `design::QPIterations{n}` |

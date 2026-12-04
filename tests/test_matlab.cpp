@@ -655,7 +655,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         const Matrix       R{{0.5}};
 
         const StateSpace<2, 1, 1, double, 2, 1> sys{.A = A, .C = C, .G = G, .H = Matrix{{1.0}}, .Ts = 0.01};
-        const auto                              via_kalman = design::kalman(sys, design::KalmanNoise{.process = Q, .measurement = R});
+        const auto                              via_kalman = design::kalman(sys, design::KalmanNoise{.Q = Q, .R = R});
         const auto                              via_dlqe = matlab::dlqe(A, G, C, Q, R);
         REQUIRE(via_kalman.success);
         REQUIRE(via_dlqe.success);
@@ -692,10 +692,10 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(within_ulps(kest.L, kest.sys.A * kest.M)); // MATLAB®'s L, the predictor gain: constant-evaluated, and A·M at run time
 
         //! design::kalman takes the per-reading variance itself: kalmd's Rd = 0.2 gives the same filter.
-        constexpr auto same = design::kalman(sys, 0.1, design::KalmanNoise{.process = 0.3, .measurement = 0.2});
+        constexpr auto same = design::kalman(sys, 0.1, design::KalmanNoise{.Q = 0.3, .R = 0.2});
         CHECK(same.M(0, 0) == doctest::Approx(kest.M(0, 0)).epsilon(1e-12));
         //! ...while passing kalmd's Rn there is a 10× more trusted sensor, a different (larger) gain.
-        constexpr auto unscaled = design::kalman(sys, 0.1, design::KalmanNoise{.process = 0.3, .measurement = 0.02});
+        constexpr auto unscaled = design::kalman(sys, 0.1, design::KalmanNoise{.Q = 0.3, .R = 0.02});
         CHECK(unscaled.M(0, 0) > kest.M(0, 0));
 
         //! A bad Ts is refused, not divided by.
@@ -842,7 +842,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         CHECK(lqi.tracking_time == 0.0);                                     // the integrators hold against a clamp, unbounded: IntegralAction's defaults
 
         const auto track = matlab::lqgtrack(bare, Q_aug, R, Q_kf, R_kf);
-        const auto track_direct = design::state_feedback(bare, w, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = 10.0});
+        const auto track_direct = design::state_feedback(bare, w, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, design::IntegralAction{.Q = 10.0});
         static_assert(std::is_same_v<decltype(track), decltype(track_direct)>);
         REQUIRE(track.success);
         CHECK((track.K - track_direct.K).norm() <= 1e-12 * track_direct.K.norm());
@@ -879,7 +879,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         // Create Kalman result
         Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         Matrix R_kf{{0.1}};
-        auto   kf_result = design::kalman(sys, design::KalmanNoise{.process = Q_kf, .measurement = R_kf});
+        auto   kf_result = design::kalman(sys, design::KalmanNoise{.Q = Q_kf, .R = R_kf});
 
         // The regulator on the same discrete plant
         Matrix<2, 2> Q_lqr = Matrix<2, 2>::identity();
@@ -915,7 +915,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
             .H = Matrix<1, 1>::identity(),
             .Ts = 0.1,
         };
-        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::KalmanNoise      noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
         constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
         constexpr design::InputLimits      bound{.lower = {-2.0}, .upper = {2.0}};
 
@@ -953,7 +953,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
             .H = Matrix<1, 1>::identity(),
             .Ts = 0.1,
         };
-        constexpr design::KalmanNoise      noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1};
+        constexpr design::KalmanNoise      noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
         constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
 
         constexpr auto one = design::state_feedback(sys, w, noise);

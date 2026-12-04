@@ -69,15 +69,15 @@ inline constexpr auto              kLqrBare = design::state_feedback(kCart, 0.01
 inline constexpr auto              kLqrBox = design::state_feedback(kCart, 0.01, kWeights, kBox);
 inline constexpr auto              kLqiBare = design::state_feedback(kCart, 0.01, kWeights, design::IntegralAction{.Q = 80.0});
 
-constexpr design::KalmanNoise<2, 1, double, 1> kWalk{.process = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
-constexpr design::DisturbanceLimits<1>         kLoad{.lower = {-0.5}, .upper = {0.5}};
-inline constexpr auto                          kOflqgBare = design::state_feedback(kCart, 0.01, kWeights, kWalk, design::InputDisturbance{});
-inline constexpr auto                          kOflqgLoad = design::state_feedback(kCart, 0.01, kWeights, kWalk, design::InputDisturbance{}, kLoad);
-inline constexpr auto                          kOfmpcBare = design::mpc<10, 3>(kCart, 0.01, {}, kWalk, design::InputDisturbance{});
-inline constexpr auto                          kOfmpcLoad = design::mpc<10, 3>(kCart, 0.01, {}, kWalk, design::InputDisturbance{}, kLoad);
-inline constexpr auto                          kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
-inline constexpr auto                          kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
-inline constexpr auto                          kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
+constexpr design::KalmanNoise<2, 1>    kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-4}}};
+constexpr design::DisturbanceLimits<1> kLoad{.lower = {-0.5}, .upper = {0.5}};
+inline constexpr auto                  kOflqgBare = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kOflqgLoad = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kOfmpcBare = design::mpc<10, 3>(kCart, 0.01, {}, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kOfmpcLoad = design::mpc<10, 3>(kCart, 0.01, {}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
+inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
+inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 
 /**
  * @brief A SISO law of a design that gives no limit: limits() reads them unbounded, set_limits takes

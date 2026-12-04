@@ -79,7 +79,7 @@ const ColVec<1> kNoInput{};
 
 // The model as a captureless lambda: the filter deduces from it, the scalar from its ColVec.
 constexpr auto                         kConstantVelocityLambda = [](const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) { return ColVec<2, float>{x[1], 0.0F}; };
-static constinit UnscentedKalmanFilter kLambdaUKF{kConstantVelocityLambda, 0.1F, {.process = Matrix<2, 2, float>::identity() * 1e-2F}};
+static constinit UnscentedKalmanFilter kLambdaUKF{kConstantVelocityLambda, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
 static_assert(std::is_same_v<decltype(kLambdaUKF), UnscentedKalmanFilter<std::remove_cvref_t<decltype(kConstantVelocityLambda)>, float>>);
 
 } // namespace
@@ -92,7 +92,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         const double       Ts = 0.1;
         const Matrix<2, 2> A{{1.0, Ts}, {0.0, 1.0}};
 
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.process = Matrix{{1e-3, 0.0}, {0.0, 1e-3}}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.Q = Matrix{{1e-3, 0.0}, {0.0, 1e-3}}}};
         const Matrix<1, 1>                              R{1e-2};
 
         ColVec x_true{0.0, 1.0}; // 1 m/s
@@ -111,7 +111,7 @@ TEST_SUITE("Unscented Kalman Filter") {
         // The UKF (no Jacobian) must land on the same measurement manifold as
         // the EKF does from the same prior (range ≈ 5).
         const ColVec                              y{5.0};
-        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.01, {.process = Matrix<2, 2>::identity() * 1e-4}, ColVec{2.5, 4.5}};
+        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-4}, ColVec{2.5, 4.5}};
         for (int k = 0; k < 50; ++k) {
             ukf.predict(kNoInput);
             REQUIRE(ukf.update(Range{}, y, 1e-4));
@@ -124,7 +124,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     }
 
     TEST_CASE("predict-only grows covariance; update shrinks it") {
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix<2, 2>::identity() * 0.1};
 
         const double p0 = ukf.covariance()(0, 0);
         ukf.predict(kNoInput);
@@ -138,7 +138,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     TEST_CASE("update returns false on singular innovation covariance") {
         // R = 0 and a constant h: the sigma points can be drawn, but the output spread is zero,
         // so Pyy = R = 0 has no Cholesky factor and the update fails closed (false).
-        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.1, {.process = Matrix<2, 2>::zeros()}};
+        UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}};
         ukf.predict(kNoInput);
         const auto x_before = ukf.state();
         CHECK_FALSE(ukf.update(Blind{}, ColVec{1.0}, 0.0));
@@ -151,7 +151,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     TEST_CASE("a semidefinite P (a state known exactly) draws sigma points; an indefinite one does not") {
         //! P0 = diag(0, 1): Cholesky refused it, predict returned before adding Q, and the filter
         //! stayed frozen at x0.
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 0.0}, {0.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 0.0}, {0.0, 1.0}}};
         for (int k = 0; k < 20; ++k) {
             ukf.predict(kNoInput);
             REQUIRE(ukf.update(Position{}, ColVec{0.5}, 1e-2));
@@ -159,19 +159,19 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK(ukf.covariance()(0, 0) > 0.0);
         CHECK(ukf.state()[0] == doctest::Approx(0.5).epsilon(0.05));
 
-        UnscentedKalmanFilter<ConstantVelocity, double> indefinite{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{-1.0, 0.0}, {0.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> indefinite{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{-1.0, 0.0}, {0.0, 1.0}}};
         CHECK_FALSE(indefinite.valid());
         indefinite.predict(kNoInput);                // changes nothing
         CHECK(indefinite.covariance()(0, 0) == 1.0); // the identity it starts from at run time
         CHECK_FALSE(indefinite.update(Position{}, ColVec{0.5}, 1e-2));
-        UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 1.0}, {1.0, 1.0}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 1.0}, {1.0, 1.0}}};
         CHECK_FALSE(coupled.valid()); // a zero variance with a nonzero covariance
         coupled.reset(ColVec<2>{}, Matrix<2, 2>::identity());
         CHECK(coupled.valid());
     }
 
     TEST_CASE("predict keeps P symmetric") {
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}};
         ukf.predict(kNoInput);
         CHECK(ukf.covariance()(0, 1) == doctest::Approx(ukf.covariance()(1, 0)).epsilon(1e-14));
     }
@@ -201,7 +201,7 @@ TEST_SUITE("Unscented Kalman Filter") {
     TEST_CASE("the default scalar is the model's") {
         static_assert(std::is_same_v<UnscentedKalmanFilter<ConstantVelocityF>, UnscentedKalmanFilter<ConstantVelocityF, float>>);
         static_assert(std::is_same_v<UnscentedKalmanFilter<ConstantVelocity>, UnscentedKalmanFilter<ConstantVelocity, double>>);
-        UnscentedKalmanFilter<ConstantVelocityF> ukf{ConstantVelocityF{}, 0.1F, {.process = Matrix<2, 2, float>::identity() * 1e-2F}};
+        UnscentedKalmanFilter<ConstantVelocityF> ukf{ConstantVelocityF{}, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
         ukf.predict({});
         CHECK(ukf.update(PositionF{}, ColVec{0.5F}, 1e-2F));
         CHECK(ukf.sample_time() == doctest::Approx(0.1));
@@ -214,8 +214,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         const Matrix<2, 2>                        Qc = Matrix<2, 2>::diagonal({1e-3, 0.2});
         const Matrix                              P0{{0.5, 0.1}, {0.1, 0.2}};
         const ColVec                              x0{0.3, -0.2};
-        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.process = Qc}, x0, P0, UnscentedParams<double>{.alpha = 1.0}};
-        ExtendedKalmanFilter<Oscillator, double>  ekf{osc, Ts, {.process = Qc}, x0, P0};
+        UnscentedKalmanFilter<Oscillator, double> ukf{osc, Ts, {.Q = Qc}, x0, P0, UnscentedParams<double>{.alpha = 1.0}};
+        ExtendedKalmanFilter<Oscillator, double>  ekf{osc, Ts, {.Q = Qc}, x0, P0};
         for (int k = 0; k < 5; ++k) {
             const ColVec u{0.7 * k};
             ukf.predict(u);
@@ -233,16 +233,16 @@ TEST_SUITE("Unscented Kalman Filter") {
 
     TEST_CASE("a Ts or a density that cannot run: not valid, and the filter changes nothing") {
         for (const double Ts : {0.0, -0.1, runtime_nan()}) {
-            UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.process = Matrix<2, 2>::identity() * 1e-2}, ColVec{1.0, 2.0}};
+            UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, Ts, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec{1.0, 2.0}};
             CHECK_FALSE(ukf.valid());
             ukf.predict(kNoInput);
             CHECK(ukf.state()[0] == 1.0);
             CHECK_FALSE(ukf.update(Position{}, ColVec{0.0}, 1e-2));
             CHECK(ukf.last_status() == UpdateStatus::refused);
         }
-        UnscentedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.process = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}};
+        UnscentedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}};
         CHECK_FALSE(indefinite_noise.valid());
-        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.process = Matrix<2, 2>::identity() * 1e-2}};
+        UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}};
         CHECK(ukf.valid());
         CHECK(ukf.update(Position{}, ColVec{0.0}, 1e-2));
         CHECK(ukf.last_status() == UpdateStatus::ok);
@@ -398,7 +398,7 @@ Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
     const ColVec<2, T>                                x0{static_cast<T>(0.4), T{0}};
     const Matrix<2, 2, T>                             P0{{static_cast<T>(0.2), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.3)}};
     const Matrix<2, 2, T>                             R2 = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-3), static_cast<T>(1e-3)});
-    UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.process = Qc}, x0, P0, params};
+    UnscentedKalmanFilter<DampedPendulum<T>, T>       ukf{DampedPendulum<T>{}, Ts, {.Q = Qc}, x0, P0, params};
     CovarianceFormUkf<DampedPendulum<double>, double> oracle{
         DampedPendulum<double>{}, static_cast<double>(Ts), Qc.template as<double>(), x0.template as<double>(), P0.template as<double>(),
         UnscentedParams<double>{static_cast<double>(params.alpha), static_cast<double>(params.beta), static_cast<double>(params.kappa)}
@@ -450,7 +450,7 @@ Tracking track_pendulum(const UnscentedParams<T>& params, double theta0 = 0.4) {
     const Matrix<2, 2, T>                       Qc = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});
     const Matrix<2, 2, T>                       P0{{static_cast<T>(0.2), static_cast<T>(0.01)}, {static_cast<T>(0.01), static_cast<T>(0.3)}};
     const ColVec<2, T>                          x0{static_cast<T>(theta0), T{0}};
-    UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.process = Qc}, x0, P0, params};
+    UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.Q = Qc}, x0, P0, params};
     CovarianceFormUkf<DampedPendulum<T>, T>     covariance_form{DampedPendulum<T>{}, static_cast<T>(0.01), Qc, x0, P0, params};
     Tracking                                    out{};
     double                                      theta = theta0 + 0.5;
@@ -542,7 +542,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
                 return ColVec<1, T>{(x[0] > static_cast<T>(1e-4)) ? runtime_nan<T>() : x[0]};
             }
         };
-        UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)}};
+        UnscentedKalmanFilter<DampedPendulum<T>, T> ukf{DampedPendulum<T>{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-2)}};
         ukf.predict(ColVec<1, T>{});
         const auto x_before = ukf.state();
         const auto S_before = ukf.covariance_factor();
@@ -562,7 +562,7 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         struct Blowup { // not finite past θ = 10⁻⁴: the sigma points of P = I reach it, those of P = 10⁻¹² I do not
             [[nodiscard]] ColVec<2> operator()(const ColVec<2>& x, const ColVec<1>& /*u*/) const { return ColVec<2>{(x[0] > 1e-4) ? runtime_nan() : x[1], 0.0}; }
         };
-        UnscentedKalmanFilter<Blowup, double> ukf{Blowup{}, 0.01, {.process = Matrix<2, 2>::identity() * 1e-6}};
+        UnscentedKalmanFilter<Blowup, double> ukf{Blowup{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-6}};
         const auto                            S_before = ukf.covariance_factor();
         ukf.predict(ColVec<1>{});
         CHECK_FALSE(ukf.valid());

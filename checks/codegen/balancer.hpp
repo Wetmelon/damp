@@ -45,12 +45,14 @@ inline constexpr damp::design::LQRWeights kWeights{.Q = damp::Matrix{{4.0, 0.0, 
 /// The wheel torque's limits.
 inline constexpr damp::design::InputLimits kTorque{.lower = {-6.0}, .upper = {6.0}};
 
-/// The filter's noise: on the two disturbance channels, on the four readings, and the disturbances' walk.
+/// The filter's noise: on the two disturbance channels, and on the four readings.
 inline constexpr damp::design::KalmanNoise kNoise{
-    .process = damp::Matrix{{0.5, 0.0}, {0.0, 2.0}},
-    .measurement = damp::Matrix{{1e-6, 0.0, 0.0, 0.0}, {0.0, 1e-4, 0.0, 0.0}, {0.0, 0.0, 1e-5, 0.0}, {0.0, 0.0, 0.0, 1e-4}},
-    .disturbance = damp::Matrix{{0.1, 0.0}, {0.0, 0.1}},
+    .Q = damp::Matrix{{0.5, 0.0}, {0.0, 2.0}},
+    .R = damp::Matrix{{1e-6, 0.0, 0.0, 0.0}, {0.0, 1e-4, 0.0, 0.0}, {0.0, 0.0, 1e-5, 0.0}, {0.0, 0.0, 0.0, 1e-4}},
 };
+
+/// The disturbances' walk, the .walk of their model.
+inline constexpr damp::Matrix kLoadWalk{{0.1, 0.0}, {0.0, 0.1}};
 
 /// A 4-vector read through a pointer, so the tick cannot fold it.
 [[nodiscard]] inline damp::ColVec<4, float> read4(const float* p) {

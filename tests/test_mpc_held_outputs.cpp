@@ -99,8 +99,8 @@ TEST_SUITE("MPC held outputs") {
         //! The load on x₂ moves the steady state: x₂ = r needs x₁ = r − w, so the first output
         //! cannot sit at r. CustomDisturbance{.outputs = {1}} holds the second at r; the QP weighs
         //! both, the first toward the target's x₁, and Ru toward the target's input, by default.
-        const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
-        const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
+        const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
+        const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = 1e-2});
         REQUIRE(art.success);
         static_assert(decltype(OFMPC{art})::NDE == 1);
         static_assert(std::is_same_v<decltype(OFMPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
@@ -268,7 +268,7 @@ TEST_SUITE("MPC held outputs") {
     }
 
     TEST_CASE("TrackedOutputs on a filtered MPC without a disturbance: the target holds the listed output") {
-        const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
+        const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::TrackedOutputs{{1}});
         REQUIRE(art.success);
         static_assert(std::is_same_v<decltype(art.target.target_r), Matrix<3, 1>>); // [x_t; u_t] per unit r on the one held output
@@ -317,10 +317,10 @@ TEST_SUITE("MPC held outputs") {
         static_assert(reference_outputs<design::InputDisturbance<>, 2> == 2);
 
         //! The designs that compile on the lags, one input and two readings: one output listed.
-        const design::KalmanNoise load{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
+        const design::KalmanNoise load{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const M                   d{kLoadOnX2};
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{1}}).target), design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
-        static_assert(std::is_same_v<decltype(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::InputDisturbance{{0}}, d).target), design::SteadyStateTargetResult<2, 1, 2, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::InputDisturbance{.outputs = {0}, .walk = 1e-2}, d).target), design::SteadyStateTargetResult<2, 1, 2, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::TrackedOutputs{{0}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 0, double>>);
         static_assert(std::is_same_v<decltype(design::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
@@ -383,10 +383,10 @@ TEST_SUITE("MPC held outputs") {
     TEST_CASE("a held output past the plant's or listed twice is refused, as a disturbance model's is") {
         CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<10, 4>(*kTwoInputs, {}, design::TrackedOutputs{{1, 1}}).status == design::DesignStatus::bad_weights); // two listed: a plant with two inputs
-        const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
+        const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), noise, design::TrackedOutputs{{3}}).status == design::DesignStatus::bad_weights);
-        const design::KalmanNoise load{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {2}}).status == design::DesignStatus::bad_weights);
+        const design::KalmanNoise load{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {2}, .walk = 1e-2}).status == design::DesignStatus::bad_weights);
         //! A refused design still deploys and holds its input.
         MPC refused{design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}})};
         CHECK_FALSE(refused.valid());
@@ -495,7 +495,7 @@ TEST_SUITE("MPC regulator") {
         //! design::mpc with a KalmanNoise and no disturbance model: the QP and the filter do not depend on the
         //! target, so they are those of the design that holds every output. Neither has a runtime:
         //! OFMPC runs with a disturbance model, whose outputs it holds at r.
-        const design::KalmanNoise noise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
+        const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                reg = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise);
         const auto                every = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{});
         REQUIRE(reg.success);

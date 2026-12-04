@@ -67,7 +67,7 @@ inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .lambda =
 inline constexpr design::LQRWeights     lqr_weights{.Q = diag(40.0, 4.0), .R = 1.0};
 inline constexpr design::IntegralAction integral{.Q = 80.0};
 /// The model's error, a density on θ̇ and ω̇, and the variance of each θ reading
-inline constexpr design::KalmanNoise estimator_noise{.process = diag(0.1, 1.0), .measurement = 1e-3};
+inline constexpr design::KalmanNoise estimator_noise{.Q = diag(0.1, 1.0), .R = 1e-3};
 
 inline constexpr auto placed = design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits); // s-plane poles, sampled at Ts
 inline constexpr auto lqr = design::state_feedback(plant, Ts, lqr_weights, motor_limits);
@@ -78,15 +78,9 @@ inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_weights, esti
  * @brief Offset-free MPC from θ: a constant torque on the axis estimated as an input disturbance
  *
  * Per second: θ at Qy = 20 and a light weight on the torque's rate, Rdu = 1e-7 (over the torque's
- * 24 N·m range), so the plan uses the motor's full torque; the disturbance may walk at 10 (N·m)²/s.
+ * 24 N·m range), so the plan uses the motor's full torque. The estimator's noise is the LQGI's; the
+ * torque walks at 10 (N·m)²/s, so it may drift √(10·1 s) ≈ 3.2 N·m in a second.
  */
-inline constexpr auto of_mpc = design::mpc<10, 4>(
-    plant,
-    Ts,
-    {.Qy = 20.0, .Rdu = 1e-7},
-    motor_limits,
-    design::KalmanNoise{.process = estimator_noise.process, .measurement = estimator_noise.measurement, .disturbance = 10.0},
-    design::InputDisturbance{}
-);
+inline constexpr auto of_mpc = design::mpc<10, 4>(plant, Ts, {.Qy = 20.0, .Rdu = 1e-7}, motor_limits, estimator_noise, design::InputDisturbance{.walk = 10.0});
 
 } // namespace damp::examples_reaction_wheel

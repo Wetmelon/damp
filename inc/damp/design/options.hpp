@@ -26,13 +26,13 @@
  * reads; the<Kind>(opts...) returns one that is there, inside an `if constexpr` that tested it.
  *
  * @code
- * using fn_options = design::detail::option_set<design::kind::KalmanNoise>; // what fn takes
+ * using fn_options = design::detail::option_set<design::kind::InputDelay>; // what fn takes
  *
  * template<typename... Opts>
  * constexpr auto fn(const Sys& sys, const Opts&... opts) {
  *     fn_options::check<Opts...>();
- *     const auto noise = design::detail::option<design::kind::KalmanNoise>(design::KalmanNoise<NX, NY>{}, opts...);
- *     // noise is the KalmanNoise given, or the fallback without one
+ *     const auto delay = design::detail::option<design::kind::InputDelay>(NoDelay{}, opts...);
+ *     // delay is the InputDelay given, or the fallback without one
  * }
  * @endcode
  */
@@ -296,7 +296,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::Handover>) {
         static_assert(option_of_kinds<Given, Kinds...>, "Handover fades an LQ law's first command after track(): an option of design::state_feedback, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "IntegralAction makes an LQ law an LQI or LQGI: an option of design::state_feedback, not of this design. An MPC holds r without offset through a disturbance model and a filter: InputDisturbance{} and KalmanNoise{...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "IntegralAction makes an LQ law an LQI or LQGI: an option of design::state_feedback, not of this design. An MPC holds r without offset through a disturbance model and a filter: InputDisturbance{.walk = ...} and KalmanNoise{.Q = ..., .R = ...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::TrackedOutputs>) {
         static_assert(option_of_kinds<Given, Kinds...>, "TrackedOutputs lists the outputs held at r: an option of design::state_feedback, mpc, steady_state_target and output_inverse, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Disturbance>) {

@@ -60,7 +60,7 @@ inline constexpr auto kLqgi = design::state_feedback(
     origin.to_state_space(),
     kTs,
     {.Q = diag(20.0, 2.0), .R = 0.25},
-    design::KalmanNoise{.process = diag(0.0, 1e-2), .measurement = 1e-6},
+    design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-6},
     design::IntegralAction{.Q = 80.0},
     design::InputLimits{.lower = {-u_max}, .upper = {u_max}}
 );

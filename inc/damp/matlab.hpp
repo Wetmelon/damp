@@ -1092,7 +1092,7 @@ template<size_t NX, size_t NW, size_t NY, typename T = double>
     const Matrix<NW, NW, T>& Q,
     const Matrix<NY, NY, T>& R
 ) {
-    return design::kalman(StateSpace<NX, 1, NY, T, NW, NY>{.A = A, .C = C, .G = G, .H = Matrix<NY, NY, T>::identity(), .Ts = T{1}}, design::KalmanNoise{.process = Q, .measurement = R});
+    return design::kalman(StateSpace<NX, 1, NY, T, NW, NY>{.A = A, .C = C, .G = G, .H = Matrix<NY, NY, T>::identity(), .Ts = T{1}}, design::KalmanNoise{.Q = Q, .R = R});
 }
 
 /**
@@ -1100,10 +1100,10 @@ template<size_t NX, size_t NW, size_t NY, typename T = double>
  *
  * Keeps MATLAB's convention: @p Rn is a continuous intensity, and the measurement variance
  * per reading is Rd = Rn/Ts (an integrate-and-dump sampler). Converts, then forwards to
- * design::kalman(sys, Ts, design::KalmanNoise{.process = Qn, .measurement = Rn/Ts}): ZOH plant, Van Loan process
+ * design::kalman(sys, Ts, design::KalmanNoise{.Q = Qn, .R = Rn/Ts}): ZOH plant, Van Loan process
  * noise. Qn enters through the plant's G and Rn through its H, on every state and reading when
  * the plant names none (design::KalmanNoise's sizes). design::kalman itself takes the per-reading
- * variance directly (see design::KalmanNoise).
+ * variance directly (see design::KalmanNoise and damp::reading_variance).
  *
  * @note Compare with MATLAB®'s [kest,L,P,M] = kalmd(sys, Qn, Rn, Ts): L (the predictor gain),
  *       P and M (the innovation gain) are on the result.
@@ -1116,7 +1116,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
     std::type_identity_t<T>                  Ts
 ) {
     const T per_reading = damp::finite_positive(Ts) ? T{1} / Ts : T{1}; // a bad Ts is refused by design::kalman
-    return design::kalman(sys, Ts, design::KalmanNoise{.process = Qn, .measurement = detail::NoiseMatrix<NY, NV, T>(Rn * per_reading)});
+    return design::kalman(sys, Ts, design::KalmanNoise{.Q = Qn, .R = detail::NoiseMatrix<NY, NV, T>(Rn * per_reading)});
 }
 
 /**

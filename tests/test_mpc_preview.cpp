@@ -197,7 +197,7 @@ TEST_SUITE("MPC reference preview") {
         constexpr double                  u_max = 40.0;
         design::InputLimits<1>            c{.lower = {0.0}, .upper = {u_max}};
         StateSpace<1, 1, 1, double, 1, 1> plant{.A = kModel->A, .B = kModel->B, .C = kModel->C, .Ts = kModel->Ts}; // process noise on the state
-        const auto                        art = design::mpc<NP, NC>(plant, w, c, design::KalmanNoise{Matrix{{0.01}}, Matrix{{0.01}}, Matrix{{0.05}}}, design::InputDisturbance{});
+        const auto                        art = design::mpc<NP, NC>(plant, w, c, design::KalmanNoise{.Q = Matrix{{0.01}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 0.05});
         REQUIRE(art.success);
         OFMPC  a{art};
         OFMPC  b{art};

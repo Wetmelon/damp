@@ -12,7 +12,7 @@
  *        UnscentedKalmanFilter): its checks and the factor of the half step the time update adds
  *        before and after the transition
  *
- * The noise is a KalmanNoise whose @c process is a density Q_c on ẋ, integrated over the step by
+ * The noise is a KalmanNoise whose @c Q is a density Q_c on ẋ, integrated over the step by
  * the trapezoidal rule, Q_d = (Ts/2)(Φ Q_c Φᵀ + Q_c): half of Q_c·Ts before the transition and
  * half after. See ExtendedKalmanFilter for the rule and its error against Van Loan's integral.
  */

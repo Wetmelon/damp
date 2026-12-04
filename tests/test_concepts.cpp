@@ -228,7 +228,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     sys.Ts = Ts;
 
     SUBCASE("KalmanFilter") {
-        const auto kd = design::kalman(sys, design::KalmanNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01});
+        const auto kd = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         REQUIRE(kd.success);
 
         KalmanFilter<2, 1, 1, double, 2, 1> fused{kd};
@@ -285,7 +285,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         tank.B = Matrix{{0.1}};
         tank.C = Matrix{{1.0}};
         tank.Ts = Ts;
-        const auto art = design::mhe<4>(tank, {.process = 1e-4, .measurement = 1e-3});
+        const auto art = design::mhe<4>(tank, {.Q = 1e-4, .R = 1e-3});
         REQUIRE(art.success);
 
         MHE est{art};
@@ -297,7 +297,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         }
 
         //! The same with a hard ceiling under the readings: the runtime sized by the design.
-        const auto bounded = design::mhe<4>(tank, {.process = 1e-4, .measurement = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .upper_ecr = {0.0}});
+        const auto bounded = design::mhe<4>(tank, {.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .upper_ecr = {0.0}});
         REQUIRE(bounded.success);
         MHE capped{bounded};
         static_assert(damp::is_same_v<decltype(capped), MHE<1, 1, 1, 4, double, 1>>);
@@ -345,8 +345,8 @@ TEST_CASE("each LQ law's basic step(r, m) and control(r) equal the feedforward f
     const Matrix<2, 2>        Q = Matrix<2, 2>::identity();
     const Matrix              R{{0.1}};
     const Matrix              Qi{{10.0}};
-    const design::KalmanNoise noise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = Matrix{{0.1}}};
-    const design::KalmanNoise load_noise{Matrix{{0.01, 0.0}, {0.0, 0.01}}, Matrix{{0.1}}, Matrix{{1.0}}};
+    const design::KalmanNoise noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}};
+    const design::KalmanNoise load_noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}};
 
     const auto      state = [](const ColVec<2>& x) { return x; };
     const auto      output = [&](const ColVec<2>& x) { return ColVec<1>{(sys.C * x)(0, 0)}; };
@@ -420,7 +420,7 @@ TEST_CASE("each LQ law's basic step(r, m) and control(r) equal the feedforward f
         check_basic_equals_full(LQGI{res}, sys, output, basic_r, full_r);
     }
     SUBCASE("OFLQG") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, load_noise, design::InputDisturbance{});
+        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, load_noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
         check_basic_equals_full(OFLQG{res}, sys, output, basic_r, full_r);
     }

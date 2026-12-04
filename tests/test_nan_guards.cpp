@@ -505,13 +505,13 @@ TEST_SUITE("NaN guards") {
             placed.sys.Ts = bad;
             CHECK_FALSE(FixedGainObserver<2, 1, 1, T>{placed}.valid());
 
-            auto filtered = design::kalman(sys, design::KalmanNoise{.process = Matrix<2, 2, T>::identity(), .measurement = static_cast<T>(0.01)});
+            auto filtered = design::kalman(sys, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)});
             REQUIRE(filtered.success);
             CHECK(KalmanFilter{filtered}.valid());
             filtered.sys.Ts = bad;
             CHECK_FALSE(KalmanFilter{filtered}.valid());
             // The model route: the same model and noise, the estimate held where it starts.
-            KalmanFilter recursive{filtered.sys, {.process = filtered.Q, .measurement = filtered.R}, ColVec<2, T>{T{1}, T{2}}};
+            KalmanFilter recursive{filtered.sys, {.Q = filtered.Q, .R = filtered.R}, ColVec<2, T>{T{1}, T{2}}};
             CHECK_FALSE(recursive.valid());
             recursive.predict(ColVec<1, T>{T{1}});
             CHECK_FALSE(recursive.update(ColVec<1, T>{T{0}}));
@@ -650,7 +650,7 @@ TEST_SUITE("NaN guards") {
         struct First {
             [[nodiscard]] ColVec<1, T> operator()(const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) const { return ColVec<1, T>{x[0]}; }
         };
-        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+        UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
         ukf.predict({});
         CHECK(ukf.valid());
         CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
@@ -673,12 +673,12 @@ TEST_SUITE("NaN guards") {
         StateSpace<2, 1, 1, T> plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
         const T                ts{static_cast<T>(0.01)};
         REQUIRE(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).success);
-        REQUIRE(design::kalman(plant, ts, design::KalmanNoise{.process = Matrix<2, 2, T>::identity(), .measurement = static_cast<T>(0.01)}).success);
+        REQUIRE(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).success);
         REQUIRE(design::state_feedback(plant, ts, design::LQRWeights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).success);
         plant.Ts = runtime_nan<T>();
         CHECK(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega = T{2}}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::kalman(plant, ts, design::KalmanNoise{.process = Matrix<2, 2, T>::identity(), .measurement = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant, ts, design::LQRWeights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
         CHECK_FALSE(discretize(plant, ts, InputDelay{static_cast<T>(0.005)}).success);
     }
@@ -962,7 +962,7 @@ TEST_SUITE("NaN guards") {
         for (int which = 0; which < 2; ++which) {
             UnscentedParams<T> p{};
             (which == 0 ? p.alpha : p.beta) = runtime_nan<T>();
-            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.process = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
+            UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
             ukf.predict({});
             CHECK(ukf.valid());
             CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
@@ -1080,13 +1080,13 @@ TEST_SUITE("NaN guards") {
     TEST_CASE_TEMPLATE("set_limits on the LQ laws and the MPC refuses a non-finite limit and changes nothing", T, float, double) {
         constexpr StateSpace     plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
         const auto               weights = design::LQRWeights<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-        const auto               noise = design::KalmanNoise<2, 1, double, 1>{.process = Matrix<2, 2>::identity() * 1e-3, .measurement = Matrix{{1e-4}}, .disturbance = Matrix{{1.0}}};
+        const auto               noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
         const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
-        const auto               oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{});
+        const auto               oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
         design::MPCWeights<1, 1> mpc_weights{};
         mpc_weights.Rdu = 0.05;
         const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
-        const auto ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{});
+        const auto ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(lqi.success);
         REQUIRE(oflqg.success);
         REQUIRE(mpc.success);

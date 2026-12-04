@@ -95,8 +95,8 @@ struct ModelPlant {
 constexpr design::LQRWeights<1, 1> kLq{.Q = 1.0, .R = 0.02};
 constexpr design::LQRWeights<2, 1> kLqModel{.Q = {{1.0, 0.0}, {0.0, 0.0}}, .R = 0.02};
 
-/// The offset-free designs' noise per step: model error on the block, the reading, the heat loss's walk.
-constexpr design::KalmanNoise<1, 1, double, 1> kNoise{.process = 0.02, .measurement = 0.01, .disturbance = 0.1};
+/// The offset-free designs' noise per step: model error on the block, the reading. The heat loss's walk is its model's.
+constexpr design::KalmanNoise<1, 1> kNoise{.Q = 0.02, .R = 0.01};
 
 /// The scalar DARE's gain in closed form: P = q + φ²P − (φγP)²/(r + γ²P) is γ²P² + (r(1 − φ²) − qγ²)P − qr = 0, K₀ = φγP/(r + γ²P).
 double scalar_lqr_gain(double phi, double gam, double q, double r) {
@@ -271,7 +271,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         // The delay state is a command already sent: no noise reaches it, so the filter's gain on it
         // is zero and predict loads it with the input the plant received.
         constexpr auto model = *discretize(heater_block(), kTs, InputDelay{kFrac});
-        constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.process = 0.02, .measurement = 0.01});
+        constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.Q = 0.02, .R = 0.01});
         static_assert(res.success);
         CHECK(damp::abs(res.observer.M(1, 0)) <= 1e-12 * damp::abs(res.observer.M(0, 0)));
 
@@ -299,7 +299,7 @@ TEST_SUITE("Input delay: a model of the plant") {
     TEST_CASE("offset-free LQG and MPC on the model hold the true delayed plant at r under a load; the delay-blind designs overshoot") {
         constexpr design::MPCWeights<1, 1> w{.Rdu = 10.0}; // per step: Qy = 1
         constexpr design::InputLimits<1>   c{.lower = {0.0}, .upper = {40.0}};
-        constexpr design::InputDisturbance load{};
+        constexpr design::InputDisturbance load{.walk = 0.1}; // the heat loss's walk, per step
         const auto                         lqg_blind = design::state_feedback(*kPlain, kLq, kNoise, load);
         const auto                         mpc_blind = design::mpc<30, 4>(*kPlain, w, c, kNoise, load);
         REQUIRE(lqg_blind.success);
@@ -334,15 +334,15 @@ TEST_SUITE("Input delay: a model of the plant") {
     }
 
     TEST_CASE("offset-free LQG from a continuous plant: the Van Loan noise of the disturbance augment, the measurement variance as given") {
-        constexpr double                               q = 0.01;  // process density on the block temperature
-        constexpr double                               qd = 0.05; // the heat loss's random walk, a density
-        constexpr design::KalmanNoise<1, 1, double, 1> noise{.process = q, .measurement = 0.01, .disturbance = qd};
-        constexpr double                               a = kA;
-        constexpr double                               b = kB;
+        constexpr double                    q = 0.01;  // process density on the block temperature
+        constexpr double                    qd = 0.05; // the heat loss's random walk, a density
+        constexpr design::KalmanNoise<1, 1> noise{.Q = q, .R = 0.01};
+        constexpr double                    a = kA;
+        constexpr double                    b = kB;
 
         // the regulator is lqr(plant, Ts, w), and the noise the closed form of
         // ∫ e^{Aη} Qc e^{Aᵀη} dη on the input-disturbance augment [a b; 0 0]
-        const auto res = design::state_feedback(heater_block(), kTs, kLq, noise, design::InputDisturbance{});
+        const auto res = design::state_feedback(heater_block(), kTs, kLq, noise, design::InputDisturbance{.walk = qd});
         REQUIRE(res.success);
         CHECK(within_ulps(res.K, design::state_feedback(heater_block(), kTs, kLq).K, 64.0)); // two instantiations of one design: to rounding
         const double e1 = std::exp(a * kTs) - 1.0;
@@ -357,7 +357,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
-        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, {}, noise, design::InputDisturbance{});
+        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, {}, noise, design::InputDisturbance{.walk = qd});
         REQUIRE(ofmpc.success);
         CHECK(within_ulps(ofmpc.observer.Q, res.observer.Q, 64.0));
         CHECK(ofmpc.observer.R(0, 0) == 0.01);
@@ -398,7 +398,7 @@ struct Recorded {
 TEST_SUITE("back_calculate: the applied input through the law's own last command") {
     // Commands recorded from the AppliedInput step, step(…, {.u = u_sat, .u_ff = u_ff}), which
     // back_calculate(u_sat, u_ff) at the end of each tick replaces.
-    const design::KalmanNoise<2, 1> kNoiseSpring{.process = kQn, .measurement = kRn};
+    const design::KalmanNoise<2, 1> kNoiseSpring{.Q = kQn, .R = kRn};
 
     TEST_CASE("LQGI with a clamp; without back_calculate the step predicts with the last command") {
         constexpr double clamped[] = {33.210771066535429, 21.698602436461023, 0.30528446320147395, -24.341242954954595, -4.0558405401675799, 67.446982029701559, 40.217762773741939};

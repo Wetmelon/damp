@@ -66,8 +66,8 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w) {
 
 constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix<2, 2>::identity(), .R = {1.0}};
 
-constexpr design::KalmanNoise kNoise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6};
-constexpr design::KalmanNoise kLoadNoise{.process = Matrix<2, 2>::identity() * 1e-4, .measurement = Matrix<2, 2>::identity() * 1e-6, .disturbance = 1e-2};
+constexpr design::KalmanNoise kNoise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
+constexpr double              kLoadWalk = 1e-2; ///< The estimated load's walk, per step
 
 /// Both outputs weighed, the second the more; Ru damps the input.
 constexpr design::MPCWeights<1, 2> both_weighed() {
@@ -252,9 +252,9 @@ TEST_SUITE("MeasuredDisturbance") {
     }
 
     TEST_CASE("an OFLQG with a measured and an estimated disturbance: d̂ settles at the unmeasured part only") {
-        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}};
-        const auto                      md = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
-        const auto                      plain = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm);
+        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
+        const auto                      md = design::state_feedback(kNoisyLags, kWeights, kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
+        const auto                      plain = design::state_feedback(kNoisyLags, kWeights, kNoise, dm);
         REQUIRE(md.success);
         REQUIRE(plain.success);
         //! The target is under [d̂; d]: the estimated column the OFLQG's own, the measured one the same channel's.
@@ -282,8 +282,8 @@ TEST_SUITE("MeasuredDisturbance") {
     }
 
     TEST_CASE("an MPC with a KalmanNoise and a measured d, refused before, settles where the measured-state MPC does") {
-        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}};
-        const auto                      of = design::mpc<20, 5>(kNoisyLags, both_weighed(), kLoadNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
+        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
+        const auto                      of = design::mpc<20, 5>(kNoisyLags, both_weighed(), kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
         const auto                      ms = design::mpc<20, 5>(*kLags, both_weighed(), design::MeasuredDisturbance{kLoadOnX2}, design::TrackedOutputs{{1}});
         REQUIRE(of.success);
         REQUIRE(ms.success);
@@ -372,9 +372,9 @@ TEST_SUITE("MeasuredDisturbance") {
         }
 
         //! The OFLQG and the OFMPC the same way.
-        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}};
-        const auto                      of = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
-        const auto                      ofm = design::mpc<10, 4>(kNoisyLags, both_weighed(), kLoadNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
+        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
+        const auto                      of = design::state_feedback(kNoisyLags, kWeights, kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
+        const auto                      ofm = design::mpc<10, 4>(kNoisyLags, both_weighed(), kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
         REQUIRE(of.success);
         REQUIRE(ofm.success);
         OFLQG     a{of};
@@ -401,9 +401,9 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("to_ss is the law at d = 0, its filter on the plant's inputs: the block of the design without it") {
         const auto                      lqg = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto                      lqg_plain = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}});
-        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}};
-        const auto                      of = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
-        const auto                      of_plain = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm);
+        const design::CustomDisturbance dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
+        const auto                      of = design::state_feedback(kNoisyLags, kWeights, kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
+        const auto                      of_plain = design::state_feedback(kNoisyLags, kWeights, kNoise, dm);
         const auto                      lqgi = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = 10.0, .outputs = {1}}, design::MeasuredDisturbance{kLoadOnX2});
         const auto                      lqgi_plain = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = 10.0, .outputs = {1}});
         REQUIRE((lqg.success && of.success && lqgi.success));
@@ -466,7 +466,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(kf.sys.B(1, 1) == kLoadOnX2(1, 0));
         CHECK(kf.sys.D(0, 1) == 0.0);
         //! With a disturbance model: d's rows of the measured column are zero, d̂ does not move with d.
-        const auto both = design::kalman(kNoisyLags, kLoadNoise, design::InputDisturbance{}, design::MeasuredDisturbance{kLoadOnX2});
+        const auto both = design::kalman(kNoisyLags, kNoise, design::InputDisturbance{.walk = kLoadWalk}, design::MeasuredDisturbance{kLoadOnX2});
         REQUIRE(both.success);
         static_assert(std::is_same_v<decltype(both.sys.B), Matrix<3, 2>>);
         CHECK(both.sys.B(2, 1) == 0.0);
@@ -479,14 +479,14 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(design::state_feedback(*kLags, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
         CHECK(design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
         CHECK(design::kalman(kNoisyLags, kNoise, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
-        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), kLoadNoise, design::InputDisturbance{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
+        CHECK(design::mpc<10, 4>(kNoisyLags, both_weighed(), kNoise, design::InputDisturbance{.outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
         CHECK(design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{1}}, design::MeasuredDisturbance{bad}).status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE("Law<kRes, T>::Tunable of a constexpr design with a measured disturbance runs on its constants as the runtime does") {
-        static constexpr auto kOflqg = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}}, design::MeasuredDisturbance{kLoadOnX2});
+        static constexpr auto kOflqg = design::state_feedback(kNoisyLags, kWeights, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{kLoadOnX2});
         static constexpr auto kLqr = design::state_feedback(kSecond, kWeights, design::MeasuredDisturbance{kLoadOnX2});
-        static constexpr auto kOfmpc = design::mpc<6, 2>(kNoisyLags, both_weighed(), kLoadNoise, design::InputDisturbance{{1}}, design::MeasuredDisturbance{kLoadOnX2});
+        static constexpr auto kOfmpc = design::mpc<6, 2>(kNoisyLags, both_weighed(), kNoise, design::InputDisturbance{.outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{kLoadOnX2});
         static_assert(kOflqg.success && kLqr.success && kOfmpc.success);
         Law<kOfmpc, float>::Tunable f;
         OFMPC                       g{kOfmpc.as<float>()};
@@ -513,10 +513,10 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto lqg = design::state_feedback(kNoisyLags, kWeights, kNoise);
         const auto lqgt = design::state_feedback(kNoisyLags, kWeights, kNoise, design::TrackedOutputs{{1}});
         const auto lqgi = design::state_feedback(kNoisyLags, kWeights, kNoise, design::IntegralAction{.Q = Matrix<2, 2>::identity()});
-        const auto oflqg = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
+        const auto oflqg = design::state_feedback(kNoisyLags, kWeights, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk});
         const auto mpc = design::mpc<10, 4>(*kLags, {}, design::TrackedOutputs{{1}});
         const auto mpcm = design::mpc<10, 4>(*kLags, {}, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
-        const auto ofmpc = design::mpc<10, 4>(kNoisyLags, {}, kLoadNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
+        const auto ofmpc = design::mpc<10, 4>(kNoisyLags, {}, kNoise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk});
         static_assert(std::is_same_v<decltype(lqr), const design::StateFeedbackResult<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQR{lqr}), LQR<2, 1, double>>);
         static_assert(std::is_same_v<decltype(LQG{lqg}), LQG<2, 1, 2, double, FixedGainObserver<2, 1, 2, double>>>); // no input column for d
@@ -589,11 +589,11 @@ TEST_SUITE("MeasuredDisturbance") {
     }
 
     TEST_CASE("with a disturbance model, steady_state_target is under [d̂; d], the OFLQG's and the OFMPC's target") {
-        const design::CustomDisturbance   dm{.Bd = kLoadOnX2, .outputs = {1}};
+        const design::CustomDisturbance   dm{.Bd = kLoadOnX2, .outputs = {1}, .walk = kLoadWalk};
         const design::MeasuredDisturbance load{kLoadOnX2};
         const auto                        tg = design::steady_state_target(kNoisyLags, dm, load);
-        const auto                        of = design::state_feedback(kNoisyLags, kWeights, kLoadNoise, dm, load);
-        const auto                        ofm = design::mpc<20, 5>(kNoisyLags, both_weighed(), kLoadNoise, dm, load);
+        const auto                        of = design::state_feedback(kNoisyLags, kWeights, kNoise, dm, load);
+        const auto                        ofm = design::mpc<20, 5>(kNoisyLags, both_weighed(), kNoise, dm, load);
         REQUIRE(tg.success);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
@@ -641,10 +641,10 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(tg.target_d(3, 0) == doctest::Approx(tg.target_d(4, 0)).epsilon(1e-12));
 
         //! With an input disturbance estimated beside it, holding the same output: the OFLQG's and the OFMPC's.
-        const design::InputDisturbance dm{{1}};
+        const design::InputDisturbance dm{.outputs = {1}, .walk = kLoadWalk};
         const auto                     dm_tg = design::steady_state_target(kLagsC, kTs, dm, load, late);
-        const auto                     of = design::state_feedback(kLagsC, kTs, kWeights, kLoadNoise, dm, load, late);
-        const auto                     ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kLoadNoise, dm, load, late);
+        const auto                     of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, dm, load, late);
+        const auto                     ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kNoise, dm, load, late);
         REQUIRE(dm_tg.success);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
@@ -671,11 +671,11 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(tg.target_d(3, 0) == doctest::Approx(tg.target_d(1, 0)).epsilon(1e-12));
 
         //! Both delays, and an input disturbance estimated beside d.
-        const design::InputDisturbance dm{{1}};
+        const design::InputDisturbance dm{.outputs = {1}, .walk = kLoadWalk};
         const InputDelay<1>            in{0.05};
         const auto                     dm_tg = design::steady_state_target(kLagsC, kTs, dm, load, in, reading);
-        const auto                     of = design::state_feedback(kLagsC, kTs, kWeights, kLoadNoise, dm, load, in, reading);
-        const auto                     ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kLoadNoise, dm, load, in, reading);
+        const auto                     of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, dm, load, in, reading);
+        const auto                     ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kNoise, dm, load, in, reading);
         REQUIRE(dm_tg.success);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
@@ -685,7 +685,7 @@ TEST_SUITE("MeasuredDisturbance") {
     }
 
     TEST_CASE("steady_state_target takes a law's whole pack: what does not move the target is ignored, the law's target the same") {
-        const design::InputDisturbance    dm{{1}};
+        const design::InputDisturbance    dm{.outputs = {1}, .walk = kLoadWalk};
         const design::MeasuredDisturbance load{kLoadOnX2C};
         const InputDelay<1>               late{0.05};
         const OutputDelay<1>              reading{0.04};
@@ -697,8 +697,8 @@ TEST_SUITE("MeasuredDisturbance") {
         //! An OFLQG's pack: its filter, its limits, a demand limit and a handover beside the target's options.
         const DemandLimit      demand{.state = 1, .outer = {0}, .lower = -1.0, .upper = 1.0};
         const design::Handover fade{.fade_time = 0.2};
-        const auto             of_tg = design::steady_state_target(kLagsC, kTs, kLoadNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
-        const auto             of = design::state_feedback(kLagsC, kTs, kWeights, kLoadNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        const auto             of_tg = design::steady_state_target(kLagsC, kTs, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        const auto             of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
         REQUIRE(of_tg.success);
         REQUIRE(of.success);
         static_assert(std::is_same_v<decltype(of_tg), decltype(own)>);
@@ -708,8 +708,8 @@ TEST_SUITE("MeasuredDisturbance") {
         //! An OFMPC's: its filter, its limits on u, Δu, an output and a state, its terminal cost and its QP budget.
         const design::OutputLimits y_lim{.outputs = {1}, .lower = {-3.0}, .upper = {3.0}};
         const design::StateLimits  x_lim{.states = {0}, .lower = {-5.0}, .upper = {5.0}};
-        const auto                 ofm_tg = design::steady_state_target(kLagsC, kTs, design::QPIterations{60}, kLoadNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
-        const auto                 ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), design::QPIterations{60}, kLoadNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
+        const auto                 ofm_tg = design::steady_state_target(kLagsC, kTs, design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
+        const auto                 ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), design::QPIterations{60}, kNoise, dm, u_lim, du_lim, y_lim, x_lim, design::DareCost{}, load, late, reading);
         REQUIRE(ofm_tg.success);
         REQUIRE(ofm.success);
         static_assert(std::is_same_v<decltype(ofm_tg), decltype(own)>);

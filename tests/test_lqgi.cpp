@@ -57,7 +57,7 @@ TEST_SUITE("LQGI") {
         constexpr Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         constexpr Matrix R_kf{{0.1}};
 
-        constexpr auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, kIntegral);
+        constexpr auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         static_assert(result.success);
         static_assert(result.observer.success);
 
@@ -72,7 +72,7 @@ TEST_SUITE("LQGI") {
         const Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         const Matrix R_kf{{0.1}};
 
-        const auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, kIntegral);
+        const auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         REQUIRE(result.success);
 
         auto controller = LQGI{result}; // exercises kf(result.observer)
@@ -101,7 +101,7 @@ TEST_SUITE("LQGI") {
 
     TEST_CASE("runtime LQGI tracks via the controller's own integrator (update, control(r, x_ref, u_ref), predict)") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}, kIntegral);
+        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         REQUIRE(result.success);
 
         auto         controller = LQGI{result};
@@ -124,7 +124,7 @@ TEST_SUITE("LQGI") {
     TEST_CASE("LQGIResult::to_ss compensator tracks a reference") {
         // Validates the [r; y] -> u realization (steady-state L) by closing the loop.
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}, kIntegral);
+        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         REQUIRE(result.success);
 
         const auto ss = result.to_ss();            // [x̂⁻; xi; u_prev], in [r; y], out u
@@ -157,7 +157,7 @@ TEST_SUITE("LQGI") {
 
     TEST_CASE("LQGIResult::as<float>() preserves the design") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}, kIntegral);
+        const auto result = design::state_feedback(sys, kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         REQUIRE(result.success);
 
         const auto rf = result.as<float>();
@@ -174,7 +174,7 @@ TEST_SUITE("LQGI") {
         };
         const Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         const Matrix R_kf{{0.1, 0.0}, {0.0, 0.1}};
-        const auto   res = design::state_feedback(sys2, kW, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {0}});
+        const auto   res = design::state_feedback(sys2, kW, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {0}});
         REQUIRE(res.success);
         const auto lqi_only = design::state_feedback(sys2, kW, design::IntegralAction{.Q = kIntegral.Q, .outputs = {0}});
         CHECK(res.K(0, 2) == doctest::Approx(lqi_only.K(0, 2)));
@@ -198,13 +198,13 @@ TEST_SUITE("LQGI") {
         }
         CHECK(xp[0] == doctest::Approx(1.0).epsilon(0.02));
 
-        const auto bad = design::state_feedback(sys2, kW, design::KalmanNoise{.process = Q_kf, .measurement = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {5}});
+        const auto bad = design::state_feedback(sys2, kW, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, design::IntegralAction{.Q = kIntegral.Q, .outputs = {5}});
         CHECK_FALSE(bad.success);
         CHECK(bad.status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE("predict holds the integrator against the clamp") {
-        const auto result = design::state_feedback(make_plant(), kW, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}, kIntegral);
+        const auto result = design::state_feedback(make_plant(), kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         REQUIRE(result.success);
         const auto   sys = make_plant();
         const double u_max = 0.2;
@@ -238,7 +238,7 @@ TEST_SUITE("LQGI") {
     }
 
     TEST_CASE("LQGI deduces sizes and scalar from its design") {
-        static constexpr auto res = design::state_feedback(make_plant(), kW, design::KalmanNoise{.process = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .measurement = 0.1}, kIntegral);
+        static constexpr auto res = design::state_feedback(make_plant(), kW, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1}, kIntegral);
         static constinit LQGI law{res.as<float>()}; // sizes and scalar deduced from the result
         static_assert(std::is_same_v<decltype(law), LQGI<2, 1, 1, 1, float, FixedGainObserver<2, 1, 1, float>>>);
         // A double design does not narrow to the float default.
@@ -251,12 +251,12 @@ TEST_SUITE("LQGI status") {
     TEST_CASE("a continuous plant is refused by both halves") {
         auto continuous = make_plant();
         continuous.Ts = 0.0;
-        const auto refused = design::state_feedback(continuous, kW, design::KalmanNoise<2, 1>{}, kIntegral);
+        const auto refused = design::state_feedback(continuous, kW, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, kIntegral);
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
         CHECK(refused.observer.status == design::DesignStatus::invalid_sample_time);
 
-        constexpr auto ok = design::state_feedback(make_plant(), kW, design::KalmanNoise<2, 1>{}, kIntegral);
+        constexpr auto ok = design::state_feedback(make_plant(), kW, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, kIntegral);
         static_assert(ok.success && ok.status == design::DesignStatus::ok && ok.Ts == 0.1);
         CHECK(ok.as<float>().status == design::DesignStatus::ok);
     }
@@ -275,7 +275,7 @@ constexpr StateSpace<2, 1, 1, double, 1, 1> make_continuous_plant() {
 }
 constexpr design::LQRWeights<2, 1>  kContinuousWeights{.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = 1.0};
 constexpr design::IntegralAction    kContinuousIntegral{.Q = 100.0};
-constexpr design::KalmanNoise<1, 1> kNoise{.process = 0.5, .measurement = 1e-4}; // density; per-reading variance
+constexpr design::KalmanNoise<1, 1> kNoise{.Q = 0.5, .R = 1e-4}; // density; per-reading variance
 constexpr double                    kTs = 1e-3;
 } // namespace
 
@@ -286,10 +286,10 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         static_assert(res.integral.step == kTs);
         static_assert(res.K == design::state_feedback(make_continuous_plant(), kTs, kContinuousWeights, kContinuousIntegral).K);
         static_assert(res.observer.M == design::kalman(make_continuous_plant(), kTs, kNoise).M);
-        static_assert(res.observer.R == kNoise.measurement);
+        static_assert(res.observer.R == kNoise.R);
 
         //! Braced aggregates deduce at the call, and the index form matches.
-        const auto braced = design::state_feedback(make_continuous_plant(), kTs, {.Q = kContinuousWeights.Q, .R = kContinuousWeights.R}, design::KalmanNoise{.process = kNoise.process, .measurement = kNoise.measurement}, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {0}});
+        const auto braced = design::state_feedback(make_continuous_plant(), kTs, {.Q = kContinuousWeights.Q, .R = kContinuousWeights.R}, design::KalmanNoise{.Q = kNoise.Q, .R = kNoise.R}, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {0}});
         REQUIRE(braced.success);
         for (size_t j = 0; j < 3; ++j) {
             CHECK(braced.K(0, j) == doctest::Approx(res.K(0, j)).epsilon(1e-9)); // run time vs constant-evaluated
@@ -364,7 +364,7 @@ TEST_SUITE("LQGI on a plant with feedthrough") {
             pc.Ts = 0.0;
             const auto                   w = design::LQRWeights<1, 1>{.Q = 1.0, .R = 1.0};
             const design::IntegralAction ia{.Q = 10.0};
-            const auto                   n = design::KalmanNoise<1, 1, double>{.process = 1.0, .measurement = 0.01};
+            const auto                   n = design::KalmanNoise<1, 1, double>{.Q = 1.0, .R = 0.01};
             for (const bool sampled : {false, true}) {
                 const auto res = sampled ? design::state_feedback(pc, 0.1, w, n, ia) : design::state_feedback(pd, w, n, ia);
                 REQUIRE(res.success);

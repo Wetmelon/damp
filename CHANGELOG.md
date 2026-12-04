@@ -13,10 +13,12 @@ and [known limitations](docs/known_limitations.md)).
 
 - A named `LQRWeights` takes a scalar for a 1 × 1 weight as the same braces do inline, `LQRWeights{.Q = Q, .R = 0.5}`, inside a template on clang too, and so does `MeasuredDisturbance{.Bd = 0.5}`. The lists take one pair of braces as `Poles` does, `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}`, and `{{…}}` still works ([#258](https://github.com/Wetmelon/damp/issues/258)).
 - `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
+- `damp::reading_variance(asd, B)`: a reading's variance for `KalmanNoise::R` from a datasheet's noise density and the noise bandwidth of the sensor's filter.
 - A test runs `design::linearize` at compile time into an LQG and its `Law`, the examples' path for a nonlinear plant, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
 
 ### Changed
 
+- Breaking: `KalmanNoise` is `{.Q, .R}`, both required, and a disturbance model carries d's random walk as `.walk` (`InputDisturbance{.walk = q}`), so one noise serves a design with or without a disturbance model; the concept `DisturbanceSpec` is `DisturbanceModel`.
 - `PIDController`'s `integral()`, `set_integral()` and `derivative()` are `i_term()`, `set_i_term()` and `d_term()`: they return the I and D terms in u's units, not ∫e or de/dt.
 - The LQ, PID and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3. `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
 - The heater LQG's SIL writes `heater_lqg.html`: the temperature over the setpoint, and the power with the law's disturbance estimate under the fan, as the MPC heater's does.

@@ -43,7 +43,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> make_plant() {
 TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     TEST_CASE("design succeeds") {
         constexpr auto sys = make_plant();
-        constexpr auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{Matrix{{0.01, 0.0}, {0.0, 0.01}}, Matrix{{0.1}}, Matrix{{1.0}}}, design::InputDisturbance{});
+        constexpr auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
         static_assert(result.success);
         static_assert(result.status == design::DesignStatus::ok);
         static_assert(result.Ts == 0.1 && result.observer.sys.Ts == 0.1); // the plant's, both halves
@@ -62,23 +62,23 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
         auto                               continuous = make_plant();
         continuous.Ts = 0.0;
-        const auto refused = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
+        const auto refused = design::state_feedback(continuous, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1, double, 1>{}, design::CustomDisturbance{.Bd = continuous.B});
+        const auto refused_model = design::state_feedback(continuous, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::CustomDisturbance{.Bd = continuous.B, .walk = 1.0});
         CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
         //! The sample-time form takes the continuous plant only: a discrete one would be discretized twice.
         constexpr StateSpace<2, 1, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        constexpr auto                sampled = design::state_feedback(di, 0.1, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{});
+        constexpr auto                sampled = design::state_feedback(di, 0.1, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
         static_assert(sampled.success && sampled.Ts == 0.1);
-        CHECK(design::state_feedback(*discretize(di, 0.1), 0.1, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(di, 0.0, w, design::KalmanNoise<2, 1, double, 1>{}, design::InputDisturbance{}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::state_feedback(*discretize(di, 0.1), 0.1, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::state_feedback(di, 0.0, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("tracks a setpoint under a constant input load") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.05}}, Matrix{{1.0}}}, design::InputDisturbance{});
+        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
 
         auto         ctrl = OFLQG{result};
@@ -95,7 +95,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     }
 
     TEST_CASE("as<float> preserves success") {
-        constexpr auto result = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{Matrix{{0.01, 0.0}, {0.0, 0.01}}, Matrix{{0.1}}, Matrix{{1.0}}}, design::InputDisturbance{});
+        constexpr auto result = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
         constexpr auto f = result.as<float>();
         static_assert(f.success);
         CHECK(f.success);
@@ -131,13 +131,13 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         sys.B = disc->B.template block<4, 1>(0, 0);
         sys.Ts = Ts;
 
-        design::CustomDisturbance<4, 3, 1, 1> model{.outputs = {1}}; // hold the load position, output 1
+        design::CustomDisturbance<4, 3, 1, 1, double, 1> model{.outputs = {1}, .walk = 1.0}; // hold the load position, output 1
         model.Bd = disc->B.template block<4, 1>(0, 1);
         model.Cd(2, 0) = 1.0 / m;
 
         Matrix<4, 4> Q = Matrix<4, 4>::identity();
         Q(2, 2) = 1.0e4;
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}, Matrix{{1.0}}}, model);
+        const auto res = design::state_feedback(sys, {.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}}, model);
         REQUIRE(res.success);
 
         OFLQG        ctrl{res};
@@ -157,7 +157,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         // Same design, same plant and load: step({}, x*, u*, y) with x* = [1, 0], u* = 0 must
         // produce exactly the inputs step(r = 1, {}, {}, y) does (re-anchoring makes the two filters equal).
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.05}}, Matrix{{1.0}}}, design::InputDisturbance{});
+        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
         OFLQG     setpoint{result};
         OFLQG     tracking{result};
@@ -176,7 +176,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
 
     TEST_CASE("tracks a moving reference under a constant load") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.01}}, Matrix{{1.0}}}, design::InputDisturbance{});
+        const auto result = design::state_feedback(sys, {.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
         OFLQG        ctrl{result};
         ColVec<2>    x{};
@@ -209,8 +209,8 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         };
         const auto result = design::state_feedback(
             sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
-            design::KalmanNoise{Matrix{{0.05, 0.0}, {0.0, 0.05}}, Matrix{{0.05}}, Matrix{{1.0}}},
-            design::CustomDisturbance{.Bd = sys.B} // the load at the input; the sensor reads the command alone
+            design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}},
+            design::CustomDisturbance{.Bd = sys.B, .walk = 1.0} // the load at the input; the sensor reads the command alone
         );
         REQUIRE(result.success);
 
@@ -235,9 +235,9 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             const StateSpace<2, 1, 1, double, 2, 1> sys{
                 Matrix{{0.9, 0.1}, {0.0, 0.8}}, Matrix{{0.0}, {0.2}}, Matrix{{1.0, 0.0}}, Matrix<1, 1>{{D}}, Matrix<2, 2>::identity(), Matrix<1, 1>::identity(), 0.01
             };
-            const design::KalmanNoise<2, 1, double, 1> noise{.process = Matrix<2, 2>::identity() * 0.01, .measurement = 0.01, .disturbance = 0.01};
-            const design::LQRWeights<2, 1>             w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
-            const auto                                 result = design::state_feedback(sys, w, noise, spec);
+            const design::KalmanNoise<2, 1> noise{.Q = Matrix<2, 2>::identity() * 0.01, .R = 0.01};
+            const design::LQRWeights<2, 1>  w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
+            const auto                      result = design::state_feedback(sys, w, noise, spec);
             REQUIRE(result.success);
             OFLQG        law{result};
             ColVec<2>    x{};
@@ -253,9 +253,9 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             CHECK(law.disturbance_estimate()(0) == doctest::Approx(d).epsilon(1e-4));
             return y;
         };
-        CHECK(run(0.0, design::OutputDisturbance{}, true) == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(run(0.5, design::OutputDisturbance{}, true) == doctest::Approx(1.0).epsilon(1e-6));
-        CHECK(run(0.5, design::InputDisturbance{}, false) == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(run(0.0, design::OutputDisturbance{.walk = 0.01}, true) == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(run(0.5, design::OutputDisturbance{.walk = 0.01}, true) == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(run(0.5, design::InputDisturbance{.walk = 0.01}, false) == doctest::Approx(1.0).epsilon(1e-6));
     }
 }
 
@@ -264,13 +264,13 @@ TEST_CASE("lqg, lqgi and oflqg read a plant with no noise inputs as noise on eve
     constexpr StateSpace bare{.A = full.A, .B = full.B, .C = full.C, .Ts = full.Ts};
     static_assert(damp::is_same_v<decltype(bare), const StateSpace<2, 1, 1>>);
 
-    constexpr design::LQRWeights<2, 1>             lq{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-    constexpr design::IntegralAction               integral{.Q = 1.0}; // with lq, the LQGI's cost
-    constexpr design::KalmanNoise<2, 1>            noise{.process = diag(0.01, 0.01), .measurement = 0.1};
-    constexpr design::KalmanNoise<2, 1, double, 1> noise_d{.process = diag(0.01, 0.01), .measurement = 0.1, .disturbance = 1.0};
+    constexpr design::LQRWeights<2, 1>  lq{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+    constexpr design::IntegralAction    integral{.Q = 1.0}; // with lq, the LQGI's cost
+    constexpr design::KalmanNoise<2, 1> noise{.Q = diag(0.01, 0.01), .R = 0.1};
+    constexpr design::KalmanNoise<2, 1> noise_d{.Q = diag(0.01, 0.01), .R = 0.1};
 
-    constexpr auto by_bare = design::state_feedback(bare, lq, noise_d, design::InputDisturbance{});
-    constexpr auto by_full = design::state_feedback(full, lq, noise_d, design::InputDisturbance{});
+    constexpr auto by_bare = design::state_feedback(bare, lq, noise_d, design::InputDisturbance{.walk = 1.0});
+    constexpr auto by_full = design::state_feedback(full, lq, noise_d, design::InputDisturbance{.walk = 1.0});
     static_assert(by_bare.success);
     CHECK(by_bare.K == by_full.K);
     CHECK(by_bare.observer.M == by_full.observer.M);
@@ -285,6 +285,6 @@ TEST_CASE("lqg, lqgi and oflqg read a plant with no noise inputs as noise on eve
 
     //! From the continuous plant with a delay, the noise braced at the call.
     constexpr StateSpace plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-    constexpr auto       delayed = design::state_feedback(plant, 0.1, lq, design::KalmanNoise{.process = diag(0.01, 0.01), .measurement = 0.1, .disturbance = 1.0}, design::InputDisturbance{}, InputDelay<2>{0.15});
+    constexpr auto       delayed = design::state_feedback(plant, 0.1, lq, design::KalmanNoise{.Q = diag(0.01, 0.01), .R = 0.1}, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{0.15});
     static_assert(delayed.success);
 }

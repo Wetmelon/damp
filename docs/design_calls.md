@@ -127,6 +127,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 The matrix shows each option alone. Some combinations do not compile:
 
 - On `state_feedback` and `mpc`, a disturbance model, an `OutputDelay` or an `InnovationRecord` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
+- A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles`, an `ObserverGain` and `steady_state_target` do not read it, and check only its size when it is given.
 - An `IntegralAction` does not compile beside a `TrackedOutputs` or a disturbance model, and a `TrackedOutputs` does not compile beside a disturbance model.
 
 `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack gives the target the law holds. It reads the disturbance model, `TrackedOutputs`, `MeasuredDisturbance`, the delays and an `IntegralAction`'s outputs, and ignores the rest.

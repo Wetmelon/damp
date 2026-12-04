@@ -59,7 +59,7 @@ constexpr StateSpace kTwoInput{
 };
 
 constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
-constexpr design::KalmanNoise      kNoise{.process = Matrix<2, 2>::identity(), .measurement = 0.01};
+constexpr design::KalmanNoise      kNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
 constexpr design::InputLimits      kLimits{.lower = {-2.0}, .upper = {2.0}};
 
 /// A constexpr LQ design and the same law, its gain given.
@@ -252,9 +252,9 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(ai_f, bi_f, kCartD.as<float>(), ColVec{0.0f, 0.0f}, kTrackReading, 600) <= 64.0);
 
         //! OFLQG: K on x alone, the disturbance's states none; the target cancels d̂.
-        const design::KalmanNoise of_noise{.process = Matrix<2, 2>::identity(), .measurement = 0.01, .disturbance = 1.0};
-        const auto                oflqg = design::state_feedback(kCart, kTs, kWeights, of_noise, design::InputDisturbance{});
-        const auto                given_of = design::state_feedback(kCart, kTs, design::Gain{.K = oflqg.K}, of_noise, design::InputDisturbance{});
+        const design::KalmanNoise of_noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+        const auto                oflqg = design::state_feedback(kCart, kTs, kWeights, of_noise, design::InputDisturbance{.walk = 1.0});
+        const auto                given_of = design::state_feedback(kCart, kTs, design::Gain{.K = oflqg.K}, of_noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(given_of.success);
         static_assert(same_type<decltype(given_of), decltype(oflqg)>);
         static_assert(decltype(given_of.K)::cols() == 2);

@@ -65,7 +65,7 @@ namespace damp {
  * names the buffer its ::Dense runs on in its call, design::repetitive<MaxPeriod>(spec, Ts).
  *
  * @code
- * inline constexpr auto kRes = design::state_feedback(plant, {.Q = Q, .R = R}, design::KalmanNoise{.process = Qn, .measurement = Rn});
+ * inline constexpr auto kRes = design::state_feedback(plant, {.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = Rn});
  *
  * struct Axis {
  *     Law<kRes, float> law; // the design's law, in float, on its nonzeros as constants
