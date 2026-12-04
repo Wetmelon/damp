@@ -14,6 +14,8 @@
  * Host only. Flashable path: pid_sketch.cpp + pid_controller.hpp.
  */
 
+#include <cstddef>
+
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"

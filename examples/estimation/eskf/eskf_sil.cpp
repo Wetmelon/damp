@@ -17,7 +17,6 @@
  * Open plots/estimation/eskf_3d.html → Play.
  */
 
-#include <cstddef>
 #include <random>
 #include <vector>
 

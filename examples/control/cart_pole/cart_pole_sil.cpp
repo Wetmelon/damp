@@ -13,6 +13,8 @@
  * along the track. Host only. Flashable path: cart_pole_sketch.cpp + cart_pole_controller.hpp.
  */
 
+#include <cstddef>
+
 #include "cart_pole_controller.hpp"
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"

@@ -15,6 +15,8 @@
  * holds it there. Host only. Flashable path: pendulum_sketch.cpp + pendulum_controller.hpp.
  */
 
+#include <cstddef>
+
 #include "damp/simulation/plot_plotly.hpp"
 #include "damp/workbench.hpp"
 #include "fmt/base.h"

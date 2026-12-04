@@ -17,6 +17,7 @@
  * and the law's disturbance estimate d̂ below it).
  */
 
+#include <cstddef>
 #include <vector>
 
 #include "damp/simulation/plot_plotly.hpp"
