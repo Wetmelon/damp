@@ -22,9 +22,7 @@ using namespace damp::examples_encoder_velocity;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void delayMicroseconds(int) {}
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's tracker in float, on the 14-bit absolute encoder
@@ -51,13 +49,3 @@ void loop() {
     shaft_speed = tracker.omega() * rad_per_count;
     delayMicroseconds(static_cast<int>(kTs * 1.0e6));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 100; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

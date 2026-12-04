@@ -22,12 +22,7 @@ using namespace damp::examples_workflow_e2e;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's LQGI in float: its gains, filter, integrator and limit constants of the type,
@@ -46,21 +41,9 @@ static void write_command(float /*u*/) {
     // Map the command to the actuator on target
 }
 
-void setup() {
-    pinMode(5, OUTPUT);
-}
+void setup() {}
 
 void loop() {
     write_command(law.step(ColVec{reference}, ColVec{read_angle()})(0));
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 20; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

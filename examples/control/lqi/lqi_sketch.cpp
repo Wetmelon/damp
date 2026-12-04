@@ -17,18 +17,10 @@
 using namespace damp;
 using namespace damp::examples_lqi;
 
-#ifdef ARDUINO
+#if defined(ARDUINO)
 #include <Arduino.h>
 #else
-
-// Stand-ins for Arduino functions
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's LQI in float: its gains and force limit constants of the type, folded into the
@@ -45,21 +37,9 @@ static ColVec<2, float> read_state() {
 
 static void write_force(float /*newtons*/) {}
 
-void setup() {
-    pinMode(5, OUTPUT);
-}
+void setup() {}
 
 void loop() {
     write_force(law.step(ColVec{position_target}, read_state())(0));
     delay(static_cast<int>(Ts * 1000.0));
 }
-
-#ifndef ARDUINO
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

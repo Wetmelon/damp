@@ -21,9 +21,7 @@ using namespace damp::examples_ins_navigator;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void delay(int) {}
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's navigator in float, in the ENU frame
@@ -71,13 +69,3 @@ void loop() {
     ++ticks;
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 200; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

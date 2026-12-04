@@ -20,12 +20,7 @@ using namespace damp::examples_lpf;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The first-order design in float (a LowPass has no Law: its taps are members)
@@ -37,21 +32,9 @@ static float read_sample() {
 
 static void write_filtered(float /*y*/) {}
 
-void setup() {
-    pinMode(5, OUTPUT);
-}
+void setup() {}
 
 void loop() {
     write_filtered(lpf(read_sample()));
     delay(static_cast<int>(Ts * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

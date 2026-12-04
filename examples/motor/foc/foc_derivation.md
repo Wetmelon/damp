@@ -31,7 +31,8 @@ its PI.
 ## Plant
 
 Turnigy D5065 270KV surface PMSM. $`\omega_e`$ held fixed so only the current
-loop is exercised.
+loop is exercised. The nameplate, the rates and the bandwidth are in the deploy
+header; $`\omega_e`$ is the SIL's scenario.
 
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
@@ -109,9 +110,11 @@ e =
 \end{bmatrix}.
 ```
 
-SIL integrates $`\dot x`$ with forward Euler (`substeps = 100` per $`T_s`$). No
-mechanical states — $`\omega_e`$ is an exogenous constant (frozen $`A,e`$ over the
-run).
+No mechanical states: $`\omega_e`$ is an exogenous constant, so $`A`$ and $`e`$
+are frozen over the run and the model is LTI, $`e`$ a constant voltage on $`q`$
+($`e = B\,[0,\ -\omega_e\lambda]^\top`$). The SIL discretizes it exactly at
+$`T_s`$ (`discretize`, ZOH), the voltage held over each period as the PWM holds
+it, and steps it once per tick.
 
 ### Decoupled axis used for tuning
 
@@ -211,13 +214,15 @@ Same loop for PI and I-P; only $`b`$ differs (`SetpointWeights{.b}` among the op
 
 1. $`i_d^* = 0`$, $`i_q^*`$ steps $`0 \to 8`$ A at $`t = 0.5`$ ms.
 2. Unmodeled $`v_q`$ disturbance $`-1`$ V at $`t = 3`$ ms.
-3. Two runs: $`b = 1`$ (PI) and $`b = 0`$ (I-P).
+3. Two runs: $`b = 1`$ (PI, `kLoopD`/`kLoopQ`, the sketch's) and $`b = 0`$
+   (I-P, `kLoopD_IP`/`kLoopQ_IP`), each through the sketch's tick:
+   `current_regulator(d, q)` in float, `current_controller(…, Ts, Vmax)`.
 
 Plots: `examples/plots/motor/foc_current_loop.html`,
 `examples/plots/motor/foc_id_iq.html`.
 
 | File | Role |
 | ---- | ---- |
-| [`foc_controller.hpp`](foc_controller.hpp) | Nameplate / rates |
-| [`foc_sil.cpp`](foc_sil.cpp) | PI vs I-P SIL |
-| [`foc_sketch.cpp`](foc_sketch.cpp) | Minimal `current_controller` tick |
+| [`foc_controller.hpp`](foc_controller.hpp) | Nameplate, rates, the PI and I-P designs, the float regulator |
+| [`foc_sil.cpp`](foc_sil.cpp) | The windings at a fixed speed under the sketch's tick, PI vs I-P |
+| [`foc_sketch.cpp`](foc_sketch.cpp) | The firmware loop: the regulator's `current_controller` tick |

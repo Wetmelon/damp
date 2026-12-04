@@ -22,12 +22,7 @@ using namespace damp::examples_pendulum;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The law the firmware ticks, on dense members, which a redesign of the same shape assigns: the
@@ -49,8 +44,6 @@ static void write_torque(float /*newton_metres*/) {
 }
 
 void setup() {
-    pinMode(5, OUTPUT);
-
     // On the MCU, once: the model linearized at that angle and the LQR designed there. A failed
     // design leaves the law upright.
     const OperatingPoint at = held_at(read_angle_to_hold());
@@ -65,13 +58,3 @@ void loop() {
     write_torque(torque_command(law, held, read_state()));
     delay(static_cast<int>(kTs * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

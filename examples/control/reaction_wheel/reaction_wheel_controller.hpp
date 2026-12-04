@@ -23,7 +23,8 @@
  *   5. Offset-free MPC             — constrained predictive, from θ alone
  *
  * Every design takes the motor's torque limit, motor_limits: each law clamps its torque and holds
- * its memory against the clamp. Do not put plant ODE, std::vector, or plotly here.
+ * its memory against the clamp. The body's model, plant, lives here, where every design reads it;
+ * its simulation lives in the SIL, which integrates it under each law through the push and the payload.
  */
 
 #pragma once

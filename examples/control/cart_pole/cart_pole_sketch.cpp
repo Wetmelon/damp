@@ -23,12 +23,7 @@ using namespace damp::examples_cart_pole;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The design's LQG in float: its gains, filter and force limit constants of the type, folded into
@@ -51,21 +46,9 @@ static void write_force(float /*newtons*/) {
     // Map the force to the motor's PWM on target
 }
 
-void setup() {
-    pinMode(5, OUTPUT);
-}
+void setup() {}
 
 void loop() {
     write_force(law.step(ColVec{cart_target}, ColVec{read_cart_position(), read_pole_angle()})(0));
     delay(static_cast<int>(Ts * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif

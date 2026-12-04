@@ -22,12 +22,7 @@ using namespace damp::examples_reaction_wheel;
 #if defined(ARDUINO)
 #include <Arduino.h>
 #else
-static void pinMode(int, int) {}
-static void delay(int) {}
-
-static constexpr int OUTPUT = 1;
-#define setup setup_
-#define loop loop_
+#include "../../arduino_host.hpp"
 #endif
 
 // The angle PI's rate command into the rate PI's torque, each the design's Law in float. While the
@@ -49,21 +44,9 @@ static void write_wheel_torque(float /*u_nm*/) {
     // Map the torque to the wheel driver's current command on target
 }
 
-void setup() {
-    pinMode(5, OUTPUT);
-}
+void setup() {}
 
 void loop() {
     write_wheel_torque(cascade.step(theta_ref, read_theta(), read_omega()));
     delay(static_cast<int>(Ts * 1000.0));
 }
-
-#if !defined(ARDUINO)
-int main() {
-    setup();
-    for (int i = 0; i < 10; ++i) {
-        loop();
-    }
-    return 0;
-}
-#endif
