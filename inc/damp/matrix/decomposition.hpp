@@ -136,6 +136,55 @@ constexpr damp::optional<Matrix<N, N, T>> cholesky(const Matrix<N, N, T>& A);
 namespace detail {
 
 /**
+ * @brief cholesky_lower() under constant evaluation: the same recursion, the same arithmetic in the
+ *        same order, read and written through the storage of @p A and @p L
+ *
+ * g++'s constant evaluator inlines nothing and counts every call, and operator()'s cost a design's
+ * factorizations more than the arithmetic. At run time GCC makes better code of the operator()
+ * form (on storage the codegen budget's ESKF update grew by 2% at -Os), so a tick keeps that.
+ */
+template<bool Reciprocals, size_t N, typename T>
+[[nodiscard]] constexpr bool cholesky_lower_stored(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
+    using real_t = scalar_type_t<T>;
+    const T* const a = A.data();
+    T* const       lp = L.data();
+    for (size_t i = 0; i < N; ++i) {
+        const T* const arow = a + (i * N);
+        T* const       lrow = lp + (i * N);
+        for (size_t j = 0; j < i; ++j) {
+            const T* const ljrow = lp + (j * N);
+            T              sum = arow[j];
+            for (size_t k = 0; k < j; ++k) {
+                sum -= lrow[k] * damp::conj(ljrow[k]);
+            }
+            lrow[j] = sum / ljrow[j];
+        }
+        T      sum = arow[i];
+        real_t mag = damp::abs(arow[i]);
+        for (size_t k = 0; k < i; ++k) {
+            sum -= lrow[k] * damp::conj(lrow[k]);
+            const real_t l = damp::abs(lrow[k]);
+            mag += l * l;
+        }
+        real_t diag_val{};
+        if constexpr (damp::is_floating_point_v<T>) {
+            diag_val = sum;
+        } else {
+            diag_val = damp::real(sum);
+        }
+        if (!is_finite_entry(sum) || !(diag_val > real_t{16} * static_cast<real_t>(i + 1) * eps<T>() * mag)) {
+            return false;
+        }
+        const real_t d = damp::sqrt(diag_val);
+        lrow[i] = d;
+        if constexpr (Reciprocals) {
+            inv[i] = real_t{1} / d;
+        }
+    }
+    return true;
+}
+
+/**
  * @brief cholesky()'s recursion into @p L, its lower triangle and diagonal only, and the
  *        reciprocals of the diagonal into @p inv when `Reciprocals`: what a solve reads. The
  *        strict upper triangle is not written.
@@ -147,6 +196,9 @@ namespace detail {
  */
 template<bool Reciprocals, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
+    if (damp::is_constant_evaluated()) {
+        return cholesky_lower_stored<Reciprocals>(A, L, inv);
+    }
     using real_t = scalar_type_t<T>;
     for (size_t i = 0; i < N; ++i) {
         for (size_t j = 0; j < i; ++j) {
@@ -589,6 +641,10 @@ constexpr damp::optional<LDLT<N, T>> ldlt(const Matrix<N, N, T>& A) {
  * an entry that carries a few digits and outranks a clean pivot in a smaller row is refused.
  * U is stored exactly upper-triangular.
  *
+ * The matrices are read and written through their storage, not operator(): g++'s constant
+ * evaluator inlines nothing and counts every call, which on a design's factorizations cost more
+ * than the arithmetic.
+ *
  * @note Compare with MATLAB®'s [L,U,P] = lu(A) (row-permutation form).
  * @see Golub & Van Loan, "Matrix Computations" (4th ed., 2013), §3.2, §3.3.1
  */
@@ -597,35 +653,40 @@ constexpr damp::optional<damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::arr
 lu_decomposition(const Matrix<N, N, T>& A) {
     using real_t = scalar_type_t<T>;
     constexpr real_t rel = static_cast<real_t>(N) * real_t{64} * eps<T>();
-    if (!mat::all_of(A, [](const T& v) { return detail::is_finite_entry(v); })) {
-        return damp::nullopt; // an infinite entry would read as roundoff of its infinite magnitude and be zeroed
+    const T* const   a = A.data();
+    for (size_t k = 0; k < N * N; ++k) {
+        if (!detail::is_finite_entry(a[k])) {
+            return damp::nullopt; // an infinite entry would read as roundoff of its infinite magnitude and be zeroed
+        }
     }
 
     Matrix<N, N, T>        L = Matrix<N, N, T>::identity();
     Matrix<N, N, T>        U = A;
     Matrix<N, N, real_t>   mag; // |A| + Σ|l||u|: the size of the terms behind each U entry
     damp::array<size_t, N> piv;
+    T* const               l = L.data(); // read through storage, as the Doxygen says
+    T* const               u = U.data();
+    real_t* const          m = mag.data();
     for (size_t i = 0; i < N; ++i) {
         piv[i] = i;
-        for (size_t j = 0; j < N; ++j) {
-            mag(i, j) = damp::abs(A(i, j));
-        }
+    }
+    for (size_t k = 0; k < N * N; ++k) {
+        m[k] = damp::abs(a[k]);
     }
 
-    // Entry (r, i) is cancellation roundoff when it does not clear the rounding bound of its
-    // i+1 terms, 16·(i+1)·eps·mag(r, i).
-    const auto roundoff = [&](size_t r, size_t i) {
-        return !(damp::abs(U(r, i)) > real_t{16} * static_cast<real_t>(i + 1) * eps<T>() * mag(r, i));
-    };
-
     for (size_t i = 0; i < N; ++i) {
+        // Entry (r, i) is cancellation roundoff when it does not clear the rounding bound of its
+        // i+1 terms, 16·(i+1)·eps·mag(r, i).
+        const real_t bound = real_t{16} * static_cast<real_t>(i + 1) * eps<T>();
+
         // Partial pivot among the entries that are not roundoff; a row-graded matrix can
         // put the largest entry of the column in a row where it is pure cancellation.
         size_t max_row = N;
         real_t max_val = real_t{0};
         for (size_t r = i; r < N; ++r) {
-            const real_t val = damp::abs(U(r, i));
-            if (!roundoff(r, i) && (max_row == N || val > max_val)) {
+            const real_t val = damp::abs(u[(r * N) + i]);
+            const bool   roundoff = !(val > bound * m[(r * N) + i]);
+            if (!roundoff && (max_row == N || val > max_val)) {
                 max_val = val;
                 max_row = r;
             }
@@ -636,19 +697,19 @@ lu_decomposition(const Matrix<N, N, T>& A) {
         // perturb A by more than the pivot. A finite A can still overflow to Inf − Inf = NaN in
         // the elimination, and under -ffinite-math-only the roundoff and floor tests can pass a
         // NaN, so finiteness is tested on its bits.
-        if (max_row == N || !detail::is_finite_entry(U(max_row, i)) || !(max_val > rel * mag(max_row, i))) {
+        if (max_row == N || !detail::is_finite_entry(u[(max_row * N) + i]) || !(max_val > rel * m[(max_row * N) + i])) {
             return damp::nullopt;
         }
 
         if (max_row != i) {
             // Swap rows in U and its magnitude bound
             for (size_t col = 0; col < N; ++col) {
-                damp::swap(U(i, col), U(max_row, col));
-                damp::swap(mag(i, col), mag(max_row, col));
+                damp::swap(u[(i * N) + col], u[(max_row * N) + col]);
+                damp::swap(m[(i * N) + col], m[(max_row * N) + col]);
             }
             // Swap previous columns in L
             for (size_t col = 0; col < i; ++col) {
-                damp::swap(L(i, col), L(max_row, col));
+                damp::swap(l[(i * N) + col], l[(max_row * N) + col]);
             }
             // Track pivot
             damp::swap(piv[i], piv[max_row]);
@@ -658,17 +719,22 @@ lu_decomposition(const Matrix<N, N, T>& A) {
         // would have chosen) is taken as zero, a perturbation within its rounding bound that
         // keeps |lⱼᵢ| ≤ 1; every other entry is eliminated as usual. Column i below the pivot
         // is stored as the exact zero it is in U.
+        const T* const urow_i = u + (i * N);
         for (size_t j = i + 1; j < N; ++j) {
-            const bool zero = roundoff(j, i) && damp::abs(U(j, i)) > damp::abs(U(i, i));
-            const T    factor = zero ? T{0} : (U(j, i) / U(i, i));
-            U(j, i) = T{0};
-            L(j, i) = factor;
+            T* const      urow_j = u + (j * N);
+            real_t* const mrow_j = m + (j * N);
+            const real_t  val = damp::abs(urow_j[i]);
+            const bool    zero = !(val > bound * mrow_j[i]) && val > damp::abs(urow_i[i]);
+            const T       factor = zero ? T{0} : (urow_j[i] / urow_i[i]);
+            urow_j[i] = T{0};
+            l[(j * N) + i] = factor;
             if (zero) {
                 continue;
             }
+            const real_t abs_factor = damp::abs(factor);
             for (size_t k = i + 1; k < N; ++k) {
-                U(j, k) -= factor * U(i, k);
-                mag(j, k) += damp::abs(factor) * damp::abs(U(i, k));
+                urow_j[k] -= factor * urow_i[k];
+                mrow_j[k] += abs_factor * damp::abs(urow_i[k]);
             }
         }
     }
