@@ -286,6 +286,7 @@ A `constexpr` design deploys as `Law<kRes, T>` in three spellings, on every fami
   - They refuse a gain that needs a term or a nonzero the design does not have, and a limit it left out.
 - `Law<kRes, T>::Dense` is the family's runtime class on dense members, which any design of the same shape fits.
 - Assigning to the first two does not compile.
+- Each spelling's reference, its ticks, the families that have one and where its design lives: [`Law`](api/law.md).
 
 What a `constexpr` design leaves out, and what it checks:
 

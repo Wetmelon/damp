@@ -70,7 +70,7 @@ reported with `law.back_calculate(u_sat)` before the next tick, to the same effe
 
 ## Where the design runs
 
-The design functions are the same in every case; the line that deploys the law decides where the design runs and where its numbers live.
+The design functions are the same in every case; the line that deploys the law decides where the design runs and where its numbers live. Each spelling's reference, its ticks and the families that have one: [`Law`](api/law.md).
 
 | You write | The design runs | The gains live | A failed design | Tick cost |
 | --------- | --------------- | -------------- | --------------- | --------- |
@@ -98,7 +98,7 @@ The design functions are the same in every case; the line that deploys the law d
 An exact 0 costs nothing by construction, not by compiler flags. Every product with a matrix of a `constexpr` design's Law or `::Tunable` is one masked product, expanded at compile time over the design's nonzeros, so the term of a zero is never in the code. A dense product with a zero constant drops 0·x only under `-ffinite-math-only -fno-signed-zeros`, since 0·∞ is NaN; the masked one needs neither, and holds under strict IEEE too. A two-axis LQR with decoupled axes, K = [[k₀₀, k₀₁, 0, 0], [0, 0, k₁₂, k₁₃]], holds none of K and does 4 multiply-adds on its `Law`, 4 floats and 4 on its `::Tunable`, 8 and 8 on its `::Dense`.
 - **Designed on the MCU at init.** For a plant measured or identified at start-up. The design's iterations are capped and it reports `success` and a `DesignStatus`; check them before the first tick. Keep `design::…` out of the ISR. It has no constants to fold, so its `Law<kRes, float>` is refused, with a message naming the runtime it deploys as: `Law<kRes, float>::Dense law{kRes.as<float>()};`, which takes one of the same shape assigned: [`examples/control/pendulum/`](../examples/control/pendulum/) starts upright and redesigns at start-up for an angle it learns then. A repetitive design names its buffer in the call, `design::repetitive<MaxPeriod>(spec, Ts)`.
 
-A design shared by several files is `inline constexpr`, in a header. A law defined in one file and ticked from another names the same `kRes` in both:
+A `design::` call belongs in the .cpp that ticks its law, `static constexpr auto kRes = design::…;` beside `static constinit Law<kRes, float> law;`, and other files call that file's functions ([Where the design lives](api/law.md#where-the-design-lives)). Where several files must name the same design, it is `inline constexpr`, in a header. A law defined in one file and ticked from another names the same `kRes` in both:
 
 ```cpp
 // axis.hpp
@@ -111,7 +111,7 @@ constinit Law<kRes, float> law;
 // isr.cpp includes axis.hpp and ticks law
 ```
 
-A plain `constexpr` at namespace scope has internal linkage, so each file has its own `kRes`, and each file's `Law<kRes, float>` is a different type. Clang then gives `law` internal linkage and does not emit it for the other files: it warns that `law` has internal linkage but is not defined (`-Wundefined-internal`), and the link fails with an undefined symbol. GCC links it.
+`Law` takes `kRes` by reference, and a plain `constexpr` at namespace scope has internal linkage, so each file has its own `kRes`, and each file's `Law<kRes, float>` is a different type. Clang then gives `law` internal linkage and does not emit it for the other files: it warns that `law` has internal linkage but is not defined (`-Wundefined-internal`), and the link fails with an undefined symbol. GCC links it.
 
 ## Two headers
 

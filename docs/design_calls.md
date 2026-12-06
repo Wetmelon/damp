@@ -71,6 +71,7 @@ u = law.step(r, y);                                                   // the tic
 - A design made at start-up deploys as `Law<kRes, T>::Dense law{kRes.as<T>()};`, and its `Law` is refused, with a message that names `::Dense`.
 - An MPC keeps its QP data and limits in members on every spelling, and an MHE's `Law` is the `MHE` with members until a follow-up to [#153](https://github.com/Wetmelon/damp/issues/153).
 - [controllers/law.hpp](../inc/damp/controllers/law.hpp) lists each family's structure, and each runtime's header documents its own `Law`.
+- The reference page is [`Law`](api/law.md).
 
 ## Option matrices
 

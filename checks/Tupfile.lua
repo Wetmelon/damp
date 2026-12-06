@@ -85,7 +85,7 @@ tup.rule(
 -- Skipped (and passing) without arm-none-eabi-g++ on PATH: tools/arm_asm_dump.sh.
 -- ---------------------------------------------------------------------------
 -- Every checks/*.cpp compiles here, the doc snippets among them (guide_canonical.cpp,
--- readme_front_door.cpp): a snippet that stops compiling fails make.
+-- readme_front_door.cpp, law_page.cpp): a snippet that stops compiling fails make.
 
 local asm_includes = '-I. -I../inc -isystem../libs -isystem../libs/etl/include'
     .. ' -isystem../libs/fmt/include -isystem../libs/plotlypp/include -isystem../libs/json/single_include'

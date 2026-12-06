@@ -73,10 +73,13 @@ namespace damp {
  * };
  * @endcode
  *
- * A design shared by several files sits in a header as `inline constexpr`, as above: a law defined
- * in one file (`constinit Law<kRes, T> law;`) and ticked from another names the same kRes in both.
- * A plain `constexpr` at namespace scope has internal linkage, one kRes per file, so each file's
- * Law is a different type. Clang then gives the law internal linkage and does not emit it for the
+ * A design:: call belongs in the .cpp that ticks its law, `static constexpr auto kRes = design::…;`
+ * beside `static constinit Law<kRes, float> law;`, and other files call that file's functions.
+ * Where several files must name the same design (a struct with a Law member, as above, or a
+ * function that takes a Law&), it sits in a header as `inline constexpr`: a law defined in one
+ * file (`constinit Law<kRes, T> law;`) and ticked from another names the same kRes in both. Law
+ * takes kRes by reference, so a plain `constexpr` at namespace scope, which has internal linkage,
+ * is one kRes per file, and each file's Law is a different type. Clang then gives the law internal linkage and does not emit it for the
  * other files: it warns that the law is not defined (-Wundefined-internal), and the link fails
  * with an undefined symbol. GCC links it.
  *
