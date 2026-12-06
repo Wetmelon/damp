@@ -52,7 +52,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> plant() {
     };
 }
 
-constexpr design::LQRWeights<2, 1>  kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr design::LQRCost<2, 1>     kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr design::IntegralAction    kInt{.Q = 80.0};
 constexpr design::InputRateLimits   kRate{.lower = {-0.002 / kTs}, .upper = {0.002 / kTs}}; // 0.002 a tick
@@ -525,7 +525,7 @@ TEST_SUITE("StateFeedback") {
         static const auto           at_init = design::state_feedback(plant(), kTs, kW, kNoise);
         Law<at_init, double>::Dense law{at_init};
         static_assert(std::is_same_v<decltype(LQG{kLqg}), Law<at_init, double>::Dense>);
-        law = LQG{design::state_feedback(plant(), kTs, {.Q = kW.Q * 10.0, .R = 1.0}, kNoise)};
+        law = LQG{design::state_feedback(plant(), kTs, design::LQRCost{.Q = kW.Q * 10.0, .R = 1.0}, kNoise)};
         CHECK(law.valid());
         CHECK(law.K(0, 0) != doctest::Approx(kLqg.K(0, 0)));
     }

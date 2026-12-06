@@ -99,7 +99,7 @@ struct InputLimits {
  *
  * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
- * MPCWeights::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
+ * MPCCost::Rdu alone. One left unbounded keeps the rows and the clamp, for set_limits to move
  * at run time (StateFeedbackLimits::input_rate, MPCLimits::input_rate), in the same units per
  * second, which limits() reads back. A SISO law's runtime, a design's ::Dense, holds its move limit
  * always, unbounded without one, as it does its InputLimits: two comparisons a tick, and the box and

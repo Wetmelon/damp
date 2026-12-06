@@ -59,7 +59,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> plant() {
 
 constexpr Matrix                    Q{{10.0, 0.0}, {0.0, 1.0}};
 constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
-constexpr design::LQRWeights<2, 1>  kFree{.Q = Q, .R = 1.0};
+constexpr design::LQRCost<2, 1>     kFree{.Q = Q, .R = 1.0};
 constexpr design::InputLimits       kBound{.lower = {-kLimit}, .upper = {kLimit}};
 constexpr design::IntegralAction    kIntegral{.Q = 80.0};                                   // on kFree, with kBound or without, the LQI of each
 constexpr double                    kStep = 0.002;                                          // a move limit that binds on a step of r, a tick: 0.2 a second
@@ -77,7 +77,7 @@ concept integral_action_fields = requires(C c) {
     c.limits;
     c.tracking_time;
 };
-static_assert(!integral_fields<design::LQRWeights<2, 1>> && !integral_action_fields<design::LQRWeights<2, 1>>);
+static_assert(!integral_fields<design::LQRCost<2, 1>> && !integral_action_fields<design::LQRCost<2, 1>>);
 static_assert(integral_action_fields<design::IntegralAction<double>>);
 
 /**
@@ -439,8 +439,8 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("a constexpr design's Law carries the limits, in float") {
-        static constexpr auto kLqi = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {-1.05}, .upper = {1.05}}, design::IntegralAction{.Q = 80.0, .limits = {.lower = -0.05, .upper = 0.05}});
-        static constexpr auto kLqr = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {-1.05}, .upper = {1.05}});
+        static constexpr auto kLqi = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {-1.05}, .upper = {1.05}}, design::IntegralAction{.Q = 80.0, .limits = {.lower = -0.05, .upper = 0.05}});
+        static constexpr auto kLqr = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {-1.05}, .upper = {1.05}});
         static_assert(kLqi.success && kLqr.success);
         Law<kLqi, float>::Tunable lqi;
         Law<kLqr, float>::Tunable lqr;
@@ -451,7 +451,7 @@ TEST_SUITE("LQ limits") {
         CHECK(lqr.control()(0) == -1.05f);
 
         // No limit given: unbounded in float too (an end at double's max is float's, not an overflow).
-        static constexpr auto      kOpen = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0});
+        static constexpr auto      kOpen = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0});
         Law<kOpen, float>::Tunable open;
         CHECK(open.limits().input.upper(0) == damp::numeric_limits<float>::max());
         CHECK(open.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
@@ -459,9 +459,9 @@ TEST_SUITE("LQ limits") {
 
     TEST_CASE("refusals: a lower limit above its upper one") {
         const Bounds<1> inverted{.lower = 1.0, .upper = -1.0};
-        CHECK(design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0, .limits = inverted}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}, kNoise).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0, .limits = inverted}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}, kNoise).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("InputLimits is the LQ design and law LQRLimits gave, through the config too") {
@@ -690,7 +690,7 @@ TEST_SUITE("LQ limits") {
         //! The refused result kept the inverted box, and a runtime built from it at run time took
         //! it with K = 0: control() returned a limit, not 0.
         const double nan = runtime_nan();
-        const auto   lqr = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}});
+        const auto   lqr = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}});
         REQUIRE_FALSE(lqr.success);
         CHECK(lqr.limits.input.lower(0) == -damp::numeric_limits<double>::max());
         CHECK(lqr.limits.input.upper(0) == damp::numeric_limits<double>::max());
@@ -698,15 +698,15 @@ TEST_SUITE("LQ limits") {
         law.update(ColVec{1.0, 1.0});
         CHECK(law.control()(0) == 0.0);
         CHECK_FALSE(law.valid());
-        CHECK(LQR{design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0})}.valid());
+        CHECK(LQR{design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0})}.valid());
 
-        const auto lqi = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {nan}, .upper = {1.0}}, design::IntegralAction{.Q = 80.0, .limits = {.lower = -0.1, .upper = 0.1}});
+        const auto lqi = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {nan}, .upper = {1.0}}, design::IntegralAction{.Q = 80.0, .limits = {.lower = -0.1, .upper = 0.1}});
         CHECK(lqi.status == design::DesignStatus::invalid_parameter);
         CHECK(lqi.limits.input.upper(0) == damp::numeric_limits<double>::max());
         CHECK(lqi.limits.integral.upper(0) == damp::numeric_limits<double>::max());
 
         //! An LQG is refused as the LQR is.
-        const auto lqg = design::state_feedback(plant(), kTs, {.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}, kNoise);
+        const auto lqg = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}, kNoise);
         CHECK(lqg.status == design::DesignStatus::invalid_parameter);
         CHECK(lqg.limits.input.upper(0) == damp::numeric_limits<double>::max());
     }
@@ -1005,11 +1005,10 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("an LQ law's limits and an MPC's are read and set the same way, and both bind from the next tick") {
-        constexpr StateSpace     double_integrator{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-        design::MPCWeights<1, 1> w{};
-        w.Rdu = 0.05;
-        const auto lq = design::state_feedback(double_integrator, design::LQRWeights{.Q = Matrix<2, 2>::identity(), .R = {0.01}});
-        const auto mpc = design::mpc<20, 8>(double_integrator, w); // a regulator, as the LQR is: control()
+        constexpr StateSpace double_integrator{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+        design::MPCCost      w{.Rdu = 0.05};
+        const auto           lq = design::state_feedback(double_integrator, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = {0.01}});
+        const auto           mpc = design::mpc<20, 8>(double_integrator, w); // a regulator, as the LQR is: control()
         REQUIRE(lq.success);
         REQUIRE(mpc.success);
         LQR          lqr{lq};

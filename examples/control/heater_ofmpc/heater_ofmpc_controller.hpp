@@ -47,7 +47,7 @@ inline constexpr std::size_t kHorizon = 12; // [periods] 60 s, two time constant
 /// distance from what holds the setpoint at R = 0.2 per W², and no weight on its moves. The MPC
 /// weighs the power over its limit's range, 0 … Pmax, so R in its units is Ru = R·Pmax²; while no
 /// limit binds, the MPC applies that LQG's law (see the derivation).
-inline constexpr design::MPCWeights kWeights{.Qy = {1.0}, .Rdu = {0.0}, .Ru = {0.2 * kPmax * kPmax}};
+inline constexpr design::MPCCost kCost{.Qy = 1.0, .Rdu = 0.0, .Ru = 0.2 * kPmax * kPmax};
 /// The cartridge: 0 … Pmax.
 inline constexpr design::InputLimits kLimits{.lower = {0.0}, .upper = {kPmax}};
 /// The model's error on the block (0.01 °C²/s), a density, and the thermistor's variance per
@@ -60,7 +60,7 @@ inline constexpr design::InputDisturbance kHeatLoss{.walk = 0.05};
 /// 12 periods ahead, 4 moves, offset-free under a heat loss at the heater's input, the dead time
 /// one delay state the filter carries. Designed at compile time; a failed design does not compile
 /// into a Law.
-inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kWeights, kLimits, kNoise, kHeatLoss, InputDelay{kDeadTime});
+inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, InputDelay{kDeadTime});
 
 /// One control period in degrees C: thermistor reading in, heater power out [W]. The law works
 /// in degrees above the assumed ambient.

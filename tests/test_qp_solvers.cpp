@@ -165,8 +165,7 @@ TEST_CASE("warm-start solver is constexpr") {
 }
 
 TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
-    design::MPCWeights<1, 1> weights{};
-    weights.Rdu = 0.05;
+    design::MPCCost            weights{.Rdu = 0.05};
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
     design::InputRateLimits<1> moves{.lower = {-0.2 / Ts}, .upper = {0.2 / Ts}}; // 0.2 a tick
 
@@ -224,8 +223,7 @@ TEST_CASE("ADMM warm start cuts the iteration count on a repeated solve") {
 }
 
 TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
-    design::MPCWeights<1, 1> weights{};
-    weights.Rdu = 0.05;
+    design::MPCCost        weights{.Rdu = 0.05};
     design::InputLimits<1> limits{.lower = {-0.5}, .upper = {0.5}};
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, design::QPIterations{20000}, design::TrackedOutputs{});
@@ -357,8 +355,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     // back in one move: the hard boxes admit no move. Both solvers say so, the
     // command holds the input clamped to the box, and the next tick (held input
     // back in range) solves again.
-    design::MPCWeights<1, 1> weights{};
-    weights.Rdu = 0.05;
+    design::MPCCost            weights{.Rdu = 0.05};
     design::InputLimits<1>     limits{.lower = {-0.5}, .upper = {0.5}};
     design::InputRateLimits<1> moves{.lower = {-0.1 / Ts}, .upper = {0.1 / Ts}}; // 0.1 a tick
 
@@ -427,8 +424,7 @@ TEST_CASE("interior point flags an infeasible constraint set") {
 }
 
 TEST_CASE("interior-point solver policy drives the MPC like the active-set default") {
-    design::MPCWeights<1, 1> weights{};
-    weights.Rdu = 0.05;
+    design::MPCCost        weights{.Rdu = 0.05};
     design::InputLimits<1> limits{.lower = {-0.5}, .upper = {0.5}};
 
     const auto art = design::mpc<15, 5>(double_integrator, weights, limits, design::TrackedOutputs{});
@@ -681,7 +677,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
     CHECK(ActionGovernor<2, 3, double>{A, b}.as<float>().b() == ColVec{big, -big, 0.5F});
 
     //! An MPC's rows and its terminal set's (MPCResult::as converts its MPCArtifacts).
-    auto mpc = design::mpc<5, 2>(double_integrator, design::MPCWeights<1, 1>{.Qy = {1.0}, .Rdu = {0.1}}, design::TrackedOutputs{});
+    auto mpc = design::mpc<5, 2>(double_integrator, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{});
     REQUIRE(mpc.success);
     mpc.mpc.b_bound(0) = wide;
     mpc.mpc.b_bound(1) = -wide;
@@ -695,7 +691,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
 
     //! An MHE's rows.
     constexpr StateSpace<1, 1, 1, double, 1, 1> tank{.A = {{0.90}}, .B = {{0.10}}, .C = {{1.0}}, .Ts = 0.1};
-    auto                                        mhe = design::mhe<4>(tank, {.Q = 1e-4, .R = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
+    auto                                        mhe = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 2.5e-3}, design::StateLimits{.states = {0}, .lower = {0.0}});
     REQUIRE(mhe.success);
     mhe.b_bound(0) = wide;
     mhe.b_bound(1) = -wide;

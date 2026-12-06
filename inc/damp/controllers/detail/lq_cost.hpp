@@ -110,7 +110,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T>
 
 /** @brief The weights on [x; xi]: @p w's Q and the integrators' @p Qi on the diagonal, N on the plant's rows. */
 template<size_t NX, size_t NU, typename T, size_t NI>
-[[nodiscard]] constexpr LQRCost<NX + NI, NU, T> stacked_weights(const LQRWeights<NX, NU, T>& w, const Matrix<NI, NI, T>& Qi) {
+[[nodiscard]] constexpr LQRCost<NX + NI, NU, T> stacked_weights(const LQRCost<NX, NU, T>& w, const Matrix<NI, NI, T>& Qi) {
     LQRCost<NX + NI, NU, T> out{.R = w.R};
     out.Q.template block<NX, NX>(0, 0) = w.Q;
     out.Q.template block<NI, NI>(NX, NX) = Qi;
@@ -148,7 +148,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, size_t NW, size
     const StateSpace<NZ, NU, NY, T, NW, NV>& model, // discretize(sys, Ts, InputDelay<N>{θ})
     const damp::array<DelaySplit<T>, NU>&    inputs,
     const Matrix<NI, NY, T>&                 Ci,
-    const LQRWeights<NX, NU, T>&             w,
+    const LQRCost<NX, NU, T>&                w,
     const Matrix<NI, NI, T>&                 Qi, // the integrators' cost
     T                                        Ts
 ) {

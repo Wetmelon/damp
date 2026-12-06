@@ -134,7 +134,7 @@ P(s)
 ## Control design (what the controller header does)
 
 1. `lqr_at(op)`: the plant `linearized_at(op).to_state_space()`, continuous, and
-   `design::state_feedback(plant, kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost, then the DARE.
+   `design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost, then the DARE.
 2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |

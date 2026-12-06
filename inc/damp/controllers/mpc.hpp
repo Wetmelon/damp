@@ -41,7 +41,7 @@
  * adds the maximal positively invariant set of that terminal law, augmented with the constant
  * target (MPC for tracking), as hard inequalities on @f$ z_N @f$: one set valid for every
  * target that keeps @c target_margin of each half-range clear of its bounds, the
- * target moving each row's offset at run time. @ref damp::design::TerminalWeight "TerminalWeight"
+ * target moving each row's offset at run time. @ref damp::design::TerminalCost "TerminalCost"
  * opts out: @f$ V_f = \lVert y_{NP} - y_{r,NP} \rVert^2_{Q_{y,N}} @f$, the plain finite-horizon
  * cost (MATLAB®'s default), whose loop is stable only when the horizon covers its settling.
  * Whichever the terminal option, design::mpc certifies the loop the law closes while no limit is
@@ -64,7 +64,7 @@
  * @f]
  * with @f$ y(t) = C x(t) + D u_k @f$ under the held input, @f$ R_{\Delta u} @f$ on the rate
  * @f$ \Delta u/T_s @f$ (the Riemann sum of @f$ \int \dot u^\top R_{\Delta u} \dot u\, dt @f$) and
- * @f$ V_f @f$ the cost-to-go of this period cost from @f$ z_{NP} @f$, or with a TerminalWeight none
+ * @f$ V_f @f$ the cost-to-go of this period cost from @f$ z_{NP} @f$, or with a TerminalCost none
  * and @f$ Q_{y,N} @f$ on the last period. Each period's integral is a quadratic form in
  * @f$ [x_k;\, u_k;\, d;\, y_{r,k}] @f$, cross terms included, computed exactly by one Van Loan
  * exponential, as the sampled-data LQ
@@ -73,13 +73,13 @@
  *
  * The runtime poses the QP about the steady-state target (x_t, u_t) of the reference: the
  * terminal ingredients are on the deviation from it, and the gradient is a sum of small terms
- * however far the plant sits from zero. With a TerminalWeight this is the QP in absolute
+ * however far the plant sits from zero. With a TerminalCost this is the QP in absolute
  * coordinates, exactly in exact arithmetic.
  *
  * Soft constraints (ECR). A single slack @f$ \varepsilon \ge 0 @f$ relaxes
  * the output rows: @f$ y \le y_{max} + V\varepsilon @f$ with per-channel
  * softness coefficients V (`OutputLimits::lower_ecr` / `upper_ecr`, default 1)
- * and penalty @f$ \rho_\varepsilon @f$ (`MPCWeights::ecr_weight`). V = 0 makes
+ * and penalty @f$ \rho_\varepsilon @f$ (`MPCCost::ecr_weight`). V = 0 makes
  * a row hard. Input and rate constraints are always hard (actuator physics), as MATLAB®'s are by
  * default.
  * This is MATLAB®'s equal-concern-for-relaxation scheme: one slack, so an
@@ -159,10 +159,10 @@
  * };
  * constexpr design::InputLimits     limits{.lower = {-0.5}, .upper = {0.5}};
  * constexpr design::InputRateLimits moves{.lower = {-2.0}, .upper = {2.0}}; // per second
- * constexpr auto art = design::mpc<15, 5>(sys, {}, limits, moves, design::TrackedOutputs{}); // r on every output; left out, a regulator: step(x)
+ * constexpr auto art = design::mpc<15, 5>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}); // r on every output; left out, a regulator: step(x)
  * // The position kept under 1.02, hard (the DARE terminal cost is the default, as above):
- * constexpr auto capped = design::mpc<15, 15>(sys, {}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
- * // MATLAB®'s plain finite-horizon cost instead, the loop certified: design::mpc<15, 5>(sys, {}, limits, design::TrackedOutputs{}, design::TerminalWeight{})
+ * constexpr auto capped = design::mpc<15, 15>(sys, design::MPCCost{}, limits, moves, design::TrackedOutputs{}, design::OutputLimits{.outputs = {0}, .upper = {1.02}, .upper_ecr = {0.0}});
+ * // MATLAB®'s plain finite-horizon cost instead, the loop certified: design::mpc<15, 5>(sys, design::MPCCost{}, limits, design::TrackedOutputs{}, design::TerminalCost{})
  * static constinit MPC controller{art.as<float>()}; // a failed design does not compile
  * // each tick: u = controller.step(ColVec<1, float>{r}, x); // the state x measured
  * //            controller.back_calculate(u_applied);         // when a downstream stage clamps it
@@ -170,7 +170,7 @@
  *
  * // From the position reading alone, offset-free under an unmeasured load at the input:
  * constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = 0.1};
- * constexpr auto of = design::mpc<15, 5>(plant, {}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
+ * constexpr auto of = design::mpc<15, 5>(plant, design::MPCCost{}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
  *                                          design::KalmanNoise{.Q = Qn, .R = Rn}, design::InputDisturbance{.walk = Qd});
  * static constinit OFMPC offset_free{of.as<float>()};
  * // each tick: u = offset_free.step(ColVec<1, float>{r}, ColVec<1, float>{y});
@@ -209,11 +209,11 @@ namespace damp {
 
 namespace detail {
 
-/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet and TerminalWeight). */
+/** @brief The terminal ingredient a design::mpc call was given, as its result records it (internal: the options are DareCost, InvariantSet and TerminalCost). */
 enum class MPCTerminal : uint8_t {
     dare_cost = 0, ///< No terminal option, or DareCost: V_f, the Δu stage cost's cost-to-go on z, no extra set
     invariant_set, ///< InvariantSet: that cost and the target-augmented invariant set
-    weight,        ///< TerminalWeight: the plain cost, the last step's output weighed, nothing past it
+    weight,        ///< TerminalCost: the plain cost, the last step's output weighed, nothing past it
 };
 
 } // namespace detail
@@ -236,10 +236,19 @@ using ::damp::detail::MPCTerminal;
 } // namespace detail
 
 /**
- * @struct MPCWeights
- * @brief Cost weights for mpc()
+ * @struct MPCCost
+ * @brief The cost of an MPC (design::mpc's spec): the weights on the outputs, the moves and the
+ *        inputs, and the penalty on the soft rows' slack
  *
- * Weights act on the internally scaled signals: each channel divided by the range of its
+ * Each weight's type is its value's: a Matrix, a floating-point scalar for one output or input, or
+ * left out, so the cost names no size and the design sizes it from the plant: Qy NY × NY on every
+ * output, RΔu and Ru NU × NU on every input, another size refused at compile time. Left out, Qy and
+ * RΔu are the identity and Ru zero, so `MPCCost{}` is the default cost on any plant, and
+ * `MPCCost{.Qy = diag(20.0, 1.0), .Rdu = 1.6}` weighs two outputs and one input. A weight in
+ * braces (`.Rdu = {1.6}`) carries no type and does not compile: write the scalar. The design
+ * converts every weight to the plant's scalar.
+ *
+ * The weights act on the internally scaled signals: each channel divided by the range of its
  * limits (InputLimits, OutputLimits), or by 1 without one. Adding a limit, even one that never
  * binds, retunes the loop (#255).
  *
@@ -251,46 +260,66 @@ using ::damp::detail::MPCTerminal;
  * All weight matrices are symmetric positive semidefinite (design::mpc refuses others with
  * bad_weights, as design::state_feedback does). The QP's Hessian must come out positive definite
  * (singular otherwise), which holds whenever RΔu ≻ 0 or Ru ≻ 0. The terminal cost, design::mpc's
- * default, needs RΔu + Ru positive definite (bad_weights otherwise); with a TerminalWeight the
+ * default, needs RΔu + Ru positive definite (bad_weights otherwise); with a TerminalCost the
  * output weights may stand in for them, as long as the Hessian factors.
- *
- * Named, the weights take their sizes from their fields, NU and NY 1 unless a field says
- * otherwise: `MPCWeights{.Rdu = {1.6}}` is MPCWeights<1, 1>, `MPCWeights{.Qy = diag(20.0, 1.0)}`
- * MPCWeights<1, 2>, and InputLimits the same: `InputLimits{.lower = {0.0}, .upper = {40.0}}`.
- * Inline, design::mpc sizes them from the plant, so a 1 × 1 weight is a bare scalar there,
- * `{.Qy = 1.0, .Rdu = 1.6}`; named it is braced. A deduction guide for a bare scalar would read
- * the fields in order, not by name, and so could not tell `{.Rdu = diag(1.0, 2.0)}`
- * (MPCWeights<2, 1>) from `{.Qy = diag(1.0, 2.0)}` (MPCWeights<1, 2>).
  * Qy is on every output of the plant, the rows of C; a zero row and column leave an output out of
  * the cost. The last step is the terminal option's: the cost-to-go of this stage cost by default,
- * or a weight of its own (TerminalWeight).
+ * or a weight of its own (TerminalCost).
  *
  * Ru pulls each input toward the steady-state target's input u_t, the steady input that holds
  * the reference (under the estimated or measured disturbance), so it damps the input without an
  * offset. The runtime's set_input_target replaces u_t with an operating point of its own, and
  * clear_input_target returns to u_t; neither is part of the cost's design.
  *
+ * @tparam TQy  The type of Qy, from its value: a Matrix or a scalar (Unset left out: the identity)
+ * @tparam TRdu The type of Rdu, from its value (Unset left out: the identity)
+ * @tparam TRu  The type of Ru, from its value (Unset left out: zero)
+ * @tparam T    The type of ecr_weight
  * @note Mirrors the MATLAB® mpc object's Weights.OV / Weights.MVRate /
  *       Weights.MV / Weights.ECR.
  */
-template<size_t NU = 1, size_t NY = 1, typename T = double>
-struct MPCWeights {
-    Matrix<NY, NY, T> Qy = Matrix<NY, NY, T>::identity();  ///< Output tracking weight on every step the terminal option leaves to it (per second from a continuous plant)
-    Matrix<NU, NU, T> Rdu = Matrix<NU, NU, T>::identity(); ///< Move weight on Δu (on the rate Δu/Ts, per second, from a continuous plant)
-    Matrix<NU, NU, T> Ru{};                                ///< Input-deviation weight on u − u_t, the target's input or the runtime's input target (default 0; per second from a continuous plant)
-    T                 ecr_weight{static_cast<T>(1.0e5)};   ///< Soft-constraint slack penalty ρ_ε, finite and > 0 (bad_weights otherwise; not rescaled from a continuous plant)
+template<typename TQy = detail::Unset, typename TRdu = detail::Unset, typename TRu = detail::Unset, typename T = double>
+struct MPCCost {
+    using option_kind = kind::MPCCost; ///< Its kind: design::mpc's spec
 
-    /** @brief The weights in another scalar. */
-    template<typename U>
-    [[nodiscard]] constexpr MPCWeights<NU, NY, U> as() const {
-        return MPCWeights<NU, NY, U>{
-            Qy.template as<U>(),
-            Rdu.template as<U>(),
-            Ru.template as<U>(),
-            static_cast<U>(ecr_weight),
-        };
-    }
+    TQy  Qy{};                              ///< Output tracking weight on every step the terminal option leaves to it (per second from a continuous plant; left out: the identity)
+    TRdu Rdu{};                             ///< Move weight on Δu (on the rate Δu/Ts, per second, from a continuous plant; left out: the identity)
+    TRu  Ru{};                              ///< Input-deviation weight on u − u_t, the target's input or the runtime's input target (left out: 0; per second from a continuous plant)
+    T    ecr_weight{static_cast<T>(1.0e5)}; ///< Soft-constraint slack penalty ρ_ε, finite and > 0 (bad_weights otherwise; not rescaled from a continuous plant)
 };
+
+namespace detail {
+
+/** @brief An MPCCost as the design reads it, sized to the plant and in its scalar (stage_cost_of). */
+template<size_t NU, size_t NY, typename T>
+struct MPCStageCost {
+    Matrix<NY, NY, T> Qy = Matrix<NY, NY, T>::identity();  ///< Output tracking weight
+    Matrix<NU, NU, T> Rdu = Matrix<NU, NU, T>::identity(); ///< Move weight on Δu
+    Matrix<NU, NU, T> Ru{};                                ///< Input-deviation weight on u − u_t
+    T                 ecr_weight{static_cast<T>(1.0e5)};   ///< Soft-constraint slack penalty ρ_ε
+};
+
+/** @brief Whether @p C is an MPCCost whose weights fit a plant of @p NU inputs and @p NY outputs: each NY × NY or NU × NU, a scalar for one, or left out. */
+template<typename C, size_t NU, size_t NY>
+inline constexpr bool mpc_cost_fits = false;
+
+/** @brief An MPCCost: its weights' types, checked. */
+template<typename TQy, typename TRdu, typename TRu, typename T, size_t NU, size_t NY>
+inline constexpr bool mpc_cost_fits<MPCCost<TQy, TRdu, TRu, T>, NU, NY> = (is_unset<TQy> || SquareWeight<TQy, NY>) && (is_unset<TRdu> || SquareWeight<TRdu, NU>)
+                                                                       && (is_unset<TRu> || SquareWeight<TRu, NU>) && damp::is_arithmetic_v<T>;
+
+/** @brief An MPCCost's weights sized to the plant, in its scalar @p T: Qy and RΔu the identity and Ru zero where left out. */
+template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename TRu, typename U>
+[[nodiscard]] constexpr MPCStageCost<NU, NY, T> stage_cost_of(const MPCCost<TQy, TRdu, TRu, U>& cost) {
+    return MPCStageCost<NU, NY, T>{
+        .Qy = square_matrix<NY, T>(cost.Qy, Matrix<NY, NY, T>::identity()),
+        .Rdu = square_matrix<NU, T>(cost.Rdu, Matrix<NU, NU, T>::identity()),
+        .Ru = square_matrix<NU, T>(cost.Ru, Matrix<NU, NU, T>{}),
+        .ecr_weight = static_cast<T>(cost.ecr_weight),
+    };
+}
+
+} // namespace detail
 
 /**
  * @struct OutputLimits
@@ -349,7 +378,7 @@ struct DareCost {
 };
 
 /**
- * @struct TerminalWeight
+ * @struct TerminalCost
  * @brief The plain finite-horizon cost for design::mpc, among its options in place of the DARE
  *        terminal cost: the last step's output weighed by Qy, nothing past the horizon
  *
@@ -357,7 +386,7 @@ struct DareCost {
  * output integral (a continuous one) is weighed by Qy, a scalar on a plant with one output or an
  * NY × NY Matrix (another size does not compile), symmetric positive semidefinite (bad_weights
  * otherwise); left out, by
- * MPCWeights::Qy, as every other step, MATLAB®'s default until `setterminal`. Nothing weighs the
+ * MPCCost::Qy, as every other step, MATLAB®'s default until `setterminal`. Nothing weighs the
  * state left at step NP, so the loop is stable only if NP·Ts covers its settling: the design
  * certifies the loop it closes with no limit active, and refuses one that is not Schur stable
  * (not_stabilizable), and weights that leave a mode on the unit circle unseen (bad_weights, as
@@ -365,17 +394,17 @@ struct DareCost {
  * within NP steps is refused (invalid_parameter), and so is a Hessian that does not factor
  * (singular): the move weight RΔu or the input weight Ru may be zero as long as the output
  * weights make it definite.
- * `TerminalWeight{}`, `TerminalWeight{.Qy = 10.0}`, `TerminalWeight{.Qy = lqr.S}` (the
+ * `TerminalCost{}`, `TerminalCost{.Qy = 10.0}`, `TerminalCost{.Qy = lqr.S}` (the
  * hand-built terminal weight of an LQR on C = I).
  *
- * @tparam TQ The type of Qy, from its value: a scalar or a Matrix (Unset left out, Qy then MPCWeights::Qy)
+ * @tparam TQ The type of Qy, from its value: a scalar or a Matrix (Unset left out, Qy then MPCCost::Qy)
  */
 template<typename TQ = detail::Unset>
-struct TerminalWeight {
+struct TerminalCost {
     using option_kind = kind::Terminal; ///< Its kind of design option
     static constexpr size_t rows = 0;   ///< The terminal rows it keeps in the QP: none
 
-    TQ Qy{}; ///< Output weight on the final step NP, or the last period (left out: MPCWeights::Qy)
+    TQ Qy{}; ///< Output weight on the final step NP, or the last period (left out: MPCCost::Qy)
 };
 
 /**
@@ -481,15 +510,15 @@ struct MPCConstraintSet {
     }
 };
 
-/** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DareCost), InvariantSet or TerminalWeight, an InvariantSet's target margin and a TerminalWeight's weight. */
+/** @brief The terminal ingredient a design::mpc call gives: the DARE cost (none given, or DareCost), InvariantSet or TerminalCost, an InvariantSet's target margin and a TerminalCost's weight. */
 template<size_t NY, typename T>
 struct MPCTerminalChoice {
     MPCTerminal       kind{MPCTerminal::dare_cost};     ///< The terminal option given (none: the DARE cost)
     T                 target_margin{static_cast<T>(0)}; ///< InvariantSet::target_margin (an InvariantSet's)
-    Matrix<NY, NY, T> Qy{};                             ///< The last step's output weight (a TerminalWeight's; zero otherwise)
+    Matrix<NY, NY, T> Qy{};                             ///< The last step's output weight (a TerminalCost's; zero otherwise)
 };
 
-/** @brief The rows the terminal ingredient among @p Opts keeps in the QP: an InvariantSet's room, none for the DARE cost or a TerminalWeight. */
+/** @brief The rows the terminal ingredient among @p Opts keeps in the QP: an InvariantSet's room, none for the DARE cost or a TerminalCost. */
 template<typename... Opts>
 inline constexpr size_t terminal_rows = [] {
     if constexpr (option_count<kind::Terminal, Opts...> == 0) {
@@ -532,33 +561,33 @@ template<size_t NU, typename T, typename... Opts>
     return out;
 }
 
-/** @brief Whether @p O is a TerminalWeight. */
+/** @brief Whether @p O is a TerminalCost. */
 template<typename O>
-inline constexpr bool is_terminal_weight = false;
+inline constexpr bool is_terminal_cost = false;
 
-/** @brief A TerminalWeight, its weight of any type. */
+/** @brief A TerminalCost, its weight of any type. */
 template<typename TQ>
-inline constexpr bool is_terminal_weight<TerminalWeight<TQ>> = true;
+inline constexpr bool is_terminal_cost<TerminalCost<TQ>> = true;
 
-/** @brief Whether a terminal option fits a plant with @p NY outputs: a TerminalWeight's weight left out, a floating-point scalar on one output or an NY × NY Matrix; the others always. */
+/** @brief Whether a terminal option fits a plant with @p NY outputs: a TerminalCost's weight left out, a floating-point scalar on one output or an NY × NY Matrix; the others always. */
 template<size_t NY, typename Terminal>
-inline constexpr bool terminal_weight_fits = true;
+inline constexpr bool terminal_cost_fits = true;
 
-/** @brief A TerminalWeight: its weight left out, or NY × NY. */
+/** @brief A TerminalCost: its weight left out, or NY × NY. */
 template<size_t NY, typename TQ>
-inline constexpr bool terminal_weight_fits<NY, TerminalWeight<TQ>> = is_unset<TQ> || SquareWeight<TQ, NY>;
+inline constexpr bool terminal_cost_fits<NY, TerminalCost<TQ>> = is_unset<TQ> || SquareWeight<TQ, NY>;
 
 /**
  * @brief The terminal ingredient among @p opts in the scalar @p T: the DARE cost (DareCost, or
- *        none given), an InvariantSet and its margin, or a TerminalWeight and its weight on the
+ *        none given), an InvariantSet and its margin, or a TerminalCost and its weight on the
  *        NY outputs (@p Qy, the stage's, when it names none).
  */
 template<size_t NY, typename T, typename... Opts>
 [[nodiscard]] constexpr MPCTerminalChoice<NY, T> terminal_choice(const Matrix<NY, NY, T>& Qy, const Opts&... opts) {
     using Terminal = option_t<kind::Terminal, DareCost, Opts...>;
-    if constexpr (is_terminal_weight<Terminal> && terminal_weight_fits<NY, Terminal>) {
+    if constexpr (is_terminal_cost<Terminal> && terminal_cost_fits<NY, Terminal>) {
         return {.kind = MPCTerminal::weight, .Qy = square_matrix<NY, T>(the<kind::Terminal>(opts...).Qy, Qy)};
-    } else if constexpr (is_terminal_weight<Terminal>) {
+    } else if constexpr (is_terminal_cost<Terminal>) {
         (static_cast<void>(opts), ...);
         return {.kind = MPCTerminal::weight, .Qy = Qy}; // the size check_mpc_options refuses: no second error here
     } else if constexpr (Terminal::rows > 0) {
@@ -647,13 +676,13 @@ struct [[nodiscard]] MPCArtifacts {
     ColVec<NXC, T>                                 scale_x{};                                ///< Scale factors of the bounded states
     detail::MPCConstraintSet<NU, NXC, NYC, T, NDU> constraints{};                            ///< The limits in force: the design's, or the last set_limits (the runtime's clamp)
     size_t                                         max_qp_iterations{};                      ///< Per-tick QP iteration budget
-    Matrix<NX + NU, NX + NU, T>                    P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalWeight)
-    Matrix<NU, NX + NU, T>                         K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalWeight)
+    Matrix<NX + NU, NX + NU, T>                    P{};                                      ///< Terminal cost on z = [x − x_t; u′_prev − u′_t] (zero with a TerminalCost)
+    Matrix<NU, NX + NU, T>                         K_terminal{};                             ///< Terminal move law Δu′ = −K·z (zero with a TerminalCost)
     Matrix<NT_max, NX + NU, T>                     G_terminal{};                             ///< Terminal-set rows on z; first n_terminal used
     Matrix<NT_max, NY + NU, T>                     G_terminal_target{};                      ///< Their target terms: G·z + G_target·[y_t; u_t] ≤ h
     ColVec<NT_max, T>                              h_terminal{};                             ///< Terminal-set offsets
     size_t                                         n_terminal{0};                            ///< Live terminal-set rows
-    detail::MPCTerminal                            terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet or TerminalWeight)
+    detail::MPCTerminal                            terminal{detail::MPCTerminal::dare_cost}; ///< The terminal option it was given (internal: the DARE cost, InvariantSet or TerminalCost)
     DesignStatus                                   status{DesignStatus::not_converged};      ///< ok, or why the design failed
     bool                                           success{false};                           ///< status == DesignStatus::ok
     T                                              Ts{0};                                    ///< Sample time of the law [s]
@@ -708,9 +737,9 @@ template<size_t N, typename T>
     return mat::is_symmetric_or_hermitian(W) && is_psd(W);
 }
 
-/** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalWeight's @p Qy_last too), a finite positive ECR weight, finite ECR coefficients ≥ 0. */
+/** @brief The weights and softness design::mpc accepts: PSD weights (a TerminalCost's @p Qy_last too), a finite positive ECR weight, finite ECR coefficients ≥ 0. */
 template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_weights_valid(const MPCWeights<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
+[[nodiscard]] constexpr bool mpc_weights_valid(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c) {
     const auto softness = [](T v) { return damp::isfinite(v) && v >= T{0}; };
     return mpc_weight_valid(w.Qy) && mpc_weight_valid(Qy_last) && mpc_weight_valid(w.Rdu) && mpc_weight_valid(w.Ru)
         && damp::isfinite(w.ecr_weight) && w.ecr_weight > T{0} && mat::all_of(c.y_lower_ecr, softness) && mat::all_of(c.y_upper_ecr, softness)
@@ -718,12 +747,12 @@ template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
 }
 
 /**
- * @brief Whether the QP weighs output @p r (a nonzero row of Qy or of a TerminalWeight's
+ * @brief Whether the QP weighs output @p r (a nonzero row of Qy or of a TerminalCost's
  *        @p Qy_last) or bounds it (OutputLimits lists it). A NaN or ±Inf entry is nonzero, tested
  *        by its bits.
  */
 template<size_t NU, size_t NY, typename T, size_t NYC, size_t NXC, size_t NDU>
-[[nodiscard]] constexpr bool mpc_output_used(const MPCWeights<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c, size_t r) {
+[[nodiscard]] constexpr bool mpc_output_used(const MPCStageCost<NU, NY, T>& w, const Matrix<NY, NY, T>& Qy_last, const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c, size_t r) {
     const auto nonzero = [](T v) { return !damp::isfinite(v) || v != T{0}; };
     bool       used = false;
     for (size_t j = 0; j < NY; ++j) {
@@ -1279,7 +1308,7 @@ template<size_t NX, size_t NU, size_t NS, typename T>
  * Sets ½·the Hessian @p Hm and ½·the state gradient map @p Fx of the output cost, and art.F_r.
  * The continuous cost of period k is s_kᵀ·W·s_k on s_k = [q_k; r′_k], q_k = [x_k; u′_k; d] with
  * u′_k the input held over the period (the input rows of x̃_{k+1}). The last step, or period, is
- * a TerminalWeight's: on its weight; with the DARE cost the terminal cost replaces a discrete
+ * a TerminalCost's: on its weight; with the DARE cost the terminal cost replaces a discrete
  * plant's last output and a continuous one's last period keeps Qy (the cost-to-go starts at NP).
  *
  * @return false if a period's exponential fails (a non-finite weight)
@@ -1290,7 +1319,7 @@ template<size_t NP, size_t NC, size_t NXP, size_t NX, size_t NU, size_t NY, size
     const MpcPred<NP, NC, NXA, NX, NU, NY, T>&                      pred,
     const Matrix<NXA, NXA, T>&                                      Aa,
     const Matrix<NXA, NU, T>&                                       Ba,
-    const MPCWeights<NU, NY, T>&                                    weights,
+    const MPCStageCost<NU, NY, T>&                                  weights,
     const MpcContinuousCost<NXP, NU, NY, ND, T>&                    plant,
     const MPCTerminalChoice<NY, T>&                                 terminal,
     Matrix<NZ, NZ, T>&                                              Hm,
@@ -1459,7 +1488,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typen
  * that do not depend on z entering from outside it. Its poles are checked as a given gain's are (given_gain_on):
  * every entry finite and every pole inside the unit circle by more than the roundoff of computing
  * it (on_boundary_band, an LQ design's band), else not_stabilizable. This covers
- * what the terminal cost's argument does not, a TerminalWeight or NC < NP; with the DARE cost and
+ * what the terminal cost's argument does not, a TerminalCost or NC < NP; with the DARE cost and
  * NC = NP the law is the terminal LQR and the check confirms it. A filter's poles are its own
  * design's (separation): the loop checked is the law's on its model, the disturbance states
  * outside it.
@@ -1503,7 +1532,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     const Matrix<NX, ND, T>&                      Bd,
     const Matrix<NY, ND, T>&                      Cd,
-    const MPCWeights<NU, NY, T>&                  weights,
+    const MPCStageCost<NU, NY, T>&                weights,
     const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
     const MPCTerminalChoice<NY, T>&               terminal,
     const damp::optional<size_t>&                 budget,
@@ -1943,7 +1972,7 @@ using mpc_options = option_set<
  *        NU inputs and NY outputs: a kind it does not take or one given twice is refused, with a
  *        message naming the spelling for the limits, the held outputs, the terminal ingredient
  *        and the QP budget, and so is an InvariantSet with NC < NP or with a StateLimits, a
- *        TerminalWeight whose weight is not NY × NY, and a target that holds more outputs than NU
+ *        TerminalCost whose weight is not NY × NY, and a target that holds more outputs than NU
  *        (a regulator's under a measured d: every output).
  */
 template<size_t NP, size_t NC, size_t NU, size_t NY, typename... Opts>
@@ -1968,8 +1997,8 @@ constexpr void check_mpc_options() {
         "An InvariantSet's rows do not cover a StateLimits: bound an output that reads the state with OutputLimits{...}, or leave it out for the DARE terminal cost alone."
     );
     static_assert(
-        terminal_weight_fits<NY, option_t<kind::Terminal, DareCost, Opts...>>,
-        "TerminalWeight::Qy weighs every output of the plant on the last step, NY x NY: a Matrix, or a scalar on one output (left out: MPCWeights::Qy)."
+        terminal_cost_fits<NY, option_t<kind::Terminal, DareCost, Opts...>>,
+        "TerminalCost::Qy weighs every output of the plant on the last step, NY x NY: a Matrix, or a scalar on one output (left out: MPCCost::Qy)."
     );
 }
 
@@ -2054,7 +2083,7 @@ template<
 [[nodiscard]] constexpr auto mpc_measured(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
-    const MPCWeights<NU, NY, T>&                  weights,
+    const MPCStageCost<NU, NY, T>&                weights,
     const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
     const MPCTerminalChoice<NY, T>&               terminal,
     const damp::optional<size_t>&                 budget,
@@ -2099,7 +2128,7 @@ template<
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
-    const MPCWeights<NU, NY, T>&                  weights,
+    const MPCStageCost<NU, NY, T>&                weights,
     const MPCConstraintSet<NU, NXC, NYC, T, NDU>& constraints,
     const MPCTerminalChoice<NY, T>&               terminal,
     const damp::optional<size_t>&                 budget,
@@ -2152,7 +2181,7 @@ template<
  *        InvariantSet's (none without one).
  */
 template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCWeights<NU, NY, T>& weights, const Opts&... opts) {
+[[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Opts&... opts) {
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
@@ -2183,6 +2212,35 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     }
 }
 
+/** @brief The kinds design::mpc's spec takes: an MPCCost, by its type. */
+using mpc_spec = spec_set<kind::MPCCost>;
+
+/**
+ * @brief design::mpc's two forms, once the cost in its slot is read: an MPCCost whose weights fit
+ *        the plant, sized and in its scalar (stage_cost_of). Anything else there, bare braces
+ *        included, does not compile (mpc_spec), nor does a weight of another size.
+ */
+template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost, typename... Opts>
+[[nodiscard]] constexpr auto mpc_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Cost& cost, const Opts&... opts) {
+    check_mpc_options<NP, NC, NU, NY, Opts...>();
+    if constexpr (!mpc_spec::check<Cost>()) {
+        static_cast<void>(cost);
+        return mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, opts...); // the message says why: the default cost, no second error
+    } else {
+        constexpr bool kFits = mpc_cost_fits<Cost, NU, NY>;
+        static_assert(
+            kFits,
+            "MPCCost weighs every output and input of the plant: .Qy NY x NY, .Rdu and .Ru NU x NU, each a Matrix, a floating-point scalar for one, or left out "
+            "(Qy and Rdu the identity, Ru zero), and .ecr_weight a number."
+        );
+        if constexpr (kFits) {
+            return mpc_with<D, NP, NC>(sys, Ts, stage_cost_of<NU, NY, T>(cost), opts...);
+        } else {
+            return mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, opts...); // the message says why
+        }
+    }
+}
+
 } // namespace detail
 
 /**
@@ -2204,12 +2262,12 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * | Design | Runtime |
  * | --- | --- |
- * | mpc<NP, NC>(plant, [Ts,] weights) | MPC: the state measured, a regulator (no r: control(), step(x)), as LQR |
- * | mpc<NP, NC>(plant, [Ts,] weights, TrackedOutputs{}) | MPC holding every output at r: step(r, x) |
- * | mpc<NP, NC>(plant, [Ts,] weights, MeasuredDisturbance{Bd}) | MPC with a known disturbance input, given each tick: a regulator under d, step(d, x) |
- * | mpc<NP, NC>(plant, [Ts,] weights, noise) | MPC through a Kalman filter on x from the outputs, a regulator: step(y); with TrackedOutputs{}, step(r, y), the QP about the target of r |
- * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance) | OFMPC, the MPC through a Kalman filter on [x; d], offset-free (below) |
- * | mpc<NP, NC>(plant, [Ts,] weights, noise, disturbance, MeasuredDisturbance{Bd}) | OFMPC that also takes d each tick: d̂ estimates the rest (below) |
+ * | mpc<NP, NC>(plant, [Ts,] cost) | MPC: the state measured, a regulator (no r: control(), step(x)), as LQR |
+ * | mpc<NP, NC>(plant, [Ts,] cost, TrackedOutputs{}) | MPC holding every output at r: step(r, x) |
+ * | mpc<NP, NC>(plant, [Ts,] cost, MeasuredDisturbance{Bd}) | MPC with a known disturbance input, given each tick: a regulator under d, step(d, x) |
+ * | mpc<NP, NC>(plant, [Ts,] cost, noise) | MPC through a Kalman filter on x from the outputs, a regulator: step(y); with TrackedOutputs{}, step(r, y), the QP about the target of r |
+ * | mpc<NP, NC>(plant, [Ts,] cost, noise, disturbance) | OFMPC, the MPC through a Kalman filter on [x; d], offset-free (below) |
+ * | mpc<NP, NC>(plant, [Ts,] cost, noise, disturbance, MeasuredDisturbance{Bd}) | OFMPC that also takes d each tick: d̂ estimates the rest (below) |
  * | … ObserverPoles{…} or ObserverGain{.M} in place of the noise | the same, the filter's gain placed or given |
  * | … plus InputLimits{.lower, .upper} | the same, with hard limits on u |
  * | … plus InputRateLimits{.lower, .upper} | the same, with hard limits on u's rate, per second: the QP's 2·NC·NU rows on Δu, the rate times Ts, none without it |
@@ -2217,11 +2275,11 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * | … plus StateLimits{.states, .lower, .upper} | the same, with limits on states it does not track |
  * | … plus TrackedOutputs{{i, …}}, without a disturbance model | the same, r on the outputs it lists, held through the target (TrackedOutputs{}: every output) |
  * | … plus InvariantSet<NT_max>{.target_margin} | the same, with the terminal cost's set too, in room for NT_max rows |
- * | … plus TerminalWeight{.Qy} | the same, on the plain finite-horizon cost: the last step weighed by Qy (left out: MPCWeights::Qy), nothing past it |
+ * | … plus TerminalCost{.Qy} | the same, on the plain finite-horizon cost: the last step weighed by Qy (left out: MPCCost::Qy), nothing past it |
  * | … plus QPIterations{n} | the same, its QP capped at n iterations a tick |
  *
- * The plant and the weights are positional, so braces size the weights from the plant. The rest
- * trails as options, at most one of each kind, in any order: the hard limits on u and on Δu (none:
+ * The plant and the cost are positional, the cost an MPCCost that names no size: the design sizes
+ * it from the plant, and bare braces do not compile. The rest trails as options, at most one of each kind, in any order: the hard limits on u and on Δu (none:
  * unbounded, and no Δu rows), the limits on the outputs and on the states, the outputs r holds
  * (none: a regulator, which takes no r), the terminal ingredient (none: the DARE cost) and the QP
  * budget (none: the default, 10·(NZ + 1 + NI + 1)). A disturbance model, an OutputDelay and an
@@ -2259,9 +2317,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * model's is, and a TrackedOutputs with a disturbance model does not compile: the model's outputs are
  * the ones it holds.
  *
- * Input delay. On the sampled form, mpc<NP, NC>(plant, Ts, weights, …, InputDelay<N>{θ})
+ * Input delay. On the sampled form, mpc<NP, NC>(plant, Ts, cost, …, InputDelay<N>{θ})
  * designs on the plant whose input arrives θ late, the model discretize(plant, Ts, InputDelay<N>{θ}):
- * the plant, then the delay states v(k−1) … v(k−N), the commands still on their way. The weights
+ * the plant, then the delay states v(k−1) … v(k−N), the commands still on their way. The cost
  * and the noise are the plant's, as without the delay; the output cost is integrated exactly over
  * each period, the plant holding the older command until each input's switch. A measured-state MPC
  * takes the plant's state, update(x), and holds the delay states itself from the input
@@ -2283,21 +2341,21 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * positive definite (bad_weights otherwise), and a mode on the unit circle that no weight sees
  * fails it (bad_weights: an input combination that moves no weighed output at steady state while
  * Ru = 0, for one, which the plain cost would have left to drift too). An InvariantSet adds that cost's terminal set. A
- * TerminalWeight opts out, MATLAB®'s default: the last step weighed by its Qy and nothing past
+ * TerminalCost opts out, MATLAB®'s default: the last step weighed by its Qy and nothing past
  * it, so the loop is stable only if the horizon covers its settling.
  *
  * The loop is certified. With no limit active the law is linear, Δu′₀ = −K·z plus the
  * reference's and the disturbance's terms, and the design checks the poles of the loop it closes
  * on its model, eig(A_z − B_z·K) in the Δu form, as a given gain's (refused with
- * DesignStatus::not_stabilizable unless each is inside the unit circle). A TerminalWeight's
+ * DesignStatus::not_stabilizable unless each is inside the unit circle). A TerminalCost's
  * weights are first tested as the DARE tests the terminal cost's: a mode on the unit circle that
  * no weight sees, which the law would leave where it is, is bad_weights. With the
  * DARE cost and NC = NP that loop is the terminal LQR's; the check covers NC < NP, where the
- * terminal cost's argument does not hold, and a TerminalWeight. With a filter it is the law's
+ * terminal cost's argument does not hold, and a TerminalCost. With a filter it is the law's
  * loop, the filter's poles its own design's (separation). A limit that becomes active leaves the
  * certified region: an InvariantSet is what keeps the constrained loop stable and feasible.
  *
- * Horizon. With a TerminalWeight, each input's first move has to reach a predicted output
+ * Horizon. With a TerminalCost, each input's first move has to reach a predicted output
  * within NP steps, or the law would never use that input: a shorter horizon, NP = 1 on a model
  * with a one-sample delay for one, is refused (invalid_parameter). An input with an Ru weight is
  * the exception, since Ru steers it to its input target, as long as some input reaches an output.
@@ -2371,7 +2429,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * @note Compare with MATLAB®'s mpc(plant, Ts, p, m) — p = NP, m = NC — with its built-in
  *       estimator (setindist / setoutdist, getEstimator) and mpcmove(mpcobj, xc, ym, r).
- * @see MPCWeights, InputLimits, InputRateLimits, OutputLimits, StateLimits, TrackedOutputs, DareCost, InvariantSet, TerminalWeight, QPIterations,
+ * @see MPCCost, InputLimits, InputRateLimits, OutputLimits, StateLimits, TrackedOutputs, DareCost, InvariantSet, TerminalCost, QPIterations,
  *      damp::MPC, design::kalman, design::steady_state_target
  * @see Maciejowski, "Predictive Control with Constraints," 2002, ch. 2–3
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
@@ -2384,7 +2442,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * @tparam NP     Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC     Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
  * @param sys      Discrete-time plant (Ts > 0); C its outputs, D = 0 on those the QP weighs or bounds
- * @param weights  Cost weights on every output of the plant, per prediction step (default: Qy = I, RΔu = I)
+ * @param cost     MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per prediction step (left out: Qy = I, RΔu = I, Ru = 0)
  * @param opts     In any order: InputLimits{.lower, .upper} and InputRateLimits{.lower, .upper}, the
  *                 hard limits on u and on its rate per second (Δu within it times Ts);
  *                 MeasuredDisturbance<NX, NM>{.Bd}, a disturbance input measured each tick
@@ -2403,14 +2461,14 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *                 StateLimits{.states, .lower, .upper}, limits on states the QP does not track;
  *                 DisturbanceLimits{.lower, .upper} with a disturbance model, the limits d̂ is clamped
  *                 into after each update, one entry per disturbance state; the terminal
- *                 ingredient, InvariantSet<NT_max>{.target_margin} (the DARE cost's set), TerminalWeight{.Qy}
+ *                 ingredient, InvariantSet<NT_max>{.target_margin} (the DARE cost's set), TerminalCost{.Qy}
  *                 (the plain cost) or DareCost{} (the default, spelled); and QPIterations{n}, the QP's budget
  * @return MPCResult: deploy with `MPC law{res}`
  */
-template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const damp::type_identity_t<MPCWeights<NU, NY, T>>& weights, const Opts&... opts) {
-    detail::check_mpc_options<NP, NC, NU, NY, Opts...>();
-    return detail::mpc_with<detail::Domain::plant, NP, NC>(sys, T{0}, weights, opts...);
+template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
+    requires(!damp::is_arithmetic_v<Cost>)
+[[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Cost& cost = Cost{}, const Opts&... opts) {
+    return detail::mpc_spec_of<detail::Domain::plant, NP, NC>(sys, T{0}, cost, opts...);
 }
 
 /**
@@ -2420,7 +2478,7 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  * in continuous time: the weights are per second, like those of the sampled-data LQ designs
  * (state_feedback(plant, Ts, …)). Qy weights the output error integrated over each period, exactly under
  * the held input (Van Loan, with every cross term between the state, the input, the
- * disturbance and the reference), a TerminalWeight's the last period's, Ru the input's deviation
+ * disturbance and the reference), a TerminalCost's the last period's, Ru the input's deviation
  * integrated over the period, and RΔu the input rate Δu/Ts: a move costs Δuᵀ·RΔu·Δu / Ts. A
  * terminal cost (the default, and an InvariantSet's) is the cost-to-go of that period cost. The same weights at a
  * shorter Ts, with the horizons in steps rescaled to the same seconds, give nearly the same
@@ -2439,21 +2497,15 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  *
  * @param plant    Continuous-time plant (Ts = 0)
  * @param Ts       Control period [s]
- * @param weights  Cost weights on every output of the plant, per second
+ * @param cost     MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per second
  * @param opts     As the discrete form's, a MeasuredDisturbance's B_d continuous; InputDelay<N>{θ}, the
  *                 plant's input θ late, and OutputDelay<M>{θ} with a filter, the reading θ late
  *                 (Input delay, above)
  * @return MPCResult: deploy with `MPC law{res}`; success = false if refused or the plant does not discretize
  */
-template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto mpc(
-    const StateSpace<NX, NU, NY, T, NW, NV>&            plant,
-    damp::type_identity_t<T>                            Ts,
-    const damp::type_identity_t<MPCWeights<NU, NY, T>>& weights,
-    const Opts&... opts
-) {
-    detail::check_mpc_options<NP, NC, NU, NY, Opts...>();
-    return detail::mpc_with<detail::Domain::sampled, NP, NC>(plant, Ts, weights, opts...);
+template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Cost& cost = Cost{}, const Opts&... opts) {
+    return detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...);
 }
 
 /**
@@ -2468,7 +2520,7 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  * @code
  * constexpr auto h = design::suggest_mpc_horizon(sys);
  * static_assert(h.success);
- * constexpr auto art = design::mpc<h.prediction_horizon, h.control_horizon>(sys, {});
+ * constexpr auto art = design::mpc<h.prediction_horizon, h.control_horizon>(sys, design::MPCCost{});
  * @endcode
  */
 template<typename T = double>

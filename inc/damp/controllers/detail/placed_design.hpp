@@ -78,7 +78,7 @@ inline constexpr bool gain_spec_sized = [] {
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (is_given_gain<S>) {
         return S::inputs == NU && S::states == NX + (input_delay_states<delays_t<Opts...>> * NU) + NI;
-    } else if constexpr (OptionOf<S, kind::Weights>) {
+    } else if constexpr (OptionOf<S, kind::GainSpec>) {
         return S::listed == NX + NI;
     } else {
         return true;
@@ -91,7 +91,7 @@ consteval bool check_gain_spec_size() {
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (is_given_gain<S>) {
         return controller_gain_size<NU, NX + (input_delay_states<delays_t<Opts...>> * NU) + NI, S::inputs, S::states>();
-    } else if constexpr (OptionOf<S, kind::Weights>) {
+    } else if constexpr (OptionOf<S, kind::GainSpec>) {
         return controller_pole_count<NX + NI, S::listed>();
     } else {
         return true;
@@ -117,7 +117,7 @@ consteval bool check_gain_spec_size() {
  * the integrators' included), checked by design::detail::given_gain_on: every entry finite, and
  * eig(A − B·K) inside the unit circle (the left half plane for the continuous gain).
  *
- * @return The design's @p Result as law_design fills it for the LQ weights, S zero (no Riccati
+ * @return The design's @p Result as law_design fills it for the LQ cost, S zero (no Riccati
  *         equation); status sampled_model's for the plant, then for a placement invalid_parameter
  *         for a pole that is not finite and the placement kernel's (not_placeable, singular), for a given
  *         gain given_gain_on's (invalid_parameter, not_stabilizable, not_converged)

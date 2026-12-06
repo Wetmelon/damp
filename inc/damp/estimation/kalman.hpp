@@ -22,13 +22,13 @@
  * @code
  * using namespace damp;
  * // discrete plant: Q a per-step covariance, R each reading's variance
- * constexpr auto res = design::kalman(sys, {.Q = Qd, .R = sigma2});
+ * static constexpr auto kRes = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
  * // continuous plant: Q a density (Van Loan'd), R the same per-reading variance
- * constexpr auto res_c = design::kalman(sys_c, kTs, {.Q = Qc, .R = sigma2});
+ * static constexpr auto kResC = design::kalman(sys_c, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
  * // a filter on [x; d]: the disturbance model carries d's random walk, the noise is unchanged
- * constexpr auto res_d = design::kalman(sys, {.Q = Qd, .R = sigma2}, design::InputDisturbance{.walk = Qdd});
- * static constinit FixedGainObserver obs{res};     // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
- * static constinit KalmanFilter filt{res};  // the recursive filter, P∞ its initial P
+ * static constexpr auto kResD = design::kalman(sys, design::KalmanNoise{.Q = Qd, .R = sigma2}, design::InputDisturbance{.walk = Qdd});
+ * static constinit FixedGainObserver obs{kRes};     // the fixed gain M (fixed_gain_observer.hpp); a failed design does not compile
+ * static constinit KalmanFilter filt{kRes};  // the recursive filter, P∞ its initial P
  * // each tick: auto xhat = obs.step(y, u);  // or obs.predict(u); obs.update(y, u); for a split tick
  * @endcode
  */
@@ -148,7 +148,7 @@ template<typename M, NoiseField F>
  * designed for ẋ = Ax + Bu + Gw (x[k+1] = Ax[k] + Bu[k] + Gw[k] on a discrete plant) read as
  * y = Cx + Du + Hv.
  *
- * The meaning of @c Q follows the plant's time domain, as LQRWeights does. On a continuous plant (the
+ * The meaning of @c Q follows the plant's time domain, as LQRCost does. On a continuous plant (the
  * `kalman(sys, Ts, noise)` form) it is the density Q_c of w, the intensity of the white noise in ẋ;
  * the design integrates it over one sample (Van Loan, @ref discretize_process_noise, which is that
  * step on its own), so the same density gives the same filter at any rate. On a discrete plant it is
@@ -161,11 +161,12 @@ template<typename M, NoiseField F>
  * with R/Ts, which assumes an integrate-and-dump sampler whose noise bandwidth tracks Ts; damp does
  * not (matlab::kalmd keeps that convention).
  *
- * design::kalman takes the noise as the argument after the plant (and Ts), sized from the plant and
- * its options, so bare braces take it: `design::kalman(plant, kTs, {.Q = Qc, .R = 0.01})`.
- * design::state_feedback and design::mpc take it among their trailing options, where it picks the
- * law, and there the noise deduces its sizes from its fields: a matrix gives its own, a scalar is
- * 1 × 1 (`KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is KalmanNoise<2, 1>). Both fields are
+ * design::kalman, design::observer and design::mhe take the noise as the argument after the plant
+ * (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`. design::state_feedback
+ * and design::mpc take it among their trailing options, where it picks the law. The noise deduces
+ * its sizes from its fields: a matrix gives its own, a scalar is 1 × 1
+ * (`KalmanNoise{.Q = diag(1e-6, 1e-2), .R = 0.01}` is KalmanNoise<2, 1>), and the design converts
+ * its scalar to the plant's. Both fields are
  * required: no value stands for one left out (Q = 0 is a model with no error, R = 0 a perfect
  * reading), so braces without one do not compile (detail::required_noise), except a field with no
  * entries, an ExtendedKalmanFilter's R. A design refuses a noise not sized to its plant at compile
@@ -173,8 +174,8 @@ template<typename M, NoiseField F>
  *
  * @code
  * constexpr double kTs = 0.01;
- * design::kalman(continuous_sys, kTs, {.Q = Qc, .R = sigma2});
- * design::kalman(discrete_sys, {.Q = Qd, .R = sigma2});
+ * static constexpr auto kKf = design::kalman(continuous_sys, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2});
+ * static constexpr auto kKfD = design::kalman(discrete_sys, design::KalmanNoise{.Q = Qd, .R = sigma2});
  * @endcode
  *
  * With a disturbance model (a filter on [x; d]), d's random walk is the model's own @c walk
@@ -218,6 +219,12 @@ struct KalmanNoise {
      * MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler; damp does not.
      */
     Matrix<NV, NV, T> R = detail::required_noise<Matrix<NV, NV, T>, detail::NoiseField::R>();
+
+    /** @brief The noise in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr KalmanNoise<NW, NV, U> as() const {
+        return KalmanNoise<NW, NV, U>{.Q = Q.template as<U>(), .R = R.template as<U>()};
+    }
 };
 
 // Sizes from the fields, in order: `KalmanNoise{.Q = diag(…), .R = 0.01}`. A matrix gives its size, a
@@ -929,7 +936,7 @@ consteval bool check_filter_options() {
     static_assert(
         kNoSpec,
         "A filter's gain spec is the argument after the plant (and Ts), given once and not as an option: observer(plant, [Ts,] spec, opts...), "
-        "the spec a KalmanNoise {.Q = ..., .R = ...}, ObserverPoles {p, ...} or an ObserverGain{.M = ...}; kalman(plant, [Ts,] {.Q = ..., .R = ...}, opts...)."
+        "the spec KalmanNoise{.Q = ..., .R = ...}, ObserverPoles{p, ...} or ObserverGain{.M = ...}; kalman(plant, [Ts,] KalmanNoise{...}, opts...)."
     );
     if constexpr (kNoSpec) {
         observer_options::check<Opts...>();
@@ -953,54 +960,57 @@ template<Domain D, size_t NXK, size_t NU, size_t NY, typename T, size_t NWK, siz
 template<size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
 inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind::Disturbance, NoDisturbance, Opts...>, NU, NY, noise_inputs<NX, NW>>;
 
-/** @brief The KalmanNoise among @p Opts, checked against the size the plant needs. */
+/** @brief The KalmanNoise @p Noise in the scalar @p T: its sizes, which the plant's are compared to. */
+template<typename Noise, typename T>
+using noise_in_t = decltype(damp::declval<const Noise&>().template as<T>());
+
+/** @brief The KalmanNoise among @p Opts, checked against the size the plant needs, in the plant's scalar. */
 template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr plant_noise<NX, NY, T, NW, NV> noise_of(const Opts&... opts) {
     using Noise = option_t<kind::KalmanNoise, plant_noise<NX, NY, T, NW, NV>, Opts...>;
-    constexpr bool sized = damp::is_same_v<Noise, plant_noise<NX, NY, T, NW, NV>>;
+    constexpr bool sized = damp::is_same_v<noise_in_t<Noise, T>, plant_noise<NX, NY, T, NW, NV>>;
     static_assert(
         sized,
-        "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H), in the plant's scalar. "
+        "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H). "
         "A disturbance model's random walk is its own: InputDisturbance{.walk = ...}."
     );
     if constexpr (sized) {
-        return the<kind::KalmanNoise>(opts...);
+        return the<kind::KalmanNoise>(opts...).template as<T>();
     } else {
         (static_cast<void>(opts), ...);
         return plant_noise<NX, NY, T, NW, NV>{.Q = {}, .R = {}}; // the message says why: nothing further
     }
 }
 
-/** @brief The message of a KalmanNoise not sized to the plant, for design::kalman, design::observer and design::mhe alike. */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
-consteval void check_noise_size() {
-    static_assert(
-        damp::is_same_v<Noise, plant_noise<NX, NY, T, NW, NV>>,
-        "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H), in the plant's scalar. "
-        "Bare braces take that size: kalman(plant, Ts, {.Q = ..., .R = ...}). A disturbance model's random walk is its own: InputDisturbance{.walk = ...}."
-    );
-}
-
 /**
- * @brief The compile error of a design::kalman call whose argument after the plant (and Ts) is not
- *        the noise the plant takes: a KalmanNoise of another size, another kind of gain spec
- *        (design::observer's), or something else where the noise goes (an option, or nothing).
+ * @brief Whether the KalmanNoise @p Noise is sized to the plant, for design::kalman, design::observer
+ *        and design::mhe alike: a compile error otherwise.
  */
 template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
-consteval void refuse_kalman_noise() {
-    if constexpr (OptionOf<Noise, kind::KalmanNoise>) {
-        check_noise_size<NX, NY, T, NW, NV, Noise>();
-    } else if constexpr (OptionOf<Noise, kind::ObserverPoles> || OptionOf<Noise, kind::ObserverGain>) {
-        static_assert(
-            !(OptionOf<Noise, kind::ObserverPoles> || OptionOf<Noise, kind::ObserverGain>),
-            "design::kalman is design::observer with a KalmanNoise, the steady-state Kalman gain of the noise. "
-            "A gain placed at ObserverPoles or given as an ObserverGain is design::observer(plant, [Ts,] spec, opts...)."
-        );
+consteval bool check_noise_size() {
+    constexpr bool sized = damp::is_same_v<noise_in_t<Noise, T>, plant_noise<NX, NY, T, NW, NV>>;
+    static_assert(
+        sized,
+        "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H). "
+        "A disturbance model's random walk is its own: InputDisturbance{.walk = ...}."
+    );
+    return sized;
+}
+
+/** @brief The kinds design::kalman's and design::mhe's noise takes: a KalmanNoise, by its type. */
+using kalman_spec = spec_set<kind::KalmanNoise>;
+
+/**
+ * @brief Whether @p Noise, the argument after the plant (and Ts) of design::kalman or design::mhe,
+ *        is a KalmanNoise sized to the plant: a compile error otherwise, kalman_spec's for another
+ *        type or bare braces, check_noise_size's for another size.
+ */
+template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
+consteval bool noise_spec_fits() {
+    if constexpr (!kalman_spec::check<Noise>()) {
+        return false;
     } else {
-        static_assert(
-            OptionOf<Noise, kind::KalmanNoise>,
-            "kalman takes its noise as the argument after the plant (and Ts), sized from the plant: kalman(plant, Ts, {.Q = ..., .R = ...}, opts...)."
-        );
+        return check_noise_size<NX, NY, T, NW, NV, Noise>();
     }
 }
 
@@ -1025,6 +1035,36 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return recording_innovation<Opts...>(measured_filter<D>(kf, sys, Ts, measured, delay));
     } else {
         return recording_innovation<Opts...>(measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay));
+    }
+}
+
+/**
+ * @brief design::kalman once the noise in its slot is read: a KalmanNoise sized to the plant, in
+ *        its scalar, designed by kalman_with; ObserverPoles or an ObserverGain there names
+ *        design::observer, and anything else, bare braces included, kalman_spec's message.
+ */
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
+[[nodiscard]] constexpr auto kalman_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Noise& noise, const Opts&... opts) {
+    constexpr bool kObserverSpec = OptionOf<Noise, kind::ObserverPoles> || OptionOf<Noise, kind::ObserverGain>;
+    static_assert(
+        !kObserverSpec,
+        "design::kalman is design::observer with a KalmanNoise, the steady-state Kalman gain of the noise. "
+        "A gain placed at ObserverPoles or given as an ObserverGain is design::observer(plant, [Ts,] spec, opts...)."
+    );
+    if constexpr (kObserverSpec) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(noise);
+        (static_cast<void>(opts), ...);
+        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+    } else if constexpr (!noise_spec_fits<NX, NY, T, NW, NV, Noise>()) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(noise);
+        (static_cast<void>(opts), ...);
+        return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+    } else {
+        return kalman_with<D>(sys, Ts, noise.template as<T>(), opts...);
     }
 }
 
@@ -1101,7 +1141,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *      2003), AIChE Journal 49(2)
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
  *      Badgwell, 2002), Journal of Process Control 12(5)
- * @param noise  KalmanNoise{.Q, .R}, sized from the plant, so bare braces take it: Q the per-step
+ * @param noise  KalmanNoise{.Q, .R}, sized to the plant: Q the per-step
  *               process covariance (NW × NW, positive semidefinite), R the covariance of each
  *               sample's readings (NV × NV, positive semidefinite, the innovation covariance
  *               nonsingular)
@@ -1109,24 +1149,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @return KalmanResult, on [x; d] with a disturbance model: the gains L and M, the error poles e,
  *         the error covariance P and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::plant_noise<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
-    return detail::kalman_with<detail::Domain::plant>(sys, T{0}, noise, opts...);
-}
-
-/**
- * @brief Refuses a design::kalman call whose argument after the plant is not the plant's noise: a
- *        KalmanNoise of another size, ObserverPoles or an ObserverGain (design::observer's), or an
- *        option where the noise goes. Does not compile.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
-    requires(!damp::is_arithmetic_v<Noise> && !damp::is_same_v<Noise, detail::plant_noise<NX, NY, T, NW, NV>>)
-constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise& noise, const Opts&... opts) {
-    detail::refuse_kalman_noise<NX, NY, T, NW, NV, Noise>();
-    static_cast<void>(sys);
-    static_cast<void>(noise);
-    (static_cast<void>(opts), ...);
-    return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
+    requires(!damp::is_arithmetic_v<Noise>)
+[[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::kalman_spec_of<detail::Domain::plant>(sys, T{0}, noise, opts...);
 }
 
 /**
@@ -1194,46 +1220,19 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto kf = design::kalman(plant, kTs, {.Q = Qc, .R = sigma2}, InputDelay<3>{0.022});
- * constexpr auto camera = design::kalman(plant, kTs, {.Q = Qc, .R = sigma2}, OutputDelay<2>{0.015});
+ * constexpr auto kf = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, InputDelay<3>{0.022});
+ * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, OutputDelay<2>{0.015});
  * @endcode
- * @param noise  KalmanNoise{.Q, .R}, sized from the plant, so bare braces take it: Q the
+ * @param noise  KalmanNoise{.Q, .R}, sized to the plant: Q the
  *               process-noise density on the NW inputs of G (positive semidefinite), R the
  *               covariance of each sample's readings on the NV inputs of H (positive
  *               semidefinite, the innovation covariance nonsingular; no Ts scaling)
  * @param opts   A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return KalmanResult on the discretized plant, its delay states and d (G = I, or [I; 0] with an InputDelay alone), with L, M, e, P and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto kalman(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const detail::plant_noise<NX, NY, T, NW, NV>& noise, const Opts&... opts
-) {
-    return detail::kalman_with<detail::Domain::sampled>(sys, Ts, noise, opts...);
-}
-
-/**
- * @brief Refuses a sampled design::kalman call whose argument after Ts is not the plant's noise: a
- *        KalmanNoise of another size, ObserverPoles or an ObserverGain (design::observer's), or an
- *        option where the noise goes. Does not compile.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
-    requires(!damp::is_same_v<Noise, detail::plant_noise<NX, NY, T, NW, NV>>)
-constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Noise& noise, const Opts&... opts) {
-    detail::refuse_kalman_noise<NX, NY, T, NW, NV, Noise>();
-    static_cast<void>(sys);
-    static_cast<void>(Ts);
-    static_cast<void>(noise);
-    (static_cast<void>(opts), ...);
-    return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
-}
-
-/** @brief Refuses design::kalman(plant, Ts) with no noise. Does not compile. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts) {
-    detail::refuse_kalman_noise<NX, NY, T, NW, NV, NoDisturbance>(); // no noise where the noise goes
-    static_cast<void>(sys);
-    static_cast<void>(Ts);
-    return KalmanResult<NX, NU, NY, T>{};
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::kalman_spec_of<detail::Domain::sampled>(sys, Ts, noise, opts...);
 }
 
 } // namespace design

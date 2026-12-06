@@ -66,7 +66,7 @@ constexpr auto kObserver = design::observer(
         .C = Matrix{{1.0, 0.0}},
         .Ts = 0.1,
     },
-    {0.3, 0.4}
+    design::ObserverPoles{0.3, 0.4}
 );
 
 static constinit PIDController<float>               pid = kPid;
@@ -148,8 +148,8 @@ TEST_SUITE("assign from design") {
             .Ts = 1.0,
         };
 
-        const auto lqr = design::state_feedback(plant, {.Q = Matrix{{1.0}}, .R = Matrix{{0.1}}});
-        const auto lqr_bad = design::state_feedback(plant, {.Q = Matrix{{-1.0}}, .R = Matrix{{0.1}}}); // Q not PSD
+        const auto lqr = design::state_feedback(plant, design::LQRCost{.Q = Matrix{{1.0}}, .R = Matrix{{0.1}}});
+        const auto lqr_bad = design::state_feedback(plant, design::LQRCost{.Q = Matrix{{-1.0}}, .R = Matrix{{0.1}}}); // Q not PSD
         REQUIRE(lqr.success);
         REQUIRE_FALSE(lqr_bad.success);
         CHECK(static_cast<bool>(lqr));
@@ -164,7 +164,7 @@ TEST_SUITE("assign from design") {
         static_assert(pid); // contextual conversion under constant evaluation
         static_assert(!design::pid(design::FOPDT{.K = 0.0, .L = 0.5, .tau = 2.0}, kTs, design::SIMC{.tau_c = 0.5}));
 
-        const auto mpc = design::mpc<4, 2>(plant, design::MPCWeights<1, 1>{}, design::TrackedOutputs{});
+        const auto mpc = design::mpc<4, 2>(plant, design::MPCCost{}, design::TrackedOutputs{});
         REQUIRE(mpc.success);
         CHECK(static_cast<bool>(mpc));
         CHECK_FALSE(static_cast<bool>(decltype(mpc){}));

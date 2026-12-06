@@ -43,7 +43,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> make_plant() {
 TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     TEST_CASE("design succeeds") {
         constexpr auto sys = make_plant();
-        constexpr auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
+        constexpr auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
         static_assert(result.success);
         static_assert(result.status == design::DesignStatus::ok);
         static_assert(result.Ts == 0.1 && result.observer.sys.Ts == 0.1); // the plant's, both halves
@@ -59,8 +59,8 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     }
 
     TEST_CASE("a continuous plant is refused, as by lqg; continuous plant + Ts designs at Ts") {
-        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-        auto                               continuous = make_plant();
+        constexpr design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        auto                            continuous = make_plant();
         continuous.Ts = 0.0;
         const auto refused = design::state_feedback(continuous, w, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0});
         CHECK_FALSE(refused.success);
@@ -78,7 +78,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
 
     TEST_CASE("tracks a setpoint under a constant input load") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
+        const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
 
         auto         ctrl = OFLQG{result};
@@ -95,7 +95,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     }
 
     TEST_CASE("as<float> preserves success") {
-        constexpr auto result = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
+        constexpr auto result = design::state_feedback(make_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
         constexpr auto f = result.as<float>();
         static_assert(f.success);
         CHECK(f.success);
@@ -137,7 +137,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
 
         Matrix<4, 4> Q = Matrix<4, 4>::identity();
         Q(2, 2) = 1.0e4;
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}}, model);
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}}, model);
         REQUIRE(res.success);
 
         OFLQG        ctrl{res};
@@ -157,7 +157,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         // Same design, same plant and load: step({}, x*, u*, y) with x* = [1, 0], u* = 0 must
         // produce exactly the inputs step(r = 1, {}, {}, y) does (re-anchoring makes the two filters equal).
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
+        const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
         OFLQG     setpoint{result};
         OFLQG     tracking{result};
@@ -176,7 +176,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
 
     TEST_CASE("tracks a moving reference under a constant load") {
         const auto sys = make_plant();
-        const auto result = design::state_feedback(sys, {.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
+        const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
         OFLQG        ctrl{result};
         ColVec<2>    x{};
@@ -208,7 +208,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             0.1
         };
         const auto result = design::state_feedback(
-            sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1},
+            sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1},
             design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}},
             design::CustomDisturbance{.Bd = sys.B, .walk = 1.0} // the load at the input; the sensor reads the command alone
         );
@@ -236,7 +236,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
                 Matrix{{0.9, 0.1}, {0.0, 0.8}}, Matrix{{0.0}, {0.2}}, Matrix{{1.0, 0.0}}, Matrix<1, 1>{{D}}, Matrix<2, 2>::identity(), Matrix<1, 1>::identity(), 0.01
             };
             const design::KalmanNoise<2, 1> noise{.Q = Matrix<2, 2>::identity() * 0.01, .R = 0.01};
-            const design::LQRWeights<2, 1>  w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
+            const design::LQRCost<2, 1>     w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
             const auto                      result = design::state_feedback(sys, w, noise, spec);
             REQUIRE(result.success);
             OFLQG        law{result};
@@ -264,7 +264,7 @@ TEST_CASE("lqg, lqgi and oflqg read a plant with no noise inputs as noise on eve
     constexpr StateSpace bare{.A = full.A, .B = full.B, .C = full.C, .Ts = full.Ts};
     static_assert(damp::is_same_v<decltype(bare), const StateSpace<2, 1, 1>>);
 
-    constexpr design::LQRWeights<2, 1>  lq{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+    constexpr design::LQRCost<2, 1>     lq{.Q = Matrix<2, 2>::identity(), .R = 0.1};
     constexpr design::IntegralAction    integral{.Q = 1.0}; // with lq, the LQGI's cost
     constexpr design::KalmanNoise<2, 1> noise{.Q = diag(0.01, 0.01), .R = 0.1};
     constexpr design::KalmanNoise<2, 1> noise_d{.Q = diag(0.01, 0.01), .R = 0.1};

@@ -65,7 +65,7 @@ constexpr double kTheta = 0.14;
  * plant state and holds its delay states itself.
  */
 template<size_t NI, typename L>
-double continuous_cost(L& law, const design::LQRWeights<2, 1>& w, double q_integral, const ColVec<2>& x0, double xi0, int periods) {
+double continuous_cost(L& law, const design::LQRCost<2, 1>& w, double q_integral, const ColVec<2>& x0, double xi0, int periods) {
     constexpr size_t      NE = 2 + NI;
     constexpr size_t      NH = 1 + NI;
     const auto            p = plant();
@@ -121,8 +121,8 @@ double continuous_cost(L& law, const design::LQRWeights<2, 1>& w, double q_integ
 
 TEST_SUITE("Delayed laws") {
     TEST_CASE("LQR with an InputDelay: the closed loop's continuous cost is the one the design predicts") {
-        const design::LQRWeights<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                     res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta});
+        const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+        const auto                  res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta});
         REQUIRE(res.success);
         REQUIRE(res.is_stable());
         LQR          law{res};
@@ -134,9 +134,9 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("LQI with an InputDelay: the closed loop's continuous cost, integrator included, is the one the design predicts") {
-        const design::LQRWeights<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const design::IntegralAction   ia{.Q = 5.0};
-        const auto                     res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta}, ia);
+        const design::LQRCost<2, 1>  w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+        const design::IntegralAction ia{.Q = 5.0};
+        const auto                   res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta}, ia);
         REQUIRE(res.success);
         REQUIRE(res.is_stable());
         LQI          law{res};
@@ -148,9 +148,9 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("an InputDelay of zero is the design without one, the delay states unread") {
-        const design::LQRWeights<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                     late = design::state_feedback(plant(), kTs, w, InputDelay<2>{0.0}, design::IntegralAction{.Q = 5.0});
-        const auto                     now = design::state_feedback(plant(), kTs, w, design::IntegralAction{.Q = 5.0});
+        const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+        const auto                  late = design::state_feedback(plant(), kTs, w, InputDelay<2>{0.0}, design::IntegralAction{.Q = 5.0});
+        const auto                  now = design::state_feedback(plant(), kTs, w, design::IntegralAction{.Q = 5.0});
         REQUIRE(late.success);
         REQUIRE(now.success);
         const double scale = now.K.norm();
@@ -167,8 +167,8 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("the law holds what back_calculate recorded, newest first, and a reference point holds u* in them") {
-        const design::LQRWeights<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                     res = design::state_feedback(plant(), kTs, w, InputDelay<3>{0.25}, design::IntegralAction{.Q = 5.0});
+        const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+        const auto                  res = design::state_feedback(plant(), kTs, w, InputDelay<3>{0.25}, design::IntegralAction{.Q = 5.0});
         REQUIRE(res.success);
         LQI          law{res};
         const auto&  K = law.getK();
@@ -203,7 +203,7 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("a constexpr design with an InputDelay deploys in float on constants") {
-        static constexpr auto kRes = design::state_feedback(plant(), 0.01, {.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}}, InputDelay<3>{0.022}, design::IntegralAction{.Q = 5.0});
+        static constexpr auto kRes = design::state_feedback(plant(), 0.01, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}}, InputDelay<3>{0.022}, design::IntegralAction{.Q = 5.0});
         static_assert(kRes.success);
         Law<kRes, float>::Tunable fast;
         LQI                       ref{kRes};
@@ -222,18 +222,18 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("refusals: a discrete plant, a delay past the delay states, an input cost that is not positive definite") {
-        const design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = Matrix{{0.1}}};
-        const auto                     discrete = discretize(plant(), kTs).value();
+        const design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = Matrix{{0.1}}};
+        const auto                  discrete = discretize(plant(), kTs).value();
         CHECK(design::state_feedback(discrete, kTs, w, InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant(), kTs, w, InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, {.Q = w.Q, .R = Matrix{{0.0}}}, InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = w.Q, .R = Matrix{{0.0}}}, InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
     }
 }
 
 namespace {
 
 const design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
-const design::LQRWeights<2, 1>  kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+const design::LQRCost<2, 1>     kW{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
 const design::IntegralAction    kIntegral{.Q = 5.0};
 
 /// The plant with its noise channels: process noise on both states (G = I), one on the reading.
@@ -616,7 +616,7 @@ TEST_SUITE("Delayed laws with a filter") {
 
     TEST_CASE("a constexpr LQG with an InputDelay deploys in float on constants") {
         static constexpr auto kRes = design::state_feedback(
-            noisy(), 0.01, {.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}},
+            noisy(), 0.01, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}},
             design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}},
             InputDelay<3>{0.022}
         );
@@ -653,7 +653,7 @@ concept has_delay_gain = requires(const R& r) { r.delay_gain(); };
 } // namespace
 
 TEST_CASE("state_gain, delay_gain and integral_gain are K's columns on x, the delay states and xi") {
-    constexpr design::LQRWeights     w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+    constexpr design::LQRCost        w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
     constexpr design::IntegralAction ia{.Q = 5.0};
     constexpr auto                   res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta}, ia); // K on [x(2); v(k-1), v(k-2); xi]
     static_assert(res.success);
@@ -662,7 +662,7 @@ TEST_CASE("state_gain, delay_gain and integral_gain are K's columns on x, the de
     static_assert(res.integral_gain()(0, 0) == res.K(0, 4));
 
     //! A part the law does not have is not there: no delay states without a delay, no integrators on an LQR.
-    constexpr auto lqr = design::state_feedback(plant(), kTs, design::LQRWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}});
+    constexpr auto lqr = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}});
     static_assert(lqr.success && lqr.state_gain() == lqr.K);
     static_assert(!has_integral_gain<decltype(lqr)> && !has_delay_gain<decltype(lqr)>);
     constexpr auto undelayed = design::state_feedback(plant(), kTs, w, ia);
@@ -671,8 +671,8 @@ TEST_CASE("state_gain, delay_gain and integral_gain are K's columns on x, the de
 }
 
 TEST_CASE("the designs take their features as trailing options, in any order") {
-    constexpr design::LQRWeights lq{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
-    constexpr InputDelay<2>      late{kTheta};
+    constexpr design::LQRCost lq{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+    constexpr InputDelay<2>   late{kTheta};
 
     //! The integrators listed and the delay, either way round, are the same design.
     static_assert(design::state_feedback(plant(), kTs, lq, design::IntegralAction{.Q = 5.0, .outputs = {0}}, late).K == design::state_feedback(plant(), kTs, lq, late, design::IntegralAction{.Q = 5.0, .outputs = {0}}).K);
@@ -692,7 +692,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
 
     //! The MPC's limits on an output and a state, its terminal cost and its QP budget, in any order; bare braces are the default weights.
     constexpr auto                 sysd = discretize(plant(), kTs).value();
-    constexpr design::MPCWeights   weights{.Qy = {20.0}, .Rdu = {0.1}};
+    constexpr design::MPCCost      weights{.Qy = 20.0, .Rdu = 0.1};
     constexpr design::InputLimits  limits{.lower = {-1.0}, .upper = {1.0}};
     constexpr design::OutputLimits cap{.outputs = {0}, .upper = {1.0}, .upper_ecr = {0.0}};
     constexpr design::StateLimits  slow{.states = {1}, .lower = {-0.5}, .upper = {0.5}};
@@ -700,5 +700,5 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     constexpr auto                 reordered = design::mpc<6, 6>(sysd, weights, limits, design::QPIterations{30}, design::DareCost{}, slow, cap, design::TrackedOutputs{});
     static_assert(std::is_same_v<decltype(bounded), decltype(reordered)> && bounded.success && reordered.mpc.H == bounded.mpc.H && reordered.mpc.A_con == bounded.mpc.A_con && reordered.mpc.b_bound == bounded.mpc.b_bound);
     static_assert(reordered.mpc.max_qp_iterations == 30 && reordered.mpc.P == bounded.mpc.P && decltype(bounded.mpc)::NI == (2 * 6) + (2 * 6) + (2 * 6));
-    static_assert(design::mpc<4, 2>(sysd, {}, design::TrackedOutputs{}).success && design::mpc<4, 2>(plant(), kTs, {}, design::TrackedOutputs{}).success); // on a discrete plant, and on the plant at Ts
+    static_assert(design::mpc<4, 2>(sysd, design::MPCCost{}, design::TrackedOutputs{}).success && design::mpc<4, 2>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{}).success); // on a discrete plant, and on the plant at Ts
 }

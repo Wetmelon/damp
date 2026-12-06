@@ -4,7 +4,7 @@ Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENC
 Rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
 Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
 How the API is shaped (design calls, delays, ticks, limits, errors, the `Law` spellings): [architecture.md](architecture.md).
-From 0.3: [migrating_0.4.md](migrating_0.4.md).
+From 0.4: [migrating_0.5.md](migrating_0.5.md). From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
 model of it: command $`u`$ in, measurement $`y`$ (and often state $`x`$) out —
@@ -38,14 +38,14 @@ constexpr auto plant = StateSpace{
 };
 } // namespace
 
-// Configure tuning parameters (control weights) for an LQI: on position and speed, and on the force
-constexpr auto weights = design::LQRWeights{.Q = diag(10.0, 1.0), .R = 0.1};
+// The LQ cost of an LQI: its weights on position and speed, and on the force
+constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
 
 // Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N
 constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
-    weights,
+    cost,
     design::IntegralAction{.Q = 80.0},
     design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
 );
@@ -77,7 +77,7 @@ The design functions are the same in every case; the line that deploys the law d
 | `constinit Law<kRes, float> law;` | In the compiler | Constants of the type, in flash, in the design's structure: its terms, and its matrices' nonzeros | Does not compile | The design's terms and nonzeros only, a 1 no multiply |
 | `constinit Law<kRes, float>::Tunable law;` | In the compiler | Members, in RAM, in the design's structure | Does not compile | The design's terms and nonzeros only |
 | `constinit Law<kRes, float>::Dense law{kRes.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
-| `LQR law{design::state_feedback(plant, Ts, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
+| `LQR law{design::state_feedback(plant, Ts, cost).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
 
 - **`Law<kRes, float>`, the default: const.** For a design known at build time.
   - `kRes` is a named `constexpr` result with static storage (namespace scope, or a `static` member or local).
@@ -102,7 +102,7 @@ A design shared by several files is `inline constexpr`, in a header. A law defin
 
 ```cpp
 // axis.hpp
-inline constexpr auto kRes = design::state_feedback(plant, kTs, weights, design::IntegralAction{.Q = 80.0});
+inline constexpr auto kRes = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 80.0});
 extern constinit Law<kRes, float> law;
 
 // axis.cpp
@@ -134,7 +134,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `ss`, `tf`, `zpk`                     | `StateSpace`, `TransferFunction`, `ZPK`; `matlab::ss` / `tf` / `zpk` on the host                                 |
 | `c2d`, `d2c`, `d2d`                   | `discretize` / `c2d` / `d2d`; `matlab::c2d`                                                                      |
-| `InputDelay`, dead time               | An option of the design on the continuous plant with `Ts`, `design::state_feedback(plant, Ts, weights, …, InputDelay<N>{θ})`, not a field on the law: [Delays](#delays) |
+| `InputDelay`, dead time               | An option of the design on the continuous plant with `Ts`, `design::state_feedback(plant, Ts, cost, …, InputDelay<N>{θ})`, not a field on the law: [Delays](#delays) |
 | `OutputDelay`, a late sensor          | An option of the filter's design on the continuous plant with `Ts`, `design::kalman(plant, Ts, noise, OutputDelay<N>{θ})`: [Delays](#delays) |
 | A tick that costs only its nonzero terms | `static constinit Law<kRes, float> law;` on a `constexpr` design. The ticks are the same, and every matrix the tick multiplies by is held as its nonzeros, constants of the type, with no code for an exact 0 under any floating-point flags. MPC and MHE keep their QP data in members, and an MPC's filter is on its nonzeros. `Law<kRes, float>::Tunable` holds the same nonzeros as members, which `set_gains` retunes within that structure. A member a redesign assigns is `Law<kRes, float>::Dense`. On a filter designed from a noise (`design::observer` with a `KalmanNoise`, or its alias `design::kalman`), `Law<kRes, float>::Recursive` is the recursive `KalmanFilter` on the design's constants. A gain placed or given has no noise to propagate: its `::Recursive` does not compile, and says so. |
 | A Jacobian with a fixed shape, in a filter | `SparsityPattern` + `PatternMatrix<kPattern, float>`: `eskf.predict(F, dt)`, `eskf.update_innovation(nu, H, R)`, `kf.update(y, C, R)`, or an EKF measurement whose `jacobian(x, u)` returns one. The zeros and ones are known at compile time, so they cost nothing; the values stay runtime. |
@@ -143,20 +143,20 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | `lqi`, `lqg`, `lqgtrack`              | `design::state_feedback` with an `IntegralAction`, a `KalmanNoise`, or both; `matlab::lqi` / `lqg` / `lqgtrack` call it with MATLAB®'s Q on [x; xi] |
 | `place`, `acker`                      | `matlab::place` / `acker` for MATLAB®'s bare gain (`PlaceResult`), on the placement kernel `design::state_feedback`'s `Poles` use. For a law, `design::state_feedback(sys, [Ts,] design::Poles{…}, …)`: the gain placed, with every option of the LQ design (a target, limits, integrators, a filter, delays), on `StateFeedback`, the LQ runtime |
 | `reg`, `lqgreg` with a K you hold     | `design::state_feedback(sys, [Ts,] design::Gain{.K}, …)`: the law of a gain from MATLAB®, a tuning tool or another design, with every option of the LQ design. K is sized from the plant, the delay states' and integrators' columns too, and checked stable on the law's model. `matlab::lqgreg(kest, K)` takes a bare K the same way |
-| `estim`, `reg` with placed gains      | `design::observer(sys, [Ts,] {p, …}, …)` → `FixedGainObserver`: the filter placed on the model the options build (a disturbance model, a measured d, delays). Its error poles are eig((I − MC)A), of the current form it runs. A gain you hold is `design::observer(sys, [Ts,] design::ObserverGain{.M}, …)`, checked stable on that model. `design::ObserverPoles{…}` or `design::ObserverGain{.M}` in place of a `KalmanNoise` among `state_feedback`'s or `mpc`'s options gives a law's filter that gain, with `Poles` too for the regulator. `matlab::estim` / `reg` build the block from gains you hold |
+| `estim`, `reg` with placed gains      | `design::observer(sys, [Ts,] design::ObserverPoles{p, …}, …)` → `FixedGainObserver`: the filter placed on the model the options build (a disturbance model, a measured d, delays). Its error poles are eig((I − MC)A), of the current form it runs. A gain you hold is `design::observer(sys, [Ts,] design::ObserverGain{.M}, …)`, checked stable on that model. `design::ObserverPoles{…}` or `design::ObserverGain{.M}` in place of a `KalmanNoise` among `state_feedback`'s or `mpc`'s options gives a law's filter that gain, with `Poles` too for the regulator. `matlab::estim` / `reg` build the block from gains you hold |
 | `pidtune`, `pid`, `pidstd`, `c2d` of a pid | `design::pid(plant, Ts, design::LoopShape{.wc, .phase_margin})` → `PIDController`, the loop certified; gains you have: `design::pid(design::Parallel{…}, Ts)` or `design::Standard{…}`; `matlab::pidtune` / `pid` / `pidstd` return continuous `PIDGains`, `matlab::c2d(gains, Ts)` deploys them |
 | SIMC, AMIGO, IMC, relay autotune, pole placement for a PI | One call, the rule positional after `Ts`: `design::pid(design::FOPDT{.K, .L, .tau}, Ts, design::SIMC{.tau_c})` or `design::AMIGO{}`; a relay test's `design::Ultimate{.Ku, .Tu}` with `design::LoopShape{.phase_margin}` (or `AMIGO` with `.K`); a first- or second-order plant with `design::PolePlacement{.omega, .zeta, .omega_i}`, or `design::Poles{…}` exact at Ts on a first-order one. The options set the rest: `InputLimits`, `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}`, `AntiWindup{.tracking_time, .limits}` |
-| `kalman`, `lqe`, `dlqe`, `kalmd`      | `design::kalman`, `design::observer` with a noise under its searchable name → `FixedGainObserver` (fixed gain on the law) or `KalmanFilter` (P each tick). The noise is `{.Q, .R}`, both required: on a continuous plant `.Q` is a density that the design integrates over the period (Van Loan; `design::discretize_process_noise` is that step on its own), and `.R` is each reading's variance, never scaled by Ts (`damp::reading_variance(asd, B)` from a datasheet's noise density and the sensor filter's noise bandwidth). `matlab::kalmd` keeps MATLAB®'s Rn/Ts |
+| `kalman`, `lqe`, `dlqe`, `kalmd`      | `design::kalman`, `design::observer` with a noise under its searchable name → `FixedGainObserver` (fixed gain on the law) or `KalmanFilter` (P each tick). The noise is `design::KalmanNoise{.Q, .R}`, both required: on a continuous plant `.Q` is a density that the design integrates over the period (Van Loan; `design::discretize_process_noise` is that step on its own), and `.R` is each reading's variance, never scaled by Ts (`damp::reading_variance(asd, B)` from a datasheet's noise density and the sensor filter's noise bandwidth). `matlab::kalmd` keeps MATLAB®'s Rn/Ts |
 | `estim` with an offset model, `setEstimator` | A disturbance model among `design::kalman`'s, `state_feedback`'s or `mpc`'s options (`InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`): an unmeasured input or offset, estimated as a random-walk state. Its `.walk` is the walk's covariance, which a Kalman filter reads: on a continuous plant a density in (units of d)²/s, so d drifts σ = √(q·τ) in τ seconds |
-| observer, FixedGainObserver                  | `FixedGainObserver{design::observer(plant, Ts, spec, …)}`, one call whatever the gain: a noise `{.Q, .R}` (the Kalman gain), error poles `{p, …}` (placed) or `design::ObserverGain{.M}` (given). An encoder read slower than the tick: [An encoder at a fraction of the tick rate](#an-encoder-at-a-fraction-of-the-tick-rate) |
+| observer, FixedGainObserver                  | `FixedGainObserver{design::observer(plant, Ts, spec, …)}`, one call whatever the gain, its spec spelled: a noise `design::KalmanNoise{.Q, .R}` (the Kalman gain), error poles `design::ObserverPoles{p, …}` (placed) or `design::ObserverGain{.M}` (given). An encoder read slower than the tick: [An encoder at a fraction of the tick rate](#an-encoder-at-a-fraction-of-the-tick-rate) |
 | ESO, ADRC                             | `design::eso` → `ESO` (observer only); `design::adrc` → `ADRCController` (ESO + PD)                              |
 | anti-windup, sat, `umax`              | An `InputLimits` among the design's options, on every law: the law clamps to it and holds its memory against that clamp, with nothing else to set. `back_calculate(u_sat)` after a clamp downstream of the law. See [Limits and anti-windup](#limits-and-anti-windup) |
 | bumpless transfer, manual mode, takeover | `law.track(u, …)` in place of `law.step(…)` on every LQ law and MPC while another source drives the plant, then `step` hands over from u; `design::Handover{.fade_time}` among `state_feedback`'s options for a law with nothing to preload. See [Bumpless handover](#bumpless-handover) |
 | `mpcmove`, constraints                | `design::mpc` → `MPC`, on the state or through a filter with a `KalmanNoise` (or `ObserverPoles`, the filter placed, or `ObserverGain`, its gain given); `OFMPC`, the offset-free one, with a disturbance model too. `MPC.step(r, m)` with a `TrackedOutputs{}` (every output) or a list; with neither a regulator, as `lqr` and `lqg`: `MPC.step(m)`, no r |
 | `ManipulatedVariables` Min/Max, RateMin/RateMax | Min/Max → `design::InputLimits{.lower = {…}, .upper = {…}}`; RateMin/RateMax → `design::InputRateLimits{.lower = {…}, .upper = {…}}`, per second: MATLAB®'s per-sample RateMax divided by Ts. Among `mpc`'s options, hard rows on u and on Δu (the rate times Ts), the Δu rows only with an `InputRateLimits`; among `state_feedback`'s, a clamp on the command and on its move about the input applied last tick. Left out, unbounded |
 | `OutputVariables` Min/Max, MinECR/MaxECR | `design::OutputLimits{.outputs = {i, …}, .lower = {…}, .upper = {…}}` among `mpc`'s options, the plant's outputs: rows for the ones it lists alone, soft by default (`.lower_ecr`, `.upper_ecr`; 0 is hard) |
-| `Weights.OV`, a reference on some outputs | `MPCWeights::Qy` on every output of the plant. r is on the outputs the target holds: a `TrackedOutputs{i, …}` among `mpc`'s options, or with a disturbance model its `.outputs`. The others are weighed toward that steady state's values. `TrackedOutputs{}` holds every output, and with neither the MPC is a regulator with no r. At most one output per input: with more references than inputs, MATLAB® settles at a weighted least-squares compromise that holds none of them. Damp asks which outputs r holds, so a plant with more outputs than inputs lists them; a longer list, or `TrackedOutputs{}`, does not compile |
-| `setterminal`, `Optimizer.MaxIterations` | The terminal cost is the default: the DARE of the MPC's own stage cost, `design::DareCost{}` spelled. `design::InvariantSet<NT_max>{.target_margin}` adds its terminal set, room for NT_max rows; `design::TerminalWeight{.Qy = …}` opts out to MATLAB®'s default before `setterminal`, the last step weighed (`TerminalWeight{}`: by `Qy`) and nothing past it. Every design certifies its unconstrained loop (`not_stabilizable` otherwise). `design::QPIterations{n}` |
+| `Weights.OV`, a reference on some outputs | `MPCCost::Qy` on every output of the plant. r is on the outputs the target holds: a `TrackedOutputs{i, …}` among `mpc`'s options, or with a disturbance model its `.outputs`. The others are weighed toward that steady state's values. `TrackedOutputs{}` holds every output, and with neither the MPC is a regulator with no r. At most one output per input: with more references than inputs, MATLAB® settles at a weighted least-squares compromise that holds none of them. Damp asks which outputs r holds, so a plant with more outputs than inputs lists them; a longer list, or `TrackedOutputs{}`, does not compile |
+| `setterminal`, `Optimizer.MaxIterations` | The terminal cost is the default: the DARE of the MPC's own stage cost, `design::DareCost{}` spelled. `design::InvariantSet<NT_max>{.target_margin}` adds its terminal set, room for NT_max rows; `design::TerminalCost{.Qy = …}` opts out to MATLAB®'s default before `setterminal`, the last step weighed (`TerminalCost{}`: by `Qy`) and nothing past it. Every design certifies its unconstrained loop (`not_stabilizable` otherwise). `design::QPIterations{n}` |
 | `ManipulatedVariables` Target         | `Ru` weighs the input from the steady-state target's by default; `set_input_target(u)` on the runtime replaces it, `clear_input_target()` returns to it |
 | `setmpcsignals` MD, a measured disturbance | `design::MeasuredDisturbance{.Bd = Bd}` among the options of `mpc`, `state_feedback` (every LQ law), `kalman`, `observer`, `mhe` and `steady_state_target`, B_d continuous with `Ts`. The target is the steady state under d, `target_d` per unit [d̂; d]. The runtime takes d after the reference and its feedforward, `step(r, d, y)`. A filter takes d as a known input after u, so beside a disturbance model d̂ estimates only the part it does not measure. A regulator holds every output at 0 under d, so on a plant with more outputs than inputs it does not compile: list the outputs with `TrackedOutputs{i, …}`, at most one per input, with r = 0 |
 | `ss(mpcobj)`, the MPC as an LTI block | `res.to_ss()` on `design::mpc`'s result: the law while no limit is active, state u_prev, inputs [r; d; x], the steady-state target folded into its r and d gains. Closed around the plant (through the filter, with one: x and d are x̂ and d̂) it gives the loop's poles, margins and DC gain |
@@ -170,7 +170,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 
 Keep the plant as `StateSpace` (or `matlab::ss` / `tf`). Discretize with `discretize` or `matlab::c2d`. Design the law with `design::state_feedback` (`matlab::lqr` and `dlqr` give the bare gain, as MATLAB®'s do, which no runtime takes); deploy with `Law<kRes, float>` (designed at start-up, `LQR law{res.as<float>()}`) and `law.step(x)` — there is no `lsim` of a gain matrix on the MCU.
 
-`[K,S,e] = lqr(sys,Q,R)` is `design::state_feedback(sys, {.Q, .R})` (DARE if discrete; CARE if continuous, with no option, a gain for analysis that no runtime runs). Sampled-data (`lqrd`), the law for a continuous plant, is `design::state_feedback(sys, Ts, {.Q, .R})`.
+`[K,S,e] = lqr(sys,Q,R)` is `design::state_feedback(sys, design::LQRCost{.Q, .R})` (DARE if discrete; CARE if continuous, with no option, a gain for analysis that no runtime runs). Sampled-data (`lqrd`), the law for a continuous plant, is `design::state_feedback(sys, Ts, design::LQRCost{.Q, .R})`.
 
 - Integral action is `design::state_feedback` with an `IntegralAction{.Q}`, its own cost on the integrators; it builds the augmented plant.
 - Actuator saturation on that law is an `InputLimits{.lower, .upper}` among its options, and a slew limit is an `InputRateLimits{.lower, .upper}`.
@@ -211,8 +211,8 @@ PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `
 | Estimate a shaft's speed from encoder counts | `design::encoder_tracker({.bandwidth}, kTs)` → `EncoderTracker`, `predict(dt)` every tick and `update(counts, dt)` per reading; `design::InterpolatePosition` for a sub-count position | [`examples/estimation/encoder_velocity/`](../examples/estimation/encoder_velocity/) |
 | Estimate the state from y within limits      | `design::mhe` with a `StateLimits` → `MHE` (a level ≥ 0, soft or hard). It takes `kalman`'s delays, measured d and disturbance models (offset-free: d̂ in the window, bounded at run time by `MHELimits::disturbance`). `predict(u)` / `update(y)` is the low-latency tick, and a `RecursiveArrival` propagates the arrival weight from a P₀ | [`tests/test_mhe.cpp`](../tests/test_mhe.cpp)                                        |
 | Estimate a lumped disturbance from y, u      | `design::eso` → `ESO` (no plant A, B, C)                          | [`inc/damp/estimation/eso.hpp`](../inc/damp/estimation/eso.hpp)                                       |
-| Estimate an input disturbance on a model     | `design::dob({.bandwidth, .leak_time}, Ts)` → `DOB`, or `design::classical_dob<NQ>(plant, Ts, {.q_bandwidth})` (Pₙ⁻¹·Q) → `ClassicalDOB`; a `DisturbanceLimits` bounds d̂ | [`tests/test_dob.cpp`](../tests/test_dob.cpp)                                        |
-| Lock to a grid or a tone (phase, frequency) | `design::pll(f_nom, Ts, {.bandwidth, .damping})` → `ThreePhasePLL`, `SinglePhasePLL` or `DsogiPll` | [`tests/test_pll.cpp`](../tests/test_pll.cpp) |
+| Estimate an input disturbance on a model     | `design::dob({.bandwidth, .leak_time}, Ts)` → `DOB`, or `design::classical_dob<NQ>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth})` (Pₙ⁻¹·Q) → `ClassicalDOB`; a `DisturbanceLimits` bounds d̂ | [`tests/test_dob.cpp`](../tests/test_dob.cpp)                                        |
+| Lock to a grid or a tone (phase, frequency) | `design::pll(f_nom, Ts, design::PLLSpec{.bandwidth, .damping})` → `ThreePhasePLL`, `SinglePhasePLL` or `DsogiPll` | [`tests/test_pll.cpp`](../tests/test_pll.cpp) |
 | Estimate a nonlinear plant's state from y    | `ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}` or `UnscentedKalmanFilter`: the `Dynamics` f, a `KalmanNoise` density as `design::kalman` reads it, and each reading's `Measurement` h with its R, `update(h, y, R)`; both carry the factor of P, as `KalmanFilter` does | [`tests/test_dynamics_model.cpp`](../tests/test_dynamics_model.cpp)                  |
 | Estimate attitude from an IMU                | `design::eskf_imu` / `design::eskf_marg` with a `design::AttitudeNoise{.gyro_density, .gyro_bias_walk, .accel_std, .mag_std}` → `ESKFOrientationFilter`, the densities integrated over each step's dt; with a gain alone `design::complementary({.tau})` → `ComplementaryFilter<T>`, `design::mahony({.Kp, .Ki})` → `MahonyFilter`, `design::madgwick({.gyro_error})` (or `{.beta}`) → `MadgwickFilter` | [`examples/estimation/eskf/`](../examples/estimation/eskf/)                          |
 | Navigate from an IMU with GPS and heading fixes | `design::ins_eskf` with a `design::InsNoise{…}` → `InsNavigator`, `predict(imu, dt)` every sample, `update_position` / `update_heading` per fix | [`examples/estimation/ins_navigator/`](../examples/estimation/ins_navigator/)                         |
@@ -232,9 +232,9 @@ A delay is an option of the design on the continuous plant with `Ts`, not a fiel
 
 On the input:
 
-- `design::state_feedback(plant, Ts, weights, …, InputDelay<N>{θ})` takes it, and so do `kalman`, `observer`, `mhe`, `steady_state_target` and `mpc`.
+- `design::state_feedback(plant, Ts, cost, …, InputDelay<N>{θ})` takes it, and so do `kalman`, `observer`, `mhe`, `steady_state_target` and `mpc`.
 - The delay is θ ≤ N·Ts, in N delay states per input. `InputDelay{θ}` is N = 1, and `InputDelay<N, ColVec<NU>>{{θ₁, θ₂}}` gives one delay per input.
-- The design takes the plant's weights and noise, and its cost is exact on the delayed model.
+- The design takes the plant's cost and noise, and its cost is exact on the delayed model.
 - The delay states are the commands still on their way. A law holds them itself (its `update(x)` takes the plant's state) or carries them in its filter.
 - An `MHE` holds them and its window reads them as inputs, so its QP is the plant's size.
 - With an `InputDisturbance`, which rides u through the delay states, the `MHE`'s window estimates them.
@@ -257,7 +257,7 @@ The encoder gives θ; the law wants ω, and a load. A full-order filter on [θ, 
 ```cpp
 constexpr double Ts = 1e-3; // the control tick
 constexpr int    N = 8;     // an encoder reading every 8 ticks
-constexpr auto at_reading = design::observer(axis, N * Ts, {-40.0, -45.0, -50.0}, design::InputDisturbance{});
+constexpr auto at_reading = design::observer(axis, N * Ts, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
 constexpr auto encoder = design::observer(axis, Ts, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
 static constinit Law<encoder, float> enc;
 
@@ -275,7 +275,7 @@ Between readings the model runs N ticks, and A_Ts^N = A_{N·Ts}, so the error fr
 - It holds the last θ, which lags by ω over up to N − 1 ticks, and jumps at the next reading.
 - The full-order filter's θ̂ follows θ at every tick, and a reading's correction is small once the estimate has settled (`tests/test_observer_design.cpp`).
 
-When readings arrive at no fixed interval, the right gain depends on the time since the last one. Design the filter from a noise, `design::observer(axis, Ts, {.Q = Qc, .R = sigma2}, design::InputDisturbance{.walk = q_d})`, and run `Law<kRes, float>::Recursive`, the `KalmanFilter`: its covariance grows on each predict-only tick, and the next update's gain is sized from it.
+When readings arrive at no fixed interval, the right gain depends on the time since the last one. Design the filter from a noise, `design::observer(axis, Ts, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::InputDisturbance{.walk = q_d})`, and run `Law<kRes, float>::Recursive`, the `KalmanFilter`: its covariance grows on each predict-only tick, and the next update's gain is sized from it.
 
 ## LQR with TrackedOutputs, or LQI
 
@@ -313,7 +313,7 @@ What each runtime measures, the references and limits it takes, and what it does
 - At run time: `auto lim = mpc.limits(); lim.output.upper(0) = v_max; mpc.set_limits(lim);`.
 - On `MPC` and `OFMPC`, the QP weighs every output of the plant.
 - `output` and `state` bound the outputs an `OutputLimits` option lists and the states a `StateLimits` lists, soft by default.
-- The terminal ingredient (the DARE cost by default, an `InvariantSet` or a `TerminalWeight`) is part of the design.
+- The terminal ingredient (the DARE cost by default, an `InvariantSet` or a `TerminalCost`) is part of the design.
 - With an `InvariantSet`, `set_limits()` refuses a change of `input`, `input_rate` or `output`, which the set was built for.
 
 ### SISO laws

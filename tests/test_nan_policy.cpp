@@ -188,7 +188,7 @@ TEST_SUITE("NaN/Inf policy") {
     }
 
     TEST_CASE("MPC from a failed design holds its input instead of dividing by zero scales") {
-        const auto refused = design::mpc<10, 3>(StateSpace<2, 1, 1, float>{}, {}, design::TrackedOutputs{}); // a continuous plant: refused
+        const auto refused = design::mpc<10, 3>(StateSpace<2, 1, 1, float>{}, design::MPCCost{}, design::TrackedOutputs{}); // a continuous plant: refused
         REQUIRE_FALSE(refused.success);
         MPC<2, 1, 1, 10, 3, 0, float> mpc{refused};
         CHECK_FALSE(mpc.valid());
@@ -198,7 +198,7 @@ TEST_SUITE("NaN/Inf policy") {
             CHECK(u[0] == 0.0f);
         }
         using OffsetFree = OFMPC<2, 1, 1, 10, 3, float, design::WarmStartActiveSetSolver<4, 7, float>, 0, FixedGainObserver<3, 1, 1, float, 1>>;
-        const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, {}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
+        const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, design::MPCCost{}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
         OffsetFree ofmpc{failed};
         CHECK(all_finite(ofmpc.step(ColVec{1.0f}, ColVec{0.5f})));

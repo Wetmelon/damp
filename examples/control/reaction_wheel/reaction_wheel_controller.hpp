@@ -64,15 +64,15 @@ inline constexpr auto stsmc = design::stsmc({.disturbance_bound = 4.0, .lambda =
 
 // Full-state linear design: the same call, placed at s-plane poles or weighted (per second), and
 // with an integrator and a Kalman filter as options
-inline constexpr design::LQRWeights     lqr_weights{.Q = diag(40.0, 4.0), .R = 1.0};
+inline constexpr design::LQRCost        lqr_cost{.Q = diag(40.0, 4.0), .R = 1.0};
 inline constexpr design::IntegralAction integral{.Q = 80.0};
 /// The model's error, a density on θ̇ and ω̇, and the variance of each θ reading
 inline constexpr design::KalmanNoise estimator_noise{.Q = diag(0.1, 1.0), .R = 1e-3};
 
 inline constexpr auto placed = design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits); // s-plane poles, sampled at Ts
-inline constexpr auto lqr = design::state_feedback(plant, Ts, lqr_weights, motor_limits);
-inline constexpr auto lqi = design::state_feedback(plant, Ts, lqr_weights, integral, motor_limits);
-inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_weights, estimator_noise, integral, motor_limits);
+inline constexpr auto lqr = design::state_feedback(plant, Ts, lqr_cost, motor_limits);
+inline constexpr auto lqi = design::state_feedback(plant, Ts, lqr_cost, integral, motor_limits);
+inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_cost, estimator_noise, integral, motor_limits);
 
 /**
  * @brief Offset-free MPC from θ: a constant torque on the axis estimated as an input disturbance
@@ -81,6 +81,6 @@ inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_weights, esti
  * 24 N·m range), so the plan uses the motor's full torque. The estimator's noise is the LQGI's; the
  * torque walks at 10 (N·m)²/s, so it may drift √(10·1 s) ≈ 3.2 N·m in a second.
  */
-inline constexpr auto of_mpc = design::mpc<10, 4>(plant, Ts, {.Qy = 20.0, .Rdu = 1e-7}, motor_limits, estimator_noise, design::InputDisturbance{.walk = 10.0});
+inline constexpr auto of_mpc = design::mpc<10, 4>(plant, Ts, design::MPCCost{.Qy = 20.0, .Rdu = 1e-7}, motor_limits, estimator_noise, design::InputDisturbance{.walk = 10.0});
 
 } // namespace damp::examples_reaction_wheel

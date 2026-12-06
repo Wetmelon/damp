@@ -159,7 +159,7 @@ void check_measured_laws(double theta) {
     ColVec<NS>       x0{};
     x0[0] = 1.0;
 
-    const auto lqr = design::state_feedback(model, {.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}});
+    const auto lqr = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}});
     REQUIRE(lqr.success);
     CHECK(lqr.is_stable());
     LQR              regulator{lqr};
@@ -175,7 +175,7 @@ void check_measured_laws(double theta) {
     CHECK(ta.worst < 1e-6);
 
     // Named: in a template, clang deduces nothing from .Q = 1e6 (docs/known_limitations.md).
-    const auto lqi = design::state_feedback(model, {.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-7}}}, design::IntegralAction<double>{.Q = 1e6});
+    const auto lqi = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-7}}}, design::IntegralAction<double>{.Q = 1e6});
     REQUIRE(lqi.success);
     LQI              integrating{lqi};
     Truth<NS>        b{truth};
@@ -189,10 +189,8 @@ void check_measured_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCWeights<1, 1> w{};
-    w.Qy = 1e4;
-    w.Rdu = 1e-4;
-    const auto mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
+    design::MPCCost<double, double> w{.Qy = 1e4, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
+    const auto                      mpc = design::mpc<20 + N, 5>(model, w, design::TrackedOutputs{});
     REQUIRE(mpc.success);
     MPC              planner{mpc};
     Truth<NS>        c{truth};
@@ -215,7 +213,7 @@ void check_output_laws(double theta) {
     const auto       truth = test::delay_state_form<N>(mass_spring(), kTs, theta);
 
     const design::KalmanNoise lqgi_noise{.Q = Matrix<2, 2>::identity(), .R = Matrix{{1e-6}}};
-    const auto                lqgi = design::state_feedback(model, {.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-7}}}, lqgi_noise, design::IntegralAction<double>{.Q = 1e6});
+    const auto                lqgi = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-7}}}, lqgi_noise, design::IntegralAction<double>{.Q = 1e6});
     REQUIRE(lqgi.success);
     LQGI      integrating{lqgi};
     Truth<NS> a{truth};
@@ -227,7 +225,7 @@ void check_output_laws(double theta) {
     CHECK(ta.worst < 1e-4);
 
     const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-    const auto                oflqg = design::state_feedback(model, {.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
+    const auto                oflqg = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(oflqg.success);
     OFLQG     holding{oflqg};
     Truth<NS> b{truth};
@@ -238,10 +236,8 @@ void check_output_laws(double theta) {
     }
     CHECK(tb.worst < 1e-4);
 
-    design::MPCWeights<1, 1> w{};
-    w.Qy = 1e3;
-    w.Rdu = 1e-4;
-    const auto ofmpc = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
+    design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
+    const auto                      ofmpc = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(ofmpc.success);
     OFMPC     planner{ofmpc};
     Truth<NS> c{truth};
@@ -333,7 +329,7 @@ void check_estimators(double theta) {
     KalmanFilter recursive{model, {.Q = Qn, .R = 1e-6}};
     run(recursive, "recursive Kalman");
 
-    const auto art = design::mhe<6>(model, {.Q = Qn, .R = 1e-6});
+    const auto art = design::mhe<6>(model, design::KalmanNoise{.Q = Qn, .R = 1e-6});
     REQUIRE(art.success);
     MHE<NS, 1, 1, 6, double> mhe{art};
     Truth<NS>                t{truth, x0};
@@ -390,8 +386,8 @@ TEST_SUITE("Design on the delayed model") {
         // circle (|z| ≈ 1.22). The design on the delayed model plans with the command landing a
         // period late; it measures the last applied input as its third state.
         const Matrix R{{1e-4}};
-        const auto   naive = design::state_feedback(kUndelayed, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R});
-        const auto   aware = design::state_feedback(kDelayed, {.Q = position_weight(1e4), .R = R});
+        const auto   naive = design::state_feedback(kUndelayed, design::LQRCost{.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R});
+        const auto   aware = design::state_feedback(kDelayed, design::LQRCost{.Q = position_weight(1e4), .R = R});
         REQUIRE(naive.success);
         CHECK(within_ulps(naive.K, design::detail::discrete_lqr(kUndelayed.A, kUndelayed.B, Matrix{{1e4, 0.0}, {0.0, 0.0}}, R).K, 64.0)); // the bare gain's, to the rounding of two instantiations
         REQUIRE(aware.success);
@@ -455,8 +451,8 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix              Qi{{1e6}}; // on ∫e
         const Matrix              R{{1e-7}};
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity(), .R = Matrix{{1e-6}}};
-        const auto                aware = design::state_feedback(kDelayed, {.Q = position_weight(1e3), .R = R}, noise, design::IntegralAction{.Q = Qi});
-        const auto                naive = design::state_feedback(kUndelayed, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::IntegralAction{.Q = Qi});
+        const auto                aware = design::state_feedback(kDelayed, design::LQRCost{.Q = position_weight(1e3), .R = R}, noise, design::IntegralAction{.Q = Qi});
+        const auto                naive = design::state_feedback(kUndelayed, design::LQRCost{.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::IntegralAction{.Q = Qi});
         REQUIRE(aware.success);
         REQUIRE(naive.success);
         LQGI            ca{aware};
@@ -486,8 +482,8 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix R{{1e-4}};
         for (const double theta : {0.4 * kTs, kTs}) {
             const auto model = discretize(mass_spring(), kTs, InputDelay{theta}).value();
-            const auto lqi = design::state_feedback(model, {.Q = position_weight(1e3), .R = R}, design::IntegralAction{.Q = Qi});
-            const auto lqgi = design::state_feedback(model, {.Q = position_weight(1e3), .R = R}, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 1e-6}, design::IntegralAction{.Q = Qi});
+            const auto lqi = design::state_feedback(model, design::LQRCost{.Q = position_weight(1e3), .R = R}, design::IntegralAction{.Q = Qi});
+            const auto lqgi = design::state_feedback(model, design::LQRCost{.Q = position_weight(1e3), .R = R}, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 1e-6}, design::IntegralAction{.Q = Qi});
             REQUIRE(lqi.success);
             REQUIRE(lqgi.success);
             LQI           li{lqi};
@@ -517,10 +513,8 @@ TEST_SUITE("Design on the delayed model") {
         // The state measured, the last applied input appended; the position the controlled
         // output. The same per-step weights on both models. A switch inside the period (0.4·Ts)
         // and a whole period; the true plant is the delay-state form of each.
-        design::MPCWeights<1, 1> w{};
-        w.Qy = 1e4;
-        w.Rdu = 1e-4;
-        const auto naive = design::mpc<40, 10>(kUndelayed, w, design::TrackedOutputs{});
+        design::MPCCost w{.Qy = 1e4, .Rdu = 1e-4};
+        const auto      naive = design::mpc<40, 10>(kUndelayed, w, design::TrackedOutputs{});
         REQUIRE(naive.success);
         for (const double theta : {0.4 * kTs, kTs}) {
             const auto aware = design::mpc<40, 10>(discretize(mass_spring(), kTs, InputDelay{theta}).value(), w, design::TrackedOutputs{});
@@ -555,9 +549,7 @@ TEST_SUITE("Design on the delayed model") {
         // delayed with it; in steady state it acts as Γ·d on the plant either way, so both
         // disturbance models estimate d̂ = the load. At RΔu = 1e-8 the delay-blind MPC moves
         // fast enough that the delay destabilizes it.
-        design::MPCWeights<1, 1> w{};
-        w.Qy = 1e3;
-        w.Rdu = 1e-8;
+        design::MPCCost           w{.Qy = 1e3, .Rdu = 1e-8};
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
         const auto                naive = design::mpc<40, 10>(kUndelayedG, w, noise, design::CustomDisturbance{.Bd = kUndelayedG.B, .walk = 1e-2});
         REQUIRE(naive.success);
@@ -647,8 +639,8 @@ TEST_SUITE("Design on the delayed model") {
         // The design from the continuous plant with the delay as an option, per-second weights; the
         // runtime takes the plant's state and holds the delay states itself. The true plant is the
         // delay-state form of each delay.
-        const design::MPCWeights<1, 1> w{.Qy = {1e6}, .Rdu = {1e-6}}; // per second: 1e4 and 1e-4 per step at Ts = 0.01
-        const auto                     naive = design::mpc<40, 10>(mass_spring(), kTs, w, design::TrackedOutputs{});
+        const design::MPCCost w{.Qy = 1e6, .Rdu = 1e-6}; // per second: 1e4 and 1e-4 per step at Ts = 0.01
+        const auto            naive = design::mpc<40, 10>(mass_spring(), kTs, w, design::TrackedOutputs{});
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware, double theta, bool blind_rings) {
             REQUIRE(aware.success);
@@ -679,9 +671,9 @@ TEST_SUITE("Design on the delayed model") {
     TEST_CASE("offset-free MPC with an InputDelay: design::kalman's filter with the same delay, offset-free under a load") {
         // The noise as densities of the continuous plant; the filter and the target are the ones
         // design::kalman and design::steady_state_target give with the same options.
-        const design::MPCWeights<1, 1> w{.Qy = {1e5}, .Rdu = {1e-10}};
-        const design::KalmanNoise      noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
-        const auto                     aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
+        const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
+        const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
+        const auto                aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
         REQUIRE(aware.success);
         CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(aware.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
@@ -702,11 +694,11 @@ TEST_SUITE("Design on the delayed model") {
     TEST_CASE("an OFMPC on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
         // The QP is on the input-delayed plant as without the late reading; the filter carries the
         // readings' delay states after it. The true plants are the late models themselves.
-        const design::MPCWeights<1, 1> w{.Qy = {1e5}, .Rdu = {1e-10}};
-        const design::KalmanNoise      dnoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
-        const InputDelay               in{0.4 * kTs};
-        const OutputDelay<2>           out{1.4 * kTs};
-        const auto                     both = design::mpc<40, 10>(mass_spring(), kTs, w, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
+        const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
+        const design::KalmanNoise dnoise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
+        const InputDelay          in{0.4 * kTs};
+        const OutputDelay<2>      out{1.4 * kTs};
+        const auto                both = design::mpc<40, 10>(mass_spring(), kTs, w, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
         REQUIRE(both.success);
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
@@ -743,8 +735,8 @@ TEST_SUITE("Design on the delayed model") {
         // fast enough that the delay destabilizes it.
         const Matrix              R{{1e-7}};
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-        const auto                aware = design::state_feedback(kDelayedG, {.Q = position_weight(1e4), .R = R}, noise, design::CustomDisturbance{.Bd = kLoadOnPlant, .walk = 1e-2});
-        const auto                naive = design::state_feedback(kUndelayedG, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::CustomDisturbance{.Bd = kUndelayedG.B, .walk = 1e-2});
+        const auto                aware = design::state_feedback(kDelayedG, design::LQRCost{.Q = position_weight(1e4), .R = R}, noise, design::CustomDisturbance{.Bd = kLoadOnPlant, .walk = 1e-2});
+        const auto                naive = design::state_feedback(kUndelayedG, design::LQRCost{.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = R}, noise, design::CustomDisturbance{.Bd = kUndelayedG.B, .walk = 1e-2});
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
@@ -780,7 +772,7 @@ TEST_SUITE("Design on the delayed model") {
 
     TEST_CASE("MHE on a hand-built delay-augmented model, Q sized to the plant, tracks the true state") {
         const Matrix Qn{{1e-6, 0.0}, {0.0, 1e-4}};
-        const auto   art = design::mhe<10>(kTrue2, {.Q = Qn, .R = 1e-6}); // G leaves the delay states noise-free
+        const auto   art = design::mhe<10>(kTrue2, design::KalmanNoise{.Q = Qn, .R = 1e-6}); // G leaves the delay states noise-free
         REQUIRE(art.success);
         MHE<4, 1, 1, 10, double> mhe{art};
         Truth<4>                 t{kTrue2};
@@ -820,8 +812,8 @@ TEST_SUITE("Design on the delayed model") {
         // longest to travel, so x(k+N) = Aᴺx + Σⱼ Aʲ⁻¹·B·v(k−j).
         constexpr size_t N = 5;
         const auto       model = discretize(mass_spring(), kTs, InputDelay<N>{N * kTs}).value();
-        const auto       free = design::state_feedback(kUndelayed, {.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = Matrix{{1e-4}}});
-        const auto       held = design::state_feedback(model, {.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}});
+        const auto       free = design::state_feedback(kUndelayed, design::LQRCost{.Q = Matrix{{1e4, 0.0}, {0.0, 0.0}}, .R = Matrix{{1e-4}}});
+        const auto       held = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}});
         REQUIRE(free.success);
         REQUIRE(held.success);
         Matrix<1, 2 + N> expected{};
@@ -841,7 +833,7 @@ TEST_SUITE("Design on the delayed model") {
         constexpr size_t NS = 2 + N;
         const auto       model = discretize(mass_spring(), kTs, InputDelay<N>{N * kTs}).value();
         const auto       truth = test::delay_state_form<N>(mass_spring(), kTs, N * kTs);
-        const auto       res = design::state_feedback(model, {.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1e-6});
+        const auto       res = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e4), .R = Matrix{{1e-4}}}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1e-6});
         REQUIRE(res.success);
         LQG        law{res};
         ColVec<NS> x0{};
@@ -897,7 +889,7 @@ TEST_SUITE("Design on the delayed model") {
             const auto fast = discretize(mass_spring(), ts, InputDelay<2>{2.0 * ts}).value();
             CHECK(design::observer(fast, slow).status == design::DesignStatus::not_placeable);
         }
-        CHECK(design::observer(kDelayed, {0.7, 0.7, 0.7}).status == design::DesignStatus::not_placeable);
+        CHECK(design::observer(kDelayed, design::ObserverPoles{0.7, 0.7, 0.7}).status == design::DesignStatus::not_placeable);
     }
 
     TEST_CASE("two inputs on two delay states each: offset-free LQG and MPC on the true plant") {
@@ -923,15 +915,13 @@ TEST_SUITE("Design on the delayed model") {
             CHECK(e.worst < 1e-4);
         };
 
-        const auto lq = design::state_feedback(model, {.Q = blkdiag(Matrix<2, 2>::identity() * 1e3, Matrix<4, 4>{}), .R = Matrix<2, 2>::identity() * 1e-2}, noise, design::InputDisturbance{.walk = walk});
+        const auto lq = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix<2, 2>::identity() * 1e3, Matrix<4, 4>{}), .R = Matrix<2, 2>::identity() * 1e-2}, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(lq.success);
         OFLQG holding{lq};
         run(holding);
 
-        design::MPCWeights<2, 2> w{};
-        w.Qy = Matrix<2, 2>::identity() * 1e3;
-        w.Rdu = Matrix<2, 2>::identity() * 1e-2;
-        const auto mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{.walk = walk});
+        design::MPCCost w{.Qy = Matrix<2, 2>::identity() * 1e3, .Rdu = Matrix<2, 2>::identity() * 1e-2};
+        const auto      mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(mpc.success);
         OFMPC planning{mpc};
         run(planning);
@@ -940,7 +930,7 @@ TEST_SUITE("Design on the delayed model") {
     TEST_CASE("a law on N delay states is designed at compile time and deployed in float") {
         static constexpr StateSpace<1, 1, 1, double, 1, 1> lag{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
         static constexpr auto                              model = *discretize(lag, 0.05, InputDelay<2>{0.075});
-        static constexpr auto                              res = design::state_feedback(model, {.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.Q = 0.05, .R = 0.001});
+        static constexpr auto                              res = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.Q = 0.05, .R = 0.001});
         static_assert(res.success);
         static constinit LQG law{res.as<float>()};
         CHECK(damp::isfinite(law.step(ColVec{1.0F})[0]));
@@ -1021,8 +1011,8 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix              Q{{1e6, 0.0}, {0.0, 0.0}};
         const Matrix              R{{1e-4}};
         const design::KalmanNoise noise{.Q = Qc, .R = Rn};
-        LQG                       la{design::state_feedback(mass_spring(), kTs, {.Q = Q, .R = R}, noise, OutputDelay<2>{1.4 * kTs})};
-        LQG                       lb{design::state_feedback(mass_spring(), kTs, {.Q = Q, .R = R}, noise)};
+        LQG                       la{design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, noise, OutputDelay<2>{1.4 * kTs})};
+        LQG                       lb{design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, noise)};
         Truth<4>                  a{t.m, ColVec{1.0, 0.0, 1.0, 1.0}};
         Truth<4>                  b = a;
         double                    ja = 0.0;
@@ -1042,7 +1032,7 @@ TEST_SUITE("Design on the delayed model") {
         const Matrix                    Q{{1e3, 0.0}, {0.0, 0.0}};
         const Matrix                    R{{1e-3}};
         const design::KalmanNoise<2, 1> dnoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-        const auto                      of = design::state_feedback(mass_spring(), kTs, {.Q = Q, .R = R}, dnoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay<2>{1.4 * kTs});
+        const auto                      of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, dnoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay<2>{1.4 * kTs});
         REQUIRE(of.success);
         static_assert(decltype(of)::NK == 2); // the gain reads the plant's state alone
         OFLQG         cof{of};
@@ -1058,7 +1048,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(cof.disturbance_estimate()(0) == doctest::Approx(0.2).epsilon(1e-3));
 
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-        const auto                lqgi = design::state_feedback(mass_spring(), kTs, {.Q = Q, .R = R}, noise, design::IntegralAction{.Q = 1e2}, InputDelay{0.4 * kTs}, OutputDelay<2>{1.4 * kTs});
+        const auto                lqgi = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, noise, design::IntegralAction{.Q = 1e2}, InputDelay{0.4 * kTs}, OutputDelay<2>{1.4 * kTs});
         REQUIRE(lqgi.success);
         static_assert(decltype(lqgi)::NK == 4); // the plant, the input's delay state, the integrator
         LQGI     cgi{lqgi};
@@ -1108,9 +1098,9 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(moved.B(0, 0) > 1e-6);
 
         //! The OFLQG's and the OFMPC's filter is that one.
-        const design::MPCWeights<1, 1> w{.Qy = {1e3}, .Rdu = {1e-3}};
-        const auto                     of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, dm, in, late);
-        const auto                     ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
+        const design::MPCCost w{.Qy = 1e3, .Rdu = 1e-3};
+        const auto            of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = 1e-3}, kHeldNoise, dm, in, late);
+        const auto            ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
         REQUIRE(of.success);
         REQUIRE(ofm.success);
         CHECK(held_model_gap(of.observer.sys, held_both) < 1e-12);
@@ -1142,7 +1132,7 @@ TEST_SUITE("Design on the delayed model") {
         // plant moved under the new one until then, and d̂ stays at d. Not told, d̂ settles at d
         // and the output at r.
         const OutputDelay<2> late{1.4 * kTs};
-        const auto           of = design::state_feedback(mass_spring(), kTs, {.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = {1e-3}}, kHeldNoise, design::CustomDisturbance{.Bd = kForce, .Cd = kBias, .walk = 1e-2}, late);
+        const auto           of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = 1e-3}, kHeldNoise, design::CustomDisturbance{.Bd = kForce, .Cd = kBias, .walk = 1e-2}, late);
         REQUIRE(of.success);
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {

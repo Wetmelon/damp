@@ -126,7 +126,7 @@ TEST_SUITE("Dynamics model") {
         const auto lin = design::linearize(pendulum, sensor, ColVec<2>{}, ColVec<1>{});
         CHECK(lin.A(1, 0) == doctest::Approx(pendulum.g_over_l));
         CHECK(lin.C(0, 0) == doctest::Approx(sensor.length));
-        const auto res = design::state_feedback(lin.to_state_space(), Ts, {.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = Matrix{{0.1}}});
+        const auto res = design::state_feedback(lin.to_state_space(), Ts, design::LQRCost{.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = Matrix{{0.1}}});
         REQUIRE(res.success);
         LQR law{res};
 

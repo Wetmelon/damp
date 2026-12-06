@@ -35,10 +35,7 @@ constexpr std::size_t NP = 20;
 constexpr std::size_t NC = 4;
 
 auto plain_design(double ru = 0.0) {
-    design::MPCWeights<1, 1> w{};
-    w.Qy = 1.0;
-    w.Rdu = 1.0;
-    w.Ru = ru;
+    design::MPCCost        w{.Qy = 1.0, .Rdu = 1.0, .Ru = ru};
     design::InputLimits<1> c{.lower = {0.0}, .upper = {40.0}};
     const auto             art = design::mpc<NP, NC>(*kModel, w, c, design::TrackedOutputs{});
     REQUIRE(art.success);
@@ -117,14 +114,12 @@ TEST_SUITE("MPC reference preview") {
         //! control()'s doc said the preview the plan reads is r shifted by the delay; nothing shifts
         //! it, and that is right: r[j] is the reference of step j + 1, the moves reach the outputs d
         //! steps late, so the plan starts d periods earlier. A preview shifted by d makes the output lag.
-        constexpr StateSpace     heater{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
-        constexpr double         Ts = 2.0;
-        constexpr int            d = 3;
-        const auto               ref = [](int k) { return (k < kStep) ? 100.0 : 110.0; }; // a step the heater can follow unclamped
-        design::MPCWeights<1, 1> w{};
-        w.Qy = 1.0;
-        w.Rdu = 1e-3;
-        const auto art = design::mpc<NP, NC>(heater, Ts, w, design::InputLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, InputDelay<3>{d * Ts});
+        constexpr StateSpace heater{.A = {{-1.0 / 30.0}}, .B = {{6.0 / 30.0}}, .C = {{1.0}}};
+        constexpr double     Ts = 2.0;
+        constexpr int        d = 3;
+        const auto           ref = [](int k) { return (k < kStep) ? 100.0 : 110.0; }; // a step the heater can follow unclamped
+        design::MPCCost      w{.Qy = 1.0, .Rdu = 1e-3};
+        const auto           art = design::mpc<NP, NC>(heater, Ts, w, design::InputLimits{.lower = {-100.0}, .upper = {200.0}}, design::TrackedOutputs{}, InputDelay<3>{d * Ts});
         REQUIRE(art.success);
         const auto truth = discretize(heater, Ts, InputDelay<3>{d * Ts}).value(); // [x; v(k−1); v(k−2); v(k−3)]
         const auto run = [&](int shift) {
@@ -191,9 +186,7 @@ TEST_SUITE("MPC reference preview") {
     }
 
     TEST_CASE("offset-free: a held preview is the single-reference tick through the estimator") {
-        design::MPCWeights<1, 1> w{};
-        w.Qy = 1.0;
-        w.Rdu = 1.0;
+        design::MPCCost                   w{.Qy = 1.0, .Rdu = 1.0};
         constexpr double                  u_max = 40.0;
         design::InputLimits<1>            c{.lower = {0.0}, .upper = {u_max}};
         StateSpace<1, 1, 1, double, 1, 1> plant{.A = kModel->A, .B = kModel->B, .C = kModel->C, .Ts = kModel->Ts}; // process noise on the state

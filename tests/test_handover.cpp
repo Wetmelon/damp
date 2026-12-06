@@ -69,7 +69,7 @@ constexpr StateSpace<2, 2, 1, double, 2, 1> two_forces() {
 }
 
 constexpr Matrix                    kQ{{10.0, 0.0}, {0.0, 1.0}};
-constexpr design::LQRWeights<2, 1>  kWeights{.Q = kQ, .R = 1.0};
+constexpr design::LQRCost<2, 1>     kWeights{.Q = kQ, .R = 1.0};
 constexpr design::KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr design::IntegralAction    kIntegral{.Q = 80.0};
 constexpr design::Handover          kHandover{.fade_time = kFade};
@@ -165,10 +165,10 @@ TEST_SUITE("Handover") {
     }
 
     TEST_CASE("with fewer integrators than inputs the preload is the least-squares one, and a Handover fades what it leaves without the integrators reading it as saturation") {
-        constexpr design::LQRWeights<2, 2> weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
-        constexpr design::IntegralAction   unwinding{.Q = 80.0, .tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
-        const auto                         plain = design::state_feedback(two_forces(), kTs, weights, unwinding);
-        const auto                         faded = design::state_feedback(two_forces(), kTs, weights, unwinding, kHandover);
+        constexpr design::LQRCost<2, 2>  weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
+        constexpr design::IntegralAction unwinding{.Q = 80.0, .tracking_time = 0.05}; // back-calculation: an excess would move ξ at once
+        const auto                       plain = design::state_feedback(two_forces(), kTs, weights, unwinding);
+        const auto                       faded = design::state_feedback(two_forces(), kTs, weights, unwinding, kHandover);
         REQUIRE(plain.success);
         REQUIRE(faded.success);
         const auto   sampled = discretize(two_forces(), kTs).value();
@@ -283,7 +283,7 @@ TEST_SUITE("Handover") {
         constexpr double y_r = 0.6;
         constexpr double u = y_r - w; // the force that holds y at r against it
         const auto       of = design::state_feedback(plant(), kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
-        const auto       ofmpc = design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, kNoise, design::InputDisturbance{.walk = 1.0});
+        const auto       ofmpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
         REQUIRE(ofmpc.success);
         OFLQG     lq{of};
@@ -304,10 +304,8 @@ TEST_SUITE("Handover") {
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
-        design::MPCWeights<1, 1> light{};
-        design::MPCWeights<1, 1> heavy{};
-        light.Rdu = Matrix{{1e-3}};
-        heavy.Rdu = Matrix{{1.0}};
+        const design::MPCCost             light{.Rdu = Matrix{{1e-3}}};
+        const design::MPCCost             heavy{.Rdu = Matrix{{1.0}}};
         constexpr design::InputRateLimits move{.lower = {-0.02 / kTs}, .upper = {0.02 / kTs}}; // 0.02 a tick
         const auto                        a = design::mpc<10, 3>(plant(), kTs, light, design::TrackedOutputs{});
         const auto                        b = design::mpc<10, 3>(plant(), kTs, heavy, design::TrackedOutputs{});
@@ -345,11 +343,10 @@ TEST_SUITE("Handover") {
         constexpr double                     slow = 1e-4; // the MPC's: its own first move is gentler than the LQR's
         constexpr design::InputRateLimits<1> moves{.lower = {-rate / kTs}, .upper = {rate / kTs}};
         constexpr design::InputRateLimits<1> slow_moves{.lower = {-slow / kTs}, .upper = {slow / kTs}};
-        design::MPCWeights<1, 1>             light{};
-        light.Rdu = Matrix{{1e-3}};
-        const auto lqr = design::state_feedback(plant(), kTs, kWeights, moves);
-        const auto lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
-        const auto mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
+        design::MPCCost                      light{.Rdu = Matrix{{1e-3}}};
+        const auto                           lqr = design::state_feedback(plant(), kTs, kWeights, moves);
+        const auto                           lqg = design::state_feedback(plant(), kTs, kWeights, kNoise, moves);
+        const auto                           mpc = design::mpc<10, 3>(plant(), kTs, light, slow_moves, design::TrackedOutputs{});
         REQUIRE(lqr.success);
         REQUIRE(lqg.success);
         REQUIRE(mpc.success);
@@ -374,7 +371,7 @@ TEST_SUITE("Handover") {
 
         //! An LQI with fewer integrators than inputs: the preload leaves the command short of u, and
         //! the move is still from u, not from that command.
-        constexpr design::LQRWeights<2, 2>   weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
+        constexpr design::LQRCost<2, 2>      weights{.Q = kQ, .R = Matrix{{1.0, 0.0}, {0.0, 2.0}}};
         constexpr double                     tight = 1e-3; // a tick
         constexpr design::InputRateLimits<2> creep{.lower = {-tight / kTs, -tight / kTs}, .upper = {tight / kTs, tight / kTs}};
         const auto                           lqi = design::state_feedback(two_forces(), kTs, weights, kIntegral, creep);
@@ -404,15 +401,14 @@ TEST_SUITE("Handover") {
         //! A design with no TrackedOutputs takes no r: each regulator step has its track twin, under
         //! the same requires clause. Its commands are those of the MPC that holds every output at
         //! r = 0, so after the same track the two hand over alike, both from u_prev = u.
-        using Reg = std::remove_cvref_t<decltype(MPC{design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{})})>;
-        using Every = std::remove_cvref_t<decltype(MPC{design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, design::TrackedOutputs{})})>;
+        using Reg = std::remove_cvref_t<decltype(MPC{design::mpc<10, 3>(plant(), kTs, design::MPCCost{})})>;
+        using Every = std::remove_cvref_t<decltype(MPC{design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{})})>;
         static_assert(tracks<Reg, ColVec<1>, ColVec<2>> && tracks<Reg, ColVec<1>, ColVec<2>, ColVec<1>, ColVec<2>>);
         static_assert(!tracks<Reg, ColVec<1>, ColVec<1>, ColVec<2>>); // no r to take
         static_assert(!tracks<Every, ColVec<1>, ColVec<2>>);          // it takes r
         static_assert(tracks<Every, ColVec<1>, ColVec<1>, ColVec<2>>);
 
-        design::MPCWeights<1, 1> light{};
-        light.Rdu = Matrix{{1e-3}};
+        design::MPCCost                   light{.Rdu = Matrix{{1e-3}}};
         constexpr double                  u = 0.4;
         constexpr double                  w = 0.2;
         const design::MeasuredDisturbance load{.Bd = plant().B};
@@ -475,7 +471,7 @@ TEST_SUITE("Handover") {
         constexpr double u = 0.4;
         SUBCASE("an LQI and an MPC whose input arrives late") {
             const auto lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral, InputDelay<2>{0.015});
-            const auto mpc = design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, InputDelay<2>{0.015}, design::TrackedOutputs{});
+            const auto mpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, InputDelay<2>{0.015}, design::TrackedOutputs{});
             REQUIRE(lqi.success);
             REQUIRE(mpc.success);
             LQI       a{lqi};
@@ -513,7 +509,7 @@ TEST_SUITE("Handover") {
         SUBCASE("an LQI, an LQR with a Handover and an MPC about a planned point") {
             const auto   lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
             const auto   lqr = design::state_feedback(plant(), kTs, kWeights, kHandover);
-            const auto   mpc = design::mpc<10, 3>(plant(), kTs, design::MPCWeights<1, 1>{}, design::TrackedOutputs{});
+            const auto   mpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, design::TrackedOutputs{});
             LQI          a{lqi};
             LQR          b{lqr};
             MPC          c{mpc};
@@ -537,7 +533,7 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqgFaded = design::state_feedback(plant(), kTs, kWeights, kNoise, kHandover);
-        static constexpr auto kOfmpc = design::mpc<6, 2>(plant(), kTs, design::MPCWeights<1, 1>{}, kNoise, design::InputDisturbance{.walk = 1.0});
+        static constexpr auto kOfmpc = design::mpc<6, 2>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
         static const auto     kAtInit = design::state_feedback(plant(), kTs, kWeights, kNoise, kIntegral);
         static_assert(detail::constant_design<kLqrFaded> && !detail::constant_design<kAtInit>);
 

@@ -499,7 +499,7 @@ TEST_SUITE("NaN guards") {
                 .C = {{T{1}, T{0}}},
                 .Ts = static_cast<T>(0.1),
             };
-            auto placed = design::observer(sys, {static_cast<T>(0.3), static_cast<T>(0.4)});
+            auto placed = design::observer(sys, design::ObserverPoles{static_cast<T>(0.3), static_cast<T>(0.4)});
             REQUIRE(placed.success);
             CHECK(FixedGainObserver<2, 1, 1, T>{placed}.valid());
             placed.sys.Ts = bad;
@@ -530,11 +530,11 @@ TEST_SUITE("NaN guards") {
             CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::InnovationDeadband<T>{.threshold = bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::dob<T>({.bandwidth = T{50}}, Ts, design::DisturbanceLimits<1, T>{.lower = {bad}, .upper = {T{1}}}).status == DesignStatus::invalid_parameter);
             const StateSpace<1, 1, 1, T> plant{.A = Matrix<1, 1, T>{{T{-10}}}, .B = Matrix<1, 1, T>{{T{10}}}, .C = Matrix<1, 1, T>{{T{1}}}};
-            REQUIRE(design::classical_dob(plant, Ts, {.q_bandwidth = T{100}}).success);
-            CHECK(design::classical_dob(plant, Ts, {.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
+            REQUIRE(design::classical_dob(plant, Ts, design::ClassicalDobSpec{.q_bandwidth = T{100}}).success);
+            CHECK(design::classical_dob(plant, Ts, design::ClassicalDobSpec{.q_bandwidth = bad}).status == DesignStatus::invalid_parameter);
             auto broken = plant;
             broken.A(0, 0) = bad;
-            CHECK(design::classical_dob(broken, Ts, {.q_bandwidth = T{100}}).status == DesignStatus::bad_weights);
+            CHECK(design::classical_dob(broken, Ts, design::ClassicalDobSpec{.q_bandwidth = T{100}}).status == DesignStatus::bad_weights);
             const damp::array<T, 2> Bn{T{1}, static_cast<T>(0.5)};
             const damp::array<T, 2> An{T{1}, static_cast<T>(-0.9)};
             const damp::array<T, 1> Qn{static_cast<T>(0.1)};
@@ -674,12 +674,12 @@ TEST_SUITE("NaN guards") {
         const T                ts{static_cast<T>(0.01)};
         REQUIRE(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).success);
         REQUIRE(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).success);
-        REQUIRE(design::state_feedback(plant, ts, design::LQRWeights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).success);
+        REQUIRE(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).success);
         plant.Ts = runtime_nan<T>();
         CHECK(design::pid(plant, ts, design::LoopShape<T>{.wc = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(plant, ts, design::LQRWeights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
+        CHECK(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
         CHECK_FALSE(discretize(plant, ts, InputDelay{static_cast<T>(0.005)}).success);
     }
 
@@ -1026,13 +1026,13 @@ TEST_SUITE("NaN guards") {
         StateSpace<2, 1, 1, T>                               plant{.A = {{T{0}, T{1}}, {T{-2}, T{-3}}}, .B = {{T{0}}, {T{1}}}, .C = {{T{1}, T{0}}}};
         const damp::array<C, 2>                              poles{C{T{-4}, T{0}}, C{T{-5}, T{0}}};
         const damp::array<design::detail::JordanBlock<T>, 1> blocks{{{{T{-4}, T{0}}, 2}}};
-        const design::LQRWeights                             weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
+        const design::LQRCost                                weights{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}};
         const T                                              ts{static_cast<T>(0.01)};
         REQUIRE(design::to_coeffs(plant, ts).success);
         REQUIRE(design::state_feedback(plant, weights).success);
         REQUIRE(design::detail::place(plant, poles).success);
         REQUIRE(design::detail::place_jordan(plant, blocks).success);
-        REQUIRE(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
+        REQUIRE(design::observer(plant, ts, design::ObserverPoles{C{T{-4}, T{0}}, C{T{-5}, T{0}}}).success);
         REQUIRE(design::balanced_realization(plant).success);
         REQUIRE(design::detail::residualize_states<1>(plant).has_value());
         auto discrete = design::state_feedback(plant, ts, weights);
@@ -1043,7 +1043,7 @@ TEST_SUITE("NaN guards") {
             CHECK(design::state_feedback(plant, weights).status == DesignStatus::invalid_sample_time);
             CHECK(design::detail::place(plant, poles).status == DesignStatus::invalid_sample_time);
             CHECK(design::detail::place_jordan(plant, blocks).status == DesignStatus::invalid_sample_time);
-            CHECK(design::observer(plant, ts, {C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
+            CHECK(design::observer(plant, ts, design::ObserverPoles{C{T{-4}, T{0}}, C{T{-5}, T{0}}}).status == DesignStatus::invalid_sample_time);
             CHECK(design::balanced_realization(plant).status == DesignStatus::invalid_sample_time);
             CHECK_FALSE(design::detail::residualize_states<1>(plant).has_value());
             auto broken = discrete;
@@ -1078,15 +1078,14 @@ TEST_SUITE("NaN guards") {
     }
 
     TEST_CASE_TEMPLATE("set_limits on the LQ laws and the MPC refuses a non-finite limit and changes nothing", T, float, double) {
-        constexpr StateSpace     plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
-        const auto               weights = design::LQRWeights<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-        const auto               noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
-        const auto               lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
-        const auto               oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
-        design::MPCWeights<1, 1> mpc_weights{};
-        mpc_weights.Rdu = 0.05;
-        const auto mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
-        const auto ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
+        constexpr StateSpace            plant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+        const auto                      weights = design::LQRCost<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+        const auto                      noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
+        const auto                      lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
+        const auto                      oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
+        design::MPCCost<double, double> mpc_weights{.Qy = 1.0, .Rdu = 0.05}; // named: clang deduces nothing here (llvm/llvm-project#114870)
+        const auto                      mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
+        const auto                      ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(lqi.success);
         REQUIRE(oflqg.success);
         REQUIRE(mpc.success);

@@ -84,7 +84,7 @@ inline constexpr double R = 1.0;
     return design::state_feedback(
         linearized_at(op).to_state_space(),
         kTs,
-        {.Q = Q, .R = R},
+        design::LQRCost{.Q = Q, .R = R},
         design::InputLimits{.lower = {-torque_max - hold}, .upper = {torque_max - hold}}
     );
 }

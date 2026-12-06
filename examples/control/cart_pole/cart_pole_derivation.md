@@ -201,7 +201,7 @@ slices of a single output.
 ## Control design (what `cart_pole_controller.hpp` does)
 
 1. The continuous plant $`(A,B,C)`$ above, from `design::linearize` of `cart_pole` and `encoders` (`upright`).
-2. A discrete LQG via `design::state_feedback(upright.to_state_space(), Ts, {.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`: a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
+2. A discrete LQG via `design::state_feedback(upright.to_state_space(), Ts, design::LQRCost{.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`: a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
 3. Cost weights (diagonal $`Q`$, $`R = 1`$):
 
 | State | $`Q_{ii}`$ | Intent |

@@ -1657,7 +1657,7 @@ template<size_t R, size_t C, typename T, typename P>
 
 } // namespace mat
 
-/** @brief The scalar a literal deduces, under the designs' own detail: LQRWeights' deduction guides read it. */
+/** @brief The scalar a literal deduces, under the designs' own detail: LQRCost's deduction guides read it. */
 namespace design::detail {
 
 using ::damp::detail::literal_scalar_t;

@@ -70,7 +70,7 @@ TEST_SUITE("Integration: Motor + Flexible Coupling + Mass System") {
             Matrix Q{{1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
             Matrix R{{0.01}};
 
-            return design::state_feedback(sys_c, Ts, {.Q = Q, .R = R});
+            return design::state_feedback(sys_c, Ts, design::LQRCost{.Q = Q, .R = R});
         }();
 
         // Step 2: Convert the double-precision controller to float for runtime use
