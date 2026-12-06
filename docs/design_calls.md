@@ -79,6 +79,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - The list is `using <design>_options = option_set<…>;` in the design's header, the one its call checks and its refusal names, and [tests/test_option_table.cpp](../tests/test_option_table.cpp) pins it.
 - `make` fails when a matrix differs from the headers, and `make option-table` rewrites them.
 - ✓ means accepted as a trailing option, and a blank does not compile.
+- Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
 - A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag` and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, and `esc` also `esc_mppt`.
 - An option that crosses families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
 
@@ -107,13 +108,13 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `InputRateLimits` | ✓ | ✓ | ✓ |
 | `DisturbanceLimits` | ✓ | ✓ | ✓ |
 | `DemandLimit` | ✓ | ✓ |  |
-| `IntegralAction` | ✓ | ✓ |  |
-| `TrackedOutputs` | ✓ | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |
+| `IntegralAction` ¹ | ✓ | ✓ |  |
+| `TrackedOutputs` ¹ | ✓ | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` ¹ | ✓ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |
-| `KalmanNoise` | ✓ | ✓ | ✓ |
-| `ObserverPoles` | ✓ | ✓ | ✓ |
-| `ObserverGain` | ✓ | ✓ | ✓ |
+| `KalmanNoise` ² | ✓ | ✓ | ✓ |
+| `ObserverPoles` ² | ✓ | ✓ | ✓ |
+| `ObserverGain` ² | ✓ | ✓ | ✓ |
 | `InputDelay` | ✓ | ✓ | ✓ |
 | `OutputDelay` | ✓ | ✓ | ✓ |
 | `Handover` | ✓ | ✓ |  |
@@ -122,13 +123,15 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DareCost`, `InvariantSet` or `TerminalWeight` |  | ✓ | ✓ |
 | `QPIterations` |  | ✓ | ✓ |
 | `InnovationRecord` | ✓ | ✓ | ✓ |
+
+- ¹ At most one of `IntegralAction`, `TrackedOutputs` and a disturbance model per call.
+- ² At most one of `KalmanNoise`, `ObserverPoles` and `ObserverGain` per call.
 <!-- /option-matrix -->
 
-The matrix shows each option alone. Some combinations do not compile:
+Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
 
 - On `state_feedback` and `mpc`, a disturbance model, an `OutputDelay` or an `InnovationRecord` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles`, an `ObserverGain` and `steady_state_target` do not read it, and check only its size when it is given.
-- An `IntegralAction` does not compile beside a `TrackedOutputs` or a disturbance model, and a `TrackedOutputs` does not compile beside a disturbance model.
 
 `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack gives the target the law holds. It reads the disturbance model, `TrackedOutputs`, `MeasuredDisturbance`, the delays and an `IntegralAction`'s outputs, and ignores the rest.
 
