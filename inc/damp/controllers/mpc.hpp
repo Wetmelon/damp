@@ -1391,6 +1391,8 @@ template<size_t NX, size_t NU, size_t NS, typename T>
  * u′_k the input held over the period (the input rows of x̃_{k+1}). The last step, or period, is
  * a TerminalCost's: on its weight; with the DARE cost the terminal cost replaces a discrete
  * plant's last output and a continuous one's last period keeps Qy (the cost-to-go starts at NP).
+ * @p W_opt is the period cost on Qy (mpc_model_period_cost) on a continuous plant, which mpc_impl
+ * takes once for this and for the DARE's stage cost.
  *
  * @return false if a period's exponential fails (a non-finite weight)
  */
@@ -1403,6 +1405,7 @@ template<size_t NP, size_t NC, size_t NXP, size_t NX, size_t NU, size_t NY, size
     const MPCStageCost<NU, NY, T>&                                  weights,
     const MpcContinuousCost<NXP, NU, NY, ND, T>&                    plant,
     const MPCTerminalChoice<NY, T>&                                 terminal,
+    const damp::optional<Matrix<NXA + NY, NXA + NY, T>>&            W_opt,
     Matrix<NZ, NZ, T>&                                              Hm,
     Matrix<NZ, NXA, T>&                                             Fx
 ) {
@@ -1421,7 +1424,6 @@ template<size_t NP, size_t NC, size_t NXP, size_t NX, size_t NU, size_t NY, size
         art.F_r = T{2} * QG.transpose();
         return true;
     }
-    const auto W_opt = mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y);
     const auto W_last_opt = dare_on ? W_opt : mpc_model_period_cost<NX>(plant, terminal.Qy, art.scale_u, art.scale_y);
     if (!W_opt || !W_last_opt) {
         return false;
@@ -1723,7 +1725,9 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     const Matrix<NU, NU, T> Ru = plant.on ? Matrix<NU, NU, T>(weights.Ru * plant.Ts) : weights.Ru;
     Matrix<NZ, NZ, T>       Hm{};
     Matrix<NZ, NXA, T>      Fx{};
-    if (!mpc_output_cost(art, pred, Aa, Ba, weights, plant, terminal, Hm, Fx)) {
+    //! A continuous plant's period cost on Qy: every period's output cost, and the DARE's stage cost, from one Van Loan pass
+    const auto W = plant.on ? mpc_model_period_cost<NX>(plant, weights.Qy, art.scale_u, art.scale_y) : damp::nullopt;
+    if (!mpc_output_cost(art, pred, Aa, Ba, weights, plant, terminal, W, Hm, Fx)) {
         return set_status(art, DesignStatus::bad_weights); // the plant was sampled: a non-finite weight
     }
     for (size_t i = 0; i < NC; ++i) {
@@ -1755,7 +1759,8 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
     }
     //! The stage cost on z: the terminal cost's, on Qy, or what the plain cost's weights see on any step, for its certificate
     const Matrix<NY, NY, T> Qy_stage = dare_on ? weights.Qy : Matrix<NY, NY, T>(weights.Qy + terminal.Qy);
-    const auto              W_stage = plant.on ? mpc_model_period_cost<NX>(plant, Qy_stage, art.scale_u, art.scale_y) : damp::nullopt;
+    const auto              W_sum = (plant.on && !dare_on) ? mpc_model_period_cost<NX>(plant, Qy_stage, art.scale_u, art.scale_y) : damp::nullopt;
+    const auto&             W_stage = dare_on ? W : W_sum; // on Qy itself: the output cost's
     if (plant.on && !W_stage) {
         return set_status(art, DesignStatus::bad_weights); // a non-finite weight
     }
