@@ -52,14 +52,18 @@ template<typename M, typename Fill>
 template<size_t N, typename T>
 constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
     ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
+    const T* const lp = L.data();     // storage, as detail::forward_solved() reads it
+    const T* const bp = b.data();
+    T* const       xp = x.data();
 
     for (size_t i = 0; i < N; ++i) {
-        T sum = b(i);
+        const T* const lrow = lp + (i * N);
+        T              sum = bp[i];
         for (size_t j = 0; j < i; ++j) {
-            sum -= L(i, j) * x(j);
+            sum -= lrow[j] * xp[j];
         }
 
-        x(i) = sum / L(i, i); // unit-diagonal LU (1/1) or Cholesky diagonal
+        xp[i] = sum / lrow[i]; // unit-diagonal LU (1/1) or Cholesky diagonal
     }
 
     return x;
@@ -76,14 +80,17 @@ constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec
 template<size_t N, typename T>
 constexpr ColVec<N, T> backward_substitute_transpose(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
     ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
+    const T* const lp = L.data();     // storage, as detail::forward_solved() reads it
+    const T* const bp = b.data();
+    T* const       xp = x.data();
 
     for (size_t i = N; i-- > 0;) {
-        T sum = b(i);
+        T sum = bp[i];
         for (size_t j = i + 1; j < N; ++j) {
-            sum -= damp::conj(L(j, i)) * x(j);
+            sum -= damp::conj(lp[(j * N) + i]) * xp[j];
         }
 
-        x(i) = sum / damp::conj(L(i, i));
+        xp[i] = sum / damp::conj(lp[(i * N) + i]);
     }
 
     return x;
@@ -102,38 +109,92 @@ template<size_t N, typename Tri>
     return true;
 }
 
-/** @brief X with L X = B by forward substitution, built in its optional: one variable and one return, for pivots already accepted. */
-template<size_t N, size_t M, typename VT, typename Tri, typename Rhs>
-[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> forward_solved(const Tri& L, const Rhs& B) {
+/**
+ * @brief X with L X = B by forward substitution, built in its optional: one variable and one return, for pivots already accepted.
+ *
+ * L, B and X are read through their storage, not their operator(): g++'s constant evaluator
+ * inlines nothing and counts every call, and the calls cost a design's LU solves more than the
+ * arithmetic. At run time both are the same loads.
+ */
+template<size_t N, size_t M, typename T, typename VT = damp::remove_const_t<T>>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> forward_solved(const LowerTriangle<N, T>& L, const Matrix<N, M, VT>& B) {
     damp::optional<Matrix<N, M, VT>> out{damp::in_place, unfilled};
-    Matrix<N, M, VT>&                X = *out;
+    const VT* const                  lp = L.storage_first();
+    const VT* const                  bp = B.data();
+    VT* const                        xp = out->data();
     for (size_t col = 0; col < M; ++col) {
         for (size_t i = 0; i < N; ++i) {
-            VT sum = B(i, col);
+            const VT* const lrow = lp + (i * N);
+            VT              sum = bp[(i * M) + col];
             for (size_t j = 0; j < i; ++j) {
-                sum -= L(i, j) * X(j, col);
+                sum -= lrow[j] * xp[(j * M) + col];
             }
-            X(i, col) = sum / L(i, i);
+            xp[(i * M) + col] = sum / lrow[i];
         }
     }
     return out;
 }
 
-/** @brief X with U X = B by backward substitution, built in its optional, for pivots already accepted. */
-template<size_t N, size_t M, typename VT, typename Tri, typename Rhs>
-[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> backward_solved(const Tri& U, const Rhs& B) {
+/** @brief X with U X = B by backward substitution, built in its optional, for pivots already accepted; reads storage as forward_solved() does. */
+template<size_t N, size_t M, typename T, typename VT = damp::remove_const_t<T>>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, VT>> backward_solved(const UpperTriangle<N, T>& U, const Matrix<N, M, VT>& B) {
     damp::optional<Matrix<N, M, VT>> out{damp::in_place, unfilled};
-    Matrix<N, M, VT>&                X = *out;
+    const VT* const                  up = U.storage_first();
+    const VT* const                  bp = B.data();
+    VT* const                        xp = out->data();
     for (size_t col = 0; col < M; ++col) {
         for (size_t i = N; i-- > 0;) {
-            VT sum = B(i, col);
+            const VT* const urow = up + (i * N);
+            VT              sum = bp[(i * M) + col];
             for (size_t j = i + 1; j < N; ++j) {
-                sum -= U(i, j) * X(j, col);
+                sum -= urow[j] * xp[(j * M) + col];
             }
-            X(i, col) = sum / U(i, i);
+            xp[(i * M) + col] = sum / urow[i];
         }
     }
     return out;
+}
+
+/**
+ * @brief cholesky_swept() under constant evaluation: the same sweeps, the same arithmetic in the same
+ *        order, into @p X through the storage of @p L, @p B and @p X
+ *
+ * g++'s constant evaluator inlines nothing and counts every call, as in forward_solved(). At run
+ * time GCC makes better code of the operator() form (on storage the codegen budget's ESKF update
+ * grew by 1.3% at -O2), so a tick keeps that.
+ */
+template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
+constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B, Matrix<N, M, T>& X) {
+    const T* const lp = L.data();
+    const T* const bp = B.data();
+    T* const       xp = X.data();
+    for (size_t col = 0; col < M; ++col) { // L Y = B, Y into X
+        for (size_t i = 0; i < N; ++i) {
+            const T* const lrow = lp + (i * N);
+            T              sum = bp[(i * M) + col];
+            for (size_t j = 0; j < i; ++j) {
+                sum -= lrow[j] * xp[(j * M) + col];
+            }
+            if constexpr (Reciprocals) {
+                xp[(i * M) + col] = sum * inv[i];
+            } else {
+                xp[(i * M) + col] = sum / lrow[i];
+            }
+        }
+    }
+    for (size_t col = 0; col < M; ++col) { // Lᴴ X = Y, in place
+        for (size_t i = N; i-- > 0;) {
+            T sum = xp[(i * M) + col];
+            for (size_t j = i + 1; j < N; ++j) {
+                sum -= damp::conj(lp[(j * N) + i]) * xp[(j * M) + col];
+            }
+            if constexpr (Reciprocals) {
+                xp[(i * M) + col] = sum * inv[i];
+            } else {
+                xp[(i * M) + col] = sum / damp::conj(lp[(i * N) + i]);
+            }
+        }
+    }
 }
 
 /** @brief X with L Lᴴ X = B: L Y = B swept into X, then Lᴴ X = Y in place, reading L(j, i) for Lᴴ(i, j), built in its optional. */
@@ -141,6 +202,10 @@ template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> cholesky_swept(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B) {
     damp::optional<Matrix<N, M, T>> out{damp::in_place, unfilled};
     Matrix<N, M, T>&                X = *out;
+    if (damp::is_constant_evaluated()) {
+        cholesky_swept_stored<Reciprocals>(L, inv, B, X);
+        return out;
+    }
     for (size_t col = 0; col < M; ++col) { // L Y = B, Y into X
         for (size_t i = 0; i < N; ++i) {
             T sum = B(i, col);
@@ -209,11 +274,10 @@ template<size_t N, size_t M, typename T>
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>& B) {
-    using VT = damp::remove_const_t<T>;
     if (!detail::usable_pivots<N>(L)) {
         return damp::nullopt;
     }
-    return detail::forward_solved<N, M, VT>(L, B);
+    return detail::forward_solved(L, B);
 }
 
 /**
@@ -226,11 +290,10 @@ solve(const LowerTriangle<N, T>& L, const Matrix<N, M, damp::remove_const_t<T>>&
 template<size_t N, size_t M, typename T>
 constexpr damp::optional<Matrix<N, M, damp::remove_const_t<T>>>
 solve(const UpperTriangle<N, T>& U, const Matrix<N, M, damp::remove_const_t<T>>& B) {
-    using VT = damp::remove_const_t<T>;
     if (!detail::usable_pivots<N>(U)) {
         return damp::nullopt;
     }
-    return detail::backward_solved<N, M, VT>(U, B);
+    return detail::backward_solved(U, B);
 }
 
 /**
