@@ -377,23 +377,21 @@ constexpr damp::optional<Matrix<N, M, T>> ldlt_solve(const Matrix<N, N, T>& A, c
     });
 }
 
+namespace detail {
+
 /**
- * @brief Solve AX = B via LU with partial pivoting
+ * @brief lu_solve() on the factors @p lu of A (lu_decomposition()): X with A X = B, B's rows
+ *        permuted, then the two substitutions
  *
- * Returns damp::nullopt if the factorization or a triangular solve fails.
- *
- * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
- * @see lu_decomposition(), solve()
+ * One factorization for several right-hand sides that are not at hand together, as each step of
+ * damp::detail::dare_sda() solves with one matrix for two.
  */
 template<size_t N, size_t M, typename T>
-constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
-    auto lu_opt = lu_decomposition(A);
-    if (!lu_opt) {
-        return damp::nullopt;
-    }
-
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> lu_solved(
+    const damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::array<size_t, N>>& lu,
+    const Matrix<N, M, T>&                                                    B
+) {
     // damp::get, not a structured binding: that needs std::tuple_size, absent under ETL_NO_STL.
-    const auto& lu = lu_opt.value();
     const auto& L = damp::get<0>(lu);
     const auto& U = damp::get<1>(lu);
     const auto& piv = damp::get<2>(lu);
@@ -407,13 +405,32 @@ constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, con
     }
 
     // Forward substitution: solve L * Y = P*B
-    auto Y_opt = solve(L.lower_triangle(), B_perm);
+    auto Y_opt = mat::solve(L.lower_triangle(), B_perm);
     if (!Y_opt) {
         return damp::nullopt;
     }
 
     // Backward substitution: solve U * X = Y
-    return solve(U.upper_triangle(), Y_opt.value());
+    return mat::solve(U.upper_triangle(), Y_opt.value());
+}
+
+} // namespace detail
+
+/**
+ * @brief Solve AX = B via LU with partial pivoting
+ *
+ * Returns damp::nullopt if the factorization or a triangular solve fails.
+ *
+ * @note Prefer this over forming @f$ A^{-1} @f$ then multiplying.
+ * @see lu_decomposition(), solve()
+ */
+template<size_t N, size_t M, typename T>
+constexpr damp::optional<Matrix<N, M, T>> lu_solve(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    const auto lu = lu_decomposition(A);
+    if (!lu) {
+        return damp::nullopt;
+    }
+    return detail::lu_solved(*lu, B);
 }
 
 /**

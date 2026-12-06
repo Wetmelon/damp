@@ -244,8 +244,12 @@ template<size_t NX, size_t NU, typename T = double>
 ) {
     //! Handle cross-term N by reducing to standard form:
     //!   A_bar = A − B R⁻¹ Nᵀ,  Q_bar = Q − N R⁻¹ Nᵀ
-    //! Solve via R * X = Nᵀ  and  R * X = Bᵀ  to avoid explicit R⁻¹
-    const auto R_inv_Nt_opt = mat::lu_solve(R, N.transpose());
+    //! Solve via R * X = Nᵀ  and  R * X = Bᵀ  to avoid explicit R⁻¹, R factored once
+    const auto R_lu = mat::lu_decomposition(R);
+    if (!R_lu) {
+        return damp::nullopt;
+    }
+    const auto R_inv_Nt_opt = mat::detail::lu_solved(*R_lu, N.transpose());
     if (!R_inv_Nt_opt) {
         return damp::nullopt;
     }
@@ -256,7 +260,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NX, NX, T> Q_eff = (Q_fold + Q_fold.t()) * T{0.5}; // the product is symmetric only to roundoff
 
     //! Compute Gk = B R⁻¹ Bᵀ via solve: R * X = Bᵀ → X = R⁻¹Bᵀ → Gk = B * X
-    const auto R_inv_Bt_opt = mat::lu_solve(R, B.transpose());
+    const auto R_inv_Bt_opt = mat::detail::lu_solved(*R_lu, B.transpose());
     if (!R_inv_Bt_opt) {
         return damp::nullopt;
     }
@@ -280,11 +284,15 @@ template<size_t NX, size_t NU, typename T = double>
     bool      converged = false;
 
     for (int iter = 0; iter < max_iter; ++iter) {
-        //! Wk = I + Gk Hk, solved for Wk⁻¹Ak and Wk⁻¹Gk — never Wk⁻¹ itself
+        //! Wk = I + Gk Hk, factored once and solved for Wk⁻¹Ak and Wk⁻¹Gk — never Wk⁻¹ itself
         //! (six products per step, not ten).
         const Matrix<NX, NX, T> Wk = Matrix<NX, NX, T>::identity() + (Gk * Hk);
-        const auto              WinvA_opt = mat::lu_solve(Wk, Ak);
-        const auto              WinvG_opt = mat::lu_solve(Wk, Gk);
+        const auto              Wk_lu = mat::lu_decomposition(Wk);
+        if (!Wk_lu) {
+            return damp::nullopt;
+        }
+        const auto WinvA_opt = mat::detail::lu_solved(*Wk_lu, Ak);
+        const auto WinvG_opt = mat::detail::lu_solved(*Wk_lu, Gk);
         if (!WinvA_opt || !WinvG_opt) {
             return damp::nullopt;
         }
@@ -1020,8 +1028,13 @@ template<size_t NX, size_t NU, typename T = double>
     //! Q_eff = Q − N R⁻¹ Nᵀ — solved against R rather than forming R⁻¹.
     using design::DesignStatus;
     RiccatiSolution<NX, T> out{};
-    const auto             Rinv_Bt_opt = mat::lu_solve(R, B.transpose());
-    const auto             Rinv_Nt_opt = mat::lu_solve(R, N.transpose());
+    const auto             R_lu = mat::lu_decomposition(R); // once, for both
+    if (!R_lu) {
+        out.status = DesignStatus::bad_weights; // R singular
+        return out;
+    }
+    const auto Rinv_Bt_opt = mat::detail::lu_solved(*R_lu, B.transpose());
+    const auto Rinv_Nt_opt = mat::detail::lu_solved(*R_lu, N.transpose());
     if (!Rinv_Bt_opt || !Rinv_Nt_opt) {
         out.status = DesignStatus::bad_weights; // R singular
         return out;
