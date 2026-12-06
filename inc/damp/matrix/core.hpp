@@ -333,17 +333,73 @@ constexpr void zip_entries_at(Out& out, const A& a, const B& b, Op op, damp::ind
     ((out(K / Cols, K % Cols) = op(a(K / Cols, K % Cols), b(K / Cols, K % Cols))), ...);
 }
 
+template<typename T>
+struct Broadcast;
+
+/** @brief Whether @p B is a Broadcast: one scalar on every entry. */
+template<typename B>
+inline constexpr bool is_broadcast = false;
+
+/** @brief Broadcast: it is. */
+template<typename T>
+inline constexpr bool is_broadcast<Broadcast<T>> = true;
+
+/** @brief Whether an entry-wise operation reads @p M through its storage: a Broadcast's scalar, or an owning matrix (Matrix and the types built on it), its entries row-major. */
+template<typename M>
+[[nodiscard]] consteval bool zips_storage() {
+    if constexpr (is_broadcast<M>) {
+        return true;
+    } else {
+        return damp::is_base_of_v<Matrix<M::rows(), M::cols(), typename M::value_type>, M>;
+    }
+}
+
+/**
+ * @brief out(r, c) = op(a(r, c), b(r, c)) through storage, entry k of each: an owning @p out and
+ *        @p a, and an owning @p b or a Broadcast's scalar. @p op captures nothing.
+ *
+ * g++'s constant evaluator inlines nothing and counts every call: the three operator() calls an
+ * entry costs through the matrices' interface cost more than the operation. At run time both are
+ * the same loads.
+ */
+template<size_t Entries, typename Out, typename A, typename B, typename Op>
+constexpr void zip_storage(Out& out, const A& a, const B& b, Op op) {
+    auto* const       o = out.data();
+    const auto* const ap = a.data();
+    if constexpr (is_broadcast<B>) {
+        for (size_t k = 0; k < Entries; ++k) {
+            o[k] = op(ap[k], b.value);
+        }
+    } else {
+        const auto* const bp = b.data();
+        for (size_t k = 0; k < Entries; ++k) {
+            o[k] = op(ap[k], bp[k]);
+        }
+    }
+}
+
 /**
  * @brief out(r, c) = op(a(r, c), b(r, c)) for every entry of a Rows × Cols shape: at constant
  *        indices up to kConstantIndexEntries, in a plain loop past it
  *
  * A function whose parameters are the data, and an @p op that captures nothing: out of line, it
- * reads its operands as arguments, never a closure's captures through a pointer.
+ * reads its operands as arguments, never a closure's captures through a pointer. Owning operands
+ * are read through their storage (zip_storage): past kConstantIndexEntries always, and under
+ * constant evaluation at any size, where the constant indices are the run time's alone.
  */
 template<size_t Rows, size_t Cols, typename Out, typename A, typename B, typename Op>
 constexpr void zip_entries(Out& out, const A& a, const B& b, Op op) {
+    constexpr bool kStorage = zips_storage<Out>() && zips_storage<A>() && zips_storage<B>();
     if constexpr (Rows * Cols <= kConstantIndexEntries) {
+        if constexpr (kStorage) {
+            if (damp::is_constant_evaluated()) {
+                zip_storage<Rows * Cols>(out, a, b, op);
+                return;
+            }
+        }
         zip_entries_at<Cols>(out, a, b, op, damp::make_index_sequence<Rows * Cols>{});
+    } else if constexpr (kStorage) {
+        zip_storage<Rows * Cols>(out, a, b, op);
     } else {
         for (size_t r = 0; r < Rows; ++r) {
             for (size_t c = 0; c < Cols; ++c) {
