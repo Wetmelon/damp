@@ -1933,14 +1933,19 @@ template<typename Result, size_t ND, typename T>
     return out;
 }
 
-/** @brief The options design::mpc takes after the weights. A Handover is an LQ law's: check_mpc_options refuses it with its own message. */
+/**
+ * @brief The options design::mpc takes after the weights: one filter spec at most, and r held one
+ *        way at most, by a target (TrackedOutputs) or an estimated d (a disturbance model). A
+ *        Handover is an LQ law's: check_mpc_options refuses it with its own message.
+ */
 using mpc_options = option_set<
-    kind::InputLimits, kind::InputRateLimits, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain, kind::Disturbance, kind::MeasuredDisturbance, kind::TrackedOutputs, kind::OutputLimits,
-    kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::InnovationRecord>;
+    kind::InputLimits, kind::InputRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, one_of<kind::TrackedOutputs, kind::Disturbance>, kind::MeasuredDisturbance,
+    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::InnovationRecord>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
- *        NU inputs and NY outputs: a kind it does not take or one given twice is refused, with a
+ *        NU inputs and NY outputs: a kind it does not take, one given twice, two filter specs and
+ *        a TrackedOutputs beside a disturbance model are refused (mpc_options), with a
  *        message naming the spelling for the limits, the held outputs, the terminal ingredient
  *        and the QP budget, and so is an InvariantSet with NC < NP or with a StateLimits, a
  *        TerminalWeight whose weight is not NY × NY, and a target that holds more outputs than NU
@@ -1954,10 +1959,9 @@ constexpr void check_mpc_options() {
         "Handover is an LQ law's: an offset added outside the QP would break its constraints. An MPC hands over from the input track() holds, the base of its first move."
     );
     if constexpr (!kHandover) {
-        mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice
+        mpc_options::check<Opts...>(); // a kind it does not take, a kind given twice, two filters, r held two ways
     }
-    check_one_filter<Opts...>();
-    check_held_outputs<NU, NY, 0, Opts...>(); // the target's: none beside a disturbance model, at most NU held
+    check_held_outputs<NU, NY, 0, Opts...>(); // the target's: at most NU held
     constexpr bool kSet = option_count<kind::Terminal, Opts...> == 1 && terminal_rows<Opts...> > 0;
     static_assert(
         !kSet || NC == NP,

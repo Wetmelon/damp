@@ -1,9 +1,9 @@
 # Using Damp
 
 Short paths from a plant to a tick. Exhaustive names: [REFERENCE.md](../REFERENCE.md).
-Rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
+Contributor rules: [AGENTS.md](../AGENTS.md). Limits: [known_limitations.md](known_limitations.md).
 Compiler bugs: [known_issues.md](known_issues.md). Each design's call, runtime and options: [design_calls.md](design_calls.md).
-How the API is shaped (design calls, delays, ticks, limits, errors, the `Law` spellings): [architecture.md](architecture.md).
+Why the API is shaped as it is, the rationale behind those rules: [architecture.md](architecture.md).
 From 0.3: [migrating_0.4.md](migrating_0.4.md).
 
 The plant is the process under control (motor, heater, pendulum). Damp holds a
@@ -42,7 +42,7 @@ constexpr auto plant = StateSpace{
 constexpr auto weights = design::LQRWeights{.Q = diag(10.0, 1.0), .R = 0.1};
 
 // Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N
-constexpr auto kRes = design::state_feedback(
+static constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
     weights,
@@ -50,8 +50,9 @@ constexpr auto kRes = design::state_feedback(
     design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
-// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile
-constinit Law<kRes, float> law;
+// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile.
+// static: the design and its law stay in the file that ticks them (see "Sharing a design between files")
+static constinit Law<kRes, float> law;
 
 int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors
@@ -98,7 +99,19 @@ The design functions are the same in every case; the line that deploys the law d
 An exact 0 costs nothing by construction, not by compiler flags. Every product with a matrix of a `constexpr` design's Law or `::Tunable` is one masked product, expanded at compile time over the design's nonzeros, so the term of a zero is never in the code. A dense product with a zero constant drops 0·x only under `-ffinite-math-only -fno-signed-zeros`, since 0·∞ is NaN; the masked one needs neither, and holds under strict IEEE too. A two-axis LQR with decoupled axes, K = [[k₀₀, k₀₁, 0, 0], [0, 0, k₁₂, k₁₃]], holds none of K and does 4 multiply-adds on its `Law`, 4 floats and 4 on its `::Tunable`, 8 and 8 on its `::Dense`.
 - **Designed on the MCU at init.** For a plant measured or identified at start-up. The design's iterations are capped and it reports `success` and a `DesignStatus`; check them before the first tick. Keep `design::…` out of the ISR. It has no constants to fold, so its `Law<kRes, float>` is refused, with a message naming the runtime it deploys as: `Law<kRes, float>::Dense law{kRes.as<float>()};`, which takes one of the same shape assigned: [`examples/control/pendulum/`](../examples/control/pendulum/) starts upright and redesigns at start-up for an angle it learns then. A repetitive design names its buffer in the call, `design::repetitive<MaxPeriod>(spec, Ts)`.
 
-A design shared by several files is `inline constexpr`, in a header. A law defined in one file and ticked from another names the same `kRes` in both:
+### Sharing a design between files
+
+Keep a design and its law in the `.cpp` that ticks them, both `static`, and have other files call that file's functions:
+
+```cpp
+// axis.cpp
+static constexpr auto kRes = design::state_feedback(plant, kTs, weights, design::IntegralAction{.Q = 80.0});
+static constinit Law<kRes, float> law;
+
+ColVec<1, float> axis_tick(const ColVec<1, float>& r, const ColVec<2, float>& x) { return law.step(r, x); }
+```
+
+When several files must name the same design, as an example's sketch and SIL do, the design goes in a header as `inline constexpr`, and one file defines the law:
 
 ```cpp
 // axis.hpp
@@ -111,7 +124,7 @@ constinit Law<kRes, float> law;
 // isr.cpp includes axis.hpp and ticks law
 ```
 
-A plain `constexpr` at namespace scope has internal linkage, so each file has its own `kRes`, and each file's `Law<kRes, float>` is a different type. Clang then gives `law` internal linkage and does not emit it for the other files: it warns that `law` has internal linkage but is not defined (`-Wundefined-internal`), and the link fails with an undefined symbol. GCC links it.
+The `inline` matters. `Law` names its design by reference, and a plain `constexpr` at namespace scope has internal linkage, so each file has its own `kRes`, and each file's `Law<kRes, float>` is a different type. Clang then gives `law` internal linkage and does not emit it for the other files: it warns that `law` has internal linkage but is not defined (`-Wundefined-internal`), and the link fails with an undefined symbol. GCC links it.
 
 ## Two headers
 
