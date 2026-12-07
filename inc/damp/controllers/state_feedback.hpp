@@ -373,7 +373,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   a filter it does not compile.
  *
  * @par Errors
- * - `bad_weights`: R is not positive definite, Q or the joint cost [Q, N; Nᵀ, R] is not positive
+ * - `bad_weights`: R is not positive definite, Q, or the joint cost [Q, N; Nᵀ, R], is not positive
  *   semidefinite, or a mode on the stability boundary is one the cost does not see. Also an entry
  *   of A, B, C, D, G or H that is not finite on a discrete plant, an integrated or tracked output
  *   past the plant's outputs or listed twice, and a cross term N on a delayed input (it pairs x(t)
@@ -464,8 +464,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * Poles{…} in place of the weights. The poles are the plant's states', then the integrators' of
  * an IntegralAction: z-plane on a discrete plant, s-plane on a continuous one with no option that
- * samples it (a continuous gain, for analysis). A wrong count does not compile. The options are
- * the LQ design's and mean the same. The result is the LQ design's type, with S zero, and runs on
+ * samples it (a continuous gain, for analysis). A wrong count does not compile. A disturbance
+ * model's states take none, since the target cancels them. The options are the LQ design's and
+ * mean the same. The result is the LQ design's type, with S zero, and runs on
  * the same runtime.
  *
  * @code

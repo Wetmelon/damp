@@ -45,9 +45,11 @@ namespace design {
 
 /**
  * @brief The outputs a law without integrators or a disturbance model holds at r through its
- *        steady-state target (design::state_feedback and design::mpc, with or without a filter,
- *        and design::steady_state_target, the target alone): `TrackedOutputs{0}`, in that order
- *        (the references r follow it). Left out, the law is a regulator and takes no r.
+ *        steady-state target.
+ *
+ * `TrackedOutputs{0}` lists them, in that order (the references r follow it). Left out, the law is
+ * a regulator and takes no r. A law takes it with or without a filter; design::steady_state_target
+ * takes it for the target alone.
  *
  * The target is the model's: x* = Nₓ·r, u* = Nᵤ·r. A model error or a constant disturbance
  * leaves an offset; integral action (lqi, lqgi) or a disturbance model (oflqg, an offset-free
@@ -58,18 +60,18 @@ namespace design {
  * inputs: a steady state holds at most one output per input. An index past the plant's outputs or
  * listed twice is refused with DesignStatus::bad_weights.
  *
- * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
- *      input of state-space design (N_x, N_u)
- *
  * NZ is the count listed, `TrackedOutputs{0, 2}` (or `TrackedOutputs{{0, 2}}`, @ref outputs in its
  * braces); `TrackedOutputs{}` is every measured output.
+ *
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), the reference
+ *      input of state-space design (N_x, N_u)
  *
  * @tparam NZ Outputs held at r, listed in @ref outputs (0: every measured output)
  */
 template<size_t NZ = 0>
 struct TrackedOutputs {
     using option_kind = kind::TrackedOutputs; ///< Its kind of design option
-    size_t outputs[NZ]{};                     ///< Indices of the measured outputs held at r, each once
+    size_t outputs[NZ]{};                     ///< Indices of the measured outputs held at r, each once, in order: r follows it (left out: every measured output)
 };
 
 /** @brief Every measured output held at r: no list. */

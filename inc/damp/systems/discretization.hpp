@@ -540,9 +540,12 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief An input delay of θ = @ref seconds, in up to N delay states (0 ≤ θ ≤ N·Ts): each delay state
- *        state holds the inputs already sent, v(k−1) … v(k−N). `discretize(sys, Ts, InputDelay<N>{θ})`
- *        returns that model; design on it like any other. `InputDelay{θ}` is N = 1.
+ * @brief A delay of θ seconds between a command and the plant receiving it, held in up to N delay
+ *        states (0 ≤ θ ≤ N·Ts).
+ *
+ * Each delay state holds the inputs already sent, v(k−1) … v(k−N).
+ * `discretize(sys, Ts, InputDelay<N>{θ})` returns that model; design on it like any other.
+ * `InputDelay{θ}` is N = 1.
  *
  * @ref seconds is one delay for every input, a scalar, or one per input, a ColVec<NU>:
  * `InputDelay<3, ColVec<2>>{{0.012, 0.025}}` holds a 12 ms and a 25 ms actuator in three
@@ -563,7 +566,7 @@ template<size_t N = 1, typename S = double>
 struct InputDelay {
     static_assert(N >= 1, "InputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
     using option_kind = design::kind::InputDelay; ///< Its kind of design option
-    S seconds{};                                  ///< [s] delay between a command and the plant receiving it, 0 ≤ θ ≤ N·Ts, for every input or per input
+    S seconds{};                                  ///< The delay θ between a command and the plant receiving it [s], 0 ≤ θ ≤ N·Ts, for every input or per input (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `InputDelay{theta}`. */
@@ -571,9 +574,11 @@ template<typename S>
 InputDelay(S) -> InputDelay<1, S>;
 
 /**
- * @brief A measurement delay of θ = @ref seconds, in up to N delay states (0 ≤ θ ≤ N·Ts): the reading
- *        that arrives at sample k is y(t_k − θ). `discretize(sys, Ts, OutputDelay<N>{θ})` returns
- *        that model; design on it like any other. `OutputDelay{θ}` is N = 1.
+ * @brief A measurement delay of θ seconds, held in up to N delay states (0 ≤ θ ≤ N·Ts): the reading
+ *        that arrives at sample k is y(t_k − θ).
+ *
+ * `discretize(sys, Ts, OutputDelay<N>{θ})` returns that model; design on it like any other.
+ * `OutputDelay{θ}` is N = 1.
  *
  * A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
  * filter) is a plant whose output is delayed: each delay state holds a reading already taken, and the
@@ -583,11 +588,12 @@ InputDelay(S) -> InputDelay<1, S>;
  * a camera 15 ms late. Every output gets N delay states, the longest delay's. As with InputDelay,
  * N sizes the model and the delays are values, a ColVec of another size does not compile, and a
  * delay that is negative, not finite or longer than N·Ts is refused with
- * DesignStatus::invalid_parameter. design::observer (and design::kalman),
- * design::mhe and design::steady_state_target, and design::state_feedback and design::mpc with a
- * filter (a KalmanNoise, ObserverPoles or an ObserverGain), take it as a trailing option on their
- * sampled form, `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its
- * noise exact.
+ * DesignStatus::invalid_parameter.
+ *
+ * A design takes it as a trailing option on its sampled form,
+ * `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its noise exact.
+ * design::state_feedback and design::mpc take it with a filter (a KalmanNoise, ObserverPoles or
+ * an ObserverGain).
  *
  * @tparam N Delay states, the longest delay the model can hold in samples
  * @tparam S The delay: a scalar, the same on every output, or ColVec<NY, T>, one per output
@@ -596,7 +602,7 @@ template<size_t N = 1, typename S = double>
 struct OutputDelay {
     static_assert(N >= 1, "OutputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
     using option_kind = design::kind::OutputDelay; ///< Its kind of design option
-    S seconds{};                                   ///< [s] age of the reading that arrives at a sample, 0 ≤ θ ≤ N·Ts, for every output or per output
+    S seconds{};                                   ///< The age θ of the reading that arrives at a sample [s], 0 ≤ θ ≤ N·Ts, for every output or per output (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `OutputDelay{theta}`. */

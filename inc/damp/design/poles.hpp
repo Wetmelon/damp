@@ -45,18 +45,7 @@ template<typename T, size_t N, typename U>
 
 /**
  * @struct Poles
- * @brief The closed-loop poles of a placed design: design::state_feedback's weights' slot, in
- *        place of LQRWeights, and design::pid's rule on a first-order plant
- *
- * `design::state_feedback(plant, Ts, Poles{-8.0, -12.0}, opts...)` places eig(A − B·K) where the
- * list says, by the placement kernel (KNV, Ackermann for one input, design::detail::place_gain), and builds the same law
- * the LQ weights would, with every option: the result and its runtime are the LQ design's types.
- * The count is the plant's states plus the integrators of an IntegralAction, refused at compile
- * time otherwise; an InputDelay's delay states, which only hold inputs already sent, take theirs
- * at 0 (deadbeat), and a disturbance model's states none, since the target cancels them.
- *
- * `design::pid(plant, Ts, Poles{-50.0, -50.0})` places the poles of a PI (two) or a PID (three) on
- * a first-order plant, exact at Ts.
+ * @brief The closed-loop poles of a placed design, given in place of its weights or its rule.
  *
  * The list is in the plant's own time domain, as matlab::place takes it: rad/s (s-plane) on the
  * sampled form, mapped to z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as
@@ -64,6 +53,10 @@ template<typename T, size_t N, typename U>
  * real one converts, `Poles{-5.0, -5.0}`. The count and the scalar are deduced from the entries,
  * with bare braces (a deduction guide over the C array): the first entry's scalar, real or
  * complex, is the list's.
+ *
+ * @par By design
+ * - design::pid: `design::pid(plant, Ts, Poles{-50.0, -50.0})` places the poles of a PI (two) or
+ *   a PID (three) on a first-order plant, exact at Ts.
  *
  * @tparam N The poles listed
  * @tparam T Their scalar (the plant's, or converted to it)
@@ -74,7 +67,7 @@ struct Poles {
     static constexpr size_t listed = N; ///< The poles it lists
     static_assert(damp::is_floating_point_v<T>, "A pole is a floating-point number or a damp::complex of one: Poles{-5.0, -5.0}, Poles{damp::complex{-1.0, 2.0}, damp::complex{-1.0, -2.0}}.");
 
-    damp::complex<T> poles[N]{}; ///< The closed-loop poles, adjacent conjugate pairs
+    damp::complex<T> poles[N]{}; ///< The closed-loop poles, adjacent conjugate pairs: rad/s on the sampled form, z-plane on a discrete plant
 };
 
 /** @brief Poles{p, …}: the count from the list, the scalar from its first entry. */

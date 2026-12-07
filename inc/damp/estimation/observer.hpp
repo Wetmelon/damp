@@ -50,22 +50,24 @@ namespace design {
 
 /**
  * @struct ObserverPoles
- * @brief The error poles of a placed filter: design::observer's spec spelled out, and a trailing
- *        option of design::state_feedback and design::mpc in place of KalmanNoise
+ * @brief The error poles of a filter whose gain is placed, in place of a KalmanNoise's Kalman gain.
  *
+ * design::observer takes it as its spec, in braces:
  * `design::observer(plant, Ts, {-30.0, -35.0, -40.0}, InputDisturbance{})` places a filter's error
- * poles; `design::state_feedback(plant, Ts, weights, ObserverPoles{-40.0, -40.0, -40.0},
- * InputDisturbance{})` gives the law's filter a placed gain where a KalmanNoise gives it the
- * steady-state Kalman gain. Either is the same FixedGainObserver in the current form,
- * x̂[k|k] = x̂[k|k−1] + M·(y − C·x̂[k|k−1] − D·u), on the same model, and the result is the
- * ObserverResult of the placed kind. The poles are the eigenvalues of its error dynamics,
- * e[k|k] = (I − M·C)·A·e[k−1|k−1], the same as those of the predictor error (A − L·C), L = A·M.
- * Any weights take it, LQRWeights, Poles or a Gain.
+ * poles. design::state_feedback and design::mpc take it among their trailing options in place of
+ * a KalmanNoise:
+ * `design::state_feedback(plant, Ts, weights, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`
+ * gives the law's filter a placed gain where a KalmanNoise gives it the steady-state Kalman gain.
+ * Either is the same FixedGainObserver in the current form,
+ * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, on the same model, and the
+ * result is the ObserverResult of the placed kind. The poles are the eigenvalues of its error
+ * dynamics, @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$, the same as those of the predictor error
+ * (A − L·C), L = A·M.
  *
  * The count is the plant's states plus the disturbance model's (none without one), refused at
  * compile time otherwise. The delay states take theirs at 0: an InputDelay's hold inputs already
  * sent, which the readings do not correct, and a late reading's (OutputDelay) are placed at 0
- * with the rest. A pole that is not finite is refused with invalid_parameter.
+ * with the rest. A pole that is not finite is refused with DesignStatus::invalid_parameter.
  *
  * The list is in the plant's own time domain: rad/s (s-plane) on the sampled form, mapped to
  * z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as adjacent conjugate pairs,
@@ -82,7 +84,7 @@ struct ObserverPoles {
     static constexpr size_t listed = N;      ///< The poles it lists
     static_assert(damp::is_floating_point_v<T>, "A pole is a floating-point number or a damp::complex of one: ObserverPoles{-40.0, -40.0}.");
 
-    damp::complex<T> poles[N]{}; ///< The filter's error poles, adjacent conjugate pairs
+    damp::complex<T> poles[N]{}; ///< The filter's error poles, adjacent conjugate pairs: rad/s on the sampled form, z-plane on a discrete plant
 };
 
 /** @brief ObserverPoles{p, …}: the count from the list, the scalar from its first entry. */
@@ -91,32 +93,35 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
 
 /**
  * @struct ObserverGain
- * @brief A filter's innovation gain, given: design::observer's spec in place of a noise or poles,
- *        and a trailing option of design::state_feedback and design::mpc in place of KalmanNoise
+ * @brief A filter's innovation gain M, given in place of a noise or poles.
  *
+ * design::observer takes it as its spec, and design::state_feedback and design::mpc among their
+ * trailing options in place of a KalmanNoise.
  * `design::observer(plant, Ts, ObserverGain{.M = M}, opts…)` runs @c M as the FixedGainObserver's
- * innovation gain in the current form, x̂[k|k] = x̂[k|k−1] + M·(y − C·x̂[k|k−1] − D·u), on the model
- * the options build (the one design::kalman would run). @c M is one row per state of that model,
+ * innovation gain in the current form,
+ * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, on the model the options
+ * build (the one design::kalman would run). @c M is one row per state of that model,
  * the plant's, then the delay states of an InputDelay and an OutputDelay, then the disturbance
  * model's, and one column per reading, refused at compile time otherwise. The design checks the
- * gain as it checks its own: an entry that is not finite is refused with invalid_parameter,
- * error dynamics (I − M·C)·A that are not Schur stable on the whole model with not_stabilizable,
- * and eigenvalues that do not converge with not_converged. Their eigenvalues are the result's
- * error poles @c e.
+ * gain as it checks its own: an entry that is not finite is refused with
+ * DesignStatus::invalid_parameter, error dynamics (I − M·C)·A that are not Schur stable on the
+ * whole model with DesignStatus::not_stabilizable, and eigenvalues that do not converge with
+ * DesignStatus::not_converged. Their eigenvalues are the result's error poles `e`.
  *
  * A gain tuned by hand, carried over from another tool, or designed elsewhere (an H∞ or a
  * loop-shaping filter) deploys this way with the runtime, the Law and the options of the others.
- * The size and the scalar are deduced from @c M: a Matrix gives its own, a scalar is 1 × 1.
+ * The size and the scalar are deduced from `M`: a Matrix gives its own, a scalar is 1 × 1.
  *
  * A gain designed for another period deploys this way too. An encoder read every N control ticks
- * takes predict() each tick and update() only when a reading arrives: the filter on [θ, ω] (and a
- * load, with an InputDisturbance) moves θ̂ by ω̂·Ts on each predict, and a reading corrects θ̂, ω̂
+ * takes predict() each tick and update() only when a reading arrives: the filter on [θ, ω], and on
+ * a load with an InputDisturbance, moves θ̂ by ω̂·Ts on each predict, and a reading corrects θ̂, ω̂
  * and the load together. Between readings the model runs N ticks, A_Ts^N = A_{N·Ts}, so the error
  * from one reading to the next contracts as (I − M·C)·A_{N·Ts}: place the poles at N·Ts and run
  * that M on the tick's model. A gain designed at Ts and updated every N ticks contracts as
  * (I − M·C)·A_Ts^N instead, which is not where its poles were placed. With a reading every tick
- * (N = 1) and two poles at −ω_bw on [θ, ω], M/Ts is the encoder PLL's, kₚ ≈ 2·ω_bw and
- * kᵢ ≈ ω_bw² while ω_bw·Ts is small (EncoderTracker). Readings at no fixed interval want a gain
+ * (N = 1) and two poles at @f$-\omega_{bw}@f$ on [θ, ω], M/Ts is the encoder PLL's,
+ * @f$k_p \approx 2\omega_{bw}@f$ and @f$k_i \approx \omega_{bw}^2@f$ while @f$\omega_{bw} T_s@f$ is
+ * small (EncoderTracker). Readings at no fixed interval want a gain
  * that depends on the time since the last one: a KalmanNoise run as `Law<kRes, T>::Recursive`, the
  * KalmanFilter, whose P grows on each tick without a reading and sizes the next update's gain to
  * match.
@@ -141,7 +146,7 @@ struct ObserverGain {
     static constexpr size_t readings = NY;  ///< The columns of M: the readings
     static_assert(damp::is_floating_point_v<T>, "An ObserverGain's M is a Matrix of floating-point entries, or one floating-point number.");
 
-    Matrix<NX, NY, T> M{}; ///< The innovation gain (MATLAB®'s Mx): x̂ ← x̂ + M (y − C x̂ − D u)
+    Matrix<NX, NY, T> M{}; ///< The innovation gain (MATLAB®'s Mx), one row per state of the filter's model and one column per reading: x̂ ← x̂ + M (y − C x̂ − D u)
 };
 
 /** @brief ObserverGain{.M = M}: the size and the scalar from M. */

@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -105,8 +106,10 @@ def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     (work / "mrdocs.yml").write_text("\n".join(yml) + "\n")
     out = work / "xml"
     run = subprocess.run([str(mrdocs), "mrdocs.yml", "compile_commands.json", f"--output={out.as_posix()}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    log = BUILD / "mrdocs.log"
+    log.write_text(run.stdout + run.stderr, encoding="utf-8")
     if run.returncode != 0:
-        sys.exit("gen_site: MrDocs failed\n" + run.stdout[-3000:] + run.stderr[-3000:])
+        sys.exit(f"gen_site: MrDocs failed (exit {run.returncode}); its log is {log.relative_to(ROOT).as_posix()}\n" + (run.stdout + run.stderr)[-2000:])
     return out / "reference.xml"
 
 
@@ -137,7 +140,7 @@ class Corpus:
     def members(self, rec: ET.Element, what: str) -> list[ET.Element]:
         """A record's public members of one kind, in the order the header declares them."""
         ms = [self.by_id[i] for i in (rec.findtext(f"interface/public/{what}") or "").split() if i in self.by_id]
-        return sorted(ms, key=lambda m: int(m.findtext("loc/defLoc/lineNumber") or 0))
+        return sorted(ms, key=lambda m: int(m.findtext(".//loc//lineNumber") or 0))  # a member's location sits one level deeper
 
     def option_kind(self, rec: ET.Element) -> str | None:
         for t in self.members(rec, "typedefs"):
@@ -535,7 +538,9 @@ def option_page(rec: ET.Element, kind: str, c: Corpus, lists: dict[str, list[str
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
             f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Kind <b>design::kind::{esc(kind)}</b></span></div>']
     toc: list[tuple[str, str]] = []
-    section("syntax", "Syntax", '<pre><code class=hl>' + esc(f"design::{name}{{" + ", ".join(f".{f.findtext('name')} = …" for f in fields) + "}") + "</code></pre>", toc, body)
+    ns = c.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name")
+    spelled = f"{ns}::{name}" if ns and ns != "damp" else name  # as the examples write it, inside namespace damp
+    section("syntax", "Syntax", '<pre><code class=hl>' + esc(f"{spelled}{{" + ", ".join(f".{f.findtext('name')} = …" for f in fields) + "}") + "</code></pre>", toc, body)
     section("description", "Description", blocks(rec.find("doc/document"), c), toc, body)
     rows = "".join(
         f'<tr><td data-l="Field"><code>.{esc(f.findtext("name"))}</code></td><td data-l="Type"><code>{esc(shown_type(f.find("type")))}</code></td><td data-l="Meaning">{brief(f, c)}</td></tr>'
@@ -557,8 +562,12 @@ def main() -> int:
     ap.add_argument("--mrdocs")
     ap.add_argument("--xml", help="reuse an existing MrDocs reference.xml instead of running MrDocs")
     args = ap.parse_args()
-    xml = Path(args.xml) if args.xml else run_mrdocs(find_mrdocs(args.mrdocs), BUILD / "mrdocs")
-    c = Corpus(xml)
+    if args.xml:
+        c = Corpus(Path(args.xml))
+    else:
+        BUILD.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
+            c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
     lists = option_table.lists()
 
     kinds = list(dict.fromkeys(k for d in DESIGNS for k in lists[d]))

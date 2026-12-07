@@ -31,26 +31,27 @@ namespace damp::design {
 
 /**
  * @struct InputLimits
- * @brief The limits on a law's command u, per input: among design::state_feedback's,
- *        design::mpc's and every SISO design's options, a PLL's and a relay test's
+ * @brief The limits on a law's command u, per input.
  *
- * Not part of an LQ law's cost: its gain is the same with or without them, so they are an
- * option, and left out the inputs are unbounded. design::mpc's weights act on u scaled by this
- * range, so there a limit retunes the loop (#255). An end left out is unbounded too, as a Bounds' is. The
+ * Left out, the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
  * ends are written flat, one entry per input, and the braces give the count and the scalar:
- * `InputLimits{.lower = {-12.0}, .upper = {12.0}}` for one input, `InputLimits{.lower = {0.0,
- * -1.0}, .upper = {40.0, 1.0}}` for two, `InputLimits{.upper = {40.0, 1.0}}` for two bounded above
- * alone, inside a template on clang too. Entries of mixed types (`{0, 1.5}`) name the type,
- * `InputLimits<2>{…}`, as a Matrix literal's do. A count other than the design's inputs (one on a
- * SISO law) does not compile.
+ * `InputLimits{.lower = {-12.0}, .upper = {12.0}}` for one input,
+ * `InputLimits{.lower = {0.0, -1.0}, .upper = {40.0, 1.0}}` for two,
+ * `InputLimits{.upper = {40.0, 1.0}}` for two bounded above alone, inside a template on clang
+ * too. Entries of mixed types (`{0, 1.5}`) name the type, `InputLimits<2>{…}`, as a Matrix
+ * literal's do. A count other than the design's inputs (one on a SISO law) does not compile.
  *
- * | Design | What the limits are |
- * | --- | --- |
- * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | the command control returns is clamped into them, per input, and the law's memory holds against that clamp |
- * | design::mpc (MPC, OFMPC) | hard rows on u over the control horizon |
- * | design::pid, pr, lead_lag, smc, stsmc, adrc, esc and smith_predictor (one input) | the command step returns is clamped into them, and the law's memory holds against that clamp (its integral, resonators, sections, ESO or operating point; the Smith predictor's primary) |
- * | design::pll (SinglePhasePLL, ThreePhasePLL, DsogiPll; one input) | the loop filter's output, the frequency offset Δf [Hz] about nominal, is clamped into them, and its integral holds against that clamp; left out, ±f_nom/2 |
- * | design::relay_test (RelayAutotuner; one input) | the relay's command is clamped into them; both relay levels, u_bias + d⁺ and u_bias − d⁻, must lie inside |
+ * @par By design
+ * - design::mpc (MPC, OFMPC): hard rows on u over the control horizon. Its weights act on u
+ *   scaled by this range, so there a limit retunes the loop (#255).
+ * - design::pid, pr, lead_lag, smc, stsmc, adrc, esc and smith_predictor (one input): the command
+ *   step returns is clamped into them, and the law's memory holds against that clamp (its
+ *   integral, resonators, sections, ESO or operating point; the Smith predictor's primary).
+ * - design::pll (SinglePhasePLL, ThreePhasePLL, DsogiPll; one input): the loop filter's output,
+ *   the frequency offset Δf about nominal [Hz], is clamped into them, and its integral holds
+ *   against that clamp; left out, ±f_nom/2.
+ * - design::relay_test (RelayAutotuner; one input): the relay's command is clamped into them;
+ *   both relay levels, u_bias + d⁺ and u_bias − d⁻, must lie inside.
  *
  * The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input, each SISO
  * family's limits().input, a PLL's loop_filter.limits().input, RelayLimits::input), and
@@ -62,35 +63,39 @@ namespace damp::design {
  * an LQ gain's outer terms ask of one state, an IntegralAction's on its integrators, and an MPC's
  * OutputLimits and StateLimits.
  *
- * @note Mirrors the MATLAB® mpc object's ManipulatedVariables Min/Max.
+ * @note Compare with MATLAB®'s mpc object's ManipulatedVariables Min/Max.
  */
 template<size_t NU = 1, typename T = double>
 struct InputLimits {
-    static constexpr size_t inputs = NU;             ///< The inputs it bounds
-    using option_kind = kind::InputLimits;           ///< Its kind of design option
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest command per input (left out: unbounded, detail::end_left_out)
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest command per input (left out: unbounded, detail::end_left_out)
+    static constexpr size_t inputs = NU;   ///< The inputs it bounds
+    using option_kind = kind::InputLimits; ///< Its kind of design option
+    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
+    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest command per input [units of u]; left out, unbounded
+    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest command per input [units of u]; left out, unbounded
 };
 
 /**
  * @struct InputRateLimits
- * @brief The limits on a law's rate u̇, per input, in the input's units per second: among
- *        design::state_feedback's, design::mpc's and the SISO designs' options
+ * @brief The limits on a law's rate u̇, per input, in the input's units per second.
  *
  * A rate, as the designs' weights and noise densities are continuous and a SlewLimiter's rates
  * are: `InputRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input move at most 20 a second
  * either way. Each runtime bounds one tick's move Δu = u_k − u_{k−1} by it over the tick's period,
  * Δu ∈ [lower, upper]·T_s on a fixed-rate tick and [lower, upper]·dt on a
- * PIDController::step(r, y, dt) (detail::move_bound): at T_s = 0.01 s that example moves at most 0.2
- * a tick. It deduces as InputLimits does, and an end left out is unbounded over any period: an
- * end at or past max()/4, or one whose product with the period would reach it, stays unbounded,
- * and no product overflows.
+ * PIDController::step(r, y, dt): at T_s = 0.01 s that example moves at most 0.2 a tick. It
+ * deduces as InputLimits does, and an end left out is unbounded over any period: an end at or past
+ * max()/4, or one whose product with the period would reach it, stays unbounded, and no product
+ * overflows.
  *
- * | Design | What the limits are |
- * | --- | --- |
- * | design::state_feedback (LQR, LQI, LQG, LQGI, OFLQG) | a clamp on the command's move: each tick the command is clamped into u_prev + [lower, upper]·T_s and the InputLimits, u_prev the law's share of the input applied last tick (back_calculate's u_sat − u_ff, else the last command); the law's memory holds against that clamp as against the InputLimits' |
- * | design::mpc (MPC, OFMPC) | hard rows Δu ∈ [lower, upper]·T_s over the control horizon, so the plan is one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the rows the same way |
- * | design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input) | the same clamp as an LQ law's, over T_s, or over dt on step(r, y, dt), u_prev the law's last command, back_calculate's u_sat − u_ff or track's u (detail::SisoCommand); the memory holds against it as against the InputLimits' (the integral, resonators, last section, ESO or integral state; the Smith predictor's primary, its models on the clamped command) |
+ * @par By design
+ * - design::mpc (MPC, OFMPC): hard rows Δu ∈ [lower, upper]·T_s over the control horizon, so the
+ *   plan is one a slew-limited actuator can make, and a clamp on the applied move; set_limits
+ *   rewrites the rows the same way.
+ * - design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input): a clamp on the
+ *   command's move, each tick into u_prev + [lower, upper]·T_s (or ·dt on step(r, y, dt)) and the
+ *   InputLimits, u_prev the law's last command, back_calculate's u_sat − u_ff or track's u; the
+ *   memory holds against it as against the InputLimits' (the integral, resonators, last section,
+ *   ESO or integral state; the Smith predictor's primary, its models on the clamped command).
  *
  * design::esc refuses it: the extremum-seeking input is an operating point plus a dither, which a
  * move limit would clip, and with it the ripple the gradient is demodulated from. design::repetitive
@@ -112,35 +117,36 @@ struct InputLimits {
  * the InputLimits win: the command is their end nearest the move's box, as the MPC's clamp gives. After construction and reset() u_prev is 0, as an MPC's held input is, until
  * back_calculate records another (a bumpless takeover).
  *
- * @note Mirrors the MATLAB® mpc object's ManipulatedVariables RateMin/RateMax, hard as they are by
- *       default. Those are per sample period: a RateMax of r there is r/T_s here.
+ * @note Compare with MATLAB®'s mpc object's ManipulatedVariables RateMin/RateMax, hard as they are
+ *       by default. Those are per sample period: a RateMax of r there is r/T_s here.
  */
 template<size_t NU = 1, typename T = double>
 struct InputRateLimits {
-    static constexpr size_t inputs = NU;             ///< The inputs whose move it bounds
-    using option_kind = kind::InputRateLimits;       ///< Its kind of design option
-    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest rate per input, in its units per second (left out: unbounded, detail::end_left_out)
-    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest rate per input, in its units per second (left out: unbounded, detail::end_left_out)
+    static constexpr size_t inputs = NU;       ///< The inputs whose move it bounds
+    using option_kind = kind::InputRateLimits; ///< Its kind of design option
+    // A tick's move is the rate times the period, detail::move_bound; a SISO law's clamp is
+    // detail::SisoCommand. An end left out keeps its default first entry, which
+    // detail::end_left_out reads as unbounded.
+    T lower[NU] = {damp::numeric_limits<T>::max()};  ///< The lowest rate per input [units of u/s]; left out, unbounded
+    T upper[NU] = {-damp::numeric_limits<T>::max()}; ///< The highest rate per input [units of u/s]; left out, unbounded
 };
 
 /**
  * @struct DisturbanceLimits
- * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units: among
- *        design::state_feedback's and design::mpc's options with a disturbance model, and
- *        design::dob's and design::classical_dob's
+ * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units.
  *
  * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
  * fault, a bad model) does not wind d̂ up, nor the target or the compensation with it, the way an
  * integrator's limits keep ξ in. Not part of the tuning: the filter's or the observer's gain is the
  * same with or without them, so they are an option. The ends are written flat, one entry per
- * disturbance state, as an InputLimits' are per input: `DisturbanceLimits{.lower = {-2.0}, .upper =
- * {2.0}}` for one.
+ * disturbance state, as an InputLimits' are per input:
+ * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
  *
- * | Design | What the limits are |
- * | --- | --- |
- * | design::state_feedback with a disturbance model (OFLQG) | the filter's d̂ is clamped into them after each update |
- * | design::mpc with a disturbance model (OFMPC) | the same, before the target and the QP read d̂ |
- * | design::dob, design::classical_dob (one disturbance) | d̂ is clamped into them after each update; DOBLimits::disturbance at run time |
+ * @par By design
+ * - design::mpc with a disturbance model (OFMPC): the filter's d̂ is clamped into them after each
+ *   update, before the target and the QP read d̂.
+ * - design::dob, design::classical_dob (one disturbance): d̂ is clamped into them after each
+ *   update; DOBLimits::disturbance at run time.
  *
  * Left out, d̂ is unbounded. A `constexpr` LQ or MPC design's Law and its ::Tunable then hold no
  * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
@@ -152,10 +158,11 @@ struct InputRateLimits {
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {
-    static constexpr size_t disturbances = ND;       ///< The disturbance states it bounds
-    using option_kind = kind::DisturbanceLimits;     ///< Its kind of design option
-    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< The lowest estimate per disturbance state (left out: unbounded, detail::end_left_out)
-    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< The highest estimate per disturbance state (left out: unbounded, detail::end_left_out)
+    static constexpr size_t disturbances = ND;   ///< The disturbance states it bounds
+    using option_kind = kind::DisturbanceLimits; ///< Its kind of design option
+    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
+    T lower[ND] = {damp::numeric_limits<T>::max()};  ///< The lowest estimate per disturbance state [units of d]; left out, unbounded
+    T upper[ND] = {-damp::numeric_limits<T>::max()}; ///< The highest estimate per disturbance state [units of d]; left out, unbounded
 };
 
 /**
