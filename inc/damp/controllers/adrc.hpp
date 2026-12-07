@@ -41,8 +41,8 @@ namespace design {
 
 /**
  * @struct ADRCGains
- * @brief The tuning of a linear ADRC law: the controller bandwidth ω_c, the observer bandwidth
- *        ω_o and the plant's gain b₀
+ * @brief The tuning of a linear ADRC law: the controller bandwidth ωc, the observer bandwidth ωo
+ *        and the plant's gain b₀
  *
  * design::adrc's input, `design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 1.0}, Ts)`, the result's
  * gains, and what ADRCController::gains and set_gains read and take.
@@ -51,9 +51,9 @@ namespace design {
  */
 template<typename T = double>
 struct ADRCGains {
-    T                        wc{}; ///< [rad/s] Controller bandwidth ω_c (> 0)
-    damp::type_identity_t<T> wo{}; ///< [rad/s] Observer bandwidth ω_o (> 0), as design::eso's
-    damp::type_identity_t<T> b0{}; ///< Plant gain b₀ in y⁽ⁿ⁾ = f + b₀u (finite and non-zero; < 0 for a reverse-acting plant, as design::eso's)
+    T                        wc{}; ///< The controller bandwidth ωc [rad/s], > 0
+    damp::type_identity_t<T> wo{}; ///< The observer bandwidth ωo [rad/s], > 0, as design::eso's
+    damp::type_identity_t<T> b0{}; ///< The plant's gain b₀ in y⁽ⁿ⁾ = f + b₀u, finite and nonzero; < 0 for a reverse-acting plant, as design::eso's
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -99,19 +99,19 @@ template<size_t NX, typename T = double>
 struct [[nodiscard]] ADRCResult {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
 
-    ADRCGains<T> gains{}; ///< ω_c, ω_o, b₀
+    ADRCGains<T> gains{}; ///< The controller and observer bandwidths ωc and ωo, and the plant's gain b₀
 
-    ColVec<NX + 1, T> beta{}; ///< Continuous ESO gains (poles at −ω_o)
+    ColVec<NX + 1, T> beta{}; ///< The continuous ESO's gains β, its poles at −ωo, for analysis
 
-    T Kp{}; ///< Unscaled proportional gain (wc or wc²); tick divides by b0
-    T Kd{}; ///< Unscaled derivative gain (0 or 2·wc); tick divides by b0
+    T Kp{}; ///< The PD law's proportional gain before the tick divides by b₀: ωc on a first-order plant, ωc² on a second-order one
+    T Kd{}; ///< The PD law's derivative gain before the tick divides by b₀: 0 on a first-order plant, 2·ωc on a second-order one
 
-    Matrix<NX + 1, NX + 1, T> Phi{};   ///< ZOH state map Φ of the ESO
-    ColVec<NX + 1, T>         Gamma{}; ///< ZOH input map Γ on u_{k−1}
-    ColVec<NX + 1, T>         L{};     ///< Current-estimator gain on the innovation y_k − z̄_k,₀
+    Matrix<NX + 1, NX + 1, T> Phi{};   ///< The ESO's ZOH state map Φ
+    ColVec<NX + 1, T>         Gamma{}; ///< The ESO's ZOH input map Γ on u_{k−1}
+    ColVec<NX + 1, T>         L{};     ///< The ESO's current-estimator gain on the innovation: the reading less the predicted output
 
-    ADRCLimits<T> limits{};                            ///< The limits the law starts with
-    T             Ts{0};                               ///< [s] Sample period of the tick
+    ADRCLimits<T> limits{};                            ///< The limits the law starts with: on the command and on its move
+    T             Ts{0};                               ///< The sample period of the tick [s]
     bool          success{false};                      ///< status == DesignStatus::ok
     DesignStatus  status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -228,16 +228,20 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
 } // namespace detail
 
 /**
- * @brief Active Disturbance Rejection Control design, deployed at @p Ts
+ * @brief A linear ADRC law from its controller and observer bandwidths and the plant's gain,
+ *        deployed at Ts.
  *
- * The observer is @ref design::eso (poles at −ω_o, plant gain b₀, the discrete ESO at Ts).
- * Controller gains are unscaled (b0 is applied only in the runtime law u = (u0 − f̂)/b0):
- * - 1st order: Kp = wc, Kd = 0
- * - 2nd order: Kp = wc², Kd = 2·wc
+ * Linear active disturbance rejection control of a first- or second-order plant y⁽ⁿ⁾ = f + b₀u,
+ * the order NX given as the template argument. An extended-state observer (ESO) estimates the
+ * output, its derivative and the total disturbance f, and a PD law on the estimate cancels f̂. The
+ * observer is design::eso's, its poles at @f$-\omega_o@f$, and the controller's bandwidth
+ * @f$\omega_c@f$ sets the PD law. The design deploys as `Law<kRes, T>`, or as an ADRCController
+ * built from the result.
  *
  * Only plant orders NX = 1 and NX = 2 are supported (same surface as typical
  * linear ADRC toolboxes / MATLAB® discrete ADRC). Higher-order ADRC is out of
- * scope. The scalar follows Ts, so braced gains need no template argument.
+ * scope. The scalar follows Ts, so braced gains need no template argument. An option other than
+ * an InputLimits and an InputRateLimits, each once on one input, does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -249,17 +253,37 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  * b₀ < 0 is a reverse-acting plant: the law divides by it, u = (u₀ − f̂)/b₀, so y⁽ⁿ⁾ = f − f̂ + u₀
  * whatever its sign, and the ESO, which never divides by it, takes it as design::eso does.
  *
- * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
- * invalid_parameter for ω_c or ω_o not finite and positive, a b₀ that is 0 or not finite, or an
- * InputLimits or InputRateLimits that is not a box (with zero gains, so the runtime cannot divide
- * by an invalid b0), and as design::eso refuses its observer. An option other than those two, each
- * once on one input, does not compile.
+ * @param gains The controller and observer bandwidths ωc and ωo [rad/s], and the plant's gain b₀.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref ADRCResult with the gains, the PD law's gains, the discrete ESO, the
+ *         limits the law starts with and Ts.
  *
- * @param gains ω_c, ω_o and b₀
- * @param Ts    [s] Sample period of the runtime (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
+ * @par Options
+ * - `InputLimits`: the command step returns is clamped into them, and the ESO runs on the clamped
+ *   command.
+ * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
+ *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
+ *   back_calculate's u_sat − u_ff or track's u. The ESO runs on that clamped command too.
  *
- * @return ADRCResult with computed gains
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a bandwidth ωc or ωo not finite and positive, a b₀ that is 0 or not
+ *   finite, or an InputLimits or InputRateLimits that is not a box. Also as design::eso refuses
+ *   its observer: an ωo·Ts below eps of T, where the observer would never correct, or gains that
+ *   do not fit in T. A refused design has zero gains, so the runtime cannot divide by an invalid
+ *   b₀.
+ *
+ * @par Algorithm
+ * The controller gains are unscaled, b₀ applied only in the runtime's law u = (u₀ − f̂)/b₀:
+ * Kp = ωc and K_d = 0 on a first-order plant, and Kp = ωc² and K_d = 2·ωc on a second-order one.
+ * The runtime's ESO is the discrete one of Miklosovic, Radke and Gao: the ESO's linear dynamics
+ * discretized by ZOH, in current-estimator form,
+ * @f[
+ *   \bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1},\qquad \hat z_k = \bar z_k + L\,(y_k - \bar z_{k,0}),
+ * @f]
+ * with its poles at @f$e^{-\omega_o T_s}@f$, the image of the continuous design's poles at
+ * @f$-\omega_o@f$.
  *
  * @see design::eso — the observer this law ticks
  * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)

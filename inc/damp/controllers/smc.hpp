@@ -45,10 +45,10 @@ namespace design {
  */
 template<typename T = double>
 struct SMCGains {
-    T                        lambda{}; ///< [1/s] Sliding-surface slope λ in s = λe + ė (> 0): larger is faster and noisier
-    damp::type_identity_t<T> k{};      ///< Switching gain (> 0), above the lumped disturbance's bound on ÿ
-    damp::type_identity_t<T> b0{};     ///< Input gain of the plant ÿ = f + b₀u (finite and non-zero; < 0 for a reverse-acting plant)
-    damp::type_identity_t<T> phi{};    ///< Boundary-layer thickness φ (≥ 0; 0: the hard relay sign(s), > 0: sat(s/φ))
+    T                        lambda{}; ///< The sliding surface's slope λ in s = λe + ė [1/s], > 0: larger is faster and noisier
+    damp::type_identity_t<T> k{};      ///< The switching gain k, > 0, above the lumped disturbance's bound on ÿ
+    damp::type_identity_t<T> b0{};     ///< The plant's input gain b₀ in ÿ = f + b₀u, finite and nonzero; < 0 for a reverse-acting plant
+    damp::type_identity_t<T> phi{};    ///< The boundary layer's thickness φ, ≥ 0; 0, the default, is the hard relay sign(s), and φ > 0 the saturation sat(s/φ)
 
     /** @brief The same gains in another scalar. */
     template<typename U>
@@ -89,9 +89,9 @@ struct SMCLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] SMCResult {
-    SMCGains<T>  gains{};                             ///< λ, k, b₀, φ
-    SMCLimits<T> limits{};                            ///< The limits the law starts with
-    T            Ts{T{0}};                            ///< [s] Sample period of the tick
+    SMCGains<T>  gains{};                             ///< The gains λ, k, b₀ and φ
+    SMCLimits<T> limits{};                            ///< The limits the law starts with: on the command and on its move
+    T            Ts{T{0}};                            ///< The sample period of the tick [s]
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -123,11 +123,17 @@ struct [[nodiscard]] SMCResult {
 };
 
 /**
- * @brief A first-order sliding-mode law from the gains you pick, deployed at @p Ts
+ * @brief A first-order sliding-mode law from the gains you pick, deployed at Ts.
+ *
+ * A first-order sliding-mode law for a SISO plant ÿ = f + b₀u. It forces the tracking error onto
+ * the sliding surface s = λe + ė and keeps it there under a bounded disturbance and model error,
+ * with the relay (k/b₀)·sign(s), or its saturation sat(s/φ) inside a boundary layer φ. The design
+ * deploys as `Law<kRes, T>`, or as an SMCController built from the result.
  *
  * There is no synthesis: SMC is tuned by choosing λ and k (SMCController says how). The design
  * checks them and deploys them at the loop's period, with the limits among the options. The
- * scalar follows Ts, so braced gains need no template argument.
+ * scalar follows Ts, so braced gains need no template argument. An option other than an
+ * InputLimits and an InputRateLimits, each once on one input, does not compile.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -139,15 +145,38 @@ struct [[nodiscard]] SMCResult {
  * The relay is k/b₀ in u's units, so a b₀ < 0, a reverse-acting plant, turns it around: b₀u is
  * −k·sat(s/φ) either way, as design::adrc takes one.
  *
- * Refused with invalid_sample_time for a Ts that is not finite and positive, and with
- * invalid_parameter for λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not finite, a
- * coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits or InputRateLimits that is not a
- * box. An option other than those two, each once on one input, does not compile.
+ * @param gains The gains λ [1/s], k, b₀ and φ.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref SMCResult with the gains, the limits the law starts with and Ts.
  *
- * @param gains λ, k, b₀, φ
- * @param Ts    [s] The law's sample period (> 0)
- * @param opts  InputLimits{.lower = {lo}, .upper = {hi}}, InputRateLimits{.lower = {lo}, .upper = {hi}} (its rate, per second)
- * @return The design: the gains, the limits and Ts, for SMCController or Law
+ * @par Options
+ * - `InputLimits`: the command step returns is clamped into them. The law keeps only the last
+ *   error, for the backward difference ė, so the clamp winds nothing up.
+ * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
+ *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
+ *   back_calculate's u_sat − u_ff or track's u. A move limit turns the relay's jumps between
+ *   ±k/b₀ into ramps.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: λ or k not finite and positive, b₀ zero or not finite, φ below 0 or not
+ *   finite, a coefficient (k/b₀, 1/T_s, 1/φ) that overflows, or an InputLimits or InputRateLimits
+ *   that is not a box.
+ *
+ * @par Algorithm
+ * With e = r − y, the surface s = λe + ė is a line on which the error decays as e(0)·e^{−λt}, so
+ * λ sets the closed-loop speed once sliding. While k exceeds the
+ * lumped disturbance's bound on ÿ, the relay drives s to 0 in finite time and holds it there. The
+ * hard sign(s) chatters; the boundary layer replaces it with sat(s/φ) inside |s| < φ, trading a
+ * little steady-state accuracy for a continuous command. The runtime forms ė by the backward
+ * difference (e − e_prev)/Ts, so a noisy y feeds noise straight into the surface: filter the
+ * measurement on a real sensor.
+ *
+ * @see "Variable Structure Systems with Sliding Modes" (Utkin, 1977), IEEE TAC 22(2),
+ *      https://doi.org/10.1109/TAC.1977.1101446
+ * @see "Applied Nonlinear Control" (Slotine & Li, 1991), Prentice Hall, ch. 7: the standard
+ *      textbook treatment of the surface and boundary-layer design
  */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr SMCResult<T> smc(const SMCGains<T>& gains, T Ts, const Opts&... opts) {

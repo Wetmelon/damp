@@ -66,12 +66,15 @@ def find_mrdocs(given: str | None) -> Path:
 
 
 def page_headers() -> list[Path]:
-    """The headers that hold a page's symbols: each design in DESIGNS, and every option type.
+    """The headers that hold a page's symbols: each design in DESIGNS, every result type and every option type.
 
     MrDocs compiles each input header as its own translation unit, so reading only these (about
     40 of 188) is what keeps a run short; the rest still reach it through their includes.
     """
-    defines = re.compile(r"using option_kind\s*=|^(?:\[\[nodiscard\]\]\s*)?(?:constexpr|consteval|inline)\b[^;={]*?\b(" + "|".join(DESIGNS) + r")\s*\(", re.M)
+    defines = re.compile(
+        r"using option_kind\s*=|^struct\s+\[\[nodiscard\]\]\s+\w+Result\b|^(?:\[\[nodiscard\]\]\s*)?(?:constexpr|consteval|inline)\b[^;={]*?\b(" + "|".join(DESIGNS) + r")\s*\(",
+        re.M,
+    )
     return sorted(
         p for p in (INC / "damp").rglob("*.hpp")
         if p.name not in SKIP_FILES and not SKIP_DIRS & set(p.relative_to(INC / "damp").parts) and defines.search(p.read_text(encoding="utf-8"))
@@ -431,7 +434,19 @@ class Design:
                     self.option_notes.setdefault(n, []).append(html_)
 
     def call(self, f: ET.Element) -> str:
-        return f"{self.name}(" + ", ".join(p.findtext("name") or "" for p in f.findall("params/param")) + ")"
+        """The form's short label, name(params); with the parameters' types when another form has the same names."""
+        def plain(f: ET.Element) -> str:
+            return f"{self.name}(" + ", ".join(p.findtext("name") or "" for p in f.findall("params/param")) + ")"
+
+        if sum(plain(g) == plain(f) for g in self.fs) < 2:
+            return plain(f)
+        typed = []
+        for p in f.findall("params/param"):
+            t = type_text(p.find("type")).replace("const ", "").replace("&", "").replace("...", "")
+            while re.search(r"<[^<>]*>", t):
+                t = re.sub(r"<[^<>]*>", "", t)
+            typed.append(f"{t.split('::')[-1]} {p.findtext('name') or ''}".strip())
+        return f"{self.name}(" + ", ".join(typed) + ")"
 
 
 def design_page(d: Design, taken: list[str]) -> tuple[str, list[tuple[str, str]]]:

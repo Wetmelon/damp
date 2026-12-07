@@ -295,7 +295,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @param sys The plant: discrete, or continuous for the CARE gain alone.
  * @param weights The LQ cost LQRWeights{.Q, .R, .N} in the plant's time domain: a cost per sample on a discrete plant.
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref StateFeedbackResult: the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
+ * @return The design, a @ref StateFeedbackResult, with the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
  *
  * @par Options
  * - `InputLimits`: the command control returns is clamped into them, per input, and the law's

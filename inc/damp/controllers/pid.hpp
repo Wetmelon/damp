@@ -496,9 +496,9 @@ private:
  */
 template<typename T = double>
 struct [[nodiscard]] PIDResult {
-    PIDGains<T>  gains{};                             ///< The continuous gains
-    PIDLimits<T> limits{};                            ///< The limits the law starts with
-    T            Ts{T{0}};                            ///< [s] Sample period of the fixed-rate tick
+    PIDGains<T>  gains{};                             ///< The continuous gains: Kp, Kᵢ, K_d, the filter's T_f, the setpoint weights b and c, and the tracking time T_t
+    PIDLimits<T> limits{};                            ///< The limits the law starts with: on the command, on its move and on the integral term
+    T            Ts{T{0}};                            ///< The sample period of the fixed-rate tick [s]
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
