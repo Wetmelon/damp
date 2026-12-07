@@ -1799,16 +1799,7 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  *        target the runtime poses the QP about, and the limits the law starts with; consumed by
  *        damp::MPC
  *
- * | Member | What it is |
- * | --- | --- |
- * | mpc | the condensed QP on the law's model (MPCArtifacts), its rows built for the limits |
- * | observer | the filter (design::observer's result of the spec's kind), or nothing on the measured state |
- * | target | the steady-state target's maps of r and d |
- * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), output (OutputLimits), state (StateLimits), disturbance (DisturbanceLimits, ND > 0); unbounded on a refused design |
- * | success, status | ok or why not |
- * | to_ss() | the law while no limit is active, an LTI block on [r; d; x] with the target folded into its r and d gains (MATLAB®'s ss(mpcobj)) |
- *
- * The runtime starts from @c limits, as an LQ law starts from StateFeedbackResult::limits: limits
+ * The runtime starts from `limits`, as an LQ law starts from StateFeedbackResult::limits: limits
  * edited on the result before it is deployed rewrite the QP's bounds as set_limits does, and ones
  * that are not boxes, or not the design's on a design with an InvariantSet, leave the law invalid
  * (and do not compile when constant-evaluated). mpc.constraints.limits is the QP's own copy.

@@ -501,18 +501,6 @@ struct IntegralDesign {
  * its kind, LQR, LQI, LQG, LQGI or OFLQG, which refuses another kind's. The
  * gain is on the law's state [x; xi]: the plant, then the integrators (NI > 0).
  *
- * | Member | What it is | Present |
- * | --- | --- | --- |
- * | K, S, e | the gain, the Riccati solution (zero for a gain placed at Poles or given as a Gain), the closed-loop poles | always |
- * | state_gain(), delay_gain(), integral_gain() | K's columns on x, on the delay states (NID > 0) and on ξ (NI > 0) | always, and as noted |
- * | success, status, Ts | ok or why not; the law's sample time | always |
- * | limits | the limits the law starts with, its limits(): input (InputLimits), input_rate (InputRateLimits, NDU > 0), integral (IntegralAction::limits, NI > 0), demand (DemandLimit), disturbance (DisturbanceLimits, ND > 0) | always, default unbounded, the demand limit off |
- * | observer | the filter (design::observer's result: the Kalman one of a KalmanNoise, the one placed at ObserverPoles or given an ObserverGain) | lqg, lqgi, oflqg |
- * | integral | the integrated outputs Ci, Ci·C, Ci·D and the step | NI > 0 |
- * | tracking_time | the integrators' back-calculation tracking time (IntegralAction::tracking_time) | NI > 0, default 0 |
- * | target | the steady-state target (design::steady_state_target's result) | oflqg; lqr and lqg with TrackedOutputs (NZ > 0); any law with a MeasuredDisturbance (NM > 0) |
- * | fade_time | the handover's fade time (Handover::fade_time) | HO, a design with a Handover |
- *
  * With a MeasuredDisturbance (NM > 0) the target is the steady state under it: target_d is [x_t; u_t]
  * per unit [d̂; d], the filter's disturbance then the measured one, and on a law whose r is not the
  * target's (a regulator, NZ = 0, holding every output at 0; an LQI or LQGI, its integrated outputs)
