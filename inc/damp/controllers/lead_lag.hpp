@@ -263,9 +263,18 @@ template<typename T, size_t NS, typename... Opts>
 /**
  * @brief A lead section from its phase boost at a crossover, deployed at Ts.
  *
- * The maximum phase advance φmax is at ωc, where the gain is 1 (detail::lead_section):
- * `design::lead({.phase_max = 0.6, .wc = 20.0}, kTs)`. The options are design::lead_lag's and mean
- * the same.
+ * A lead compensator, one first-order section K(s + z)/(s + p) with z < p: it adds phase at the
+ * crossover, to raise the phase margin and improve the transient response. It deploys as
+ * `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
+ * design::lead_lag's and mean the same.
+ *
+ * The maximum phase advance φmax is at ωc, where the gain is 1.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
+ * static constinit LeadLagController<float> lead{kLead};
+ * @endcode
  *
  * @param spec The phase boost φmax in (0, π/2), in rad, and the crossover ωc > 0 [rad/s].
  * @param Ts The law's sample period [s], finite and positive.
@@ -292,9 +301,16 @@ template<typename T = double, typename... Opts>
 /**
  * @brief A lag section from its DC gain boost below a crossover, deployed at Ts.
  *
- * z = ωc/margin_factor, p = z/dc_gain_boost, K = 1 (detail::lag_section):
- * `design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)`. The options are design::lead_lag's and
- * mean the same.
+ * A lag compensator, one first-order section K(s + z)/(s + p) with z > p: it adds gain at low
+ * frequency without disturbing the crossover, to reduce the steady-state error. It deploys as
+ * `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
+ * design::lead_lag's and mean the same.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLag = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs);
+ * static constinit LeadLagController<float> lag{kLag};
+ * @endcode
  *
  * @param spec A DC gain boost above 1, the crossover ωc > 0 [rad/s], and a margin factor > 0 (default 10).
  * @param Ts The law's sample period [s], finite and positive.
@@ -305,6 +321,10 @@ template<typename T = double, typename... Opts>
  * - `invalid_sample_time`: Ts is not finite and positive.
  * - `invalid_parameter`: a spec or a limit out of its domain, or a section coefficient that
  *   overflows at Ts.
+ *
+ * @par Algorithm
+ * The zero is z = ωc/m for the margin factor m, the pole p = z/β for the DC gain boost β, and the
+ * gain 1.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
  * @see lead() for phase boost at crossover
@@ -380,8 +400,15 @@ template<typename T = double, typename... Opts>
 /**
  * @brief A section from the zero, pole and gain you already have, deployed at Ts.
  *
- * `design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs)`. The options are
+ * One first-order section K(s + z)/(s + p) as given: a lead for z < p, a lag for z > p. It deploys
+ * as `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
  * design::lead_lag's and mean the same.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSection = design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs);
+ * static constinit LeadLagController<float> section{kSection};
+ * @endcode
  *
  * @param gains The section K(s + z)/(s + p): K finite, z and p finite and positive [rad/s].
  * @param Ts The law's sample period [s], finite and positive.

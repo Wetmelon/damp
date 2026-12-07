@@ -253,6 +253,7 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  * b₀ < 0 is a reverse-acting plant: the law divides by it, u = (u₀ − f̂)/b₀, so y⁽ⁿ⁾ = f − f̂ + u₀
  * whatever its sign, and the ESO, which never divides by it, takes it as design::eso does.
  *
+ * @tparam NX The plant's order n: 1 or 2, another does not compile.
  * @param gains The controller and observer bandwidths ωc and ωo [rad/s], and the plant's gain b₀.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.

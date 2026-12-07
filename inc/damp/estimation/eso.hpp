@@ -207,6 +207,8 @@ using eso_options = option_set<>;
  * const float fhat = obs.disturbance();
  * @endcode
  *
+ * @tparam NX The plant's order n: 1 or 2, another does not compile. The observer estimates NX + 1
+ *            states.
  * @param gains The tuning ESOGains{.wo, .b0}: the plant's high-frequency gain b₀ and the observer bandwidth ω_o [rad/s]
  * @param Ts The runtime's sample period, finite and positive [s]
  * @param opts None: an option does not compile.
