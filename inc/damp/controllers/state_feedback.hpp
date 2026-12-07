@@ -47,6 +47,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
 #include "damp/estimation/detail/placed_filter.hpp"
@@ -104,25 +105,23 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
 
 /**
  * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles or an
- *        ObserverGain) makes it estimate the state. A spec among them is the spec given twice,
- *        refused with their own message.
+ *        ObserverGain, one at most) makes it estimate the state, and r is held one way at most: by
+ *        integrators (IntegralAction), a target (TrackedOutputs) or an estimated d (a disturbance
+ *        model). A spec among them is the spec given twice, refused with their own message.
  */
 using state_feedback_options = option_set<
     kind::InputDelay,
     kind::OutputDelay,
-    kind::IntegralAction,
-    kind::TrackedOutputs,
-    kind::Disturbance,
+    one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
     kind::MeasuredDisturbance,
-    kind::KalmanNoise,
-    kind::ObserverPoles,
-    kind::ObserverGain,
+    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
     kind::InputLimits,
     kind::InputRateLimits,
     kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
-    kind::InnovationRecord>;
+    kind::InnovationRecord,
+    kind::OperatingPoint>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
 template<typename... Opts>
@@ -155,14 +154,16 @@ template<typename T, size_t NU, size_t NK, typename U>
 
 /**
  * @brief state_feedback_design_of once the options pass their checks: the options read by kind
- *        and the design on them (designed), its gain the LQ one, placed or given (@p gain).
+ *        and the design on them (designed), its gain the LQ one, placed or given (@p gain), about
+ *        the operating point @p point (an OperatingPoint, or NoPoint).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename LawGain, typename... Opts>
+template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename LawGain, typename Point, typename... Opts>
 [[nodiscard]] constexpr auto state_feedback_counted(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     const LQRCost<NX, NU, T>&                cost,
     const LawGain&                           gain,
+    const Point&                             point,
     const Opts&... opts
 ) {
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
@@ -190,9 +191,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
     const auto design = [&](const Integrators<NI, NY, T>& integ) {
         if constexpr (kFilter) {
-            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits);
+            return designed<D>(noise_model(sys), Ts, cost, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits, point);
         } else {
-            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits);
+            return designed<D>(sys, Ts, cost, integ, limits, filter, offset_free, track, measured, delay, gain, handover, disturbance_limits, point);
         }
     };
     if constexpr (option_count<kind::IntegralAction, Opts...> > 0) { // there without a .Q too: integrators_of refuses it
@@ -213,31 +214,38 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @brief design::state_feedback in the plant's own domain (@p D plant) or at @p Ts: the LQ
  *        gain of @p lq (@p spec LQGain), placed at Poles or given as a Gain, on the
  *        measured state, or on a filter's estimate with a KalmanNoise, ObserverPoles or an
- *        ObserverGain among @p opts.
+ *        ObserverGain among @p opts, about the point @p plant carries or an OperatingPoint among
+ *        @p opts gives (plant_of, point_of).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
+template<Domain D, PlantModel P, typename Spec, typename... Opts>
 [[nodiscard]] constexpr auto state_feedback_design_of(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const LQRCost<NX, NU, T>&                lq,
-    const Spec&                              spec,
+    const P&                                                            plant,
+    plant_scalar_t<P>                                                   Ts,
+    const LQRCost<plant_states<P>, plant_inputs<P>, plant_scalar_t<P>>& lq,
+    const Spec&                                                         spec,
     const Opts&... opts
 ) {
-    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: one TrackedOutputs, none beside a disturbance model, at most NU held
+    using T = plant_scalar_t<P>;
+    constexpr size_t NX = plant_states<P>;
+    constexpr size_t NU = plant_inputs<P>;
+    constexpr size_t NY = plant_outputs<P>;
+    constexpr size_t NW = plant_shape<plant_t<P>>::NW;
+    constexpr size_t NV = plant_shape<plant_t<P>>::NV;
+    const auto&      sys = plant_of(plant);
+    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: at most NU held
     constexpr bool kSpecTwice = (GainSpec<Opts> || ...);
     static_assert(
         !kSpecTwice,
         "The spec given twice: LQRCost{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] spec, opts...), never an option."
     );
     if constexpr (!kSpecTwice) {
-        state_feedback_options::check<Opts...>(); // the rest, once the spec is refused with its own message
+        state_feedback_options::check<Opts...>(); // the rest, once the spec is refused with its own message: one filter, r held one way
     }
-    check_one_filter<Opts...>();
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
-    constexpr bool   kIntegralAlone = check_integral_alone<Opts...>();       // the target's: no disturbance model or TrackedOutputs beside an IntegralAction
+    constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter, r held one way: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
-    constexpr bool   kOptionsFit = kModelFits && kIntegralAlone;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>() && check_point<P, Opts...>();
+    constexpr bool   kOptionsFit = kModelFits && kApart;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool kGainCount = gain_spec_sized<Spec, NX, NU, NI, Opts...>;                 // Poles' count, a Gain's size
@@ -257,9 +265,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         (static_cast<void>(opts), ...);
         return StateFeedbackResult<NX, NU, T>{}; // the message says which: nothing further
     } else {
-        auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T>(spec), opts...);
+        auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T>(spec), point_of(plant, opts...), opts...);
         if constexpr (kFilter) {
             out.observer = recording_innovation<Opts...>(out.observer);
+        }
+        if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
+            out = refused<decltype(out)>(model); // a linearization that failed: refused as any failed design
         }
         return out;
     }
@@ -285,10 +296,14 @@ consteval bool lq_cost_size() {
 /**
  * @brief design::state_feedback's two forms, once the spec in its slot is read: an LQRCost sized
  *        to the plant, in its scalar, for the LQ gain; Poles or a Gain for one placed or given.
- *        Anything else there, bare braces included, does not compile (state_feedback_spec).
+ *        Anything else there, bare braces included, does not compile (state_feedback_spec). @p sys
+ *        is a StateSpace or a linearization that carries its point (PlantModel).
  */
-template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr auto state_feedback_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+template<Domain D, PlantModel P, typename Spec, typename... Opts>
+[[nodiscard]] constexpr auto state_feedback_spec_of(const P& sys, plant_scalar_t<P> Ts, const Spec& spec, const Opts&... opts) {
+    using T = plant_scalar_t<P>;
+    constexpr size_t NX = plant_states<P>;
+    constexpr size_t NU = plant_inputs<P>;
     if constexpr (!state_feedback_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
@@ -474,10 +489,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto state_feedback(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
-    return detail::state_feedback_spec_of<detail::Domain::plant>(sys, T{0}, spec, opts...);
+[[nodiscard]] constexpr auto state_feedback(const P& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+    return detail::state_feedback_spec_of<detail::Domain::plant>(sys, detail::plant_scalar_t<P>{0}, spec, opts...);
 }
 
 /**
@@ -513,8 +528,8 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @note Compare with MATLAB®'s lqrd(sys, Q, R, Ts) (matlab::lqrd), place(A, B, exp(p·Ts)) on
  *       c2d(sys, Ts), and lqgreg(kest, K) on c2d(sys, Ts).
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto state_feedback(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto state_feedback(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     return detail::state_feedback_spec_of<detail::Domain::sampled>(sys, Ts, spec, opts...);
 }
 

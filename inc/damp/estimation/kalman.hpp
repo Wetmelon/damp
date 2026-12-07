@@ -38,6 +38,7 @@
 #include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
@@ -50,6 +51,7 @@
 #include "damp/matrix/solve.hpp"
 #include "damp/systems/detail/delay_split.hpp"
 #include "damp/systems/discretization.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
@@ -341,13 +343,20 @@ struct InnovationRecord {
  * The sizes are the filter model's: NX counts the plant's states, its delay states and the
  * disturbance states, and NU the inputs, u then a MeasuredDisturbance's known inputs.
  *
+ * A design on a model linearized about a point (the linearization as the plant, or an
+ * OperatingPoint option) carries it as operating_point, on the filter's model before the
+ * disturbance: the plant's x, each input delay state at the point's u, each late reading's at its
+ * y, and the inputs u then 0 for a MeasuredDisturbance's. Its runtime takes absolute readings and
+ * inputs and reports an absolute estimate (FixedGainObserver).
+ *
  * @tparam ND   Disturbance states, last in the filter's state (0: none)
  * @tparam Spec The kind of the gain spec: kind::KalmanNoise, kind::ObserverPoles or kind::ObserverGain
+ * @tparam OP   Whether the design runs about an operating point (operating_point; false: none)
  *
  * @see "Optimal State Estimation" (Simon, 2006), §5.3
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, typename Spec = kind::KalmanNoise>
+template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, typename Spec = kind::KalmanNoise, bool OP = false>
 struct [[nodiscard]] ObserverResult {
     static_assert(
         damp::is_same_v<Spec, kind::KalmanNoise> || damp::is_same_v<Spec, kind::ObserverPoles> || damp::is_same_v<Spec, kind::ObserverGain>,
@@ -357,10 +366,12 @@ struct [[nodiscard]] ObserverResult {
     using ProcessNoise = detail::maybe<kKalman, Matrix<NW, NW, T>, detail::OffSlot::filter_process_noise>; ///< Q, or none
     using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>; ///< R, or none
     using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;      ///< P, or none
+    using Point = detail::maybe<OP, OperatingPoint<NX - ND, NU, NY, T>, detail::OffSlot::filter_point>;    ///< The operating point, or none
+    static constexpr bool kPoint = OP;                                                                     ///< The design runs about an operating point
 
     /** @brief The design in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec>;
+    using as_t = ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>;
 
     StateSpace<NX, NU, NY, T, NW, NV>  sys{};                               ///< The filter's model
     [[no_unique_address]] ProcessNoise Q{};                                 ///< Process noise covariance (the Kalman kind)
@@ -372,6 +383,7 @@ struct [[nodiscard]] ObserverResult {
     bool                               innovation_record{false};            ///< The runtime keeps its last innovation for innovation() (InnovationRecord); a `constexpr` design's Law holds none without it
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    [[no_unique_address]] Point        operating_point{};                   ///< The point the model was linearized about, on the filter's model before the disturbance (OP)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -406,6 +418,9 @@ struct [[nodiscard]] ObserverResult {
             out.R = R.template as<U>();
             out.P = P.template as<U>();
         }
+        if constexpr (OP) {
+            out.operating_point = operating_point.template as<U>();
+        }
         return out;
     }
 };
@@ -414,8 +429,8 @@ struct [[nodiscard]] ObserverResult {
  * @brief The steady-state Kalman filter's design: ObserverResult of the Kalman kind, design::kalman's
  *        result (and design::observer's with a KalmanNoise)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0>
-using KalmanResult = ObserverResult<NX, NU, NY, T, NW, NV, ND, kind::KalmanNoise>;
+template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0, size_t ND = 0, bool OP = false>
+using KalmanResult = ObserverResult<NX, NU, NY, T, NW, NV, ND, kind::KalmanNoise, OP>;
 
 namespace detail {
 
@@ -771,6 +786,34 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
 }
 
 /**
+ * @brief A filter design about the plant's operating point @p point, which filter_point places on
+ *        its model before the disturbance (@p NID input delay states per input): the same design,
+ *        carrying it
+ */
+template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, size_t NXP, size_t NUP>
+[[nodiscard]] constexpr ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, true> with_operating_point(
+    const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
+    const OperatingPoint<NXP, NUP, NY, T>&                 point
+) {
+    ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, true> out{
+        .sys = result.sys,
+        .L = result.L,
+        .M = result.M,
+        .e = result.e,
+        .innovation_record = result.innovation_record,
+        .success = result.success,
+        .status = result.status,
+        .operating_point = filter_point<NX - ND, NU, NID>(point),
+    };
+    if constexpr (ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>::kKalman) {
+        out.Q = result.Q;
+        out.R = result.R;
+        out.P = result.P;
+    }
+    return out;
+}
+
+/**
  * @brief The model and the noise of the Kalman design on [x; d]: the filter's model (the plant, its
  *        delay states when @p delay has any, then the ND disturbance states of @p spec), in the
  *        plant's own time domain (@p D plant) or sampled at @p Ts, and the process noise on it, d's
@@ -909,7 +952,34 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        MeasuredDisturbance, an InputDelay, an OutputDelay, an InnovationRecord. A gain spec among
  *        them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord, kind::OperatingPoint>;
+
+/**
+ * @brief A filter design @p res on @p plant's StateSpace, about the point @p plant carries or an
+ *        OperatingPoint among @p opts gives (point_of): the same design carrying it on its model
+ *        (with_operating_point), refused with a failed linearization's status, and with
+ *        invalid_parameter for a point that is not finite. design::observer's and design::kalman's,
+ *        every form.
+ */
+template<typename... Opts, PlantModel P, typename R>
+[[nodiscard]] constexpr auto filter_about(const P& plant, const R& res, const Opts&... opts) {
+    static_cast<void>(check_point<P, Opts...>());
+    const auto point = point_of(plant, opts...);
+    const auto out = [&] {
+        if constexpr (has_point<decltype(point)>) {
+            return with_operating_point<input_delay_states<decltype(delays_of(opts...))>>(res, point);
+        } else {
+            return res;
+        }
+    }();
+    if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
+        return refused<damp::remove_cvref_t<decltype(out)>>(model); // a linearization that failed: refused as any failed design
+    }
+    if (out.success && !point_finite(point)) {
+        return refused<damp::remove_cvref_t<decltype(out)>>(DesignStatus::invalid_parameter);
+    }
+    return out;
+}
 
 /** @brief @p res, its runtime keeping its last innovation where @p Opts hold an InnovationRecord. */
 template<typename... Opts, typename R>
@@ -1149,10 +1219,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @return KalmanResult, on [x; d] with a disturbance model: the gains L and M, the error poles e,
  *         the error covariance P and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
+template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Noise>)
-[[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise& noise = Noise{}, const Opts&... opts) {
-    return detail::kalman_spec_of<detail::Domain::plant>(sys, T{0}, noise, opts...);
+[[nodiscard]] constexpr auto kalman(const P& sys, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::kalman_spec_of<detail::Domain::plant>(detail::plant_of(sys), detail::plant_scalar_t<P>{0}, noise, opts...), opts...);
 }
 
 /**
@@ -1230,9 +1300,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @param opts   A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return KalmanResult on the discretized plant, its delay states and d (G = I, or [I; 0] with an InputDelay alone), with L, M, e, P and status
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Noise& noise = Noise{}, const Opts&... opts) {
-    return detail::kalman_spec_of<detail::Domain::sampled>(sys, Ts, noise, opts...);
+template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto kalman(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::kalman_spec_of<detail::Domain::sampled>(detail::plant_of(sys), Ts, noise, opts...), opts...);
 }
 
 } // namespace design

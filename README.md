@@ -72,16 +72,16 @@ Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must
 #include "damp/control.hpp"
 using namespace damp;
 
-constexpr double g = 9.81, L = 1.0, m = 1.0, b_damp = 0.1, Ts = 0.01;
+constexpr double g = 9.81, L = 1.0, m = 1.0, b_damp = 0.1, kTs = 0.01;
 
 constexpr auto sys = StateSpace{
     .A = Matrix{{0.0, 1.0}, {g / L, -b_damp / (m * L * L)}},
     .B = Matrix{{0.0}, {1.0 / (m * L * L)}},
     .C = Matrix{{1.0, 0.0}},
 };
-constexpr auto result = design::state_feedback(sys, Ts, design::LQRCost{.Q = diag(10.0, 10.0), .R = 1.0});
+static constexpr auto result = design::state_feedback(sys, kTs, design::LQRCost{.Q = diag(10.0, 10.0), .R = 1.0});
 
-constinit Law<result, float> pendulum; // the design's LQR, in float
+static constinit Law<result, float> pendulum; // the design's LQR, in float, in the file that ticks it
 
 // ISR: measurement x at this sample, command u
 ColVec x{0.1f, 0.0f};
@@ -95,7 +95,7 @@ That is the design-is-deploy path. The deploy line chooses where the design runs
 | `constinit Law<result, float> law;` | In the compiler | Its nonzeros, constants of the type, in flash | Does not compile | Nonzero terms only |
 | `constinit Law<result, float>::Tunable law;` | In the compiler | Its nonzeros, members in RAM, `set_gains` within them | Does not compile | Nonzero terms only |
 | `constinit Law<result, float>::Dense law{result.as<float>()};` | In the compiler | Members, in RAM | Does not compile | Dense |
-| `LQR law{design::state_feedback(plant, Ts, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
+| `LQR law{design::state_feedback(plant, kTs, w).as<float>()};` | On the MCU, at init | Members, in RAM | The result's `success` is false, and the law keeps zero gains | Dense, plus the design at init |
 
 `Law<result, float>` is the default when the plant and the cost are known at build time. The design cannot slip to run time unnoticed: a template argument has to be a constant expression, so a result computed at run time does not compile there. `::Tunable` retunes a compile-time design at run time within its structure, `::Dense` takes any redesign of the same shape, and the last row is for a plant measured or identified at start-up. More in [docs/guide.md](docs/guide.md#where-the-design-runs).
 
@@ -159,6 +159,8 @@ SIL should call the deploy tick — not reimplement the controller for the sim. 
 
 Embeddable core: stack matrices, `constexpr` math, LTI types (SS / TF / ZPK) and discretize (with input delay), design-is-deploy controllers and estimators (PID, LQR family, OFLQG, MPC, ADRC, ESO, SMC, fixed-gain observers (a Kalman, placed or given gain), KF/EKF/UKF, ESKF, …), filters, encoders, fixed-step integrators, geometry, toolbox helpers.
 
+Opt-in, outside `control.hpp`: motor FOC in `damp/motor/` ([its README](inc/damp/motor/README.md)) and poses in `damp/kinematics/`. Include them by name.
+
 Host (via `workbench.hpp`): Bode/margins, ODE solvers, closed-loop simulate, and a
 set of MATLAB®-style short names in `matlab.hpp` (not full toolbox parity).
 
@@ -168,9 +170,10 @@ Full name dump: [REFERENCE.md](REFERENCE.md).
 inc/damp/
   control.hpp       # embeddable core
   workbench.hpp     # host extras
-  math/  matrix/  systems/  controllers/  design/
-  estimation/  filters/  encoder/  toolbox/  simulation/  analysis/
-tests/  examples/  cmake/  targets/  docs/
+  math/  matrix/  systems/  controllers/  design/  estimation/
+  filters/  encoder/  toolbox/  trajectory/  simulation/  analysis/
+  motor/  kinematics/   # opt-in, not in control.hpp
+tests/  examples/  checks/  tools/  clang-tests/  cmake/  targets/  docs/  libs/
 ```
 
 ## Building this repo
@@ -185,7 +188,13 @@ make examples
 
 [tup](https://gittup.org/tup/) under the Makefile. You also need GNU make, `sh`, `g++`, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there to use another compiler.
 
-Two steps skip themselves when their tool is not on PATH: the Clang constexpr budget (`clang++` 19+) and the Cortex-M7 asm dumps (`arm-none-eabi-g++`), which also compile the README and guide snippets. Board builds (`make targets`) need [PlatformIO®](targets/README.md).
+A check whose tool is missing skips itself and passes, and `make` names it on its last lines, so a pass covers only what ran:
+
+- the Clang constexpr budget needs `clang++` 19+ on PATH;
+- the Cortex-M7 asm dumps, which also compile the README and guide snippets, and the pay-for-use check need `arm-none-eabi-g++`;
+- the codegen budget needs `arm-none-eabi-g++` and the two clangs that `CONFIG_CODEGEN_CLANG19` and `CONFIG_CODEGEN_CLANG` name in `tup.config`, each of the version in its table.
+
+`make clang-tests` builds the test runners with clang too. Board builds (`make targets`) need [PlatformIO®](targets/README.md).
 
 ## Trademarks
 

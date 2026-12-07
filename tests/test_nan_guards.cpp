@@ -39,6 +39,7 @@
 #include "damp/design/qp.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
+#include "damp/design/trim.hpp"
 #include "damp/encoder/gate.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
@@ -605,7 +606,7 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(design::relay_test<T>({.amplitude = bad}, relay_ts).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .amplitude_neg = bad}, relay_ts).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .hysteresis = bad}, relay_ts).success);
-            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::OperatingPoint<T>{.bias = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, OperatingPoint{.x = {}, .u = {bad}}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::LimitCycle<T>{.period_tolerance = bad}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::Timeout<T>{.seconds = bad}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::InputLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
@@ -813,7 +814,7 @@ TEST_SUITE("NaN guards") {
             by_hand.a = bad;
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
-            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint<T>{.setpoint = bad}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
             CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
             CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
@@ -853,6 +854,25 @@ TEST_SUITE("NaN guards") {
         design::detail::set_status(p, DesignStatus::ok);
         p.gains.Kp = T{1};
         CHECK(PIDController<T, PIDMode::P>{p}.valid());
+    }
+
+    TEST_CASE_TEMPLATE("linearize and trim refuse a non-finite point, target, ẋ or step", T, float, double) {
+        const auto f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (T{10} * damp::sin(x(0))) + u(0)}; };
+        const auto h = [](const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) { return ColVec{x(0)}; };
+        REQUIRE(design::linearize(f, h).success);
+        REQUIRE(design::trim(f, OperatingPoint{.x = {T{0}, T{0}}}, design::FixedStates{0}).success);
+        REQUIRE(design::trim(f, h, OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}).success);
+        for (const T bad : non_finite<T>()) {
+            CHECK(design::linearize(f, h, OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, h, OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a value held
+            CHECK(design::trim(f, OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a guess
+            CHECK(design::trim(f, OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights);
+            CHECK(design::trim(f, h, OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::bad_weights); // a target
+            CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::bad_weights);
+            CHECK(design::trim(f, design::FixedStates{0}, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
+        }
     }
 
     TEST_CASE_TEMPLATE("PID set_gains and set_limits refuse a bad value at run time and change nothing", T, float, double) {

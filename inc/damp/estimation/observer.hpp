@@ -312,12 +312,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The compile-time check of a law's filter: at most one spec among its options (design::state_feedback, design::mpc). */
-template<typename... Opts>
-consteval void check_one_filter() {
-    static_assert(filter_specs_in<Opts...> <= 1, "One filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, or an ObserverGain for one given, not two.");
-}
-
 } // namespace detail
 
 /**
@@ -384,10 +378,10 @@ consteval void check_one_filter() {
  * @param opts  A disturbance model, a MeasuredDisturbance and an InnovationRecord, each or none
  * @return The ObserverResult of the spec's kind on the filter's model: M, L, e and status, and with a noise Q, R and P
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::plant>(sys, T{0}, spec, opts...);
+[[nodiscard]] constexpr auto observer(const P& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::plant>(detail::plant_of(sys), detail::plant_scalar_t<P>{0}, spec, opts...), opts...);
 }
 
 /**
@@ -435,9 +429,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @param opts  A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return The ObserverResult of the spec's kind on the sampled model, its delay states and d
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::sampled>(sys, Ts, spec, opts...);
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto observer(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::sampled>(detail::plant_of(sys), Ts, spec, opts...), opts...);
 }
 
 } // namespace design

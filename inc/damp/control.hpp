@@ -53,6 +53,7 @@
 // --- LTI system types -------------------------------------------------------
 #include "damp/systems/discretization.hpp"    // IWYU pragma: export
 #include "damp/systems/dynamics.hpp"          // IWYU pragma: export
+#include "damp/systems/operating_point.hpp"   // IWYU pragma: export
 #include "damp/systems/realization.hpp"       // IWYU pragma: export
 #include "damp/systems/state_space.hpp"       // IWYU pragma: export
 #include "damp/systems/transfer_function.hpp" // IWYU pragma: export
@@ -72,6 +73,7 @@
 #include "damp/design/model_result.hpp"        // IWYU pragma: export
 #include "damp/design/options.hpp"             // IWYU pragma: export
 #include "damp/design/pid_design.hpp"          // IWYU pragma: export
+#include "damp/design/plant_model.hpp"         // IWYU pragma: export
 #include "damp/design/pole_placement.hpp"      // IWYU pragma: export
 #include "damp/design/poles.hpp"               // IWYU pragma: export
 #include "damp/design/qp.hpp"                  // IWYU pragma: export
@@ -80,6 +82,7 @@
 #include "damp/design/state_limits.hpp"        // IWYU pragma: export
 #include "damp/design/status.hpp"              // IWYU pragma: export
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
+#include "damp/design/trim.hpp"                // IWYU pragma: export
 
 // --- Core DiD controllers ---------------------------------------------------
 #include "damp/controllers/action_governor.hpp"        // IWYU pragma: export

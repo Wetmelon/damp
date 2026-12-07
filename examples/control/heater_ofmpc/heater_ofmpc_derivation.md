@@ -35,7 +35,7 @@ The whole design and runtime:
 
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
-constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kCost, kLimits, kNoise, design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime});
+inline constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kCost, kLimits, kNoise, design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime});
 static constinit Law<kLaw, float> law;  // the design's OFMPC: sizes, estimator and delay state from the design, the filter on its nonzeros; a failed design does not compile
 ```
 

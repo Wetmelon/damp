@@ -51,7 +51,9 @@ struct call_operator_sizes<R (C::*)(X, U) const noexcept> : model_sizes<damp::re
  *
  * The model is a struct (or a lambda) with one non-template operator()(x, u) const taking and
  * returning ColVecs, so the filters read their sizes from the model type and a member reads
- * `ExtendedKalmanFilter<Pendulum, float>`. Empty for an overloaded or template operator().
+ * `ExtendedKalmanFilter<Pendulum, float>`, or a function of that signature, so
+ * `design::linearize(cart_pole)` reads them from the function's. Empty for an overloaded or
+ * template operator().
  */
 template<typename F>
 struct model_shape {};
@@ -59,6 +61,22 @@ struct model_shape {};
 template<typename F>
     requires requires { &F::operator(); }
 struct model_shape<F> : call_operator_sizes<decltype(&F::operator())> {};
+
+/** @brief A function's sizes, from its parameter and return types. */
+template<typename R, typename X, typename U>
+struct model_shape<R(X, U)> : model_sizes<damp::remove_cvref_t<R>, damp::remove_cvref_t<X>, damp::remove_cvref_t<U>> {};
+
+/** @brief A noexcept function's sizes. */
+template<typename R, typename X, typename U>
+struct model_shape<R(X, U) noexcept> : model_sizes<damp::remove_cvref_t<R>, damp::remove_cvref_t<X>, damp::remove_cvref_t<U>> {};
+
+/** @brief A function pointer's sizes. */
+template<typename R, typename X, typename U>
+struct model_shape<R (*)(X, U)> : model_sizes<damp::remove_cvref_t<R>, damp::remove_cvref_t<X>, damp::remove_cvref_t<U>> {};
+
+/** @brief A noexcept function pointer's sizes. */
+template<typename R, typename X, typename U>
+struct model_shape<R (*)(X, U) noexcept> : model_sizes<damp::remove_cvref_t<R>, damp::remove_cvref_t<X>, damp::remove_cvref_t<U>> {};
 
 /** @brief A model type whose sizes model_shape can read. */
 template<typename F>
@@ -204,6 +222,8 @@ namespace design::detail {
 using ::damp::detail::default_jacobian_step;
 using ::damp::detail::dynamics_jacobian;
 using ::damp::detail::measurement_jacobian;
+using ::damp::detail::model_shape;
+using ::damp::detail::shaped_model;
 
 } // namespace design::detail
 

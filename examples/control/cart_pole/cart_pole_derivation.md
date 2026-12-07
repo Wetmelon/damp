@@ -87,7 +87,7 @@ First-order form for integration: $`\dot x = f(x,u)`$ with $`\dot p = x_2`$, $`\
 
 At the origin $`x = 0`$, $`u = 0`$: $`s \approx \theta`$, $`c \approx 1`$, $`\dot\theta = 0`$, $`D \to M`$.
 
-Jacobian of the nonlinear plant at the origin. The code doesn't hand-copy it: `design::linearize(cart_pole, encoders, 0, 0)` takes it from `cart_pole` by central differences at compile time (accurate to about $`10^{-10}`$ here, and exactly 0 where `cart_pole` doesn't read a coordinate); the entries below are what it finds.
+Jacobian of the nonlinear plant at the origin. The code doesn't hand-copy it: `design::linearize(cart_pole, encoders)` takes it from `cart_pole` by central differences at compile time, at the origin since no `OperatingPoint` is given (accurate to about $`10^{-10}`$ here, and exactly 0 where `cart_pole` doesn't read a coordinate); the entries below are what it finds.
 $`\ddot\theta = (g\theta - \ddot p)/\ell`$ at the origin, so the pole row inherits
 $`-\ddot p/\ell`$ (force-to-$`\theta`$ is opposite the cart acceleration):
 
@@ -201,7 +201,7 @@ slices of a single output.
 ## Control design (what `cart_pole_controller.hpp` does)
 
 1. The continuous plant $`(A,B,C)`$ above, from `design::linearize` of `cart_pole` and `encoders` (`upright`).
-2. A discrete LQG via `design::state_feedback(upright.to_state_space(), Ts, design::LQRCost{.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`: a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
+2. A discrete LQG via `design::state_feedback(upright, Ts, design::LQRCost{.Q = …, .R = …}, KalmanNoise{…}, TrackedOutputs{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's): a continuous plant plus `Ts` discretizes the dynamics (ZOH), the cost and the process noise (Van Loan), then solves the two DAREs, the regulator's and the filter's, at compile time.
 3. Cost weights (diagonal $`Q`$, $`R = 1`$):
 
 | State | $`Q_{ii}`$ | Intent |

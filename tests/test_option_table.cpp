@@ -16,6 +16,10 @@
  * A kind a design refuses with a message of its own (pid's rule, pid's and pr's IntegralAction, the LQ
  * weights, an MPC's Handover, an ESC's InputRateLimits, a filter's gain spec among the options) is
  * not on its list.
+ *
+ * Kinds that exclude each other are a group on the list, `one_of<kind::A, kind::B>`: the design
+ * takes each, and a call one of them at most. The groups are pinned here too, and the matrices
+ * mark their rows.
  */
 
 #include <type_traits>
@@ -31,10 +35,12 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
@@ -54,13 +60,37 @@ namespace {
 template<typename Set, typename... Kinds>
 inline constexpr bool takes_exactly = Set::size == sizeof...(Kinds) && (Set::template takes<Kinds> && ...);
 
-/** @brief The design whose list is @p Set takes every kind the list @p Of takes. */
+/** @brief The design whose list is @p Set takes the entry @p Entry of another list: its kind. */
+template<typename Set, typename Entry>
+inline constexpr bool takes_entry = Set::template takes<Entry>;
+
+/** @brief A group's kinds, each, in one group of @p Set too. */
+template<typename Set, typename First, typename... Rest>
+inline constexpr bool takes_entry<Set, detail::one_of<First, Rest...>> = Set::template takes<First> && (Set::template excludes<First, Rest> && ...);
+
+/** @brief The design whose list is @p Set takes every kind the list @p Of takes, its groups as groups. */
 template<typename Set, typename Of>
 inline constexpr bool takes_all = false;
 
 /** @brief Of is an option_set. */
 template<typename Set, typename... Kinds>
-inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (Set::template takes<Kinds> && ...);
+inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (takes_entry<Set, Kinds> && ...);
+
+/** @brief In the design whose list is @p Set, the kinds @p Kinds exclude each other, every pair: one group. */
+template<typename Set, typename First, typename... Rest>
+inline constexpr bool one_group = (Set::template excludes<First, Rest> && ...) && one_group<Set, Rest...>;
+
+/** @brief One kind is a group with itself. */
+template<typename Set, typename Last>
+inline constexpr bool one_group<Set, Last> = Set::template takes<Last>;
+
+/** @brief How r is held: integrators, a target or an estimated d. */
+template<typename Set>
+inline constexpr bool holds_r_one_way = one_group<Set, kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>;
+
+/** @brief One filter spec. */
+template<typename Set>
+inline constexpr bool one_filter = one_group<Set, kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>;
 
 } // namespace
 
@@ -98,7 +128,8 @@ static_assert(takes_exactly<
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
-              kind::InnovationRecord>);
+              kind::InnovationRecord,
+              kind::OperatingPoint>);
 static_assert(takes_exactly<
               detail::steady_state_target_options,
               kind::InputDelay,
@@ -119,9 +150,15 @@ static_assert(takes_exactly<
               kind::StateLimits,
               kind::Terminal,
               kind::QPIterations,
-              kind::InnovationRecord>);
+              kind::InnovationRecord,
+              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
 static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // a law's pack fits its target
 static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
+static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
+static_assert(holds_r_one_way<detail::steady_state_target_options> && one_filter<detail::steady_state_target_options>);
+static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model
+static_assert(!detail::state_feedback_options::excludes<kind::IntegralAction, kind::KalmanNoise> && !detail::state_feedback_options::excludes<kind::InputLimits, kind::InputRateLimits>);
+static_assert(!detail::state_feedback_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a measured d beside an estimated one
 static_assert(takes_exactly<
               detail::mpc_options,
               kind::InputLimits,
@@ -152,8 +189,9 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord>);
-static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>); // design::observer with a KalmanNoise
+static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord, kind::OperatingPoint>);
+static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
+static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
 static_assert(takes_exactly<
               detail::mhe_options,
               kind::StateLimits,
@@ -173,12 +211,27 @@ static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::In
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 
 // ---------------------------------------------------------------------------------------------
+// Nonlinear models
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::linearize_options, kind::OperatingPoint, kind::JacobianStep>);
+static_assert(takes_exactly<
+              detail::trim_options,
+              kind::OperatingPoint,
+              kind::FixedStates,
+              kind::FixedInputs,
+              kind::TrackedOutputs,
+              kind::StateDerivative,
+              kind::JacobianStep>);
+
+// ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
 // ---------------------------------------------------------------------------------------------
 
 static_assert(detail::option_of_kinds<InputLimits<1>, kind::InputLimits, kind::Harmonics>);
 static_assert(!detail::option_of_kinds<DerivativeFilter<double>, kind::InputLimits, kind::Harmonics>);
-static_assert(!detail::option_of_kinds<InputLimits<1>>); // a design that takes none
+static_assert(!detail::option_of_kinds<InputLimits<1>>);                                                                              // a design that takes none
+static_assert(detail::option_of_kinds<KalmanNoise<2, 1>, kind::InputLimits, detail::one_of<kind::KalmanNoise, kind::ObserverPoles>>); // a group's kinds are listed
 static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, AntiWindup<double>, DerivativeFilter<double>>, DerivativeFilter<double>>);
 static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, Harmonics<2>>, void>);
 
