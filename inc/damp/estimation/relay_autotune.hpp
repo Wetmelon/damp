@@ -243,7 +243,7 @@ template<typename T, typename... Opts>
     constexpr bool kLoop = Point::states == 0 && Point::inputs <= 1 && Point::outputs <= 1;
     static_assert(
         kLoop,
-        "A relay test's point is its loop's: the bias in .u and the setpoint in .y, one entry each, OperatingPoint{.u = {bias}, .y = {setpoint}}, and no .x."
+        "A relay test's point is its loop's: the bias in .u and the setpoint in .y, one entry each, OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}, the state not given."
     );
     OperatingPoint<0, 1, 1, T> out{};
     if constexpr (kLoop) {
@@ -269,12 +269,12 @@ template<typename T, typename... Opts>
  * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
  * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
- * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, OperatingPoint{.u = {0.25}, .y = {1.0}});
+ * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
  * @endcode
  *
  * The point is the loop's: the bias u_bias its two levels sit about in .u, and the setpoint r it
- * relays around in .y, each 0 when left out. A point with an .x, or with more than one entry in
- * .u or .y, does not compile.
+ * relays around in .y, each 0 when left out, and no state, `.x = {}`. A point with an .x, or with
+ * more than one entry in .u or .y, does not compile.
  *
  * @param spec The relay: d⁺ (> 0), ε (≥ 0) and d⁻ (≥ 0; 0: symmetric), each finite
  * @param Ts   [s] The period the experiment ticks at (finite, > 0)

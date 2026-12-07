@@ -12,12 +12,12 @@ and [known limitations](docs/known_limitations.md)).
 ### Added
 
 - `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes ([#336](https://github.com/Wetmelon/damp/issues/336)).
-- `OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from the braces with any field left out, or from ColVecs in hand through `operating_point(x, u)`.
+- `OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
 
 ### Changed
 
 - Breaking: `design::linearize` takes its point as an `OperatingPoint` option and its step as a `JacobianStep`, and without a point linearizes at the origin with the sizes from the model's parameter types, `design::linearize(cart_pole, encoders)`; `LinearizationResult::operating_point` replaces `x_op`, `u_op` and `y_op`.
-- Breaking: `design::relay_test` takes its bias and setpoint as `OperatingPoint{.u = {bias}, .y = {setpoint}}`, and `RelayTestResult::operating_point` is one; the relay test's own `design::OperatingPoint{.setpoint, .bias}` is gone.
+- Breaking: `design::relay_test` takes its bias and setpoint as `OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}`, and `RelayTestResult::operating_point` is one; the relay test's own `design::OperatingPoint{.setpoint, .bias}` is gone.
 - The pendulum example finds its holding torque with `design::trim` instead of writing τ = −m g ℓ sin θ by hand, and the cart-pole and end-to-end examples linearize at the origin with no point spelled.
 
 ## [0.4.1] — 2026-12-04

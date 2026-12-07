@@ -28,59 +28,44 @@ namespace damp {
  * @code
  * const auto lin = design::linearize(pendulum, OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}});
  * const auto held = design::trim(pendulum, OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
- * const auto test = design::relay_test({.amplitude = 1.0}, kTs, OperatingPoint{.u = {0.25}, .y = {1.0}});
+ * const auto test = design::relay_test({.amplitude = 1.0}, kTs, OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
+ * const auto there = design::linearize(pendulum, OperatingPoint{.x = x0, .u = u0}); // ColVecs in hand
  * @endcode
  *
- * The sizes and the scalar come from the braces, `.x = {θ, ω}` two states, and a field left out
- * is not given: its size is 0, and a design that needs it reads it from the model (design::linearize
- * at the origin) or says at compile time that it is missing. The fields are written in their
- * order, x, u, y, and any may be left out. The entries of all three are of one type, a float or a
- * double; integers give double, as in a Matrix literal. From ColVecs already in hand, the sizes
- * come from them through operating_point(x0, u0) or operating_point(x0, u0, y0): a deduction
- * guide for that spelling would switch off the deduction from braces above, which C++20 forms
- * only for a class with none.
+ * The sizes and the scalar come from what is given, `.x = {θ, ω}` two states, as
+ * `StateSpace{.A, .B, .C}` takes them: braces, or ColVecs already sized. A field not given has
+ * size 0, and a design that needs it reads it from the model (design::linearize at the origin) or
+ * says at compile time that it is missing.
+ *
+ * The guides match by position, as StateSpace's do, so the fields not given are the last ones,
+ * `{.x}` or `{.x, .u}`; one left out ahead of a given one is written `{}`:
+ * `OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}}`, a relay test's loop with no state. Written
+ * without it, `{.u = …, .y = …}` reads as x and u and does not compile. The scalar is the first
+ * given field's, a double for integer entries as in a Matrix literal, and the others are converted
+ * to it; the fields are all braces or all ColVecs.
  *
  * It is a vocabulary type, in damp:: beside InputDelay and StateSpace: a design's result holds it
  * (LinearizationResult::operating_point, TrimResult::operating_point,
  * RelayTestResult::operating_point), and the firmware reads it there.
  *
- * This primary template is only the spelling the braces deduce from: every point is the partial
- * specialization below, whose fields are ColVecs.
- *
  * @tparam NX States given (0: none)
  * @tparam NU Inputs given (0: none)
  * @tparam NY Outputs given (0: none)
- * @tparam T  The entries' type as written (an integer reads as double)
+ * @tparam T  Scalar type (float or double)
  */
 template<size_t NX = 0, size_t NU = 0, size_t NY = 0, typename T = double>
+    requires damp::is_floating_point_v<T>
 struct OperatingPoint {
-    static_assert(damp::is_arithmetic_v<T>, "An operating point's entries are numbers: OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}.");
-    T x[NX]{}; ///< The state, as written (deduction only)
-    T u[NU]{}; ///< The input, as written (deduction only)
-    T y[NY]{}; ///< The output, as written (deduction only)
-};
-
-/**
- * @brief An operating point's storage: x, u and y as ColVecs in the scalar of its entries
- *
- * @tparam NX States given (0: none)
- * @tparam NU Inputs given (0: none)
- * @tparam NY Outputs given (0: none)
- * @tparam T  The entries' type as written (an integer reads as double: @ref scalar)
- */
-template<size_t NX, size_t NU, size_t NY, typename T>
-    requires damp::is_arithmetic_v<T>
-struct OperatingPoint<NX, NU, NY, T> {
     using option_kind = design::kind::OperatingPoint; ///< Its kind of design option
-    using scalar = detail::literal_scalar_t<T>;       ///< The scalar of x, u and y: T, or double for an integer
+    using scalar = T;                                 ///< The scalar of x, u and y
 
     static constexpr size_t states = NX;  ///< States given (0: none)
     static constexpr size_t inputs = NU;  ///< Inputs given (0: none)
     static constexpr size_t outputs = NY; ///< Outputs given (0: none)
 
-    ColVec<NX, scalar> x{}; ///< The state
-    ColVec<NU, scalar> u{}; ///< The input
-    ColVec<NY, scalar> y{}; ///< The output
+    ColVec<NX, T> x{}; ///< The state
+    ColVec<NU, T> u{}; ///< The input
+    ColVec<NY, T> y{}; ///< The output
 
     /** @brief The same point in the scalar @p U. */
     template<typename U>
@@ -89,19 +74,86 @@ struct OperatingPoint<NX, NU, NY, T> {
     }
 };
 
-/**
- * @brief The point at the state @p x and the input @p u, its sizes and scalar from theirs: the
- *        spelling of a point from ColVecs already in hand, `operating_point(x0, u0)`
- */
-template<size_t NX, size_t NU, typename T>
-[[nodiscard]] constexpr OperatingPoint<NX, NU, 0, T> operating_point(const Matrix<NX, 1, T>& x, const Matrix<NU, 1, T>& u) {
-    return OperatingPoint<NX, NU, 0, T>{.x = x, .u = u};
-}
+namespace detail {
 
-/** @brief The point at the state @p x, the input @p u and the output @p y, its sizes and scalar from theirs. */
+/**
+ * @brief A field of an OperatingPoint left out ahead of one given, written `{}`:
+ *        `OperatingPoint{.x = {}, .u = {…}}`
+ *
+ * It converts to the field's empty column: g++ 11 initializes the field from the guide's argument
+ * as it converted it, where later g++ and clang initialize it from the `{}` written.
+ */
+struct NotGiven {
+    /** @brief The empty column of the field left out. */
+    template<typename T>
+    constexpr operator ColVec<0, T>() const { // NOLINT(google-explicit-constructor): the field's `{}`
+        return ColVec<0, T>{};
+    }
+};
+
+} // namespace detail
+
+// From braces: `OperatingPoint{.x = {…}, .u = {…}}`. A braced list deduces the bound of a C array,
+// not the size of a ColVec, so each guide takes its fields as `const S (&)[N]`, by position, one
+// guide per list of fields in use (StateSpace's guides). The first field given gives the scalar.
+
+/** @brief Sizes and scalar from the braces: x. */
+template<size_t NX, typename SX>
+OperatingPoint(const SX (&)[NX]) -> OperatingPoint<NX, 0, 0, detail::literal_scalar_t<SX>>;
+
+/** @brief Sizes and scalar from the braces: x and u. */
+template<size_t NX, size_t NU, typename SX, typename SU>
+OperatingPoint(const SX (&)[NX], const SU (&)[NU]) -> OperatingPoint<NX, NU, 0, detail::literal_scalar_t<SX>>;
+
+/** @brief Sizes and scalar from the braces: x, u and y. */
+template<size_t NX, size_t NU, size_t NY, typename SX, typename SU, typename SY>
+OperatingPoint(const SX (&)[NX], const SU (&)[NU], const SY (&)[NY]) -> OperatingPoint<NX, NU, NY, detail::literal_scalar_t<SX>>;
+
+/** @brief Sizes and scalar from the braces: u, with `.x = {}`. */
+template<size_t NU, typename SU>
+OperatingPoint(detail::NotGiven, const SU (&)[NU]) -> OperatingPoint<0, NU, 0, detail::literal_scalar_t<SU>>;
+
+/** @brief Sizes and scalar from the braces: u and y, with `.x = {}` (a relay test's loop). */
+template<size_t NU, size_t NY, typename SU, typename SY>
+OperatingPoint(detail::NotGiven, const SU (&)[NU], const SY (&)[NY]) -> OperatingPoint<0, NU, NY, detail::literal_scalar_t<SU>>;
+
+/** @brief Sizes and scalar from the braces: y, with `.x = {}, .u = {}` (a trim's targets). */
+template<size_t NY, typename SY>
+OperatingPoint(detail::NotGiven, detail::NotGiven, const SY (&)[NY]) -> OperatingPoint<0, 0, NY, detail::literal_scalar_t<SY>>;
+
+/** @brief Sizes and scalar from the braces: x and y, with `.u = {}`. */
+template<size_t NX, size_t NY, typename SX, typename SY>
+OperatingPoint(const SX (&)[NX], detail::NotGiven, const SY (&)[NY]) -> OperatingPoint<NX, 0, NY, detail::literal_scalar_t<SX>>;
+
+// From ColVecs already sized: `OperatingPoint{.x = x0, .u = u0}`. A user-declared guide switches
+// off the implicit aggregate deduction, so these restate it for the fields in use.
+
+/** @brief Sizes and scalar from ColVecs: x. */
+template<size_t NX, typename T>
+OperatingPoint(Matrix<NX, 1, T>) -> OperatingPoint<NX, 0, 0, T>;
+
+/** @brief Sizes and scalar from ColVecs: x and u. */
+template<size_t NX, size_t NU, typename T>
+OperatingPoint(Matrix<NX, 1, T>, Matrix<NU, 1, T>) -> OperatingPoint<NX, NU, 0, T>;
+
+/** @brief Sizes and scalar from ColVecs: x, u and y. */
 template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr OperatingPoint<NX, NU, NY, T> operating_point(const Matrix<NX, 1, T>& x, const Matrix<NU, 1, T>& u, const Matrix<NY, 1, T>& y) {
-    return OperatingPoint<NX, NU, NY, T>{.x = x, .u = u, .y = y};
-}
+OperatingPoint(Matrix<NX, 1, T>, Matrix<NU, 1, T>, Matrix<NY, 1, T>) -> OperatingPoint<NX, NU, NY, T>;
+
+/** @brief Sizes and scalar from ColVecs: u, with `.x = {}`. */
+template<size_t NU, typename T>
+OperatingPoint(detail::NotGiven, Matrix<NU, 1, T>) -> OperatingPoint<0, NU, 0, T>;
+
+/** @brief Sizes and scalar from ColVecs: u and y, with `.x = {}`. */
+template<size_t NU, size_t NY, typename T>
+OperatingPoint(detail::NotGiven, Matrix<NU, 1, T>, Matrix<NY, 1, T>) -> OperatingPoint<0, NU, NY, T>;
+
+/** @brief Sizes and scalar from ColVecs: y, with `.x = {}, .u = {}`. */
+template<size_t NY, typename T>
+OperatingPoint(detail::NotGiven, detail::NotGiven, Matrix<NY, 1, T>) -> OperatingPoint<0, 0, NY, T>;
+
+/** @brief Sizes and scalar from ColVecs: x and y, with `.u = {}`. */
+template<size_t NX, size_t NY, typename T>
+OperatingPoint(Matrix<NX, 1, T>, detail::NotGiven, Matrix<NY, 1, T>) -> OperatingPoint<NX, 0, NY, T>;
 
 } // namespace damp

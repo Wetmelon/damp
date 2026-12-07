@@ -102,14 +102,14 @@ TEST_SUITE("Trim") {
     }
 
     TEST_CASE("an output held at its target: the heater's power at 60 °C") {
-        const auto hot = design::trim(heater, sensor, OperatingPoint{.y = {60.0}});
+        const auto hot = design::trim(heater, sensor, OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
         REQUIRE(hot.success);
         static_assert(decltype(hot.operating_point)::outputs == 1);
         CHECK(hot.operating_point.x(0) == doctest::Approx(60.0).epsilon(1e-12));
         CHECK(hot.operating_point.u(0) == doctest::Approx(40.0 / 300.0 / 0.05).epsilon(1e-12));
         CHECK(hot.operating_point.y(0) == doctest::Approx(60.0).epsilon(1e-12));
         // The same with the output listed
-        const auto listed = design::trim(heater, sensor, OperatingPoint{.y = {60.0}}, design::TrackedOutputs{0});
+        const auto listed = design::trim(heater, sensor, OperatingPoint{.x = {}, .u = {}, .y = {60.0}}, design::TrackedOutputs{0});
         CHECK(listed.success);
         CHECK(listed.operating_point.u(0) == doctest::Approx(hot.operating_point.u(0)).epsilon(1e-12));
     }

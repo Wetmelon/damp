@@ -75,17 +75,17 @@ TEST_SUITE("Relay Autotune Design") {
     TEST_CASE("an InputLimits that would clip a relay level is refused") {
         // A clipped level makes the applied amplitude smaller than d, and Kᵤ = 4d/(πa) reads high.
         static_assert(!design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, OperatingPoint{.x = {}, .u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
     }
 
     TEST_CASE(".as<float>() round-trips the design") {
         constexpr auto res = design::relay_test(
             {.amplitude = 2.5, .hysteresis = 0.05},
             0.01,
-            OperatingPoint{.u = {0.25}, .y = {1.0}},
+            OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}},
             design::LimitCycle<double>{.warmup = 3, .measure = 8, .period_tolerance = 0.1},
             design::Timeout<double>{.seconds = 20.0}
         );

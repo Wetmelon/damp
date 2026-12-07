@@ -190,18 +190,26 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         CHECK(lin.operating_point.y(0) == static_cast<double>(0.5f));
     }
 
-    TEST_CASE_TEMPLATE("operating_point(x, u) and (x, u, y) take their sizes and scalar from ColVecs in hand", T, float, double) {
-        const ColVec<2, T> x0{static_cast<T>(0.5), T{0}};
-        const ColVec<1, T> u0{static_cast<T>(-1.5)};
-        const auto         point = operating_point(x0, u0);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(point)>, OperatingPoint<2, 1, 0, T>>);
-        CHECK(point.x(0) == x0(0));
-        CHECK(point.u(0) == u0(0));
-        const auto with_y = operating_point(x0, u0, ColVec{x0(0)});
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(with_y)>, OperatingPoint<2, 1, 1, T>>);
-        CHECK(with_y.y(0) == x0(0));
+    TEST_CASE_TEMPLATE("a point deduces from ColVecs in hand, as from braces, a leading field left out as {}", T, float, double) {
+        const ColVec<2, T>   x0{static_cast<T>(0.5), T{0}};
+        const ColVec<1, T>   u0{static_cast<T>(-1.5)};
+        const ColVec<1, T>   y0{static_cast<T>(0.5)};
+        const OperatingPoint at{.x = x0, .u = u0};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(at)>, OperatingPoint<2, 1, 0, T>>);
+        CHECK(at.x(0) == x0(0));
+        CHECK(at.u(0) == u0(0));
+        const OperatingPoint with_y{.x = x0, .u = u0, .y = y0};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(with_y)>, OperatingPoint<2, 1, 1, T>>);
+        CHECK(with_y.y(0) == y0(0));
+        const OperatingPoint loop{.x = {}, .u = u0, .y = y0}; // a relay test's: no state
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(loop)>, OperatingPoint<0, 1, 1, T>>);
+        const OperatingPoint target{.x = {}, .u = {}, .y = {T{60}}}; // a trim's output target
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(target)>, OperatingPoint<0, 0, 1, T>>);
+        const OperatingPoint no_input{.x = {T{1}, T{2}}, .u = {}, .y = {T{3}}};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(no_input)>, OperatingPoint<2, 0, 1, T>>);
+        CHECK(no_input.y(0) == T{3});
         // A Matrix expression deduces too, and the point is linearize's option as braces are
-        const auto lin = design::linearize(damped_pendulum, operating_point((x0 * T{2}).template as<double>(), u0.template as<double>()));
+        const auto lin = design::linearize(damped_pendulum, OperatingPoint{.x = (x0 * T{2}).template as<double>(), .u = u0.template as<double>()});
         REQUIRE(lin.success);
         CHECK(lin.operating_point.x(0) == static_cast<double>(x0(0) * T{2}));
     }
