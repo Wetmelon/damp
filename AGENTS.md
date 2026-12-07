@@ -193,7 +193,9 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
   - code goes in backticks, each span on one line, with spaces around a `*` in it (`2*Ki` becomes emphasis);
   - a colon right after `@c X`, `@p X` or `@ref X` is dropped: follow them with a comma or a period, or use backticks;
-  - in the first paragraph under a `@par` heading, the space before an inline `@f$` is dropped: start that paragraph with words, and keep the math later in it.
+  - in the first paragraph under a `@par` heading or in a list item, the space before an inline `@f$` is dropped: start it with words, and keep the math later in it;
+  - a line break inside `[…]` garbles it, and a backslash is dropped even in a code span (write MATLAB's `A \ L` as `mldivide(A, L)`).
+- An overload that only refuses a wrong call at compile time starts its `@brief` with "Refuses": it gets no form on the page.
 
 ### CHANGELOG and release notes
 

@@ -425,7 +425,8 @@ class Design:
 
     def __init__(self, name: str, c: Corpus):
         self.name, self.c = name, c
-        self.fs = c.functions(name)
+        # An overload whose @brief starts "Refuses" exists only to fail a wrong call at compile time: not a form.
+        self.fs = [f for f in c.functions(name) if not inlines(f.find("doc/brief"), c).startswith("Refuses")]
         self.parts = [split_sections(f.find("doc/document")) for f in self.fs]
         self.option_notes: dict[str, list[str]] = {}
         for _, secs in self.parts:
@@ -487,7 +488,7 @@ def design_page(d: Design, taken: list[str]) -> tuple[str, list[tuple[str, str]]
         req += details(f"<code>{esc(n)}</code><span class=s>— {texts[0] if texts else ''}</span>", inner, esc(" | ".join(types)))
     section("inputs", "Input arguments", req, toc, body)
 
-    opt = "<p>The options trail in any order, at most one of each kind.</p>"
+    opt = "<p>The options trail in any order, at most one of each kind.</p>" if taken else ""
     for k in taken:
         recs = c.options.get(k, [])
         if not recs:

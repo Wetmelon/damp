@@ -127,8 +127,8 @@ namespace design {
 
 /**
  * @struct RecursiveArrival
- * @brief design::mhe's arrival weight propagated each tick, among its options: a Kalman covariance
- *        step on the window's first state, in place of the steady-state P∞⁻¹
+ * @brief A moving-horizon estimator's arrival weight propagated each tick: a Kalman covariance
+ *        step on the window's first state, in place of the steady-state P∞⁻¹.
  *
  * Without it the arrival weight is P∞⁻¹, the steady-state Kalman covariance's inverse, and the QP's
  * Hessian and its factor are constant. With it the runtime carries the arrival covariance P as its
@@ -267,7 +267,7 @@ struct [[nodiscard]] MHEResult {
 
     Matrix<NZ, NZ, T>        H{};                                           ///< Window QP Hessian (positive definite), 2ρ_ε on ε
     Matrix<NI, NZ, T>        A_con{};                                       ///< Box rows on the scaled listed states, −V on ε, rows on d̂, then −ε ≤ 0
-    ColVec<NI, T>            b_bound{};                                     ///< The scaled bounds [upper…; −lower…; d̂'s upper…; −lower…; 0] (sentinel rows disabled)
+    ColVec<NI, T>            b_bound{};                                     ///< The scaled bounds, [upper…; −lower…; d̂'s upper…; −lower…; 0], sentinel rows disabled
     Matrix<nxw, nxw, T>      M_a{};                                         ///< 2·P∞⁻¹ (arrival gradient map)
     Matrix<nxw, NY, T>       M_cy{};                                        ///< 2·CᵀR⁻¹ (measurement gradient map)
     Matrix<nxw, nuw, T>      M_qu{};                                        ///< 2·Q⁻¹B (process gradient map, next state)
@@ -846,80 +846,134 @@ consteval void refuse_mhe_noise() {
 } // namespace detail
 
 /**
- * @brief Synthesize a constrained moving-horizon estimator on a discrete plant
+ * @brief The moving-horizon estimator on a discrete plant: a window QP over the last NH + 1
+ *        states, with Q per step.
  *
- * Builds the constant window Hessian (block tridiagonal from the dynamics and
- * measurement weights), the rows on the listed states, and the gradient maps. The noise
- * enters through the plant's G and H, as in design::kalman: the window weights are the
- * inverses of @f$ G Q G^\top + \delta_q I @f$ and @f$ H R H^\top + \delta_r I @f$, each
- * @f$ \delta = \sqrt{\varepsilon}\, \max_i W_{ii} @f$ of its own matrix. G Q Gᵀ is singular
- * whenever the noise drives fewer channels than states (a G with fewer columns than rows, or
- * the delay states of a model with its delay built in, which get no noise); δ keeps the window
- * solvable. The arrival weight is the inverse of the steady-state Kalman covariance on the same
- * two covariances, so the unconstrained estimator agrees with that Kalman filter.
+ * Moving horizon estimation, the estimation counterpart of MPC: instead of the Kalman filter's
+ * recursive update, each tick solves a weighted least-squares problem over the last NH + 1 window
+ * states, subject to the limits a StateLimits sets on the states it lists. Relative to a Kalman
+ * filter it can enforce limits on the estimate (a level, a pressure or a state of charge that is
+ * never negative); unconstrained, the window's end agrees with the steady-state Kalman filter's
+ * estimate on the same noise. Use it when those limits matter, and keep the Kalman filter when
+ * they do not. The result runs on MHE, `MHE estimator{res}`, its QP fixed-size and allocation-free,
+ * solved each tick by the warm-started active-set solver.
  *
- * | Design | Runtime |
- * | --- | --- |
- * | mhe<NH>(plant, [Ts,] noise) | MHE: the unconstrained window, which agrees with the steady-state Kalman filter |
- * | … plus StateLimits{.states, .lower, .upper} | the same, the states it lists bounded at every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end) |
- * | … plus QPIterations{n} | the same, its QP capped at n iterations a tick |
- * | … plus MeasuredDisturbance{.Bd} | the same, d a known input after u: step(y, [u; d]); beside a disturbance model, d̂ takes what it does not measure |
- * | … plus a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) with its .walk | the window on [x; d], d a random walk of the model's .walk: offset-free, as design::kalman's filter on [x; d]; d̂ bounded at run time (MHELimits::disturbance) |
- * | … plus RecursiveArrival{} | the same, the arrival weight propagated each tick from P∞ or set_initial_state(x0, P0)'s P₀ |
- * | mhe<NH>(plant, Ts, noise, InputDelay<N>{θ}, OutputDelay<M>{θ}) | the same on the delayed model, its delay states carried (the sampled form) |
- *
- * The plant and the noise are positional, so braces size the noise from the plant:
- * `mhe<4>(tank, {.Q = 1e-4, .R = 1e-3})`. The rest trails as
- * options, at most one of each kind, in any order: the limits on the states (none: no rows), the QP
- * budget (none: 10·(NZ + NI), the window QP's variables and rows), a disturbance model, a measured
- * disturbance, and the arrival's recursion (none: P∞⁻¹, constant). A delay among this form's
- * options does not compile: a delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
- * Nor does a KalmanNoise among them, with a message of its own: the noise is given once, after the
- * plant.
- *
- * A disturbance model is design::kalman's, through the same checks and with the same messages, and
- * the window is on the model design::kalman's filter is on (disturbance_filter_model): ND
- * disturbance states after the plant's, @f$ d_{k+1} = d_k + w_k @f$ entering the state through B_d
- * and the readings through C_d (InputDisturbance: B and D; OutputDisturbance: 0 and I;
- * PlantDisturbance: G and H; CustomDisturbance: its own), [A, B_d; 0, I] read through [C, C_d],
- * each window state holding [x; d]. The walk's covariance is the model's @c walk (per step here; a model without one does not compile), so the window
- * weights a move of d by its inverse, as it does the plant's process noise, and the arrival weight
- * is the inverse of P∞ on [x; d]: unconstrained, the estimate is that filter's, d̂ included, and an
- * offset the plant's model does not explain goes to d̂ rather than to x̂. The augment must be
- * detectable, rank [A − I, B_d; C, C_d] = NX + ND (so ND ≤ NY, else it does not compile), and a
- * @c walk that is not positive definite is refused (bad_weights). A StateLimits lists
- * the plant's states only, never d. The window carries rows on d̂ at every window state, hard and
- * unbounded from the design, which MHE::set_limits() bounds (MHELimits::disturbance): the most of a
- * load the estimate takes, as an OFLQG's or an OFMPC's, and the estimate of x the one that fits the
- * readings with d̂ inside them.
- *
- * Status: invalid_sample_time if the plant is not discrete (a continuous one takes
- * mhe(plant, Ts, …)); bad_weights on a non-finite model, noise or measured-channel entry, a
- * feedthrough D ≠ 0, a zero covariance or a negative or non-finite ECR; not_detectable on a
- * disturbance augment that is not; invalid_parameter on a StateLimits index past the plant's states
- * or listed twice, an end NaN or ±Inf, lower > upper, or a QPIterations{0}; design::kalman's status
- * if the arrival filter fails; singular if P∞ or the window Hessian is not positive definite.
+ * This form takes a discrete plant (Ts > 0), with Q per step. It builds the constant window
+ * Hessian (block tridiagonal from the dynamics and measurement weights), the rows on the listed
+ * states, and the gradient maps. The plant and the noise are positional, so braces size the noise
+ * from the plant: `mhe<4>(tank, {.Q = 1e-4, .R = 1e-3})`. The rest trails as options. A
+ * KalmanNoise among them does not compile, with a message of its own: the noise is given once,
+ * after the plant. Feedthrough is not supported (D = 0), matching the MPC.
  *
  * Q is the trust in the model (smaller = dynamics enforced harder); R the trust in the
  * sensor — the same covariances a Kalman filter design uses, and a good design reuses exactly
  * those numbers.
  *
+ * @code
+ * // A level estimator that never reports a negative level (a hard lower end), its QP capped at 20 iterations a tick:
+ * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
+ * constexpr auto res = design::mhe<8>(tank, {.Q = Q, .R = R}, level, design::QPIterations{20});
+ * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
+ * // each tick: x_hat = estimator.step(y, u_previous);
+ * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
+ * @endcode
+ *
+ * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
+ * @param plant The discrete plant (Ts > 0, D = 0); G and H carry the noise.
+ * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref MHEResult, the window QP's data: deploy it with `MHE estimator{res}`.
+ *
+ * @par Options
+ * - `StateLimits`: rows on every state of the estimation window: a level, a pressure or a state of
+ *   charge the estimate must respect. The states it lists are the plant's, never d, bounded at
+ *   every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end, which the
+ *   estimate then never leaves). The slack's weight is 10⁵, MPCWeights::ecr_weight's default,
+ *   against a window cost whose residuals are counted in standard deviations of their noise: a
+ *   violation of sᵢ·Vᵢ/100, sᵢ the state's range and Vᵢ the row's ECR, costs about as much as one
+ *   reading 3σ off, so a soft limit holds against noise but gives way to a run of readings that
+ *   disagree with it (a sensor offset, a limit set wrong). Without one the QP has no rows on the
+ *   states. MHE::set_limits() moves the bounds at run time (MHELimits::state, in the order of
+ *   states).
+ * - `QPIterations`: left out, the budget is 10·(NZ + NI), MHEResult's QP variables and rows: the
+ *   window states, its StateLimits' rows and their slack.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: offset-free.
+ *   The model is design::kalman's, through the same checks and with the same messages, and the
+ *   window is on the model design::kalman's filter is on: ND disturbance states after the plant's,
+ *   d(k+1) = d(k) + w(k), entering the state through B_d and the readings through C_d, the model
+ *   [A, B_d; 0, I], read through [C, C_d], each window state holding [x; d]. The walk is required,
+ *   per step here: a model without one does not compile, and one that is not positive definite is
+ *   refused with bad_weights. The window weights
+ *   a move of d by the walk's inverse, as it does the plant's process noise, and the arrival weight
+ *   is the inverse of P∞ on [x; d]: unconstrained, the estimate is that filter's, d̂ included, and
+ *   an offset the plant's model does not explain goes to d̂ rather than to x̂. The augment must be
+ *   detectable (ND ≤ NY, else it does not compile). The window carries rows on d̂ at every window
+ *   state, hard and unbounded from the design, which MHE::set_limits() bounds
+ *   (MHELimits::disturbance): the most of a load the estimate takes, as an OFLQG's or an OFMPC's,
+ *   and the estimate of x the one that fits the readings with d̂ inside them.
+ * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u, its B_d per step on
+ *   this form. The window's model's B is [B, B_d], and its noise is unchanged; the runtime takes
+ *   step(y, [u; d]). Beside a disturbance model, d̂ estimates only the part of a load that is not
+ *   measured.
+ * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
+ *   not compile. A delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a plant that is not discrete; a continuous one takes mhe(plant, Ts, …).
+ * - `bad_weights`: an entry of the model, the noise or a measured channel that is not finite; a
+ *   feedthrough D ≠ 0; a zero covariance; a StateLimits ECR that is negative or not finite; a
+ *   disturbance model's walk that is not positive definite.
+ * - `invalid_parameter`: a StateLimits index past the plant's states or listed twice, an end that
+ *   is NaN or ±Inf, or a lower end above its upper one; a QPIterations{0}.
+ * - `not_detectable`: a disturbance augment the readings do not detect: NX + ND exceeds the rank
+ *   of [A − I, B_d; C, C_d].
+ * - `singular`: P∞ or the window Hessian is not positive definite.
+ * - `not_converged`: the arrival filter's DARE does not converge. The arrival filter is
+ *   design::kalman's, and its other refusals come through as they are.
+ *
+ * @par Algorithm
+ * Each tick minimizes, over the NH + 1 window states x₀ … x_NH, the cost
+ * @f[
+ *   J = \lVert x_0 - \bar x \rVert^2_{P^{-1}}
+ *     + \sum_{k=0}^{NH-1} \lVert x_{k+1} - A x_k - B u_k \rVert^2_{Q^{-1}}
+ *     + \sum_{k=0}^{NH} \lVert y_k - C x_k \rVert^2_{R^{-1}}
+ *     + \rho_\varepsilon \varepsilon^2 ,
+ * @f]
+ * @f$\rho_\varepsilon@f$ the weight of the soft rows' slack.
+ * The dynamics residuals are the process noises, the measurement residuals the sensor noises, and
+ * the arrival term anchors the window start to the prior mean @f$ \bar x @f$ with the covariance
+ * P of that prior as its weight: by default the steady-state Kalman covariance on the same two
+ * covariances, so the unconstrained estimator agrees with that Kalman filter. The noise enters
+ * through the plant's G and H, as in design::kalman: the window weights are the inverses of
+ * @f$ G Q G^\top + \delta_q I @f$ and @f$ H R H^\top + \delta_r I @f$, each
+ * @f$ \delta = \sqrt{\varepsilon}\, \max_i W_{ii} @f$ of its own matrix. G Q Gᵀ is singular
+ * whenever the noise drives fewer channels than states (a G with fewer columns than rows, or
+ * the delay states of a model with its delay built in, which get no noise); δ keeps the window
+ * solvable.
+ *
+ * The arrival mean is the a-priori prediction of the window start, advanced each tick by one
+ * Kalman step over the sample leaving the window,
+ * @f$ \bar x \leftarrow A\bigl(\bar x + M(y_0 - C\bar x)\bigr) + B u_0 @f$ with the innovation
+ * gain M (the filtering prior of Rao et al.). Using the previous solve's smoothed estimate instead
+ * would count the measurements still inside the window twice.
+ *
+ * A soft row is relaxed by one slack @f$ \varepsilon \ge 0 @f$ shared by every soft row,
+ * @f$ x_i / s_i \le \bar x_i / s_i + V_i \varepsilon @f$, with @f$ s_i @f$ the state's range (1
+ * where an end is unbounded) and @f$ V_i @f$ the row's ECR coefficient; a violation v costs
+ * @f$ \rho_\varepsilon (v / (s_i V_i))^2 @f$. The Hessian and the constraint rows are constant and
+ * only the gradient changes with data, so at steady state, where the active set barely changes
+ * between ticks, a solve takes a few iterations.
+ *
+ * @note Compare with MATLAB®'s nlmhe / nlmheMultistage restricted to the linear
+ *       case, with mhestate's bounds as a hard StateLimits.
  * @see StateLimits, QPIterations, RecursiveArrival, damp::MHE, design::kalman
+ * @see "Constrained State Estimation for Nonlinear Discrete-Time Systems: Stability and Moving
+ *      Horizon Approximations" (Rao, Rawlings & Mayne, 2003)
+ * @see "Predictive Control with Constraints" (Maciejowski, 2002), §3.4: the soft constraints
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
  * @see "Model Predictive Control: Theory, Computation, and Design" (Rawlings, Mayne & Diehl, 2017),
  *      §1.5.2: the disturbance model and its estimator for offset-free control
- *
- * @tparam NH     Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant   Discrete-time plant (Ts > 0, D = 0); G and H carry the noise
- * @param noise   KalmanNoise{.Q, .R}, sized from the plant: Q the process-noise covariance per step
- *                (NW × NW), R the covariance of each sample's readings (NV × NV), positive
- *                semidefinite
- * @param opts    In any order: StateLimits{.states, .lower, .upper}, the limits on the states it
- *                lists (soft by default); QPIterations{n}, the per-tick QP budget; a disturbance
- *                model, the window on [x; d]; MeasuredDisturbance{.Bd}, a disturbance read each tick
- *                (B_d per step); RecursiveArrival{}, the arrival weight propagated each tick
- * @return MHEResult: deploy with `MHE estimator{res}`
  */
 template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(
@@ -945,8 +999,8 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
 }
 
 /**
- * @brief Synthesize a constrained moving-horizon estimator from the continuous plant: the window
- *        on its ZOH model at @p Ts, with its delays
+ * @brief The moving-horizon estimator for a continuous plant sampled at Ts: the window on its ZOH
+ *        model, with its delays.
  *
  * design::mhe(discretize(plant, Ts), …)'s window, the options as there, with the noise read as
  * design::kalman(plant, Ts, …) reads it: the process noise is a power spectral density, the
@@ -956,15 +1010,35 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  * then agrees with design::kalman(plant, Ts, KalmanNoise{…})'s filter.
  *
  * The delays are design::kalman's, and the window is on the model its filter is on,
- * discretize(plant, Ts, [InputDelay,] [OutputDelay]), with the same noise
+ * discretize(plant, Ts) with an InputDelay, an OutputDelay or both, with the same noise
  * (sampled_filter_model), so the unconstrained window agrees with design::kalman(plant, Ts, noise,
- * the same delays)'s filter, delay states and all:
- * - InputDelay<N>{θ}: the delay states v(k−1) … v(k−N) hold the inputs applied over the last N
+ * the same delays)'s filter, delay states and all. The options are the discrete form's otherwise,
+ * B_d continuous, and the errors are the discrete form's past the discretization.
+ *
+ * @code
+ * constexpr double kTs = 0.1;
+ * constexpr double kTsFast = 0.01;
+ * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, InputDelay{0.03});
+ * constexpr auto camera = design::mhe<10>(cart, kTsFast, {.Q = Qc, .R = R}, OutputDelay<2>{0.015});
+ * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
+ * constexpr auto leak = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
+ * @endcode
+ *
+ * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
+ * @param plant The continuous plant (Ts = 0, D = 0); G and H carry the noise.
+ * @param Ts The window's sample period, finite and positive [s]
+ * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process-noise density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref MHEResult on the sampled model: deploy it with `MHE estimator{res}`.
+ *
+ * @par Options
+ * - `InputDelay`: the delay states v(k−1) … v(k−N) hold the inputs applied over the last N
  *   periods, known exactly. The runtime holds them, shifting in the input of each predict, and
  *   the window reads them as inputs rather than estimating them: the QP is the size of the plant's,
  *   its conditioning the plant's, and a float deployment holds as without the delay.
- * - OutputDelay<M>{θ}: each reading arrives θ late (one θ, or a ColVec of one per output). The
- *   window estimates M delay states per output after the plant's, the readings already taken, and
+ * - `OutputDelay`: each reading arrives θ late (one θ, or a ColVec of one per output). The window
+ *   estimates M delay states per output after the plant's, the readings already taken, and
  *   update(y) takes the reading as it arrives: the estimate is the current state. A delay state
  *   that loads a reading taken at a sample instant, or loads the delay state before it, holds no
  *   noise of its own, so the window weights its shift by the inverse of its δ, as it does any
@@ -972,43 +1046,29 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  *   scalar. A delay of a whole sample or more has one: designed in double, as<float>() refuses it
  *   (singular). OutputDelay<1>{θ} with θ < Ts holds the noise of the part of the period before
  *   the reading, and deploys in float.
- * - A measured disturbance (MeasuredDisturbance{.Bd}, B_d continuous) is ZOH'd with the plant,
- *   none on the input's delay states, on a late reading's what the plant moved under it until the
+ * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant, none on
+ *   the input's delay states, and on a late reading's what the plant moved under it until the
  *   reading was taken: a known input after u.
- * - A disturbance model is design::kalman(plant, Ts, …)'s: B_d continuous (a CustomDisturbance's)
- *   ZOH'd with the plant, the model's @c walk the density of d's walk, and the noise on [x; d] one
- *   period of ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). On a late reading, d
- *   reaches it as it was when the reading was taken. An InputDisturbance adds d to u, which the
- *   model carries through the input's delay states, so with an InputDelay they hold u + d and are
- *   not known: the window estimates them, after the plant's states (MHEResult::holds_input_delay
- *   false), and as a late reading's shift they hold no noise of their own, so such a design does
- *   not deploy in float. A load on the plant itself, CustomDisturbance{.Bd = plant.B} or
- *   PlantDisturbance, leaves them held, the QP the size of the plant's.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the model is
+ *   design::kalman(plant, Ts, …)'s: B_d continuous (a CustomDisturbance's) ZOH'd with the plant,
+ *   the model's `walk` the density of d's walk, and the noise, on [x; d], one period of
+ *   ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included). On a late reading, d reaches it
+ *   as it was when the reading was taken. An InputDisturbance adds d to u, which the model carries
+ *   through the input's delay states, so with an InputDelay they hold u + d and are not known: the
+ *   window estimates them, after the plant's states (MHEResult::holds_input_delay false), and as a
+ *   late reading's shift they hold no noise of their own, so such a design does not deploy in
+ *   float. A load on the plant itself, CustomDisturbance{.Bd = plant.B} or PlantDisturbance,
+ *   leaves them held, the QP the size of the plant's.
+ * - `StateLimits`: it indexes the plant's states only, and bounds them at every window state: the
+ *   delay states are commands already sent or readings already taken, not states with physical
+ *   limits, and an index past the plant's states is refused (invalid_parameter) as without a delay.
  *
- * A StateLimits indexes the plant's states only, and bounds them at every window state: the
- * delay states are commands already sent or readings already taken, not states with physical
- * limits, and an index past the plant's states is refused (invalid_parameter) as without a delay.
- *
- * Refused with DesignStatus::invalid_sample_time when @p plant is already discrete or @p Ts is
- * not finite and positive, with invalid_parameter for a delay discretize refuses (negative, not
- * finite or longer than its delay states hold), and as the discrete form is otherwise.
- *
- * @code
- * constexpr double kTs = 0.1;
- * constexpr double kTsFast = 0.01;
- * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, kTsFast, {.Q = Qc, .R = R}, OutputDelay<2>{0.015});
- * @endcode
+ * @par Errors
+ * - `invalid_sample_time`: @p plant is already discrete, or @p Ts is not finite and positive.
+ * - `invalid_parameter`: a delay discretize refuses: negative, not finite or longer than its delay
+ *   states hold.
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
- *
- * @tparam NH     Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant   Continuous-time plant (Ts = 0, D = 0); G and H carry the noise
- * @param Ts      Sample period [s]
- * @param noise   KalmanNoise{.Q, .R}, sized from the plant: Q the process-noise density (NW × NW),
- *                R the covariance of each sample's readings (NV × NV), positive semidefinite
- * @param opts    As the discrete form's (B_d continuous), and InputDelay<N>{θ}, OutputDelay<M>{θ}
- * @return MHEResult: deploy with `MHE estimator{res}`
  */
 template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(

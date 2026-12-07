@@ -55,15 +55,15 @@ namespace design {
  */
 template<typename T = double>
 struct ESOGains {
-    T                        wo{}; ///< [rad/s] Observer bandwidth: every pole at −ω_o (> 0)
+    T                        wo{}; ///< Observer bandwidth: every pole at −ω_o, > 0 [rad/s]
     damp::type_identity_t<T> b0{}; ///< Plant high-frequency gain, y⁽ⁿ⁾ = f + b₀u (finite; < 0 for a reverse-acting plant)
 };
 
 /**
  * @brief Extended-state observer design: continuous β and the discrete ESO at T_s
  *
- * z̄_k = Φ ẑ_{k−1} + Γ u_{k−1}, ẑ_k = z̄_k + L (y_k − z̄_k,₀). Use .as\<U\>() to convert (e.g.
- * double to float).
+ * @f$\bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1}@f$, @f$\hat z_k = \bar z_k + L (y_k - \bar z_{k,0})@f$.
+ * Use .as\<U\>() to convert (e.g. double to float).
  *
  * @see "Discrete implementation and generalization of the extended state observer"
  *      (Miklosovic, Radke & Gao, 2006), ACC
@@ -72,7 +72,7 @@ template<size_t NX, typename T = double>
 struct [[nodiscard]] ESOResult {
     static_assert(NX == 1 || NX == 2, "ESO supports 1st- and 2nd-order plants only");
 
-    T wo{}; ///< Observer bandwidth (all poles at −ω_o)
+    T wo{}; ///< Observer bandwidth, all poles at −ω_o [rad/s]
     T b0{}; ///< Plant high-frequency gain: y⁽ⁿ⁾ = f + b₀ u
 
     ColVec<NX + 1, T> beta{}; ///< Continuous ESO gains (poles at −ω_o)
@@ -83,7 +83,7 @@ struct [[nodiscard]] ESOResult {
 
     bool         success{false};                      ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::not_converged}; ///< ok, or why the design failed
-    T            Ts{0};                               ///< [s] Sample time of the tick
+    T            Ts{0};                               ///< Sample time of the tick [s]
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -182,15 +182,51 @@ using eso_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief Extended-state observer: poles at −ω_o, plant gain b₀, deployed at @p Ts
+ * @brief An extended-state observer of a first- or second-order chain, every pole at −ω_o,
+ *        deployed at Ts.
  *
- * Estimates [ŷ, (ẏ,) f̂] for y⁽ⁿ⁾ = f + b₀ u. All observer poles at −ω_o (binomial β, the
- * continuous design's gains, for analysis). Only plant orders NX = 1 and NX = 2 (ESO dimension
- * NX+1), same as linear ADRC.
+ * The Han–Gao extended-state observer for the SISO chain y⁽ⁿ⁾ = f + b₀u: it estimates the output,
+ * its derivatives, and the lumped disturbance f (model error, load, unknown input), with no plant
+ * A, B, C. ADRC is this observer plus a PD law that cancels f̂; the observer is the part people run
+ * on its own, a robust differentiator or disturbance estimate. The result runs on ESO,
+ * `ESO obs{res.as<float>()}` or `Law<kRes, T>`, whose predict advances the state, update corrects
+ * it with the measurement, and step does both.
  *
- * The design builds the discrete ESO the runtime ticks (Miklosovic, Radke & Gao, 2006). The ESO's linear dynamics @f$\dot z = A z + B u + \beta (y - C z)@f$, with
- * @f$A@f$ the chain of integrators, are discretized by ZOH (@ref discretize), exact for this
- * model, to @f$(\Phi, \Gamma)@f$. The current estimator
+ * It estimates ŷ, then ẏ for NX = 2, then f̂, for y⁽ⁿ⁾ = f + b₀ u, every observer pole at
+ * @f$-\omega_o@f$ (binomial β, the continuous design's gains, for analysis). Only plant orders
+ * NX = 1 and NX = 2 (ESO dimension NX+1), same as linear ADRC. The observer never divides by b₀:
+ * a negative b₀ is a reverse-acting plant (design::adrc takes one too), and b₀ = 0 with u = 0 is a
+ * plain differentiator of y.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto res = design::eso<2>({.wo = 40.0, .b0 = 20.0}, kTs); // ω_o, b₀, then T_s
+ * static constinit ESO obs{res.as<float>()};
+ * // ISR: z = [ŷ, ẏ, f̂]
+ * const auto z = obs.step(y, u_applied);
+ * const float fhat = obs.disturbance();
+ * @endcode
+ *
+ * @param gains The tuning ESOGains{.wo, .b0}: the plant's high-frequency gain b₀ and the observer bandwidth ω_o [rad/s]
+ * @param Ts The runtime's sample period, finite and positive [s]
+ * @param opts None: an option does not compile.
+ * @return The design, an @ref ESOResult, with β, Φ, Γ and L.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive, refused first, as every design
+ *   refuses one.
+ * - `invalid_parameter`: an observer bandwidth that is not finite and positive or a b₀ that is not
+ *   finite; a product ωₒ·Ts below eps of T, where the observer would never correct; gains that do
+ *   not fit in T.
+ *
+ * @par Algorithm
+ * The design builds the discrete ESO the runtime ticks (Miklosovic, Radke & Gao, 2006). The ESO's
+ * linear dynamics, A the chain of integrators,
+ * @f[
+ *   \dot z = A z + B u + \beta (y - C z),
+ * @f]
+ * are discretized by ZOH (@ref discretize), exact for this model, to @f$(\Phi, \Gamma)@f$. The
+ * current estimator
  * @f[
  *   \bar z_k = \Phi \hat z_{k-1} + \Gamma u_{k-1},\qquad
  *   \hat z_k = \bar z_k + L\,(y_k - C \bar z_k)
@@ -205,21 +241,8 @@ using eso_options = option_set<>;
  * The result carries @f$\Phi@f$, @f$\Gamma@f$ and @f$L@f$, and the runtime ticks those two
  * equations directly. The innovation @f$y_k - C \bar z_k@f$ is formed first, so a large
  * @f$|y|@f$ does not cancel inside the disturbance estimate. Unlike a forward-Euler step of
- * the continuous ESO, whose poles 1 − ω_o T_s leave the unit circle for ω_o T_s > 2, these
- * poles stay at e^{−ω_o T_s} for any ω_o T_s.
- *
- * A Ts that is not finite and positive is refused first, with invalid_sample_time, as every
- * design refuses one. Then it requires wo > 0 and a finite b0, else refused with
- * invalid_parameter. The observer never divides by b0: a negative b0 is a reverse-acting plant
- * (design::adrc takes one too), and b0 = 0 with u = 0 is a plain differentiator of y. Also refused
- * with invalid_parameter: an ω_o T_s below eps of T (the observer would never correct) and gains
- * that do not fit in T.
- *
- * @param gains The observer bandwidth ω_o [rad/s] and the plant high-frequency gain b₀
- * @param Ts    [s] Sample time of the runtime (> 0)
- * @param opts  None: an option does not compile
- *
- * @return ESOResult with β, Φ, Γ and L
+ * the continuous ESO, whose poles @f$1 - \omega_o T_s@f$ leave the unit circle for
+ * @f$\omega_o T_s > 2@f$, these poles stay at @f$e^{-\omega_o T_s}@f$ for any @f$\omega_o T_s@f$.
  *
  * @see "From PID to Active Disturbance Rejection Control" (Han, 1998)
  * @see "Discrete implementation and generalization of the extended state observer"

@@ -40,7 +40,7 @@ namespace design {
  */
 template<typename T = double>
 struct EncoderTrackerSpec {
-    T bandwidth{}; ///< [rad/s] ω_bw, the tracking loop's double pole (critically damped); larger is faster and noisier (finite, > 0)
+    T bandwidth{}; ///< ω_bw, the tracking loop's double pole (critically damped); larger is faster and noisier (finite, > 0) [rad/s]
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -51,8 +51,8 @@ struct EncoderTrackerSpec {
 
 /**
  * @struct InterpolatePosition
- * @brief Among design::encoder_tracker's options: position() is the loop's sub-count estimate
- *        rather than the last reading extrapolated by the speed
+ * @brief An encoder tracker's position() as the loop's sub-count estimate, rather than the last
+ *        reading extrapolated by the speed.
  *
  * The estimate moves smoothly within a count rather than in one-count steps, and lags by a/kᵢ
  * while the shaft accelerates at a: for a position loop whose gain on a one-count step is too much
@@ -71,8 +71,8 @@ struct [[nodiscard]] EncoderTrackerResult {
     EncoderTrackerSpec<T> gains{};                                 ///< The loop's bandwidth ω_bw
     T                     kp{};                                    ///< 2·ω_bw, the position correction per count of residual per second
     T                     ki{};                                    ///< ω_bw², the speed correction
-    T                     Ts{};                                    ///< [s] The period between readings the loop is certified at
-    ColVec<2, T>          x0{};                                    ///< [position (counts), speed (counts/s)] it starts from (InitialEstimate; 0 without one)
+    T                     Ts{};                                    ///< The period between readings the loop is certified at [s]
+    ColVec<2, T>          x0{};                                    ///< The state it starts from, [position (counts), speed (counts/s)]: InitialEstimate, 0 without one
     bool                  interpolate_position{false};             ///< InterpolatePosition is among the options
     bool                  success{false};                          ///< status == DesignStatus::ok
     DesignStatus          status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -120,23 +120,52 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
 } // namespace detail
 
 /**
- * @brief Design an encoder tracker: the encoder PLL's gains from its bandwidth, certified at the
- *        period between readings
+ * @brief The encoder PLL's gains from its bandwidth, certified at the period between readings.
  *
- * kₚ = 2ω_bw and kᵢ = ω_bw², critically damped: the loop is type 2 (no lag at constant speed) and
- * the speed estimate is the shaft speed through ω_bw²/(s + ω_bw)², a delay of about 2/ω_bw. Run
- * once per reading at @p Ts, the loop is stable while ω_bw·Ts < 2√2 − 2 ≈ 0.83; at most
- * motor::max_loop_bandwidth(Ts) = 0.5/Ts keeps it well damped. An InitialEstimate{{p₀, ω₀}} sets the
- * state it starts from, and InterpolatePosition makes position() the loop's own estimate.
+ * An encoder tracker: position, exact, and speed, smoothed, from absolute counts. Speed comes from
+ * a second-order tracking loop on the reading, the encoder PLL, critically damped at its
+ * bandwidth; position is the last reading extrapolated by the speed estimate between readings. The
+ * result runs on EncoderTracker, `EncoderTracker tracker{res.as<float>()}`: tracker.predict(Ts)
+ * each tick, and tracker.update(counts, dt) on a reading.
+ *
+ * The gains are @f$k_p = 2\omega_{bw}@f$ and @f$k_i = \omega_{bw}^2@f$, critically damped: the
+ * loop is type 2 (no lag at constant speed) and the speed estimate is the shaft speed through
+ * @f$\omega_{bw}^2/(s + \omega_{bw})^2@f$, a delay of about @f$2/\omega_{bw}@f$. Run once per
+ * reading at @p Ts, the loop is stable while @f$\omega_{bw} T_s < 2\sqrt{2} - 2 \approx 0.83@f$;
+ * at most motor::max_loop_bandwidth(Ts) = 0.5/Ts keeps it well damped.
+ *
+ * @code
+ * constexpr double kTs = 1e-4;
+ * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
+ * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
+ * // each tick: tracker.predict(Ts); on a reading: (void)tracker.update(counts, dt);
+ * @endcode
+ *
+ * @param spec The loop EncoderTrackerSpec{.bandwidth}: its bandwidth ω_bw, finite and > 0 [rad/s]
+ * @param Ts The period between readings, finite and positive [s]
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref EncoderTrackerResult, with kₚ, kᵢ and the state it starts from.
+ *
+ * @par Options
+ * - `InitialEstimate`: two entries, the state the tracker starts from: its position in counts,
+ *   then its speed in counts/s. Another count does not compile.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive.
+ * - `invalid_parameter`: a bandwidth that is not finite and positive, or an InitialEstimate entry
+ *   that is not finite.
+ * - `not_stabilizable`: a bandwidth at which the loop is unstable, ω_bw·Ts ≥ 2√2 − 2.
+ *
+ * @par Algorithm
+ * Predict, then update, every Ts, with x = ω_bw·Ts: the error in position and speed runs on
+ * @f[
+ *   \begin{bmatrix} 1 - 2x & (1 - 2x) T_s \\ -x^2/T_s & 1 - x^2 \end{bmatrix},
+ * @f]
+ * whose characteristic polynomial is @f$z^2 - (2 - 2x - x^2) z + (1 - 2x)@f$. By Jury's test,
+ * @f$P(1) = x^2 > 0@f$, @f$|1 - 2x| < 1@f$ for 0 < x < 1, and @f$P(-1) = 4 - 4x - x^2 > 0@f$ for
+ * @f$x < 2\sqrt{2} - 2@f$.
  *
  * @see ODrive's encoder PLL (fw-v0.5.6): the same gains; it refuses Ts·kₚ ≥ 1.
- *
- * @param spec The loop's bandwidth ω_bw [rad/s] (finite, > 0)
- * @param Ts   [s] The period between readings (finite, > 0)
- * @param opts InitialEstimate (two entries) and InterpolatePosition, each at most once (another kind does not compile)
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         invalid_parameter for an ω_bw that is not finite and positive or an initial state that is
- *         not finite, and not_stabilizable for ω_bw·Ts ≥ 2√2 − 2
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>

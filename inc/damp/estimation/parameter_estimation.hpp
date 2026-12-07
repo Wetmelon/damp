@@ -89,7 +89,7 @@ namespace design {
  */
 template<typename T = double>
 struct FirstOrderPlantEstimatorConfig {
-    T                        memory{damp::numeric_limits<T>::max()}; ///< [s] τ, the RLS's memory: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RlsGains::memory
+    T                        memory{damp::numeric_limits<T>::max()}; ///< The RLS's memory τ [s]: each update weighs the past by e^{−Ts/τ} (> 0; left out: never forgets), as RlsGains::memory
     damp::type_identity_t<T> p0{static_cast<T>(100)};                ///< The RLS's prior covariance P₀ = p₀·I (> 0; large: a weak prior), as RlsGains::p0
     damp::type_identity_t<T> confidence_scale{static_cast<T>(1e-3)}; ///< Covariance trace at which confidence() reads 0.5 (> 0)
 };
@@ -125,19 +125,48 @@ using first_order_plant_estimator_options = rls_options;
 } // namespace detail
 
 /**
- * @brief Design an online estimator of a first-order plant's gain K and time constant τ from
- *        (y, u) sampled every @p Ts
+ * @brief An online estimator of a first-order plant's gain K and time constant τ from (y, u)
+ *        sampled every Ts.
  *
- * The RLS of design::rls on the exact ZOH-discrete form y_k = a·y_{k−1} + b·u_{k−1}, its memory
- * and prior the config's. Its options are design::rls's, on θ = (a, b): a ParameterLimits that
- * keeps the pole a in (0, 1), an InitialEstimate from a nameplate, a = e^{−Ts/τ₀} and
- * b = K₀·(1 − a).
+ * Online grey-box identification of @f$ \tau \dot y + y = K u @f$: recursive least squares on the
+ * exact ZOH-discrete form @f$ y_k = a\, y_{k-1} + b\, u_{k-1} @f$, then the algebraic extraction
+ * τ = −Ts/ln a and K = b/(1 − a), in physical units, with a plausibility gate and a confidence.
+ * The result runs on FirstOrderPlantEstimator, `FirstOrderPlantEstimator estimator{res.as<float>()}`:
+ * estimator.update(y, u) each tick, and gain() and time_constant() once valid() and confidence()
+ * clear your gate.
  *
- * @param config The RLS's memory τ [s] and prior p₀, and the confidence scale (> 0)
- * @param Ts     [s] The sample time (finite and positive)
- * @param opts   ParameterLimits and InitialEstimate on (a, b), as design::rls's
- * @return The design; refused as design::rls's (invalid_sample_time, invalid_parameter), and with
- *         invalid_parameter for a confidence scale that is not finite and positive
+ * The design is the RLS of design::rls on θ = (a, b), its memory and prior the config's, and the
+ * covariance trace at which confidence() reads 0.5. The plant must be excited to identify: a
+ * constant input at steady state carries no information, so the covariance stays large and
+ * confidence() stays low.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * // First-order plant (e.g. velocity axis: tau*omega' + omega = K*tau_em), at 1 kHz, remembering 2 s:
+ * constexpr auto kEst = design::first_order_plant_estimator({.memory = 2.0, .p0 = 1e4}, kTs);
+ * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
+ * // each tick: estimator.update(y, u);
+ * @endcode
+ *
+ * @param config The tuning FirstOrderPlantEstimatorConfig{.memory, .p0, .confidence_scale}: the RLS's memory τ in seconds and prior p₀, and the confidence scale, > 0.
+ * @param Ts The sample time, finite and positive [s]
+ * @param opts The options, in any order, at most one of each kind, on θ = (a, b).
+ * @return The design, a @ref FirstOrderPlantEstimatorResult, the RLS on θ = (a, b) and the confidence scale.
+ *
+ * @par Options
+ * - `ParameterLimits`: on θ = (a, b), as design::rls's: one that keeps the pole a in (0, 1).
+ * - `InitialEstimate`: on θ = (a, b), as design::rls's: from a nameplate τ₀ and K₀, a = e^{−Ts/τ₀}
+ *   and b = K₀·(1 − a).
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive.
+ * - `invalid_parameter`: the RLS's, as design::rls refuses them (a memory or p₀ out of its domain,
+ *   a ParameterLimits that is not a box, an InitialEstimate entry that is not finite), or a
+ *   confidence scale that is not finite and positive.
+ *
+ * @note Compare with MATLAB®'s Recursive Polynomial Model Estimator refit to physical
+ *       parameterizations, and Simulink®'s inertia-estimation blocks.
+ * @see "System Identification: Theory for the User" (Ljung, 1999), ch. 11: recursive estimation
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>

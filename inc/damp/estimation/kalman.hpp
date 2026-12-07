@@ -296,17 +296,8 @@ struct InnovationRecord {
  * half of a design::state_feedback or design::mpc with a filter, under MATLAB®'s names. The kind of
  * the gain spec it was designed from is part of the type, @p Spec: kind::KalmanNoise for the
  * steady-state Kalman gain (KalmanResult), kind::ObserverPoles for a gain placed at error poles,
- * kind::ObserverGain for a gain given.
- *
- * | Member | What it is | MATLAB® | Kind |
- * | --- | --- | --- | --- |
- * | sys | the filter's model: the plant, its delay states, then the ND disturbance states | | every |
- * | M | innovation gain: x̂[k\|k] = x̂[k\|k−1] + M (y − C x̂[k\|k−1] − D u); a Kalman gain's is P Cᵀ (C P Cᵀ + H R Hᵀ)⁻¹ | kalman's Mx, dlqe's M | every |
- * | L | predictor gain A M: x̂[k+1\|k] = A x̂[k\|k−1] + B u + L (y − C x̂[k\|k−1] − D u) | kalman's L | every |
- * | e | error poles eig((I − M C) A), the current form's, the same as eig(A − L C) | | every |
- * | Q, R | the noise on the inputs of G and of H, per step | | Kalman |
- * | P | a priori error covariance P[k\|k−1], the filter DARE's solution | kalman's P | Kalman |
- * | innovation_record | the runtime keeps its last innovation (InnovationRecord) | | every |
+ * kind::ObserverGain for a gain given. Every kind holds the model, M, L, e and innovation_record;
+ * the Kalman kind also holds Q, R and P.
  *
  * FixedGainObserver runs M in the current form (`FixedGainObserver obs{res}`, `Law<kRes, T>`), any
  * kind; KalmanFilter starts from P and propagates it with Q and R, so it runs the Kalman kind only
@@ -338,13 +329,13 @@ struct [[nodiscard]] ObserverResult {
     template<typename U>
     using as_t = ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec>;
 
-    StateSpace<NX, NU, NY, T, NW, NV>  sys{};                               ///< The filter's model
-    [[no_unique_address]] ProcessNoise Q{};                                 ///< Process noise covariance (the Kalman kind)
-    [[no_unique_address]] ReadingNoise R{};                                 ///< Measurement noise covariance (the Kalman kind)
-    Matrix<NX, NY, T>                  L{};                                 ///< Predictor gain A M (MATLAB®'s L): x̂[k+1|k] = A x̂ + B u + L (y − C x̂ − D u)
-    Matrix<NX, NY, T>                  M{};                                 ///< Innovation gain (MATLAB®'s Mx): the current-form gain
-    [[no_unique_address]] Covariance   P{};                                 ///< A priori error covariance, steady-state (the Kalman kind)
-    damp::array<damp::complex<T>, NX>  e{};                                 ///< Error poles eig((I − M C) A), z-plane (zero on a refused design)
+    StateSpace<NX, NU, NY, T, NW, NV>  sys{};                               ///< The filter's model: the plant, its delay states, then the ND disturbance states
+    [[no_unique_address]] ProcessNoise Q{};                                 ///< Process noise covariance per step, on the inputs of G (the Kalman kind; an empty slot otherwise)
+    [[no_unique_address]] ReadingNoise R{};                                 ///< Measurement noise covariance per reading, on the inputs of H (the Kalman kind; an empty slot otherwise)
+    Matrix<NX, NY, T>                  L{};                                 ///< Predictor gain A·M (MATLAB®'s L): x̂(k+1|k) = A·x̂(k|k−1) + B·u + L·(y − C·x̂(k|k−1) − D·u)
+    Matrix<NX, NY, T>                  M{};                                 ///< Innovation gain, the current-form gain (MATLAB®'s Mx, dlqe's M): x̂(k|k) = x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u); a Kalman gain's is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹
+    [[no_unique_address]] Covariance   P{};                                 ///< A priori error covariance P(k|k−1), the filter DARE's steady-state solution (MATLAB®'s P; the Kalman kind; an empty slot otherwise)
+    damp::array<damp::complex<T>, NX>  e{};                                 ///< Error poles eig((I − M·C)·A), the current form's, the same as eig(A − L·C), z-plane (zero on a refused design)
     bool                               innovation_record{false};            ///< The runtime keeps its last innovation for innovation() (InnovationRecord); a `constexpr` design's Law holds none without it
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or why the design failed
@@ -1014,83 +1005,102 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief Steady-state Kalman filter design: design::observer with a KalmanNoise
+ * @brief The steady-state Kalman filter on a discrete plant: the gain of the filter DARE for the
+ *        process noise Q and the measurement noise R.
  *
- * The searchable name of the filter design call for a noise spec: kalman(sys, noise, opts…) is
- * design::observer(sys, noise, opts…), the same design and the same KalmanResult (the Kalman kind
- * of ObserverResult). It takes only a KalmanNoise: ObserverPoles or an ObserverGain in its place
- * does not compile, and names design::observer, which places or takes the gain on the same model.
+ * The steady-state Kalman filter: the innovation gain M that minimizes the steady-state error
+ * covariance of a filter on the plant, for process noise of covariance Q and measurement noise of
+ * covariance R. design::kalman is design::observer with a KalmanNoise, under its searchable name:
+ * the same design and the same result, the Kalman kind of ObserverResult (KalmanResult). The
+ * result runs on FixedGainObserver, M held with no per-tick covariance (`FixedGainObserver obs{res}`),
+ * or on KalmanFilter, which starts from P∞ and propagates P each tick.
  *
- * Computes the optimal steady-state estimator gains for the discrete system:
+ * This form takes a discrete plant (Ts > 0), with Q the covariance added per step. There is no
+ * continuous-time (Kalman–Bucy) design. For a continuous plant with a noise density, pass the
+ * sample time instead: kalman(sys, Ts, noise) discretizes both.
  *
- *     x[k+1] = Ax[k] + Bu[k] + Gw[k]
- *     y[k]   = Cx[k] + Du[k] + Hv[k]
+ * The noise is the argument after the plant, sized from the plant, so bare braces take it. It
+ * takes only a KalmanNoise: ObserverPoles or an ObserverGain in its place does not compile, and
+ * the message names design::observer, which places or takes the gain on the same model. A gain
+ * spec among the options (a KalmanNoise, ObserverPoles or an ObserverGain) does not compile, with
+ * a message of its own.
  *
- * where w ~ N(0, Q) and v ~ N(0, R), Q = noise.Q and R = noise.R (see KalmanNoise). The gain minimizes the steady-state
- * error covariance P = E[(x − x̂)(x − x̂)ᵀ] by solving the filter DARE:
+ * @code
+ * constexpr auto res = design::kalman(sys, {.Q = Qd, .R = sigma2});
+ * static constinit FixedGainObserver obs{res}; // the fixed gain M; a failed design does not compile
+ * static constinit KalmanFilter filt{res};     // the recursive filter, P∞ its initial P
+ * // each tick: auto xhat = obs.step(y, u);
+ * @endcode
  *
- *     P = APAᵀ + GQGᵀ − APCᵀ(CPCᵀ + HRHᵀ)⁻¹CPAᵀ
+ * @param sys The discrete plant (Ts > 0); G and H carry the noise.
+ * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P and the status.
  *
- * then computing the innovation gain M = PCᵀ(CPCᵀ + HRHᵀ)⁻¹ (MATLAB®'s Mx, the current-form
- * gain) and the predictor gain L = A M (MATLAB®'s L).
+ * @par Options
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
+ *   is on [x; d], ND integrating disturbances after the plant's state; without one it is the plain
+ *   filter on x. The process noise enters through G as without one, and the model's `walk` is the
+ *   random walk of d, so G is blkdiag(G, I) on [x; d]. The
+ *   walk is required: a model without one does not compile, and one that is not positive definite
+ *   (a d that never moves, which no filter learns) is refused with bad_weights. The augment must
+ *   be detectable, so ND ≤ NY, else it does not compile.
+ * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u. The model's B is
+ *   [B, B_d], its D is [D, 0], and its noise is unchanged, so M, L and P are the design's without
+ *   it: d is not noise. Predict with [u; d]. Beside a disturbance model the readings no longer
+ *   carry the part of a load d accounts for, so d̂ estimates only the part that is not measured.
+ * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
+ *   not compile. A delayed discrete plant is the model discretize(plant, Ts, InputDelay{θ},
+ *   OutputDelay{θ}) returns, which this form takes as its plant.
  *
- * Taxonomy. This is the design product (L, M, P, plant). The underlying
- * Riccati solve is the control-form dare on the dual:
+ * @par Errors
+ * - `invalid_sample_time`: a plant that is not discrete (Ts ≤ 0): there is no continuous-time
+ *   design.
+ * - `bad_weights`: an entry of A, B, C, D, G, H, Q or R that is not finite; a Q or an R that is not
+ *   symmetric and positive semidefinite; process noise that leaves a mode on the unit circle
+ *   unexcited (GQGᵀ does not reach it, a constant bias with no noise on it), which has no
+ *   stabilizing filter. With a disturbance model, a B_d or C_d that is not finite or a walk that is
+ *   not positive definite; with a MeasuredDisturbance, a B_d that is not finite.
+ * - `not_detectable`: (A, C) is not detectable, so the dual DARE cannot be stabilized; or a
+ *   disturbance augment the readings do not detect: the rank of [A − I, B_d; C, C_d], on the
+ *   filter's model before d, is below NXE + ND (NXE = NX here; the plant and its delay states on
+ *   the sampled form).
+ * - `singular`: the innovation covariance S = C·P·Cᵀ + H·R·Hᵀ the gain inverts is singular. A
+ *   singular R alone is taken: a reading, or a combination of readings, with no noise of its own.
+ * - `not_converged`: the DARE does not converge.
  *
- *     P = dare(Aᵀ, Cᵀ, GQGᵀ, HRHᵀ)
+ * @par Algorithm
+ * The filter is designed for the discrete model
+ * @f[
+ *   x_{k+1} = A x_k + B u_k + G w_k, \qquad y_k = C x_k + D u_k + H v_k,
+ * @f]
+ * with @f$w \sim N(0, Q)@f$ and @f$v \sim N(0, R)@f$, Q = noise.Q and R = noise.R. The gain
+ * minimizes the steady-state error covariance @f$P = E[(x - \hat x)(x - \hat x)^\top]@f$, the
+ * solution of the filter DARE
+ * @f[
+ *   P = A P A^\top + G Q G^\top - A P C^\top (C P C^\top + H R H^\top)^{-1} C P A^\top ,
+ * @f]
+ * then the innovation gain @f$M = P C^\top (C P C^\top + H R H^\top)^{-1}@f$ (MATLAB®'s Mx, the
+ * current-form gain) and the predictor gain L = A·M (MATLAB®'s L). The Riccati solve is the
+ * control-form dare on the dual, P = dare(Aᵀ, Cᵀ, GQGᵀ, HRHᵀ): use dare with that dual only when P
+ * alone is required, and this design when the estimator gains (or LQG's estimator half) are the
+ * goal. With a disturbance model the same DARE runs on the model on [x; d],
+ * @f[
+ *   x_{k+1} = A x_k + B u_k + B_d d_k, \qquad d_{k+1} = d_k + w_{d,k}, \qquad
+ *   y_k = C x_k + C_d d_k + D u_k ,
+ * @f]
+ * its process noise blkdiag(Q, walk) through @f$\begin{bmatrix} G & 0 \\ 0 & I \end{bmatrix}@f$.
  *
- * Use dare with that dual only when P alone is required; use this
- * function when the estimator gains (or LQG’s estimator half) are the goal.
- *
- * The result runs on FixedGainObserver, the fixed-gain observer (`FixedGainObserver obs{res}`: M held, no
- * per-tick covariance), or on KalmanFilter, which starts from P∞ and propagates P each tick.
- *
- * Requires a discrete plant (Ts > 0): there is no continuous-time (Kalman–Bucy) design, so a
- * continuous plant is refused with DesignStatus::invalid_sample_time. For a continuous plant
- * with a noise density, pass the sample time instead: kalman(sys, Ts, noise) discretizes
- * both. A dual DARE that cannot be stabilized means (A, C) is not detectable and is reported
- * as DesignStatus::not_detectable. Process noise that leaves a mode on the unit circle
- * unexcited (GQGᵀ does not reach it, e.g. a constant bias with no noise on it) has no
- * stabilizing filter and is refused with DesignStatus::bad_weights. A DARE that does not
- * converge is refused with DesignStatus::not_converged.
- *
- * @p opts trail in any order. A gain spec among them (a KalmanNoise, ObserverPoles or an
- * ObserverGain) does not compile, with a message of its own: the noise is the argument after the
- * plant. A disturbance model puts the filter on [x; d], ND integrating
- * disturbances after the plant state; without one it is the plain filter on x. A
- * MeasuredDisturbance{.Bd} adds known inputs after u, B on the model [B, B_d] and D [D, 0], the
- * gain unchanged (see kalman(sys, Ts, noise, opts…)). The disturbance model says
- * where d enters: InputDisturbance (B_d = B, C_d = D), OutputDisturbance (a bias on each reading,
- * B_d = 0, C_d = I), PlantDisturbance (the plant's G and H) or CustomDisturbance (B_d and C_d given). The process noise enters through G as without one, and the model's @c walk is the random
- * walk of d (G on [x; d] is [G 0; 0 I]); a disturbance model without one does not compile here. The augment must be detectable, rank [A − I, B_d; C, C_d]
- * = NXE + ND on the filter's model before d (NXE = NX here; the plant and its delay states on the
- * sampled form), so ND ≤ NY, or the design is refused with DesignStatus::not_detectable; a B_d or
- * C_d that is not finite, or a @c walk that is not positive definite, is refused with
- * DesignStatus::bad_weights.
- * A delayed plant, its input late or its readings, is the model discretize(plant, Ts,
- * InputDelay{θ}, OutputDelay{θ}) returns, or kalman(plant, Ts, noise, InputDelay<N>{θ},
- * OutputDelay<M>{θ}) from the continuous plant; a delay among this form's options is refused at
- * compile time.
- *
- * @note Compare with MATLAB®'s [kest, L, P, Mx] = kalman(sys, Q, R) or [M, P] = dlqe(A, G, C, Q, R)
- *       — the latter is matlab::dlqe in matlab.hpp.
+ * @note Compare with MATLAB®'s kalman(sys, Q, R), whose outputs are [kest, L, P, Mx], and
+ *       dlqe(A, G, C, Q, R), whose outputs are [M, P]; the latter is matlab::dlqe in matlab.hpp.
  *
  * @see dare — control-form DARE solver; filter form via dual (Aᵀ, Cᵀ, …)
  * @see design::state_feedback with a KalmanNoise — pairs this M with LQR’s K
  * @see "Optimal State Estimation" (Simon, 2006), §5.3–5.4
- *
- * @param sys    Discrete-time state-space system (Ts > 0)
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
  *      Badgwell, 2002), Journal of Process Control 12(5)
- * @param noise  KalmanNoise{.Q, .R}, sized from the plant, so bare braces take it: Q the per-step
- *               process covariance (NW × NW, positive semidefinite), R the covariance of each
- *               sample's readings (NV × NV, positive semidefinite, the innovation covariance
- *               nonsingular)
- * @param opts   A disturbance model (with its walk) and a MeasuredDisturbance, each or none
- * @return KalmanResult, on [x; d] with a disturbance model: the gains L and M, the error poles e,
- *         the error covariance P and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::plant_noise<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
@@ -1113,79 +1123,77 @@ constexpr auto kalman(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Noise&
 }
 
 /**
- * @brief Discrete steady-state Kalman filter for a continuous plant with a process-noise density
+ * @brief The steady-state Kalman filter for a continuous plant sampled at Ts, its process noise a
+ *        density discretized with the plant (ZOH, Van Loan).
  *
- * The sampled-data Kalman design: the plant is discretized by ZOH at @p Ts and the process
- * noise density by @ref discretize_process_noise (Van Loan), then the discrete filter is
- * designed as by kalman(sys, noise). The result is the discrete model and its noise: @c sys
- * has @c Ts = Ts and @c G = I (Q_d is a full NX × NX covariance, so the process noise has NX
- * inputs), @c Q = Q_d and @c R = noise.R. It deploys as any other KalmanResult.
+ * The sampled-data Kalman design: the plant is discretized by ZOH at @p Ts and the process-noise
+ * density by @ref discretize_process_noise (Van Loan), then the discrete filter is designed as
+ * kalman(sys, noise) designs it. The result is the discrete model and its noise: its @c sys has
+ * Ts = Ts and G = I (Q_d is a full NX × NX covariance, so the process noise has NX inputs), its
+ * Q is Q_d and its R is noise.R. It deploys as any other KalmanResult.
  *
- * @c noise.Q is a density, like the weights of state_feedback(sys, Ts, w) are a cost integral, so
- * the same number means the same at any rate. @c noise.R is the covariance of each sample's
- * readings and is used as-is: log the sensor at rest and take the variance, or from the
- * datasheet's noise density, @ref reading_variance (σ² = ASD²·B, B the noise bandwidth of the
- * configured sensor filter). MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler; damp does
- * not.
+ * noise.Q is a density, as the weights of state_feedback(sys, Ts, w) are a cost integral, so the
+ * same number means the same at any rate. noise.R is the covariance of each sample's readings and
+ * is used as it is: log the sensor at rest and take the variance, or give the datasheet's noise
+ * density to @ref reading_variance (σ² = ASD²·B, B the noise bandwidth of the configured sensor
+ * filter). MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler; damp does not.
  *
- * Dispatch, as for state_feedback(sys, Ts, w):
- *
- * | `sys.Ts` | `Ts` argument | Result |
- * | --- | --- | --- |
- * | 0 | > 0, finite | ZOH + Van Loan noise, then the filter DARE; `sys.Ts = Ts` |
- * | > 0 | any | refused: invalid_sample_time (no second discretization) |
- * | any | ≤ 0 or non-finite | refused: invalid_sample_time |
- *
- * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the
- *       measurement variance; matlab::kalmd keeps that convention and forwards here.
- * @see "Optimal State Estimation" (Simon, 2006), §8.1 (continuous and discrete white noise)
- *
- * @param sys    Continuous plant (sys.Ts = 0; uses A, B, C, D, G, H)
- * @param Ts     Sampling time of the filter [s]
- * @p opts trail in any order, at most one of each kind:
- * - A disturbance model, as for kalman(sys, noise, opts…). The process noise on [x; d] is one
- *   period of ẋ = Ax + Bu + B_d d + Gw, ḋ = w_d with the densities @c noise.Q on w and the
- *   model's @c walk on w_d (Van Loan, cross terms included: the walk of d moves x within the
- *   period), so G on [x; d] is I.
- * - MeasuredDisturbance{.Bd}: a disturbance read each tick, a known input after u. The model's B
- *   is [B, B_d] (B_d continuous, ZOH'd with the plant; none on the input's delay states; on a late
- *   reading's what the plant moved under it until the reading was taken) and D is [D, 0]; the
- *   noise and so M, L and P are the design's without it, d being no noise. Predict with [u; d],
- *   the d the plant held over the period. Beside a disturbance model the readings no longer carry
- *   the part of a load d accounts for, so d̂ estimates only the rest.
- * - InputDelay<N>{θ}: the filter is on the model discretize(sys, Ts, delay), the plant then the
- *   delay states v(k−1) … v(k−N) of the inputs still on their way. The process noise acts on
- *   the plant, not through the delay: Q_d is the plant's over the period (Van Loan) and the delay
- *   states take none, so G on the model is [I; 0]. The filter carries them exactly: predict
- *   shifts the applied input in, their covariance is zero and no reading moves them. A
- *   disturbance enters where its model says on that model: an InputDisturbance adds to u, so it
- *   reaches the plant through the delay states; a load on the plant itself, which acts at once,
- *   is CustomDisturbance{.Bd = sys.B, .Cd = sys.D, .walk = q} or PlantDisturbance. A delay discretize
- *   refuses (negative, not finite or longer than N samples) is refused with its status.
- * - OutputDelay<M>{θ}: each reading arrives θ late, one θ for every output or a ColVec of one
- *   per output. The filter is on discretize(sys, Ts, [InputDelay,] OutputDelay): the plant, the
- *   input's delay states, then M delay states per output holding the readings already taken. Its
- *   y is the reading that arrives now, so update(y) takes the late reading as it is, and the
- *   estimate is the current state. The process noise is the plant's: a reading taken s into the
- *   period holds the noise up to then, C·Q(s)·Cᵀ, and shares e^{A(Ts−s)}·Q(s)·Cᵀ with the state
- *   at the period's end (Van Loan, exact; a reading taken at a sample holds none), so G on the
- *   model is I. The measurement noise is on the reading as it arrives. An InputDisturbance adds
- *   to u, which the model carries into the late readings; another disturbance model's d is a state of the
- *   plant held over the period, so each reading holds d as it was when taken: what the plant moved
- *   under it until then and C_d·d, and in the noise its walk up to then. The model is the delayed
- *   discretization of [A, B_d; 0, 0] read through [C, C_d], d last.
+ * The options are those of kalman(sys, noise, opts…) and mean the same, with the delays on this
+ * form only. Errors past the discretization are the discrete form's.
  *
  * @code
  * constexpr double kTs = 0.01;
  * constexpr auto kf = design::kalman(plant, kTs, {.Q = Qc, .R = sigma2}, InputDelay<3>{0.022});
  * constexpr auto camera = design::kalman(plant, kTs, {.Q = Qc, .R = sigma2}, OutputDelay<2>{0.015});
  * @endcode
- * @param noise  KalmanNoise{.Q, .R}, sized from the plant, so bare braces take it: Q the
- *               process-noise density on the NW inputs of G (positive semidefinite), R the
- *               covariance of each sample's readings on the NV inputs of H (positive
- *               semidefinite, the innovation covariance nonsingular; no Ts scaling)
- * @param opts   A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
- * @return KalmanResult on the discretized plant, its delay states and d (G = I, or [I; 0] with an InputDelay alone), with L, M, e, P and status
+ *
+ * @param sys The continuous plant (sys.Ts = 0): its A, B, C, D, G and H.
+ * @param Ts The filter's sample period, finite and positive [s]
+ * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process-noise density on the NW inputs of G, R the covariance of each sample's readings on the NV inputs of H with no Ts scaling; both positive semidefinite.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P and the status.
+ *
+ * @par Options
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: on the
+ *   sampled form the process noise is one period of ẋ = Ax + Bu + B_d d + Gw, ḋ = w_d, with the
+ *   density noise.Q on w and the model's `walk` on w_d (Van Loan, cross terms included: the walk
+ *   of d moves x within the period), so G is I on [x; d].
+ * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant: none on the
+ *   input's delay states, and on a late reading's what the plant moved under it until the reading
+ *   was taken. Predict with [u; d], the d the plant held over the period.
+ * - `InputDelay`: the filter is on the model discretize(sys, Ts, delay), the plant then the delay
+ *   states v(k−1) … v(k−N) of the inputs still on their way. The process noise acts on the plant,
+ *   not through the delay: Q_d is the plant's over the period (Van Loan) and the delay states take
+ *   none, so G on the model is [I; 0]. The filter carries them exactly: predict shifts the applied
+ *   input in, their covariance is zero and no reading moves them. A disturbance enters where its
+ *   model says on that model: an InputDisturbance adds to u, so it reaches the plant through the
+ *   delay states; a load on the plant itself, which acts at once, is
+ *   CustomDisturbance{.Bd = sys.B, .Cd = sys.D, .walk = q} or PlantDisturbance.
+ * - `OutputDelay`: each reading arrives θ late, one θ for every output or a ColVec of one per
+ *   output. The filter is on discretize(sys, Ts, OutputDelay), or discretize(sys, Ts, InputDelay,
+ *   OutputDelay) with both: the plant, the input's delay states, then M delay states per output
+ *   holding the readings already taken. Its y is the reading that arrives now, so update(y) takes
+ *   the late reading as it is, and the estimate is the current state. The noise is exact on that
+ *   model. The process noise is the plant's: a reading taken s into the period holds the noise up
+ *   to then, C·Q(s)·Cᵀ, and shares e^{A(Ts−s)}·Q(s)·Cᵀ with the state at the period's end (Van
+ *   Loan, exact; a reading taken at a sample holds none), so G on the model is I. The measurement
+ *   noise is on the reading as it arrives. An InputDisturbance adds to u, which the model carries
+ *   into the late readings; another disturbance model's d is a state of the plant held over the
+ *   period, so each reading holds d as it was when taken: what the plant moved under it until then
+ *   and C_d·d, and in the noise its walk up to then. The model, d last, is the delayed
+ *   discretization of [A, B_d; 0, 0], read through [C, C_d].
+ *
+ * @par Errors
+ * - `invalid_sample_time`: sys is already discrete (no second discretization), or Ts is not finite
+ *   and positive.
+ * - `invalid_parameter`: a delay discretize refuses: negative, not finite or longer than N samples.
+ * - `bad_weights`: an entry of A, B, G or the noise that is not finite, which the discretization
+ *   reads.
+ * - `not_converged`: the model overflows within one period.
+ *
+ * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the
+ *       measurement variance; matlab::kalmd keeps that convention and forwards here.
+ * @see "Optimal State Estimation" (Simon, 2006), §8.1 (continuous and discrete white noise)
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto kalman(
