@@ -65,9 +65,6 @@ inline constexpr auto upright = held_at(0.0);
 /** @brief A point of pendulum_f, x = [θ, θ̇] and u = [τ]: what design::trim returns and design::linearize takes */
 using Point = decltype(upright.operating_point);
 
-/** @brief Where the firmware holds the pendulum, in its float: the point's angle and the torque that holds it there */
-using Hold = decltype(upright.operating_point.as<float>());
-
 /** @brief pendulum_f linearized about @p op, by central differences: A and B there, the state measured (y = x) */
 [[nodiscard]] constexpr auto linearized_at(const Point& op) {
     return design::linearize(pendulum_f, op);
@@ -79,38 +76,19 @@ inline constexpr double R = 1.0;
 
 /**
  * @brief The LQR that holds the pendulum at @p op: the model linearized there, the same weights,
- *        and the torque limited to ±torque_max with op's holding torque
+ *        and the torque limited to the motor's ±torque_max
  *
- * The law runs on the deviation from op (torque_command): its state is x − op.x, and its command
- * the torque beyond op.u, so its limits are the motor's less what holding takes.
- * Continuous plant + kTs: ZOH dynamics and the Van Loan cost, then the DARE. The compiler runs it
- * for upright (lqr), and the MCU at start-up for an angle it learns then (pendulum_sketch.cpp).
+ * The linearization is the plant, so the law carries op: it takes the angle and rate as the
+ * encoder reads them and returns the torque to write, op's holding torque included, and its
+ * limits are the motor's own. Continuous plant + kTs: ZOH dynamics and the Van Loan cost, then the
+ * DARE. The compiler runs it for upright (lqr), and the MCU at start-up for an angle it learns then
+ * (pendulum_sketch.cpp).
  */
 [[nodiscard]] constexpr auto lqr_at(const Point& op) {
-    const double hold = op.u(0);
-    return design::state_feedback(
-        linearized_at(op).to_state_space(),
-        kTs,
-        {.Q = Q, .R = R},
-        design::InputLimits{.lower = {-torque_max - hold}, .upper = {torque_max - hold}}
-    );
+    return design::state_feedback(linearized_at(op), kTs, {.Q = Q, .R = R}, design::InputLimits{.lower = {-torque_max}, .upper = {torque_max}});
 }
 
 /** @brief Upright, designed by the compiler: the law the firmware starts with */
 inline constexpr auto lqr = lqr_at(upright.operating_point);
-
-/**
- * @brief One tick about @p op: the law on the state's deviation from op, its holding torque added back [N·m]
- *
- * The boundary between the firmware's angle and torque and the law's coordinates about op.
- * Upright (op.x and op.u zero) it is the law's own tick, law.step(x).
- *
- * @param law The law of lqr_at(op), on dense members, which a start-up redesign assigns
- * @param op  Where it holds the pendulum: held_at's point, in float
- * @param x   [θ, θ̇] [rad, rad/s]
- */
-[[nodiscard]] inline float torque_command(Law<lqr, float>::Dense& law, const Hold& op, const ColVec<2, float>& x) {
-    return op.u(0) + law.step(x - op.x)(0);
-}
 
 } // namespace damp::examples_pendulum

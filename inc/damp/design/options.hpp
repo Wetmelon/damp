@@ -78,7 +78,7 @@ struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an 
 struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
 struct InnovationRecord {};     ///< InnovationRecord: a filter's runtime keeps its last innovation
 struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
-struct OperatingPoint {};       ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, or a relay test oscillates about
+struct OperatingPoint {};       ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, a relay test oscillates about, or a design on a linearized model works about
 struct JacobianStep {};         ///< JacobianStep: the relative step of a central-difference Jacobian
 struct FixedStates {};          ///< FixedStates: the states a trim holds at the point's values
 struct FixedInputs {};          ///< FixedInputs: the inputs a trim holds at the point's values
@@ -357,7 +357,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InterpolatePosition is an option of design::encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim and relay_test, not of this design: a design on a linearized model works in deviations from its point (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, observer, kalman and steady_state_target, not of this design: here the model is in deviations from its point, and so is the law (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {
         static_assert(option_of_kinds<Given, Kinds...>, "JacobianStep is an option of design::linearize and trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::FixedStates> || damp::is_same_v<K, kind::FixedInputs> || damp::is_same_v<K, kind::StateDerivative>) {

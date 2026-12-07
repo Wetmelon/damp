@@ -9,7 +9,7 @@
  *
  * The nonlinear pendulum (pendulum_f, the function the designs linearized) is integrated with RK4
  * at 1 kHz; every 10 ms the sketch's law, Law<lqr, float>::Dense, reads the state through the
- * sketch's tick (torque_command), and its torque is held until the next tick. First the law the
+ * sketch's tick (law.step(x)), and its torque is held until the next tick. First the law the
  * compiler designed for upright rights the pendulum from a 30° tip; then the redesign the sketch
  * makes at start-up for 0.5 rad, assigned to the same law, takes it from upright to 0.5 rad and
  * holds it there. Host only. Flashable path: pendulum_sketch.cpp + pendulum_controller.hpp.
@@ -27,15 +27,14 @@ using namespace damp;
 using namespace damp::examples_pendulum;
 using namespace damp::sim;
 
-// The same law as the sketch, and where it holds the pendulum
+// The same law as the sketch, which carries the point it holds the pendulum at
 static constinit Law<lqr, float>::Dense law{lqr.as<float>()};
-static constinit Hold                   held = upright.operating_point.as<float>();
 
 // The pendulum from x0 for 5 s under the sketch's tick, on the exact state
 static auto run(const ColVec<2, double>& x0) {
     const auto read = [](const ColVec<2, double>& x) { return x; };
     const auto tick = [](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
-        return ColVec{static_cast<double>(torque_command(law, held, x.as<float>()))};
+        return ColVec{static_cast<double>(law.step(x.as<float>())(0))};
     };
     RK4<2>          rk4;
     FixedStepSolver solver(rk4, 0.001);
@@ -97,8 +96,7 @@ int main() {
         fmt::print("FAIL: the start-up redesign at 0.5 rad failed\n");
         return 1;
     }
-    law = redesign.as<float>();
-    held = at.operating_point.as<float>();
+    law = redesign.as<float>(); // its point with it: the law takes the angle and returns the torque, holding included
     const auto tilted = run(ColVec{0.0, 0.0});
     double     torque_seen_held = 0.0;
     double     hold_error = 0.0;
@@ -115,8 +113,7 @@ int main() {
     fmt::print("  max |torque| = {:.2f} N·m\n", torque_seen_held);
     fmt::print("  from 4 s to 5 s: max |theta - {:.2f}| = {:.2e} rad, max |torque - hold| = {:.2e} N·m\n", to_hold, hold_error, torque_error);
     check(tilted.success, "the held run stopped before 5 s");
-    // The law's limits are about the holding torque, so the sum carries a float's rounding of both
-    check(torque_seen_held <= torque_max + 1e-5, "the torque left its limit while held");
+    check(torque_seen_held <= torque_max, "the torque left its limit while held"); // the limits are the motor's own, absolute
     check(hold_error <= 2e-3, "the pendulum strays more than 2 mrad from 0.5 rad between 4 s and 5 s");
     check(torque_error <= 0.05, "the torque strays more than 0.05 N·m from the holding torque between 4 s and 5 s");
 

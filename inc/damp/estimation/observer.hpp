@@ -455,15 +455,15 @@ consteval void check_one_filter() {
  * @param opts  A disturbance model and a MeasuredDisturbance, each or none
  * @return The ObserverResult of the spec's kind on the filter's model: M, L, e and status, and with a noise Q, R and P
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::noise_braces_for<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
-    return detail::kalman_with<detail::Domain::plant>(sys, T{0}, noise.noise(), opts...);
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
+[[nodiscard]] constexpr auto observer(const P& sys, const damp::type_identity_t<detail::noise_braces_for<NX, NY, T, NW, NV>>& noise, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::kalman_with<detail::Domain::plant>(detail::plant_of(sys), T{0}, noise.noise(), opts...), opts...);
 }
 
 /** @brief The filter placed at the error poles @p poles, z-plane, on a discrete plant, as plain braces `{p, …}`: as observer(sys, spec, opts…). */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::poles_for<NX, NU, NY, T, NW, Opts...>& poles, const Opts&... opts) {
-    return detail::observer_with<detail::Domain::plant>(sys, T{0}, detail::placed_of(poles), opts...);
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
+[[nodiscard]] constexpr auto observer(const P& sys, const damp::type_identity_t<detail::poles_for<NX, NU, NY, T, NW, Opts...>>& poles, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_with<detail::Domain::plant>(detail::plant_of(sys), T{0}, detail::placed_of(poles), opts...), opts...);
 }
 
 /**
@@ -471,10 +471,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        in any scalar, or ObserverGain{.M}, as observer(sys, spec, opts…). Anything else does not
  *        compile, its message saying what the spec's place takes, nor does a spec not sized to the plant.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename Spec, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Spec& spec, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::plant>(sys, T{0}, spec, opts...);
+[[nodiscard]] constexpr auto observer(const P& sys, const Spec& spec, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::plant>(detail::plant_of(sys), T{0}, spec, opts...), opts...);
 }
 
 /**
@@ -522,25 +522,25 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @param opts  A disturbance model, a MeasuredDisturbance, an InputDelay and an OutputDelay, each or none
  * @return The ObserverResult of the spec's kind on the sampled model, its delay states and d
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
 [[nodiscard]] constexpr auto observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
-    damp::type_identity_t<T>                           Ts,
-    const detail::noise_braces_for<NX, NY, T, NW, NV>& noise,
+    const P&                                                                  sys,
+    damp::type_identity_t<T>                                                  Ts,
+    const damp::type_identity_t<detail::noise_braces_for<NX, NY, T, NW, NV>>& noise,
     const Opts&... opts
 ) {
-    return detail::kalman_with<detail::Domain::sampled>(sys, Ts, noise.noise(), opts...);
+    return detail::filter_about<Opts...>(sys, detail::kalman_with<detail::Domain::sampled>(detail::plant_of(sys), Ts, noise.noise(), opts...), opts...);
 }
 
 /** @brief The filter placed at the error poles @p poles, s-plane in rad/s, for a continuous plant sampled at @p Ts, as plain braces `{p, …}`: as observer(sys, Ts, spec, opts…). */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
 [[nodiscard]] constexpr auto observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&             sys,
-    damp::type_identity_t<T>                             Ts,
-    const detail::poles_for<NX, NU, NY, T, NW, Opts...>& poles,
+    const P&                                                                    sys,
+    damp::type_identity_t<T>                                                    Ts,
+    const damp::type_identity_t<detail::poles_for<NX, NU, NY, T, NW, Opts...>>& poles,
     const Opts&... opts
 ) {
-    return detail::observer_with<detail::Domain::sampled>(sys, Ts, detail::placed_of(poles), opts...);
+    return detail::filter_about<Opts...>(sys, detail::observer_with<detail::Domain::sampled>(detail::plant_of(sys), Ts, detail::placed_of(poles), opts...), opts...);
 }
 
 /**
@@ -549,14 +549,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        observer(sys, Ts, spec, opts…). Anything else, or a spec not sized to the plant, does not
  *        compile.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Spec& spec, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::sampled>(sys, Ts, spec, opts...);
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename Spec, typename... Opts>
+[[nodiscard]] constexpr auto observer(const P& sys, damp::type_identity_t<T> Ts, const Spec& spec, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::sampled>(detail::plant_of(sys), Ts, spec, opts...), opts...);
 }
 
 /** @brief Refuses design::observer(plant, Ts) with no gain spec. Does not compile. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts) {
+template<PlantModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>, size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV>
+constexpr auto observer(const P& sys, damp::type_identity_t<T> Ts) {
     detail::check_spec_given<sizeof(T) == 0>(); // no spec: never given
     static_cast<void>(sys);
     static_cast<void>(Ts);

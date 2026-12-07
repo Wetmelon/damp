@@ -58,7 +58,7 @@ inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output);
  * command the nonlinear plant needs at r, which the linearization at the origin does not know.
  */
 inline constexpr auto kLqgi = design::state_feedback(
-    origin.to_state_space(),
+    origin,
     kTs,
     {.Q = diag(20.0, 2.0), .R = 0.25},
     design::KalmanNoise{.Q = diag(0.0, 1e-2), .R = 1e-6},

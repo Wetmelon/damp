@@ -72,6 +72,7 @@
 #include "damp/design/model_result.hpp"        // IWYU pragma: export
 #include "damp/design/options.hpp"             // IWYU pragma: export
 #include "damp/design/pid_design.hpp"          // IWYU pragma: export
+#include "damp/design/plant_model.hpp"         // IWYU pragma: export
 #include "damp/design/pole_placement.hpp"      // IWYU pragma: export
 #include "damp/design/poles.hpp"               // IWYU pragma: export
 #include "damp/design/qp.hpp"                  // IWYU pragma: export
