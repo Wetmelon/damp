@@ -180,19 +180,21 @@ struct [[nodiscard]] ActiveSetResult {
 
 /**
  * @struct QPIterations
- * @brief A QP's iteration budget per tick, among the options of design::mpc and design::mhe
- *        (left out: each design's default)
+ * @brief A QP's iteration budget per tick.
  *
  * `QPIterations{40}` caps each tick's active-set solve at 40 iterations, which bounds the tick's
- * worst-case time. Left out, the budget is 10·(NZ + 1 + NI + 1) for the MPC (NZ the moves, NI the
- * constraint rows) and 10·(NZ + NI) for the MHE (MHEResult's QP variables and rows: the window
- * states, its StateLimits' rows and their slack). A solve that runs out reports MaxIterations through last_status(), and the
- * runtime applies or holds as damp::MPC and damp::MHE describe. Both designs refuse a budget of 0
- * (invalid_parameter): not one active-set step.
+ * worst-case time. Left out, the budget is the design's default. A solve that runs out reports
+ * MaxIterations through last_status(), and the runtime applies or holds as it describes (damp::MPC,
+ * damp::MHE). A budget of 0, not one active-set step, is refused with
+ * DesignStatus::invalid_parameter.
+ *
+ * @par By design
+ * - design::mhe (MHE): left out, the budget is 10·(NZ + NI), MHEResult's QP variables and rows:
+ *   the window states, its StateLimits' rows and their slack.
  */
 struct QPIterations {
     using option_kind = kind::QPIterations; ///< Its kind of design option
-    size_t budget{0};                       ///< Active-set iterations per tick, ≥ 1
+    size_t budget{0};                       ///< The active-set iterations a tick's solve may take, ≥ 1
 };
 
 /**

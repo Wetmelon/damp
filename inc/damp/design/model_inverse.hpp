@@ -59,17 +59,20 @@ namespace design {
 
 /**
  * @struct StateFeedforwardResult
- * @brief The plant-inversion feedforward of a discrete model: u*ₖ = B⁺·(x*ₖ₊₁ − x*ₖ) − B⁺(A − I)·x*ₖ
+ * @brief The plant-inversion feedforward of a discrete model: the maps B⁺ and B⁺(A − I) that give
+ *        the input u* from a state reference.
  *
- * The two maps give B⁺(x*ₖ₊₁ − A·x*ₖ) without forming A·x*ₖ: a state reference in metres at 0.1 m
- * steps by micrometres per sample, and x*ₖ₊₁ − x*ₖ keeps those digits where x*ₖ₊₁ − A·x*ₖ would
- * cancel them.
+ * The input is
+ * @f$ u^\star_k = B^+ (x^\star_{k+1} - x^\star_k) - B^+ (A - I)\, x^\star_k @f$. The two maps give
+ * @f$ B^+ (x^\star_{k+1} - A x^\star_k) @f$ without forming @f$ A x^\star_k @f$: a state reference
+ * in metres at 0.1 m steps by micrometres per sample, and @f$ x^\star_{k+1} - x^\star_k @f$ keeps
+ * those digits where @f$ x^\star_{k+1} - A x^\star_k @f$ would cancel them.
  */
 template<size_t NX, size_t NU, typename T = double>
 struct [[nodiscard]] StateFeedforwardResult {
-    Matrix<NU, NX, T> B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ: u* per unit state step x*ₖ₊₁ − x*ₖ
-    Matrix<NU, NX, T> drift{};                             ///< B⁺(A − I): u* per unit x*ₖ that the model's own motion (A − I)·x*ₖ takes away
-    bool              success{false};                      ///< status == DesignStatus::ok
+    Matrix<NU, NX, T> B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ, NU × NX: the input u* per unit step of the state reference from one sample to the next
+    Matrix<NU, NX, T> drift{};                             ///< B⁺(A − I), NU × NX: the input u* per unit state reference, which the model's own motion (A − I)·x* takes away
+    bool              success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus      status{DesignStatus::not_converged}; ///< ok, or why the feedforward is refused
 
     /** @brief True when the design succeeded (success). */
@@ -146,31 +149,40 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The plant-inversion feedforward of a discrete model: the input that moves x⁺ = A·x + B·u
- *        along a state reference, u*ₖ the least-squares solution of B·u = x*ₖ₊₁ − A·x*ₖ
+ *        along a state reference.
  *
+ * The feedforward of a model's inverse for a state reference: the input that moves the discrete
+ * model x⁺ = A·x + B·u from the reference now to the reference one sample ahead, the
+ * least-squares solution @f$ u^\star_k @f$ of @f$ B u = x^\star_{k+1} - A x^\star_k @f$. It runs
+ * as StateFeedforward, `StateFeedforward ff{res}` or `Law<kRes, T>`: two matrix–vector products a
+ * tick, and no state.
+ *
+ * This form takes a discrete model. When @f$ x^\star_{k+1} - A x^\star_k @f$ lies in the range of
+ * B (a reference the model can follow) the input is exact; otherwise it is the input whose step
+ * comes nearest in the 2-norm of the state, in the model's units. More inputs than the model's
+ * states do not compile: no such B has full column rank. It takes no option on this form: a delay
+ * is sampled with the plant, state_feedforward(plant, Ts, InputDelay<N>{θ}).
+ *
+ * @param sys The discrete model (Ts > 0).
+ * @param opts None on this form: an InputDelay does not compile here.
+ * @return The feedforward's maps, a @ref StateFeedforwardResult; deploy it with `StateFeedforward ff{res}`.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a continuous model (Ts = 0).
+ * - `bad_weights`: an entry of the model that is not finite.
+ * - `singular`: B does not have full column rank (two inputs that act alike).
+ *
+ * @par Algorithm
  * B⁺ comes from the Householder QR of B, B = QR, as R⁻¹Qᵀ by back substitution: no normal
- * equations and no inverse. When x*ₖ₊₁ − A·x*ₖ lies in the range of B (a reference the model
- * can follow) u* is exact; otherwise it is the input whose step comes nearest in the 2-norm of
- * the state, in the model's units.
+ * equations and no inverse. Rank is read from B's singular values (mat::rank), which do not depend
+ * on the order of the inputs.
  *
- * Refused with DesignStatus::invalid_sample_time for a continuous model (Ts = 0), with
- * DesignStatus::bad_weights when an entry of the model is not finite, and with
- * DesignStatus::singular when B does not have full column rank (two inputs that act alike). More
- * inputs than the model's states do not compile: no such B has full column rank.
- * Rank is read from B's singular values (mat::rank), which do not depend on the order of the
- * inputs. The diagonal of an unpivoted QR does: for B = [b₀, b₀ + 10⁻⁴·b₂, b₂] with
- * σ₃/σ₁ = 10⁻¹⁷ every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
- * the same columns in the order [b₀, b₂, b₀ + 10⁻⁴·b₂] lose the last one.
- *
- * It takes no option on this form: a delay is sampled with the plant, state_feedforward(plant,
- * Ts, InputDelay<N>{θ}).
+ * The diagonal of an unpivoted QR does depend on it. For B = [b₀, b₀ + 10⁻⁴·b₂, b₂], with
+ * σ₃/σ₁ = 10⁻¹⁷, every |R(j, j)| clears its column's floor and B⁺ has entries of 2·10¹⁶, while
+ * ordered as [b₀, b₂, b₀ + 10⁻⁴·b₂], the same columns lose the last one.
  *
  * @see "Matrix Computations" (Golub & Van Loan, 2013), §5.3 (the full-rank least-squares problem)
  * @see "Computer-Controlled Systems" (Åström & Wittenmark, 1997): feedforward from the inverse of the process model
- *
- * @param sys  Discrete model (Ts > 0)
- * @param opts None: an InputDelay does not compile here
- * @return StateFeedforwardResult: deploy with `StateFeedforward ff{res}`
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
@@ -178,21 +190,27 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 }
 
 /**
- * @brief The plant-inversion feedforward of a continuous plant sampled at @p Ts (ZOH), as
- *        state_feedforward(sys) on discretize(plant, Ts)
+ * @brief The plant-inversion feedforward of a continuous plant sampled at Ts (ZOH), as
+ *        state_feedforward(sys) on discretize(plant, Ts).
  *
- * With InputDelay<N>{θ} among @p opts the model is discretize(plant, Ts, InputDelay<N>{θ}): the
- * state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent, so the reference x*
- * carries the inputs on their way and u*ₖ is the input that moves that whole state along it. B of
- * that model has full column rank whatever the plant's (each input loads its own delay state).
+ * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
+ * form only. It is refused as state_feedforward(sys) is, and as below.
  *
- * Refused as state_feedforward(sys) is, and with DesignStatus::invalid_sample_time for a discrete
- * plant or a Ts that is not finite and positive.
+ * @param plant The continuous plant (plant.Ts = 0).
+ * @param Ts The law's sample period, finite and positive [s].
+ * @param opts An InputDelay<N>{θ}, or none.
+ * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
  *
- * @param plant Continuous plant (plant.Ts = 0)
- * @param Ts    [s] Sample period (finite, > 0)
- * @param opts  An InputDelay<N>{θ}, 0 ≤ θ ≤ N·Ts (invalid_parameter otherwise)
- * @return StateFeedforwardResult on the sampled model, its NX the plant's plus N·NU delay states
+ * @par Options
+ * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, InputDelay<N>{θ}),
+ *   with 0 ≤ θ ≤ N·Ts. Its state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent,
+ *   so the reference x* carries the inputs on their way and the input is the one that moves that
+ *   whole state along it. B of that model has full column rank whatever the plant's, as each input
+ *   loads its own delay state.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a discrete plant, or a Ts that is not finite and positive.
+ * - `invalid_parameter`: an InputDelay outside 0 ≤ θ ≤ N·Ts.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {
@@ -203,10 +221,10 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 
 /**
  * @struct OutputInverseResult
- * @brief The stable inverse of a discrete model over a preview of NP output samples
+ * @brief The stable inverse of a discrete model over a preview of NP output samples.
  *
- * With d the preview steps stacked, dₗ = y*ₖ₊ₗ − y*ₖ for l = 1 … NP − 1, and s the state of
- * the stable zero dynamics in the model's coordinates (zero at rest),
+ * With d the preview steps stacked, @f$ d_l = y^\star_{k+l} - y^\star_k @f$ for l = 1 … NP − 1,
+ * and s the state of the stable zero dynamics in the model's coordinates (zero at rest),
  * @f[
  *   x^\star_k = X_h y^\star_k + X_p d + s_k,\qquad
  *   u^\star_k = U_h y^\star_k + U_p d + U_s s_k,\qquad
@@ -216,24 +234,24 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @tparam NX States of the model
  * @tparam NU Inputs, and as many controlled outputs
- * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁
+ * @tparam NP Preview samples: the reference now and NP − 1 samples ahead
  */
 template<size_t NX, size_t NU, size_t NP, typename T = double>
 struct [[nodiscard]] OutputInverseResult {
     static_assert(NP >= 2, "output_inverse: the preview holds the reference now and at least one sample ahead.");
-    static constexpr size_t ND = NU * (NP - 1); ///< Preview steps y*ₖ₊ₗ − y*ₖ, l = 1 … NP − 1, stacked
+    static constexpr size_t ND = NU * (NP - 1); ///< Preview steps, the reference l samples ahead less the reference now, l = 1 … NP − 1, stacked
 
-    Matrix<NX, NU, T>       x_hold{};                            ///< X_h: x* per unit y*ₖ, the steady state that holds the outputs there
-    Matrix<NU, NU, T>       u_hold{};                            ///< U_h: u* per unit y*ₖ, the input that holds it
-    Matrix<NX, ND, T>       x_preview{};                         ///< X_p: x* per unit preview step
-    Matrix<NU, ND, T>       u_preview{};                         ///< U_p: u* per unit preview step
+    Matrix<NX, NU, T>       x_hold{};                            ///< X_h: the state x* per unit reference now, the steady state that holds the outputs there
+    Matrix<NU, NU, T>       u_hold{};                            ///< U_h: the input u* per unit reference now, the input that holds it
+    Matrix<NX, ND, T>       x_preview{};                         ///< X_p: the state x* per unit preview step
+    Matrix<NU, ND, T>       u_preview{};                         ///< U_p: the input u* per unit preview step
     Matrix<NX, NX, T>       zero_dynamics{};                     ///< S: the stable zero dynamics in the model's coordinates
     Matrix<NX, ND, T>       zero_preview{};                      ///< S_p: the zero dynamics' input per unit preview step
-    Matrix<NU, NX, T>       u_zero{};                            ///< U_s: u* per unit zero-dynamics state (x* takes it as is)
+    Matrix<NU, NX, T>       u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes it as is)
     damp::array<size_t, NU> relative_degree{};                   ///< rᵢ: samples from an input to controlled output i
     size_t                  unstable_zeros{0};                   ///< Zeros outside the unit circle, solved over the preview
     T                       truncation{0};                       ///< Weight of the first sample past the preview relative to the first one in it, 1/|z|^(NP − max rᵢ) for the zero z nearest the unit circle from outside (0: none)
-    bool                    success{false};                      ///< status == DesignStatus::ok
+    bool                    success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus            status{DesignStatus::not_converged}; ///< ok, or why the inverse is refused
 
     /** @brief True when the design succeeded (success). */
@@ -805,36 +823,72 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
 } // namespace detail
 
 /**
- * @brief The stable inverse of a discrete model: the state and input of its trajectory through
- *        a reference y* on the controlled outputs, from y*ₖ … y*ₖ₊NP₋₁
+ * @brief The stable inverse of a discrete model: the state and input of its trajectory through a
+ *        reference y* on the controlled outputs, over a preview of NP samples.
+ *
+ * The stable inverse of a model: from a reference y* on the controlled outputs, given now and over
+ * a preview of NP − 1 samples ahead (NP the template argument of design::output_inverse<NP>), the
+ * state x* and input u* of the model's trajectory through it, the reference point (x*, u*) that
+ * the LQ laws and MPC take. Its zeros inside the unit circle run forward as the runtime's state,
+ * and those outside are solved over the preview, so a non-minimum-phase model has an inverse too.
+ * It runs as OutputInverse, `OutputInverse inverse{res}` or `Law<kRes, T>`.
+ *
+ * This form takes a discrete model. A minimum-phase model needs NP = max rᵢ + 1, rᵢ the relative
+ * degree of controlled output i. At rest the inverse is exact for any NP; `truncation` reports how
+ * much the reference held past the preview weighs, and a longer preview shrinks it geometrically.
+ * The runtime works on the preview's steps, each sample ahead less the reference now, so in float
+ * it spends its digits on the motion, not on the absolute position.
+ *
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr auto kInverse = design::output_inverse<14>(plant, kTs, design::TrackedOutputs{{0, 1}});
+ * static_assert(kInverse.success);
+ *
+ * Law<kInverse, float> reference;         // OutputInverse
+ * const auto p = reference.step(preview); // preview[j] = y* j samples ahead, preview[0] = now
+ * const auto u = law.control({}, p.x, p.u);
+ * @endcode
+ *
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1; below 2 it does not compile
+ * @param sys The discrete model (Ts > 0).
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs. A delay is sampled with the plant, output_inverse<NP>(plant, Ts, InputDelay<N>{θ}), and does not compile here.
+ * @return The inverse's maps, an @ref OutputInverseResult; deploy it with `OutputInverse inverse{res}` or `Law<kRes, float>`.
+ *
+ * @par Options
+ * - `TrackedOutputs`: the controlled outputs, the rows of C (and D) the inverse follows the
+ *   reference on, one per input, each once; left out, every output, on a model with as many
+ *   outputs as inputs. Any other count does not compile.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a continuous model.
+ * - `bad_weights`: an entry of the model that is not finite, or a controlled output out of range or
+ *   listed twice.
+ * - `singular`: an output no input reaches, a singular decoupling matrix (the model has no vector
+ *   relative degree for these outputs, or is not invertible), or a zero within √ε of the unit
+ *   circle (the zero at −1 of a sampled double integrator, a zero at 1).
+ * - `invalid_parameter`: NP ≤ max rᵢ, a preview that does not reach the inputs' effect.
+ * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
+ *   certificate.
+ *
+ * @par Algorithm
+ * The inverse decouples the controlled outputs, then splits its zero dynamics at the unit circle.
  *
  * For each controlled output i the relative degree rᵢ is the first sample at which an input
- * reaches it, and the decoupling matrix D* (rows Cᵢ·A^(rᵢ−1)·B) must be nonsingular. Then
- * z_{i,k+rᵢ} = C*ᵢ·xₖ + D*ᵢ·uₖ gives uₖ = D*⁻¹(ŷₖ − C*·xₖ), and every trajectory through y* obeys
+ * reaches it, and the decoupling matrix @f$ D^\star @f$ (rows @f$ C_i A^{r_i - 1} B @f$) must be
+ * nonsingular. Then @f$ z_{i,k+r_i} = C^\star_i x_k + D^\star_i u_k @f$ gives
+ * @f$ u_k = D^{\star-1} (\hat y_k - C^\star x_k) @f$, and every trajectory through y* obeys
  * @f[
  *   x_{k+1} = A_z x_k + B D^{\star-1} \hat y_k,\qquad A_z = A - B D^{\star-1} C^\star ,
  * @f]
- * whose eigenvalues are the model's zeros and Σrᵢ at 0. The ordered Schur form splits them at
- * the unit circle. The zeros inside run forward as the runtime's state, so a minimum-phase model
- * needs NP = max rᵢ + 1. The zeros outside (sampling zeros of a fast-sampled plant of relative
- * degree three or more, a non-minimum-phase plant) have one bounded solution, which runs
- * backwards from the future: the preview supplies NP − rᵢ of its terms exactly, and the
- * reference held at its last sample supplies the rest. `truncation` reports how much the held
- * part weighs; a longer preview shrinks it geometrically. At rest the inverse is exact for any NP.
+ * whose eigenvalues are the model's zeros and Σrᵢ at 0. The ordered Schur form splits them at the
+ * unit circle. The zeros inside run forward as the runtime's state. The zeros outside (sampling
+ * zeros of a fast-sampled plant of relative degree three or more, a non-minimum-phase plant) have
+ * one bounded solution, which runs backwards from the future: the preview supplies NP − rᵢ of its
+ * terms exactly, and the reference held at its last sample supplies the rest.
  *
- * The runtime works on the preview's steps y*ₖ₊ₗ − y*ₖ, so in float it spends its digits on
- * the motion, not on the absolute position.
- *
- * The controlled outputs are a TrackedOutputs{{i, …}} among @p opts, one per input; without one,
- * every output, on a model with as many outputs as inputs. Any other count does not compile.
- *
- * Refused with DesignStatus::invalid_sample_time for a continuous model; DesignStatus::bad_weights
- * for an entry of the model that is not finite, or a controlled output out of range or listed twice; DesignStatus::singular when an output no
- * input reaches, a singular decoupling matrix (the model has no vector relative degree for these
- * outputs, or is not invertible), or a zero within √ε of the unit circle (the zero at −1 of a
- * sampled double integrator, a zero at 1); DesignStatus::invalid_parameter when NP ≤ max rᵢ;
- * DesignStatus::not_converged when the Schur form does not converge or the inverse fails its
- * steady-state certificate.
+ * The inverse is certified on the steady state: its maps of the reference now must solve the
+ * target system of design::steady_state_target with a normwise backward error below √ε, and each
+ * output row is checked against its own scale.
  *
  * @see "Decoupling in the design and synthesis of multivariable control systems" (Falb &
  *      Wolovich, 1967), IEEE TAC 12(6): the relative degrees and the decoupling matrix
@@ -845,13 +899,6 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
  *      1999), ASME J. Dyn. Sys., Meas., Control 121(4): the finite preview
  * @see "Zeros of sampled systems" (Åström, Hagander & Sternby, 1984), Automatica 20(1): the
  *      sampling zeros outside the unit circle
- *
- * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1; below 2 it does not compile)
- * @param sys  Discrete model (Ts > 0)
- * @param opts A TrackedOutputs{{i, …}}: the rows of C (and D) that are the controlled outputs, as
- *             many as inputs, each once (left out: every output). A delay is sampled with the
- *             plant, output_inverse<NP>(plant, Ts, InputDelay<N>{θ}), and does not compile here
- * @return OutputInverseResult: deploy with `OutputInverse inverse{res}` or `Law<kRes, float>`
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
@@ -859,25 +906,29 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
 }
 
 /**
- * @brief The stable inverse of a continuous plant sampled at @p Ts (ZOH), as output_inverse<NP>(sys,
- *        opts…) on discretize(plant, Ts)
+ * @brief The stable inverse of a continuous plant sampled at Ts (ZOH), as output_inverse<NP>(sys,
+ *        opts…) on discretize(plant, Ts).
  *
- * With InputDelay<N>{θ} among @p opts the model is discretize(plant, Ts, InputDelay<N>{θ}), its
- * state [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each relative degree
- * grows by the whole samples of the delay and NP must cover them, and x* carries the inputs still
- * on their way. A fraction of a sample splits each input over two periods, which moves the zeros
- * and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half a sample at Ts = 0.125
- * has one); the preview solves it as any other.
+ * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
+ * this form only. It is refused as output_inverse<NP>(sys) is, and as below.
  *
- * Refused as output_inverse<NP>(sys) is, and with DesignStatus::invalid_sample_time for a discrete
- * plant or a Ts that is not finite and positive.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included
+ * @param plant The continuous plant (plant.Ts = 0).
+ * @param Ts The law's sample period, finite and positive [s].
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output) and an InputDelay<N>{θ}.
+ * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
  *
- * @tparam NP Preview samples y*ₖ … y*ₖ₊NP₋₁ (at least max rᵢ + 1, the delay's samples included)
- * @param plant Continuous plant (plant.Ts = 0)
- * @param Ts    [s] Sample period (finite, > 0)
- * @param opts  A TrackedOutputs{{i, …}} (left out: every output), an InputDelay<N>{θ},
- *              0 ≤ θ ≤ N·Ts (invalid_parameter otherwise)
- * @return OutputInverseResult on the sampled model, its NX the plant's plus N·NU delay states
+ * @par Options
+ * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, InputDelay<N>{θ}),
+ *   with 0 ≤ θ ≤ N·Ts, its state [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each
+ *   relative degree grows by the whole samples of the delay and NP must cover them, and x* carries
+ *   the inputs still on their way. A fraction of a sample splits each input over two periods,
+ *   which moves the zeros and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half
+ *   a sample at Ts = 0.125 has one); the preview solves it as any other.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a discrete plant, or a Ts that is not finite and positive.
+ * - `invalid_parameter`: an InputDelay outside 0 ≤ θ ≤ N·Ts.
  */
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {

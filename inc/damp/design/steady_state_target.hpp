@@ -90,7 +90,8 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
 
 /**
  * @struct SteadyStateTargetResult
- * @brief The steady-state target maps: [x_t; u_t] per unit disturbance and per unit reference
+ * @brief The steady-state target's maps: the steady state and input [x_t; u_t], per unit
+ *        disturbance and per unit reference.
  *
  * With a MeasuredDisturbance, target_d is per unit [d̂; d], the estimated disturbance's columns
  * then the measured one's NM, as every law's target is: SteadyStateTarget::equilibrium(r, [d̂; d])
@@ -106,14 +107,15 @@ struct [[nodiscard]] SteadyStateTargetResult {
     template<typename U>
     using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U>;
 
-    Matrix<NX + NU, ND, T> target_d{};                          ///< [x_t; u_t] per unit estimated disturbance, then per unit measured disturbance
-    Matrix<NX + NU, NZ, T> target_r{};                          ///< [x_t; u_t] per unit controlled-output reference
-    bool                   success{false};                      ///< status == DesignStatus::ok
+    Matrix<NX + NU, ND, T> target_d{};                          ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
+    Matrix<NX + NU, NZ, T> target_r{};                          ///< The steady state and input [x_t; u_t], per unit reference r: one column per controlled output
+    bool                   success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus           status{DesignStatus::not_converged}; ///< ok, or why the target is refused
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
+    /** @brief The maps in another scalar. */
     template<typename U>
     [[nodiscard]] constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U> as() const {
         return SteadyStateTargetResult<NX, NU, ND, NZ, U>{target_d.template as<U>(), target_r.template as<U>(), success, status};
@@ -505,64 +507,89 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The steady-state target of a law on a discrete plant: the maps from the estimated
- *        disturbance and the reference to [x_t; u_t]
+ * @brief The steady-state target of a law on a discrete plant: the maps from the disturbance and
+ *        the reference to the steady state and input [x_t; u_t].
  *
- * Solves, for unit d and r,
- * [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d d; r − C_{d,z} d] on the filter's model of
- * design::kalman with the same options: C_z and D_z are the rows of the measured outputs the
- * laws hold at r, those the disturbance model lists, else those a TrackedOutputs lists, all of
- * them when the one given lists none; B_d and C_d the disturbance model's channels, C_{d,z} the same rows of
- * C_d (none without one: the target from r alone). With neither a disturbance model nor a TrackedOutputs
- * it is a regulator's target, as design::state_feedback and design::mpc then are: no map of r,
- * and under a MeasuredDisturbance the steady state that holds every output at 0, or with an
- * IntegralAction an LQI's, which holds at 0 the outputs it integrates (its integrators hold r).
- * Without a MeasuredDisturbance too it would hold nothing, and does not compile: TrackedOutputs{}
- * holds every output at r. With NZ = NU the system is square and
- * solved; with NZ < NU, the minimum-norm solution. With NZ > NU no steady state holds every r,
- * and the design does not compile: a plant with more outputs than inputs lists the ones r
- * holds, at most NU, in a TrackedOutputs or the disturbance model's .outputs.
- * Offset-free control needs the steady state to exist and the augment detectable
- * (design::kalman checks it).
+ * The steady state (x_t, u_t) at which the outputs a law holds equal r under the estimated and the
+ * measured disturbance, as two linear maps of d and r, solved once at design time so the runtime
+ * target is two matrix–vector products. It is the target of the laws that track through one
+ * (design::state_feedback, design::mpc), and it takes every option they take, so a law's option
+ * pack fits its target unchanged and gives the target that law holds. It runs as
+ * SteadyStateTarget, `SteadyStateTarget target{res}`.
  *
- * A MeasuredDisturbance{.Bd} among @p opts, a disturbance read each tick, adds its own B_d to
- * the state rows' right side (none to the outputs'), its NM columns after the disturbance model's: target_d
- * is then [x_t; u_t] per unit [d̂; d], the target design::state_feedback and design::mpc hold
- * with the same options, and a design without one is the type it was.
+ * This form takes a discrete plant. It solves, for unit d and r,
+ * @f[
+ *   \begin{bmatrix} A-I & B \\ C_z & D_z \end{bmatrix}
+ *   \begin{bmatrix} x_t \\ u_t \end{bmatrix}
+ *   =
+ *   \begin{bmatrix} -B_d d \\ r - C_{d,z} d \end{bmatrix}
+ * @f]
+ * on the filter's model of design::kalman with the same options. C_z and D_z are the rows of the
+ * measured outputs the laws hold at r, those the disturbance model lists, else those a
+ * TrackedOutputs lists, all of them when the one given lists none. B_d and C_d are the disturbance
+ * model's channels and C_{d,z} the same rows of C_d, none without one: the target from r alone.
+ * With neither a disturbance model nor a TrackedOutputs it is a regulator's target, as
+ * design::state_feedback and design::mpc then are: no map of r, and the steady state under a
+ * MeasuredDisturbance. Without a MeasuredDisturbance too it would hold nothing, and does not
+ * compile: TrackedOutputs{} holds every output at r.
  *
- * It takes every option design::state_feedback and design::mpc take, so a law's option pack fits
- * its target unchanged and gives the target the law holds. The options that do not move the
- * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles or ObserverGain), the
- * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DisturbanceLimits, DemandLimit), a Handover, an
- * InnovationRecord, an MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
- * its command, or its QP its plan, about the target. A disturbance model needs no filter here; a
- * law needs one beside it. Its .walk is not read here, and only checked for its size when given.
- *
- * Refused with DesignStatus::singular when NZ = NU and the steady state is not unique, or
- * NZ < NU and no steady state holds every r (the system is rank deficient); with not_converged
- * when the minimum-norm solve (NZ < NU) does not converge; with
- * DesignStatus::bad_weights for a controlled or integrated output out of range or listed twice,
- * or a non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d; and with
- * invalid_sample_time for a continuous plant on this form. An option of
- * a kind given twice, a TrackedOutputs beside a disturbance model, an IntegralAction beside
- * either, two filter specs, more held outputs than inputs, or a delay on this form does not compile, as in
- * design::state_feedback and design::mpc.
+ * Offset-free control needs the steady state to exist and the augment detectable (design::kalman
+ * checks it). An option of a kind given twice, a TrackedOutputs beside a disturbance model, an
+ * IntegralAction beside either, two filter specs, more held outputs than inputs, or a delay on this form does not
+ * compile, as in design::state_feedback and design::mpc.
  *
  * @code
  * constexpr auto tgt = design::steady_state_target(kPlantD, design::InputDisturbance{});
- * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
  * @endcode
+ *
+ * @param sys The discrete plant (Ts > 0).
+ * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least; the rest are accepted and ignored.
+ * @return The target's maps and status, a @ref SteadyStateTargetResult.
+ *
+ * @par Options
+ * - `TrackedOutputs`: the outputs the target holds at r, in that order, every measured output when
+ *   it lists none: C_z and D_z are their rows. design::steady_state_target takes it for the target
+ *   alone. Beside a disturbance model it does not compile: the model's .outputs are the held ones.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the target
+ *   holds the outputs the model's .outputs lists, every one when it lists none, under the
+ *   disturbance d̂; B_d and C_d are its channels. The model needs no filter here; a law needs one
+ *   beside it. Its .walk is not read here, only checked for its size when given.
+ * - `MeasuredDisturbance`: a disturbance read each tick adds its own B_d to the state rows' right
+ *   side, none to the outputs', its NM columns after the disturbance model's. target_d is then the
+ *   steady state per unit [d̂; d], the target design::state_feedback and design::mpc hold with the
+ *   same options, and a design without one is the type it was. With neither a disturbance model
+ *   nor a TrackedOutputs the target is a regulator's: the steady state that holds every output at
+ *   0 under d, or with an IntegralAction an LQI's.
+ * - `IntegralAction`: only its list of outputs is read. Under a MeasuredDisturbance, with neither a
+ *   disturbance model nor a TrackedOutputs, the target is an LQI's, which holds at 0 the outputs it
+ *   integrates (its integrators hold r). Beside a disturbance model or a TrackedOutputs it does not
+ *   compile.
+ * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `InnovationRecord`, `DareCost`,
+ *   `InvariantSet`, `TerminalWeight`, `QPIterations`: accepted and ignored, as it does not move
+ *   the target.
+ * - `InputLimits`, `InputRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
+ *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
+ *   command, or its QP its plan, about the target.
+ *
+ * @par Errors
+ * - `singular`: NZ = NU and the steady state is not unique, or NZ < NU and no steady state holds
+ *   every r (the system is rank deficient).
+ * - `not_converged`: the minimum-norm solve (NZ < NU) does not converge.
+ * - `bad_weights`: a controlled or integrated output out of range or listed twice, or a non-finite
+ *   entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
+ * - `invalid_sample_time`: a continuous plant on this form.
+ *
+ * @par Algorithm
+ * With NZ = NU the system is square and solved. With NZ < NU the solution is the minimum-norm one,
+ * which must solve the system to roundoff relative to the data: a rank-deficient system leaves a
+ * residual of order one and is refused. With NZ > NU no steady state holds every r, and the design
+ * does not compile: a plant with more outputs than inputs lists the ones r holds, at most NU, in a
+ * TrackedOutputs or the disturbance model's .outputs.
  *
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
  *      Badgwell, 2002), Journal of Process Control 12(5)
- *
- * @param sys   Discrete-time plant (Ts > 0)
- * @param opts  A law's options, in any order: a disturbance model or a TrackedOutputs, a
- *              MeasuredDisturbance (one of the three at least), an IntegralAction; the rest are
- *              accepted and ignored
- * @return SteadyStateTargetResult with the maps and status
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto steady_state_target(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
@@ -570,29 +597,38 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 }
 
 /**
- * @brief The steady-state target of a law on a continuous plant sampled at @p Ts (see
- *        steady_state_target(sys, opts…)): on the discrete filter's model of
- *        design::kalman(sys, Ts, noise, opts…).
+ * @brief The steady-state target of a law on a continuous plant sampled at Ts: on the discrete
+ *        filter's model of design::kalman(sys, Ts, noise, opts…).
  *
- * With InputDelay<N>{θ} among @p opts the model is the plant whose input arrives θ late, the
- * plant then its delay states v(k−1) … v(k−N); at a steady state each holds u_t. With
- * OutputDelay<M>{θ}, the model of design::kalman(sys, Ts, noise, …, OutputDelay<M>{θ}), its
- * readings late: the target is on that model, so each of the readings' delay states holds the
- * steady output, the state a law with that filter anchors on.
+ * The target of steady_state_target(sys, opts…) on the plant sampled at Ts (ZOH), with the same
+ * options and the delays this form takes. It is refused as the discrete form is, and as below.
  *
- * A MeasuredDisturbance's B_d is continuous, ZOH'd with the plant (d held over the period). It
- * enters the plant's states, none of an InputDelay's delay states, and an OutputDelay's as the
- * plant moved under it until each reading was taken: the channel design::kalman's filter takes.
+ * @code
+ * constexpr double kTs = 0.01;
+ * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
+ * @endcode
  *
- * Refused with DesignStatus::invalid_sample_time when @p sys is already discrete or @p Ts is not
- * finite and positive, with not_converged for a model that overflows within one period, and
- * otherwise as the discrete form.
+ * @param sys The continuous plant (sys.Ts = 0).
+ * @param Ts The law's sample period, finite and positive [s].
+ * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least, an IntegralAction, an InputDelay, an OutputDelay; the rest are accepted and ignored.
+ * @return The target's maps and status on the sampled model, a @ref SteadyStateTargetResult.
  *
- * @param sys   Continuous plant (sys.Ts = 0)
- * @param Ts    Sampling time of the law [s]
- * @param opts  A law's options, in any order: a disturbance model or a TrackedOutputs, a
- *              MeasuredDisturbance, an IntegralAction, an InputDelay, an OutputDelay; the rest
- *              are accepted and ignored
+ * @par Options
+ * - `InputDelay`: on the sampled form only, the model is the plant whose input arrives θ late,
+ *   the plant then its delay states v(k−1) … v(k−N); at a steady state each holds u_t.
+ * - `OutputDelay`: on the sampled form only, the model is that of design::kalman(sys, Ts, noise,
+ *   …, OutputDelay<M>{θ}), its readings late. The target is on that model, so each of the readings' delay states holds the
+ *   steady output, the state a law with that filter anchors on.
+ * - `MeasuredDisturbance`: on the sampled form its B_d is continuous, ZOH'd with the plant (d held
+ *   over the period).
+ *   It enters the plant's states, none of an InputDelay's delay states, and an OutputDelay's as the
+ *   plant moved under it until each reading was taken: the channel design::kalman's filter takes.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: sys is already discrete, or Ts is not finite and positive.
+ * - `not_converged`: the model overflows within one period.
+ * - `invalid_parameter`: an InputDelay or an OutputDelay that is negative, not finite or longer
+ *   than its N·Ts.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto steady_state_target(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Opts&... opts) {

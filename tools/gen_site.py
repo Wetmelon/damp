@@ -608,8 +608,15 @@ def main() -> int:
         body, toc = option_page(r, k, c, lists, designs)
         (BUILD / f"option.{r.findtext('name')}.html").write_text(layout(r.findtext("name") or "", "Options", body, nav, toc), encoding="utf-8", newline="\n")
         written += 1
+    def row(href: str, name: str, text: str) -> str:
+        return f'<tr><td data-l="Name"><a href="{href}"><code>{esc(name)}</code></a></td><td data-l="What it is">{text}</td></tr>'
+
+    table = '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>What it is</th></tr></thead><tbody>{}</tbody></table></div>'
     index = "<h1>Damp reference</h1><p class=lede>A page per design and per option, generated from the headers.</p>"
-    (BUILD / "index.html").write_text(layout("Reference", "", index, nav, []), encoding="utf-8", newline="\n")
+    index += '<h2 id="designs">Designs</h2>' + table.format("".join(row(f"design.{d.name}.html", f"design::{d.name}", brief(d.fs[0], c) if d.fs else "") for d in designs))
+    index += '<h2 id="options">Options</h2>' + table.format("".join(
+        row(f"option.{r.findtext('name')}.html", r.findtext("name") or "", brief(r, c)) for _, r in sorted(option_recs, key=lambda kr: kr[1].findtext("name") or "")))
+    (BUILD / "index.html").write_text(layout("Reference", "", index, nav, [("designs", "Designs"), ("options", "Options")]), encoding="utf-8", newline="\n")
     for f in ("style.css", "site.js"):
         shutil.copyfile(SITE / f, BUILD / f)
     print(f"gen_site: {written + 1} pages in {BUILD.relative_to(ROOT).as_posix()}/")
