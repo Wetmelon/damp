@@ -361,7 +361,7 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  * (d held over the period), per step on a discrete one. On a plant whose input arrives late
  * (InputDelay) d enters the plant, not the delay states: it is not a command. On readings that
  * arrive late (OutputDelay) it reaches them as the plant moved under it until each was taken.
- * Unlike a disturbance model it is not rescaled and does not reach the readings directly.
+ * Unlike a disturbance model it is read, not estimated, and does not reach the readings directly.
  *
  * `MeasuredDisturbance{Bd}` and `MeasuredDisturbance{.Bd = Bd}` take NX, NM and the scalar from
  * the matrix, and a scalar is one state's, one input's: `MeasuredDisturbance{.Bd = 0.5}`. B_d has a

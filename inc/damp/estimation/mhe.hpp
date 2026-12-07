@@ -65,8 +65,8 @@
  * Offset-free, with design::kalman's disturbance model among the options (InputDisturbance,
  * OutputDisturbance, PlantDisturbance or CustomDisturbance): each window state is [x; d], the
  * dynamics @f$ x_{k+1} = A x_k + B u_k + B_d d_k @f$, @f$ d_{k+1} = d_k @f$ read through
- * @f$ y_k = C x_k + C_d d_k @f$, and the walk of d weighted by the inverse of
- * KalmanNoise::disturbance as the plant's process noise is by Q's, so a reading the model of x
+ * @f$ y_k = C x_k + C_d d_k @f$, and the walk of d weighted by the inverse of the disturbance
+ * model's `.walk` as the plant's process noise is by Q's, so a reading the model of x
  * does not explain moves d̂ rather than x̂. Unconstrained, the estimate is design::kalman's filter
  * on [x; d] with the same options; MHELimits::disturbance bounds d̂ at run time, hard.
  *

@@ -454,8 +454,8 @@ struct IntegralAction<TQ, T, 0> {
 };
 
 /**
- * @brief Bumpless handover for a law with nothing to preload: the first command after track() is
- *        the input tracked, and the law's own takes over with the time constant fade_time.
+ * @brief Bumpless handover after track(): the first command is the input tracked, and the law's
+ *        own takes over with the time constant fade_time.
  *
  * While another source drives the plant (an operator, another law), the caller calls the law's
  * track(u, …) in place of step(…), u the input applied. An LQI or LQGI preloads its integrators so

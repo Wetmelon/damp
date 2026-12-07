@@ -189,7 +189,6 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - **An option type:** a one-sentence `@brief`, its summary line on every design page; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment.
 - MrDocs does not parse Markdown headings or tables in a comment: they come out as plain text. Use `@par` and lists.
 - MrDocs reads a comment as Markdown, so:
-  - a `]` followed by a space loses the space, even inside a code span (`[s] Back` becomes `[s]Back`, and `[u] (left` loses more): put units at the end (`Time constant [s]`), follow a `]` with punctuation, or write an indexed formula in `@f$…@f$`;
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
   - code goes in backticks, each span on one line, with spaces around a `*` in it (`2*Ki` becomes emphasis); a `*` before a non-ASCII subscript (`u*ₖ`) opens emphasis too: write `x^\star` in a body, words in a one-liner;
   - a colon right after `@c X`, `@p X` or `@ref X` is dropped: follow them with a comma or a period, or use backticks;

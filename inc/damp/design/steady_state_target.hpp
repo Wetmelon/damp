@@ -605,6 +605,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @code
  * constexpr double kTs = 0.01;
+ * constexpr double kTheta = 0.015; // the input arrives 15 ms late: two delay states at kTs
  * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
  * @endcode
  *

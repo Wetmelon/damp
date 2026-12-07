@@ -576,9 +576,10 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
  * - `not_stabilizable`: a sampled zero on or outside the unit circle, which would be a pole of Fy.
  *
  * @par Algorithm
- * The filters run in direct form II on their z⁻¹ coefficients: a Q far slower than Ts
- * (@f$\omega_q T_s@f$ below about 10⁻² with two sections or more) leaves the denominator's sum,
- * its DC gain, to rounding in float.
+ * The runtime runs Pn⁻¹ in direct form II on the plant's polynomials, then Q as its NQ
+ * first-order sections, each s ← s + (1 − p)·(x − s) with the design's step 1 − p: the result
+ * is Fy(y) − Fu(u) to rounding. Q expanded to one direct form, (1 − p·z⁻¹)^NQ, would leave its
+ * DC gain to rounding in float for a slow Q of two sections or more, with ω_q·Ts below about 10⁻².
  *
  * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
  * @see "Robust Motion Control by Disturbance Observer" (Ohnishi et al., 1996)

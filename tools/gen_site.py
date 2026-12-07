@@ -81,26 +81,51 @@ def page_headers() -> list[Path]:
     )
 
 
+# MrDocs (0.8.0 to 2026.11.10) drops the space after a "]" that opens no link, in prose and in code
+# spans alike ("[s] back" becomes "[s]back"), and links "[u] (left)" to "left": cppalliance/mrdocs#1394
+# and #1395. Its copy of the headers carries this character there instead, which Corpus reads as a space.
+SPACE = ""
+
+
+def mask_brackets(text: str) -> str:
+    """@p text with each "] " in a comment written "]" + SPACE; the code is left as it is."""
+    out, in_block = [], False
+    for line in text.splitlines(keepends=True):
+        if in_block or line.lstrip().startswith("/*"):
+            in_block = "*/" not in line
+            line = line.replace("] ", "]" + SPACE)
+        elif "//" in line:
+            code, _, note = line.partition("//")
+            line = code + "//" + note.replace("] ", "]" + SPACE)
+        out.append(line)
+    return "".join(out)
+
+
 def run_mrdocs(mrdocs: Path, work: Path) -> Path:
-    """Runs MrDocs on inc/damp with its bundled libc++ and returns the XML's path."""
+    """Runs MrDocs on a copy of inc/damp (mask_brackets) with its bundled libc++ and returns the XML's path."""
     work.mkdir(parents=True, exist_ok=True)
     share = mrdocs.resolve().parents[1] / "share" / "mrdocs" / "headers"
     names = sorted({p.name for p in page_headers()})
+    inc = work / "inc"
+    for p in INC.rglob("*.hpp"):
+        dst = inc / p.relative_to(INC)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(mask_brackets(p.read_text(encoding="utf-8")), encoding="utf-8")
     tu = work / "tu.cpp"
     tu.write_text('#include "damp/control.hpp"\n')
     (work / "compile_commands.json").write_text(
         '[{"directory": "%s", "file": "%s", "arguments": ["clang++", "-std=c++20", "-I%s", "-c", "tu.cpp"]}]'
-        % (work.as_posix(), tu.as_posix(), INC.as_posix())
+        % (work.as_posix(), tu.as_posix(), inc.as_posix())
     )
     yml = [
-        f"source-root: {ROOT.as_posix()}",
-        f"input: [{(INC / 'damp').as_posix()}]",
+        f"source-root: {work.as_posix()}",
+        f"input: [{(inc / 'damp').as_posix()}]",
         "recursive: true",
-        "exclude: [" + ", ".join((INC / "damp" / d).as_posix() for d in sorted(SKIP_DIRS)) + "]",
+        "exclude: [" + ", ".join((inc / "damp" / d).as_posix() for d in sorted(SKIP_DIRS)) + "]",
         "file-patterns: [" + ", ".join(f'"{n}"' for n in names) + "]",
         "generator: xml",
         "multipage: false",
-        f"includes: [{INC.as_posix()}]",
+        f"includes: [{inc.as_posix()}]",
         "use-system-stdlib: false",
         "use-system-libc: false",
         f"stdlib-includes: [{(share / 'libcxx').as_posix()}, {(share / 'clang' / 'include').as_posix()}]",
@@ -122,7 +147,7 @@ class Corpus:
     """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
 
     def __init__(self, xml: Path):
-        self.root = ET.parse(xml).getroot()
+        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " "))
         self.by_id: dict[str, ET.Element] = {}
         for e in self.root.iter():
             i = e.find("id")

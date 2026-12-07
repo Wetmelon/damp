@@ -148,7 +148,8 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  *
  * @par Options
  * - `InitialEstimate`: two entries, the state the tracker starts from: its position in counts,
- *   then its speed in counts/s. Another count does not compile.
+ *   then its speed in counts/s. Another count does not compile. reset() with no argument restarts
+ *   from zeros, not from it.
  *
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not finite and positive.
@@ -314,7 +315,7 @@ public:
     /** @return [counts/s] smoothed speed */
     [[nodiscard]] constexpr T omega() const { return omega_; }
 
-    /** @brief Restart from [position (counts), speed (counts/s)]. */
+    /** @brief Restart from [position (counts), speed (counts/s)], zeros when left out (not the design's InitialEstimate). */
     constexpr void reset(const ColVec<2, T>& x0 = ColVec<2, T>{}) { reset(SplitReal<T>{x0[0]}, x0[1]); }
 
     /** @brief Restart from an absolute position [counts] (e.g. after homing) and speed [counts/s]. */
