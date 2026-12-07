@@ -94,6 +94,10 @@
     setTheme(forced !== null ? forced : saved !== null ? saved : (root.dataset.theme || ""), false);
     for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t, true));
 
+    // --- On a phone the tree, the tabs and the theme sit behind the Menu button ------------------
+    const menu = document.querySelector(".top .menu");
+    if (menu) menu.addEventListener("click", () => menu.setAttribute("aria-expanded", document.body.classList.toggle("menu-open")));
+
     // --- The category tree: the filter opens the categories it matches; a category opened by hand
     // stays open from page to page --------------------------------------------------------------
     const side = document.getElementById("side"), q = document.getElementById("q");

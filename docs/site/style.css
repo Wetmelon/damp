@@ -28,8 +28,9 @@ pre code{background:none;padding:0;overflow-wrap:normal}
 .theme button{font:500 13px Inter,sans-serif;min-height:34px;padding:0 10px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer;margin-left:-1px}
 .theme button:first-child{border-radius:6px 0 0 6px;margin-left:0}
 .theme button:last-child{border-radius:0 6px 6px 0}
+.menu{display:none;font:500 13px Inter,sans-serif;min-height:34px;padding:0 12px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
 .theme button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-:is(.theme button,.tabs a,.ctl button,.copy,summary,#q,.reset):focus-visible{outline:2px solid var(--red);outline-offset:2px}
+:is(.theme button,.menu,.tabs a,.ctl button,.copy,summary,#q,.reset):focus-visible{outline:2px solid var(--red);outline-offset:2px}
 
 /* The columns: the category tree, the page, its contents */
 .shell{display:grid;grid-template-columns:250px minmax(0,1fr) 190px;gap:44px;max-width:1880px;margin:0 auto;padding:0 max(16px,2vw)}
@@ -145,6 +146,6 @@ nav.toc a:hover{color:var(--ink)}
 
 @media(max-width:1200px){.shell{grid-template-columns:230px minmax(0,1fr)}nav.toc{display:none}}
 @media(max-width:900px){.syn{grid-template-columns:minmax(0,1fr)}.syn>p{padding:0 16px 11px;border-top:0}.top .ver{display:none}}
-@media(max-width:760px){.shell{display:block}nav.side{position:static;max-height:none;padding:12px 0 0}main{padding-top:14px}summary{grid-template-columns:minmax(0,1fr)}.tabs{margin-left:0}.top{flex-wrap:wrap;padding-block:8px}}
+@media(max-width:760px){.shell{display:block}nav.side{position:static;max-height:none;padding:12px 0 0}main{padding-top:14px}summary{grid-template-columns:minmax(0,1fr)}.top{flex-wrap:wrap;gap:8px 12px;padding-block:8px}.top .tabs,.top .theme,nav.side{display:none}body.menu-open .top .tabs,body.menu-open .top .theme{display:flex}body.menu-open nav.side{display:block}.tabs{order:2;width:100%;margin-left:-13px}.theme{order:3;margin-left:0}.menu{display:block;margin-left:auto}h1{font-size:26px;overflow-wrap:anywhere}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--rule)}.stack td{display:block;border:0;padding:2px 0;white-space:normal}.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute)}}
 @media(prefers-reduced-motion:reduce){summary::before{transition:none}}

@@ -610,6 +610,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
   <a class="logo" href="index.html">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
 </header>
 <div class="shell">
 <nav class="side" id="side" aria-label="Reference">{nav}</nav>
@@ -793,7 +794,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     header = fs[0].findtext("loc/defLoc/shortPath") or ""
     first_body = d.parts[0][0]
     lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
-    body = [f"<h1>{esc(q)}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Category <b>{esc(cat)}</b></span></div>']
+    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
 
     data = builder_data(d, listed, labels, meanings)
