@@ -611,7 +611,7 @@ def main() -> int:
             c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
     lists = option_table.lists()
 
-    kinds = list(dict.fromkeys(k for d in DESIGNS for k in lists[d]))
+    kinds = list(dict.fromkeys(k for d in DESIGNS for k in lists[d].kinds))
     option_recs = [(k, r) for k in kinds for r in c.options.get(k, [])]
     for d in DESIGNS:
         for f in c.functions(d):
@@ -626,7 +626,7 @@ def main() -> int:
     BUILD.mkdir(parents=True, exist_ok=True)
     written = 0
     for d in designs:
-        body, toc = design_page(d, lists[d.name])
+        body, toc = design_page(d, lists[d.name].kinds)
         (BUILD / f"design.{d.name}.html").write_text(layout(f"design::{d.name}", "Designs", body, nav, toc), encoding="utf-8", newline="\n")
         written += 1
     for k, r in option_recs:
