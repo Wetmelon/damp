@@ -104,19 +104,16 @@ template<size_t NY, typename T, typename TQ, typename TI, size_t NL>
 
 /**
  * @brief The options of a state-feedback design: a filter spec (a KalmanNoise, ObserverPoles or an
- *        ObserverGain) makes it estimate the state. Weights among them are the weights given twice,
- *        refused with their own message.
+ *        ObserverGain, one at most) makes it estimate the state, and r is held one way at most: by
+ *        integrators (IntegralAction), a target (TrackedOutputs) or an estimated d (a disturbance
+ *        model). Weights among them are the weights given twice, refused with their own message.
  */
 using state_feedback_options = option_set<
     kind::InputDelay,
     kind::OutputDelay,
-    kind::IntegralAction,
-    kind::TrackedOutputs,
-    kind::Disturbance,
+    one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
     kind::MeasuredDisturbance,
-    kind::KalmanNoise,
-    kind::ObserverPoles,
-    kind::ObserverGain,
+    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
     kind::InputLimits,
     kind::InputRateLimits,
     kind::DisturbanceLimits,
@@ -223,21 +220,20 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Weights&                           weights,
     const Opts&... opts
 ) {
-    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: one TrackedOutputs, none beside a disturbance model, at most NU held
+    check_held_outputs<NU, NY, integrator_count<Opts...>(), Opts...>(); // the target's: at most NU held
     constexpr bool kWeightsTwice = (GainSpec<Opts> || ...);
     static_assert(
         !kWeightsTwice,
         "The weights given twice: LQRWeights{...}, Poles{...} or Gain{.K = ...} is the one argument after the plant (and Ts), state_feedback(plant, [Ts,] weights, opts...)."
     );
     if constexpr (!kWeightsTwice) {
-        state_feedback_options::check<Opts...>(); // the rest, once the weights are refused with their own message
+        state_feedback_options::check<Opts...>(); // the rest, once the weights are refused with their own message: one filter, r held one way
     }
-    check_one_filter<Opts...>();
     constexpr bool   kFilter = (FilterSpec<Opts> || ...);
-    constexpr bool   kIntegralAlone = check_integral_alone<Opts...>();       // the target's: no disturbance model or TrackedOutputs beside an IntegralAction
+    constexpr bool   kApart = state_feedback_options::apart<Opts...>;        // one filter, r held one way: the option set's check says which two
     constexpr bool   kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_filtered<kFilter, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
-    constexpr bool   kOptionsFit = kModelFits && kIntegralAlone;
+    constexpr bool   kOptionsFit = kModelFits && kApart;
     constexpr size_t NI = integrator_count<Opts...>();
     using FilterOption = option_t<kind::ObserverGain, option_t<kind::ObserverPoles, Unset, Opts...>, Opts...>;
     constexpr bool kGainCount = gain_spec_sized<Weights, NX, NU, NI, Opts...>;              // Poles' count, a Gain's size

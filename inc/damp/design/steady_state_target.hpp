@@ -136,10 +136,6 @@ template<typename Spec>
     }
 }
 
-/** @brief Whether a design's options name its held outputs in one place: no TrackedOutputs beside a disturbance model, whose .outputs are the held ones. */
-template<typename... Opts>
-inline constexpr bool held_in_one_place = (option_count<kind::TrackedOutputs, Opts...> == 0) || !(DisturbanceModel<Opts> || ...);
-
 /** @brief The controlled outputs of a target under @p Spec on NY outputs: those it lists, else every output. */
 template<typename Spec, size_t NY>
 inline constexpr size_t target_outputs = (outputs_listed<Spec> == 0) ? NY : outputs_listed<Spec>;
@@ -176,9 +172,9 @@ consteval size_t held_count() {
 
 /**
  * @brief The compile-time check of the outputs a design's target holds, the same in every design
- *        with one (design::state_feedback, design::mpc, design::steady_state_target): no
- *        TrackedOutputs beside a disturbance model, and at most NU outputs held. One TrackedOutputs
- *        at most is the design's option set's check.
+ *        with one (design::state_feedback, design::mpc, design::steady_state_target): at most NU
+ *        outputs held. One TrackedOutputs at most, and none beside a disturbance model or an
+ *        IntegralAction, is the design's option set's check (one_of).
  *
  * A steady state holds at most one output per input: with more, none holds them all, and the
  * nearest one in least squares holds none of them, so a design that asks for more does not
@@ -188,11 +184,6 @@ consteval size_t held_count() {
  */
 template<size_t NU, size_t NY, size_t NI, typename... Opts>
 constexpr void check_held_outputs() {
-    static_assert(
-        held_in_one_place<Opts...>,
-        "A disturbance model holds the outputs it lists at r: give them as its .outputs, InputDisturbance{{i, ...}} or "
-        "CustomDisturbance{.Bd = ..., .outputs = {i, ...}}, not as TrackedOutputs."
-    );
     static_assert(
         held_count<NU, NY, NI, Opts...>() <= NU,
         "No steady state holds more outputs than the plant has inputs: list the ones the target holds, at most one per input, "
@@ -222,39 +213,19 @@ template<typename Spec, typename Held>
 }
 
 /**
- * @brief The compile-time check of an IntegralAction among a design's options, the same in
- *        design::state_feedback and design::steady_state_target: its integrators hold r, so
- *        neither a disturbance model nor a TrackedOutputs goes beside it.
- * @return Whether the options pass
- */
-template<typename... Opts>
-consteval bool check_integral_alone() {
-    constexpr bool kIntegral = option_count<kind::IntegralAction, Opts...> > 0;
-    constexpr bool kDisturbance = option_count<kind::Disturbance, Opts...> > 0;
-    constexpr bool kTracked = option_count<kind::TrackedOutputs, Opts...> > 0;
-    static_assert(!(kIntegral && kDisturbance), "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
-    static_assert(!(kIntegral && kTracked), "Integral action already holds r: TrackedOutputs is for a law without it (LQR, LQG).");
-    return !(kIntegral && (kDisturbance || kTracked));
-}
-
-/**
  * @brief The options steady_state_target takes: every option of design::state_feedback and
- *        design::mpc, so a law's pack fits its target. The model features (a disturbance model,
- *        TrackedOutputs, MeasuredDisturbance, the delays) make the target, and so does an
- *        IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a measured d;
- *        the rest (a filter spec, the limits, DemandLimit, Handover, InnovationRecord, an MPC's
- *        terminal option and QP budget) leave it as it is and are ignored.
+ *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
+ *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
+ *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
+ *        measured d; the rest (a filter spec, the limits, DemandLimit, Handover, InnovationRecord,
+ *        an MPC's terminal option and QP budget) leave it as it is and are ignored.
  */
 using steady_state_target_options = option_set<
     kind::InputDelay,
     kind::OutputDelay,
-    kind::IntegralAction,
-    kind::TrackedOutputs,
-    kind::Disturbance,
+    one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
     kind::MeasuredDisturbance,
-    kind::KalmanNoise,
-    kind::ObserverPoles,
-    kind::ObserverGain,
+    one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>,
     kind::InputLimits,
     kind::InputRateLimits,
     kind::DisturbanceLimits,
@@ -508,7 +479,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     steady_state_target_options::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed (0: every output)
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && check_integral_alone<Opts...>();
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_options::apart<Opts...>;
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
@@ -559,7 +530,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *
  * It takes every option design::state_feedback and design::mpc take, so a law's option pack fits
  * its target unchanged and gives the target the law holds. The options that do not move the
- * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles, ObserverGain), the
+ * target are accepted and ignored: a filter spec (KalmanNoise, ObserverPoles or ObserverGain), the
  * limits (InputLimits, InputRateLimits, OutputLimits, StateLimits, DisturbanceLimits, DemandLimit), a Handover, an
  * InnovationRecord, an MPC's terminal option and its QPIterations. A limit does not bound the target: the law clamps
  * its command, or its QP its plan, about the target. A disturbance model needs no filter here; a
@@ -572,7 +543,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * or a non-finite entry of the plant, B_d or C_d, or of a MeasuredDisturbance's B_d; and with
  * invalid_sample_time for a continuous plant on this form. An option of
  * a kind given twice, a TrackedOutputs beside a disturbance model, an IntegralAction beside
- * either, more held outputs than inputs, or a delay on this form does not compile, as in
+ * either, two filter specs, more held outputs than inputs, or a delay on this form does not compile, as in
  * design::state_feedback and design::mpc.
  *
  * @code

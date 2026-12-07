@@ -188,6 +188,8 @@ TEST_SUITE("Design options by type") {
         static_assert(!TargetSet::unique<design::InputDisturbance<>, design::NoDisturbance>);                                       // two disturbance models
         static_assert(TargetSet::known<Noise, design::InputDisturbance<>> && TargetSet::unique<Noise, design::InputDisturbance<>>); // the target takes the noise and ignores it
         static_assert(!TargetSet::unique<Noise, Noise>);
+        static_assert(TargetSet::unique<Noise, design::ObserverPoles<2>> && !TargetSet::apart<Noise, design::ObserverPoles<2>>); // one filter, as the law's
+        static_assert(TargetSet::apart<Noise, design::InputDisturbance<>, InputDelay<>> && !TargetSet::apart<design::IntegralAction<double>, design::InputDisturbance<>>);
         //! The sampled target and kalman take the delay and the disturbance among their options, as every sampled design does.
         static_assert(TargetSet::known<InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<InputDelay<>, InputDelay<2>>);
         static_assert(design::detail::check_filter_options<design::InputDisturbance<>, InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
