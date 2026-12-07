@@ -193,7 +193,7 @@ template<size_t N, typename T>
 }
 
 /**
- * @brief Start a filter's factor from @p P0: @p S its factor and true when P₀ is a covariance;
+ * @brief Start a filter's factor from `P0`: @p S its factor and true when P₀ is a covariance;
  *        otherwise S the identity and false at run time, refused under constant evaluation
  *
  * What ExtendedKalmanFilter and UnscentedKalmanFilter do at construction and in reset(x0, P0).
@@ -429,7 +429,7 @@ inline constexpr auto nonzero_columns_from = [] {
     return out;
 }();
 
-/** @brief Row @p R of @p F times column @p J of the lower-triangular @p S: a term for each nonzero of the row at or below the diagonal of that column, and nothing else. */
+/** @brief Row @p R of @p F times column @p J of the lower-triangular `S`: a term for each nonzero of the row at or below the diagonal of that column, and nothing else. */
 template<size_t R, size_t J, const auto& P, size_t N, typename T, size_t... I>
 [[nodiscard]] constexpr T pattern_row_times_factor_column(const PatternMatrix<P, T>& F, const Matrix<N, N, T>& S, damp::index_sequence<I...> /*nonzeros*/) {
     if constexpr (sizeof...(I) == 0) {
@@ -450,7 +450,7 @@ template<size_t R, size_t J, const auto& P, size_t N, typename T>
 // The pattern products below fold over the pattern in function templates whose parameters are the
 // data, not in lambdas (pattern_matrix.hpp): none reads a closure's captures through a pointer.
 
-/** @brief Column @p J of A S into S, its rows @p I: the column computed whole first, since every row reads it. */
+/** @brief Column @p J of A S into S, its rows `I`: the column computed whole first, since every row reads it. */
 template<size_t J, const auto& P, size_t N, typename T, size_t... I>
 constexpr void times_factor_column_in_place(const PatternMatrix<P, T>& A, Matrix<N, N, T>& S, damp::index_sequence<I...> /*rows*/) {
     T column[N]; // written before it is read
@@ -584,7 +584,7 @@ struct ReadingNoiseScale {
     size_t             perfect_end{0}; ///< One past the last perfect row: every row from it on has noise of its own
 };
 
-/** @brief One past the last zero on the diagonal of a noise factor @p L: ReadingNoiseScale::perfect_end. */
+/** @brief One past the last zero on the diagonal of a noise factor `L`: ReadingNoiseScale::perfect_end. */
 template<size_t NY, typename T>
 [[nodiscard]] constexpr size_t perfect_rows_end(const Matrix<NY, NY, T>& L) {
     size_t end = 0;

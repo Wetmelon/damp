@@ -143,7 +143,7 @@ inline void fence_in_register(S& v) {
 template<typename V>
 class EstimateFence {
 public:
-    /** @brief Fence @p xhat: from here to the guard's end the update reads and corrects estimate() alone. */
+    /** @brief Fence `xhat`: from here to the guard's end the update reads and corrects estimate() alone. */
     constexpr explicit EstimateFence(V& xhat) : xhat_(&xhat) {
         if (damp::is_constant_evaluated()) {
             return;

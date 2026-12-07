@@ -252,7 +252,7 @@ constexpr void pattern_set_entry(PatternMatrix<P, T>& F, T v) {
     }
 }
 
-/** @brief Row @p I of @p block into @p F at (@p R0, @p C0), its entries @p J: pattern_set_entry each. */
+/** @brief Row @p I of @p block into @p F at (@p R0, @p C0), its entries `J`: pattern_set_entry each. */
 template<size_t R0, size_t C0, size_t I, const auto& P, typename T, size_t BR, size_t BC, size_t... J>
 constexpr void pattern_set_block_row(PatternMatrix<P, T>& F, const Matrix<BR, BC, T>& block, damp::index_sequence<J...> /*columns*/) {
     (pattern_set_entry<R0 + I, C0 + J>(F, block(I, J)), ...);
@@ -387,14 +387,14 @@ struct PatternMatrix {
         return m;
     }
 
-    /** @brief Write the runtime values of a block at (@p R0, @p C0) from @p block: entries the pattern knows are left out. */
+    /** @brief Write the runtime values of a block at (@p R0, @p C0) from `block`: entries the pattern knows are left out. */
     template<size_t R0, size_t C0, size_t BR, size_t BC>
     constexpr void set_block(const Matrix<BR, BC, T>& block) {
         static_assert(R0 + BR <= NR && C0 + BC <= NC, "The block does not fit inside the pattern.");
         detail::pattern_set_block<R0, C0>(*this, block, damp::make_index_sequence<BR>{});
     }
 
-    /** @brief Entry (@p R, @p C) times @p v: no multiply for a one, and 0 for a zero. */
+    /** @brief Entry (@p R, @p C) times `v`: no multiply for a one, and 0 for a zero. */
     template<size_t R, size_t C>
     [[nodiscard]] constexpr T times(T v) const {
         static_assert(R < NR && C < NC, "That entry is outside the pattern.");
@@ -481,7 +481,7 @@ constexpr void quadratic_form_in_place(const PatternMatrix<P, T>& F, Matrix<N, N
 
 namespace detail {
 
-/** @brief The sparsity pattern of a constant matrix @p M: its exact zeros and ones, and every other entry a value. */
+/** @brief The sparsity pattern of a constant matrix `M`: its exact zeros and ones, and every other entry a value. */
 template<const auto& M>
 inline constexpr auto pattern_of = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;

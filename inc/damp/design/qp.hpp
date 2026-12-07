@@ -187,10 +187,6 @@ struct [[nodiscard]] ActiveSetResult {
  * MaxIterations through last_status(), and the runtime applies or holds as it describes (damp::MPC,
  * damp::MHE). A budget of 0, not one active-set step, is refused with
  * DesignStatus::invalid_parameter.
- *
- * @par By design
- * - design::mhe (MHE): left out, the budget is 10·(NZ + NI), MHEResult's QP variables and rows:
- *   the window states, its StateLimits' rows and their slack.
  */
 struct QPIterations {
     using option_kind = kind::QPIterations; ///< Its kind of design option
@@ -648,10 +644,10 @@ struct HessianFactor {
  */
 template<size_t NV, typename T>
 struct IdentityFactor {
-    /** @brief I⁻¹·@p rhs: @p rhs */
+    /** @brief I⁻¹·`rhs`: @p rhs */
     [[nodiscard]] constexpr ColVec<NV, T> forward(const ColVec<NV, T>& rhs) const { return rhs; }
 
-    /** @brief I⁻ᵀ·@p rhs: @p rhs */
+    /** @brief I⁻ᵀ·`rhs`: @p rhs */
     [[nodiscard]] constexpr ColVec<NV, T> backward(const ColVec<NV, T>& rhs) const { return rhs; }
 };
 
@@ -2365,7 +2361,7 @@ template<size_t MaxNodes = 64, size_t NV, size_t NI, typename T>
 namespace detail {
 
 /**
- * @brief A runtime's solve of its QP on the policy @p solver: the active set where the policy hands
+ * @brief A runtime's solve of its QP on the policy `solver`: the active set where the policy hands
  *        one back (WarmStartActiveSetSolver::solve_active_set), else the policy's result with a
  *        multiplier per row. damp::MPC and damp::MHE read x, the status, the iterations and the
  *        objective, which both have.

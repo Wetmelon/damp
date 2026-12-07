@@ -155,7 +155,7 @@ struct LeadLagLimits {
  *        starts with, and T_s
  *
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
- * at T_s, which is @ref to_discrete_ss: the map of a product is the product of the maps.
+ * at T_s, which is `to_discrete_ss`: the map of a product is the product of the maps.
  *
  * @tparam T  Scalar
  * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
@@ -509,7 +509,7 @@ public:
         return u;
     }
 
-    /** @brief One tick on the reference @p r and the measurement @p y: step(r − y), so the law drops into a Cascade or any (r, y) consumer. */
+    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y), so the law drops into a Cascade or any (r, y) consumer. */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**
@@ -625,7 +625,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
 private:
-    /** @brief The sections before the last, one tick on @p e: the last section's input. */
+    /** @brief The sections before the last, one tick on `e`: the last section's input. */
     [[nodiscard]] constexpr T into_last(T e) {
         T v = e;
         for (size_t i = 0; i + 1 < NS; ++i) {

@@ -127,7 +127,7 @@ struct [[nodiscard]] STSMCResult {
 
 namespace detail {
 
-/** @brief The gains deployed at @p Ts with the InputLimits and InputRateLimits among @p opts: refused as design::stsmc documents. */
+/** @brief The gains deployed at @p Ts with the InputLimits and InputRateLimits among `opts`: refused as design::stsmc documents. */
 template<typename T, typename... Opts>
 [[nodiscard]] constexpr STSMCResult<T> stsmc_deployed(const STSMCGains<T>& gains, T Ts, const Opts&... opts) {
     check_siso_options<stsmc_options, Opts...>();

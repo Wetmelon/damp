@@ -127,11 +127,11 @@ struct HeldGains {
  * | steady-state target for r, under the disturbance model if there is one (SteadyStateTarget) | NZ | 0 |
  * | input delay states: the inputs applied over the last NID periods, held by the law (a measured state) | NID | 0 |
  * | a measured disturbance d: the target under it, and the filter's known input after u | NMD | 0 |
- * | limits on the command and on the integrators | @ref limits and @ref set_limits: input, integral | unbounded |
- * | a limit on the command's rate, per second (InputRateLimits) | NDU, then @ref limits and @ref set_limits: input_rate | 0: none |
+ * | limits on the command and on the integrators | @ref limits and `set_limits`: input, integral | unbounded |
+ * | a limit on the command's rate, per second (InputRateLimits) | NDU, then @ref limits and `set_limits`: input_rate | 0: none |
  * | back-calculation for the integrators against a clamp | @ref tracking_time (the design's; a redesign's through set_gains) | 0: conditional integration |
- * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and @ref set_limits: disturbance | unbounded |
- * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and @ref set_limits: demand | off |
+ * | a limit on the disturbance estimate d̂ (ND > 0) | @ref limits and `set_limits`: disturbance | unbounded |
+ * | a limit on what the outer terms ask of one state (DemandLimit) | @ref limits and `set_limits`: demand | off |
  * | a fade of the mismatch after a @ref track (design::Handover) | HO | false: the first step is the law's own command |
  *
  * One tick is @ref step(): @ref predict (the time update with the input @ref back_calculate
@@ -975,7 +975,7 @@ private:
         }
     }
 
-    /** @brief control's law at the state @p x: law_x(), or on a measured state with no delay states the reading step() passes straight through. */
+    /** @brief control's law at the state `x`: law_x(), or on a measured state with no delay states the reading step() passes straight through. */
     template<typename X>
     [[nodiscard]] constexpr ColVec<NU, T> control_at(const X& x, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(NMD == 0)
@@ -1392,7 +1392,7 @@ private:
     }
 
     /**
-     * @brief winds_up's term of input @p J: none where K holds no gain from integrator @p I to it;
+     * @brief winds_up's term of input `J`: none where K holds no gain from integrator @p I to it;
      *        else whether the push −K(J, i)·eᵢ is up where the applied input is below the command
      *        asked (a clamp cut it from above) or down where it is above
      */

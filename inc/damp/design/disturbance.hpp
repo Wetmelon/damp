@@ -48,7 +48,7 @@ struct NoDisturbance {
 
 namespace detail {
 
-/** @brief The shape of a disturbance model's walk given as @p W: none for anything else. */
+/** @brief The shape of a disturbance model's walk given as `W`: none for anything else. */
 template<typename W>
 struct walk_shape {};
 
@@ -420,7 +420,7 @@ template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
 
 /**
  * @brief Where a disturbance d held over the period enters the model a design is on, d entering
- *        the plant's states through @p Bd and the readings through @p Cd: B_d ZOH'd with a
+ *        the plant's states through @p Bd and the readings through `Cd`: B_d ZOH'd with a
  *        continuous plant at @p Ts, per step on a discrete one (@p D plant), on the plant's
  *        states; none on an input's delay states; and on a late reading's delay states what the
  *        plant moved under d and what C_d read of it when the reading was taken.
@@ -625,7 +625,7 @@ consteval bool check_walk() {
  * @brief The compile-time check of the disturbance model among @p Opts, the same in every design:
  *        none, or one on the plant of NX states and NY outputs in T (DisturbanceModelFor), a
  *        PlantDisturbance on a plant that names its G and H (NW > 0 columns of each), and its walk
- *        (check_walk): given where a Kalman filter reads it (@p ReadsWalk: a KalmanNoise among
+ *        (check_walk): given where a Kalman filter reads it (`ReadsWalk`: a KalmanNoise among
  *        design::state_feedback's or design::mpc's options, design::kalman, design::mhe), and
  *        sized wherever it is given. A plant that names no G has its noise read on every state
  *        (G = I) by a filter's design and none at all by steady_state_target's, so the channel would
@@ -743,7 +743,7 @@ inline constexpr bool held_on_late_readings = DisturbanceModel<Spec> && !instanc
 
 /**
  * @brief A disturbance's channels @p ch (disturbance_channels) on the filter's model with the
- *        delays @p delay: on readings that arrive late, the held_channel of its continuous B_d and
+ *        delays `delay`: on readings that arrive late, the held_channel of its continuous B_d and
  *        its C_d, d reaching each reading as it was when the reading was taken. Without an
  *        OutputDelay, and for an InputDisturbance, @p ch itself.
  *

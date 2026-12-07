@@ -27,7 +27,7 @@ namespace damp::design::detail {
 
 /**
  * @brief The compile-time check of a one-input law's options against the ones its design takes,
- *        @p Options: of its kinds, one of each, and an InputLimits or an InputRateLimits with one
+ *        `Options`: of its kinds, one of each, and an InputLimits or an InputRateLimits with one
  *        entry at each end
  *
  * An option of another kind, a second one of a kind or a limit on two inputs does not compile,

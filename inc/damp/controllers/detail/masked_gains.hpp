@@ -107,7 +107,7 @@ template<const auto& Mask>
 inline constexpr size_t mask_count = Mask.count();
 
 /**
- * @brief The index map of @p Mask: its held entries numbered by row, then by column, the order a
+ * @brief The index map of `Mask`: its held entries numbered by row, then by column, the order a
  *        store keeps their values in
  *
  * Row r's slots are row_begin[r] … row_begin[r + 1] − 1, in column order; col[k] is the column of
@@ -203,7 +203,7 @@ template<size_t K, size_t R, size_t C, typename T>
 }
 
 /**
- * @brief Entry @p C of @p x: x[C] of a vector, or x.at<C>() of a reader that forms the entry from
+ * @brief Entry @p C of `x`: x[C] of a vector, or x.at<C>() of a reader that forms the entry from
  *        the pieces it reads (a law's deviation from its reference, StateFeedbackCore's), so a masked
  *        product reads a vector that is never built
  */
@@ -217,7 +217,7 @@ template<size_t C, typename X>
 }
 
 /**
- * @brief The terms of held entries @p Begin + I of @p v, each times its column's entry of @p x:
+ * @brief The terms of held entries @p Begin + I of @p v, each times its column's entry of `x`:
  *        their sum in column order, with no initial zero (0 for none)
  *
  * A fold over the mask in a function whose parameters are the data, so no product reads a
@@ -290,7 +290,7 @@ template<const auto& Mask, size_t R, size_t NCol, typename Values, size_t N, typ
     return masked_terms<Mask, mask_layout<Mask>.row_begin[R]>(v, x, damp::make_index_sequence<mask_row_leading<Mask, R, NCol>>{});
 }
 
-/** @brief Rows @p R of the masked product over the first @p NCol columns, into @p out: one masked_row_times each. */
+/** @brief Rows @p R of the masked product over the first @p NCol columns, into `out`: one masked_row_times each. */
 template<const auto& Mask, size_t NCol, typename Values, size_t NOut, size_t N, typename T, size_t... R>
 constexpr void masked_rows(ColVec<NOut, T>& out, const Values& v, const ColVec<N, T>& x, damp::index_sequence<R...> /*rows*/) {
     ((out[R] = masked_row_times<Mask, R, NCol>(v, x)), ...);
@@ -362,7 +362,7 @@ struct MaskedMatrix {
     constexpr MaskedMatrix() = default;
 
     /**
-     * @brief From @p m: its held entries. An entry of @p m off the mask has no place: one that is
+     * @brief From `m`: its held entries. An entry of @p m off the mask has no place: one that is
      *        not 0 does not compile when constant-evaluated, and is left out at run time (check
      *        fits() first, as set_gains does).
      */
@@ -468,7 +468,7 @@ template<size_t R, const auto& Cols, size_t NR, size_t NC, typename T, typename 
     return slot_terms<full_mask<NR, NC>, row_slots<full_mask<NR, NC>, Cols, R>, T>(m, x, damp::make_index_sequence<row_slots<full_mask<NR, NC>, Cols, R>.count>{});
 }
 
-/** @brief Rows @p R of a gain store times @p x, into @p out: store_row_times over every column, one each. */
+/** @brief Rows @p R of a gain store times @p x, into `out`: store_row_times over every column, one each. */
 template<size_t NC, typename S, size_t NOut, typename T, typename X, size_t... R>
 constexpr void store_rows_times(ColVec<NOut, T>& out, const S& m, const X& x, damp::index_sequence<R...> /*rows*/) {
     ((out[R] = store_row_times<R, every_column<NC>>(m, x)), ...);
@@ -530,11 +530,11 @@ inline constexpr auto nonzero_values = [] {
     return out;
 }();
 
-/** @brief Law<kRes, T>::Tunable's store of the design's matrix @p M: its nonzero entries, as members. */
+/** @brief Law<kRes, T>::Tunable's store of the design's matrix `M`: its nonzero entries, as members. */
 template<const auto& M>
 using MaskedOf = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type>;
 
-/** @brief Law<kRes, T>'s store of the design's matrix @p M: its nonzero entries, as constants of the type. */
+/** @brief Law<kRes, T>'s store of the design's matrix `M`: its nonzero entries, as constants of the type. */
 template<const auto& M>
 using ConstantMasked = MaskedMatrix<nonzero_mask<M>, typename damp::remove_cvref_t<decltype(M)>::value_type, ConstantMaskValues<nonzero_values<M>>>;
 
@@ -558,7 +558,7 @@ template<const auto& Mask, typename T, typename Values>
     return m.to_matrix();
 }
 
-/** @brief Whether @p m can be stored in the store @p S: every entry finite, and on a masked store every entry off its mask exactly 0. */
+/** @brief Whether @p m can be stored in the store `S`: every entry finite, and on a masked store every entry off its mask exactly 0. */
 template<typename S, size_t R, size_t C, typename T>
 [[nodiscard]] constexpr bool store_admits(const Matrix<R, C, T>& m) {
     if constexpr (is_masked_matrix<S>) {

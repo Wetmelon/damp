@@ -470,7 +470,7 @@ template<typename T, typename... Opts>
     return out;
 }
 
-/** @brief The QP budget among @p opts: QPIterations::budget, else 10·(NZ + NI), the window QP's variables and rows. */
+/** @brief The QP budget among `opts`: QPIterations::budget, else 10·(NZ + NI), the window QP's variables and rows. */
 template<typename Result, typename... Opts>
 [[nodiscard]] constexpr size_t mhe_budget_of(const Opts&... opts) {
     return option<kind::QPIterations>(QPIterations{10 * (Result::NZ + Result::NI)}, opts...).budget;
@@ -624,7 +624,7 @@ constexpr void mhe_rows(Result& art) {
 }
 
 /**
- * @brief The window QP of @p art on the window's model @p w: its weights, the arrival filter, the
+ * @brief The window QP of @p art on the window's model `w`: its weights, the arrival filter, the
  *        gradient maps, the factors a RecursiveArrival runs on, and the rows on the listed states
  *        and on d̂.
  */
@@ -1579,7 +1579,7 @@ private:
         return true;
     }
 
-    /** @brief H's first diagonal block with the arrival weight @p Ma: H_first + Ma. */
+    /** @brief H's first diagonal block with the arrival weight `Ma`: H_first + Ma. */
     constexpr void first_block(const Matrix<NXW, NXW, T>& Ma) { art.H.template block<NXW, NXW>(0, 0) = art.H_first + Ma; }
 
     /**
@@ -1683,7 +1683,7 @@ MHE(const design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD, NM, ND, HID>&) -> 
 
 namespace detail {
 
-/** @brief The runtime a design result runs as, in the scalar @p T: none for other results. */
+/** @brief The runtime a design result runs as, in the scalar `T`: none for other results. */
 template<typename R, typename T>
 struct mhe_runtime {};
 

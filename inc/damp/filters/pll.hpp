@@ -84,7 +84,7 @@ struct [[nodiscard]] PLLResult {
 namespace detail {
 
 /**
- * @brief The loop filter's gains of @p spec: Kp = 2ζω_n/(2π), Kᵢ = ω_n²/(2π) per unit phase error,
+ * @brief The loop filter's gains of `spec`: Kp = 2ζω_n/(2π), Kᵢ = ω_n²/(2π) per unit phase error,
  *        and the tracking time T_t = Tᵢ = Kp/Kᵢ that back-calculates it off a clamp; nullopt for an
  *        ω_n or ζ that is not finite and positive
  */
@@ -379,7 +379,7 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(T input, T Ts) {
         // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
@@ -487,7 +487,7 @@ struct ThreePhasePLL : detail::PllLoop<T> {
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(const damp::ColVec<3, T>& abc, T Ts) {
         // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
@@ -642,7 +642,7 @@ public:
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
         // Per-axis quadrature signal generation at the current frequency estimate.

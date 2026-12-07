@@ -23,7 +23,7 @@ namespace damp {
 /**
  * @brief Exact step of continuous first-order LPF ẏ = −ω_c (y − u)
  *
- * With @p u held over @p h: @f$ y(h) = u + (y_0 - u)\,e^{-\omega_c h} @f$.
+ * With @p u held over `h`: @f$ y(h) = u + (y_0 - u)\,e^{-\omega_c h} @f$.
  * Use on event-driven SILs (PWM edges) where sample time is irregular.
  *
  * @param y       Filter state at segment start

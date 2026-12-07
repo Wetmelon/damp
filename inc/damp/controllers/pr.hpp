@@ -268,7 +268,7 @@ struct [[nodiscard]] PRResult {
         return PRResult<U, NH>{gains.template as<U>(), harmonics, limits.template as<U>(), static_cast<U>(Ts), success, status};
     }
 
-    /** @brief The continuous law of resonator @p i: its harmonic's resonant term, and Kp on the first. */
+    /** @brief The continuous law of resonator `i`: its harmonic's resonant term, and Kp on the first. */
     [[nodiscard]] constexpr PRGains<T> resonator(size_t i) const {
         PRGains<T> g = gains.harmonic(harmonics[i]);
         g.Kp = (i == 0) ? gains.Kp : T{0};
@@ -337,7 +337,7 @@ using pr_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::An
 template<typename... Opts>
 inline constexpr size_t pr_resonators = (option_count<kind::Harmonics, Opts...> > 0) ? listed_by<kind::Harmonics, Opts...> : size_t{1};
 
-/** @brief The harmonic orders among @p opts: a Harmonics' list, else the fundamental alone. */
+/** @brief The harmonic orders among `opts`: a Harmonics' list, else the fundamental alone. */
 template<size_t NH, typename... Opts>
 [[nodiscard]] constexpr damp::array<size_t, NH> pr_harmonics_of(const Opts&... opts) {
     damp::array<size_t, NH> out{};
@@ -592,7 +592,7 @@ public:
         return out;
     }
 
-    /** @brief One tick on the reference @p r and the measurement @p y: step(r − y). */
+    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y). */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**

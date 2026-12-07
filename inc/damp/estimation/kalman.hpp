@@ -294,7 +294,7 @@ struct InnovationRecord {
  *
  * The result of design::observer, of design::kalman (its alias for a KalmanNoise), and the filter
  * half of a design::state_feedback or design::mpc with a filter, under MATLAB®'s names. The kind of
- * the gain spec it was designed from is part of the type, @p Spec: kind::KalmanNoise for the
+ * the gain spec it was designed from is part of the type, `Spec`: kind::KalmanNoise for the
  * steady-state Kalman gain (KalmanResult), kind::ObserverPoles for a gain placed at error poles,
  * kind::ObserverGain for a gain given. Every kind holds the model, M, L, e and innovation_record;
  * the Kalman kind also holds Q, R and P.
@@ -356,7 +356,7 @@ struct [[nodiscard]] ObserverResult {
         return true;
     }
 
-    /** @brief The same design in the scalar @p U: `res.as<float>()` for the embedded runtime. */
+    /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr as_t<U> as() const {
         as_t<U> out{
@@ -386,7 +386,7 @@ using KalmanResult = ObserverResult<NX, NU, NY, T, NW, NV, ND, kind::KalmanNoise
 
 namespace detail {
 
-/** @brief The error poles of a filter on @p sys with the innovation gain @p M: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
+/** @brief The error poles of a filter on @p sys with the innovation gain `M`: eig((I − M C) A) = eig(Aᵀ − (C A)ᵀ Mᵀ); zero when the eigenvalues do not converge. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr damp::array<damp::complex<T>, NX> filter_error_poles(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Matrix<NX, NY, T>& M) {
     return stability::closed_loop_poles(Matrix<NX, NX, T>(sys.A.transpose()), Matrix<NX, NY, T>(Matrix<NY, NX, T>(sys.C * sys.A).transpose()), Matrix<NY, NX, T>(M.transpose()));

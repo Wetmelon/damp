@@ -62,7 +62,7 @@ namespace detail {
 
 /**
  * @brief The integrators of an IntegralAction as the design reads them, on a plant of NY outputs in
- *        its scalar @p T: Ci of the outputs it lists (every one, in order, when it lists none), its
+ *        its scalar `T`: Ci of the outputs it lists (every one, in order, when it lists none), its
  *        cost and tracking time; nullopt for an output out of range or listed twice. A list left
  *        out with NI ≠ NY, or one whose length is not NI, does not compile.
  */
@@ -207,7 +207,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief design::state_feedback in the plant's own domain (@p D plant) or at @p Ts: the LQ
+ * @brief design::state_feedback in the plant's own domain (@p D plant) or at `Ts`: the LQ
  *        gain of @p lq (@p weights LQRWeights), placed at Poles or given as a Gain, on the
  *        measured state, or on a filter's estimate with a KalmanNoise, ObserverPoles or an
  *        ObserverGain among @p opts.

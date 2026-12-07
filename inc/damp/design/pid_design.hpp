@@ -271,7 +271,7 @@ namespace detail {
  */
 using pid_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::DerivativeFilter, kind::SetpointWeights, kind::AntiWindup>;
 
-/** @brief A PID design's options as it reads them, in its scalar @p T: left out, their defaults. */
+/** @brief A PID design's options as it reads them, in its scalar `T`: left out, their defaults. */
 template<typename T>
 struct PIDOptions {
     PIDLimits<T> limits{};        ///< InputLimits, InputRateLimits and AntiWindup::limits
@@ -315,7 +315,7 @@ template<typename T, typename... Opts>
 /**
  * @brief The compile-time check of design::pid's options: their kinds, one of each, one input, no
  *        IntegralAction (check_siso_options names AntiWindup in its place), and no rule among them
- *        (@p kGains: the call took gains, Parallel or Standard, which take none)
+ *        (`kGains`: the call took gains, Parallel or Standard, which take none)
  */
 template<bool kGains, typename... Opts>
 consteval void check_pid_options() {
@@ -442,7 +442,7 @@ consteval bool pid_rule_fits() {
     }
 }
 
-/** @brief Whether the options @p Opts fit the rule @p Rule: refused at compile time with why when they do not. */
+/** @brief Whether the options @p Opts fit the rule `Rule`: refused at compile time with why when they do not. */
 template<typename Rule, typename... Opts>
 consteval bool pid_options_fit() {
     constexpr bool kFilter = option_count<kind::DerivativeFilter, Opts...> > 0;
@@ -551,7 +551,7 @@ template<typename T, size_t NW, size_t NV, size_t N, typename U>
 }
 
 /**
- * @brief A rule's gains deployed at @p Ts with the options @p o: the filter and weights they give,
+ * @brief A rule's gains deployed at @p Ts with the options `o`: the filter and weights they give,
  *        their tracking time and limits; the rule's status when it failed
  *
  * Refused with invalid_parameter for a gain that is not finite, or one whose per-tick coefficient

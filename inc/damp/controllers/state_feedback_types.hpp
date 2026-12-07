@@ -83,7 +83,7 @@ struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec
     using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer and the disturbance
 };
 
-/** @brief The runtime of a design's filter half (@p Filter: an ObserverResult or NoEstimator), in the scalar @p T. */
+/** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T. */
 template<typename Filter, typename T>
 using runtime_estimator_t = runtime_estimator<Filter, T>::type;
 
@@ -586,7 +586,7 @@ struct [[nodiscard]] StateFeedbackResult {
         return K.template block<NU, NI>(0, NXL).to_matrix();
     }
 
-    /** @brief The same design in the scalar @p U: `res.as<float>()` for the embedded runtime. */
+    /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
         using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO>;

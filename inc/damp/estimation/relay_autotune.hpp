@@ -231,7 +231,7 @@ struct [[nodiscard]] RelayTestResult {
 
 namespace detail {
 
-/** @brief Whether both relay levels u_bias + d⁺ and u_bias − d⁻ lie in @p box: a clipped level is not the d that Kᵤ = 4d/(πa) uses. */
+/** @brief Whether both relay levels u_bias + d⁺ and u_bias − d⁻ lie in `box`: a clipped level is not the d that Kᵤ = 4d/(πa) uses. */
 template<typename T>
 [[nodiscard]] constexpr bool relay_levels_fit(const design::RelayTestSpec<T>& relay, T bias, const Bounds<1, T>& box) {
     return box.valid() && box.lower(0) <= bias - relay.d_neg() && bias + relay.d_pos() <= box.upper(0);

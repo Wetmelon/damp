@@ -261,7 +261,7 @@ template<Domain D, size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_
 }
 
 /**
- * @brief The filter at @p placed on the model of @p sys with @p spec and @p delay: the
+ * @brief The filter at @p placed on the model of @p sys with @p spec and `delay`: the
  *        FixedGainObserver the Kalman design would run, its innovation gain M placed.
  *
  * The runtime's filter is the current estimator, x̂[k|k] = x̂[k|k−1] + M·(y − C·x̂[k|k−1] − D·u),
@@ -373,7 +373,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief The filter of the innovation gain @p M on the model of @p sys with @p spec and @p delay:
+ * @brief The filter of the innovation gain @p M on the model of @p sys with @p spec and `delay`:
  *        the FixedGainObserver the Kalman design would run, its gain given, checked as a design
  *        checks its own
  *

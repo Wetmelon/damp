@@ -191,7 +191,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - MrDocs reads a comment as Markdown, so:
   - a `]` followed by a space loses the space, even inside a code span (`[s] Back` becomes `[s]Back`, and `[u] (left` loses more): put units at the end (`Time constant [s]`), follow a `]` with punctuation, or write an indexed formula in `@f$…@f$`;
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
-  - code goes in backticks, each span on one line, with spaces around a `*` in it (`2*Ki` becomes emphasis);
+  - code goes in backticks, each span on one line, with spaces around a `*` in it (`2*Ki` becomes emphasis); a `*` before a non-ASCII subscript (`u*ₖ`) opens emphasis too: write `x^\star` in a body, words in a one-liner;
   - a colon right after `@c X`, `@p X` or `@ref X` is dropped: follow them with a comma or a period, or use backticks;
   - in the first paragraph under a `@par` heading or in a list item, the space before an inline `@f$` is dropped: start it with words, and keep the math later in it;
   - a line break inside `[…]` garbles it, and a backslash is dropped even in a code span (write MATLAB's `A \ L` as `mldivide(A, L)`).

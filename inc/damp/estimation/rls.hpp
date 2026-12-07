@@ -116,7 +116,7 @@ struct RlsLimits {
 namespace detail {
 
 /**
- * @brief λ = e^{−Ts/τ}, the weight an update at period @p Ts gives the past, for a memory @p memory:
+ * @brief λ = e^{−Ts/τ}, the weight an update at period @p Ts gives the past, for a memory `memory`:
  *        1 for an unbounded memory (max()/4 and above, as Bounds reads an end)
  */
 template<typename T>

@@ -42,12 +42,6 @@ namespace damp::design {
  * the order of states. A design refuses an index past the model's states or listed twice, an end
  * NaN or ±Inf or a lower end above its upper one (invalid_parameter), and a negative or non-finite
  * ECR (bad_weights).
- *
- * @par By design
- * - design::mhe (MHE): rows on every state of the estimation window: a level, a pressure or a state
- *   of charge the estimate must respect. Its slack penalty is 10⁵, MPCWeights::ecr_weight's
- *   default, against a window cost whose residuals are counted in standard deviations of their
- *   noise. set_limits moves them as MHELimits::state.
  */
 template<size_t NXC, typename T = double>
 struct StateLimits {

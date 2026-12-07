@@ -409,7 +409,7 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
 
 /**
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
- *        disturbance's channel on the model of @p sys with @p delay: target_design on a
+ *        disturbance's channel on the model of @p sys with `delay`: target_design on a
  *        disturbance model or a TrackedOutputs; a regulator's (NoDisturbance) the steady state
  *        under d that holds at 0 the outputs @p held selects, an LQI's integrated outputs Ci (NS >
  *        0), else every output (held_at_zero), or none without a measured d, the target x = 0,
@@ -468,7 +468,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 }
 
 /**
- * @brief steady_state_target on its options, on the model of @p sys with @p delay: held_target on
+ * @brief steady_state_target on its options, on the model of @p sys with `delay`: held_target on
  *        the outputs the laws hold (target_spec_of: the disturbance model's, else the
  *        TrackedOutputs', else a regulator's or an LQI's under a MeasuredDisturbance) and, after the disturbance model's
  *        columns, the MeasuredDisturbance's channel on that model (measured_channel), the target

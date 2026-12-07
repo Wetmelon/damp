@@ -494,7 +494,7 @@ namespace detail {
 
 /**
  * Mahony-style field-alignment error (measured × estimated, body frame) for a
- * body→world @p q: up from @p a_norm (unit specific force) and heading from
+ * body→world `q`: up from @p a_norm (unit specific force) and heading from
  * @p m_norm, whose world-frame reference is flattened to north = +Y. A zero
  * a_norm or m_norm drops its term.
  */

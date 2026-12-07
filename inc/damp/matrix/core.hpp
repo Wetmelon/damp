@@ -1336,7 +1336,7 @@ template<typename Result, typename A, typename B, typename Op>
 }
 
 /**
- * @brief op over the entries of @p a and @p b, elements @p T: of @p a's own type when it keeps it
+ * @brief op over the entries of @p a and @p b, elements `T`: of @p a's own type when it keeps it
  *        and @p MayKeep (a sum of two operands of one type, a negation, a scalar's operation), else
  *        a Matrix
  *
@@ -1608,7 +1608,7 @@ template<size_t R, size_t C, typename T, typename F>
 }
 
 /**
- * @brief Whether @p p holds for every entry of @p A: the matrix counterpart of std::all_of
+ * @brief Whether @p p holds for every entry of `A`: the matrix counterpart of std::all_of
  *
  * Row by row, stopping at the first entry that fails.
  * @code
@@ -1632,7 +1632,7 @@ template<size_t R, size_t C, typename T, typename P>
 }
 
 /**
- * @brief Whether @p p holds for some entry of @p A: the matrix counterpart of std::any_of
+ * @brief Whether @p p holds for some entry of `A`: the matrix counterpart of std::any_of
  *
  * Row by row, stopping at the first entry that passes.
  * @code

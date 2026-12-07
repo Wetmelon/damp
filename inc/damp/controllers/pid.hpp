@@ -118,7 +118,7 @@ template<typename T>
 }
 
 /**
- * @brief A PIDController's integral memory: its limits (where @p Limited: members, or with
+ * @brief A PIDController's integral memory: its limits (where `Limited`: members, or with
  *        @p Fixed the constants of the type a `constexpr` design's Law reads) and I
  *        (absent on a P or a PD)
  */
@@ -199,7 +199,7 @@ template<typename U>
     return (w == U{0}) ? PIDWeight::zero : PIDWeight::held;
 }
 
-/** @brief Whether the finite weight @p w fits the structure @p s: any value where it is held, else exactly the 1 or 0 it fixes. */
+/** @brief Whether the finite weight @p w fits the structure `s`: any value where it is held, else exactly the 1 or 0 it fixes. */
 template<typename T>
 [[nodiscard]] constexpr bool pid_weight_fits(PIDWeight s, T w) {
     return s == PIDWeight::held || (s == PIDWeight::one && w == T{1}) || (s == PIDWeight::zero && w == T{0});
@@ -216,7 +216,7 @@ template<PIDWeight W, typename T, typename Held>
     }
 }
 
-/** @brief w·r − y for the weight structure @p W: r − y at 1, −y at 0, the member @p w's product where it is held. */
+/** @brief w·r − y for the weight structure `W`: r − y at 1, −y at 0, the member @p w's product where it is held. */
 template<PIDWeight W, typename T, typename Held>
 [[nodiscard]] constexpr T pid_weighted(const Held& w, T r, T y) {
     if constexpr (W == PIDWeight::one) {
@@ -518,7 +518,7 @@ struct [[nodiscard]] PIDResult {
 namespace detail {
 
 /**
- * @brief The structure of the PID design @p r in the mode @p Mode: each term its gains leave out,
+ * @brief The structure of the PID design @p r in the mode `Mode`: each term its gains leave out,
  *        K_p = 0, a setpoint weight at an exact 1 or 0, T_f = 0, T_t = 0, left out; the D term's
  *        only with a derivative, the tracking time only with an integral, the others held
  *
@@ -544,7 +544,7 @@ template<PIDMode Mode, typename U>
 }
 
 /**
- * @brief Whether the gains @p g, in their domain, fit the structure @p S in the mode @p Mode: every
+ * @brief Whether the gains @p g, in their domain, fit the structure @p S in the mode `Mode`: every
  *        term it leaves out at the value it fixes (K_p = 0, b and c at their 1 or 0, T_f = 0 with
  *        a derivative, T_t = 0 with an integral)
  */
@@ -1096,7 +1096,7 @@ private:
         T b{T{0}}; ///< K_d/(dt + T_f): the gain on Δ(c·r − y)
     };
 
-    /** @brief The integral's increment per unit error over @p h: the stored Kᵢ·T_s at the fixed rate, Kᵢ·h at a measured one, 0 without an integral. */
+    /** @brief The integral's increment per unit error over `h`: the stored Kᵢ·T_s at the fixed rate, Kᵢ·h at a measured one, 0 without an integral. */
     [[nodiscard]] constexpr T ki_per(T h, bool fixed) const {
         if constexpr (kI) {
             return fixed ? k_.i.ki_ts : k_.i.Ki * h;
@@ -1118,7 +1118,7 @@ private:
         }
     }
 
-    /** @brief The derivative's pole and gain over @p dt: one reciprocal shared by both, none without a derivative; K_d/dt and no pole without a filter. */
+    /** @brief The derivative's pole and gain over `dt`: one reciprocal shared by both, none without a derivative; K_d/dt and no pole without a filter. */
     [[nodiscard]] constexpr Derivative derivative_at(T dt) const {
         if constexpr (kD) {
             if (k_.d.Kd != T{0}) {
@@ -1167,7 +1167,7 @@ private:
     }
 
     /**
-     * @brief One tick over a period @p h: integral increment @p ki_h per unit error, derivative
+     * @brief One tick over a period `h`: integral increment @p ki_h per unit error, derivative
      *        coefficients @p k, the move's box the one formed at T_s when @p Fixed, else formed at h
      */
     template<bool Fixed>
@@ -1277,7 +1277,7 @@ inline constexpr bool is_pid_result<design::PIDResult<U>> = true;
 template<const auto& Res>
 concept pid_design = is_pid_result<design_t<Res>>;
 
-/** @brief The narrowest mode that computes every term of @p g: no integral at Kᵢ = 0, no derivative at K_d = 0. */
+/** @brief The narrowest mode that computes every term of `g`: no integral at Kᵢ = 0, no derivative at K_d = 0. */
 template<typename U>
 [[nodiscard]] constexpr PIDMode narrowest_pid_mode(const design::PIDGains<U>& g) {
     const bool has_i = g.Ki != U{0};

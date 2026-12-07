@@ -243,7 +243,7 @@ namespace detail {
 }
 
 /**
- * @brief Index of the segment that holds @p t: the largest k < @p count with start(k) ≤ t,
+ * @brief Index of the segment that holds `t`: the largest k < @p count with start(k) ≤ t,
  *        or 0 when there is none.
  *
  * For non-decreasing segment starts this is the index the scan "advance k from 0 while

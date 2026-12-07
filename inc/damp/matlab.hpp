@@ -930,7 +930,7 @@ template<size_t NI, size_t NY, typename T>
     return list;
 }
 
-/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's @p res: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
+/** @brief MATLAB®'s bare gain [K, S, e] of design::state_feedback's `res`: no sample time, the gain @p discrete or not (lqgreg takes the filter's Ts). */
 template<size_t NX, size_t NU, typename T, size_t NY>
 [[nodiscard]] constexpr design::LQRResult<NX, NU, T> bare_gain(const design::StateFeedbackResult<NX, NU, T, 0, NY>& res, bool discrete) {
     return design::LQRResult<NX, NU, T>{.K = res.K, .S = res.S, .e = res.e, .success = res.success, .status = res.status, .Ts = T{0}, .discrete = discrete, .limits = res.limits};

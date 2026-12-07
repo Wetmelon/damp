@@ -92,7 +92,7 @@ struct [[nodiscard]] EncoderTrackerResult {
 namespace detail {
 
 /**
- * @brief Whether the loop at ω_bw is Schur stable with a reading every @p Ts: x = ω_bw·Ts below
+ * @brief Whether the loop at ω_bw is Schur stable with a reading every `Ts`: x = ω_bw·Ts below
  *        2√2 − 2 ≈ 0.83
  *
  * Predict, then update, every Ts: the error [e_p; e_ω] runs on [[1 − 2x, (1 − 2x)·Ts], [−x²/Ts,

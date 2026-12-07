@@ -522,7 +522,7 @@ inline constexpr size_t terminal_rows = [] {
 
 /**
  * @brief The limits among @p opts that the QP reads, as the design's set on the plant's NU inputs
- *        in its scalar @p T: the InputLimits (none: unbounded), the InputRateLimits (none: no move
+ *        in its scalar `T`: the InputLimits (none: unbounded), the InputRateLimits (none: no move
  *        rows), the OutputLimits (none: no bounded output) and the StateLimits (none: no bounded
  *        state).
  */
@@ -570,7 +570,7 @@ template<size_t NY, typename TQ>
 inline constexpr bool terminal_weight_fits<NY, TerminalWeight<TQ>> = is_unset<TQ> || SquareWeight<TQ, NY>;
 
 /**
- * @brief The terminal ingredient among @p opts in the scalar @p T: the DARE cost (DareCost, or
+ * @brief The terminal ingredient among @p opts in the scalar `T`: the DARE cost (DareCost, or
  *        none given), an InvariantSet and its margin, or a TerminalWeight and its weight on the
  *        NY outputs (@p Qy, the stage's, when it names none).
  */
@@ -592,7 +592,7 @@ template<size_t NY, typename T, typename... Opts>
     }
 }
 
-/** @brief The QP budget among @p opts: QPIterations::budget, or none for the design's default. */
+/** @brief The QP budget among `opts`: QPIterations::budget, or none for the design's default. */
 template<typename... Opts>
 [[nodiscard]] constexpr damp::optional<size_t> qp_budget_of(const Opts&... opts) {
     if constexpr (option_count<kind::QPIterations, Opts...> > 0) {
@@ -920,7 +920,7 @@ struct MpcStageCost {
  *        term N and R on the move
  *
  * The stage cost is ℓ(e, u′) + Δᵀ·R_Δu·Δ + (v + Δ)ᵀ·R_u·(v + Δ), the applied input being
- * u′ = v + Δ, with ℓ the output cost of @p stage: (C′e)ᵀQ_y(C′e) on a discrete plant, the integral
+ * u′ = v + Δ, with ℓ the output cost of `stage`: (C′e)ᵀQ_y(C′e) on a discrete plant, the integral
  * over the period on a continuous one. So Q = [Q_x N_xu; N_xuᵀ R_uu + R_u], N = [N_xu; R_uu + R_u],
  * R = R_uu + R_Δu + R_u.
  */
@@ -2011,7 +2011,7 @@ template<typename... S>
 }
 
 /**
- * @brief The continuous stage cost of a design from @p sys at @p Ts: the plant, its outputs and the
+ * @brief The continuous stage cost of a design from @p sys at `Ts`: the plant, its outputs and the
  *        disturbance's continuous channel @p Bd_c; off on a discrete plant (@p D plant).
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND>
@@ -3007,7 +3007,7 @@ public:
     }
 
     /**
-     * @brief Measurement update with @p y: the plant's outputs through the filter, or the plant
+     * @brief Measurement update with `y`: the plant's outputs through the filter, or the plant
      *        state itself without an estimator.
      */
     constexpr void update(const ColVec<NYM, T>& y) {
@@ -3065,7 +3065,7 @@ public:
 
     /**
      * @brief The control move about the planned trajectory (@p x_ref, @p u_ref), which adds to the
-     *        target for @p r: feedforward, as the LQ laws' control(r, x_ref, u_ref).
+     *        target for `r`: feedforward, as the LQ laws' control(r, x_ref, u_ref).
      *
      * The QP is posed about (x_t + x_ref, u_t + u_ref), each delay state at u_ref (on a filter,
      * the late readings' at 0, as the LQ laws pad them). The plan measures the state from that
@@ -3355,7 +3355,7 @@ private:
         }
     }
 
-    /** @brief The fallback clamp's box on Δu for the QP @p a: its limits' rate per second times its T_s, formed with the limits (none without an InputRateLimits). */
+    /** @brief The fallback clamp's box on Δu for the QP `a`: its limits' rate per second times its T_s, formed with the limits (none without an InputRateLimits). */
     [[nodiscard]] static constexpr InputMove move_of(const Artifacts& a) {
         if constexpr (NDU > 0) {
             return detail::move_box(a.constraints.limits.input_rate, a.Ts);
@@ -3470,7 +3470,7 @@ private:
         return t;
     }
 
-    /** @brief The steady state for @p r0 under the measured @p d: the target's, or x = 0, u = 0 for a regulator without a disturbance. */
+    /** @brief The steady state for @p r0 under the measured `d`: the target's, or x = 0, u = 0 for a regulator without a disturbance. */
     [[nodiscard]] constexpr TargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
         if constexpr (kTarget) {
             return target_.equilibrium(r0, d);
@@ -3964,7 +3964,7 @@ public:
         static_assert(Solver::refuse());
     }
 
-    /** @brief The measurement update with @p m: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
+    /** @brief The measurement update with `m`: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
     /** @brief The move at the state of the last update: u = u_prev + Δu₀, clamped to the u and Δu boxes. */
@@ -4191,7 +4191,7 @@ using OFMPC = MPC<NX, NU, NY, NP, NC, detail::mpc_estimator_traits<Estimator>::i
 namespace detail {
 
 /**
- * @brief The solver `MPC law{res}` runs a design's QP @p Artifacts on, in the scalar @p T: the
+ * @brief The solver `MPC law{res}` runs a design's QP @p Artifacts on, in the scalar `T`: the
  *        warm-started active set of its sizes. A member type, so the deduction through OFMPC's
  *        alias reads it as a non-deduced context and does not match it against Solver.
  */
@@ -4312,7 +4312,7 @@ MPC(const R&) -> MPC<
 
 namespace detail {
 
-/** @brief The runtime an MPC design runs as, in the scalar @p T: none for other results. */
+/** @brief The runtime an MPC design runs as, in the scalar `T`: none for other results. */
 template<typename R, typename T>
 struct mpc_runtime {};
 

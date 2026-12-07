@@ -79,7 +79,7 @@ template<size_t NX, size_t NU, typename T, typename Plant>
     };
 }
 
-/** @brief The entries of what @p F returns when called with @p Args: the rows of its column, 1 for a scalar. The simulate functions read NY off the output map and NU off the controller this way. */
+/** @brief The entries of what @p F returns when called with `Args`: the rows of its column, 1 for a scalar. The simulate functions read NY off the output map and NU off the controller this way. */
 template<typename F, typename... Args>
 consteval size_t result_rows() {
     using Y = std::remove_cvref_t<std::invoke_result_t<F&, const Args&...>>;

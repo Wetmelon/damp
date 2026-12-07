@@ -183,7 +183,7 @@ using delays_t = decltype(delays_of(damp::declval<const Opts&>()...));
 
 /**
  * @brief Whether the filter spec @p Spec fits the model of a filter on this plant with the
- *        options @p Opts: ObserverPoles list the plant's and the disturbance's poles, an
+ *        options `Opts`: ObserverPoles list the plant's and the disturbance's poles, an
  *        ObserverGain's M is one row per state of the model and one column per reading. A
  *        KalmanNoise is checked by its own size (noise_of), and the walk it reads by
  *        check_disturbance.
@@ -238,7 +238,7 @@ struct PoleList {
     }
 };
 
-/** @brief The poles design::observer takes as braces on this plant with the options @p Opts: the plant's states and the disturbance's, never deduced. */
+/** @brief The poles design::observer takes as braces on this plant with the options `Opts`: the plant's states and the disturbance's, never deduced. */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, typename... Opts>
 using poles_for = damp::type_identity_t<PoleList<NX + disturbance_states_in<NX, NU, NY, NW, Opts...>, T>>;
 
@@ -293,7 +293,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 
 /**
  * @brief The filter of a design on the model of @p sys with the disturbance model @p spec and the
- *        delays @p delay, from its gain spec @p filter: the Kalman filter of a KalmanNoise
+ *        delays @p delay, from its gain spec `filter`: the Kalman filter of a KalmanNoise
  *        (kalman_design), the filter placed at PlacedPoles (placed_filter_design) or given a
  *        GivenGain (given_filter_design), each the ObserverResult of its kind. design::observer's,
  *        design::state_feedback's and design::mpc's.
@@ -309,7 +309,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The kind of the gain spec @p Spec: kind::KalmanNoise for a noise, kind::ObserverPoles for poles, kind::ObserverGain for a gain. */
+/** @brief The kind of the gain spec `Spec`: kind::KalmanNoise for a noise, kind::ObserverPoles for poles, kind::ObserverGain for a gain. */
 template<typename Spec>
 using spec_kind_t = damp::conditional_t<
     OptionOf<Spec, kind::KalmanNoise>,
@@ -318,7 +318,7 @@ using spec_kind_t = damp::conditional_t<
 
 /**
  * @brief design::observer for a gain placed (PlacedPoles) or given (GivenGain) with its trailing
- *        options, in the plant's own domain (@p D plant) or at @p Ts: the filter on the Kalman
+ *        options, in the plant's own domain (@p D plant) or at `Ts`: the filter on the Kalman
  *        design's model (filter_design), then a measured disturbance's known inputs after u
  *        (measured_filter).
  */
@@ -352,7 +352,7 @@ consteval void check_spec_given() {
 
 /**
  * @brief design::observer with a gain spec spelled out (a KalmanNoise, ObserverPoles or an
- *        ObserverGain), in the plant's own domain (@p D plant) or at @p Ts: checked against the
+ *        ObserverGain), in the plant's own domain (@p D plant) or at `Ts`: checked against the
  *        model the options build, then designed as bare braces of the same spec would be.
  *        Anything else where the spec goes does not compile.
  */

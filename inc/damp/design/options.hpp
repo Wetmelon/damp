@@ -110,7 +110,7 @@ InitialEstimate(P, Rest...) -> InitialEstimate<1 + sizeof...(Rest), damp::condit
 template<size_t NP, typename T>
 InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
 
-/** @brief An option of the kind @p Kind: a type that names it, `using option_kind = Kind;`. */
+/** @brief An option of the kind `Kind`: a type that names it, `using option_kind = Kind;`. */
 template<typename O, typename Kind>
 concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } && damp::is_same_v<typename damp::remove_cvref_t<O>::option_kind, Kind>;
 
@@ -494,7 +494,7 @@ consteval bool refuse_known_option() {
 }
 
 /**
- * @brief The refusal of the option @p Given by a design that takes the kinds @p Kinds: does not
+ * @brief The refusal of the option @p Given by a design that takes the kinds `Kinds`: does not
  *        compile, and its error names both
  *
  * The requirement that fails is option_of_kinds<Given, Kinds...>, so the error prints the option

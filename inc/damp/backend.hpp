@@ -389,7 +389,7 @@ enum class ClampSide : int8_t {
 };
 
 /**
- * @brief The side clamps took @p x to, read off what they made of it, @p v: upper where v is below
+ * @brief The side clamps took @p x to, read off what they made of it, `v`: upper where v is below
  *        x (it came down to an upper end), lower where above, none where they are equal (v is x
  *        itself where nothing bound). One comparison of the operands, the rule damp::clamp_with_side
  *        reads one clamp's side by and a law a chain of clamps' (detail::SisoCommand::emit_with_side).

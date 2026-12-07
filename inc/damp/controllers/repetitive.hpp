@@ -184,7 +184,7 @@ struct [[nodiscard]] RepetitiveResult {
 namespace detail {
 
 /**
- * @brief The result for @p config at @p Ts: invalid_sample_time for a Ts that is not finite and
+ * @brief The result for @p config at `Ts`: invalid_sample_time for a Ts that is not finite and
  *        positive, invalid_parameter for a lead that is not a time (@p lead_ok false), a tuning
  *        that does not run or, with a MaxPeriod, a period and filter that do not fit that buffer;
  *        else ok.
@@ -372,7 +372,7 @@ class RepetitiveController {
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::RepetitiveGainSet<design::RepetitiveConfig<T, MaxQHalf>>, Gains>; ///< The tuning's storage
     static constexpr bool kHeld = !GainSet::constant;                                                                                           ///< The tuning is a member
 
-    /** @brief The tuning's storage for @p config: the member, or nothing on a constexpr design's Law<kRes, T>. */
+    /** @brief The tuning's storage for `config`: the member, or nothing on a constexpr design's Law<kRes, T>. */
     [[nodiscard]] static constexpr GainSet stored(const design::RepetitiveConfig<T, MaxQHalf>& config) {
         if constexpr (kHeld) {
             return GainSet{config};
@@ -479,7 +479,7 @@ public:
      *        and kept in phase, @p u recorded as the correction applied
      *
      * The ring advances one tick, each sample carried one period on through Q, w[k] = Q·w[k−N],
-     * without learning @p e: the correction is not acting on the plant, so the loop is not closed
+     * without learning `e`: the correction is not acting on the plant, so the loop is not closed
      * through it and learning the error would only wind the model up. The model keeps what it
      * learned and its phase in the period, so the first step after a track emits the correction
      * for that point of the period. @p u is recorded as the last command, so a back_calculate of it

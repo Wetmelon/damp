@@ -29,7 +29,7 @@ namespace design {
  * @brief Why a design failed, one value per cause class (not per code branch)
  *
  * Estimator designs solve the dual Riccati equation, so a dual that cannot be stabilized is
- * reported as @c not_detectable: (A, C) is what to change.
+ * reported as `not_detectable`: (A, C) is what to change.
  */
 enum class DesignStatus : uint8_t {
     ok = 0,              ///< This design's checks passed (not a robustness certificate)

@@ -141,7 +141,7 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
 }
 
 /**
- * @brief The gain of a design in its @p Result: the LQ gain of @p w (@p gain LQGain), on the plant
+ * @brief The gain of a design in its `Result`: the LQ gain of @p w (@p gain LQGain), on the plant
  *        (law_design) or on the model with the input delay states of @p delay
  *        (delayed_law_design), or the gain placed at @p gain's poles or given as @p gain on the
  *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0).
@@ -238,7 +238,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
 
 /**
  * @brief The state-feedback design: the law (the LQ gain of @p w, placed at @p gain's poles or
- *        given as @p gain: LQGain, PlacedPoles or a Gain) with the integrators @p integ (NI > 0) and its @p limits
+ *        given as `gain`: LQGain, PlacedPoles or a Gain) with the integrators @p integ (NI > 0) and its @p limits
  *        (with_limits), then the filter of @p filter (a KalmanNoise, the PlacedPoles of
  *        ObserverPoles, an ObserverGain's GivenGain, or Unset for none) and the target its options ask for: under the
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),

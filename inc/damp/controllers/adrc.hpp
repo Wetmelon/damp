@@ -377,7 +377,7 @@ class ADRCController {
     template<size_t, typename, typename>
     friend class ADRCController; // cross-precision converting ctor
 
-    /** @brief The runtime's observer of @p result: on its matrices, or the type's constants. */
+    /** @brief The runtime's observer of `result`: on its matrices, or the type's constants. */
     [[nodiscard]] static constexpr ESO<NX, T, EsoStore> observer_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (EsoStore::constant) {
             static_cast<void>(result);
@@ -387,7 +387,7 @@ class ADRCController {
         }
     }
 
-    /** @brief The gains' storage for @p result: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>. */
+    /** @brief The gains' storage for `result`: its gains, PD gains and T_s, or nothing on a constexpr design's Law<kRes, T>. */
     [[nodiscard]] static constexpr GainSet gains_of(const design::ADRCResult<NX, T>& result) {
         if constexpr (kHeld) {
             GainSet set{.wc = result.gains.wc, .wo = result.gains.wo, .b0 = result.gains.b0, .inv_b0 = detail::adrc_inverse_gain(result.gains.b0).value_or(T{0}), .Kp = result.Kp, .Ts = result.Ts};

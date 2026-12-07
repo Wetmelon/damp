@@ -21,7 +21,7 @@
  *   - Euler angles are intrinsic sequences: Euler<T, Order>{θ₁, θ₂, θ₃} is a
  *     rotation θ₁ about the first axis, then θ₂ about the once-rotated second
  *     axis, then θ₃ about the twice-rotated third axis, so the matrix is the
- *     product of principal rotations in sequence order (@c XYZ: Rx(θ₁) Ry(θ₂) Rz(θ₃)).
+ *     product of principal rotations in sequence order (`XYZ`: Rx(θ₁) Ry(θ₂) Rz(θ₃)).
  *   - @c EulerZYX{ψ, θ, φ} is aerospace yaw-pitch-roll, R = Rz(ψ) Ry(θ) Rx(φ).
  *     The same matrix is the URDF / ROS (REP 103) @c rpy and Craig's X-Y-Z
  *     fixed angles (roll about fixed X, then pitch about fixed Y, then yaw about
@@ -214,7 +214,7 @@ struct DCM : public Mat3<T> {
  * @brief Intrinsic Euler angles for sequence @p Order (default @c ZYX aerospace YPR)
  *
  * Storage is @c angle1, @c angle2, @c angle3 along the sequence axes. For
- * @c ZYX: yaw/pitch/roll. For @c XYZ the angles are the rotations about X, Y′
+ * `ZYX`: yaw/pitch/roll. For @c XYZ the angles are the rotations about X, Y′
  * and Z″; this is not URDF / ROS @c rpy, which is @c EulerZYX{yaw, pitch, roll}.
  *
  * @tparam T     Floating-point scalar

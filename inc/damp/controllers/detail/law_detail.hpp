@@ -195,7 +195,7 @@ struct Validity<true> {
 };
 
 /**
- * @brief The initial value of a maybe<…> member @p M: @p value where it is present (M is the
+ * @brief The initial value of a maybe<…> member `M`: @p value where it is present (M is the
  *        value's type), the empty Off where it is absent. A member that starts at other than its
  *        type's zero (a setpoint weight at 1) is initialized with it.
  */
@@ -256,7 +256,7 @@ template<size_t NX, size_t NI, typename T>
     return z;
 }
 
-/** @brief The leading N entries of @p z: the plant part of a law's or a filter's state. */
+/** @brief The leading N entries of `z`: the plant part of a law's or a filter's state. */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr ColVec<N, T> leading(const ColVec<M, T>& z) {
     static_assert(N <= M, "The leading part is at most the whole vector.");
@@ -328,7 +328,7 @@ struct SampledModel {
 };
 
 /**
- * @brief Whether a design takes @p sys: in its own time domain (@p domain plant) or continuous
+ * @brief Whether a design takes `sys`: in its own time domain (@p domain plant) or continuous
  *        with a usable @p Ts (sampled), every entry finite.
  * @return invalid_sample_time for a plant in the other time domain or a Ts that is not finite and
  *         positive; bad_weights for a non-finite entry of A, B, C, D, G or H; else ok
@@ -435,7 +435,7 @@ consteval bool check_filtered() {
 
 /**
  * @brief The discrete model a design on @p sys is on: itself in the plant's own domain (@p domain
- *        plant), else sampled at @p Ts (ZOH) by discretize, with the delay states of @p delay: an
+ *        plant), else sampled at @p Ts (ZOH) by discretize, with the delay states of `delay`: an
  *        InputDelay's v(k−1) … v(k−N) after the plant's, then a late reading's (PlantDelays with an
  *        OutputDelay).
  * @return status plant_status's; invalid_sample_time for a delay in the plant's own domain, which

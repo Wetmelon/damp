@@ -41,19 +41,7 @@ namespace damp::design {
  * too. Entries of mixed types (`{0, 1.5}`) name the type, `InputLimits<2>{…}`, as a Matrix
  * literal's do. A count other than the design's inputs (one on a SISO law) does not compile.
  *
- * @par By design
- * - design::mpc (MPC, OFMPC): hard rows on u over the control horizon. Its weights act on u
- *   scaled by this range, so there a limit retunes the loop (#255).
- * - design::pid, pr, lead_lag, smc, stsmc, adrc, esc and smith_predictor (one input): the command
- *   step returns is clamped into them, and the law's memory holds against that clamp (its
- *   integral, resonators, sections, ESO or operating point; the Smith predictor's primary).
- * - design::pll (SinglePhasePLL, ThreePhasePLL, DsogiPll; one input): the loop filter's output,
- *   the frequency offset Δf about nominal [Hz], is clamped into them, and its integral holds
- *   against that clamp; left out, ±f_nom/2.
- * - design::relay_test (RelayAutotuner; one input): the relay's command is clamped into them;
- *   both relay levels, u_bias + d⁺ and u_bias − d⁻, must lie inside.
- *
- * The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input, each SISO
+ * What each design does with them is on that design's page. The runtime's set_limits moves them (StateFeedbackLimits::input, MPCLimits::input, each SISO
  * family's limits().input, a PLL's loop_filter.limits().input, RelayLimits::input), and
  * back_calculate stays for a stage that clamps after the law. Every design refuses an end that is
  * NaN or ±Inf, or a lower end above its upper one, with DesignStatus::invalid_parameter, and
@@ -87,20 +75,7 @@ struct InputLimits {
  * max()/4, or one whose product with the period would reach it, stays unbounded, and no product
  * overflows.
  *
- * @par By design
- * - design::mpc (MPC, OFMPC): hard rows Δu ∈ [lower, upper]·T_s over the control horizon, so the
- *   plan is one a slew-limited actuator can make, and a clamp on the applied move; set_limits
- *   rewrites the rows the same way.
- * - design::pid, pr, lead_lag, smc, stsmc, adrc and smith_predictor (one input): a clamp on the
- *   command's move, each tick into u_prev + [lower, upper]·T_s (or ·dt on step(r, y, dt)) and the
- *   InputLimits, u_prev the law's last command, back_calculate's u_sat − u_ff or track's u; the
- *   memory holds against it as against the InputLimits' (the integral, resonators, last section,
- *   ESO or integral state; the Smith predictor's primary, its models on the clamped command).
- *
- * design::esc refuses it: the extremum-seeking input is an operating point plus a dither, which a
- * move limit would clip, and with it the ripple the gradient is demodulated from. design::repetitive
- * takes no options, as an add-on clamped with the law it adds to, and design::pll and
- * design::relay_test take an InputLimits alone (a relay's command jumps between its levels).
+ * What each design does with them is on that design's page.
  *
  * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
@@ -141,12 +116,6 @@ struct InputRateLimits {
  * same with or without them, so they are an option. The ends are written flat, one entry per
  * disturbance state, as an InputLimits' are per input:
  * `DisturbanceLimits{.lower = {-2.0}, .upper = {2.0}}` for one.
- *
- * @par By design
- * - design::mpc with a disturbance model (OFMPC): the filter's d̂ is clamped into them after each
- *   update, before the target and the QP read d̂.
- * - design::dob, design::classical_dob (one disturbance): d̂ is clamped into them after each
- *   update; DOBLimits::disturbance at run time.
  *
  * Left out, d̂ is unbounded. A `constexpr` LQ or MPC design's Law and its ::Tunable then hold no
  * box and no clamp, and set_limits refuses to add one; the dense runtime, `Law<kRes, T>::Dense`,
@@ -217,13 +186,13 @@ template<typename U>
     return first == mark;
 }
 
-/** @brief The box of a limit option's @p lower and @p upper vector ends (OutputLimits, StateLimits), in the scalar @p T: Bounds::as, so an unbounded end stays one. */
+/** @brief The box of a limit option's @p lower and @p upper vector ends (OutputLimits, StateLimits), in the scalar `T`: Bounds::as, so an unbounded end stays one. */
 template<typename T, size_t N, typename U>
 [[nodiscard]] constexpr Bounds<N, T> box_of(const ColVec<N, U>& lower, const ColVec<N, U>& upper) {
     return Bounds<N, U>{.lower = lower, .upper = upper}.template as<T>();
 }
 
-/** @brief The box of an input limit's @p lower and @p upper ends, in the scalar @p T: an end left out is unbounded, and Bounds::as keeps an unbounded end one. */
+/** @brief The box of an input limit's @p lower and @p upper ends, in the scalar `T`: an end left out is unbounded, and Bounds::as keeps an unbounded end one. */
 template<typename T, size_t N, typename U>
 [[nodiscard]] constexpr Bounds<N, T> box_of(const U (&lower)[N], const U (&upper)[N]) {
     using S = damp::conditional_t<damp::floating_point<U>, U, T>; // integer ends read as T
@@ -265,7 +234,7 @@ template<size_t NU, typename T, typename... Opts>
 
 /**
  * @brief The box of a DisturbanceLimits @p given (anything else: none) on a model's @p ND
- *        disturbance states, in the scalar @p T: unbounded without one; one on a design without a
+ *        disturbance states, in the scalar `T`: unbounded without one; one on a design without a
  *        disturbance model, or of another count, does not compile
  */
 template<size_t ND, typename T, typename Given>
@@ -284,7 +253,7 @@ template<size_t ND, typename T, typename Given>
     }
 }
 
-/** @brief Inputs with a move limit among @p opts: NU with an InputRateLimits, else 0. */
+/** @brief Inputs with a move limit among `opts`: NU with an InputRateLimits, else 0. */
 template<size_t NU, typename... Opts>
 inline constexpr size_t rate_limited_inputs = (option_count<kind::InputRateLimits, Opts...> > 0) ? NU : 0;
 

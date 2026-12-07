@@ -490,7 +490,7 @@ public:
     /**
      * @brief Feed back the measured objective; returns the next input to apply.
      * @param objective         Measured J at the previously applied input.
-     * @param measurement_valid If false, ignore @p objective: hold û and the
+     * @param measurement_valid If false, ignore `objective`: hold û and the
      *                          filter states, advance only the dither.
      */
     [[nodiscard]] constexpr T step(T objective, bool measurement_valid = true) {
