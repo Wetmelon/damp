@@ -24,6 +24,7 @@ import argparse
 import glob
 import html
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,8 +41,8 @@ import option_table  # noqa: E402
 # ponytail: one design for now; a design joins this list when its page has been reviewed.
 DESIGNS = ["state_feedback"]
 
-# Headers MrDocs reads, each as its own translation unit. simulation/ needs plotlypp, and the
-# alternative math backends redefine MathBackend when compiled alone.
+# Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
+# redefine MathBackend when compiled alone.
 SKIP_DIRS = {"simulation"}
 SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp"}
 
@@ -63,12 +64,24 @@ def find_mrdocs(given: str | None) -> Path:
     sys.exit("gen_site: MrDocs not found (--mrdocs PATH, or MRDOCS=...)")
 
 
+def page_headers() -> list[Path]:
+    """The headers that hold a page's symbols: each design in DESIGNS, and every option type.
+
+    MrDocs compiles each input header as its own translation unit, so reading only these (22 of
+    188 today) is what keeps a run to seconds; the rest still reach it through their includes.
+    """
+    defines = re.compile(r"using option_kind\s*=|\bauto (" + "|".join(DESIGNS) + r")\(")
+    return sorted(
+        p for p in (INC / "damp").rglob("*.hpp")
+        if p.name not in SKIP_FILES and not SKIP_DIRS & set(p.relative_to(INC / "damp").parts) and defines.search(p.read_text(encoding="utf-8"))
+    )
+
+
 def run_mrdocs(mrdocs: Path, work: Path) -> Path:
     """Runs MrDocs on inc/damp with its bundled libc++ and returns the XML's path."""
     work.mkdir(parents=True, exist_ok=True)
     share = mrdocs.resolve().parents[1] / "share" / "mrdocs" / "headers"
-    headers = sorted(p for p in (INC / "damp").rglob("*.hpp") if p.name not in SKIP_FILES and not SKIP_DIRS & set(p.relative_to(INC / "damp").parts))
-    names = sorted({p.name for p in headers})
+    names = sorted({p.name for p in page_headers()})
     tu = work / "tu.cpp"
     tu.write_text('#include "damp/control.hpp"\n')
     (work / "compile_commands.json").write_text(
