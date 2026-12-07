@@ -54,7 +54,7 @@ TEST_SUITE("Relay Autotune Design") {
         constexpr auto res = design::relay_test({.amplitude = 1.0}, 0.01);
         static_assert(res.success);
         static_assert(res.cycle.warmup == 2 && res.cycle.measure == 6 && res.timeout == 30.0);
-        static_assert(res.operating_point.setpoint == 0.0 && res.operating_point.bias == 0.0);
+        static_assert(res.operating_point.y(0) == 0.0 && res.operating_point.u(0) == 0.0);
     }
 
     TEST_CASE("design::relay_test refuses a relay, a cycle or a timeout out of its domain") {
@@ -75,17 +75,17 @@ TEST_SUITE("Relay Autotune Design") {
     TEST_CASE("an InputLimits that would clip a relay level is refused") {
         // A clipped level makes the applied amplitude smaller than d, and Kᵤ = 4d/(πa) reads high.
         static_assert(!design::relay_test({.amplitude = 1.0}, 0.01, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
-        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, design::OperatingPoint{.bias = 0.5}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.6}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(design::relay_test({.amplitude = 0.5}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.4}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.2}, .upper = {1.0}}).success);
+        static_assert(!design::relay_test({.amplitude = 0.3, .amplitude_neg = 0.6}, 0.01, OperatingPoint{.u = {0.5}}, design::InputLimits{.lower = {0.0}, .upper = {1.0}}).success);
     }
 
     TEST_CASE(".as<float>() round-trips the design") {
         constexpr auto res = design::relay_test(
             {.amplitude = 2.5, .hysteresis = 0.05},
             0.01,
-            design::OperatingPoint{.setpoint = 1.0, .bias = 0.25},
+            OperatingPoint{.u = {0.25}, .y = {1.0}},
             design::LimitCycle<double>{.warmup = 3, .measure = 8, .period_tolerance = 0.1},
             design::Timeout<double>{.seconds = 20.0}
         );
@@ -95,7 +95,7 @@ TEST_SUITE("Relay Autotune Design") {
         static_assert(res_f.relay.hysteresis == 0.05f);
         static_assert(res_f.cycle.warmup == 3);
         static_assert(res_f.cycle.measure == 8);
-        static_assert(res_f.operating_point.bias == 0.25f);
+        static_assert(res_f.operating_point.u(0) == 0.25f && res_f.operating_point.y(0) == 1.0f);
         static_assert(res_f.timeout == 20.0f);
     }
 

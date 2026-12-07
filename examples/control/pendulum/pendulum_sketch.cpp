@@ -28,7 +28,7 @@ using namespace damp::examples_pendulum;
 // The law the firmware ticks, on dense members, which a redesign of the same shape assigns: the
 // upright design, made by the compiler, until setup() redesigns it for the angle to hold
 static constinit Law<lqr, float>::Dense law{lqr.as<float>()};
-static constinit OperatingPoint         held{}; // where law holds the pendulum: upright until setup()
+static constinit Hold                   held = upright.operating_point.as<float>(); // where law holds the pendulum: upright until setup()
 
 // Mock configuration and I/O (replace on hardware)
 static double read_angle_to_hold() {
@@ -44,13 +44,16 @@ static void write_torque(float /*newton_metres*/) {
 }
 
 void setup() {
-    // On the MCU, once: the model linearized at that angle and the LQR designed there. A failed
-    // design leaves the law upright.
-    const OperatingPoint at = held_at(read_angle_to_hold());
-    const auto           redesign = lqr_at(at);
+    // On the MCU, once: the torque that holds that angle trimmed, the model linearized there and
+    // the LQR designed there. A failed trim or design leaves the law upright.
+    const auto at = held_at(read_angle_to_hold());
+    if (!at.success) {
+        return;
+    }
+    const auto redesign = lqr_at(at.operating_point);
     if (redesign.success) {
         law = redesign.as<float>();
-        held = at;
+        held = at.operating_point.as<float>();
     }
 }
 

@@ -31,10 +31,12 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
@@ -171,6 +173,20 @@ static_assert(takes_exactly<detail::relay_test_options, kind::InputLimits, kind:
 static_assert(takes_exactly<detail::pll_options, kind::InputLimits>); // SinglePhasePLL, ThreePhasePLL, DsogiPll: the bound on the frequency offset
 static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::InitialEstimate>);
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
+
+// ---------------------------------------------------------------------------------------------
+// Nonlinear models
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::linearize_options, kind::OperatingPoint, kind::JacobianStep>);
+static_assert(takes_exactly<
+              detail::trim_options,
+              kind::OperatingPoint,
+              kind::FixedStates,
+              kind::FixedInputs,
+              kind::TrackedOutputs,
+              kind::StateDerivative,
+              kind::JacobianStep>);
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed

@@ -17,29 +17,52 @@
  *   ẋ = f(x, u)   (Dynamics)
  *   y = h(x, u)   (Measurement)
  *
- * around an operating point (x_op, u_op), returning the Jacobians
+ * around an operating point (x_op, u_op), an OperatingPoint option, the origin without one,
+ * returning the Jacobians
  *
  *   A = ∂f/∂x,  B = ∂f/∂u,  C = ∂h/∂x,  D = ∂h/∂u
  *
  * from the model's own jacobian(x, u) when it has one (AnalyticDynamics, AnalyticMeasurement),
  * else by central differences. The same f and h are the model of ExtendedKalmanFilter and
- * UnscentedKalmanFilter and the plant of the continuous sim::simulate* functions.
+ * UnscentedKalmanFilter and the plant of the continuous sim::simulate* functions; design::trim
+ * (trim.hpp) finds the point.
  *
  * Primary API: @c damp::design::linearize (same pattern as @c design::pid, @c design::state_feedback).
  */
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export
 #include "damp/systems/state_space.hpp"
 
 namespace damp {
 
 namespace design {
 
+/**
+ * @struct JacobianStep
+ * @brief The relative step of a central-difference Jacobian, among design::linearize's and
+ *        design::trim's options: coordinate i moves by hᵢ = ε·max(|pᵢ|, 1)
+ *
+ * `JacobianStep{1e-6}`. Left out, ∛eps of the design's scalar, which balances the O(h²)
+ * truncation error of a central difference against round-off. A Jacobian the model supplies
+ * (its jacobian(x, u)) takes no step. The design refuses an ε that is not finite and positive with
+ * invalid_parameter.
+ */
+template<typename T = double>
+struct JacobianStep {
+    using option_kind = kind::JacobianStep;         ///< Its kind of design option
+    T epsilon = detail::default_jacobian_step<T>(); ///< ε, the step relative to max(|pᵢ|, 1) (finite, > 0)
+};
+
 namespace detail {
+
+/** @brief The options design::linearize takes: the point and the central-difference step. */
+using linearize_options = option_set<kind::OperatingPoint, kind::JacobianStep>;
 
 /** @brief The outputs y = h(x, u) a Measurement returns at x ∈ ℝᴺˣ, u ∈ ℝᴺᵘ in T: the rows of its column, 1 for a scalar. */
 template<typename H, size_t NX, size_t NU, typename T>
@@ -50,6 +73,90 @@ consteval size_t measurement_outputs() {
     } else {
         return 1;
     }
+}
+
+/** @brief The states (Count = 0) or the inputs (Count = 1) of a model's call, 0 when its type does not give them (model_shape). */
+template<typename F, size_t Count>
+consteval size_t model_count() {
+    if constexpr (!shaped_model<F>) {
+        return 0;
+    } else if constexpr (Count == 0) {
+        return model_shape<F>::states;
+    } else {
+        return model_shape<F>::inputs;
+    }
+}
+
+/** @brief The scalar a nonlinear design works in: the model's when its type gives it, else the point's entries' (double when it gives none). */
+template<typename F, typename P>
+struct ModelScalar {
+    using type = typename P::scalar; ///< The point's
+};
+
+/** @brief A model whose call gives its scalar. */
+template<typename F, typename P>
+    requires shaped_model<F>
+struct ModelScalar<F, P> {
+    using type = typename model_shape<F>::scalar; ///< The model's
+};
+
+/**
+ * @brief The sizes a nonlinear design on the model @p F at the point @p P works in: x's and u's,
+ *        each the point's where it gives it, else the model's call's
+ *
+ * A plain function, or a struct or lambda with one non-template operator()(x, u) const, gives
+ * them in its parameter types (model_shape); a generic lambda does not, and its point gives them.
+ */
+template<typename F, typename P>
+struct ModelSizes {
+    static constexpr size_t states = (P::states > 0) ? P::states : model_count<F, 0>(); ///< NX (0: unknown)
+    static constexpr size_t inputs = (P::inputs > 0) ? P::inputs : model_count<F, 1>(); ///< NU (0: unknown)
+    using scalar = typename ModelScalar<F, P>::type;                                    ///< The scalar it computes in
+
+    /** @brief The compile-time check of the sizes: known, and the point's the model's; false refuses. */
+    static consteval bool known() {
+        constexpr bool kKnown = states > 0 && inputs > 0;
+        static_assert(
+            kKnown,
+            "The model's operator() is a template or overloaded, so its parameter types do not say how many states and inputs it has: give the point, OperatingPoint{.x = {...}, .u = {...}}, which also says where."
+        );
+        if constexpr (kKnown) {
+            constexpr size_t kX = model_count<F, 0>();
+            constexpr size_t kU = model_count<F, 1>();
+            constexpr bool   kFits = (kX == 0 || kX == states) && (kU == 0 || kU == inputs);
+            static_assert(kFits, "The OperatingPoint's .x or .u has another size than the model's x or u.");
+            return kFits;
+        }
+        return false;
+    }
+};
+
+/** @brief The point's entries of a field in the scalar @p T, or N zeros where the point does not give them. */
+template<size_t N, typename T, size_t M, typename S>
+[[nodiscard]] constexpr ColVec<N, T> entries_or_zeros(const ColVec<M, S>& given) {
+    if constexpr (M == 0) {
+        return ColVec<N, T>{};
+    } else {
+        static_assert(M == N, "entries_or_zeros: the sizes are checked first (ModelSizes::known)");
+        return given.template as<T>();
+    }
+}
+
+/** @brief y = x, with C = I and D = 0 its own Jacobian: the output of linearize without a measurement. */
+template<size_t NX, size_t NU, typename T>
+struct StateOutput {
+    /** @brief y = x. */
+    [[nodiscard]] constexpr ColVec<NX, T> operator()(const ColVec<NX, T>& x, const ColVec<NU, T>& /*u*/) const { return x; }
+    /** @brief C = I, D = 0. */
+    [[nodiscard]] constexpr MeasurementJacobian<NX, NU, NX, T> jacobian(const ColVec<NX, T>& /*x*/, const ColVec<NU, T>& /*u*/) const {
+        return {.C = Matrix<NX, NX, T>::identity(), .D = Matrix<NX, NU, T>{}};
+    }
+};
+
+/** @brief The central-difference step of a design's options in its scalar @p T: the JacobianStep's, else ∛eps. */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr T jacobian_step_of(const Opts&... opts) {
+    return static_cast<T>(option<kind::JacobianStep>(JacobianStep<T>{}, opts...).epsilon);
 }
 
 } // namespace detail
@@ -64,9 +171,7 @@ struct [[nodiscard]] LinearizationResult {
     Matrix<NY, NX, T> C{}; ///< Output Jacobian C = ∂h/∂x
     Matrix<NY, NU, T> D{}; ///< Feedthrough Jacobian D = ∂h/∂u
 
-    ColVec<NX, T> x_op{}; ///< State operating point
-    ColVec<NU, T> u_op{}; ///< Input operating point
-    ColVec<NY, T> y_op{}; ///< Output at operating point
+    OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x and u, and y = h(x, u) there
 
     T epsilon{}; ///< Relative central-difference step (hᵢ = ε·max(|pᵢ|, 1)); unused for Jacobians the model supplies
 
@@ -84,9 +189,7 @@ struct [[nodiscard]] LinearizationResult {
             B.template as<U>(),
             C.template as<U>(),
             D.template as<U>(),
-            x_op.template as<U>(),
-            u_op.template as<U>(),
-            y_op.template as<U>(),
+            operating_point.template as<U>(),
             static_cast<U>(epsilon),
             success,
             status
@@ -107,11 +210,86 @@ struct [[nodiscard]] LinearizationResult {
     }
 };
 
+namespace detail {
+
+/** @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks. */
+template<size_t NX, size_t NU, size_t NY, typename T, typename F, typename H>
+[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T> linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon) {
+    using Result = LinearizationResult<NX, NU, NY, T>;
+    if (!damp::finite_positive(epsilon)) {
+        return refused<Result>(DesignStatus::invalid_parameter);
+    }
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    if (!mat::all_of(x, finite) || !mat::all_of(u, finite)) {
+        return refused<Result>(DesignStatus::bad_weights);
+    }
+    const DynamicsJacobian<NX, NU, T>        fj = dynamics_jacobian<NX, NU, T>(dynamics, x, u, epsilon);
+    const MeasurementJacobian<NX, NU, NY, T> hj = measurement_jacobian<NX, NU, NY, T>(output, x, u, epsilon);
+    Result                                   out{
+        .A = fj.A,
+        .B = fj.B,
+        .C = hj.C,
+        .D = hj.D,
+        .operating_point = {x, u, output(x, u)},
+        .epsilon = epsilon,
+    };
+    const bool finite_result = mat::all_of(out.A, finite) && mat::all_of(out.B, finite) && mat::all_of(out.C, finite)
+                            && mat::all_of(out.D, finite) && mat::all_of(out.operating_point.y, finite);
+    return set_status(out, finite_result ? DesignStatus::ok : DesignStatus::bad_weights);
+}
+
+/** @brief linearize(f, h, opts...) once its options are checked: the sizes, then the Jacobians (or, refused at compile time, nothing more). */
+template<bool kStateOutput, typename F, typename H, typename... Opts>
+[[nodiscard]] constexpr auto linearize_checked(const F& dynamics, const H& output, const Opts&... opts) {
+    using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
+    using Sizes = ModelSizes<F, Point>;
+    if constexpr (!Sizes::known()) {
+        return LinearizationResult<1, 1, 1>{}; // refused at compile time above: no second error
+    } else {
+        constexpr size_t NX = Sizes::states;
+        constexpr size_t NU = Sizes::inputs;
+        using T = typename Sizes::scalar;
+        constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
+        static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
+        constexpr bool kOutput = kStateOutput || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };
+        static_assert(kOutput, "The second argument is the measurement y = h(x, u), a function or callable that takes x and u as ColVecs, or the first option.");
+        const Point         point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+        const ColVec<NX, T> x = entries_or_zeros<NX, T>(point.x);
+        const ColVec<NU, T> u = entries_or_zeros<NU, T>(point.u);
+        const T             epsilon = jacobian_step_of<T>(opts...);
+        if constexpr (!kDynamics || !kOutput) {
+            return LinearizationResult<NX, NU, 1, T>{}; // refused at compile time above
+        } else if constexpr (kStateOutput) {
+            static_cast<void>(output);
+            return linearized<NX, NU, NX, T>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
+        } else {
+            return linearized<NX, NU, measurement_outputs<H, NX, NU, T>(), T>(dynamics, output, x, u, epsilon);
+        }
+    }
+}
+
+} // namespace detail
+
 /**
  * @brief Linearize a Dynamics / Measurement model about an operating point
  *
+ * @code
+ * constexpr auto upright = design::linearize(cart_pole, encoders);                          // at the origin
+ * constexpr auto tilted = design::linearize(cart_pole, encoders, OperatingPoint{.x = {0.0, 0.0, 0.1, 0.0}, .u = {0.98}});
+ * constexpr auto plant = upright.to_state_space();
+ * @endcode
+ *
  * A and B come from the dynamics' jacobian(x, u) when it has one, C and D from the
  * measurement's; the rest by central differences.
+ *
+ * The point is an OperatingPoint option, whose .x and .u are where the model is linearized; a
+ * field left out is zero, and without one the model is linearized at the origin. The result's
+ * point holds y = h(x, u) there, so a .y given is not read. The sizes come from the point where it
+ * gives them, else from the model's parameter types: a plain function, or a struct or lambda with
+ * one non-template operator()(x, u) const, gives NX and NU, and so does the point of a generic one,
+ * whose call names neither (without a point it does not compile). NY is the rows of what h
+ * returns. The scalar is the model's, or the point's for a generic model; a point in another
+ * scalar is converted.
  *
  * The central-difference step hᵢ = ε·max(|pᵢ|, 1) has a floor of one unit of each coordinate,
  * so a coordinate much smaller than one unit at the operating point (a gap of a few millimetres
@@ -119,74 +297,35 @@ struct [[nodiscard]] LinearizationResult {
  * in float, where ∛eps ≈ 4.9e-3. State such coordinates in units where they are of order one,
  * or give the model an analytic jacobian(x, u), which no step affects.
  *
- * The sizes come from the operating point and from what h returns there, `linearize(f, h, x_op,
- * u_op)`; `linearize<NX, NU>(…)` names them for an operating point written in braces.
- *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
  * @param output   Measurement y = h(x, u) (Measurement)
- * @param x_op     State operating point
- * @param u_op     Input operating point
- * @param epsilon  Relative central-difference step: hᵢ = ε·max(|pᵢ|, 1) per coordinate (default ∛eps; ≤ 0 → default)
- * @tparam NY Outputs: the rows of h(x, u)
- * @return LinearizationResult with A, B, C, D Jacobians; refused with DesignStatus::invalid_parameter
- *         for a non-finite @p epsilon and DesignStatus::bad_weights when the operating point, the
- *         output there or a Jacobian entry is not finite
+ * @param opts     OperatingPoint (where; the origin without one) and JacobianStep (ε; ∛eps without
+ *                 one), each at most once (another kind does not compile)
+ * @return LinearizationResult with A, B, C, D Jacobians and the point; refused with
+ *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive and
+ *         DesignStatus::bad_weights when the operating point, the output there or a Jacobian entry
+ *         is not finite
+ * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod).
  */
-template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = detail::measurement_outputs<H, NX, NU, T>()>
-    requires Dynamics<F, NX, NU, T> && Measurement<H, NX, NU, NY, T>
-[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T> linearize(
-    const F&             dynamics,
-    const H&             output,
-    const ColVec<NX, T>& x_op,
-    const ColVec<NU, T>& u_op,
-    T                    epsilon = detail::default_jacobian_step<T>()
-) {
-    using Result = LinearizationResult<NX, NU, NY, T>;
-    if (!damp::isfinite(epsilon)) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
-    }
-    if (epsilon <= T{0}) {
-        epsilon = detail::default_jacobian_step<T>();
-    }
-    const auto finite = [](T v) { return damp::isfinite(v); };
-    if (!mat::all_of(x_op, finite) || !mat::all_of(u_op, finite)) {
-        return detail::refused<Result>(DesignStatus::bad_weights);
-    }
-    const DynamicsJacobian<NX, NU, T>        fj = detail::dynamics_jacobian<NX, NU, T>(dynamics, x_op, u_op, epsilon);
-    const MeasurementJacobian<NX, NU, NY, T> hj = detail::measurement_jacobian<NX, NU, NY, T>(output, x_op, u_op, epsilon);
-    Result                                   out{
-        .A = fj.A,
-        .B = fj.B,
-        .C = hj.C,
-        .D = hj.D,
-        .x_op = x_op,
-        .u_op = u_op,
-        .y_op = output(x_op, u_op),
-        .epsilon = epsilon,
-    };
-    const bool finite_result = mat::all_of(out.A, finite) && mat::all_of(out.B, finite) && mat::all_of(out.C, finite)
-                            && mat::all_of(out.D, finite) && mat::all_of(out.y_op, finite);
-    return detail::set_status(out, finite_result ? DesignStatus::ok : DesignStatus::bad_weights);
+template<typename F, typename H, typename... Opts>
+    requires(!detail::design_option<H>)
+[[nodiscard]] constexpr auto linearize(const F& dynamics, const H& output, const Opts&... opts) {
+    detail::linearize_options::check<Opts...>();
+    return detail::linearize_checked<false>(dynamics, output, opts...);
 }
 
 /**
  * @brief Linearize nonlinear dynamics with identity output y = x
  *
- * Convenience overload for state-feedback workflows.
+ * Convenience overload for state-feedback workflows: C = I and D = 0. The options are those of
+ * linearize(dynamics, output, opts...): `design::linearize(pendulum)` at the origin,
+ * `design::linearize(pendulum, OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}})` at a point.
  */
-template<size_t NX, size_t NU, typename T = double, typename F>
-    requires Dynamics<F, NX, NU, T>
-[[nodiscard]] constexpr LinearizationResult<NX, NU, NX, T> linearize(
-    const F&             dynamics,
-    const ColVec<NX, T>& x_op,
-    const ColVec<NU, T>& u_op,
-    T                    epsilon = detail::default_jacobian_step<T>()
-) {
-    const auto output = [](const ColVec<NX, T>& x, const ColVec<NU, T>& /*u*/) -> ColVec<NX, T> {
-        return x;
-    };
-
-    return linearize<NX, NU, T>(dynamics, output, x_op, u_op, epsilon);
+template<typename F, typename... Opts>
+    requires detail::starts_with_option<Opts...>
+[[nodiscard]] constexpr auto linearize(const F& dynamics, const Opts&... opts) {
+    detail::linearize_options::check<Opts...>();
+    return detail::linearize_checked<true>(dynamics, 0, opts...);
 }
 
 } // namespace design

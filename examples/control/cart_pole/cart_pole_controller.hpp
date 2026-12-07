@@ -67,8 +67,9 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
 }
 
 // The model at upright and at rest, linearized at compile time: A and B from cart_pole, C from
-// encoders (central differences; a coordinate a function does not read gives an exact 0).
-inline constexpr auto upright = design::linearize(cart_pole, encoders, ColVec{0.0, 0.0, 0.0, 0.0}, ColVec{0.0});
+// encoders (central differences; a coordinate a function does not read gives an exact 0). With no
+// OperatingPoint, linearize takes the origin, its sizes from cart_pole's parameter types.
+inline constexpr auto upright = design::linearize(cart_pole, encoders);
 inline constexpr auto plant = upright.to_state_space();
 
 // The weights, on p, ṗ, θ, θ̇ and on F: the pole upright tightly, the cart moderately

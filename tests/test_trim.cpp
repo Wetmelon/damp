@@ -1,0 +1,165 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ * @file test_trim.cpp
+ * @brief design::trim: the operating point of a nonlinear model, from what is known of it
+ */
+
+#include <cmath>
+#include <type_traits>
+
+#include "damp/concepts.hpp"
+#include "damp/design/linearization.hpp"
+#include "damp/design/status.hpp"
+#include "damp/design/trim.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
+
+#define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#include "doctest.h"
+#include "nonfinite.hpp"
+
+using namespace damp;
+using design::DesignStatus;
+
+namespace {
+
+// A pendulum, θ from upright: m ℓ² θ̈ = m g ℓ sin θ − b θ̇ + τ. Held still at θ, τ = −m g ℓ sin θ.
+constexpr double kM = 1.0;
+constexpr double kG = 9.81;
+constexpr double kL = 0.5;
+constexpr double kB = 0.1;
+
+template<typename T>
+constexpr ColVec<2, T> pendulum(const ColVec<2, T>& x, const ColVec<1, T>& u) {
+    const T mgl = static_cast<T>(kM * kG * kL);
+    return ColVec{x(1), ((mgl * damp::sin(x(0))) - (static_cast<T>(kB) * x(1)) + u(0)) / static_cast<T>(kM * kL * kL)};
+}
+
+template<typename T>
+constexpr T holding_torque(T theta) {
+    return -static_cast<T>(kM * kG * kL) * damp::sin(theta);
+}
+
+// At compile time: θ held at 0.5 rad, θ̇ and τ found
+constexpr auto kHeld = design::trim(pendulum<double>, OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
+static_assert(kHeld.success);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(kHeld)>, design::TrimResult<2, 1, 0, double>>);
+static_assert(kHeld.operating_point.x(0) == 0.5); // held: never moved
+
+// The point trim found is the one linearize takes
+constexpr auto kLinearized = design::linearize(pendulum<double>, kHeld.operating_point);
+static_assert(kLinearized.success);
+
+// A thermal model, ẋ = −(x − ambient)/τ + k u, read y = x: the heater's power at a temperature
+constexpr ColVec<1, double> heater(const ColVec<1, double>& x, const ColVec<1, double>& u) {
+    return ColVec{(-(x(0) - 20.0) / 300.0) + (0.05 * u(0))};
+}
+constexpr ColVec<1, double> sensor(const ColVec<1, double>& x, const ColVec<1, double>& /*u*/) {
+    return ColVec{x(0)};
+}
+
+// A model with its own Jacobian: trim reads it, as linearize does
+struct AnalyticCart {
+    constexpr ColVec<2, double> operator()(const ColVec<2, double>& x, const ColVec<1, double>& u) const {
+        return ColVec{x(1), (-2.0 * x(1) * x(1) * x(1)) + u(0)};
+    }
+    constexpr DynamicsJacobian<2, 1, double> jacobian(const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) const {
+        return {.A = Matrix{{0.0, 1.0}, {0.0, -6.0 * x(1) * x(1)}}, .B = Matrix<2, 1>{{0.0}, {1.0}}};
+    }
+};
+
+} // namespace
+
+TEST_SUITE("Trim") {
+    TEST_CASE_TEMPLATE("the pendulum held at an angle: θ̇ = 0 and τ = −m g ℓ sin θ", T, float, double) {
+        for (const double angle : {0.0, 0.3, 0.5, -1.2, 2.5}) {
+            const T    theta = static_cast<T>(angle);
+            const auto held = design::trim(pendulum<T>, OperatingPoint{.x = {theta, T{0}}}, design::FixedStates{0});
+            CAPTURE(angle);
+            REQUIRE(held.success);
+            CHECK(held.status == DesignStatus::ok);
+            CHECK(held.operating_point.x(0) == theta);
+            // Within the rounding of the terms that form θ̈: m g ℓ |sin θ| and the torque
+            const T scale = static_cast<T>(kM * kG * kL);
+            CHECK(damp::abs(held.operating_point.u(0) - holding_torque(theta)) <= T{16} * damp::eps<T>() * scale);
+            CHECK(damp::abs(held.operating_point.x(1)) <= T{16} * damp::eps<T>());
+            CHECK(held.iterations <= 10);
+        }
+    }
+
+    TEST_CASE_TEMPLATE("the torque given, the angle found near the guess", T, float, double) {
+        const T    tau = static_cast<T>(-1.0);
+        const auto held = design::trim(pendulum<T>, OperatingPoint{.x = {static_cast<T>(0.1), T{0}}, .u = {tau}}, design::FixedInputs{0});
+        REQUIRE(held.success);
+        const T expected = static_cast<T>(std::asin(1.0 / (kM * kG * kL))); // the root near 0, not π − it
+        CHECK(damp::abs(held.operating_point.x(0) - expected) <= T{64} * damp::eps<T>());
+        CHECK(held.operating_point.u(0) == tau);
+    }
+
+    TEST_CASE("an output held at its target: the heater's power at 60 °C") {
+        const auto hot = design::trim(heater, sensor, OperatingPoint{.y = {60.0}});
+        REQUIRE(hot.success);
+        static_assert(decltype(hot.operating_point)::outputs == 1);
+        CHECK(hot.operating_point.x(0) == doctest::Approx(60.0).epsilon(1e-12));
+        CHECK(hot.operating_point.u(0) == doctest::Approx(40.0 / 300.0 / 0.05).epsilon(1e-12));
+        CHECK(hot.operating_point.y(0) == doctest::Approx(60.0).epsilon(1e-12));
+        // The same with the output listed
+        const auto listed = design::trim(heater, sensor, OperatingPoint{.y = {60.0}}, design::TrackedOutputs{0});
+        CHECK(listed.success);
+        CHECK(listed.operating_point.u(0) == doctest::Approx(hot.operating_point.u(0)).epsilon(1e-12));
+    }
+
+    TEST_CASE("a given ẋ: a cart at a constant speed, the force that holds it") {
+        const auto cruise = design::trim(AnalyticCart{}, design::FixedStates{0}, design::StateDerivative{3.0, 0.0});
+        REQUIRE(cruise.success);
+        CHECK(cruise.operating_point.x(1) == doctest::Approx(3.0).epsilon(1e-12));
+        CHECK(cruise.operating_point.u(0) == doctest::Approx(54.0).epsilon(1e-12)); // 2·3³
+    }
+
+    TEST_CASE("a generic model takes its sizes from the point") {
+        const auto f = [](const auto& x, const auto& u) { return ColVec{x(1), (-damp::sin(x(0))) + u(0)}; };
+        const auto held = design::trim(f, OperatingPoint{.x = {0.25f, 0.0f}, .u = {0.0f}}, design::FixedStates{0});
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(held)>, design::TrimResult<2, 1, 0, float>>);
+        REQUIRE(held.success);
+        CHECK(damp::abs(held.operating_point.u(0) - damp::sin(0.25f)) <= 16.0f * damp::eps<float>());
+    }
+
+    TEST_CASE("a model with no equilibrium where asked is not converged, with the last iterate") {
+        const auto f = [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{(x(0) * x(0)) + 1.0 + (0.0 * u(0))}; };
+        const auto none = design::trim(f, OperatingPoint{.x = {2.0}}, design::FixedInputs{0});
+        CHECK_FALSE(none.success);
+        CHECK(none.status == DesignStatus::not_converged);
+        CHECK(damp::abs(none.operating_point.x(0)) < 1.0); // toward the merit's minimum at 0
+        // A guess in another basin: still certified or refused, never a non-root called success
+        const auto pendulum_f = pendulum<double>;
+        const auto far = design::trim(pendulum_f, OperatingPoint{.x = {0.5, 0.0}, .u = {100.0}}, design::FixedInputs{0});
+        CHECK_FALSE(far.success); // |τ| past m g ℓ: no angle holds it
+    }
+
+    TEST_CASE("an index past its field or listed twice is refused with bad_weights") {
+        CHECK(design::trim(pendulum<double>, design::FixedStates{2}).status == DesignStatus::bad_weights);
+        CHECK(design::trim(pendulum<double>, design::FixedInputs{1}).status == DesignStatus::bad_weights);
+        CHECK(design::trim(heater, sensor, design::TrackedOutputs{1}).status == DesignStatus::bad_weights);
+        const auto two_inputs = [](const ColVec<2, double>& x, const ColVec<2, double>& u) { return ColVec{x(1) + u(0), -x(0) + u(1)}; };
+        CHECK(design::trim(two_inputs, design::FixedStates{0, 1}).success);
+        CHECK(design::trim(two_inputs, design::FixedStates{0, 0}).status == DesignStatus::bad_weights);
+    }
+
+    TEST_CASE("a non-finite model at the guess is refused with bad_weights") {
+        const auto f = [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{(x(0) * damp::test::runtime_nan()) + u(0)}; };
+        CHECK(design::trim(f, design::FixedInputs{0}).status == DesignStatus::bad_weights);
+    }
+
+    TEST_CASE("the result converts with .as<U>()") {
+        const auto held = kHeld.as<float>();
+        CHECK(held.success);
+        CHECK(held.operating_point.x(0) == 0.5f);
+        CHECK(held.operating_point.u(0) == static_cast<float>(kHeld.operating_point.u(0)));
+        CHECK(held.iterations == kHeld.iterations);
+    }
+}

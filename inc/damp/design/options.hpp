@@ -78,7 +78,11 @@ struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an 
 struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
 struct InnovationRecord {};     ///< InnovationRecord: a filter's runtime keeps its last innovation
 struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
-struct OperatingPoint {};       ///< OperatingPoint: the setpoint and the bias a relay test oscillates about
+struct OperatingPoint {};       ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, or a relay test oscillates about
+struct JacobianStep {};         ///< JacobianStep: the relative step of a central-difference Jacobian
+struct FixedStates {};          ///< FixedStates: the states a trim holds at the point's values
+struct FixedInputs {};          ///< FixedInputs: the inputs a trim holds at the point's values
+struct StateDerivative {};      ///< StateDerivative: the ẋ a trim solves for, other than 0
 struct LimitCycle {};           ///< LimitCycle: the half-periods a relay test discards and measures, and their spread
 struct Timeout {};              ///< Timeout: how long an experiment may run before it fails
 
@@ -252,10 +256,31 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One ParameterLimits bounds every parameter: ParameterLimits{.lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::InitialEstimate>) {
         static_assert(N <= 1, "One InitialEstimate gives every parameter its starting value: InitialEstimate{{theta1, ...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::OperatingPoint>) {
+        static_assert(N <= 1, "One OperatingPoint holds the whole point: OperatingPoint{.x = {...}, .u = {...}, .y = {...}}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::FixedStates>) {
+        static_assert(N <= 1, "One FixedStates lists every state held fixed: FixedStates{i, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::FixedInputs>) {
+        static_assert(N <= 1, "One FixedInputs lists every input held fixed: FixedInputs{i, ...}.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }
 }
+
+/** @brief A type that names a kind of design option (`using option_kind = …;`): what a call's trailing pack holds. */
+template<typename O>
+concept design_option = requires { typename damp::remove_cvref_t<O>::option_kind; };
+
+/**
+ * @brief The trailing arguments start with an option, or there are none: the overload of a design
+ *        whose second argument may be either a model (a measurement h) or its first option.
+ */
+template<typename... Opts>
+inline constexpr bool starts_with_option = true;
+
+/** @brief The first trailing argument is an option. */
+template<typename O, typename... Rest>
+inline constexpr bool starts_with_option<O, Rest...> = design_option<O>;
 
 /** @brief @p Opt is of one of the kinds @p Kinds. */
 template<typename Opt, typename... Kinds>
@@ -331,8 +356,14 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "InnovationRecord keeps a filter's last innovation: an option of design::observer and kalman, and of design::state_feedback and mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InterpolatePosition is an option of design::encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
-    } else if constexpr (damp::is_same_v<K, kind::OperatingPoint> || damp::is_same_v<K, kind::LimitCycle> || damp::is_same_v<K, kind::Timeout>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint, LimitCycle and Timeout are options of design::relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim and relay_test, not of this design: a design on a linearized model works in deviations from its point (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "JacobianStep is an option of design::linearize and trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::FixedStates> || damp::is_same_v<K, kind::FixedInputs> || damp::is_same_v<K, kind::StateDerivative>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "FixedStates, FixedInputs and StateDerivative are options of design::trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::LimitCycle> || damp::is_same_v<K, kind::Timeout>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "LimitCycle and Timeout are options of design::relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Weights>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LQRWeights, Poles and Gain are a design's weights, the argument after the plant (or model) and its Ts, never an option: design::state_feedback(plant, kTs, weights, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::Rule>) {
