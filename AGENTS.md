@@ -172,6 +172,22 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   method, its source (`@see`), what it guards against, its limits. Not in the
   CHANGELOG.
 - A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the weights.
+- `@brief`, `@param`, `@return` and `///<` are ASCII or Unicode, never LaTeX in any spelling: clangd shows them in editor hovers.
+
+### Reference pages
+
+`make site` (`tools/gen_site.py`) writes a page per design and per option from the headers, through MrDocs. It reads these, so every design and option follows them:
+
+- **A design's overloads:**
+  - `@brief`: one sentence on what that form designs, shown under Syntax.
+  - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede.
+  - `@param` for each positional argument (the plant, `Ts`, the weights or rule) and one for `opts`: Required inputs.
+  - `@return`, naming the result with `@ref`: Output arguments, with the result's fields.
+  - `@par Options`, then a list with one item per option this design reads its own way, each starting with the option's name in code (`` `IntegralAction`: … ``). Only what differs on this design goes there; what an option means everywhere goes on the option. The note shows under that option on the design's page and on the option's page.
+  - `@par Errors`, then a list with one item per status, each starting with it in code (`` `bad_weights`: … ``).
+  - `@par Algorithm`, and `@see` for the papers.
+- **An option type:** a one-sentence `@brief`, its summary line on every design page; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment.
+- MrDocs does not parse Markdown headings or tables in a comment: they come out as plain text. Use `@par` and lists.
 
 ### CHANGELOG and release notes
 

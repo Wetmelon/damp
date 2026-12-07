@@ -38,13 +38,13 @@ BUILD = SITE / "build"
 sys.path.insert(0, str(ROOT / "tools"))
 import option_table  # noqa: E402
 
-# ponytail: one design for now; a design joins this list when its page has been reviewed.
-DESIGNS = ["state_feedback"]
+# Every design option_table.py knows: each lists its options in one place, so each gets a page.
+DESIGNS = sorted(option_table.lists())
 
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
 SKIP_DIRS = {"simulation"}
-SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp"}
+SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "matlab.hpp", "workbench.hpp"}
 
 GITHUB = "https://github.com/Wetmelon/damp"
 
@@ -67,10 +67,10 @@ def find_mrdocs(given: str | None) -> Path:
 def page_headers() -> list[Path]:
     """The headers that hold a page's symbols: each design in DESIGNS, and every option type.
 
-    MrDocs compiles each input header as its own translation unit, so reading only these (22 of
-    188 today) is what keeps a run to seconds; the rest still reach it through their includes.
+    MrDocs compiles each input header as its own translation unit, so reading only these (about
+    40 of 188) is what keeps a run short; the rest still reach it through their includes.
     """
-    defines = re.compile(r"using option_kind\s*=|\bauto (" + "|".join(DESIGNS) + r")\(")
+    defines = re.compile(r"using option_kind\s*=|^(?:\[\[nodiscard\]\]\s*)?(?:constexpr|consteval|inline)\b[^;={]*?\b(" + "|".join(DESIGNS) + r")\s*\(", re.M)
     return sorted(
         p for p in (INC / "damp").rglob("*.hpp")
         if p.name not in SKIP_FILES and not SKIP_DIRS & set(p.relative_to(INC / "damp").parts) and defines.search(p.read_text(encoding="utf-8"))
@@ -130,12 +130,14 @@ class Corpus:
                 names = [r.findtext("name") for r in self.options[k]]
                 if rec.findtext("name") not in names:
                     self.options[k].append(rec)
-                elif rec.find("doc") is not None:  # the documented one of a primary and its specializations
+                elif rec.find("template/primary") is None:  # the primary template, not a specialization
                     self.options[k][names.index(rec.findtext("name"))] = rec
         self.pages: dict[str, str] = {}  # symbol id -> page file
 
     def members(self, rec: ET.Element, what: str) -> list[ET.Element]:
-        return [self.by_id[i] for i in (rec.findtext(f"interface/public/{what}") or "").split() if i in self.by_id]
+        """A record's public members of one kind, in the order the header declares them."""
+        ms = [self.by_id[i] for i in (rec.findtext(f"interface/public/{what}") or "").split() if i in self.by_id]
+        return sorted(ms, key=lambda m: int(m.findtext("loc/defLoc/lineNumber") or 0))
 
     def option_kind(self, rec: ET.Element) -> str | None:
         for t in self.members(rec, "typedefs"):
@@ -144,7 +146,10 @@ class Corpus:
         return None
 
     def functions(self, name: str) -> list[ET.Element]:
-        fs = [f for f in self.root.iter("function") if f.findtext("name") == name and f.find("loc/defLoc") is not None]
+        fs = [
+            f for f in self.root.iter("function")
+            if f.findtext("name") == name and f.find("loc/defLoc") is not None and self.by_id.get(f.findtext("parent") or "", ET.Element("x")).findtext("name") == "design"
+        ]
         return sorted(fs, key=lambda f: int(f.findtext("loc/defLoc/lineNumber") or 0))
 
 
@@ -216,11 +221,7 @@ def esc(s: str | None) -> str:
     return html.escape(s or "", quote=True)
 
 
-def inlines(e: ET.Element | None, c: Corpus) -> str:
-    if e is None:
-        return ""
-    ch = e.find("children")
-    nodes = list(ch) if ch is not None else []
+def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
     out = []
     for n in nodes:
         k = n.tag
@@ -244,28 +245,37 @@ def inlines(e: ET.Element | None, c: Corpus) -> str:
     return "".join(out).strip()
 
 
-def blocks(parent: ET.Element | None, c: Corpus) -> str:
+def inlines(e: ET.Element | None, c: Corpus) -> str:
+    if e is None:
+        return ""
+    ch = e.find("children")
+    return inline_nodes(list(ch) if ch is not None else [], c)
+
+
+def block(b: ET.Element, c: Corpus) -> str:
+    k = b.tag
+    if k == "paragraph":
+        return f"<p>{inlines(b, c)}</p>"
+    if k == "list":
+        tag = "ol" if b.findtext("listKind") == "ordered" else "ul"
+        items = "".join(f"<li>{blocks(li.find('blocks'), c)}</li>" for li in b.findall("items/listItem"))
+        return f"<{tag} class=plain>{items}</{tag}>"
+    if k == "math":
+        return f"<p>\\[{esc(b.findtext('literal'))}\\]</p>"
+    if k == "code":
+        return f"<pre><code class=hl>{esc(b.findtext('literal'))}</code></pre>"
+    if k == "admonition":
+        kind = b.findtext("admonish") or "note"
+        return f'<div class="adm"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
+    if k == "heading":
+        return f"<h4>{inlines(b, c)}</h4>"
+    return ""
+
+
+def blocks(parent: ET.Element | list[ET.Element] | None, c: Corpus) -> str:
     if parent is None:
         return ""
-    out = []
-    for b in parent:
-        k = b.tag
-        if k == "paragraph":
-            out.append(f"<p>{inlines(b, c)}</p>")
-        elif k == "list":
-            tag = "ol" if b.findtext("listKind") == "ordered" else "ul"
-            items = "".join(f"<li>{blocks(li.find('blocks'), c)}</li>" for li in b.findall("items/listItem"))
-            out.append(f"<{tag} class=plain>{items}</{tag}>")
-        elif k == "math":
-            out.append(f"<p>\\[{esc(b.findtext('literal'))}\\]</p>")
-        elif k == "code":
-            out.append(f"<pre><code class=hl>{esc(b.findtext('literal'))}</code></pre>")
-        elif k == "admonition":
-            kind = b.findtext("admonish") or "note"
-            out.append(f'<div class="adm"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>')
-        elif k == "heading":
-            out.append(f"<h4>{inlines(b, c)}</h4>")
-    return "".join(out)
+    return "".join(block(b, c) for b in parent)
 
 
 def brief(e: ET.Element, c: Corpus) -> str:
@@ -274,6 +284,87 @@ def brief(e: ET.Element, c: Corpus) -> str:
 
 def sees(e: ET.Element, c: Corpus) -> list[str]:
     return [inlines(s, c) for s in e.findall("doc/sees/see")]
+
+
+# --- The conventions (AGENTS.md, "Reference pages") ---------------------------------------------
+
+SECTIONS = ("Options", "Errors", "Algorithm")
+
+
+def heading_text(b: ET.Element) -> str:
+    return "".join(t.text or "" for t in b.iter("literal")).strip()
+
+
+def split_sections(doc: ET.Element | None) -> tuple[list[ET.Element], dict[str, list[ET.Element]]]:
+    """A comment's body, and the blocks under each @par this generator reads (Options, Errors, Algorithm)."""
+    body: list[ET.Element] = []
+    secs: dict[str, list[ET.Element]] = {}
+    cur = body
+    for b in list(doc) if doc is not None else []:
+        if b.tag == "heading" and heading_text(b) in SECTIONS:
+            cur = secs.setdefault(heading_text(b), [])
+            continue
+        if b.tag == "heading":
+            cur = body
+        if b.tag == "admonition" and "Compare with MATLAB" in "".join(t.text or "" for t in b.iter("literal")):
+            secs.setdefault("MATLAB", []).append(b)
+            continue
+        cur.append(b)
+    return body, secs
+
+
+def keyed_items(blocks_: list[ET.Element], c: Corpus) -> list[tuple[list[str], str]]:
+    """The items of an @par list, each split into the names its leading code spans give and the rest, as HTML."""
+    out = []
+    for lst in (b for b in blocks_ if b.tag == "list"):
+        for li in lst.findall("items/listItem"):
+            blk = li.find("blocks")
+            bs = list(blk) if blk is not None else []
+            if not bs or bs[0].tag != "paragraph":
+                continue
+            ch = bs[0].find("children")
+            nodes = list(ch) if ch is not None else []
+            names: list[str] = []
+            i = 0
+            while i < len(nodes):
+                n = nodes[i]
+                lit = (n.findtext("literal") or "") if n.tag == "text" else ""
+                if n.tag == "code":
+                    names.append("".join(t.text or "" for t in n.iter("literal")).strip())
+                elif n.tag == "text" and lit.strip() in (",", "", "or", ", or"):
+                    pass
+                elif n.tag == "text" and lit.lstrip().startswith(":"):
+                    rest = ET.Element("text")
+                    ET.SubElement(rest, "literal").text = lit.lstrip()[1:]
+                    nodes = [rest] + nodes[i + 1:]
+                    break
+                else:
+                    break
+                i += 1
+            if names:
+                html_ = "<p>" + inline_nodes(nodes, c) + "</p>" + blocks(bs[1:], c)
+                out.append((names, html_))
+    return out
+
+
+# Types the field tables show under another name: a maintainer's expression, not something to write.
+DISPLAY_TYPES = {"Bounds<detail::weight_size<TQ>(), T>": "Bounds<NI, T>"}
+
+
+def shown_type(t: ET.Element | None) -> str:
+    s = type_text(t)
+    return DISPLAY_TYPES.get(s, s)
+
+
+def example_uses(name: str) -> list[tuple[str, str]]:
+    """The examples whose deploy header calls design::<name>, with that header's @brief."""
+    out = []
+    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+        text = h.read_text(encoding="utf-8")
+        if f"design::{name}(" in text:
+            m = re.search(r"@brief\s+(.*)", text)
+            out.append((h.parent.relative_to(ROOT).as_posix(), m.group(1).strip() if m else ""))
+    return out
 
 
 # --- Pages --------------------------------------------------------------------------------------
@@ -312,65 +403,152 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 """
 
 
-def design_page(name: str, c: Corpus, taken: list[str]) -> tuple[str, list[tuple[str, str]]]:
-    fs = c.functions(name)
+def details(summary: str, inner: str, sub: str = "", open_: bool = False) -> str:
+    f = f'<span class="f">{sub}</span>' if sub else ""
+    return f'<details{" open" if open_ else ""}><summary>{summary}{f}</summary><div class="body">{inner}</div></details>'
+
+
+def section(id_: str, title: str, inner: str, toc: list[tuple[str, str]], body: list[str]) -> None:
+    if inner:
+        toc.append((id_, title))
+        body.append(f'<h2 id="{id_}">{esc(title)}</h2>{inner}')
+
+
+class Design:
+    """A design's overloads, read by the conventions: their bodies, parameters and @par sections."""
+
+    def __init__(self, name: str, c: Corpus):
+        self.name, self.c = name, c
+        self.fs = c.functions(name)
+        self.parts = [split_sections(f.find("doc/document")) for f in self.fs]
+        self.option_notes: dict[str, list[str]] = {}
+        for _, secs in self.parts:
+            for names, html_ in keyed_items(secs.get("Options", []), c):
+                for n in names:
+                    self.option_notes.setdefault(n, []).append(html_)
+
+    def call(self, f: ET.Element) -> str:
+        return f"{self.name}(" + ", ".join(p.findtext("name") or "" for p in f.findall("params/param")) + ")"
+
+
+def design_page(d: Design, taken: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    c, fs, name = d.c, d.fs, d.name
     q = f"design::{name}"
     header = fs[0].findtext("loc/defLoc/shortPath") or ""
-    body = [f"<h1>{esc(q)}</h1>", f'<p class="lede">{brief(fs[0], c)}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span></div>']
-    toc = [("syntax", "Syntax"), ("description", "Description"), ("opt", "Options")]
+    first_body = d.parts[0][0]
+    lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
+    body = [f"<h1>{esc(q)}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span></div>']
+    toc: list[tuple[str, str]] = []
 
-    body.append('<h2 id="syntax">Syntax</h2><div class="syn">')
-    for f in fs:
-        body.append(f"<pre><code class=hl>{esc(signature(f, q))}</code></pre><p>{brief(f, c)}</p>")
-    body.append("</div>")
+    syn = "".join(f"<pre><code class=hl>{esc(signature(f, q))}</code></pre><p>{brief(f, c)}</p>" for f in fs)
+    section("syntax", "Syntax", f'<div class="syn">{syn}</div>', toc, body)
 
-    body.append('<h2 id="description">Description</h2><button class="reset" id="expand" type="button">Expand all</button>')
+    desc = '<button class="reset" id="expand" type="button">Expand all</button>'
     for i, f in enumerate(fs):
-        params = ", ".join(p.findtext("name") or "" for p in f.findall("params/param"))
-        body.append(f'<details{" open" if i == 0 else ""}><summary><code>{esc(name)}({esc(params)})</code></summary><div class="body">{blocks(f.find("doc/document"), c)}</div></details>')
+        bs = d.parts[i][0][1:] if i == 0 and lede != brief(fs[0], c) else d.parts[i][0]
+        desc += details(f"<code>{esc(d.call(f))}</code><span class=s>— {brief(f, c)}</span>", blocks(bs, c), open_=(i == 0))
+    section("description", "Description", desc, toc, body)
 
-    body.append('<h2 id="opt">Options</h2><p>The options trail in any order, at most one of each kind.</p>')
+    # Required inputs: every @param, once by name, with the forms that read it differently.
+    params: dict[str, list[tuple[str, str, str]]] = {}
+    for f in fs:
+        docs = {p.findtext("name"): p for p in f.findall("doc/params/param")}
+        for p in f.findall("params/param"):
+            n = p.findtext("name") or ""
+            params.setdefault(n, []).append((d.call(f), shown_type(p.find("type")), inlines(docs.get(n), c)))
+    order = sorted(params, key=lambda n: (n == "opts", list(params).index(n)))
+    req = ""
+    for n in order:
+        uses = params[n]
+        texts = list(dict.fromkeys(t for _, _, t in uses if t))
+        types = list(dict.fromkeys(ty for _, ty, _ in uses))
+        if len(texts) > 1:
+            inner = "".join(f"<p><code>{esc(next(u[0] for u in uses if u[2] == t))}</code>: {t}</p>" for t in texts)
+        else:
+            inner = f"<p>{texts[0]}</p>" if texts else ""
+        req += details(f"<code>{esc(n)}</code><span class=s>— {texts[0] if texts else ''}</span>", inner, esc(" | ".join(types)))
+    section("inputs", "Input arguments", req, toc, body)
+
+    opt = "<p>The options trail in any order, at most one of each kind.</p>"
     for k in taken:
         recs = c.options.get(k, [])
         if not recs:
             continue
-        names = ", ".join(esc(r.findtext("name")) for r in recs)
-        first = recs[0]
-        inner = "".join(
-            f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs
-        )
-        summary = brief(first, c) if len(recs) == 1 else "one of these."
-        body.append(f'<details><summary><code>{names}</code><span class="s">— {summary}</span></summary><div class="body">{inner}'
-                    f'<a class="more" href="{c.pages.get(first.findtext("id") or "", "#")}">Read more →</a></div></details>')
+        names = [r.findtext("name") or "" for r in recs]
+        notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, [])))
+        inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
+        if notes:
+            inner += f"<h4>On {esc(q)}</h4>" + "".join(notes)
+        inner += f'<a class="more" href="{c.pages.get(recs[0].findtext("id") or "", "#")}">Read more about {esc(names[0]) if len(recs) == 1 else "each"} →</a>'
+        summary = brief(recs[0], c) if len(recs) == 1 else "one of these."
+        opt += details(f"<code>{esc(', '.join(names))}</code><span class=s>— {summary}</span>", inner)
+    section("opt", "Options", opt, toc, body)
+
+    out = ""
+    for f in fs:
+        ret = f.find("doc/returns/returns")
+        if ret is None:
+            continue
+        out = f"<p>{inlines(ret, c)}</p>"
+        ref = next((r for r in ret.iter("reference")), None)
+        rec = c.by_id.get(ref.findtext("id") or "") if ref is not None else None
+        if rec is not None:
+            rows = "".join(
+                f'<tr><td data-l="Member"><code>{esc(v.findtext("name"))}</code></td><td data-l="Meaning">{brief(v, c)}</td></tr>'
+                for v in c.members(rec, "variables")
+            )
+            out += f'<div class="scroll"><table class="stack"><thead><tr><th>Member</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>'
+        break
+    section("returns", "Output arguments", out, toc, body)
+
+    errs: dict[str, list[str]] = {}
+    for i, (_, secs) in enumerate(d.parts):
+        label = "" if i == 0 else f"<code>{esc(d.call(fs[i]))}</code>: "
+        for names, html_ in keyed_items(secs.get("Errors", []), c):
+            html_ = html_.replace("<p>", "<p>" + label, 1)
+            for n in names:
+                errs.setdefault(n, [])
+                if html_ not in errs[n]:
+                    errs[n].append(html_)
+    rows = "".join(f'<tr><td data-l="DesignStatus"><code>{esc(s)}</code></td><td data-l="When">{"".join(h)}</td></tr>' for s, h in errs.items())
+    section("errors", "Errors", f'<div class="scroll"><table class="stack"><thead><tr><th>DesignStatus</th><th>When</th></tr></thead><tbody>{rows}</tbody></table></div>' if errs else "", toc, body)
+
+    algo = "".join(blocks(secs.get("Algorithm", []), c) for _, secs in d.parts)
+    section("algorithm", "Algorithm", algo, toc, body)
+
+    mat = list(dict.fromkeys(blocks(a.find("blocks"), c) for _, secs in d.parts for a in secs.get("MATLAB", [])))
+    section("matlab", "Compare with MATLAB®", "".join(mat), toc, body)
 
     refs = list(dict.fromkeys(s for f in fs for s in sees(f, c)))
-    if refs:
-        toc.append(("see", "References"))
-        body.append('<h2 id="see">References</h2><ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>")
+    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
+
+    ex = example_uses(name)
+    section("examples", "Examples", '<div class="ex">' + "".join(
+        f'<a href="{GITHUB}/tree/main/{esc(p)}"><b>{esc(p.split("/")[-1])}</b><p>{esc(b)}</p></a>' for p, b in ex) + "</div>" if ex else "", toc, body)
     return "\n".join(body), toc
 
 
-def option_page(rec: ET.Element, kind: str, c: Corpus, lists: dict[str, list[str]]) -> tuple[str, list[tuple[str, str]]]:
+def option_page(rec: ET.Element, kind: str, c: Corpus, lists: dict[str, list[str]], designs: list[Design]) -> tuple[str, list[tuple[str, str]]]:
     name = rec.findtext("name") or ""
     header = rec.findtext("loc/defLoc/shortPath") or ""
     fields = c.members(rec, "variables")
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
             f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Kind <b>design::kind::{esc(kind)}</b></span></div>']
-    toc = [("syntax", "Syntax"), ("description", "Description"), ("fields", "Fields"), ("taken", "Taken by")]
-    body.append('<h2 id="syntax">Syntax</h2><pre><code class=hl>' + esc(f"design::{name}{{" + ", ".join(f".{f.findtext('name')} = …" for f in fields) + "}") + "</code></pre>")
-    body.append('<h2 id="description">Description</h2>' + (blocks(rec.find("doc/document"), c) or "<p>—</p>"))
+    toc: list[tuple[str, str]] = []
+    section("syntax", "Syntax", '<pre><code class=hl>' + esc(f"design::{name}{{" + ", ".join(f".{f.findtext('name')} = …" for f in fields) + "}") + "</code></pre>", toc, body)
+    section("description", "Description", blocks(rec.find("doc/document"), c), toc, body)
     rows = "".join(
-        f'<tr><td data-l="Field"><code>.{esc(f.findtext("name"))}</code></td><td data-l="Type"><code>{esc(type_text(f.find("type")))}</code></td><td data-l="Meaning">{brief(f, c)}</td></tr>'
+        f'<tr><td data-l="Field"><code>.{esc(f.findtext("name"))}</code></td><td data-l="Type"><code>{esc(shown_type(f.find("type")))}</code></td><td data-l="Meaning">{brief(f, c)}</td></tr>'
         for f in fields
     )
-    body.append(f'<h2 id="fields">Fields</h2><div class="scroll"><table class="stack fields"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>')
+    section("fields", "Fields", f'<div class="scroll"><table class="stack fields"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>' if fields else "", toc, body)
+    on = "".join(f'<h3><a href="design.{d.name}.html"><code>design::{esc(d.name)}</code></a></h3>' + "".join(d.option_notes[name]) for d in designs if name in d.option_notes)
+    section("designs", "On each design", on, toc, body)
     by = sorted(d for d, ks in lists.items() if kind in ks)
     links = ", ".join(f'<a href="design.{d}.html"><code>design::{d}</code></a>' if d in DESIGNS else f"<code>design::{d}</code>" for d in by)
-    body.append(f'<h2 id="taken">Taken by</h2><p>{links}</p>')
+    section("taken", "Taken by", f"<p>{links}</p>", toc, body)
     refs = sees(rec, c)
-    if refs:
-        toc.append(("see", "References"))
-        body.append('<h2 id="see">References</h2><ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>")
+    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
     return "\n".join(body), toc
 
 
@@ -390,18 +568,19 @@ def main() -> int:
             c.pages[f.findtext("id") or ""] = f"design.{d}.html"
     for _, r in option_recs:
         c.pages[r.findtext("id") or ""] = f"option.{r.findtext('name')}.html"
+    designs = [Design(d, c) for d in DESIGNS]
 
     nav = "<h4>Designs</h4>" + "".join(f'<a href="design.{d}.html">{esc(d)}</a>' for d in DESIGNS)
     nav += "<h4>Options</h4>" + "".join(f'<a href="option.{r.findtext("name")}.html">{esc(r.findtext("name"))}</a>' for _, r in sorted(option_recs, key=lambda kr: kr[1].findtext("name") or ""))
 
     BUILD.mkdir(parents=True, exist_ok=True)
     written = 0
-    for d in DESIGNS:
-        body, toc = design_page(d, c, lists[d])
-        (BUILD / f"design.{d}.html").write_text(layout(f"design::{d}", "Designs", body, nav, toc), encoding="utf-8", newline="\n")
+    for d in designs:
+        body, toc = design_page(d, lists[d.name])
+        (BUILD / f"design.{d.name}.html").write_text(layout(f"design::{d.name}", "Designs", body, nav, toc), encoding="utf-8", newline="\n")
         written += 1
     for k, r in option_recs:
-        body, toc = option_page(r, k, c, lists)
+        body, toc = option_page(r, k, c, lists, designs)
         (BUILD / f"option.{r.findtext('name')}.html").write_text(layout(r.findtext("name") or "", "Options", body, nav, toc), encoding="utf-8", newline="\n")
         written += 1
     index = "<h1>Damp reference</h1><p class=lede>A page per design and per option, generated from the headers.</p>"

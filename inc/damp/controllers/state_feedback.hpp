@@ -264,126 +264,24 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The linear-quadratic state-feedback law in the plant's own time domain (DARE on a discrete plant; CARE on a continuous one with no option, a gain for analysis that no runtime runs): runs as StateFeedback, an LQR, LQI, LQG, LQGI or OFLQG as its options say.
+ * @brief The LQ state-feedback law in the plant's own time domain: the DARE gain on a discrete
+ *        plant, the CARE gain on a continuous one (for analysis: no runtime runs it).
  *
- * The cost is @p weights in the plant's own time domain: LQRWeights {.Q, .R, .N}, the same with
- * or without integral action, which brings its own cost. A law for a continuous plant is the
- * sampled form, state_feedback(plant, Ts, weights, opts…): on a continuous plant this form gives
- * the CARE gain alone, with no option, for analysis (StateFeedback refuses a continuous design), and
- * an option that needs a sampled model is refused with DesignStatus::invalid_sample_time. Poles{…} in their place places the gain
- * instead, and Gain{.K} gives it, with the same options (state_feedback(sys, poles, opts…),
- * state_feedback(sys, gain, opts…)). @p opts trail in any order, at most one of each kind:
- * - InputLimits{.lower, .upper}: the limits the law's command runs within, clamped into them
- *   (InputLimits).
- * - InputRateLimits{.lower, .upper}: the limits on the command's rate, in u's units per second:
- *   each tick the command is clamped into them times Ts about the input applied last tick, and
- *   into the InputLimits (InputRateLimits). The law's memory holds against both clamps.
- * - DemandLimit{.state, .outer, .lower, .upper}: a limit on what the outer terms, listed by index (the plant
- *   states, then the integrators), ask of one state (DemandLimit). The gain is the same without
- *   either.
- * - IntegralAction{.Q, .limits, .tracking_time, .outputs}: integrators on the listed
- *   outputs y = C·x + D·u, in that order (r follows it), every output when it lists none (then one
- *   integrator per output: a Q of another size with no list does not compile), with
- *   their cost .Q (NI × NI, a scalar for one), their limits and tracking time: runs as LQI,
- *   xi += Ts·(r − Ci·y).
- * - TrackedOutputs{{i, …}}: the listed outputs held at r through the model's steady-state target
- *   (x* = Nₓ·r, u* = Nᵤ·r): step(r, x). Refused with DesignStatus::singular when the steady state is
- *   not unique (NZ = NU) or none holds every r (NZ < NU), with not_converged when the target's
- *   least-squares solve does not converge (design::steady_state_target's), and with bad_weights for
- *   an index past the plant's outputs or listed twice; more tracked outputs than inputs does not
- *   compile, as no steady state holds them all, nor does a TrackedOutputs beside an IntegralAction,
- *   whose integrators hold r. A model error or a constant disturbance leaves an
- *   offset: an IntegralAction removes it.
- * - KalmanNoise{.Q, .R}: the law runs on a steady-state Kalman filter's estimate of the state
- *   (design::kalman's): LQG, LQGI with an IntegralAction. The noise is sized to the plant: Q NX × NX
- *   (the columns of G when it names them), R NY × NY; a noise of another size does not compile. It
- *   is the same with a disturbance model, whose own .walk the filter then reads.
- * - ObserverPoles{…}, in place of the KalmanNoise: the same filter on the same model, its gain
- *   placed. The poles are those of its error dynamics, (I − M·C)·A in the current form it runs
- *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay
- *   states take theirs at 0. Refused as design::observer refuses them: invalid_parameter for a pole
- *   that is not finite, not_placeable or singular when the placement fails. Mixed with any weights:
- *   LQRWeights with ObserverPoles, Poles or a Gain with a KalmanNoise.
- * - ObserverGain{.M}, in place of the KalmanNoise: the same filter on the same model, its gain M
- *   given, one row per state of the filter's model (the plant's, the delay states', the
- *   disturbance's) and one column per reading; refused with invalid_parameter for an entry that
- *   is not finite and with not_stabilizable when (I − M·C)·A is not Schur stable (design::observer's
- *   check).
- * - A disturbance model, with a filter (a KalmanNoise, ObserverPoles or an ObserverGain): runs as
- *   OFLQG, the filter on [x; d] and the target under
- *   d̂. It says where d enters: InputDisturbance (B_d = B), OutputDisturbance (a bias on each
- *   reading), PlantDisturbance (the plant's own G and H) or CustomDisturbance (B_d and C_d given, with the
- *   outputs held offset-free); its .walk is the random walk of d (ND × ND), which a KalmanNoise's
- *   filter reads (a model without one does not compile there) and ObserverPoles or an ObserverGain
- *   do not. The filter's model is
- *   @f[
- *     x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad y_k = C x_k + C_d d_k + D u_k ,
- *   @f]
- *   and the target solves
- *   @f[
- *     \begin{bmatrix} A-I & B \\ C_z & D_z \end{bmatrix}
- *     \begin{bmatrix} x_t \\ u_t \end{bmatrix}
- *     =
- *     \begin{bmatrix} -B_d\hat d \\ r - C_{d,z}\hat d \end{bmatrix},
- *   @f]
- *   so the law is @f$ u = u_t - K(\hat x - x_t) @f$ with the plain gain. ND > NY does not
- *   compile; an augment the readings do not detect is refused with DesignStatus::not_detectable
- *   through a KalmanNoise and not_placeable (or singular) through ObserverPoles, and an
- *   ObserverGain whose error dynamics are not stable with not_stabilizable. A target needs a unique steady state
- *   for NZ = NU, else DesignStatus::singular, and more held outputs than inputs (a disturbance model that lists
- *   none, on a plant with more outputs than inputs) does not compile. An IntegralAction and a
- *   disturbance model are two offset-free choices, refused together. Without a filter a disturbance
- *   model does not compile: the filter is what estimates d.
- * - DisturbanceLimits{.lower, .upper}, with a disturbance model: the limits d̂ is clamped into
- *   after each update, one entry per disturbance state (DisturbanceLimits). The filter's gain is
- *   the same without them; without a disturbance model it does not compile.
- * - MeasuredDisturbance{.Bd}: a disturbance the law reads each tick, entering the plant's state
- *   through B_d (continuous with Ts, ZOH'd with the plant: d held over the period). The gain is the
- *   same; the target is the steady state under d, so the law is u = u_t(r, d) − K·(x − x_t(r, d)),
- *   the target the MPC poses its QP about. For a d held constant, as the MPC holds it over its
- *   horizon, that is the LQ-optimal law in the deviation from that steady state: no term beyond the
- *   target. A law whose r is not the target's takes the steady state under d that holds at 0 every
- *   output (a regulator, control(d)) or its integrated outputs (LQI, LQGI: d is fed forward, and the
- *   integrators hold r and take up what the model leaves). That is at most NU outputs, as any
- *   target's: a regulator on a plant with more outputs than inputs, or an LQI or LQGI with more
- *   integrators than inputs, does not compile under a MeasuredDisturbance; a regulator lists the
- *   ones it holds, TrackedOutputs{{i, …}} with r = 0. A filter
- *   takes d as a known input after u, its model's B [B, B_d] and its noise unchanged, and with a
- *   disturbance model the target is under [d̂; d], so d̂ estimates only what d does not account for.
- *   The runtime takes d after the reference and its feedforward: control(r, d), step(r, d, m),
- *   control(r, x_ref, u_ref, d), step(r, x_ref, u_ref, d, m). With an InputDelay d enters the
- *   plant, not the delay states.
- * - Handover{.fade_time}: the first command after the runtime's track(u, …) is u, the mismatch
- *   with the law's own decaying by exp(−Ts/fade_time) each tick (Handover), for the laws with
- *   nothing to preload: LQR, LQG and an OFLQG's transient (an LQI's or LQGI's preload is exact with
- *   NI ≥ NU; with it they fade what the preload leaves). The gain is the same; a fade_time that is not
- *   finite and positive is refused with DesignStatus::invalid_parameter.
- * - InputDelay<N>{θ}, on the sampled form state_feedback(plant, Ts, weights, …): the plant's input
- *   arrives θ late. The weights and the noise are the plant's, as without the delay; the cost is
- *   discretized exactly on the delayed model; a law on the measured state holds the inputs still on
- *   their way, a filter carries them. An InputDisturbance adds to u, so it reaches the plant through
- *   the delay states; a load on the plant itself, which acts at once, is CustomDisturbance{.Bd =
- *   sys.B, .Cd = sys.D}. A cross term N on a delayed input is refused with bad_weights: it pairs x(t)
- *   with a delay state that carries no input cost (N on an input with no delay is exact). On the
- *   discrete form a delay, input or output, does not compile: it is sampled with the plant.
- * - OutputDelay<M>{θ}, on the sampled form with a filter (LQG, LQGI, OFLQG): the readings
- *   arrive θ late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which
- *   carries the delay states of the readings already taken, so the estimate is the current
- *   state; the gain is the plant's (the input-delayed plant's with an InputDelay too) and reads
- *   none of those delay states, and the target holds each at the steady output. update(y) takes
- *   the reading as it arrives. An LQGI's integrators integrate that late reading, so they agree
- *   with the gain's model at a steady state, not in a transient. A law on the measured state has
- *   no filter to carry the late readings and is refused at compile time.
- * - InnovationRecord{}, with a filter: it keeps its last innovation for estimator.innovation();
- *   without it a `constexpr` design's Law and ::Tunable hold none (InnovationRecord). Without a
- *   filter it does not compile.
+ * The linear-quadratic state-feedback law, run as the kind its options pick: an LQR on the
+ * measured state, an LQI with an IntegralAction, an LQG or LQGI with a filter (a KalmanNoise,
+ * ObserverPoles or an ObserverGain), and an offset-free OFLQG with a filter and a disturbance
+ * model. It deploys as StateFeedback, as `Law<kRes, T>` or `StateFeedback law{res}`; the aliases
+ * LQR, LQI, LQG, LQGI and OFLQG each take only their own kind's design (`LQI law{res}`).
  *
- * The LQ gain is refused with DesignStatus::bad_weights for an R that is not positive definite, a Q
- * or a joint cost [Q, N; Nᵀ, R] that is not positive semidefinite, or a mode on the stability
- * boundary the cost does not see; with not_stabilizable when (A, B) is not stabilizable; with
- * not_converged when the Riccati solve does not converge; and the discrete gain with singular when
- * R + BᵀSB is not positive definite. A discrete plant with an entry of A, B, C, D, G or H that is
- * not finite is refused with bad_weights.
+ * This form takes the plant as it is. On a discrete plant the weights are a cost per sample,
+ * @f$ \sum_k x_k^T Q x_k + u_k^T R u_k + 2 x_k^T N u_k @f$, and the gain solves the DARE at the
+ * plant's period. On a continuous plant it gives the CARE gain alone, with no option, for
+ * analysis: StateFeedback refuses a continuous design, and an option that needs a sampled model
+ * is refused with DesignStatus::invalid_sample_time. A law for a continuous plant is the sampled
+ * form, state_feedback(plant, Ts, weights, opts…).
+ *
+ * LQRWeights is one of three spellings of the gain: Poles{…} in its place places the gain, and
+ * Gain{.K} gives it, with the same options (the overloads below).
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -393,6 +291,123 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * static constinit Law<lqi, float> law;
  * // each tick: law.update(x); u = law.control(r); write(sat(u)); law.back_calculate(sat(u)); law.predict();
  * @endcode
+ *
+ * @param sys The plant: discrete, or continuous for the CARE gain alone.
+ * @param weights The LQ cost LQRWeights{.Q, .R, .N} in the plant's time domain: a cost per sample on a discrete plant.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult: the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
+ *
+ * @par Options
+ * - `InputLimits`: the command control returns is clamped into them, per input, and the law's
+ *   memory holds against that clamp. The gain is the same without them.
+ * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
+ *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's share of the input
+ *   applied last tick (back_calculate's u_sat − u_ff, else the last command). The law's memory
+ *   holds against that clamp as against the InputLimits'.
+ * - `DemandLimit`: a limit on what the outer terms, listed by index (the plant states, then the
+ *   integrators), ask of one state. The gain is the same without it.
+ * - `IntegralAction`: integrators on the listed outputs y = C·x + D·u, in that order (r follows
+ *   it), every output when it lists none, with their cost .Q (NI × NI, a scalar for one), their
+ *   limits and tracking time. The law runs as LQI, or LQGI with a filter: ξ += Ts·(r − Ci·y). The
+ *   LQRWeights are the same with or without it: the integrators bring their own cost. With Poles
+ *   or a Gain in place of the weights, .Q is not read: it only sizes the integrators.
+ * - `TrackedOutputs`: the listed outputs held at r through the model's steady-state target
+ *   (x* = Nₓ·r, u* = Nᵤ·r), ticked as step(r, x). A model error or a constant disturbance leaves
+ *   an offset: an IntegralAction removes it. More tracked outputs than inputs does not compile, as
+ *   no steady state holds them all, and neither does a TrackedOutputs beside an IntegralAction,
+ *   whose integrators hold r.
+ * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state
+ *   (design::kalman's): LQG, or LQGI with an IntegralAction. The noise is sized to the plant: Q is
+ *   NX × NX (the columns of G when the plant names them) and R is NY × NY; a noise of another size
+ *   does not compile. With a disturbance model the filter also reads the model's .walk.
+ * - `ObserverPoles`: in place of the KalmanNoise, the same filter on the same model with its gain
+ *   placed. The poles are those of its error dynamics, (I − M·C)·A in the current form it runs
+ *   (the same as A − L·C's, L = A·M), one per plant state and disturbance state; the delay states
+ *   take theirs at 0. It mixes with any weights: LQRWeights with ObserverPoles, or Poles or a Gain
+ *   with a KalmanNoise.
+ * - `ObserverGain`: in place of the KalmanNoise, the same filter on the same model with its gain
+ *   M given: one row per state of the filter's model (the plant's, the delay states', the
+ *   disturbance's) and one column per reading.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
+ *   filter, the law runs as OFLQG: the filter estimates [x; d], and the law holds r at the target
+ *   under d̂, u = u_t − K·(x̂ − x_t) with the plain gain (see Algorithm). Without a filter a
+ *   disturbance model does not compile: the filter is what estimates d. ND > NY does not compile,
+ *   and neither do more held outputs than inputs (a disturbance model that lists none, on a plant
+ *   with more outputs than inputs). An IntegralAction and a disturbance model are two offset-free
+ *   choices, refused together.
+ * - `DisturbanceLimits`: with a disturbance model, the filter's d̂ is clamped into them after each
+ *   update. The filter's gain is the same without them; without a disturbance model it does not
+ *   compile.
+ * - `MeasuredDisturbance`: the gain is the same, and the target is the steady state under the d
+ *   the law reads each tick, so the law is u = u_t(r, d) − K·(x − x_t(r, d)). For a d held
+ *   constant, as the MPC holds it over its horizon, that is the LQ-optimal law in the deviation
+ *   from that steady state. A law whose r is not the target's takes the steady state under d that
+ *   holds every output at 0 (a regulator, control(d)) or its integrated outputs (LQI, LQGI: d is
+ *   fed forward, and the integrators hold r and take up what the model leaves). That is at most
+ *   NU outputs: a regulator on a plant with more outputs than inputs, or an LQI or LQGI with more
+ *   integrators than inputs, does not compile under a MeasuredDisturbance; a regulator lists the
+ *   ones it holds, TrackedOutputs{{i, …}} with r = 0. A filter takes d as a known input after u,
+ *   and with a disturbance model the target is under [d̂; d], so d̂ estimates only what d does not
+ *   account for. The runtime takes d after the reference and its feedforward: control(r, d),
+ *   step(r, d, m), control(r, x_ref, u_ref, d), step(r, x_ref, u_ref, d, m). With an InputDelay,
+ *   d enters the plant, not the delay states.
+ * - `Handover`: the first command after the runtime's track(u, …) is u, and the mismatch with the
+ *   law's own command decays by exp(−Ts/fade_time) each tick. It is for the laws with nothing to
+ *   preload: LQR, LQG and an OFLQG's transient. An LQI's or LQGI's preload is exact with NI ≥ NU;
+ *   with a Handover they fade what the preload leaves. The gain is the same.
+ * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The weights and the
+ *   noise are the plant's, as without the delay, and the cost is discretized exactly on the
+ *   delayed model. A law on the measured state holds the inputs still on their way; a filter
+ *   carries them. An InputDisturbance adds to u, so it reaches the plant through the delay states;
+ *   a load on the plant itself, which acts at once, is CustomDisturbance{.Bd = sys.B, .Cd = sys.D}.
+ * - `OutputDelay`: on the sampled form with a filter (LQG, LQGI, OFLQG), the readings arrive θ
+ *   late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which carries
+ *   the delay states of the readings already taken, so the estimate is the current state. The gain
+ *   is the plant's (the input-delayed plant's with an InputDelay too) and reads none of those delay
+ *   states, and the target holds each at the steady output. update(y) takes the reading as it
+ *   arrives. An LQGI's integrators integrate that late reading, so they agree with the gain's model
+ *   at a steady state, not in a transient. A law on the measured state has no filter to carry the
+ *   late readings and does not compile.
+ * - `InnovationRecord`: with a filter, it keeps the filter's last innovation for
+ *   estimator.innovation(). Without it a `constexpr` design's Law and ::Tunable hold none. Without
+ *   a filter it does not compile.
+ *
+ * @par Errors
+ * - `bad_weights`: R is not positive definite, Q or the joint cost [Q, N; Nᵀ, R] is not positive
+ *   semidefinite, or a mode on the stability boundary is one the cost does not see. Also an entry
+ *   of A, B, C, D, G or H that is not finite on a discrete plant, an integrated or tracked output
+ *   past the plant's outputs or listed twice, and a cross term N on a delayed input (it pairs x(t)
+ *   with a delay state that carries no input cost; N on an input with no delay is exact).
+ * - `not_stabilizable`: (A, B) is not stabilizable, or an ObserverGain's error dynamics
+ *   (I − M·C)·A are not Schur stable.
+ * - `not_converged`: the Riccati solve does not converge, or a target's least-squares solve does
+ *   not (design::steady_state_target's).
+ * - `singular`: R + BᵀSB is not positive definite (the discrete gain), or a target's steady state
+ *   is not unique (NZ = NU) or none holds every r (NZ < NU). Also a placement that fails through
+ *   ObserverPoles.
+ * - `not_detectable`: a disturbance model whose augment the readings do not detect, through a
+ *   KalmanNoise.
+ * - `not_placeable`: ObserverPoles whose placement fails, including a disturbance augment the
+ *   readings do not detect.
+ * - `invalid_parameter`: an ObserverPoles pole or an ObserverGain entry that is not finite, or a
+ *   Handover fade_time that is not finite and positive.
+ * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without Ts.
+ *
+ * @par Algorithm
+ * The gain solves the algebraic Riccati equation on the law's model: the plant, then an
+ * InputDelay's delay states, then the integrators. With a disturbance model the filter's model is
+ * @f[
+ *   x_{k+1} = A x_k + B u_k + B_d d_k,\qquad d_{k+1} = d_k,\qquad y_k = C x_k + C_d d_k + D u_k ,
+ * @f]
+ * and the target solves
+ * @f[
+ *   \begin{bmatrix} A-I & B \\ C_z & D_z \end{bmatrix}
+ *   \begin{bmatrix} x_t \\ u_t \end{bmatrix}
+ *   =
+ *   \begin{bmatrix} -B_d\hat d \\ r - C_{d,z}\hat d \end{bmatrix},
+ * @f]
+ * so the law is @f$ u = u_t - K(\hat x - x_t) @f$ with the plain gain.
+ *
  * @note Compare with MATLAB®'s lqr(sys, Q, R, N), lqi, lqg(sys, QXU, QWV) and lqgtrack (the matlab::
  *       aliases); the offset-free law has none.
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
@@ -410,12 +425,27 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 }
 
 /**
- * @brief The sampled-data linear-quadratic state-feedback law: the continuous plant, cost and noise densities, the law at @p Ts (ZOH, Van Loan), with the options of state_feedback(sys, weights, opts…).
+ * @brief The sampled-data LQ state-feedback law: the continuous plant, cost and noise densities,
+ *        and the law at Ts (ZOH, Van Loan).
  *
- * Refused with DesignStatus::invalid_sample_time when @p sys is already discrete or @p Ts is not
- * finite and positive, with bad_weights for an entry of A, B, C, D, G or H that is not finite, with
- * not_converged for a model that overflows within one period, and otherwise as
- * state_feedback(sys, weights, opts…).
+ * The plant is discretized with a zero-order hold, and the cost and the noise densities with Van
+ * Loan's method, so the gain is the exact sampled-data LQ gain at Ts. The weights are continuous:
+ * Q and R weigh @f$ \int x^T Q x + u^T R u + 2 x^T N u \, dt @f$. The same cost on a discrete plant
+ * is a cost per sample, about the continuous weights times Ts. The options are those of
+ * state_feedback(sys, weights, opts…) and mean the same; InputDelay and OutputDelay are taken on
+ * this form only.
+ *
+ * @param sys The continuous plant.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param weights The continuous LQ cost LQRWeights{.Q, .R, .N}: the integrands of the cost.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult at Ts.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: sys is already discrete, or Ts is not finite and positive.
+ * - `bad_weights`: an entry of A, B, C, D, G or H is not finite.
+ * - `not_converged`: the model overflows within one period.
+ *
  * @note Compare with MATLAB®'s lqrd(sys, Q, R, Ts) (matlab::lqrd).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
@@ -429,26 +459,35 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 }
 
 /**
- * @brief The state-feedback law placed at @p poles: the gain with eig(A − B·K) where they say, and
- *        every option of state_feedback(sys, weights, opts…), in the plant's own time domain.
+ * @brief The state-feedback law placed at poles: the gain with eig(A − B·K) where they say, in the
+ *        plant's own time domain.
  *
- * In place of the weights, Poles{…} (the placement kernel, design::detail::place_on: KNV, the Jordan construction,
- * Ackermann's gain for one input). The poles are the plant's states', then the integrators' of an
- * IntegralAction, z-plane on a discrete plant (s-plane, a continuous gain for analysis, on a
- * continuous one with no option that samples it); a wrong count does not compile. The options
- * are the LQ design's and mean the same: the target, the limits, the integrators (their .Q, a cost,
- * is not read: it sizes them), a filter (a KalmanNoise, ObserverPoles for a placed one, an ObserverGain for one given), a
- * disturbance model, a MeasuredDisturbance. The result is the LQ design's type, S zero, and runs
- * on the same runtime.
- *
- * Refused with DesignStatus::invalid_parameter for a pole that is not finite, not_placeable for a
- * mode the input does not reach or a pole repeated more times than placement takes (design::detail::place_gain),
- * singular for a rank-deficient B; the other statuses as the LQ design's.
+ * Poles{…} in place of the weights. The poles are the plant's states', then the integrators' of
+ * an IntegralAction: z-plane on a discrete plant, s-plane on a continuous one with no option that
+ * samples it (a continuous gain, for analysis). A wrong count does not compile. The options are
+ * the LQ design's and mean the same. The result is the LQ design's type, with S zero, and runs on
+ * the same runtime.
  *
  * @code
  * constexpr auto placed = design::state_feedback(discrete_plant, design::Poles{0.9, 0.95});
  * static constinit Law<placed, float> law; // the LQR of the same shape
  * @endcode
+ *
+ * @param sys The plant: discrete, or continuous for a continuous gain alone.
+ * @param poles The closed-loop poles: the plant's states', then the integrators'.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult with S zero.
+ *
+ * @par Errors
+ * - `invalid_parameter`: a pole that is not finite.
+ * - `not_placeable`: a mode the input does not reach, or a pole repeated more times than
+ *   placement takes.
+ * - `singular`: B is rank-deficient.
+ *
+ * @par Algorithm
+ * The gain is placed with the method of Kautsky, Nichols and Van Dooren, the Jordan construction
+ * for a repeated pole, and Ackermann's formula for one input.
+ *
  * @note Compare with MATLAB®'s place(A, B, p) and acker, then reg or lqgtrack's law around it.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t N, typename U, typename... Opts>
@@ -457,14 +496,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /**
- * @brief The sampled-data state-feedback law placed at @p poles: s-plane poles in rad/s, mapped
- *        to z = e^{s·Ts} on the ZOH model, with the options of state_feedback(sys, Ts, weights, opts…).
+ * @brief The sampled-data state-feedback law placed at poles: s-plane poles in rad/s, mapped to
+ *        z = e^{s·Ts} on the ZOH model.
  *
- * The gain is the placement on the ZOH plant, poles mapped z = e^{s·Ts} (matlab::place on c2d(sys, Ts)), and on the law's model with its
- * integrators and an InputDelay's delay states otherwise: the delay states, which only hold the
- * commands still on their way, take their poles at 0 (deadbeat), on top of the list. With one
- * input the gain is unique; with several, a pole is placed at most NU times, so an InputDelay of
- * N ≥ 2 delay states per input is refused with not_placeable.
+ * The gain is the placement on the ZOH plant at Ts, the poles mapped by z = e^{s·Ts}
+ * (matlab::place on c2d(sys, Ts)), on the law's model with its integrators and an InputDelay's
+ * delay states. The delay states, which only hold the commands still on their way, take their
+ * poles at 0 (deadbeat), on top of the list. With one input the gain is unique; with several, a
+ * pole is placed at most NU times.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -472,6 +511,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
  * constexpr auto lqi = design::state_feedback(plant, kTs, design::Poles{-8.0, -12.0, -4.0}, IntegralAction{.Q = 80.0});
  * constexpr auto adrc_like = design::state_feedback(chain, kTsFast, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
  * @endcode
+ *
+ * @param sys The continuous plant.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param poles The closed-loop poles in the s-plane [rad/s]: the plant's states', then the integrators'.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult at Ts, with S zero.
+ *
+ * @par Errors
+ * - `not_placeable`: an InputDelay of N ≥ 2 delay states per input on a plant with several inputs,
+ *   whose delay poles at 0 repeat more than NU times.
+ *
  * @note Compare with MATLAB®'s place(A, B, exp(p·Ts)) on c2d(sys, Ts).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t N, typename U, typename... Opts>
@@ -480,29 +530,37 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /**
- * @brief The state-feedback law of the gain @p gain, given: u = −K·[x; v; ξ] with every option of
- *        state_feedback(sys, weights, opts…), K checked on the law's model, in the plant's own time domain.
+ * @brief The state-feedback law of a given gain: u = −K·[x; v; ξ], K checked on the law's model,
+ *        in the plant's own time domain.
  *
- * In place of the weights, Gain{.K} (a gain from MATLAB®, a tuning tool or another design). K is
+ * Gain{.K} in place of the weights: a gain from MATLAB®, a tuning tool or another design. K has
  * one row per input and one column per state of the law's model: the plant's states, then the
- * integrators of an IntegralAction, the columns the LQ design's K has (StateFeedbackResult::
- * state_gain(), integral_gain()); a wrong size does not compile. On a discrete plant K is the
- * discrete law's gain; on a continuous one with no option that samples it, the continuous gain,
- * for analysis. The options are the LQ design's and mean the same: the target, the limits, the
- * integrators (their .Q, a cost, is not read: it sizes them) and their anti-windup map, which is
- * formed from K, a filter (a KalmanNoise, ObserverPoles, an ObserverGain), a disturbance model, a
- * MeasuredDisturbance. The result is the LQ design's type, S zero, and runs on the same runtime.
- *
- * The gain is checked as design::observer checks an ObserverGain (design::detail::given_gain_on):
- * refused with DesignStatus::invalid_parameter for an entry that is not finite, and with
- * not_stabilizable when the loop it closes on the model, A − B·K with the integrators, is not
- * Schur stable (Hurwitz for the continuous gain); its eigenvalues are the result's @c e. The
- * other statuses are the LQ design's.
+ * integrators of an IntegralAction, the columns the LQ design's K has
+ * (StateFeedbackResult::state_gain(), integral_gain()). A wrong size does not compile. On a
+ * discrete plant K is the discrete law's gain; on a continuous one with no option that samples
+ * it, the continuous gain, for analysis. The options are the LQ design's and mean the same; an
+ * IntegralAction's anti-windup map is formed from K. The result is the LQ design's type, with S
+ * zero, and runs on the same runtime. The gain's closed-loop eigenvalues are the result's @c e.
  *
  * @code
  * constexpr auto given = design::state_feedback(discrete_plant, design::Gain{.K = Matrix{{12.5, 4.2}}}, design::TrackedOutputs{{0}});
  * static constinit Law<given, float> law; // the LQR of the same shape
  * @endcode
+ *
+ * @param sys The plant: discrete, or continuous for a continuous gain alone.
+ * @param gain The law's gain K: one row per input, one column per state of the law's model.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult with S zero.
+ *
+ * @par Errors
+ * - `invalid_parameter`: an entry of K that is not finite.
+ * - `not_stabilizable`: the loop K closes on the model, A − B·K with the integrators, is not
+ *   Schur stable (Hurwitz for the continuous gain).
+ *
+ * @par Algorithm
+ * K is checked as design::observer checks an ObserverGain: its entries, then the eigenvalues of
+ * the loop it closes on the law's model.
+ *
  * @note Compare with MATLAB®'s reg(sys, K, L) and lqgreg(kest, K), which take a K of any origin.
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NG, size_t NK, typename U, typename... Opts>
@@ -511,21 +569,28 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 }
 
 /**
- * @brief The sampled-data state-feedback law of the gain @p gain, given: K the sampled law's gain at
- *        @p Ts, on the ZOH model, with the options of state_feedback(sys, Ts, weights, opts…).
+ * @brief The sampled-data state-feedback law of a given gain: K the sampled law's gain at Ts, on
+ *        the ZOH model.
  *
  * K is the discrete gain the law runs every Ts, not a continuous one: it is checked on the ZOH
  * model of the plant at Ts, as the LQ design's gain would be. Its columns are the law's model's,
  * as the LQ design's K: the plant's states, then the N·NU delay states of an InputDelay<N>
- * ([v(k−1); …; v(k−N)], the commands sent that have not reached the plant; delay_gain()), then the
- * integrators. A disturbance model's states and an OutputDelay's take none. The closed loop is
- * checked on that whole model, the delay states included.
+ * ([v(k−1); …; v(k−N)], the commands sent that have not reached the plant; delay_gain()), then
+ * the integrators. A disturbance model's states and an OutputDelay's take none. The closed loop
+ * is checked on that whole model, the delay states included.
  *
  * @code
  * constexpr double kTs = 0.01;
  * constexpr auto lqi = design::state_feedback(plant, kTs, {.Q = Q, .R = {R}}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
  * constexpr auto same = design::state_feedback(plant, kTs, design::Gain{.K = lqi.K}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
  * @endcode
+ *
+ * @param sys The continuous plant.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param gain The sampled law's gain K at Ts: one row per input, one column per state of the law's model.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref StateFeedbackResult at Ts, with S zero.
+ *
  * @note Compare with MATLAB®'s lqgreg(kest, K) on c2d(sys, Ts).
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NG, size_t NK, typename U, typename... Opts>

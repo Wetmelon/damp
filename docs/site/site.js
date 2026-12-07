@@ -13,7 +13,7 @@
     };
     let saved = null;
     try { saved = localStorage.getItem("damp-theme"); } catch (e) { }
-    setTheme(saved !== null ? saved : "");
+    setTheme(saved !== null ? saved : (root.dataset.theme || ""));
     for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t));
 
     const q = document.getElementById("q");
