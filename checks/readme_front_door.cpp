@@ -5,16 +5,16 @@
 #include "damp/control.hpp"
 using namespace damp;
 
-constexpr double g = 9.81, L = 1.0, m = 1.0, b_damp = 0.1, Ts = 0.01;
+constexpr double g = 9.81, L = 1.0, m = 1.0, b_damp = 0.1, kTs = 0.01;
 
 constexpr auto sys = StateSpace{
     .A = Matrix{{0.0, 1.0}, {g / L, -b_damp / (m * L * L)}},
     .B = Matrix{{0.0}, {1.0 / (m * L * L)}},
     .C = Matrix{{1.0, 0.0}},
 };
-constexpr auto result = design::state_feedback(sys, Ts, {.Q = diag(10.0, 10.0), .R = 1.0});
+static constexpr auto result = design::state_feedback(sys, kTs, {.Q = diag(10.0, 10.0), .R = 1.0});
 
-constinit Law<result, float> pendulum; // the design's LQR, in float
+static constinit Law<result, float> pendulum; // the design's LQR, in float, in the file that ticks it
 
 int main() {
     // ISR: measurement x at this sample, command u
