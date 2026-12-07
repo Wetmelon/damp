@@ -757,7 +757,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         forms.append({
             "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p)),
             "head": d.call(i).split("(")[0],
-            "args": [a for a, p in zip(d.args[i], ps) if not is_pack(p)],
+            "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
             "href": "#" + d.anchor(i),
             "title": plain_text(brief(f, c)),
