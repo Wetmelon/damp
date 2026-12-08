@@ -202,14 +202,15 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::InputDelay,
-              kind::OutputDelay>);
+              kind::OutputDelay,
+              kind::OperatingPoint>);
 
 // ---------------------------------------------------------------------------------------------
 // Model inverses
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::state_feedforward_options, kind::InputDelay>);
-static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs, kind::InputDelay>); // the controlled outputs, and the delayed plant
+static_assert(takes_exactly<detail::state_feedforward_options, kind::InputDelay, kind::OperatingPoint>);
+static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs, kind::InputDelay, kind::OperatingPoint>); // the controlled outputs, the delayed plant and its point
 
 // ---------------------------------------------------------------------------------------------
 // Estimators
@@ -226,7 +227,8 @@ static_assert(takes_exactly<
               kind::OutputDelay,
               kind::Disturbance,
               kind::MeasuredDisturbance,
-              kind::ArrivalCost>);
+              kind::ArrivalCost,
+              kind::OperatingPoint>);
 static_assert(takes_exactly<detail::eso_options>);
 static_assert(takes_exactly<detail::dob_options, kind::DisturbanceLimits, kind::InnovationDeadband>);
 static_assert(takes_exactly<detail::classical_dob_options, kind::DisturbanceLimits>);

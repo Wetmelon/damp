@@ -163,6 +163,31 @@ struct Bounds {
     }
 };
 
+namespace detail {
+
+/**
+ * @brief The box @p b less @p p, end by end: an absolute box about the point @p p, in deviations
+ *        from it. An unbounded end (at or beyond max()/4) stays unbounded. The bounds of
+ *        design::mpc's and design::mhe's QPs about an operating point, which those QPs pose in
+ *        deviations, and their runtimes' set_limits.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Bounds<N, T> bounds_less(const Bounds<N, T>& b, const ColVec<N, T>& p) {
+    constexpr T  unbounded = damp::numeric_limits<T>::max() / T{4};
+    Bounds<N, T> out = b;
+    for (size_t i = 0; i < N; ++i) {
+        if (b.lower(i) > -unbounded) {
+            out.lower(i) = b.lower(i) - p(i);
+        }
+        if (b.upper(i) < unbounded) {
+            out.upper(i) = b.upper(i) - p(i);
+        }
+    }
+    return out;
+}
+
+} // namespace detail
+
 /**
  * @brief A limit on what a state-feedback law's outer terms ask of one of its states: a cascade's
  *        outer limit, inside one gain
