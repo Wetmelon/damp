@@ -9,10 +9,6 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
-### Added
-
-- `make` builds a design shared by two files, its `Law` defined in one and ticked from an ISR in the other, with `-flto` under g++ and clang, and runs it, so the `inline constexpr` rule for a shared design is checked ([#244](https://github.com/Wetmelon/damp/issues/244)).
-
 ### Changed
 
 - The option matrices of `docs/design_calls.md` mark the options that exclude each other and name each group under the matrix: `IntegralAction`, `TrackedOutputs` and a disturbance model, and the filter specs. `steady_state_target` now refuses a second filter spec, as the laws do, and every design with a target refuses a `NoDisturbance` beside a `TrackedOutputs`, as it did one beside an `IntegralAction` ([#355](https://github.com/Wetmelon/damp/issues/355)).

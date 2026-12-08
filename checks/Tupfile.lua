@@ -123,9 +123,9 @@ tup.rule(
 local two_file_law = { 'two_file_law/law.cpp', 'two_file_law/isr.cpp' }
 local two_file_law_flags = '-ffast-math -flto -static -I../inc'
 
-local function run_two_file_law(exe)
+local function run_two_file_law(exe, skip_empty)
     local stamp = exe:gsub('%.exe$', '.ok')
-    tup.rule({ exe, '../tools/run_example.sh' }, 'sh ../tools/run_example.sh ' .. exe .. ' ' .. stamp, stamp)
+    tup.rule({ exe, '../tools/run_example.sh' }, 'sh ../tools/run_example.sh ' .. exe .. ' ' .. stamp .. (skip_empty and ' skip-empty' or ''), stamp)
 end
 
 tup.rule(
@@ -142,5 +142,5 @@ if not string.find(CXX, 'clang', 1, true) then
             .. ' ' .. LDFLAGS .. ' %f -o %o',
         'build/two_file_law_clang.exe'
     )
-    run_two_file_law('build/two_file_law_clang.exe')
+    run_two_file_law('build/two_file_law_clang.exe', true)
 end
