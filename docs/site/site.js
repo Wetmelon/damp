@@ -209,7 +209,7 @@
     if (data) {
         const D = JSON.parse(data.textContent);
         const st = { form: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
-        const ctl = document.getElementById("bctl"), out = document.getElementById("bcall"), links = document.getElementById("blinks");
+        const ctl = document.getElementById("bctl"), out = document.getElementById("bcall");
         const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
         const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
@@ -244,8 +244,6 @@
             const text = opts.length ? `${head},\n${opts.map(t => "    " + t.call).join(",\n")});` : `${head});`;
             out.innerHTML = hl(text);
             out.dataset.text = text;
-            links.innerHTML = `Form <a href="${esc(f.href)}">${esc(f.label)}</a>` +
-                (opts.length ? " · " + opts.map(t => `<a href="${esc(t.href)}">${esc(t.name)}</a>`).join(", ") : "");
         };
         ctl.addEventListener("click", e => {
             const b = e.target.closest("button");

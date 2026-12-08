@@ -841,7 +841,7 @@ def builder_html(data: dict) -> str:
         '<section class="build" id="build" aria-label="Build the call">'
         '<div class="ctl" id="bctl"></div>'
         '<div class="out"><pre><code id="bcall" aria-live="polite"></code></pre>'
-        '<div class="bfoot"><span id="blinks"></span><button class="copy" id="bcopy" type="button">Copy</button></div></div>'
+        '<div class="bfoot"><button class="copy" id="bcopy" type="button">Copy</button></div></div>'
         "</section>"
         f'<script type="application/json" id="build-data">{js}</script>'
     )
