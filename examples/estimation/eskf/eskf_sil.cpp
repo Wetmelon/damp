@@ -70,11 +70,12 @@ int main() {
     Quaternion<double> q = Quaternion<double>::from_euler(EulerZYX<double>{0.5, -0.2, 0.3});
     Quaternion<double> q_gyro = q; // the gyro integrated alone, from the true attitude
 
-    // White noise at the design's 1σ: the gyro's density sampled at kTs, each reading's σ
+    // White noise at the design's 1σ: the gyro's one-sided density over the band a sample at kTs holds,
+    // 1/(2 kTs), and each reading's σ
     std::mt19937                     rng{2026};
     std::normal_distribution<double> unit{0.0, 1.0};
     const auto                       white = [&](double sigma) { return Vec3{sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)}; };
-    const double                     gyro_std = kGyroDensity / damp::sqrt(kTs);
+    const double                     gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
 
     const Vec3<float> gravity = gravity_nav<float>(NavFrame::ENU);
     const Vec3<float> field = kField.as<float>();
@@ -183,9 +184,9 @@ int main() {
     //   out the 0.64 rad start within 0.2 s. The yaw then carries the bias the filter has not yet
     //   learned, which the magnetometer corrects with a time constant of seconds: under 0.15 rad
     //   from 1 s on, through the turns.
-    // - At rest the design's noise holds the attitude to the filter's 1σ, about 0.009 rad, the three
-    //   axes together: the largest error over the last 1000 ticks stays under 0.04 rad (4σ).
-    // - The bias's 1σ settles near 0.0012 rad/s: its error stays under 0.005 rad/s (4σ), a tenth
+    // - At rest the design's noise holds the attitude to the filter's 1σ, about 0.008 rad, the three
+    //   axes together: the largest error over the last 1000 ticks stays under 0.04 rad (5σ).
+    // - The bias's 1σ settles near 0.0010 rad/s: its error stays under 0.005 rad/s (5σ), a tenth
     //   of the bias.
     // - The scenario has to test the filter: the gyro alone, from the true start, drifts by at
     //   least half of |b_g|·t (all of it, less what the turns cancel).

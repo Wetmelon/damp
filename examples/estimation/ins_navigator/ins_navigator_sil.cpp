@@ -70,12 +70,13 @@ int main() {
     const Vec3<double> gyro_bias{0.003, -0.002, 0.005};
     const Vec3<double> accel_bias{0.05, 0.0, 0.0};
 
-    // White noise at the design's numbers: the IMU's densities sampled at kTs, each fix's 1σ
+    // White noise at the design's numbers: the IMU's one-sided densities over the band a sample at kTs
+    // holds, 1/(2 kTs), and each fix's 1σ
     std::mt19937                     rng{2026};
     std::normal_distribution<double> unit{0.0, 1.0};
     const auto                       white = [&](double sigma) { return Vec3{sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)}; };
-    const double                     gyro_std = kGyroDensity / damp::sqrt(kTs);
-    const double                     accel_std = kAccelDensity / damp::sqrt(kTs);
+    const double                     gyro_std = damp::sqrt(damp::reading_variance(kGyroDensity, 0.5 / kTs));
+    const double                     accel_std = damp::sqrt(damp::reading_variance(kAccelDensity, 0.5 / kTs));
     const Vec3<double>               g_n = gravity_nav(kFrame);
     const float                      heading_variance = static_cast<float>(kHeadingStd * kHeadingStd);
 
