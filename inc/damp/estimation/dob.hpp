@@ -583,7 +583,7 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
  * @endcode
  *
  * @tparam NQ Q's first-order sections (≥ 1)
- * @param plant The continuous SISO nominal plant (plant.Ts = 0), strictly proper.
+ * @param plant The SISO nominal plant, strictly proper: discrete, or continuous with `Ts`.
  * @param Ts The period the observer runs at, finite and positive [s]
  * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
  * @param opts The options, in any order, at most one of each kind.
@@ -625,7 +625,7 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Sp
  * sampled form's. Refused as the sampled form is otherwise.
  *
  * @tparam NQ Q's first-order sections (≥ 1)
- * @param sys The discrete SISO nominal plant (sys.Ts > 0), strictly proper.
+ * @param sys The SISO nominal plant, strictly proper: discrete, or continuous with `Ts`.
  * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref ClassicalDobResult at the plant's period.

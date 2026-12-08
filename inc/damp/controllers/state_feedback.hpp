@@ -378,8 +378,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * // each tick: law.update(x); u = law.control(r); write(sat(u)); law.back_calculate(sat(u)); law.predict();
  * @endcode
  *
- * @param sys The plant: discrete, or continuous for the gain alone; a StateSpace or a linearization that carries its operating point.
- * @param spec The gain's spec, in the plant's time domain: the LQ cost LQRCost{.Q, .R, .N}, a cost per sample on a discrete plant; Poles{…}, z-plane on a discrete plant; or Gain{.K}.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous, for the gain alone without `Ts` and sampled with `Ts`.
+ * @param spec The gain's spec, in the plant's time domain: the LQ cost LQRCost{.Q, .R, .N}, a cost per sample on a discrete plant, the integrands of the cost on a continuous one; Poles{…}, in the z-plane on a discrete plant, the s-plane [rad/s] on a continuous one, the plant's states' then the integrators'; or Gain{.K}, one row per input and one column per state of the law's model, with `Ts` the sampled law's gain.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref StateFeedbackResult, with the gain, the closed-loop poles, the status, and the filter, integrators and target its options add.
  *
@@ -550,9 +550,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr auto adrc_like = design::state_feedback(chain, kTsFast, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
  * @endcode
  *
- * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous, for the gain alone without `Ts` and sampled with `Ts`.
  * @param Ts The law's sample period [s], finite and positive.
- * @param spec The gain's spec: the continuous LQ cost LQRCost{.Q, .R, .N}, the integrands of the cost; Poles{…} in the s-plane [rad/s], the plant's states' then the integrators'; or Gain{.K}, the sampled law's gain at Ts, one row per input and one column per state of the law's model.
+ * @param spec The gain's spec, in the plant's time domain: the LQ cost LQRCost{.Q, .R, .N}, a cost per sample on a discrete plant, the integrands of the cost on a continuous one; Poles{…}, in the z-plane on a discrete plant, the s-plane [rad/s] on a continuous one, the plant's states' then the integrators'; or Gain{.K}, one row per input and one column per state of the law's model, with `Ts` the sampled law's gain.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref StateFeedbackResult at Ts, with S zero for Poles or a Gain.
  *

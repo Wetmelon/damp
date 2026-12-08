@@ -358,8 +358,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * operating_point, and its runtime takes absolute readings and inputs and reports an absolute
  * estimate (FixedGainObserver). A linearization that failed is refused with its own status.
  *
- * @param sys The discrete plant (Ts > 0), a StateSpace or a linearization that carries its operating point.
- * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or ObserverGain{.M}.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, or with `Ts` a density; R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or with `Ts` the s-plane [rad/s], or ObserverGain{.M}, with `Ts` on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, e and the status, and with a noise Q, R and P.
  *
@@ -373,8 +373,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   [B, B_d], its D is [D, 0], and its noise is unchanged, so the gain is the same without it.
  *   Predict with [u; d]. Beside a disturbance model, d̂ estimates only the part of a load that is
  *   not measured.
- * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
- *   not compile. A delay is sampled with the continuous plant, observer(plant, Ts, spec, opts…).
  * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
  *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
  *   filter's model before the disturbance, and the runtime forms u − u_op and y − y_op itself, its
@@ -432,9 +430,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.004});
  * @endcode
  *
- * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q a density, R the covariance of each sample's readings), ObserverPoles{p, …} in the s-plane [rad/s], or ObserverGain{.M} on the sampled model.
+ * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, or with `Ts` a density; R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or with `Ts` the s-plane [rad/s], or ObserverGain{.M}, with `Ts` on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the sampled model, its delay states and d.
  *
