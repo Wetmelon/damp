@@ -216,7 +216,8 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
  *        place of step while another source drives the plant (u the input applied).
  *
  * LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, and LQG/MPC with a disturbance model. A regulator
- * (LQR/LQG/MPC with no tracked outputs or disturbance model) is FeedbackRuntime only: control(), step(m), track(u, m).
+ * (LQR/LQG/MPC with no tracked outputs or disturbance model) is FeedbackRuntime only: control(),
+ * step(m), track(u, m).
  */
 template<typename C, size_t NU, size_t NR, size_t NM, typename T>
 concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NM, T>& m) {

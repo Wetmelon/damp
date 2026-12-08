@@ -211,13 +211,13 @@ struct LawPoint {
  * law ticked update → control → write → back_calculate → predict calls predict() once after the
  * last track, as step does at its start.
  *
- * A law with nothing to preload (LQR, LQG, one with a disturbance model away from a steady state) hands over with the
- * bump of its own command, within a move limit's box about u, unless its design took a
- * design::Handover (HO): then its first command after a track stores e = u_tracked − u_law,
- * u_tracked clamped into the input limits, and adds it, e decaying by exp(−Ts/fade_time) each tick;
- * the sum is clamped into the limits, and the integrators take e as a feedforward, not as
- * saturation (an LQI's, for what its preload leaves). Without HO there is no storage and no
- * per-tick work for it.
+ * A law with nothing to preload (LQR, LQG, one with a disturbance model away from a steady state)
+ * hands over with the bump of its own command, within a move limit's box about u, unless its
+ * design took a design::Handover (HO): then its first command after a track stores
+ * e = u_tracked − u_law, u_tracked clamped into the input limits, and adds it, e decaying by
+ * exp(−Ts/fade_time) each tick; the sum is clamped into the limits, and the integrators take e as a
+ * feedforward, not as saturation (an LQI's, for what its preload leaves). Without HO there is no
+ * storage and no per-tick work for it.
  *
  * With input delay states (NID > 0, a design on a plant whose input arrives late) the law's model is
  * [x; v(k−1); …; v(k−NID)]. On a measured state update takes the plant state x, and the law holds

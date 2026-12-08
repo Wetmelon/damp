@@ -1923,15 +1923,16 @@ struct [[nodiscard]] MPCResult {
      *
      * The inputs are the tick's, in its order: r on the NH outputs the target holds (none for a
      * regulator), d the disturbance channels [d̂; d], the estimate of a disturbance model's states
-     * (the disturbance_estimate() of an MPC with a disturbance model) then a MeasuredDisturbance's inputs (none without either),
-     * and x the state of the law's model the QP is solved from: the plant's state with an
-     * InputDelay's delay states after it (on the measured state, the delayed model's state), or
-     * the filter's estimate of it (state_estimate()). Close it around a plant that reports
-     * [0; d; x] (r and a measured d entering through the first rows) for the loop's poles, margins
-     * and DC gain; through a filter, x and d̂ are the filter's (the observer's model and gain,
-     * outside this block). The block is the law with no limit active, r held (no Preview), Ru
-     * toward the target's input (no set_input_target) and no planned trajectory (x_ref, u_ref): its
-     * poles are those design::mpc certified. A failed design gives the zero block.
+     * (the disturbance_estimate() of an MPC with a disturbance model) then a MeasuredDisturbance's
+     * inputs (none without either), and x the state of the law's model the QP is solved from: the
+     * plant's state with an InputDelay's delay states after it (on the measured state, the delayed
+     * model's state), or the filter's estimate of it (state_estimate()). Close it around a plant
+     * that reports [0; d; x] (r and a measured d entering through the first rows) for the loop's
+     * poles, margins and DC gain; through a filter, x and d̂ are the filter's (the observer's model
+     * and gain, outside this block). The block is the law with no limit active, r held (no
+     * Preview), Ru toward the target's input (no set_input_target) and no planned trajectory
+     * (x_ref, u_ref): its poles are those design::mpc certified. A failed design gives the zero
+     * block.
      *
      * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
      *       without its estimator.
@@ -2294,10 +2295,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * The constrained linear model-predictive law, run as the kind its options pick: an MPC on the
  * measured state, an MPC through a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and an
- * MPC with a filter and a disturbance model, which holds r without offset. Each tick the law solves a condensed QP
- * in the moves Δu over a prediction horizon of NP steps and a control horizon of NC moves, the
- * template arguments of design::mpc<NP, NC>, under hard limits on u and Δu and limits on the
- * outputs and states, soft by default. It deploys as MPC, as `Law<kRes, T>` or `MPC law{res}`,
+ * MPC with a filter and a disturbance model, which holds r without offset. Each tick the law solves
+ * a condensed QP in the moves Δu over a prediction horizon of NP steps and a control horizon of NC
+ * moves, the template arguments of design::mpc<NP, NC>, under hard limits on u and Δu and limits on
+ * the outputs and states, soft by default. It deploys as MPC, as `Law<kRes, T>` or `MPC law{res}`,
  * whichever options it took.
  *
  * This form takes a discrete plant, and the cost's weights are per prediction step. The plant and
@@ -2377,10 +2378,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   reset(), until back_calculate records another.
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
  *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
- *   update(y); with a disturbance model the filter estimates d too. The noise picks the law, and deduces its sizes
- *   from its fields: a matrix gives its own, a scalar is 1 × 1. With a disturbance model the filter
- *   also reads the model's .walk: a model without one does not compile, and one that is not
- *   positive definite is refused with bad_weights.
+ *   update(y); with a disturbance model the filter estimates d too. The noise picks the law, and
+ *   deduces its sizes from its fields: a matrix gives its own, a scalar is 1 × 1. With a
+ *   disturbance model the filter also reads the model's .walk: a model without one does not
+ *   compile, and one that is not positive definite is refused with bad_weights.
  * - `ObserverPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
  *   KalmanNoise gives it the steady-state Kalman gain: the same filter on the same model, its
  *   error poles placed there as design::state_feedback places an LQG's, one per plant state and per
@@ -2390,27 +2391,27 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   given, one row per state of the filter's model and one column per reading, checked as
  *   design::observer checks it: finite, its error dynamics Schur stable. A disturbance model's
  *   .walk is not read, only checked for its size.
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a filter,
- *   the law holds r without offset, the disturbance model of Muske and Badgwell and of Pannocchia and Rawlings.
- *   The filter estimates [x; d], design::observer's with the same options (design::kalman's for a
- *   KalmanNoise, which reads the model's .walk, the random walk of d: how fast the estimate may
- *   move against the measurement noise). The estimate rides the QP's disturbance channels B_d and
- *   C_d, so the predictions and the output limits carry it. The model chooses where d enters:
- *   InputDisturbance (B_d = B, C_d = D, one per input: a load or an actuator bias, the usual
- *   choice, detectable on an integrating plant), OutputDisturbance (B_d = 0, C_d = I, a bias on
- *   each reading, MATLAB®'s default), PlantDisturbance (B_d = G, C_d = H), or a
- *   CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a force on a load that an accelerometer also
- *   feels). Each tick the target holds the outputs the model's .outputs lists at r under d̂, every
- *   output when it lists none, as an LQG with a disturbance model does; r is on those outputs, while the weights and an
- *   OutputLimits are on every output, so CustomDisturbance{.Bd = …, .outputs = {0}} on a plant
- *   with four readings weighs all four and holds the first at a scalar r, the others at the
- *   target's. Offset-free tracking of every listed output needs NZ ≤ NU and a steady state that
- *   reaches any r: with NZ = NU the target is unique or the design is refused (singular), and more
- *   listed outputs than inputs, or no list on a plant with more outputs than inputs, does not
- *   compile. The augment must be detectable (so ND ≤ NY; see Algorithm), or the design is refused
- *   (not_detectable): an output disturbance on a plant with a pole at z = 1 is not, which is why
- *   MATLAB® falls back to input disturbances on integrating plants. Without a filter a disturbance
- *   model does not compile.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
+ *   filter, the law holds r without offset, the disturbance model of Muske and Badgwell and of
+ *   Pannocchia and Rawlings. The filter estimates [x; d], design::observer's with the same options
+ *   (design::kalman's for a KalmanNoise, which reads the model's .walk, the random walk of d: how
+ *   fast the estimate may move against the measurement noise). The estimate rides the QP's
+ *   disturbance channels B_d and C_d, so the predictions and the output limits carry it. The model
+ *   chooses where d enters: InputDisturbance (B_d = B, C_d = D, one per input: a load or an
+ *   actuator bias, the usual choice, detectable on an integrating plant), OutputDisturbance
+ *   (B_d = 0, C_d = I, a bias on each reading, MATLAB®'s default), PlantDisturbance (B_d = G,
+ *   C_d = H), or a CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a force on a load that an
+ *   accelerometer also feels). Each tick the target holds the outputs the model's .outputs lists at
+ *   r under d̂, every output when it lists none, as an LQG with a disturbance model does; r is on
+ *   those outputs, while the weights and an OutputLimits are on every output, so
+ *   CustomDisturbance{.Bd = …, .outputs = {0}} on a plant with four readings weighs all four and
+ *   holds the first at a scalar r, the others at the target's. Offset-free tracking of every listed
+ *   output needs NZ ≤ NU and a steady state that reaches any r: with NZ = NU the target is unique
+ *   or the design is refused (singular), and more listed outputs than inputs, or no list on a plant
+ *   with more outputs than inputs, does not compile. The augment must be detectable (so ND ≤ NY;
+ *   see Algorithm), or the design is refused (not_detectable): an output disturbance on a plant
+ *   with a pole at z = 1 is not, which is why MATLAB® falls back to input disturbances on
+ *   integrating plants. Without a filter a disturbance model does not compile.
  * - `MeasuredDisturbance`: a disturbance input measured each tick. The target is the steady state
  *   under it, the result's target (`res.target`), and the QP is posed about that target
  *   and holds d over its horizon. The runtime takes d after the reference and its feedforward,

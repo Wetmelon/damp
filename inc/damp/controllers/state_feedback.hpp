@@ -333,9 +333,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * The linear-quadratic state-feedback law, run as the kind its options pick: an LQR on the
  * measured state, an LQI with an IntegralAction, an LQG or LQGI with a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), an LQG with a disturbance model holding r without offset. It
- * deploys as StateFeedback, as `Law<kRes, T>` or `StateFeedback law{res}`; the aliases LQR, LQI,
- * LQG and LQGI each take only their own kind's design (`LQI law{res}`).
+ * ObserverPoles or an ObserverGain), and an LQG with a filter and a disturbance model, which holds
+ * r without offset. It deploys as StateFeedback, as `Law<kRes, T>` or `StateFeedback law{res}`;
+ * the aliases LQR, LQI, LQG and LQGI each take only their own kind's design (`LQI law{res}`).
  *
  * This form takes the plant as it is. On a discrete plant an LQRCost is a cost per sample,
  * @f$ \sum_k x_k^T Q x_k + u_k^T R u_k + 2 x_k^T N u_k @f$, and the gain solves the DARE at the
@@ -443,8 +443,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   d enters the plant, not the delay states.
  * - `Handover`: the first command after the runtime's track(u, …) is u, and the mismatch with the
  *   law's own command decays by exp(−Ts/fade_time) each tick. It is for the laws with nothing to
- *   preload: LQR, LQG and the transient of an LQG with a disturbance model. An LQI's or LQGI's preload is exact with NI ≥ NU;
- *   with a Handover they fade what the preload leaves. The gain is the same.
+ *   preload: LQR, LQG and the transient of an LQG with a disturbance model. An LQI's or LQGI's
+ *   preload is exact with NI ≥ NU; with a Handover they fade what the preload leaves. The gain is
+ *   the same.
  * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The cost and the
  *   noise are the plant's, as without the delay, and the cost is discretized exactly on the
  *   delayed model. A law on the measured state holds the inputs still on their way; a filter

@@ -65,7 +65,8 @@ using LQGResult = StateFeedbackResult<NX, NU, T, 0, NY, KalmanResult<NX, NU, NY,
  * predict shifts the applied input into the delay states. x_ref is the plant's; the delay states'
  * reference is u_ref.
  *
- * @note Compare with MATLAB®'s lqg; with a disturbance model, lqg with an integrated-white-noise disturbance model (setoutdist / setindist).
+ * @note Compare with MATLAB®'s lqg; with a disturbance model, lqg with an integrated-white-noise
+ *       disturbance model (setoutdist / setindist).
  *
  * A design with a MeasuredDisturbance (NM > 0) takes d each tick, after the reference and its
  * feedforward: the target under it, as on LQR (the regulator holding every output at 0), and the

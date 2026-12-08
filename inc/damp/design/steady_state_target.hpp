@@ -20,9 +20,10 @@
  * solved once at design time for unit d and r, so the runtime target is two matrix–vector
  * products (with NZ < NU the minimum-norm solution). More held outputs than inputs does not
  * compile: no steady state holds them all. Shared by the laws that track through a target
- * (an LQG or MPC with TrackedOutputs or a disturbance model); a law with a disturbance model re-anchors its estimator (a FixedGainObserver
- * with design::kalman's fixed gain) on it. A MeasuredDisturbance d, read each tick, enters
- * beside d̂ through its own B_d (none on the readings): the right side is then under [d̂; d].
+ * (an LQR, LQG or MPC with TrackedOutputs or a disturbance model); a law with a disturbance model
+ * re-anchors its estimator (a FixedGainObserver with design::kalman's fixed gain) on it. A
+ * MeasuredDisturbance d, read each tick, enters beside d̂ through its own B_d (none on the
+ * readings): the right side is then under [d̂; d].
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -98,10 +99,10 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
  * then the measured one's NM, as every law's target is: SteadyStateTarget::equilibrium(r, [d̂; d])
  * gives the (x_t, u_t) the law holds under that d.
  *
- * About an operating point (a law's design on a linearization, or with an OperatingPoint option) the maps are the deviation model's and r is in y's units: @c offset
- * is the point on the target's model less target_r times the held outputs' y_op, so
- * [x_t; u_t] = target_d·d + target_r·r + offset is absolute, and at r = y_op and d = 0 it is the
- * point itself.
+ * About an operating point (a law's design on a linearization, or with an OperatingPoint option)
+ * the maps are the deviation model's and r is in y's units: @c offset is the point on the target's
+ * model less target_r times the held outputs' y_op, so [x_t; u_t] = target_d·d + target_r·r +
+ * offset is absolute, and at r = y_op and d = 0 it is the point itself.
  *
  * @tparam NX States of the filter's model before the disturbance (the plant, then the delay states of an InputDelay and an OutputDelay)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
@@ -621,14 +622,15 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * checks it). An option of a kind given twice, a TrackedOutputs beside a disturbance model, an
  * IntegralAction beside either, two filter specs, more held outputs than inputs, or a delay on this form does not
  * compile, as in design::state_feedback and design::mpc.
- * *
+ *
  * @param sys The discrete plant (Ts > 0): a StateSpace, or a linearization that carries its operating point.
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least; the rest are accepted and ignored.
  * @return The target's maps and status, a SteadyStateTargetResult.
  *
  * @par Options
  * - `TrackedOutputs`: the outputs the target holds at r, in that order, every measured output when
- *   it lists none: C_z and D_z are their rows. Beside a disturbance model it does not compile: the model's .outputs are the held ones.
+ *   it lists none: C_z and D_z are their rows. Beside a disturbance model it does not compile:
+ *   the model's .outputs are the held ones.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the target
  *   holds the outputs the model's .outputs lists, every one when it lists none, under the
  *   disturbance d̂; B_d and C_d are its channels. The model needs no filter here; a law needs one
@@ -685,7 +687,7 @@ template<PlantModel P, typename... Opts>
  *
  * The target of steady_state_target(sys, opts…) on the plant sampled at Ts (ZOH), with the same
  * options and the delays this form takes. It is refused as the discrete form is, and as below.
- * *
+ *
  * @param sys The continuous plant (sys.Ts = 0): a StateSpace, or a linearization that carries its operating point.
  * @param Ts The law's sample period, finite and positive [s].
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least, an IntegralAction, an InputDelay, an OutputDelay; the rest are accepted and ignored.
@@ -728,8 +730,9 @@ struct TargetPoint {
  * @brief The steady-state target at run time: (x_t, u_t) from the reference and the estimated
  *        disturbance, two matrix–vector products, and the re-anchoring of a FixedGainObserver on it.
  *
- * Shared by the laws that track through a target (LQR, LQG and MPC with TrackedOutputs or a disturbance model): equilibrium() for a law
- * on the absolute state, anchor() for one on the estimator's deviation (ND > 0).
+ * Shared by the laws that track through a target (an LQR, LQG or MPC with TrackedOutputs or a
+ * disturbance model): equilibrium() for a law on the absolute state, anchor() for one on the
+ * estimator's deviation (ND > 0).
  *
  * About an operating point (OP: a law's design on a linearization or with an OperatingPoint
  * option) the target is absolute: r is in y's units and equilibrium()
