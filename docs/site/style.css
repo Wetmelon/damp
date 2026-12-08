@@ -114,7 +114,7 @@ summary::before{content:"";position:absolute;left:14px;top:19px;border:5px solid
 details[open]>summary::before{transform:rotate(90deg) translate(2px,2px)}
 summary code{font-weight:600;font-size:14.5px;background:none;padding:0}
 summary code.hl{font-weight:500;color:var(--code-fg)}
-summary .s{font-size:15px}
+summary .s{font-size:15px;color:var(--mute)}
 summary .f{grid-column:1/-1;font:13px "JetBrains Mono",monospace;color:var(--mute)}
 .body{padding:2px 16px 14px 36px;font-size:15.5px}
 .body p{margin:8px 0}

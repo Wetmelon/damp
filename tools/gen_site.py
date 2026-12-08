@@ -866,7 +866,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     for i, f in enumerate(fs):
         bs = d.parts[i][0][1:] if i == 0 and lede != brief(fs[0], c) else d.parts[i][0]
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, q))}</code></pre>' + blocks(bs, c)
-        desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>— {brief(f, c)}</span>", inner, id_=d.anchor(i))
+        desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>{brief(f, c)}</span>", inner, id_=d.anchor(i))
     section("description", "Description", desc, toc, body)
 
     # Input arguments: the template arguments a caller spells, then every @param once by the name its
@@ -898,8 +898,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             inner = "".join(f"<p><code>{esc(next(u[0] for u in uses if u[2] == t))}</code>: {t}</p>" for t in texts)
         else:
             inner = f"<p>{texts[0]}</p>" if texts else ""
-        lead = texts[0] if len(texts) == 1 else "depends on the form, below"  # one form's text alone would read as the rule for all
-        req += details(f"<code>{esc(n)}</code><span class=s>— {lead}</span>", inner, esc(" | ".join(types)))
+        lead = texts[0] if len(texts) == 1 else "Depends on the form."  # one form's text alone would read as the rule for all
+        req += details(f"<code>{esc(n)}</code><span class=s>{lead}</span>", inner, esc(" | ".join(types)))
     section("inputs", "Input arguments", req, toc, body)
 
     opt = "<p>The options trail in any order, at most one of each kind.</p>" if listed.kinds else ""
@@ -917,7 +917,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             inner += f"<h4>On {esc(q)}</h4>" + "".join(notes)
         inner += f'<a class="more" href="{c.pages.get(recs[0].findtext("id") or "", "#")}">Read more about {esc(names[0]) if len(recs) == 1 else "each"} →</a>'
         summary = brief(recs[0], c) if len(recs) == 1 else "one of these."
-        opt += details(f"<code>{esc(', '.join(names))}</code><span class=s>— {summary}</span>", inner)
+        opt += details(f"<code>{esc(', '.join(names))}</code><span class=s>{summary}</span>", inner)
     section("opt", "Options", opt, toc, body)
 
     out = ""
