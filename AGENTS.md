@@ -185,6 +185,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
   - `@brief`: one sentence on what that form designs, shown under Syntax.
   - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede.
   - `@param` for each positional argument (the plant, `Ts`, the weights or rule) and one for `opts`: Required inputs.
+  - The two forms `fn(sys, …)` and `fn(plant, Ts, …)` show as one, `fn(sys, [Ts,] …)`: an argument both take has one `@param` text, the same on both overloads, that says what `Ts` changes ("discrete, or continuous with `Ts`"; `make site` warns where they differ). The form with `Ts` says only what `Ts` changes, under "With Ts", and a delay, which only it takes, needs no note on the other.
   - `@tparam` for each template argument the caller spells, shown under Input arguments.
   - `@return`, naming the result with `@ref`: Output arguments, with the result's fields.
   - `@par Options`, then a list with one item per option this design reads its own way, each starting with the option's name in code (`` `IntegralAction`: … ``). Only what differs on this design goes there; what an option means everywhere goes on the option. The note shows under that option on the design's page and on the option's page.

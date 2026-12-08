@@ -5,14 +5,16 @@
 
     // --- C++ highlighting -----------------------------------------------------------------------
     // A lexer, then a pass that names each identifier from its neighbours, as a TextMate grammar
-    // with semantic tokens would: k keyword, c control keyword, t type or namespace, f function,
-    // v variable, K named constant, s string, n number, m comment, p preprocessor directive.
+    // with semantic tokens would: k keyword, c control keyword, t type (the built-in ones too),
+    // N namespace, f function, v variable, K named constant (true, false, nullptr too), s string,
+    // n number, m comment, p preprocessor directive, o operator and punctuation.
     const words = s => new Set(s.split(/\s+/));
-    const KEYWORDS = words(`alignas alignof asm auto bool char char8_t char16_t char32_t class concept const consteval
-        constexpr constinit const_cast decltype double dynamic_cast enum explicit export extern false float friend inline
-        int long mutable namespace noexcept nullptr private protected public register reinterpret_cast requires short
-        signed sizeof static static_assert static_cast struct template this thread_local true typedef typeid typename
-        union unsigned virtual void volatile wchar_t`);
+    const KEYWORDS = words(`alignas alignof asm auto class concept const consteval constexpr constinit const_cast
+        decltype dynamic_cast enum explicit export extern friend inline mutable namespace noexcept private protected
+        public register reinterpret_cast requires sizeof static static_assert static_cast struct template this
+        thread_local typedef typeid typename union virtual volatile`);
+    const BUILTIN = words("bool char char8_t char16_t char32_t double float int long short signed unsigned void wchar_t");
+    const LITERAL = words("true false nullptr");
     const CONTROL = words("break case catch co_await co_return co_yield continue default delete do else for goto if new operator return switch throw try using while");
     const LEX = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(^[ \t]*#[ \t]*[a-z]+)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+')|((?:0[xX][\da-fA-F']+|0[bB][01']+|(?:\d[\d']*\.?[\d']*|\.\d[\d']*)(?:[eE][+-]?\d+)?)[a-zA-Z]*)|([A-Za-z_]\w*)|(\s+)|(::|->|\.\.\.|[\s\S])/gm;
     const KINDS = ["m", "p", "s", "n", "id", "ws", "op"];
@@ -62,6 +64,9 @@
             if (directive && (directive === "define" || directive === "ifdef" || directive === "ifndef" || directive === "pragma")) { tk.t = "f"; directive = "x"; }
             else if (KEYWORDS.has(s)) tk.t = "k";
             else if (CONTROL.has(s)) tk.t = "c";
+            else if (BUILTIN.has(s)) tk.t = "t";
+            else if (LITERAL.has(s)) tk.t = "K";
+            else if (ns === "::" && /^[a-z]/.test(s)) tk.t = "N"; // design::, damp::, std::
             else if (after === "::" || /_t$/.test(s)) tk.t = "t";
             else if (ps === "." || ps === "->") tk.t = after === "(" ? "f" : "v";
             else if (/^k[A-Z]/.test(s)) tk.t = "K";
@@ -76,7 +81,7 @@
             else if (/^[A-Z]/.test(s)) tk.t = "t";
             else tk.t = after === "(" ? "f" : "v";
         }
-        return toks.map(x => x.t === "ws" || x.t === "op" || x.t === "id" ? esc(x.s) : `<span class=tk-${x.t}>${esc(x.s)}</span>`).join("");
+        return toks.map(x => x.t === "ws" || x.t === "id" ? esc(x.s) : `<span class=tk-${x.t === "op" ? "o" : x.t}>${esc(x.s)}</span>`).join("");
     };
     window.dampHighlight = hl;
     for (const el of document.querySelectorAll("code.hl")) el.innerHTML = hl(el.textContent);
@@ -208,9 +213,10 @@
     const data = document.getElementById("build-data");
     if (data) {
         const D = JSON.parse(data.textContent);
-        const st = { form: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
-        const ctl = document.getElementById("bctl"), out = document.getElementById("bcall"), links = document.getElementById("blinks");
-        const chosen = k => st.on.has(k) || st.pick.includes(k);
+        const st = { form: 0, spec: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
+        const ctl = document.getElementById("bctl"), out = document.getElementById("bcall");
+        const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
+        const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
@@ -223,13 +229,16 @@
             if (D.forms.length > 1) {
                 h += group("Form", "pick one", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false)), "seg");
             }
+            if (D.spec && D.spec.types.length > 1) {
+                h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg");
+            }
             D.groups.forEach((g, gi) => {
                 const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
-                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off));
+                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));
                 h += group("At most one of", "", bs, "seg");
             });
             if (D.chips.length) {
-                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, D.kinds[k].title, st.on.has(k), off)), "chips");
+                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k))), "chips");
             }
             for (const k of D.order) {
                 if (!off && chosen(k) && D.kinds[k].types.length > 1) {
@@ -239,18 +248,18 @@
             ctl.innerHTML = h;
 
             const opts = off ? [] : D.order.filter(chosen).map(typeOf);
-            const head = `constexpr auto kRes = ${f.head}(${f.args.join(", ")}`;
+            const args = f.args.map(a => D.spec && a === D.spec.name ? D.spec.types[st.spec].call : a);
+            const head = `constexpr auto kRes = ${f.head}(${args.join(", ")}`;
             const text = opts.length ? `${head},\n${opts.map(t => "    " + t.call).join(",\n")});` : `${head});`;
             out.innerHTML = hl(text);
             out.dataset.text = text;
-            links.innerHTML = `Form <a href="${esc(f.href)}">${esc(f.label)}</a>` +
-                (opts.length ? " · " + opts.map(t => `<a href="${esc(t.href)}">${esc(t.name)}</a>`).join(", ") : "");
         };
         ctl.addEventListener("click", e => {
             const b = e.target.closest("button");
             if (!b || b.disabled) return;
             const { act, v, g, k } = b.dataset;
             if (act === "form") st.form = +v;
+            else if (act === "spec") st.spec = +v;
             else if (act === "pick") st.pick[+g] = v;
             else if (act === "chip") { if (st.on.has(v)) st.on.delete(v); else st.on.add(v); }
             else if (act === "type") st.type[k] = +v;

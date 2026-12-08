@@ -941,8 +941,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant The discrete plant (Ts > 0, D = 0): a StateSpace, or a linearization that carries its operating point; G and H carry the noise.
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param plant The plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, or with `Ts` its density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult, the window QP's data: deploy it with `MHE estimator{res}`.
  *
@@ -977,8 +977,6 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *   this form. The window's model's B is [B, B_d], and its noise is unchanged; the runtime takes
  *   step(y, [u; d]). Beside a disturbance model, d̂ estimates only the part of a load that is not
  *   measured.
- * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
- *   not compile. A delay is sampled with the continuous plant, mhe(plant, Ts, noise, …).
  * - `OperatingPoint`: the point a StateSpace plant was linearized about, its fields left out filled
  *   (x and u zero, y the model's C·x + D·u there). The window's rows are the StateLimits less x_op,
  *   and the estimator works in absolute units about it, each input delay state at u_op and each
@@ -1077,9 +1075,9 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant The continuous plant (Ts = 0, D = 0): a StateSpace, or a linearization that carries its operating point; G and H carry the noise.
+ * @param plant The plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
  * @param Ts The window's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process-noise density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, or with `Ts` its density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult on the sampled model: deploy it with `MHE estimator{res}`.
  *

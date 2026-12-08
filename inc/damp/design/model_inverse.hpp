@@ -218,8 +218,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * u_op + B⁺(A − I)·x_op, is added at run time, so a reference held at x_op takes u_op. A
  * linearization that failed is refused with its own status.
  *
- * @param sys The discrete model (Ts > 0): a StateSpace, or a linearization that carries its operating point.
- * @param opts The options: an OperatingPoint, or none. An InputDelay does not compile here.
+ * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @param opts The options, in any order: an OperatingPoint, and with `Ts` an InputDelay<N>{θ}; or none.
  * @return The feedforward's maps, a @ref StateFeedforwardResult; deploy it with `StateFeedforward ff{res}`.
  *
  * @par Options
@@ -257,9 +257,9 @@ template<PlantModel P, typename... Opts>
  * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
  * form only. It is refused as state_feedforward(sys) is, and as below.
  *
- * @param plant The continuous plant (plant.Ts = 0): a StateSpace, or a linearization that carries its operating point.
+ * @param plant The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order: an InputDelay<N>{θ} and an OperatingPoint, or none.
+ * @param opts The options, in any order: an OperatingPoint, and with `Ts` an InputDelay<N>{θ}; or none.
  * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
@@ -963,9 +963,9 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * const auto u = law.control({}, p.x, p.u);
  * @endcode
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1; below 2 it does not compile
- * @param sys The discrete model (Ts > 0): a StateSpace, or a linearization that carries its operating point.
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs and an OperatingPoint. A delay is sampled with the plant, output_inverse<NP>(plant, Ts, InputDelay<N>{θ}), and does not compile here.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
+ * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint, and with `Ts` an InputDelay<N>{θ}.
  * @return The inverse's maps, an @ref OutputInverseResult; deploy it with `OutputInverse inverse{res}` or `Law<kRes, float>`.
  *
  * @par Options
@@ -1031,10 +1031,10 @@ template<size_t NP, PlantModel P, typename... Opts>
  * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
  * this form only. It is refused as output_inverse<NP>(sys) is, and as below.
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included
- * @param plant The continuous plant (plant.Ts = 0): a StateSpace, or a linearization that carries its operating point.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
+ * @param plant The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an InputDelay<N>{θ} and an OperatingPoint.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint, and with `Ts` an InputDelay<N>{θ}.
  * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
