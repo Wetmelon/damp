@@ -51,9 +51,9 @@ namespace damp {
  * | --- | --- | --- |
  * | update(m) | the measurement update: hold the state x, or the filter's with the reading y | always |
  * | control(), step(m) | the regulator at the last update; one tick | no r and no measured d |
- * | control(x_ref, u_ref), step(x_ref, u_ref, m) | the same about a planned trajectory (x*, u*) | no r and no measured d |
+ * | control(x_ref, u_ref), step(x_ref, u_ref, m) | the same about a planned trajectory (x*, u*), in x's and u's own units: absolute about an operating point | no r and no measured d |
  * | control(r), step(r, m) | the law holding r; one tick | r: integrators (NI > 0) or a target (NZ > 0) |
- * | control(r, x_ref, u_ref), step(r, x_ref, u_ref, m) | the same about (x*, u*), which adds to the target's | r |
+ * | control(r, x_ref, u_ref), step(r, x_ref, u_ref, m) | the same about (x*, u*), which adds to the target's steady state (to the point on a law with integrators): a difference, with no point in it | r |
  * | control([r,] [x_ref, u_ref,] d), step([r,] [x_ref, u_ref,] d, m) | each form under the measured disturbance d, after the reference and its feedforward | a MeasuredDisturbance (NM > 0), in place of the forms without d |
  * | track(u, …) | in place of each step while another source drives the plant: step's arguments with the input applied first | beside each step |
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
@@ -64,12 +64,15 @@ namespace damp {
  * | applied() | the input the next predict uses: the last command, or back_calculate's after it (no last_command(): no tick reads the command once applied() holds it) | the law keeps it: integrators, a filter or delay states |
  * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
  * | estimator, state_estimate() | the FixedGainObserver with the design's fixed gain; x̂ | a filter: LQG, LQGI, OFLQG |
- * | target | the steady-state target | NZ > 0 (TrackedOutputs, OFLQG) or NM > 0 |
+ * | target | the steady-state target: equilibrium(r) absolute about an operating point, r in y's units, as design::steady_state_target's | NZ > 0 (TrackedOutputs, OFLQG) or NM > 0 |
  * | disturbance_estimate() | d̂ | a disturbance model: OFLQG |
  * | set_operating_point(op) | move the point the law works about, the limits kept absolute | a design about a point, but on a Law<kRes, T> |
  *
- * A design on a linearization, `design::state_feedback(design::linearize(f, h, OperatingPoint{…}), kTs, …)`, or with an OperatingPoint option runs about that point: update takes the absolute state or
- * reading, r is in y's units, the command is absolute, and the limits clamp it as it is. Inside, the
+ * A design on a linearization, `design::state_feedback(design::linearize(f, h, OperatingPoint{…}), kTs, …)`, or with an OperatingPoint option runs about that point, and everything it
+ * takes and reports is in absolute units: update takes the absolute state or reading, r is in y's
+ * units, a planned trajectory (x*, u*) without r is absolute, the command, applied(), limits(),
+ * state_estimate() and the target are absolute, and the limits clamp the command as it is. x_ref
+ * and u_ref beside r are a difference from the target, and d̂ is a difference too. Inside, the
  * law forms x − x_op, y − y_op (its filter) and u_op + δu (detail::StateFeedbackCore says how).
  *
  * A data member the design does not have is an empty type that takes no storage (`estimator` a
@@ -177,11 +180,11 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
         return Core::control(ColVec<0, T>{}, ColVec<NX, T>{}, ColVec<NU, T>{});
     }
 
-    /** @brief u = u* − K·(x̂ − x*) at the last update: feedforward from a planned trajectory (x*, u*). */
+    /** @brief u = u* − K·(x̂ − x*) at the last update: feedforward from a planned trajectory (x*, u*), in absolute units about an operating point. */
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(Core::NR == 0 && NM == 0)
     {
-        return Core::control(ColVec<0, T>{}, x_ref, u_ref);
+        return Core::template control<true>(ColVec<0, T>{}, x_ref, u_ref);
     }
 
     /** @brief One tick: predict(), update(@p m), then control(): the regulator. */
@@ -195,7 +198,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<Core::NIn, T>& m)
         requires(Core::NR == 0 && NM == 0)
     {
-        return Core::step(ColVec<0, T>{}, x_ref, u_ref, m);
+        return Core::template step<true>(ColVec<0, T>{}, x_ref, u_ref, m);
     }
 
     /** @brief In place of step(m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
@@ -209,7 +212,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<Core::NIn, T>& m)
         requires(Core::NR == 0 && NM == 0)
     {
-        Core::track(u, ColVec<0, T>{}, x_ref, u_ref, m);
+        Core::template track<true>(u, ColVec<0, T>{}, x_ref, u_ref, m);
     }
 
     // ---- r, no measured d ------------------------------------------------------------------
@@ -221,7 +224,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
         return Core::control(r, ColVec<NX, T>{}, ColVec<NU, T>{});
     }
 
-    /** @brief control(@p r) about the planned trajectory (x*, u*), which adds to the target's. */
+    /** @brief control(@p r) about the planned trajectory (x*, u*), which adds to the target's steady state (to the operating point on a law with integrators): a difference, no point in it. */
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<Core::NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(Core::NR > 0 && NM == 0)
     {
@@ -265,11 +268,11 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
         return Core::control(ColVec<0, T>{}, ColVec<NX, T>{}, ColVec<NU, T>{}, d);
     }
 
-    /** @brief control(@p d) about the planned trajectory (x*, u*). */
+    /** @brief control(@p d) about the planned trajectory (x*, u*), absolute about an operating point: the steady state's move under d adds to it. */
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d)
         requires(Core::NR == 0 && NM > 0)
     {
-        return Core::control(ColVec<0, T>{}, x_ref, u_ref, d);
+        return Core::template control<true>(ColVec<0, T>{}, x_ref, u_ref, d);
     }
 
     /** @brief One tick: predict(), update(@p m), then control(@p d). */
@@ -283,7 +286,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m)
         requires(Core::NR == 0 && NM > 0)
     {
-        return Core::step(ColVec<0, T>{}, x_ref, u_ref, d, m);
+        return Core::template step<true>(ColVec<0, T>{}, x_ref, u_ref, d, m);
     }
 
     /** @brief In place of step(d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
@@ -297,7 +300,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d, const ColVec<Core::NIn, T>& m)
         requires(Core::NR == 0 && NM > 0)
     {
-        Core::track(u, ColVec<0, T>{}, x_ref, u_ref, d, m);
+        Core::template track<true>(u, ColVec<0, T>{}, x_ref, u_ref, d, m);
     }
 
     // ---- r and a measured d ------------------------------------------------------------------
