@@ -248,6 +248,12 @@ using ::damp::detail::MPCTerminal;
  * braces (`.Rdu = {1.6}`) carries no type and does not compile: write the scalar. The design
  * converts every weight to the plant's scalar.
  *
+ * The weights' types are deduced by the aggregate's own deduction, which reads each field by name.
+ * MPCCost has no deduction guide, as LQRCost has: a guide reads the fields in order, and any field
+ * may be left out, so one could not tell `.Rdu = 0.1` from `.Qy = 0.1`. Inside a template, clang
+ * deduces nothing from a weight set to a literal or a constant (llvm/llvm-project#114870), and the
+ * call does not compile, with a message: name the types there, `MPCCost<double, double>{…}`.
+ *
  * The weights act on the internally scaled signals: each channel divided by the range of its
  * limits (InputLimits, OutputLimits), or by 1 without one. Adding a limit, even one that never
  * binds, retunes the loop (#255).
@@ -286,6 +292,22 @@ struct MPCCost {
     TRdu Rdu{};                             ///< Move weight on Δu (on the rate Δu/Ts, per second, from a continuous plant; left out: the identity)
     TRu  Ru{};                              ///< Input-deviation weight on u − u_t, the target's input or the runtime's input target (left out: 0; per second from a continuous plant)
     T    ecr_weight{static_cast<T>(1.0e5)}; ///< Soft-constraint slack penalty ρ_ε, finite and > 0 (bad_weights otherwise; not rescaled from a continuous plant)
+
+    /**
+     * @brief Refuses a conversion to an MPCCost of other weight types, which only clang's deduction
+     *        asks for: inside a template it deduces nothing from a weight set to a literal or a
+     *        constant, and passes that MPCCost where the one its fields give was deduced
+     */
+    template<typename OQy, typename ORdu, typename ORu, typename OT>
+    constexpr operator MPCCost<OQy, ORdu, ORu, OT>() const { // NOLINT(google-explicit-constructor): implicit, so clang's conversion reaches the message
+        static_assert(
+            sizeof(OQy) == 0,
+            "Inside a template, clang deduces nothing from an MPCCost's weight set to a literal or a constant (llvm/llvm-project#114870): "
+            "name the weights' types there, design::MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1} (design::detail::Unset for one left out before one given), "
+            "or compute the weight in the template (diag(1.0, 2.0))."
+        );
+        return {};
+    }
 };
 
 namespace detail {
@@ -406,6 +428,13 @@ struct TerminalCost {
 
     TQ Qy{}; ///< Output weight on the final step NP, or the last period (left out: MPCCost::Qy)
 };
+
+// Its one field's type, by a guide, so clang deduces it inside a template too (llvm/llvm-project#114870);
+// a weight in braces deduces nothing, Unset, whose constructor says to write the value.
+
+/** @brief TerminalCost{.Qy = q}: the weight's type is its value's. */
+template<typename TQ = detail::Unset>
+TerminalCost(TQ) -> TerminalCost<TQ>;
 
 /**
  * @struct InvariantSet

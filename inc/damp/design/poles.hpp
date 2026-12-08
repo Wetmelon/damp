@@ -81,4 +81,16 @@ struct Poles {
 template<typename P, typename... Rest>
 Poles(P, Rest...) -> Poles<1 + sizeof...(Rest), typename detail::pole_scalar<P>::type>;
 
+namespace detail {
+
+/** @brief Whether @p R is Poles: design::pid's rule, or design::state_feedback's spec. */
+template<typename R>
+inline constexpr bool is_poles = false;
+
+/** @brief Poles is. */
+template<size_t N, typename U>
+inline constexpr bool is_poles<Poles<N, U>> = true;
+
+} // namespace detail
+
 } // namespace damp::design

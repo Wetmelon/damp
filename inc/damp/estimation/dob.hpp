@@ -12,7 +12,7 @@
  *
  * Both take the design shape: `design::dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units,
  * and `design::classical_dob<NQ>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth}, opts...)` on the continuous nominal
- * plant (or `(sys, {.q_bandwidth}, opts...)` on a discrete one), each with a DisturbanceLimits that
+ * plant (or `(sys, design::ClassicalDobSpec{.q_bandwidth}, opts...)` on a discrete one), each with a DisturbanceLimits that
  * the runtime reads and moves with limits() / set_limits().
  *
  * @code
@@ -262,6 +262,11 @@ struct ClassicalDobSpec {
     using option_kind = kind::ClassicalDobSpec; ///< Its kind: design::classical_dob's spec
     T q_bandwidth{};                            ///< [rad/s] ω_q, the corner of each of Q's sections (finite, > 0)
 };
+
+/** @brief ClassicalDobSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+ClassicalDobSpec(T) -> ClassicalDobSpec<detail::literal_scalar_t<T>>;
 
 namespace detail {
 

@@ -960,14 +960,13 @@ using ::damp::detail::discretize_zoh_impl;
  * constexpr auto each = discretize(plant2, kTsFast, InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
  * @endcode
  * The model has the same type for any delay up to N samples; design on it like any plant:
- * `design::mpc<NP, NC>(model, weights)`, with NP long enough for a command to land
+ * `design::mpc<NP, NC>(model, design::MPCCost{…})`, with NP long enough for a command to land
  * (design::mpc refuses one too short). A state weight covers the delay states, none on them:
- * `{.Q = blkdiag(Q, Matrix<N * NU, N * NU>{}), .R = R}`. A law that measures its state reads
+ * `design::LQRCost{.Q = blkdiag(Q, Matrix<N * NU, N * NU>{}), .R = R}`. A law that measures its state reads
  * [x; u(k−1); …; u(k−N)], the inputs it applied; a filter estimates the delay states like any other
  * state. The sampled LQ designs (design::state_feedback) and design::kalman take
- * the continuous plant and the delay instead, design::state_feedback(plant, Ts, weights,
- * noise,
- InputDelay<N>{θ}): the plant's weights and noise, the cost and the noise discretized exactly on this
+ * the continuous plant and the delay instead, design::state_feedback(plant, Ts, cost, noise,
+ * InputDelay<N>{θ}): the plant's cost and noise, discretized exactly on this
  * model, and a law that holds the delay states itself or a filter that carries them.
  * A filter placed on this model as a plant (design::observer(model, design::ObserverPoles{p, …})) needs every delay state
  * read, and A pins NU of the delay-state poles at 0, one per input. It places a pole at most NY

@@ -9,7 +9,7 @@
  * @file oflqg.hpp
  * @brief The offset-free linear-quadratic Gaussian law: OFLQG, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and a disturbance model
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.Q, .R}, disturbance{.walk}[, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}, disturbance{.walk}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → StateFeedbackResult → OFLQG. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is update(y),
  * control(r), back_calculate, predict. With feedforward from a planned
  * trajectory: control(r, x_ref, u_ref), step(r, x_ref, u_ref, y). While another source drives the

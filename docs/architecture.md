@@ -49,7 +49,9 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 ### Positional arguments
 
 - What every call needs is positional: the plant, `Ts` for a continuous one, and the spec.
-- The spec names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
+- The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
+  - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
+  - A design with no plant whose spec comes first, before `Ts` (`dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`.
 - `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there, or `Gain{.K}` for one given.
 - A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
   - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.
@@ -57,7 +59,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
   - `ObserverPoles{p, …}` are the error poles.
   - `ObserverGain{.M}` is a gain given.
 - `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default.
-- A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's.
+- A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
 - A filter's result is one template, `ObserverResult<…, Spec>`, with the spec's kind in its type.
   - `KalmanResult` is the Kalman kind.
   - It is the only kind with Q, R and P, and with a `Law<kRes, T>::Recursive`.

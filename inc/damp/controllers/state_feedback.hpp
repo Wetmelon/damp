@@ -11,8 +11,8 @@
  *
  * design::state_feedback(plant, [Ts,] spec, opts...) → StateFeedbackResult, which runs as
  * StateFeedback (`Law<kRes, T>`, or `StateFeedback law{res}`) of the kind its options name, each
- * kind's name an alias of it that takes only that kind's design (`LQI law{res}`). The spec is LQRCost
- * {.Q, .R, .N}, the LQ gain, Poles{…}, the gain placed there, or Gain{.K}, the gain given; a
+ * kind's name an alias of it that takes only that kind's design (`LQI law{res}`). The spec is
+ * LQRCost{.Q, .R, .N}, the LQ gain, Poles{…}, the gain placed there, or Gain{.K}, the gain given; a
  * KalmanNoise among the options gives the law a Kalman filter, ObserverPoles{…} a placed one and
  * ObserverGain{.M} one given, any of them with any spec:
  *
@@ -288,7 +288,8 @@ consteval bool lq_cost_size() {
     static_assert(
         kStatesExpected == kStatesGiven && kInputsExpected == kInputsGiven,
         "LQRCost is sized to the plant (the comparison: its states and inputs == the cost's): .Q NX x NX, .R NU x NU, .N NX x NU. "
-        "A field left out takes its size from the others, and NU is 1 unless one says otherwise: give .R for more inputs."
+        "A field left out takes its size from the others; a lone .Q or .R, which the deduction guides cannot tell apart, sizes both (NX = NU): "
+        "give both, or name the type, LQRCost<NX, NU>{...}."
     );
     return kStatesExpected == kStatesGiven && kInputsExpected == kInputsGiven;
 }

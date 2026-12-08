@@ -4,7 +4,7 @@ Some of the 0.5 API breaks. This page lists the old spelling and the new one, by
 
 ## The spec names its type
 
-A design's spec, the argument after the plant (and `Ts`), names its type, one of the kinds its slot takes, with no default ([#343](https://github.com/Wetmelon/damp/issues/343)). Bare braces in its place don't compile, and the message names the kinds. The spec still takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's. The costs are named for what they are.
+A design's spec, the argument after the plant (or `pll`'s `f_nom`) and `Ts`, names its type, one of the kinds its slot takes, with no default ([#343](https://github.com/Wetmelon/damp/issues/343)). Bare braces in its place don't compile, and the message names the kinds. The spec still takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's. The costs are named for what they are. A design that takes its spec first, before `Ts` (`design::dob({.bandwidth = 50.0}, kTs)`, `adrc`, `pr` and the like), keeps its bare braces.
 
 | 0.4 | 0.5 |
 | --- | --- |

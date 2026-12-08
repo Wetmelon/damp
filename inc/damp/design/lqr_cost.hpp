@@ -26,8 +26,15 @@ namespace damp::design {
  * cost integral on a continuous plant (with a Ts argument it is discretized exactly), per step on
  * a discrete one. The cost takes its sizes from its fields: `LQRCost{.Q = diag(1.0, 0.1), .R = 0.5}`
  * is LQRCost<2, 1>, a scalar one input's weight (or one state's, `.Q = 1.0`; braced, `.R = {0.5}`,
- * the same), and NU is 1 unless a field says otherwise. Q gives the scalar, double for an integer;
- * the design converts it to the plant's. A cost of another size than the plant's does not compile.
+ * the same). Q gives the scalar, double for an integer; the design converts it to the plant's. A
+ * cost of another size than the plant's does not compile.
+ *
+ * Its deduction guides read the fields in order, not by name, and tell them apart by their shapes.
+ * A lone weight, Q or R, is square either way, so it sizes both: `LQRCost{.R = diag(1.0, 2.0)}` is
+ * LQRCost<2, 2>, Q zero, a cost for a plant with as many states as inputs. On any other plant give
+ * both, or name the type, `LQRCost<3, 2>{.R = diag(1.0, 2.0)}`. Q alone leaves R zero, which no
+ * design takes.
+ *
  * Integral action brings its own cost: IntegralAction{.Q, …} among the options. The limits the law
  * runs within are not the cost's: InputLimits among the options.
  *
@@ -60,11 +67,16 @@ struct LQRCost {
 // in braces gives none (`.R = {0.5}` and `.R = {{0.5}}` are one input, the struct's NU = 1). Q gives
 // the scalar, double for an integer, and R and N take it (type_identity_t). A guide reads the
 // fields in order, not by name, so the guides on two matrices tell R from N by their shapes: a
-// square one is R, one with Q's rows N (R left out), one with R's columns N (Q left out).
+// square one is R, one with Q's rows N (R left out), one with R's columns N (Q left out). A lone
+// square weight could be Q or R, so it sizes both: NX = NU, and the field named takes it.
 
-/** @brief LQRCost{.Q = Q}: NX from Q, one input. */
-template<size_t NX, typename T>
-LQRCost(Matrix<NX, NX, T>) -> LQRCost<NX, 1, T>;
+/** @brief LQRCost{.Q = Q} or LQRCost{.R = R} alone: the guide cannot tell which, so N × N sizes both, NX = NU = N. */
+template<size_t N, typename T>
+LQRCost(Matrix<N, N, T>) -> LQRCost<N, N, T>;
+/** @brief LQRCost{.Q = q} or LQRCost{.R = r} alone, a scalar: one state and one input. */
+template<typename Q>
+    requires damp::is_arithmetic_v<Q>
+LQRCost(Q) -> LQRCost<1, 1, detail::literal_scalar_t<Q>>;
 /** @brief LQRCost{.N = N} alone, N not square: NX and NU from N. */
 template<size_t NX, size_t NU, typename T>
     requires(NX != NU)

@@ -690,7 +690,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     static_assert(decltype(design::state_feedback(plant(), kTs, lq))::NK == 2 && decltype(design::state_feedback(plant(), kTs, lq, late))::NK == 4); // K on x, then on x and its 2 delay states
     static_assert(design::state_feedback(plant(), kTs, lq, late).delay_gain()(0, 0) == design::state_feedback(plant(), kTs, lq, late).K(0, 2));
 
-    //! The MPC's limits on an output and a state, its terminal cost and its QP budget, in any order; bare braces are the default weights.
+    //! The MPC's limits on an output and a state, its terminal cost and its QP budget, in any order.
     constexpr auto                 sysd = discretize(plant(), kTs).value();
     constexpr design::MPCCost      weights{.Qy = 20.0, .Rdu = 0.1};
     constexpr design::InputLimits  limits{.lower = {-1.0}, .upper = {1.0}};

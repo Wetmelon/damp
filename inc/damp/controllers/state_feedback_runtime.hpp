@@ -9,7 +9,7 @@
  * @file state_feedback_runtime.hpp
  * @brief StateFeedback: the runtime of every LQ design, and the Law that names it
  *
- * design::state_feedback(plant, [Ts,] weights, opts...) (state_feedback.hpp) → StateFeedbackResult
+ * design::state_feedback(plant, [Ts,] spec, opts...) (state_feedback.hpp) → StateFeedbackResult
  * → StateFeedback, whichever options the design took. LQR, LQI, LQG, LQGI and OFLQG (lqr.hpp,
  * lqi.hpp, lqg.hpp, lqgi.hpp, oflqg.hpp) name what the options produce: each is an alias of
  * StateFeedback that takes only its own kind of design.

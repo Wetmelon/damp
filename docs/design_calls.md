@@ -30,13 +30,14 @@ u = law.step(r, y);                                            // the tick
 ### Positional arguments
 
 - What every call needs is positional: the plant or model, `Ts` for a continuous one, and the spec: a cost, a gain spec or a rule.
-- The spec names its type, from the kinds its slot takes, with no default:
+- The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
   - `state_feedback`: `LQRCost{.Q, .R}`, `Poles{…}` or `Gain{.K}`.
   - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}` or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
   - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
-  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`; `classical_dob`: `ClassicalDobSpec`; `pll`: `PLLSpec`.
-- Bare braces name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
-- A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`; `classical_dob`: `ClassicalDobSpec`; `pll`, after `f_nom` and `Ts`: `PLLSpec`.
+- Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
+- A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's.
+- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive` and the other `fn(spec, kTs, opts...)` rows below.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
 - The spec is never an option. Among `state_feedback`'s options it is a spec given twice and does not compile; `pid` says the same of a rule, and the other calls refuse it with a message that names the call that takes it.

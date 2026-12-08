@@ -60,6 +60,19 @@ struct PLLSpec {
     }
 };
 
+// The scalar from the first field given (double for an integer), by guides, so clang deduces it
+// inside a template too (llvm/llvm-project#114870). Both fields are T, so `.damping` alone, which a
+// guide reads as the first field, deduces the same type.
+
+/** @brief PLLSpec{.bandwidth = w}, or .damping alone: the scalar is the value's. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+PLLSpec(T) -> PLLSpec<detail::literal_scalar_t<T>>;
+/** @brief PLLSpec{.bandwidth = w, .damping = z}: the scalar is w's. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+PLLSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> PLLSpec<detail::literal_scalar_t<T>>;
+
 /**
  * @brief A PLL's design: its phase loop, its nominal frequency, the loop filter's PI design, and
  *        whether and why it failed. SinglePhasePLL, ThreePhasePLL and DsogiPll each run one.

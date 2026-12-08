@@ -361,14 +361,6 @@ inline constexpr bool is_pole_placement = false;
 template<typename U>
 inline constexpr bool is_pole_placement<PolePlacement<U>> = true;
 
-/** @brief Whether @p R is Poles. */
-template<typename R>
-inline constexpr bool is_poles = false;
-
-/** @brief Poles is. */
-template<size_t N, typename U>
-inline constexpr bool is_poles<Poles<N, U>> = true;
-
 /** @brief What a model is, as a rule reads it: none of design::pid's. */
 template<typename M>
 struct pid_model {

@@ -129,7 +129,7 @@ auto error_dynamics(const Filter& kf) {
     return Matrix<NXK, NXK>((Matrix<NXK, NXK>::identity() - (kf.M * kf.sys.C)) * kf.sys.A);
 }
 
-/// The poles in a function template: bare braces deduce their count there as at namespace scope.
+/// The poles in a function template: ObserverPoles deduces its count there as at namespace scope.
 template<typename T>
 constexpr auto observer_in_template(T wo) {
     return design::observer(kCart, kTs, design::ObserverPoles{-wo, -1.2 * wo, -1.4 * wo}, design::InputDisturbance{});
@@ -202,18 +202,14 @@ TEST_SUITE("design::observer: the placed filter") {
         CHECK(has_spectrum(error_dynamics(two), to_z(std::array<Cplx, 3>{Cplx{-20.0, 0.0}, Cplx{-25.0, 0.0}, Cplx{-30.0, 0.0}}, kTs), 1e-12));
     }
 
-    TEST_CASE("bare braces and ObserverPoles give the same design, a list in another scalar converted") {
-        const auto braces = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+    TEST_CASE("ObserverPoles: the count and the scalar from the list, a list in another scalar converted") {
         const auto spelled = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
         const auto single = design::observer(kCart, kTs, design::ObserverPoles{-30.0f, -35.0f, -40.0f}, design::InputDisturbance{});
-        static_assert(same_type<decltype(braces), decltype(spelled)>);
-        static_assert(same_type<decltype(braces), decltype(single)>); // the plant's scalar
-        CHECK((braces.M - spelled.M).norm() <= 1e-12 * braces.M.norm());
-        CHECK((braces.M - single.M).norm() <= 1e-10 * braces.M.norm()); // -35.0f and -40.0f are exact, so the same poles
+        static_assert(same_type<decltype(spelled), decltype(single)>);    // the plant's scalar
+        CHECK((spelled.M - single.M).norm() <= 1e-10 * spelled.M.norm()); // -35.0f and -40.0f are exact, so the same poles
         const auto discrete = design::observer(kCartD, design::ObserverPoles{0.6, 0.65});
-        const auto discrete_spelled = design::observer(kCartD, design::ObserverPoles{0.6, 0.65});
-        static_assert(same_type<decltype(discrete), decltype(discrete_spelled)>);
-        CHECK((discrete.M - discrete_spelled.M).norm() <= 1e-12 * discrete.M.norm());
+        static_assert(same_type<decltype(discrete), design::ObserverResult<2, 1, 1, double, 2, 1, 0, design::kind::ObserverPoles>>);
+        CHECK(discrete.success);
 
         //! In a function template, at compile time.
         constexpr double wo = 30.0;
@@ -413,8 +409,8 @@ bool same_poles(const damp::array<damp::complex<T>, N>& a, const damp::array<dam
 } // namespace
 
 TEST_SUITE("design::observer: one call for every filter gain") {
-    TEST_CASE("designated braces are the noise, design::kalman's design; plain braces the poles; ObserverGain a gain") {
-        //! The noise: design::kalman's result, under either name and spelling (a constant and a run-time
+    TEST_CASE("KalmanNoise is design::kalman's design; ObserverPoles the poles; ObserverGain a gain") {
+        //! The noise: design::kalman's result, under either name (a constant and a run-time
         //! design to the rounding of the two evaluations).
         const auto kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
         static_assert(same_type<decltype(kKalmanCart), decltype(kf)>);
@@ -434,7 +430,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(kPlacedCart.is_stable());
         CHECK(kGivenCart.is_stable());
 
-        //! A plant whose process noise has one input: a plain list is the poles, designated braces the noise.
+        //! A plant whose process noise has one input: ObserverPoles places the filter, a KalmanNoise of one input designs it.
         const auto poles = design::observer(kOneNoise, kTs, design::ObserverPoles{-30.0, -35.0});
         const auto noise = design::observer(kOneNoise, kTs, design::KalmanNoise{.Q = 1.0, .R = 0.01});
         REQUIRE(poles.success);
@@ -442,7 +438,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         static_assert(!decltype(poles)::kKalman && decltype(noise)::kKalman);
         CHECK(has_spectrum(error_dynamics(poles), to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs), 1e-12));
 
-        //! One state: braces of one number are a pole, designated braces a noise.
+        //! One state: ObserverPoles of one pole, or a KalmanNoise of scalars.
         const auto lag_pole = design::observer(kLag, kTs, design::ObserverPoles{-30.0});
         const auto lag_noise = design::observer(kLag, kTs, design::KalmanNoise{.Q = 1.0, .R = 0.01});
         REQUIRE(lag_pole.success);

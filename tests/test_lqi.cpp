@@ -535,7 +535,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
 }
 
 namespace {
-//! #258: named, the weights take a scalar for a 1 × 1 weight as the same braces do inline, and an
+//! #258: a cost takes a scalar for a 1 × 1 weight, named or inline, and an
 //! index list one pair of braces as Poles{…} does ({{…}} still deduces). At namespace scope, in a
 //! function template and in a generic lambda: inside a template clang deduces nothing from a
 //! designated field without a guide (llvm/llvm-project#114870), and these have guides.
@@ -573,6 +573,15 @@ static_assert(damp::is_same_v<decltype(kSquareNoR), const design::LQRCost<2, 2>>
 constexpr design::LQRCost kAllBraced{.Q = kQ2, .R = {{0.5}}, .N = {{0.1}, {0.2}}};
 static_assert(damp::is_same_v<decltype(kAllBraced), const design::LQRCost<2, 1>>);
 
+//! A lone weight, Q or R, is square either way, and a guide cannot tell which: it sizes both
+//! (NX = NU), and the field named takes it.
+constexpr design::LQRCost kLoneR{.R = diag(1.0, 2.0)};
+static_assert(damp::is_same_v<decltype(kLoneR), const design::LQRCost<2, 2>> && kLoneR.R(1, 1) == 2.0 && kLoneR.Q == Matrix<2, 2>{});
+constexpr design::LQRCost kLoneQ{.Q = kQ2};
+static_assert(damp::is_same_v<decltype(kLoneQ), const design::LQRCost<2, 2>> && kLoneQ.Q(0, 0) == 10.0 && kLoneQ.R == Matrix<2, 2>{});
+constexpr design::LQRCost kLoneScalar{.R = 0.5f};
+static_assert(damp::is_same_v<decltype(kLoneScalar), const design::LQRCost<1, 1, float>> && kLoneScalar.R(0, 0) == 0.5f && kLoneScalar.Q(0, 0) == 0.0f);
+
 //! The index lists, one pair of braces or two: the count from the list, a single index one output.
 static_assert(damp::is_same_v<decltype(design::TrackedOutputs{0, 2}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>>);
 constexpr design::TrackedOutputs kOne{2};
@@ -594,7 +603,8 @@ constexpr bool weights_and_lists_deduce_in_a_template() {
     constexpr design::TrackedOutputs   tracked{0, 2};
     constexpr design::TrackedOutputs   braced{{0, 2}};
     constexpr design::InputDisturbance held{1};
-    return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRCost<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRCost<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && tracked.outputs[1] == 2;
+    constexpr design::LQRCost          lone{.R = kQ2}; // a lone weight sizes both
+    return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRCost<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRCost<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && damp::is_same_v<decltype(lone), const design::LQRCost<2, 2>> && tracked.outputs[1] == 2;
 }
 static_assert(weights_and_lists_deduce_in_a_template<float>() && weights_and_lists_deduce_in_a_template<double>());
 
@@ -611,7 +621,7 @@ static_assert(kDeducesInALambda(0.0f) && kDeducesInALambda(0.0));
 TEST_CASE("LQRCost, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
     using design::LQRCost;
-    //! One input unless a field says otherwise; a single weight is a scalar, or braced.
+    //! The sizes from Q and R; one input's R a scalar, or braced.
     constexpr LQRCost lq{.Q = diag(1.0, 0.1), .R = {0.5}};
     static_assert(damp::is_same_v<decltype(lq), const LQRCost<2, 1>>);
     constexpr LQRCost lq_mimo{.Q = diag(1.0, 0.1, 2.0), .R = diag(0.5, 0.5)};
@@ -654,8 +664,21 @@ TEST_CASE("LQRCost, InputLimits, DemandLimit, TrackedOutputs, the disturbance mo
     constexpr auto       by_spelled = design::state_feedback(plant, 0.01, LQRCost<2, 1>{.Q = diag(10.0, 1.0), .R = 1.0}, IntegralAction<double>{.Q = 80.0, .tracking_time = 0.5});
     static_assert(by_deduced.success && by_deduced.K == by_spelled.K);
 
-    //! Named with a scalar R, the weights design as the same braces inline (#258).
+    //! Named with a scalar R, the cost designs as the same cost inline (#258).
     constexpr auto named_scalar = design::state_feedback(plant, 0.01, kScalarR);
     constexpr auto inline_scalar = design::state_feedback(plant, 0.01, design::LQRCost{.Q = kQ2, .R = 0.5});
     static_assert(named_scalar.success && named_scalar.K == inline_scalar.K);
+}
+
+TEST_CASE("a lone R sizes Q too: the cost of a plant with as many states as inputs, Q zero") {
+    //! Nothing weighs the states of a stable plant, so the gain is zero: the cheapest input is none.
+    const StateSpace plant{.A = Matrix{{0.8, 0.0}, {0.0, 0.5}}, .B = Matrix<2, 2>::identity(), .C = Matrix{{1.0, 1.0}}, .Ts = 0.1};
+    const auto       lone = design::state_feedback(plant, design::LQRCost{.R = diag(1.0, 2.0)});
+    const auto       spelled = design::state_feedback(plant, design::LQRCost<2, 2>{.R = diag(1.0, 2.0)});
+    static_assert(std::is_same_v<decltype(lone), decltype(spelled)>);
+    REQUIRE(lone.success);
+    CHECK(lone.K.norm() <= 1e-12);
+    CHECK(spelled.K.norm() <= 1e-12);
+    //! Q alone leaves R zero, which no design takes.
+    CHECK(design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity()}).status == design::DesignStatus::bad_weights);
 }

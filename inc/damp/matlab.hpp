@@ -1243,7 +1243,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 /**
  * @brief Combine separate Kalman filter and LQR designs into an LQG controller
  *
- * The LQG design of design::state_feedback(plant, weights, KalmanNoise{…}) assembled from its
+ * The LQG design of design::state_feedback(plant, LQRCost{…}, KalmanNoise{…}) assembled from its
  * halves, through the steps state_feedback takes: the gain of @p reg (with_gain), its limits
  * (with_limits), then the filter @p kest, the status the first failure (the regulator's, its
  * limits', the filter's). The regulator must be discrete: a continuous one (Ts = 0, not discrete)

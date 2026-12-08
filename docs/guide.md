@@ -105,7 +105,7 @@ Keep a design and its law in the `.cpp` that ticks them, both `static`, and have
 
 ```cpp
 // axis.cpp
-static constexpr auto kRes = design::state_feedback(plant, kTs, weights, design::IntegralAction{.Q = 80.0});
+static constexpr auto kRes = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 80.0});
 static constinit Law<kRes, float> law;
 
 ColVec<1, float> axis_tick(const ColVec<1, float>& r, const ColVec<2, float>& x) { return law.step(r, x); }

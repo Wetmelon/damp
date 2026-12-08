@@ -653,14 +653,31 @@ struct option_set {
     }
 };
 
-/** @brief A field of Unspelled: takes any value, so that braces naming any spec's fields reach the refusal. */
+/**
+ * @brief A field of Unspelled: takes any value, a list or a matrix literal in braces, so that
+ *        braces naming any spec's fields, nested to any depth a value is written in, reach the
+ *        refusal
+ */
 struct AnyField {
     constexpr AnyField() = default;
 
-    /** @brief From any value, as bare braces give it. */
-    template<typename V>
-    constexpr AnyField(const V& value) { // NOLINT(google-explicit-constructor): the braces' conversion
-        static_cast<void>(value);
+    /** @brief From any value (`.R = 0.5`, `.K = K`), or a list of them in braces (`.R = {0.5}`, `.Q = {1.0, 2.0}`). */
+    template<typename... V>
+        requires(sizeof...(V) > 0)
+    constexpr AnyField(const V&... values) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(values), ...);
+    }
+
+    /** @brief From a matrix literal's rows in braces: `.Q = {{1.0, 0.0}, {0.0, 1.0}}`, `.R = {{0.1}}`. */
+    template<typename V, size_t... N>
+    constexpr AnyField(const V (&... rows)[N]) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(rows), ...);
+    }
+
+    /** @brief From matrix literals in one more pair of braces: `.Q = {{{1.0, 0.0}, {0.0, 1.0}}}`. */
+    template<typename V, size_t... R, size_t... C>
+    constexpr AnyField(const V (&... blocks)[R][C]) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(blocks), ...);
     }
 };
 
@@ -670,9 +687,10 @@ struct AnyField {
  *
  * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
  * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and ecr_weight, ClassicalDobSpec's
- * q_bandwidth, PLLSpec's bandwidth and damping), so designated braces of any spec, and plain
- * braces of up to 12 entries (a list of poles), reach that refusal rather than "no matching
- * function". It is never designed with.
+ * q_bandwidth, PLLSpec's bandwidth and damping), each a value, a list or a matrix literal in
+ * braces (AnyField), so designated braces of any spec, and plain braces of up to 12 entries (a list
+ * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
+ * It is never designed with.
  */
 struct Unspelled {
     AnyField Q{};           ///< LQRCost's and KalmanNoise's

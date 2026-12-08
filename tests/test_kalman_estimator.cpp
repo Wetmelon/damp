@@ -196,22 +196,23 @@ TEST_SUITE("Design options by type") {
         static_assert(design::detail::observer_options::known<design::InputDisturbance<>, InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
     }
 
-    TEST_CASE("kalman's noise is the argument after the plant: bare braces take it, sized from the plant and the options") {
-        const auto spelled = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
-        const auto braced = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
-        static_assert(std::is_same_v<decltype(spelled), decltype(braced)>);
-        REQUIRE(braced.success);
-        CHECK(within_ulps(spelled.M, braced.M, 64.0)); // two calls of one design: to rounding
+    TEST_CASE("kalman's noise is the argument after the plant, a KalmanNoise sized to the plant and the options: observer's Kalman gain") {
+        const auto kf = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
+        const auto via_observer = design::observer(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01});
+        static_assert(std::is_same_v<decltype(kf), decltype(via_observer)>);
+        REQUIRE(kf.success);
+        CHECK(within_ulps(kf.M, via_observer.M, 64.0)); // two calls of one design: to rounding
         //! A disturbance model brings its own walk, the noise the same, and a delay sizes the model; the discrete form the same way.
         const auto offset_free = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         CHECK(offset_free.success);
         CHECK(design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, InputDelay<2>{0.015}).success);
         CHECK(design::kalman(*discretize(mass_spring(), kTs), design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}).success);
         //! At compile time (each a static_assert, kalman_spec_of or kalman_with):
-        //!   design::kalman(mass_spring(), kTs, InputDelay<2>{0.015}, KalmanNoise{...});             // the noise after the plant and Ts
-        //!   design::kalman(mass_spring(), kTs, KalmanNoise{.Q = Matrix<3, 3>::identity(), …}); // sized to the plant
-        //!   design::kalman(mass_spring(), kTs);                                                     // no noise
-        //!   design::kalman(mass_spring(), kTs, design::KalmanNoise{…}, KalmanNoise{…});                                // the noise once
+        //!   design::kalman(mass_spring(), kTs, {.Q = …, .R = …});                                       // bare braces: the noise names its type
+        //!   design::kalman(mass_spring(), kTs, InputDelay<2>{0.015}, design::KalmanNoise{…});           // the noise after the plant and Ts
+        //!   design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<3, 3>::identity(), …}); // sized to the plant
+        //!   design::kalman(mass_spring(), kTs);                                                         // no noise
+        //!   design::kalman(mass_spring(), kTs, design::KalmanNoise{…}, design::KalmanNoise{…});         // the noise once
     }
 }
 
