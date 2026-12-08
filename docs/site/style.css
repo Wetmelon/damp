@@ -1,8 +1,7 @@
 /* Damp reference site. Light and dark through light-dark(); data-theme on <html> forces one.
-   A warm palette: the page a dark roast (paper in light), code blocks a shade lighter, brick red for accents.
    Code takes VS Code's Light+ and Dark+ token colors (extensions/theme-defaults/themes). */
-:root{color-scheme:light dark;--bg:light-dark(#fbf9f6,#15120f);--ink:light-dark(#1c1814,#ede7e0);--mute:light-dark(#6b6157,#a69c90);--steel:light-dark(#e8e1d7,#231e19);--soft:light-dark(#f3eee7,#1c1814);--rule:light-dark(#d8cfc3,#3a322a);--red:light-dark(#c8371e,#ff6a4d);
-  --code-bg:light-dark(#f5f0e8,#221d18);--code-fg:light-dark(#1c1814,#d8d2c9);
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16191c);--ink:light-dark(#111417,#e6e9ec);--mute:light-dark(#56606a,#9aa4ad);--steel:light-dark(#d5dbe0,#262b30);--soft:light-dark(#eef1f3,#1d2125);--rule:light-dark(#c6cdd3,#353b41);--red:light-dark(#d4200f,#ff5d50);
+  --code-bg:light-dark(#fff,#1e1e1e);--code-fg:light-dark(#000,#d4d4d4);
   --tk-k:light-dark(#0000ff,#569cd6);--tk-c:light-dark(#af00db,#c586c0);--tk-t:light-dark(#267f99,#4ec9b0);--tk-f:light-dark(#795e26,#dcdcaa);--tk-v:light-dark(#001080,#9cdcfe);--tk-K:light-dark(#0070c1,#4fc1ff);--tk-s:light-dark(#a31515,#ce9178);--tk-n:light-dark(#098658,#b5cea8);--tk-m:light-dark(#008000,#6a9955)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
