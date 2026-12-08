@@ -86,6 +86,7 @@ the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs vi
 - `damp::design::` — heavy CST synthesis only (not PWM-rate).
 - **Design calls:** the plant, `Ts` for a continuous one and the spec (a cost, a gain spec or a rule) are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
 - **Delays:** a delay is a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
+- **Noise:** on a continuous plant `KalmanNoise{.Q, .R}` is a density and a variance, the continuous-discrete Kalman filter: the design integrates `.Q` over the period, and `.R` is each reading's variance, which no design scales by `Ts`.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
 - **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.
 - **Errors:** no exceptions and no run-time faults: a refusal is a compile error only under constant evaluation, and at run time a `DesignStatus` or `valid()`, for the application to decide.
