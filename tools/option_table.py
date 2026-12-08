@@ -24,6 +24,9 @@ kind (an MPC's TrackedOutputs and disturbance model are the LQ law's group witho
 IntegralAction), and a design that takes two kinds of a merged group outside one group of its own
 stops the script: a row's marker would not hold for every column.
 
+Every option is spelled design::X (#363), so the matrices name the types bare, and the script fails
+on a `using option_kind = …;` declared in any namespace but damp::design.
+
 With no argument it checks the matrices and fails (exit 1) when one differs from the headers, or
 when a design's list is in no matrix; make runs it so. --write rewrites them.
 
@@ -105,6 +108,29 @@ def lists() -> dict[str, Listed]:
     return resolved
 
 
+NAMESPACE_OPEN = re.compile(r"^\s*namespace\s+([\w:]*)\s*\{")
+NAMESPACE_CLOSE = re.compile(r"^\s*\}\s*//\s*namespace\b")
+OPTION_KIND = re.compile(r"^\s*using option_kind\s*=")
+
+
+def outside_design() -> list[str]:
+    """Every option type declared outside namespace damp::design, as header:line: each is spelled design::X (AGENTS.md)."""
+    found = []
+    for header in sorted(HEADERS.rglob("*.hpp")):
+        stack: list[str] = []
+        for number, line in enumerate(header.read_text(encoding="utf-8").splitlines(), 1):
+            opened = NAMESPACE_OPEN.match(line)
+            if opened:
+                stack.append(opened.group(1))
+                if "}" in line[opened.end():]:
+                    stack.pop()
+            elif NAMESPACE_CLOSE.match(line):
+                stack.pop()
+            elif OPTION_KIND.match(line) and "::".join(stack) != "damp::design":
+                found.append(f"{header.relative_to(ROOT).as_posix()}:{number} (in {'::'.join(stack) or 'the global namespace'})")
+    return found
+
+
 def groups(designs: list[str], taken: dict[str, Listed], rows: list[str]) -> list[list[str]]:
     """The groups of @p designs' table, each its kinds in row order: every design's, merged where they share a kind."""
     merged: list[set[str]] = []
@@ -160,6 +186,10 @@ def main() -> int:
         unknown = [k for k in listed.kinds if k not in labels]
         if unknown:
             sys.exit(f"option_table: {design}_options lists {', '.join(unknown)}, not a kind of design/options.hpp")
+    misplaced = outside_design()
+    if misplaced:
+        print("option_table: an option type is spelled design::X, so it is declared in namespace damp::design; these are not:\n  " + "\n  ".join(misplaced))
+        return 1
 
     doc = DOC.read_text(encoding="utf-8")
     placed: list[str] = []

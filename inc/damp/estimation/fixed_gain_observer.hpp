@@ -141,7 +141,7 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * (detail::sparse_mul), so an entry that is exactly 0 is no code under any floating-point flags: a
  * chain of integrators, a block-diagonal plant, a delay state, a measurement of one state.
  *
- * The gain retunes with set_gain(M), and a redesign of the same shape installs with
+ * The gain retunes with set_gains(M), and a redesign of the same shape installs with
  * set_gains(res), its model and gain: each refused (false, nothing changed) for an entry that is
  * not finite, and on a masked store for a nonzero where the design has an exact 0. The estimate and
  * the anchor stay.
@@ -155,7 +155,7 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *   anchors the deviation carries the reference point's own motion over the period,
  *   @f$ A x^* + B u^* - x^* @f$, so a reference need not be a trajectory of the model; at a
  *   setpoint that term is zero and the deviation observer is the absolute one in exact arithmetic.
- * - An input delay is in the model discretize(plant, Ts, InputDelay<N>{θ}) returns: its delay states
+ * - An input delay is in the model discretize(plant, Ts, design::InputDelay<N>{θ}) returns: its delay states
  *   v(k−1) … v(k−N) are states like any other, the first loaded through B.
  * - A design with a MeasuredDisturbance takes it as inputs after u (NU counts both): predict([u; d]),
  *   the d the plant held over the period, and an anchor's input is [u_a; d_a].
@@ -234,7 +234,7 @@ public:
         requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::point>>)
     constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : sys_(other.model().template as<T>()),
-          M_(other.gain().template as<T>()),
+          M_(other.gains().template as<T>()),
           x_(other.x_.template as<T>()),
           innov_(other.innov_.template as<T>()),
           u_prev_(other.held_input().template as<T>()),
@@ -351,7 +351,7 @@ public:
     }
 
     /** @brief The operating point the observer runs about, on its model before the disturbance, dense. */
-    [[nodiscard]] constexpr OperatingPoint<NXE, NU, NY, T> operating_point() const
+    [[nodiscard]] constexpr design::OperatingPoint<NXE, NU, NY, T> operating_point() const
         requires Store::point
     {
         return {detail::dense_of(point_.x), detail::dense_of(point_.u), detail::dense_of(point_.y)};
@@ -371,11 +371,11 @@ public:
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
-    [[nodiscard]] constexpr bool set_operating_point(const OperatingPoint<NXE, NU, NY, U>& op)
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NXE, NU, NY, U>& op)
         requires(Store::point && !Store::constant)
     {
-        const OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
-        const auto                           finite = [](T v) { return damp::isfinite(v); };
+        const design::OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
+        const auto                                   finite = [](T v) { return damp::isfinite(v); };
         if (!mat::all_of(p.x, finite) || !mat::all_of(p.u, finite) || !mat::all_of(p.y, finite)) {
             return false;
         }
@@ -437,7 +437,7 @@ public:
     }
 
     /** @brief The innovation gain M (MATLAB®'s Mx), dense; the predictor gain is A M. */
-    [[nodiscard]] constexpr Matrix<NX, NY, T> gain() const { return detail::dense_of(M_); }
+    [[nodiscard]] constexpr Matrix<NX, NY, T> gains() const { return detail::dense_of(M_); }
 
     /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0) the update took: as it was before a refused one, 0 before the first. */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
@@ -473,10 +473,10 @@ public:
      * Refused (false, nothing changed) when an entry of @p M_new is not finite, and on a
      * `constexpr` design's Law<kRes, T>, whose M holds the design's nonzeros only, when @p M_new
      * needs a nonzero where the design's M is exactly 0 (a delay state's row: no reading reaches
-     * it). Law<kRes, T> has no set_gain.
+     * it). Law<kRes, T> has no set_gains.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    [[nodiscard]] constexpr bool set_gain(const Matrix<NX, NY, T>& M_new)
+    [[nodiscard]] constexpr bool set_gains(const Matrix<NX, NY, T>& M_new)
         requires(!Store::constant)
     {
         if (!detail::store_admits<typename Store::Gain>(M_new)) {
@@ -561,7 +561,7 @@ private:
         constexpr HeldPoint() = default;
 
         /** @brief From a point, into members. */
-        constexpr explicit HeldPoint(const OperatingPoint<NXE, NU, NY, T>& p)
+        constexpr explicit HeldPoint(const design::OperatingPoint<NXE, NU, NY, T>& p)
             requires(!Store::constant)
             : x(p.x), u(p.u), y(p.y) {}
     };
@@ -815,7 +815,7 @@ struct ObserverMatrices {
         if constexpr (point) {
             return filter.operating_point;
         } else {
-            return OperatingPoint<0, 0, 0, T>{};
+            return design::OperatingPoint<0, 0, 0, T>{};
         }
     }();
     using PointType = damp::remove_cvref_t<decltype(kPoint)>;             ///< The point's type
@@ -829,8 +829,8 @@ struct ObserverMatrices {
  *        the design's A, B, C, D and M as members, every product masked by the design's zeros
  *
  * A chain of integrators, a block-diagonal plant, a delay state's row of A and M (no reading
- * reaches it), a measurement of a single state and a D = 0 are no code and no storage. set_gain and
- * set_gains replace the values within that structure.
+ * reaches it), a measurement of a single state and a D = 0 are no code and no storage. set_gains(M) and
+ * set_gains(res) replace the values within that structure.
  *
  * @tparam NXE The states before the disturbance
  */
@@ -982,10 +982,10 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::observer_runtime<R
  *
  * Every product is masked by the design's zeros, so a zero is no code and no storage under any
  * floating-point flags, and the nonzeros are in flash, folded into the tick: no RAM for them and no
- * set_gain. A failed or continuous design does not compile wherever the Law is declared, and
+ * set_gains. A failed or continuous design does not compile wherever the Law is declared, and
  * nothing is assigned to it.
  *
- * Beside it, `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gain(M) and
+ * Beside it, `Law<kRes, T>::Tunable` holds the same nonzeros as members, which set_gains(M) and
  * set_gains(res) retune within that structure, refused (false, nothing changed) for a nonzero where
  * the design has an exact 0 or an entry that is not finite; and `Law<kRes, T>::Dense` is the
  * FixedGainObserver on dense members, which any design of the shape fits. On a design with a

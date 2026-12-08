@@ -1181,8 +1181,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   it: d is not noise. Predict with [u; d]. Beside a disturbance model the readings no longer
  *   carry the part of a load d accounts for, so d̂ estimates only the part that is not measured.
  * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
- *   not compile. A delayed discrete plant is the model discretize(plant, Ts, InputDelay{θ},
- *   OutputDelay{θ}) returns, which this form takes as its plant.
+ *   not compile. A delayed discrete plant is the model discretize(plant, Ts, design::InputDelay{θ},
+ *   design::OutputDelay{θ}) returns, which this form takes as its plant.
  * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
  *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
  *   filter's model before the disturbance: the plant's x, each input delay state at the point's u,
@@ -1272,8 +1272,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto kf = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, InputDelay<3>{0.022});
- * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, OutputDelay<2>{0.015});
+ * constexpr auto kf = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::InputDelay<3>{0.022});
+ * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::OutputDelay<2>{0.015});
  * @endcode
  *
  * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point: its A, B, C, D, G and H.
@@ -1390,7 +1390,7 @@ struct ConstantKalman {
         if constexpr (point) {
             return design.operating_point;
         } else {
-            return OperatingPoint<0, 0, 0, T>{};
+            return design::OperatingPoint<0, 0, 0, T>{};
         }
     }();
     using PointType = damp::remove_cvref_t<decltype(kPoint)>;             ///< The point's type
@@ -1476,8 +1476,8 @@ struct ConstantKalman {
  *
  * A design on [x; d] (design::kalman with a disturbance) runs here as the absolute filter on the
  * whole augmented state, the ND disturbance states last: state_estimate() reads the model's x and
- * disturbance_estimate() d̂, as FixedGainObserver's do. An input delay is in the model discretize(plant, Ts, InputDelay<N>{θ})
- * returns, which design::kalman(plant, Ts, noise, InputDelay<N>{θ}) designs on from the continuous
+ * disturbance_estimate() d̂, as FixedGainObserver's do. An input delay is in the model discretize(plant, Ts, design::InputDelay<N>{θ})
+ * returns, which design::kalman(plant, Ts, noise, design::InputDelay<N>{θ}) designs on from the continuous
  * plant: its delay states v(k−1) … v(k−N) are states like any other, with zero rows in the factor.
  *
  * On a `constexpr` design::kalman, `Law<kRes, float>::Recursive` is this filter with the design's
@@ -1726,7 +1726,7 @@ struct KalmanFilter {
     }
 
     /** @brief The operating point the filter runs about, on its model before the disturbance, dense. */
-    [[nodiscard]] constexpr OperatingPoint<NXE, NU, NY, T> operating_point() const
+    [[nodiscard]] constexpr design::OperatingPoint<NXE, NU, NY, T> operating_point() const
         requires Store::point
     {
         return {detail::dense_of(point_.x), detail::dense_of(point_.u), detail::dense_of(point_.y)};
@@ -1744,10 +1744,10 @@ struct KalmanFilter {
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U>
-    [[nodiscard]] constexpr bool set_operating_point(const OperatingPoint<NXE, NU, NY, U>& op)
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NXE, NU, NY, U>& op)
         requires(Store::point && !Store::constant)
     {
-        const OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
+        const design::OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
         if (!detail::point_finite(p)) {
             return false;
         }
@@ -1857,7 +1857,7 @@ private:
         constexpr HeldPoint() = default;
 
         /** @brief From a point, into members. */
-        constexpr explicit HeldPoint(const OperatingPoint<NXE, NU, NY, T>& p)
+        constexpr explicit HeldPoint(const design::OperatingPoint<NXE, NU, NY, T>& p)
             requires(!Store::constant)
             : x(p.x), u(p.u), y(p.y) {}
     };

@@ -102,8 +102,8 @@ TEST_SUITE("Dynamics model") {
         const ColVec<2> points[] = {{0.0, 0.0}, {0.3, -0.5}, {2.0, 1.5}, {-3.0, 4.0}};
         for (const ColVec<2>& x : points) {
             const ColVec u{0.4};
-            const auto   exact = design::linearize(pendulum, sensor, OperatingPoint{.x = x, .u = u});
-            const auto   fd = design::linearize(f_fd, h_fd, OperatingPoint{.x = x, .u = u});
+            const auto   exact = design::linearize(pendulum, sensor, design::OperatingPoint{.x = x, .u = u});
+            const auto   fd = design::linearize(f_fd, h_fd, design::OperatingPoint{.x = x, .u = u});
 
             // A central difference with the default step ∛eps carries a relative
             // error of order ∛eps² against the Jacobian's own scale.

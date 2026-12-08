@@ -206,9 +206,9 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE_TEMPLATE("LQI with an InputDelay: the delay states hold the clamped command", T, float, double) {
-        const InputDelay<2> late{0.014};
-        const auto          bound = design::state_feedback(plant(), kTs, kFree, kBound, late, kIntegral);
-        const auto          free = design::state_feedback(plant(), kTs, kFree, late, kIntegral);
+        const design::InputDelay<2> late{0.014};
+        const auto                  bound = design::state_feedback(plant(), kTs, kFree, kBound, late, kIntegral);
+        const auto                  free = design::state_feedback(plant(), kTs, kFree, late, kIntegral);
         REQUIRE(bound.success);
         const auto       d = discretize(plant(), kTs, late).value();
         const StateSpace model{.A = d.A.template as<T>(), .B = d.B.template as<T>(), .C = d.C.template as<T>(), .Ts = static_cast<T>(kTs)};
@@ -327,7 +327,7 @@ TEST_SUITE("LQ limits") {
         LQI     clamped{res.template as<T>()};
         const T lim = static_cast<T>(0.3);
         auto    limits = bounded.limits();
-        limits.demand = DemandLimit{.state = 1, .outer = {0, 2}, .lower = -lim, .upper = lim}; // the position and the integrator
+        limits.demand = design::DemandLimit{.state = 1, .outer = {0, 2}, .lower = -lim, .upper = lim}; // the position and the integrator
         REQUIRE(bounded.set_limits(limits));
         const auto&        K = clamped.K; // [p, v, ξ]
         const auto         d = discretize(mass, kTs).value();
@@ -369,7 +369,7 @@ TEST_SUITE("LQ limits") {
         LQG  of_bounded{of.template as<T>()};
         LQG  of_clamped{of.template as<T>()};
         auto of_limits = of_bounded.limits();
-        of_limits.demand = DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
+        of_limits.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
         REQUIRE(of_bounded.set_limits(of_limits));
         const auto& Kf = of_clamped.K;
         xa = ColVec<2, T>{};
@@ -408,10 +408,10 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("a DemandLimit among the options: a constexpr design's Law holds it in no storage, and a bad one is refused") {
-        static constexpr StateSpace  kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        static constexpr DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3}; // the position and the integrator ask for the speed
-        static constexpr auto        kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0});
-        static constexpr auto        kPlain = design::state_feedback(kMass, kTs, kFree, kIntegral);
+        static constexpr StateSpace          kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        static constexpr design::DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3}; // the position and the integrator ask for the speed
+        static constexpr auto                kBounded = design::state_feedback(kMass, kTs, kFree, kSpeed, design::IntegralAction{.Q = 80.0});
+        static constexpr auto                kPlain = design::state_feedback(kMass, kTs, kFree, kIntegral);
         static_assert(kBounded.success);
         static_assert(sizeof(Law<kBounded, float>) == sizeof(Law<kPlain, float>)); // a constant of the type
         //! ::Tunable holds one only where its design gives it: the limit, and the gain on its state and that
@@ -426,13 +426,13 @@ TEST_SUITE("LQ limits") {
             CHECK(within_ulps(constant.step(ColVec{1.0f}, x), held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, which the integrator carries
         }
 
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 2, .outer = {0}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // not a plant state
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 1, .outer = {1}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // asks of itself
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 1, .outer = {0}, .lower = 1.0, .upper = -1.0}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 1, .outer = {2}}).status == design::DesignStatus::invalid_parameter);                                       // the integrator, on a law without one
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 1, .outer = {0, 0}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // listed twice
-        CHECK(design::state_feedback(kMass, kTs, kFree, DemandLimit{.outer = {0}}).status == design::DesignStatus::invalid_parameter);                                                   // no state
-        const auto lqr = design::state_feedback(kMass, kTs, kFree, DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 2, .outer = {0}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // not a plant state
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {1}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // asks of itself
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {0}, .lower = 1.0, .upper = -1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {2}}).status == design::DesignStatus::invalid_parameter);                                       // the integrator, on a law without one
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {0, 0}}, design::IntegralAction{.Q = 80.0}).status == design::DesignStatus::invalid_parameter); // listed twice
+        CHECK(design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.outer = {0}}).status == design::DesignStatus::invalid_parameter);                                                   // no state
+        const auto lqr = design::state_feedback(kMass, kTs, kFree, design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
         REQUIRE(lqr.success);
         CHECK(LQR{lqr}.limits().demand.state == 1); // the plain regulator's result carries it too
     }
@@ -587,12 +587,12 @@ TEST_SUITE("LQ limits") {
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3)); // the integrator held: no windup left to unwind
 
-        const InputDelay<2> late{0.014};
-        const auto          dl = discretize(plant(), kTs, late).value();
-        const StateSpace    delayed{.A = dl.A.template as<T>(), .B = dl.B.template as<T>(), .C = dl.C.template as<T>(), .Ts = static_cast<T>(kTs)};
-        LQI                 lqi_late{design::state_feedback(plant(), kTs, kFree, late, kRate, kIntegral).template as<T>()};
-        LQI                 lqi_late_out{design::state_feedback(plant(), kTs, kFree, late, kIntegral).template as<T>()};
-        const auto          plant_state = [](auto& law, const ColVec<4, T>& z) { law.update(ColVec<2, T>{z(0), z(1)}); };
+        const design::InputDelay<2> late{0.014};
+        const auto                  dl = discretize(plant(), kTs, late).value();
+        const StateSpace            delayed{.A = dl.A.template as<T>(), .B = dl.B.template as<T>(), .C = dl.C.template as<T>(), .Ts = static_cast<T>(kTs)};
+        LQI                         lqi_late{design::state_feedback(plant(), kTs, kFree, late, kRate, kIntegral).template as<T>()};
+        LQI                         lqi_late_out{design::state_feedback(plant(), kTs, kFree, late, kIntegral).template as<T>()};
+        const auto                  plant_state = [](auto& law, const ColVec<4, T>& z) { law.update(ColVec<2, T>{z(0), z(1)}); };
         CHECK(slew_gap(delayed, lqi_late, lqi_late_out, plant_state, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -641,7 +641,7 @@ TEST_SUITE("LQ limits") {
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise)));                                        // LQG
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, kIntegral)));                             // LQGI
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, design::InputDisturbance{.walk = 1.0}))); // an LQG with a disturbance model
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, InputDelay<2>{0.014})));                          // on the delayed plant
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, design::InputDelay<2>{0.014})));                  // on the delayed plant
         CHECK(refused(design::state_feedback(discretize(plant(), kTs).value(), kFree, inverted)));                            // a discrete plant
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, design::InputRateLimits{.upper = {nan}})));
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, design::InputRateLimits{.lower = {nan}})));
@@ -740,7 +740,7 @@ TEST_SUITE("LQ limits") {
             const auto res = design::state_feedback(plant(), kTs, kFree, kBound, ia);
             REQUIRE(res.success);
             LQI     law{res.template as<T>()};
-            const T du_dxi = -law.getK()(0, 2);
+            const T du_dxi = -law.gains()(0, 2);
             CHECK(law.tracking_time() == static_cast<T>(tt));
             CHECK(static_cast<double>(law.integral.unwind(0, 0) * du_dxi) == doctest::Approx(1.0).epsilon(1e-5));
             law.integral.xi(0) = T{3} * static_cast<T>(kLimit) / du_dxi; // asks three times the limit
@@ -887,15 +887,15 @@ TEST_SUITE("LQ limits") {
         lim.integral = inverted;
         CHECK(refused(lim));
         lim = before;
-        lim.demand = DemandLimit{.state = 2, .outer = {0}}; // the integrator: not a plant state
+        lim.demand = design::DemandLimit{.state = 2, .outer = {0}}; // the integrator: not a plant state
         CHECK(refused(lim));
-        lim.demand = DemandLimit{.state = 1, .outer = {1}}; // asks of itself
+        lim.demand = design::DemandLimit{.state = 1, .outer = {1}}; // asks of itself
         CHECK(refused(lim));
-        lim.demand = DemandLimit{.state = 1, .outer = {3}}; // past the terms
+        lim.demand = design::DemandLimit{.state = 1, .outer = {3}}; // past the terms
         CHECK(refused(lim));
-        lim.demand = DemandLimit{.state = 1, .outer = {0, 0}}; // listed twice
+        lim.demand = design::DemandLimit{.state = 1, .outer = {0, 0}}; // listed twice
         CHECK(refused(lim));
-        lim.demand = DemandLimit{.state = 1, .outer = {0}, .lower = inverted.lower(0), .upper = inverted.upper(0)};
+        lim.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = inverted.lower(0), .upper = inverted.upper(0)};
         CHECK(refused(lim));
         law.update(ColVec{100.0, 0.0});
         CHECK(law.control(ColVec{0.0}) == -kLimit); // the design's box, still
@@ -922,9 +922,9 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("a constexpr design's Law sets its limits as the runtime does, within its structure; its Law's are the type's, its demand limit among them") {
-        static constexpr StateSpace  kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-        static constexpr DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3};
-        static constexpr auto        kRes = design::state_feedback(kMass, kTs, kFree, kBound, kSpeed, design::IntegralAction{.Q = 80.0});
+        static constexpr StateSpace          kMass{.A = Matrix{{0.0, 1.0}, {0.0, -0.5}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+        static constexpr design::DemandLimit kSpeed{.state = 1, .outer = {0, 2}, .lower = -0.3, .upper = 0.3};
+        static constexpr auto                kRes = design::state_feedback(kMass, kTs, kFree, kBound, kSpeed, design::IntegralAction{.Q = 80.0});
         static_assert(kRes.success);
         static constinit Law<kRes, float>::Tunable at_start{}; // its limits taken in the constructor, constant-evaluated
         Law<kRes, float>::Tunable                  law{};
@@ -960,7 +960,7 @@ TEST_SUITE("LQ limits") {
         //! The design gives a demand limit, so its Law holds one: another, or none, is taken as the runtime takes it.
         auto other = lim;
         other.input = {.lower = -0.1f, .upper = 0.1f};
-        other.demand = DemandLimit{.state = 1, .outer = {0}, .lower = -0.3f, .upper = 0.3f};
+        other.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = -0.3f, .upper = 0.3f};
         CHECK(law.set_limits(other));
         CHECK(law.limits().demand.same(other.demand));
         other.demand = {};

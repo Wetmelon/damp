@@ -197,7 +197,7 @@ inline constexpr auto kSmc = design::smc({.lambda = 10.0, .k = 5.0, .b0 = 1.0}, 
 inline constexpr auto kStsmc = design::stsmc({.disturbance_bound = 2.0, .lambda = 5.0}, 1e-3);
 inline constexpr auto kAdrc = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEsc = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
-inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
+inline constexpr auto kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 
 /** @brief A law whose gains set_gains changes at run time: it takes back the gains it reports. */
 template<typename L>
@@ -703,7 +703,7 @@ TEST_SUITE("Runtime contract") {
 // The matrix families (#160): the LQ laws, the observers, the ESO and MPC. Law<kRes, T> holds the
 // nonzeros of the design's matrices as constants of the type, every product masked by its zeros
 // (detail::sparse_mul); ::Tunable holds the same nonzeros as members; ::Dense holds every entry. RAM is Law ≤ ::Tunable ≤ ::Dense. ::Tunable and ::Dense retune (an LQ law's
-// set_gains(K) and set_gains(res), an observer's set_gain(M) and set_gains(res), an ESO's
+// set_gains(K) and set_gains(res), an observer's set_gains(M) and set_gains(res), an ESO's
 // set_gains(res), an MPC's filter through its estimator), the Law never, and ::Tunable
 // refuses a gain that needs a nonzero where the design has an exact 0. An observer's three
 // spellings are the same for every kind of gain spec: a noise, poles, a gain given.
@@ -736,7 +736,7 @@ constexpr StateSpace<4, 2, 4, double> two_axes() {
 }
 
 inline constexpr auto   kSpring = *discretize(mass_spring(), kMts);
-inline constexpr auto   kSpringDelayed = *discretize(mass_spring(), kMts, InputDelay{kMts}); // [x; u(k−1)]: the delay state's zeros
+inline constexpr auto   kSpringDelayed = *discretize(mass_spring(), kMts, design::InputDelay{kMts}); // [x; u(k−1)]: the delay state's zeros
 inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
 inline constexpr Matrix kQn{{1e-4, 0.0}, {0.0, 1e-2}};
 inline constexpr Matrix kQAxes{{100.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 2.0}};
@@ -760,7 +760,7 @@ concept GainRetunable = requires(L& l) { l.set_gains(l.gains()); };
 
 /** @brief An observer that retunes its innovation gain: it takes back the M it reports. */
 template<typename L>
-concept FilterRetunable = requires(L& l) { l.set_gain(l.gain()); };
+concept FilterRetunable = requires(L& l) { l.set_gains(l.gains()); };
 
 /** @brief A runtime that installs a redesign of the same shape, @p R. */
 template<typename L, typename R>
@@ -768,7 +768,7 @@ concept Redesignable = requires(L& l, const R& r) { l.set_gains(r); };
 
 /** @brief An MPC whose filter retunes through its estimator. */
 template<typename L>
-concept FilterOfRetunable = requires(L& l) { l.estimator.set_gain(l.estimator.gain()); };
+concept FilterOfRetunable = requires(L& l) { l.estimator.set_gains(l.estimator.gains()); };
 
 /** @brief The three spellings of @p Res's Law in float: Law no larger than ::Tunable, ::Tunable no larger than ::Dense. */
 template<const auto& Res>
@@ -784,7 +784,7 @@ inline constexpr bool lq_retunes = GainRetunable<typename Law<Res, float>::Tunab
                                 && Redesignable<typename Law<Res, float>::Tunable, result_t<Res>> && Redesignable<typename Law<Res, float>::Dense, result_t<Res>>
                                 && !Redesignable<Law<Res, float>, result_t<Res>>;
 
-/** @brief An observer design's Law: set_gain(M) and set_gains(res) on ::Tunable and ::Dense, neither on the Law. */
+/** @brief An observer design's Law: set_gains(M) and set_gains(res) on ::Tunable and ::Dense, neither on the Law. */
 template<const auto& Res>
 inline constexpr bool observer_retunes = FilterRetunable<typename Law<Res, float>::Tunable> && FilterRetunable<typename Law<Res, float>::Dense> && !FilterRetunable<Law<Res, float>>
                                       && Redesignable<typename Law<Res, float>::Tunable, result_t<Res>> && !Redesignable<Law<Res, float>, result_t<Res>>;
@@ -963,11 +963,11 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(heavier.success);
         CHECK(lqgi.set_gains(heavier));
         CHECK(lqgi.gains()(0, 0) == doctest::Approx(heavier.K(0, 0)));
-        CHECK(lqgi.estimator.gain()(0, 0) == doctest::Approx(heavier.observer.M(0, 0)));
+        CHECK(lqgi.estimator.gains()(0, 0) == doctest::Approx(heavier.observer.M(0, 0)));
         auto unfit = heavier;
         unfit.observer.M(2, 0) = 0.1; // the delay state's row of M: no reading reaches it
         CHECK(!lqgi.set_gains(unfit));
-        CHECK(lqgi.estimator.gain()(2, 0) == 0.0);
+        CHECK(lqgi.estimator.gains()(2, 0) == 0.0);
         auto failed = heavier;
         failed.success = false;
         CHECK(!lqgi.set_gains(failed));
@@ -981,15 +981,15 @@ TEST_SUITE("Runtime contract") {
 
     TEST_CASE("an observer's and an ESO's Law keep the design's zeros on a retune") {
         Law<kKalmanSpring, float>::Tunable kf;
-        Matrix<3, 1, float>                M = kf.gain();
+        Matrix<3, 1, float>                M = kf.gains();
         CHECK(M(2, 0) == 0.0F); // the delay state's row
-        CHECK(kf.set_gain(M * 0.5F));
+        CHECK(kf.set_gains(M * 0.5F));
         M(2, 0) = 0.25F;
-        CHECK(!kf.set_gain(M));
+        CHECK(!kf.set_gains(M));
         M(2, 0) = 0.0F;
         M(0, 0) = damp::test::runtime_nan<float>();
-        CHECK(!kf.set_gain(M));
-        CHECK(static_cast<double>(kf.gain()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
+        CHECK(!kf.set_gains(M));
+        CHECK(static_cast<double>(kf.gains()(1, 0)) == doctest::Approx(0.5 * kKalmanSpring.M(1, 0)));
         CHECK(kf.set_gains(design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn * 9.0, .R = 1e-4})));
         CHECK(kf.valid());
 
@@ -1010,7 +1010,7 @@ TEST_SUITE("Runtime contract") {
 
         // An MPC's filter retunes through its estimator, within the same zeros.
         Law<kMpcDistSpring, float>::Tunable mpc;
-        CHECK(mpc.estimator.set_gain(mpc.estimator.gain() * 0.5F));
+        CHECK(mpc.estimator.set_gains(mpc.estimator.gains() * 0.5F));
         auto   unfit_filter = kMpcDistSpring.observer;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
         for (size_t i = 0; i < 16; ++i) {

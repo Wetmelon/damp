@@ -778,7 +778,7 @@ def arg_type(p: ET.Element) -> str:
 
 
 def option_spelling(rec: ET.Element, c: Corpus) -> str:
-    """An option type as the examples write it, inside namespace damp: design::InputLimits, InputDelay."""
+    """An option type as the examples write it, inside namespace damp: design::InputLimits, design::InputDelay."""
     ns = c.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name")
     name = rec.findtext("name") or ""
     return f"{ns}::{name}" if ns and ns != "damp" else name

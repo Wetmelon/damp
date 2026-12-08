@@ -121,7 +121,7 @@ double continuous_cost(L& law, const design::LQRCost<2, 1>& w, double q_integral
 TEST_SUITE("Delayed laws") {
     TEST_CASE("LQR with an InputDelay: the closed loop's continuous cost is the one the design predicts") {
         const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                  res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta});
+        const auto                  res = design::state_feedback(plant(), kTs, w, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
         REQUIRE(res.is_stable());
         LQR          law{res};
@@ -135,7 +135,7 @@ TEST_SUITE("Delayed laws") {
     TEST_CASE("LQI with an InputDelay: the closed loop's continuous cost, integrator included, is the one the design predicts") {
         const design::LQRCost<2, 1>  w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
         const design::IntegralAction ia{.Q = 5.0};
-        const auto                   res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta}, ia);
+        const auto                   res = design::state_feedback(plant(), kTs, w, design::InputDelay<2>{kTheta}, ia);
         REQUIRE(res.success);
         REQUIRE(res.is_stable());
         LQI          law{res};
@@ -148,7 +148,7 @@ TEST_SUITE("Delayed laws") {
 
     TEST_CASE("an InputDelay of zero is the design without one, the delay states unread") {
         const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                  late = design::state_feedback(plant(), kTs, w, InputDelay<2>{0.0}, design::IntegralAction{.Q = 5.0});
+        const auto                  late = design::state_feedback(plant(), kTs, w, design::InputDelay<2>{0.0}, design::IntegralAction{.Q = 5.0});
         const auto                  now = design::state_feedback(plant(), kTs, w, design::IntegralAction{.Q = 5.0});
         REQUIRE(late.success);
         REQUIRE(now.success);
@@ -159,7 +159,7 @@ TEST_SUITE("Delayed laws") {
         CHECK(damp::abs(late.K(0, 2)) <= 1e-9 * scale);
         CHECK(damp::abs(late.K(0, 3)) <= 1e-9 * scale);
 
-        const auto lqr_late = design::state_feedback(plant(), kTs, w, InputDelay<1>{0.0});
+        const auto lqr_late = design::state_feedback(plant(), kTs, w, design::InputDelay<1>{0.0});
         const auto lqr_now = design::state_feedback(plant(), kTs, w);
         REQUIRE(lqr_late.success);
         CHECK((lqr_late.K.template block<1, 2>(0, 0) - lqr_now.K).norm() <= 1e-9 * lqr_now.K.norm());
@@ -167,10 +167,10 @@ TEST_SUITE("Delayed laws") {
 
     TEST_CASE("the law holds what back_calculate recorded, newest first, and a reference point holds u* in them") {
         const design::LQRCost<2, 1> w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
-        const auto                  res = design::state_feedback(plant(), kTs, w, InputDelay<3>{0.25}, design::IntegralAction{.Q = 5.0});
+        const auto                  res = design::state_feedback(plant(), kTs, w, design::InputDelay<3>{0.25}, design::IntegralAction{.Q = 5.0});
         REQUIRE(res.success);
         LQI          law{res};
-        const auto&  K = law.getK();
+        const auto&  K = law.gains();
         const ColVec x{0.1, 0.0};
         // Three ticks, each command clamped to a value of its own: the delay states hold those.
         const double held[3] = {0.5, -0.25, 0.125};
@@ -202,7 +202,7 @@ TEST_SUITE("Delayed laws") {
     }
 
     TEST_CASE("a constexpr design with an InputDelay deploys in float on constants") {
-        static constexpr auto kRes = design::state_feedback(plant(), 0.01, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}}, InputDelay<3>{0.022}, design::IntegralAction{.Q = 5.0});
+        static constexpr auto kRes = design::state_feedback(plant(), 0.01, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}}, design::InputDelay<3>{0.022}, design::IntegralAction{.Q = 5.0});
         static_assert(kRes.success);
         Law<kRes, float>::Tunable fast;
         LQI                       ref{kRes};
@@ -223,9 +223,9 @@ TEST_SUITE("Delayed laws") {
     TEST_CASE("refusals: a discrete plant, a delay past the delay states, an input cost that is not positive definite") {
         const design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = Matrix{{0.1}}};
         const auto                  discrete = discretize(plant(), kTs).value();
-        CHECK(design::state_feedback(discrete, kTs, w, InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(plant(), kTs, w, InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = w.Q, .R = Matrix{{0.0}}}, InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(discrete, kTs, w, design::InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::state_feedback(plant(), kTs, w, design::InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, design::LQRCost{.Q = w.Q, .R = Matrix{{0.0}}}, design::InputDelay<2>{kTheta}).status == design::DesignStatus::bad_weights);
     }
 }
 
@@ -242,7 +242,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> noisy() {
 }
 
 /// The delayed plant at the samples, exactly: z = [x; v(k−1); v(k−2)].
-StateSpace<4, 1, 1, double, 2, 1> delayed_model() { return discretize(noisy(), kTs, InputDelay<2>{kTheta}).value(); }
+StateSpace<4, 1, 1, double, 2, 1> delayed_model() { return discretize(noisy(), kTs, design::InputDelay<2>{kTheta}).value(); }
 
 /**
  * Close @p measured (fed the plant state) and @p filtered (fed y) on the exact delayed model, each
@@ -387,8 +387,8 @@ ColVec<2> step_and_load(int k) {
 
 TEST_SUITE("Delayed laws with a filter") {
     TEST_CASE("LQG with an InputDelay: the delayed LQR's gain, a filter on the delayed model that carries the delay states exactly") {
-        const auto lqr = design::state_feedback(noisy(), kTs, kW, InputDelay<2>{kTheta});
-        const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta});
+        const auto lqr = design::state_feedback(noisy(), kTs, kW, design::InputDelay<2>{kTheta});
+        const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
         CHECK(within_ulps(res.K, lqr.K, 64.0)); // two instantiations of one design: to rounding
         const auto model = delayed_model();
@@ -401,7 +401,7 @@ TEST_SUITE("Delayed laws with a filter") {
 
         // With no delay the plant's block is the filter without one: the noise is the plant's.
         const auto now = design::kalman(noisy(), kTs, kNoise);
-        const auto late = design::kalman(noisy(), kTs, kNoise, InputDelay<1>{0.0});
+        const auto late = design::kalman(noisy(), kTs, kNoise, design::InputDelay<1>{0.0});
         REQUIRE(now.success);
         REQUIRE(late.success);
         CHECK((Matrix<2, 2>(late.P.block<2, 2>(0, 0)) - now.P).norm() <= 1e-9 * now.P.norm());
@@ -409,7 +409,7 @@ TEST_SUITE("Delayed laws with a filter") {
     }
 
     TEST_CASE("to_ss of an LQG with an InputDelay is the runtime's tick, on the delayed model") {
-        const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta});
+        const auto res = design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
         const auto ctrl = res.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 4);
@@ -439,7 +439,7 @@ TEST_SUITE("Delayed laws with a filter") {
 
     TEST_CASE("to_ss of an LQG with a disturbance model and an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
-        const auto                      res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{kTheta});
+        const auto                      res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay<2>{kTheta});
         REQUIRE(res.success);
         const auto ctrl = res.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 5); // [x; v(k−1); v(k−2); d]
@@ -466,7 +466,7 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(z.norm() < 1e-4);
 
         // Closed on a plant a period later than the design's: the loop the block makes is the runtime's there too.
-        const auto later = discretize(noisy(), kTs, InputDelay<3>{kTheta + kTs}).value();
+        const auto later = discretize(noisy(), kTs, design::InputDelay<3>{kTheta + kTs}).value();
         LQG        late_law{res};
         ColVec     w{0.1, 0.0, 0.0, 0.0, 0.0};
         ColVec<5>  wc = w;
@@ -489,7 +489,7 @@ TEST_SUITE("Delayed laws with a filter") {
     TEST_CASE("to_ss of an LQG, an LQGI and an LQG with a disturbance model, on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
         //! The filter carries the late readings' delay states after the law's model, and the gain reads
         //! none of them. The block sized the filter by the law's model, and did not compile.
-        const OutputDelay<2> late{kLateReading};
+        const design::OutputDelay<2> late{kLateReading};
 
         //! An LQG, a regulator: from a displaced plant, under a load.
         const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, late);
@@ -505,11 +505,11 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(lqg_gap.u.within(16.0));
 
         //! An LQGI with the input late too: [x̂ on x, v(k−1), v(k−2), the two readings; ξ; u_prev], in [r; y].
-        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, kIntegral, InputDelay<2>{kTheta}, late);
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, kIntegral, design::InputDelay<2>{kTheta}, late);
         REQUIRE(lqgi.success);
         const auto ci = lqgi.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ci.A)>::rows() == 8);
-        const auto both_late = discretize(noisy(), kTs, InputDelay<2>{kTheta}, late).value();
+        const auto both_late = discretize(noisy(), kTs, design::InputDelay<2>{kTheta}, late).value();
         const auto cli = closed_on<1>(ci, both_late);
         LQGI       lqgi_law{lqgi};
         const auto lqgi_gap = side_by_side(cli, both_late, ColVec<6>{}, step_and_load, [&](double r, const ColVec<1>& y) { return lqgi_law.step(ColVec{r}, y); });
@@ -541,8 +541,8 @@ TEST_SUITE("Delayed laws with a filter") {
     }
 
     TEST_CASE("LQG and LQR with an InputDelay hold r alike, the target's delay states at u_t") {
-        const auto lqr = design::state_feedback(noisy(), kTs, kW, design::TrackedOutputs{}, InputDelay<2>{kTheta});
-        const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, design::TrackedOutputs{}, InputDelay<2>{kTheta});
+        const auto lqr = design::state_feedback(noisy(), kTs, kW, design::TrackedOutputs{}, design::InputDelay<2>{kTheta});
+        const auto lqg = design::state_feedback(noisy(), kTs, kW, kNoise, design::TrackedOutputs{}, design::InputDelay<2>{kTheta});
         REQUIRE(lqr.success);
         REQUIRE(lqg.success);
         LQR       measured{lqr};
@@ -551,15 +551,15 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(gap(measured, filtered, [](auto& law) { return law.control(ColVec{0.5}); }, y) <= 1e-9);
         CHECK(y(0) == doctest::Approx(0.5).epsilon(1e-6));
 
-        const auto target = design::detail::steady_state_target(noisy(), kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
+        const auto target = design::detail::steady_state_target(noisy(), kTs, design::TrackedOutputs{}, design::InputDelay<2>{kTheta});
         REQUIRE(target.success);
         CHECK(target.target_r(2, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12)); // [x_t; v(k−1); v(k−2); u_t]
         CHECK(target.target_r(3, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12));
     }
 
     TEST_CASE("LQGI and LQI with an InputDelay integrate alike") {
-        const auto lqi = design::state_feedback(noisy(), kTs, kW, InputDelay<2>{kTheta}, kIntegral);
-        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta}, kIntegral);
+        const auto lqi = design::state_feedback(noisy(), kTs, kW, design::InputDelay<2>{kTheta}, kIntegral);
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<2>{kTheta}, kIntegral);
         REQUIRE(lqi.success);
         REQUIRE(lqgi.success);
         CHECK(within_ulps(lqgi.K, lqi.K, 64.0)); // two instantiations of one design: to rounding
@@ -575,7 +575,7 @@ TEST_SUITE("Delayed laws with a filter") {
         // and 15 carried the filter's estimate twice, and the copy that did not form the innovation
         // ran open loop, by the plant's 1.2 per tick (FixedGainObserver::update). GCC 15 diverged
         // here and GCC 14 in the case above; in other loops GCC 15 held y while x̂ ran off.
-        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<2>{kTheta}, kIntegral);
+        const auto lqgi = design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<2>{kTheta}, kIntegral);
         REQUIRE(lqgi.success);
         const ColVec<2> d = lqgi_run<double>(lqgi);
         CHECK(d(0) == doctest::Approx(0.3).epsilon(1e-9));
@@ -602,12 +602,12 @@ TEST_SUITE("Delayed laws with a filter") {
         };
 
         // An InputDisturbance adds to u, so it reaches the plant through the delay.
-        const auto at_input = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{kTheta});
+        const auto at_input = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, design::InputDelay<2>{kTheta});
         REQUIRE(at_input.success);
         CHECK(run(at_input, ColVec<4>{}, 0.4) == doctest::Approx(0.2).epsilon(1e-6));
 
         // A load on the plant itself acts at once: its channel is the plant's, the delay states untouched.
-        const auto on_plant = design::state_feedback(noisy(), kTs, kW, noise, design::CustomDisturbance{.Bd = noisy().B, .walk = 1.0}, InputDelay<2>{kTheta});
+        const auto on_plant = design::state_feedback(noisy(), kTs, kW, noise, design::CustomDisturbance{.Bd = noisy().B, .walk = 1.0}, design::InputDelay<2>{kTheta});
         REQUIRE(on_plant.success);
         const auto gamma = discretize(plant(), kTs).value().B;
         CHECK(run(on_plant, ColVec<4>{gamma(0, 0), gamma(1, 0), 0.0, 0.0}, 0.0) == doctest::Approx(0.2).epsilon(1e-6));
@@ -617,7 +617,7 @@ TEST_SUITE("Delayed laws with a filter") {
         static constexpr auto kRes = design::state_feedback(
             noisy(), 0.01, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}},
             design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}},
-            InputDelay<3>{0.022}
+            design::InputDelay<3>{0.022}
         );
         static_assert(kRes.success);
         Law<kRes, float>::Tunable fast;
@@ -638,9 +638,9 @@ TEST_SUITE("Delayed laws with a filter") {
 
     TEST_CASE("refusals with a filter: a discrete plant, a delay past the delay states") {
         const auto discrete = discretize(noisy(), kTs).value();
-        CHECK(design::kalman(discrete, kTs, kNoise, InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedback(noisy(), kTs, kW, kNoise, InputDelay<1>{kTheta}, kIntegral).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::kalman(discrete, kTs, kNoise, design::InputDelay<2>{kTheta}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<1>{kTheta}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(noisy(), kTs, kW, kNoise, design::InputDelay<1>{kTheta}, kIntegral).status == design::DesignStatus::invalid_parameter);
     }
 }
 
@@ -654,7 +654,7 @@ concept has_delay_gain = requires(const R& r) { r.delay_gain(); };
 TEST_CASE("state_gain, delay_gain and integral_gain are K's columns on x, the delay states and xi") {
     constexpr design::LQRCost        w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
     constexpr design::IntegralAction ia{.Q = 5.0};
-    constexpr auto                   res = design::state_feedback(plant(), kTs, w, InputDelay<2>{kTheta}, ia); // K on [x(2); v(k-1), v(k-2); xi]
+    constexpr auto                   res = design::state_feedback(plant(), kTs, w, design::InputDelay<2>{kTheta}, ia); // K on [x(2); v(k-1), v(k-2); xi]
     static_assert(res.success);
     static_assert(res.state_gain()(0, 0) == res.K(0, 0) && res.state_gain()(0, 1) == res.K(0, 1));
     static_assert(res.delay_gain()(0, 0) == res.K(0, 2) && res.delay_gain()(0, 1) == res.K(0, 3));
@@ -670,8 +670,8 @@ TEST_CASE("state_gain, delay_gain and integral_gain are K's columns on x, the de
 }
 
 TEST_CASE("the designs take their features as trailing options, in any order") {
-    constexpr design::LQRCost lq{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
-    constexpr InputDelay<2>   late{kTheta};
+    constexpr design::LQRCost       lq{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+    constexpr design::InputDelay<2> late{kTheta};
 
     //! The integrators listed and the delay, either way round, are the same design.
     static_assert(design::state_feedback(plant(), kTs, lq, design::IntegralAction{.Q = 5.0, .outputs = {0}}, late).K == design::state_feedback(plant(), kTs, lq, late, design::IntegralAction{.Q = 5.0, .outputs = {0}}).K);

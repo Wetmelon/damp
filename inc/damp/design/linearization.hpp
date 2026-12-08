@@ -308,7 +308,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *
  * @code
  * constexpr auto upright = design::linearize(cart_pole, encoders);                          // at the origin
- * constexpr auto tilted = design::linearize(cart_pole, encoders, OperatingPoint{.x = {0.0, 0.0, 0.1, 0.0}, .u = {0.98}});
+ * constexpr auto tilted = design::linearize(cart_pole, encoders, design::OperatingPoint{.x = {0.0, 0.0, 0.1, 0.0}, .u = {0.98}});
  * constexpr auto plant = upright.to_state_space();
  * @endcode
  *
@@ -356,7 +356,7 @@ template<typename F, typename H, typename... Opts>
  *
  * Convenience overload for state-feedback workflows: C = I and D = 0. The options are those of
  * linearize(dynamics, output, opts...): `design::linearize(pendulum)` at the origin,
- * `design::linearize(pendulum, OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}})` at a point.
+ * `design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}})` at a point.
  */
 template<typename F, typename... Opts>
     requires detail::starts_with_option<Opts...>

@@ -2462,7 +2462,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * - `QPIterations`: the QP's iteration budget each tick; left out, 10·(NZ + 1 + NI + 1), NZ the
  *   moves and NI the constraint rows.
  * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The model is
- *   discretize(plant, Ts, InputDelay<N>{θ}): the plant, then the delay states v(k−1) … v(k−N), the
+ *   discretize(plant, Ts, design::InputDelay<N>{θ}): the plant, then the delay states v(k−1) … v(k−N), the
  *   commands still on their way. The cost and the noise are the plant's, as without the delay;
  *   the output cost is integrated exactly over each period, the plant holding the older command
  *   until each input's switch. A measured-state MPC takes the plant's state, update(x), and holds
@@ -4217,11 +4217,11 @@ struct TunableMPCLaw : Base {
     /** @brief The design's law. */
     constexpr TunableMPCLaw() : Base{Res.template as<T>()} {}
 
-    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gain or set_gains. */
+    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gains(M) or set_gains(res). */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, TunableMPCLaw>)
     constexpr TunableMPCLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Tunable of an MPC, its filter on the design's nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Tunable of an MPC, its filter on the design's nonzeros: retune the filter with law.estimator.set_gains(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }
@@ -4245,7 +4245,7 @@ concept filtered_mpc_design = mpc_design<Res, T> && mpc_runtime<detail::design_t
  * nonzeros as constants. The QP's data is dense, and stays in members: set_limits rewrites it (the
  * QP's structure is #227). A failed design does not compile wherever the Law is declared, and
  * nothing is assigned to it. Beside it, `Law<kRes, T>::Tunable` holds the filter's nonzeros as
- * members, retuned through `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.observer)`
+ * members, retuned through `law.estimator.set_gains(M)` and `law.estimator.set_gains(res.observer)`
  * within that structure, and `Law<kRes, T>::Dense` is the MPC with its filter on dense members,
  * which any design of the shape fits.
  */

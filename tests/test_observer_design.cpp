@@ -222,34 +222,34 @@ TEST_SUITE("design::observer: the placed filter") {
     TEST_CASE("delays: the delay states' error poles at 0, M with no rows on the input's") {
         const auto zp = to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs);
         //! An InputDelay: its delay states hold the inputs sent, which the readings do not correct.
-        const auto in = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0}, InputDelay<2>{0.015});
+        const auto in = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<2>{0.015});
         REQUIRE(in.success);
         CHECK(characteristic_residual(error_dynamics(in), {zp[0], zp[1], Cplx{}, Cplx{}}) <= 1e-12);
         CHECK(in.M(2, 0) == 0.0);
         CHECK(in.M(3, 0) == 0.0);
-        const auto in_law = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, InputDelay<2>{0.015});
+        const auto in_law = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<2>{0.015});
         static_assert(same_type<decltype(in), decltype(in_law.observer)>);
         CHECK((in.M - in_law.observer.M).norm() <= 1e-12 * in.M.norm());
 
         //! With an InputDisturbance d rides through the delay states: they take d's correction.
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
-        const auto of = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, InputDelay<2>{0.015});
+        const auto of = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::InputDelay<2>{0.015});
         REQUIRE(of.success);
         CHECK(characteristic_residual(error_dynamics(of), {zd[0], zd[1], zd[2], Cplx{}, Cplx{}}) <= 1e-12);
         CHECK(of.M(2, 0) == doctest::Approx(of.M(4, 0)).epsilon(1e-12));
         CHECK(of.M(3, 0) == doctest::Approx(of.M(4, 0)).epsilon(1e-12));
 
         //! A late reading: its delay state is placed at 0 with the rest, on design::kalman's model.
-        const auto late = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0}, OutputDelay{0.005});
+        const auto late = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0}, design::OutputDelay{0.005});
         REQUIRE(late.success);
         CHECK(characteristic_residual(error_dynamics(late), {zp[0], zp[1], Cplx{}}) <= 1e-12);
-        const auto late_kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, OutputDelay{0.005});
+        const auto late_kf = design::kalman(kCart, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::OutputDelay{0.005});
         static_assert(same_type<decltype(late.sys), decltype(late_kf.sys)>);
         CHECK((late.sys.A - late_kf.sys.A).norm() <= 1e-15 * late.sys.A.norm());
 
         //! A bias on a late reading: d reaches the reading as it was when it was taken, as design::kalman's model has it.
-        const auto late_bias = design::observer(kLags, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.005});
-        const auto late_bias_kf = design::kalman(kLags, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::OutputDisturbance{.walk = 1.0}, OutputDelay{0.005});
+        const auto late_bias = design::observer(kLags, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.005});
+        const auto late_bias_kf = design::kalman(kLags, kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::OutputDisturbance{.walk = 1.0}, design::OutputDelay{0.005});
         REQUIRE(late_bias.success);
         REQUIRE(late_bias_kf.success);
         static_assert(same_type<decltype(late_bias.sys), decltype(late_bias_kf.sys)>);
@@ -258,7 +258,7 @@ TEST_SUITE("design::observer: the placed filter") {
         const auto zb = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
         CHECK(characteristic_residual(error_dynamics(late_bias), {zb[0], zb[1], zb[2], Cplx{}}) <= 1e-12);
         //! A law's placed filter is on the same model.
-        const auto late_bias_law = design::state_feedback(kLags, kTs, kWeights, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.005});
+        const auto late_bias_law = design::state_feedback(kLags, kTs, kWeights, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.005});
         REQUIRE(late_bias_law.success);
         CHECK((late_bias_law.observer.sys.A - late_bias_kf.sys.A).norm() <= 1e-15 * late_bias.sys.A.norm());
         CHECK((late_bias_law.observer.M - late_bias.M).norm() <= 1e-12 * late_bias.M.norm());
@@ -334,7 +334,7 @@ TEST_SUITE("design::observer: the placed filter") {
             CHECK(design::observer(kCart, kTs, design::ObserverPoles{-30.0, bad}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::observer(kCart, kTs, design::ObserverPoles{bad, -35.0, -40.0}, design::InputDisturbance{}).status == design::DesignStatus::invalid_parameter);
             CHECK(design::observer(kCartD, design::ObserverPoles{0.6, bad}).status == design::DesignStatus::invalid_parameter);
-            CHECK(design::observer(kCart, kTs, design::ObserverPoles{bad, -35.0}, InputDelay{0.004}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::observer(kCart, kTs, design::ObserverPoles{bad, -35.0}, design::InputDelay{0.004}).status == design::DesignStatus::invalid_parameter);
         }
         //! A mode the reading does not see.
         constexpr StateSpace split{.A = Matrix{{-1.0, 0.0}, {0.0, -2.0}}, .B = Matrix{{1.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
@@ -357,7 +357,7 @@ TEST_SUITE("design::observer: the placed filter") {
         //!   design::observer(kCart, kTs, design::ObserverGain{.M = Matrix<3, 1>{}});        // observer_gain_size: one row per state of the model
         //!   design::observer(kCart, kTs);                                                    // no gain spec
         //!   design::kalman(kCart, kTs, design::ObserverPoles{-30.0, -35.0});                 // kalman takes a KalmanNoise: poles are design::observer's
-        //!   design::observer(kCartD, design::ObserverPoles{0.6, 0.65}, OutputDelay{0.005});                     // a delay is sampled with the plant
+        //!   design::observer(kCartD, design::ObserverPoles{0.6, 0.65}, design::OutputDelay{0.005});                     // a delay is sampled with the plant
         //!   design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0}, design::IntegralAction{.Q = 1.0}); // an option of a type this design does not take
         //!   design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::CustomDisturbance{...}); // not on the plant's states and outputs
     }
@@ -455,8 +455,8 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(has_spectrum(error_dynamics(kGivenCart), to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs), 1e-12));
 
         //! On a model with delay states and a disturbance: one row per state of it, every state's poles checked.
-        const auto placed = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, InputDelay<2>{0.015});
-        const auto given = design::observer(kCart, kTs, design::ObserverGain{.M = placed.M}, design::InputDisturbance{}, InputDelay<2>{0.015});
+        const auto placed = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::InputDelay<2>{0.015});
+        const auto given = design::observer(kCart, kTs, design::ObserverGain{.M = placed.M}, design::InputDisturbance{}, design::InputDelay<2>{0.015});
         REQUIRE(given.success);
         static_assert(same_type<decltype(given.sys), decltype(placed.sys)>);
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
@@ -493,7 +493,7 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(given.observer.M == kPlacedCart.M);
         LQG lqg{given};
         CHECK(lqg.valid());
-        CHECK(lqg.estimator.gain() == kPlacedCart.M);
+        CHECK(lqg.estimator.gains() == kPlacedCart.M);
 
         //! With a disturbance model: LQG on the given gain.
         const auto of_placed = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});

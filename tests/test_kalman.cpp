@@ -74,7 +74,7 @@ TEST_CASE("KalmanFilter from KalmanResult + fused step()") {
     CHECK(x[0] < 1.5);
 }
 
-TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gain and reset") {
+TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gains and reset") {
     StateSpace<1, 1, 1, double, 1, 1> sys{};
     sys.A(0, 0) = 0.9;
     sys.B(0, 0) = 1.0;
@@ -89,12 +89,12 @@ TEST_CASE("FixedGainObserver runs design::kalman's fixed gain M; set_gain and re
     FixedGainObserver sskf{result};
     static_assert(std::is_same_v<decltype(sskf), FixedGainObserver<1, 1, 1, double>>);
     CHECK(sskf.valid());
-    CHECK(sskf.gain()(0, 0) == doctest::Approx(result.M(0, 0)));
+    CHECK(sskf.gains()(0, 0) == doctest::Approx(result.M(0, 0)));
 
     const auto& x = sskf.step(ColVec{2.0}, ColVec{0.0});
     CHECK(x[0] != 0.0);
 
-    CHECK(sskf.set_gain(Matrix{{0.0}})); // open-loop (no correction)
+    CHECK(sskf.set_gains(Matrix{{0.0}})); // open-loop (no correction)
     sskf.reset(ColVec{0.0});
     sskf.predict(ColVec{0.0});
     sskf.update(ColVec{5.0});
@@ -849,7 +849,7 @@ TEST_CASE("kalman(sys, Ts, noise): a continuous plant and a noise density, again
 
     //! It deploys like any Kalman design, in float: the fixed gain on FixedGainObserver.
     constexpr FixedGainObserver<2, 1, 1, float> filt{res.as<float>()};
-    CHECK(filt.gain()(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-5));
+    CHECK(filt.gains()(0, 0) == doctest::Approx(0.15876599438771183).epsilon(1e-5));
 
     //! A float plant designs in float.
     constexpr auto res_fd = design::kalman(sys.as<float>(), 0.1f, design::KalmanNoise{.Q = Qc.as<float>(), .R = Rd.as<float>()});
@@ -926,7 +926,7 @@ TEST_CASE("A plant with no noise inputs takes noise on every state and reading: 
     constexpr design::KalmanNoise<2, 1>         noise{.Q = diag(0.1, 0.3), .R = 0.2};
     constexpr design::KalmanNoise<2, 1>         noise_d{.Q = diag(0.1, 0.3), .R = 0.2};
     constexpr double                            Ts = 0.1;
-    constexpr InputDelay<2>                     late{0.15};
+    constexpr design::InputDelay<2>             late{0.15};
     constexpr auto                              bare_d = discretize(bare, Ts).value();
     constexpr StateSpace<2, 1, 1, double, 2, 1> full_d{.A = bare_d.A, .B = bare_d.B, .C = bare_d.C, .Ts = Ts}; // discretize would map G too
     static_assert(full.G == Matrix<2, 2>::identity() && full.H == Matrix<1, 1>::identity());
@@ -1005,7 +1005,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> unstable_plant() {
 template<typename T>
 ColVec<2> filtered_regulator_run() {
     constexpr double                Ts = 0.1;
-    const InputDelay<2>             delay{0.14};
+    const design::InputDelay<2>     delay{0.14};
     const design::KalmanNoise<2, 1> noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
     const design::LQRCost<2, 1>     weights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
     const auto                      model = discretize(unstable_plant(), Ts, delay).value();

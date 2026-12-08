@@ -421,7 +421,7 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("with an InputDelay d enters the plant, not the delay states, and a late reading as the plant moved under it") {
         constexpr Matrix load_c{{0.0}, {1.0}}; // continuous: x₂' gains w
         const auto       d = discretize(StateSpace<2, 1, 1>{.A = kLagsC.A, .B = load_c}, kTs).value();
-        const auto       lqg = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, InputDelay<2>{0.15});
+        const auto       lqg = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, design::InputDelay<2>{0.15});
         REQUIRE(lqg.success);
         static_assert(std::is_same_v<decltype(lqg.observer.sys.B), Matrix<4, 2>>); // [x; v(k−1); v(k−2)], then [u, d]
         CHECK(lqg.observer.sys.B(0, 1) == doctest::Approx(d.B(0, 0)).epsilon(1e-14));
@@ -433,9 +433,9 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(lqg.target.target_d(3, 0) == doctest::Approx(lqg.target.target_d(4, 0)).epsilon(1e-12));
 
         //! A measured-state LQR on the delayed plant holds the output under the load.
-        const auto lqr = design::state_feedback(kLagsC, kTs, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, InputDelay<2>{0.15});
+        const auto lqr = design::state_feedback(kLagsC, kTs, kWeights, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, design::InputDelay<2>{0.15});
         REQUIRE(lqr.success);
-        const auto model = discretize(kLagsC, kTs, InputDelay<2>{0.15}).value();
+        const auto model = discretize(kLagsC, kTs, design::InputDelay<2>{0.15}).value();
         LQR        law{lqr};
         ColVec<4>  s{};
         for (size_t k = 0; k < 600; ++k) {
@@ -448,7 +448,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(s(1) == doctest::Approx(0.7).epsilon(1e-9));
 
         //! A late reading: its delay state at the target is the steady output, C·x_t.
-        const auto late = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, OutputDelay{0.04});
+        const auto late = design::state_feedback(kLagsC, kTs, kWeights, kNoise, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{load_c}, design::OutputDelay{0.04});
         REQUIRE(late.success);
         static_assert(std::is_same_v<decltype(late.target.target_d), Matrix<5, 1>>); // [x; z] then u
         CHECK(late.target.target_d(2, 0) == doctest::Approx(late.target.target_d(0, 0)).epsilon(1e-12));
@@ -619,7 +619,7 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("steady_state_target with an InputDelay: the laws' target on the delayed model, d on the plant, not the delay states") {
         const design::TrackedOutputs      held{{1}};
         const design::MeasuredDisturbance load{kLoadOnX2C};
-        const InputDelay<2>               late{0.15};
+        const design::InputDelay<2>       late{0.15};
         const auto                        plain = design::detail::steady_state_target(kLagsC, kTs, held, late);
         REQUIRE(plain.success);
         CHECK(same_target(plain, design::state_feedback(kLagsC, kTs, kWeights, held, late).target));
@@ -655,7 +655,7 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("steady_state_target with an OutputDelay: the filter's model, d on the late readings' delay states") {
         const design::TrackedOutputs      held{{1}};
         const design::MeasuredDisturbance load{kLoadOnX2C};
-        const OutputDelay<1>              reading{0.04};
+        const design::OutputDelay<1>      reading{0.04};
         const auto                        tg = design::detail::steady_state_target(kLagsC, kTs, held, load, reading);
         const auto                        lqg = design::state_feedback(kLagsC, kTs, kWeights, kNoise, held, load, reading);
         const auto                        mpc = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kNoise, held, load, reading);
@@ -671,7 +671,7 @@ TEST_SUITE("MeasuredDisturbance") {
 
         //! Both delays, and an input disturbance estimated beside d.
         const design::InputDisturbance dm{.outputs = {1}, .walk = kLoadWalk};
-        const InputDelay<1>            in{0.05};
+        const design::InputDelay<1>    in{0.05};
         const auto                     dm_tg = design::detail::steady_state_target(kLagsC, kTs, dm, load, in, reading);
         const auto                     of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, dm, load, in, reading);
         const auto                     ofm = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kNoise, dm, load, in, reading);
@@ -686,18 +686,18 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("steady_state_target takes a law's whole pack: what does not move the target is ignored, the law's target the same") {
         const design::InputDisturbance    dm{.outputs = {1}, .walk = kLoadWalk};
         const design::MeasuredDisturbance load{kLoadOnX2C};
-        const InputDelay<1>               late{0.05};
-        const OutputDelay<1>              reading{0.04};
+        const design::InputDelay<1>       late{0.05};
+        const design::OutputDelay<1>      reading{0.04};
         const design::InputLimits         u_lim{.lower = {-2.0}, .upper = {2.0}};
         const design::InputRateLimits     du_lim{.lower = {-5.0 / kTs}, .upper = {5.0 / kTs}};                             // 5 a tick
         const auto                        own = design::detail::steady_state_target(kLagsC, kTs, dm, load, late, reading); // the target's options alone
         REQUIRE(own.success);
 
         //! The pack of an LQG with a disturbance model: its filter, its limits, a demand limit and a handover beside the target's options.
-        const DemandLimit      demand{.state = 1, .outer = {0}, .lower = -1.0, .upper = 1.0};
-        const design::Handover fade{.fade_time = 0.2};
-        const auto             of_tg = design::detail::steady_state_target(kLagsC, kTs, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
-        const auto             of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        const design::DemandLimit demand{.state = 1, .outer = {0}, .lower = -1.0, .upper = 1.0};
+        const design::Handover    fade{.fade_time = 0.2};
+        const auto                of_tg = design::detail::steady_state_target(kLagsC, kTs, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
+        const auto                of = design::state_feedback(kLagsC, kTs, kWeights, kNoise, u_lim, dm, du_lim, load, demand, late, fade, reading);
         REQUIRE(of_tg.success);
         REQUIRE(of.success);
         static_assert(std::is_same_v<decltype(of_tg), decltype(own)>);
@@ -734,13 +734,13 @@ TEST_SUITE("MeasuredDisturbance") {
         using M = design::MeasuredDisturbance<2, 1>;
         using Held = design::TrackedOutputs<1>;
         using Targets = design::detail::steady_state_target_kinds;
-        static_assert(Targets::known<M, Held, InputDelay<>, OutputDelay<>>);
+        static_assert(Targets::known<M, Held, design::InputDelay<>, design::OutputDelay<>>);
         static_assert(!Targets::unique<M, M> && !Targets::unique<Held, Held>);
         static_assert(!design::detail::state_feedback_options::unique<M, M> && !design::detail::mpc_options::unique<M, M> && !design::detail::observer_options::unique<M, M>);
         //! The held outputs in one place, in every design that holds r: a disturbance model's .outputs, or a TrackedOutputs without one (one_of).
         static_assert(!Targets::apart<design::InputDisturbance<1>, Held> && !design::detail::mpc_options::apart<design::InputDisturbance<1>, Held>);
         static_assert(!Targets::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M> && !design::detail::state_feedback_options::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M>);
-        static_assert(Targets::apart<Held, M, InputDelay<>> && Targets::apart<design::NoDisturbance, Held>); // NoDisturbance stands for no model: beside a TrackedOutputs
+        static_assert(Targets::apart<Held, M, design::InputDelay<>> && Targets::apart<design::NoDisturbance, Held>); // NoDisturbance stands for no model: beside a TrackedOutputs
         static_assert(design::detail::state_feedback_options::apart<design::NoDisturbance, Held> && design::detail::mpc_options::apart<design::NoDisturbance, Held>);
         static_assert(!Targets::unique<design::InputDisturbance<1>, design::NoDisturbance>); // a model and none: still two of one kind
         //! NoDisturbance given is the default left out: the same target, and an LQR without a filter.
@@ -759,7 +759,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(design::detail::steady_state_target(*kLags, held, nan).status == design::DesignStatus::bad_weights);
         CHECK(design::detail::steady_state_target(kNoisyLags, design::InputDisturbance{{1}}, nan).status == design::DesignStatus::bad_weights);
         CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan).status == design::DesignStatus::bad_weights);
-        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan, InputDelay<2>{0.15}, OutputDelay{0.04}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(kLagsC, kTs, held, nan, design::InputDelay<2>{0.15}, design::OutputDelay{0.04}).status == design::DesignStatus::bad_weights);
         CHECK(design::state_feedback(*kLags, kWeights, held, nan).status == design::DesignStatus::bad_weights);
         //! A sample time the plant refuses is refused first, as the designs refuse it.
         const design::MeasuredDisturbance load{kLoadOnX2C};
@@ -772,8 +772,8 @@ TEST_SUITE("MeasuredDisturbance") {
     TEST_CASE("a target without a MeasuredDisturbance is the one it was: its type, so no column and no member for d") {
         const auto a = design::detail::steady_state_target(kSecond, design::TrackedOutputs{});
         const auto b = design::detail::steady_state_target(*kLags, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}});
-        const auto c = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, InputDelay<2>{0.15});
-        const auto e = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, InputDelay{0.05}, OutputDelay{0.04});
+        const auto c = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, design::InputDelay<2>{0.15});
+        const auto e = design::detail::steady_state_target(kLagsC, kTs, design::InputDisturbance{{1}}, design::InputDelay{0.05}, design::OutputDelay{0.04});
         const auto f = design::detail::steady_state_target(kSecondC, kTs, design::TrackedOutputs{});
         static_assert(std::is_same_v<decltype(a), const design::SteadyStateTargetResult<2, 1, 0, 1, double>>);
         static_assert(std::is_same_v<decltype(b), const design::SteadyStateTargetResult<2, 1, 1, 1, double>>);

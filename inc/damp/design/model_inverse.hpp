@@ -204,7 +204,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
- * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, InputDelay<N>{θ}),
+ * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, design::InputDelay<N>{θ}),
  *   with 0 ≤ θ ≤ N·Ts. Its state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent,
  *   so the reference x* carries the inputs on their way and the input is the one that moves that
  *   whole state along it. B of that model has full column rank whatever the plant's, as each input
@@ -932,7 +932,7 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
- * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, InputDelay<N>{θ}),
+ * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, design::InputDelay<N>{θ}),
  *   with 0 ≤ θ ≤ N·Ts, its state [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each
  *   relative degree grows by the whole samples of the delay and NP must cover them, and x* carries
  *   the inputs still on their way. A fraction of a sample splits each input over two periods,

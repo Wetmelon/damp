@@ -78,7 +78,7 @@ First-order form $`\dot x = f(x,u)`$ with $`x = [\theta,\, \dot\theta]^\top`$:
 ## Operating points
 
 The pendulum is held still at any angle $`\theta_{op}`$ by the torque that cancels gravity there
-($`\ddot\theta = 0`$ at $`\dot\theta = 0`$). `held_at(theta)` doesn't write it down: it is `design::trim(pendulum_f, OperatingPoint{.x = {theta, 0.0}}, design::FixedStates{0})`, which holds $`\theta`$ at $`\theta_{op}`$ and solves $`\dot x = f(x, u) = 0`$ in `pendulum_f` for $`\dot\theta`$ and $`\tau`$. It finds
+($`\ddot\theta = 0`$ at $`\dot\theta = 0`$). `held_at(theta)` doesn't write it down: it is `design::trim(pendulum_f, design::OperatingPoint{.x = {theta, 0.0}}, design::FixedStates{0})`, which holds $`\theta`$ at $`\theta_{op}`$ and solves $`\dot x = f(x, u) = 0`$ in `pendulum_f` for $`\dot\theta`$ and $`\tau`$. It finds
 
 ```math
 \tau_{op} = -m g \ell \sin\theta_{op}

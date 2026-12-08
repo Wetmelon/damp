@@ -11,8 +11,9 @@
  *        order, each with its default when absent.
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
- * type names its kind, `using option_kind = design::kind::InputLimits;`, a tag of design::kind,
- * and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
+ * type is in damp::design, wherever else it is taken (InputDelay in discretize, DemandLimit in a
+ * law's limits), and names its kind, `using option_kind = design::kind::InputLimits;`, a tag of
+ * design::kind, and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
  * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
  * against that list: option_set<Kinds...>::check<Opts...>() refuses at compile time an option of
  * no listed kind, the error naming the kinds listed, a kind given twice, with that kind's

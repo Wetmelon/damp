@@ -50,7 +50,7 @@ inline constexpr auto kLaw = design::state_feedback(
     design::LQRCost{.Q = 1.0, .R = 0.2},
     design::KalmanNoise{.Q = 0.01, .R = 0.01},
     design::InputDisturbance{.walk = 0.05},
-    InputDelay{kDeadTime},
+    design::InputDelay{kDeadTime},
     design::InputLimits{.lower = {0.0}, .upper = {kPmax}}
 );
 

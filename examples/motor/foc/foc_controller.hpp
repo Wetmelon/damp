@@ -65,7 +65,7 @@ inline constexpr auto                            kLoopQ_IP = current_loop_pi(Ldq
  * @brief The current regulator on this motor in float, as the firmware deploys it: the
  *        decoupling feedforward on L and λ, and each axis's PI from its design
  *
- * Its tick is current_controller(Idq_ref, Idq, ω_e, Ts, Vmax), in float. A failed design does not
+ * Its tick is step(Idq_ref, Idq, ω_e, Ts, Vmax), in float. A failed design does not
  * compile where the regulator is constant-initialized (constinit).
  */
 [[nodiscard]] constexpr FOController<float> current_regulator(const design::PIDResult<double>& d, const design::PIDResult<double>& q) {

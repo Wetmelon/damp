@@ -7,7 +7,7 @@
 
 /**
  * @file smith_predictor.hpp
- * @brief Smith predictor dead-time compensator: design::smith_predictor(model, Ts, InputDelay<N>{θ},
+ * @brief Smith predictor dead-time compensator: design::smith_predictor(model, Ts, design::InputDelay<N>{θ},
  *        primary, opts...) → SmithPredictorResult → SmithPredictor, any SISO law as the primary
  *
  * Classic structure (Smith 1957): a primary controller @f$C@f$ designed for the
@@ -33,7 +33,7 @@
  *
  * It is the dead-time compensator for a single loop whose delay spans many samples. The
  * state-space laws (LQR, LQI, LQG, LQGI, MPC) take an input delay of N samples in the
- * model `discretize(sys, Ts, InputDelay<N>{θ})` returns, one state per delay state. The classic Smith structure is
+ * model `discretize(sys, Ts, design::InputDelay<N>{θ})` returns, one state per delay state. The classic Smith structure is
  * not internally stable for an open-loop unstable plant: the model path ŷ − ŷ_d runs open
  * loop, so the plant's unstable pole stays in the map from a load disturbance to the output.
  *
@@ -49,7 +49,7 @@
  *
  * constexpr double kTs = 0.1;
  * // Plant G(s) = 1/(5s+1) · e^{−2s}, sampled at 10 Hz: 20 delay states
- * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, InputDelay<20>{2.0},
+ * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0},
  *                                             design::SIMC{.tau_c = 2.0});
  * static constinit SmithPredictor ctrl{sp.as<float>()}; // SmithPredictor<20, float>; a failed design does not compile
  * // In loop: float u = ctrl.step(r, y);
@@ -241,9 +241,9 @@ template<size_t N, typename T>
  *
  * @code
  * constexpr double kTs = 0.1;
- * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, InputDelay<20>{2.0},
+ * constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, kTs, design::InputDelay<20>{2.0},
  *                                             design::SIMC{.tau_c = 2.0}, design::InputLimits{.lower = {0.0}, .upper = {10.0}});
- * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, InputDelay<10>{1.0},
+ * constexpr auto sp_pi = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, kTs, design::InputDelay<10>{1.0},
  *                                                design::Parallel{.Kp = 2.0, .Ki = 0.4});
  * @endcode
  *

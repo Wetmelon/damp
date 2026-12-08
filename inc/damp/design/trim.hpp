@@ -15,7 +15,7 @@
  *
  * @code
  * // The pendulum held still at 0.5 rad: θ fixed, θ̇ and τ found
- * constexpr auto held = design::trim(pendulum, OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
+ * constexpr auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
  * constexpr auto lin = design::linearize(pendulum, held.operating_point);
  * @endcode
  */
@@ -572,9 +572,9 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  *
  * @code
  * // The pendulum held still at 0.5 rad: θ fixed, θ̇ and τ found (τ = −m g ℓ sin θ)
- * const auto held = design::trim(pendulum, OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
+ * const auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
  * // A heater's steady state at 60 °C on its sensor: the power found, the temperature too
- * const auto hot = design::trim(heater, sensor, OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
+ * const auto hot = design::trim(heater, sensor, design::OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
  * @endcode
  *
  * The point is the OperatingPoint option: the values of the entries held (FixedStates,

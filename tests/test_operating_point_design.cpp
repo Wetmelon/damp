@@ -41,15 +41,15 @@ namespace {
 constexpr double kTs = 0.01;
 
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5.
-constexpr StateSpace      kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-constexpr OperatingPoint  kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}}; // y off C·x: a sensor with its own offset
-constexpr double          kLow = -1.0;
-constexpr double          kHigh = 3.0;
-constexpr design::LQRCost kWeights{.Q = Matrix{{4.0, 0.0}, {0.0, 0.5}}, .R = 0.2};
+constexpr StateSpace             kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr design::OperatingPoint kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}}; // y off C·x: a sensor with its own offset
+constexpr double                 kLow = -1.0;
+constexpr double                 kHigh = 3.0;
+constexpr design::LQRCost        kWeights{.Q = Matrix{{4.0, 0.0}, {0.0, 0.5}}, .R = 0.2};
 
 constexpr auto kLqr = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
 constexpr auto kLqrHand = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
-constexpr auto kLqrZero = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}});
+constexpr auto kLqrZero = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}});
 constexpr auto kLqrNone = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow}, .upper = {kHigh}});
 
 constexpr auto kLqi = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
@@ -64,11 +64,11 @@ constexpr auto                kLqgDistHand = design::state_feedback(kCart, kTs, 
 static_assert(kLqr.success && kLqrHand.success && kLqrZero.success && kLqi.success && kLqiHand.success && kLqg.success && kLqgHand.success && kLqgDist.success && kLqgDistHand.success);
 
 // The input two thirds of a period late, two delay states per input, on the measured state.
-constexpr InputDelay<2> kDelay{0.015};
-constexpr auto          kLqrDelay = design::state_feedback(kCart, kTs, kWeights, kDelay, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
-constexpr auto          kLqrDelayHand = design::state_feedback(kCart, kTs, kWeights, kDelay, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
-constexpr auto          kLqiDelay = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
-constexpr auto          kLqiDelayHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
+constexpr design::InputDelay<2> kDelay{0.015};
+constexpr auto                  kLqrDelay = design::state_feedback(kCart, kTs, kWeights, kDelay, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
+constexpr auto                  kLqrDelayHand = design::state_feedback(kCart, kTs, kWeights, kDelay, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
+constexpr auto                  kLqiDelay = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
+constexpr auto                  kLqiDelayHand = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, kDelay, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
 static_assert(kLqrDelay.success && kLqrDelayHand.success && kLqiDelay.success && kLqiDelayHand.success);
 
 // The filter, the target and the regulators that compose by hand what the laws above hold.
@@ -293,12 +293,12 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("set_operating_point moves the point, the gains and the limits kept: the law designed at the new point") {
-        static constexpr OperatingPoint kOther{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}};
-        static constexpr auto           kThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        Law<kLqi, double>::Dense        moved{kLqi};
-        Law<kThere, double>::Dense      there{kThere};
-        Law<kLqi, double>::Tunable      tunable;
-        const auto                      limits = moved.limits();
+        static constexpr design::OperatingPoint kOther{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}};
+        static constexpr auto                   kThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        Law<kLqi, double>::Dense                moved{kLqi};
+        Law<kThere, double>::Dense              there{kThere};
+        Law<kLqi, double>::Tunable              tunable;
+        const auto                              limits = moved.limits();
         CHECK(moved.set_operating_point(kOther));
         CHECK(tunable.set_operating_point(kOther));
         CHECK(moved.limits().input.lower(0) == limits.input.lower(0));
@@ -317,25 +317,25 @@ TEST_SUITE("Operating point designs") {
         CHECK(within_ulps(filtered.state_estimate(), estimate, 8.0f, 1.0f)); // the estimate stays where it is
 
         Law<kLqr, float>::Dense held{kLqr.as<float>()};
-        CHECK(held.set_operating_point(OperatingPoint{.x = {0.5f, 0.0f}, .u = {2.0f}})); // no y: an LQR on its state reads none
+        CHECK(held.set_operating_point(design::OperatingPoint{.x = {0.5f, 0.0f}, .u = {2.0f}})); // no y: an LQR on its state reads none
     }
 
     TEST_CASE("A point that is not finite is refused: by the design, and by set_operating_point with nothing changed") {
-        const double         nan = runtime_nan();
-        const OperatingPoint bad{.x = {nan, 0.0}, .u = {2.0}};
+        const double                 nan = runtime_nan();
+        const design::OperatingPoint bad{.x = {nan, 0.0}, .u = {2.0}};
         CHECK(design::state_feedback(kCart, kTs, kWeights, bad).status == design::DesignStatus::invalid_parameter);
         CHECK(design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0}, bad).status == design::DesignStatus::invalid_parameter);
         CHECK(design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, bad).status == design::DesignStatus::invalid_parameter);
 
         Law<kLqr, float>::Dense law{kLqr.as<float>()};
         const float             before = law.step(ColVec{0.6f, 0.0f});
-        CHECK_FALSE(law.set_operating_point(OperatingPoint{.x = {runtime_nan<float>(), 0.0f}, .u = {2.0f}}));
+        CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {runtime_nan<float>(), 0.0f}, .u = {2.0f}}));
         CHECK(law.step(ColVec{0.6f, 0.0f}) == before);
     }
 
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {
         static constexpr auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - 2.0}; }; // the slope's pull of 2
-        static constexpr auto lin = design::linearize(f, [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0) + 0.2}; }, OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
+        static constexpr auto lin = design::linearize(f, [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0) + 0.2}; }, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
         static constexpr auto from_lin = design::state_feedback(lin, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}});
         static_assert(from_lin.success);
         CHECK(within_ulps(from_lin.K, kLqi.K, 1e9)); // the Jacobians are central differences
@@ -348,7 +348,7 @@ TEST_SUITE("Operating point designs") {
         }
 
         const double nan = runtime_nan();
-        const auto   failed = design::linearize(f, OperatingPoint{.x = {nan, 0.0}, .u = {2.0}});
+        const auto   failed = design::linearize(f, design::OperatingPoint{.x = {nan, 0.0}, .u = {2.0}});
         REQUIRE_FALSE(failed.success);
         const auto refused = design::state_feedback(failed, kTs, kWeights);
         CHECK_FALSE(refused.success);
@@ -468,9 +468,9 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("A law's target is design::detail::steady_state_target's on the same plant and point: absolute, with delay states") {
-        static constexpr auto kLate = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs}, kPoint);
-        static constexpr auto kTarget = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs}, kPoint);
-        static constexpr auto kPlain = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs});
+        static constexpr auto kLate = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kDelay, design::OutputDelay<1>{kTs}, kPoint);
+        static constexpr auto kTarget = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, design::OutputDelay<1>{kTs}, kPoint);
+        static constexpr auto kPlain = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, design::OutputDelay<1>{kTs});
         static_assert(kLate.success && kTarget.success && kPlain.success);
         CHECK(within_ulps(kLate.target.offset, kTarget.offset, 8.0, 1.0));
         CHECK(within_ulps(kLqg.target.offset, design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint).offset, 8.0, 1.0));
@@ -565,9 +565,9 @@ TEST_SUITE("Operating point designs") {
             KalmanFilter plain{kKf};
             check_recursive<double>(about, plain);
             const auto estimate = about.state_estimate();
-            CHECK(about.set_operating_point(OperatingPoint{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}}));
+            CHECK(about.set_operating_point(design::OperatingPoint{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}}));
             CHECK(within_ulps(about.state_estimate(), estimate, 8.0, 1.0)); // the estimate stays where it is
-            CHECK_FALSE(about.set_operating_point(OperatingPoint{.x = {runtime_nan(), 0.0}, .u = {-0.5}, .y = {-0.1}}));
+            CHECK_FALSE(about.set_operating_point(design::OperatingPoint{.x = {runtime_nan(), 0.0}, .u = {-0.5}, .y = {-0.1}}));
             about.reset(ColVec{0.4, 0.1}, Matrix<2, 2>::identity());
             CHECK(within_ulps(about.state_estimate(), ColVec{0.4, 0.1}, 8.0, 1.0)); // reset(x0) absolute
         }
@@ -610,11 +610,11 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("set_gains(res) installs a redesign at a new point: its target and its filter's point, as the law designed there") {
-        static constexpr OperatingPoint kOther{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}};
-        static constexpr auto           kLqgThere = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        static constexpr auto           kLqgDistThere = design::state_feedback(kCart, kTs, kWeights, kNoise, kLoad, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        static constexpr auto           kLqiThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        const auto                      tick_both = [](auto& moved, auto& there, double r) {
+        static constexpr design::OperatingPoint kOther{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}};
+        static constexpr auto                   kLqgThere = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        static constexpr auto                   kLqgDistThere = design::state_feedback(kCart, kTs, kWeights, kNoise, kLoad, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        static constexpr auto                   kLqiThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        const auto                              tick_both = [](auto& moved, auto& there, double r) {
             moved.reset();
             there.reset();
             moved.estimator.reset(kOther.x);

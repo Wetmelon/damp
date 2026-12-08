@@ -25,14 +25,14 @@
 
 On the input, in the design:
 
-- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, cost, noise, InputDelay<N>{θ})`.
+- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, cost, noise, design::InputDelay<N>{θ})`.
 - The model has N·NU delay states after the plant's, one delay per channel or one for all.
 
 On the measurement, in the filter's design:
 
 - `kalman`, `observer` and `mhe`, and `state_feedback` and `mpc` with a filter (a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`), take the `OutputDelay`.
 - Its M·NY delay states are the filter's alone.
-- The model, `discretize(sys, Ts, InputDelay<N>{θ}, OutputDelay<M>{θ})`, has NX + N·NU + M·NY states.
+- The model, `discretize(sys, Ts, design::InputDelay<N>{θ}, design::OutputDelay<M>{θ})`, has NX + N·NU + M·NY states.
 - An LQGI's integrators integrate the late reading: they agree with the gain's model at a steady state, not in a transient.
 
 Disturbances:

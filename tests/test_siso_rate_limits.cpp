@@ -126,7 +126,7 @@ struct Smith {
     static constexpr T           Ts = static_cast<T>(0.1);
     template<typename... O>
     static SmithPredictor<10, T> make(const O&... o) {
-        return SmithPredictor<10, T>{design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, Ts, InputDelay<10>{static_cast<T>(0.55)}, design::SIMC{.tau_c = T{1}}, o...)};
+        return SmithPredictor<10, T>{design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, Ts, design::InputDelay<10>{static_cast<T>(0.55)}, design::SIMC{.tau_c = T{1}}, o...)};
     }
 };
 
@@ -373,7 +373,7 @@ TEST_SUITE("SISO move limits") {
         CHECK(design::smc({.lambda = T{1}, .k = T{1}, .b0 = T{1}}, static_cast<T>(1e-3), design::InputRateLimits<1, T>{.upper = {runtime_inf<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::stsmc({.disturbance_bound = T{1}}, static_cast<T>(1e-3), design::InputRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::adrc<2>({.wc = T{10}, .wo = T{50}, .b0 = T{1}}, static_cast<T>(1e-3), design::InputRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, static_cast<T>(0.1), InputDelay<10>{static_cast<T>(0.5)}, design::SIMC{.tau_c = T{1}}, design::InputRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = T{1}, .tau = T{2}}, static_cast<T>(0.1), design::InputDelay<10>{static_cast<T>(0.5)}, design::SIMC{.tau_c = T{1}}, design::InputRateLimits<1, T>{.upper = {runtime_nan<T>()}}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("a constexpr design's Law runs its move limit, and set_limits moves it; its Law's is the type's") {

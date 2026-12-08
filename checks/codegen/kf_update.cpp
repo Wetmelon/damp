@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr auto kKalman = damp::design::kalman(codegen::kBalancer, codegen::kTs, codegen::kNoise, damp::design::CustomDisturbance{.Bd = codegen::kLoads, .walk = codegen::kLoadWalk}, damp::InputDelay<3>{codegen::kDelay});
+constexpr auto kKalman = damp::design::kalman(codegen::kBalancer, codegen::kTs, codegen::kNoise, damp::design::CustomDisturbance{.Bd = codegen::kLoads, .walk = codegen::kLoadWalk}, damp::design::InputDelay<3>{codegen::kDelay});
 
 } // namespace
 

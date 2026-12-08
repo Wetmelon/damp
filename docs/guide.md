@@ -89,7 +89,7 @@ The design functions are the same in every case; the line that deploys the law d
 - **`Law<kRes, float>::Tunable`, retuned at run time.** The same structure, with the values as members.
   - `set_gains` retunes them at run time within that structure. It refuses a gain outside it (a `Kd` on a PI's Law, a nonzero where the design's K is 0) and changes nothing.
   - An LQ law takes `set_gains(K)`, which recomputes what is derived from K (the integrators' back-calculation map), or `set_gains(res)`, a redesign of the same shape, its filter included.
-  - An observer takes `set_gain(M)` or `set_gains(res)`, and an ESO and a model inverse take `set_gains(res)`.
+  - An observer takes `set_gains(M)` or `set_gains(res)`, and an ESO and a model inverse take `set_gains(res)`.
   - An MPC's filter is retuned through `law.estimator`.
   - A zero that comes from the model stays a zero on any redesign on that model. One that a weight happened to produce may not, and a gain that needs it is `::Dense`'s.
 - **`Law<kRes, float>::Dense`, any design of the shape.** The family's runtime class on dense members (`PIDController<float>`, the LQ law's `StateFeedback`, `FixedGainObserver`, `MPC`), named from the design.
@@ -147,8 +147,8 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `ss`, `tf`, `zpk`                     | `StateSpace`, `TransferFunction`, `ZPK`; `matlab::ss` / `tf` / `zpk` on the host                                 |
 | `c2d`, `d2c`, `d2d`                   | `discretize` / `c2d` / `d2d`; `matlab::c2d`                                                                      |
-| `InputDelay`, dead time               | An option of the design on the continuous plant with `Ts`, `design::state_feedback(plant, Ts, cost, …, InputDelay<N>{θ})`, not a field on the law: [Delays](#delays) |
-| `OutputDelay`, a late sensor          | An option of the filter's design on the continuous plant with `Ts`, `design::kalman(plant, Ts, noise, OutputDelay<N>{θ})`: [Delays](#delays) |
+| `InputDelay`, dead time               | An option of the design on the continuous plant with `Ts`, `design::state_feedback(plant, Ts, cost, …, design::InputDelay<N>{θ})`, not a field on the law: [Delays](#delays) |
+| `OutputDelay`, a late sensor          | An option of the filter's design on the continuous plant with `Ts`, `design::kalman(plant, Ts, noise, design::OutputDelay<N>{θ})`: [Delays](#delays) |
 | A tick that costs only its nonzero terms | `static constinit Law<kRes, float> law;` on a `constexpr` design. The ticks are the same, and every matrix the tick multiplies by is held as its nonzeros, constants of the type, with no code for an exact 0 under any floating-point flags. MPC and MHE keep their QP data in members, and an MPC's filter is on its nonzeros. `Law<kRes, float>::Tunable` holds the same nonzeros as members, which `set_gains` retunes within that structure. A member a redesign assigns is `Law<kRes, float>::Dense`. On a filter designed from a noise (`design::observer` with a `KalmanNoise`, or its alias `design::kalman`), `Law<kRes, float>::Recursive` is the recursive `KalmanFilter` on the design's constants. A gain placed or given has no noise to propagate: its `::Recursive` does not compile, and says so. |
 | A Jacobian with a fixed shape, in a filter | `SparsityPattern` + `PatternMatrix<kPattern, float>`: `eskf.predict(F, dt)`, `eskf.update_innovation(nu, H, R)`, `kf.update(y, C, R)`, or an EKF measurement whose `jacobian(x, u)` returns one. The zeros and ones are known at compile time, so they cost nothing; the values stay runtime. |
 | `lqr`, `dlqr`, `lqrd`                 | `design::state_feedback(sys, …)` or `design::state_feedback(sys, Ts, …)` for a law; `matlab::lqr` / `dlqr` / `lqry` for MATLAB®'s bare gain [K, S, e] (`LQRResult`), through `design::state_feedback`; `matlab::lqrd` is `design::state_feedback(sys, Ts, …)` |
@@ -177,7 +177,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | `fir1`                                | `design::fir<MaxTaps>(n_taps, fc_hz, Ts, type, window)` → `FirFilter`, the cutoff in Hz; `matlab::fir1<MaxTaps>(n, Wn)` on the host takes MATLAB®'s order (n_taps − 1) and Wn (1 = Nyquist) |
 | `bode`, `nyquist`, `margin`, `rlocus` | `workbench.hpp`; `analysis::` or `matlab::bode`                                                                  |
 | `lsim`, `step`, `forced_response`     | `sim::simulate*` on the host                                                                                     |
-| `linearize`, `linmod`, `findop`, `operspec`, trim | `design::linearize(f, h, OperatingPoint{.x = {…}, .u = {…}})`, at the origin without the point; `matlab::linmod(f, h, x, u)`. The point a model rests at: `design::trim(f, [h,] OperatingPoint{…}, design::FixedStates{i, …}, …)`, an operspec's Known states and inputs as `FixedStates` and `FixedInputs` and its output targets in the point's `.y` |
+| `linearize`, `linmod`, `findop`, `operspec`, trim | `design::linearize(f, h, design::OperatingPoint{.x = {…}, .u = {…}})`, at the origin without the point; `matlab::linmod(f, h, x, u)`. The point a model rests at: `design::trim(f, [h,] design::OperatingPoint{…}, design::FixedStates{i, …}, …)`, an operspec's Known states and inputs as `FixedStates` and `FixedInputs` and its output targets in the point's `.y` |
 | ISR, float, no malloc                 | `control.hpp`, `.as<float>()`, `constinit`, `step` in the interrupt; a retune from another task: [Who owns a law](#who-owns-a-law) |
 
 ## Coming from MATLAB®
@@ -246,23 +246,23 @@ A delay is an option of the design on the continuous plant with `Ts`, not a fiel
 
 On the input:
 
-- `design::state_feedback(plant, Ts, cost, …, InputDelay<N>{θ})` takes it, and so do `kalman`, `observer`, `mhe` and `mpc`.
+- `design::state_feedback(plant, Ts, cost, …, design::InputDelay<N>{θ})` takes it, and so do `kalman`, `observer`, `mhe` and `mpc`.
 - The delay is θ ≤ N·Ts, in N delay states per input. `InputDelay{θ}` is N = 1, and `InputDelay<N, ColVec<NU>>{{θ₁, θ₂}}` gives one delay per input.
 - The design takes the plant's cost and noise, and its cost is exact on the delayed model.
 - The delay states are the commands still on their way. A law holds them itself (its `update(x)` takes the plant's state) or carries them in its filter.
 - An `MHE` holds them and its window reads them as inputs, so its QP is the plant's size.
 - With an `InputDisturbance`, which rides u through the delay states, the `MHE`'s window estimates them.
 - Many samples of delay call for a slower Ts or a `SmithPredictor`.
-- A discrete model with the delay built in, `discretize(sys, Ts, InputDelay<N>{θ})`, is designed on like any plant: its delay states are part of the measured state, and its noise names `G`.
+- A discrete model with the delay built in, `discretize(sys, Ts, design::InputDelay<N>{θ})`, is designed on like any plant: its delay states are part of the measured state, and its noise names `G`.
 
 On the measurement:
 
-- `design::kalman(plant, Ts, noise, OutputDelay<N>{θ})` takes it, and so do `observer` (the gain placed or given too), `mhe` (its window estimates the delay states), `state_feedback` with a filter (LQG, LQGI) and `mpc` (an `MPC` through its filter).
+- `design::kalman(plant, Ts, noise, design::OutputDelay<N>{θ})` takes it, and so do `observer` (the gain placed or given too), `mhe` (its window estimates the delay states), `state_feedback` with a filter (LQG, LQGI) and `mpc` (an `MPC` through its filter).
 - The reading that arrives now was taken θ ago.
 - The filter holds the readings on their way in N delay states per output, and estimates the current state.
 - The gain or the QP reads none of the delay states.
 - `OutputDelay<N, ColVec<NY>>{{θ₁, θ₂}}` gives one delay per output, and with an `InputDelay` too the design takes both options.
-- A discrete model with both built in, `discretize(sys, Ts, InputDelay{θu}, OutputDelay{θy})`, is designed on like any plant.
+- A discrete model with both built in, `discretize(sys, Ts, design::InputDelay{θu}, design::OutputDelay{θy})`, is designed on like any plant.
 
 ## An encoder at a fraction of the tick rate
 

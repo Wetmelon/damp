@@ -196,7 +196,7 @@ TEST_SUITE("FixedGainObserver") {
         static constinit FixedGainObserver observer{result.as<float>()}; // no plant passed again
         static_assert(std::is_same_v<decltype(observer), FixedGainObserver<2, 1, 1, float>>);
         CHECK(observer.valid());
-        CHECK(observer.gain()(1, 0) == doctest::Approx(static_cast<float>(result.M(1, 0)))); // the runtime holds M
+        CHECK(observer.gains()(1, 0) == doctest::Approx(static_cast<float>(result.M(1, 0)))); // the runtime holds M
         CHECK((sys.A * result.M - result.L).norm() < 1e-12);
     }
 
@@ -393,7 +393,7 @@ TEST_SUITE("FixedGainObserver") {
 
         FixedGainObserver obs{kf};
         static_assert(std::is_same_v<decltype(obs), FixedGainObserver<2, 1, 1, double>>);
-        CHECK((obs.gain() - kf.M).norm() == 0.0);
+        CHECK((obs.gains() - kf.M).norm() == 0.0);
         const auto ev = compute_eigenvalues<2, double>(current_error(sys.A, sys.C, kf.M)).values;
         CHECK(ev[0].abs() < 1.0);
         CHECK(ev[1].abs() < 1.0);

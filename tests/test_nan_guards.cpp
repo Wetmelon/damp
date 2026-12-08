@@ -274,7 +274,7 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(STSMCController<T>{stsmc}.valid());
             CHECK(design::stsmc({.k1 = T{1}, .k2 = T{1}}, bad).status == DesignStatus::invalid_sample_time);
 
-            auto smith = design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), InputDelay<16, T>{static_cast<T>(0.1)});
+            auto smith = design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), design::InputDelay<16, T>{static_cast<T>(0.1)});
             REQUIRE(smith.success);
             auto smith_ts = smith;
             smith_ts.Ts = bad;
@@ -283,8 +283,8 @@ TEST_SUITE("NaN guards") {
             smith_b.b_fresh = bad;
             SmithPredictor<16, T> hand{PIController<T>{smith.pid}, smith_b};
             CHECK_FALSE(hand.valid());
-            CHECK(design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, bad, InputDelay<16, T>{static_cast<T>(0.1)}).status == DesignStatus::invalid_sample_time);
-            CHECK(design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), InputDelay<16, T>{bad}).status == DesignStatus::invalid_parameter);
+            CHECK(design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, bad, design::InputDelay<16, T>{static_cast<T>(0.1)}).status == DesignStatus::invalid_sample_time);
+            CHECK(design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), design::InputDelay<16, T>{bad}).status == DesignStatus::invalid_parameter);
         }
     }
 
@@ -607,7 +607,7 @@ TEST_SUITE("NaN guards") {
             CHECK_FALSE(design::relay_test<T>({.amplitude = bad}, relay_ts).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .amplitude_neg = bad}, relay_ts).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}, .hysteresis = bad}, relay_ts).success);
-            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, OperatingPoint{.x = {}, .u = {bad}}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::OperatingPoint{.x = {}, .u = {bad}}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::LimitCycle<T>{.period_tolerance = bad}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::Timeout<T>{.seconds = bad}).success);
             CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, relay_ts, design::InputLimits<1, T>{.upper = {runtime_nan<T>()}}).success);
@@ -685,7 +685,7 @@ TEST_SUITE("NaN guards") {
         CHECK(design::pid(plant, ts, design::PolePlacement<T>{.omega = T{2}}).status == DesignStatus::invalid_sample_time);
         CHECK(design::kalman(plant, ts, design::KalmanNoise{.Q = Matrix<2, 2, T>::identity(), .R = static_cast<T>(0.01)}).status == DesignStatus::invalid_sample_time);
         CHECK(design::state_feedback(plant, ts, design::LQRCost{.Q = Matrix<2, 2, T>::identity(), .R = {T{1}}}).status == DesignStatus::invalid_sample_time);
-        CHECK_FALSE(discretize(plant, ts, InputDelay{static_cast<T>(0.005)}).success);
+        CHECK_FALSE(discretize(plant, ts, design::InputDelay{static_cast<T>(0.005)}).success);
     }
 
     TEST_CASE_TEMPLATE("ESC for MPPT refuses a NaN low-pass corner instead of taking the default", T, float, double) {
@@ -808,7 +808,7 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("parameters that had no guard are refused when not finite", T, float, double) {
         const T ts{static_cast<T>(1e-4)};
-        auto    smith = design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), InputDelay<8, T>{static_cast<T>(0.02)});
+        auto    smith = design::smith_predictor(design::FOPDT<T>{.K = T{2}, .tau = T{1}}, static_cast<T>(0.01), design::InputDelay<8, T>{static_cast<T>(0.02)});
         REQUIRE(smith.success);
         for (const T bad : non_finite<T>()) {
             CHECK_FALSE(SogiFll<T>(T{50}, ts, numbers::sqrt2_v<T>, bad).valid());
@@ -818,7 +818,7 @@ TEST_SUITE("NaN guards") {
             by_hand.a = bad;
             CHECK_FALSE(SmithPredictor<8, T>(PIController<T>{smith.pid}, by_hand).valid());
 
-            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
+            CHECK_FALSE(design::relay_test<T>({.amplitude = T{1}}, static_cast<T>(0.01), design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).success);
             CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = bad}, ts).success);
             CHECK_FALSE(design::encoder_tracker<T>({.bandwidth = T{10}}, ts, design::InitialEstimate<2, T>{{bad, T{0}}}).success);
 
@@ -864,16 +864,16 @@ TEST_SUITE("NaN guards") {
         const auto f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (T{10} * damp::sin(x(0))) + u(0)}; };
         const auto h = [](const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) { return ColVec{x(0)}; };
         REQUIRE(design::linearize(f, h).success);
-        REQUIRE(design::trim(f, OperatingPoint{.x = {T{0}, T{0}}}, design::FixedStates{0}).success);
-        REQUIRE(design::trim(f, h, OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}).success);
+        REQUIRE(design::trim(f, design::OperatingPoint{.x = {T{0}, T{0}}}, design::FixedStates{0}).success);
+        REQUIRE(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}).success);
         for (const T bad : non_finite<T>()) {
-            CHECK(design::linearize(f, h, OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::bad_weights);
-            CHECK(design::linearize(f, h, OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::bad_weights);
             CHECK(design::linearize(f, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::trim(f, OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a value held
-            CHECK(design::trim(f, OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a guess
-            CHECK(design::trim(f, OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights);
-            CHECK(design::trim(f, h, OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::bad_weights); // a target
+            CHECK(design::trim(f, design::OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a value held
+            CHECK(design::trim(f, design::OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a guess
+            CHECK(design::trim(f, design::OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights);
+            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::bad_weights); // a target
             CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::bad_weights);
             CHECK(design::trim(f, design::FixedStates{0}, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
         }
@@ -1138,12 +1138,12 @@ TEST_SUITE("NaN guards") {
                 l.integral.upper(0) = end;
                 CHECK_FALSE(lq.set_limits(l));
                 l = lq_before;
-                l.demand = DemandLimit{.state = 1, .outer = {0}, .lower = end, .upper = T{1}};
+                l.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = end, .upper = T{1}};
                 CHECK_FALSE(lq.set_limits(l));
-                l.demand = DemandLimit{.state = 1, .outer = {0}, .lower = T{-1}, .upper = end};
+                l.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = T{-1}, .upper = end};
                 CHECK_FALSE(lq.set_limits(l));
                 //! A demand limit's box went through as<T>(), which reads an infinite end as unbounded, before it was tested: the design took one.
-                CHECK(design::state_feedback(plant, weights, DemandLimit{.state = 1, .outer = {0}, .lower = -1.0, .upper = static_cast<double>(end)}).status == DesignStatus::invalid_parameter);
+                CHECK(design::state_feedback(plant, weights, design::DemandLimit{.state = 1, .outer = {0}, .lower = -1.0, .upper = static_cast<double>(end)}).status == DesignStatus::invalid_parameter);
                 auto o = of_before;
                 o.disturbance.lower(0) = end;
                 CHECK_FALSE(of.set_limits(o));

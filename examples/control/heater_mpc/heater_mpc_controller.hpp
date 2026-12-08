@@ -60,7 +60,7 @@ inline constexpr design::InputDisturbance kHeatLoss{.walk = 0.05};
 /// 12 periods ahead, 4 moves, no offset under a heat loss at the heater's input (a disturbance model), the dead time
 /// one delay state the filter carries. Designed at compile time; a failed design does not compile
 /// into a Law.
-inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, InputDelay{kDeadTime});
+inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, design::InputDelay{kDeadTime});
 
 /// One control period in degrees C: thermistor reading in, heater power out [W]. The law works
 /// in degrees above the assumed ambient.

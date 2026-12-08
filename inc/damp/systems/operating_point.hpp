@@ -22,15 +22,17 @@
 
 namespace damp {
 
+namespace design {
+
 /**
  * @brief A state x, an input u and an output y at one point of a model: the point a model is
  *        linearized or trimmed about, and the option of the designs that take one
  *
  * @code
- * const auto lin = design::linearize(pendulum, OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}});
- * const auto held = design::trim(pendulum, OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
- * const auto test = design::relay_test({.amplitude = 1.0}, kTs, OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
- * const auto there = design::linearize(pendulum, OperatingPoint{.x = x0, .u = u0}); // ColVecs in hand
+ * const auto lin = design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}});
+ * const auto held = design::trim(pendulum, design::OperatingPoint{.x = {0.5, 0.0}}, design::FixedStates{0});
+ * const auto test = design::relay_test({.amplitude = 1.0}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
+ * const auto there = design::linearize(pendulum, design::OperatingPoint{.x = x0, .u = u0}); // ColVecs in hand
  * @endcode
  *
  * The sizes and the scalar come from what is given, `.x = {θ, ω}` two states, as
@@ -45,9 +47,9 @@ namespace damp {
  * given field's, a double for integer entries as in a Matrix literal, and the others are converted
  * to it; the fields are all braces or all ColVecs.
  *
- * It is a vocabulary type, in damp:: beside InputDelay and StateSpace: a design's result holds it
+ * It is a design option, in design:: with the others, and a design's result holds it
  * (LinearizationResult::operating_point, TrimResult::operating_point,
- * RelayTestResult::operating_point), and the firmware reads it there.
+ * RelayTestResult::operating_point), where the firmware reads it.
  *
  * @tparam NX States given (0: none)
  * @tparam NU Inputs given (0: none)
@@ -57,8 +59,8 @@ namespace damp {
 template<size_t NX = 0, size_t NU = 0, size_t NY = 0, typename T = double>
     requires damp::is_floating_point_v<T>
 struct OperatingPoint {
-    using option_kind = design::kind::OperatingPoint; ///< Its kind of design option
-    using scalar = T;                                 ///< The scalar of x, u and y
+    using option_kind = kind::OperatingPoint; ///< Its kind of design option
+    using scalar = T;                         ///< The scalar of x, u and y
 
     static constexpr size_t states = NX;  ///< States given (0: none)
     static constexpr size_t inputs = NU;  ///< Inputs given (0: none)
@@ -74,6 +76,8 @@ struct OperatingPoint {
         return OperatingPoint<NX, NU, NY, U>{x.template as<U>(), u.template as<U>(), y.template as<U>()};
     }
 };
+
+} // namespace design
 
 namespace detail {
 
@@ -94,12 +98,21 @@ struct NotGiven {
 
 /** @brief Whether every entry of @p point is finite: a design refuses one that is not, and a law's set_operating_point. */
 template<size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr bool point_finite(const OperatingPoint<NX, NU, NY, T>& point) {
+[[nodiscard]] constexpr bool point_finite(const design::OperatingPoint<NX, NU, NY, T>& point) {
     const auto finite = [](T v) { return damp::isfinite(v); };
     return mat::all_of(point.x, finite) && mat::all_of(point.u, finite) && mat::all_of(point.y, finite);
 }
 
 } // namespace detail
+
+/** @brief A field left out, under the designs' own detail: OperatingPoint's deduction guides read it. */
+namespace design::detail {
+
+using ::damp::detail::NotGiven;
+
+} // namespace design::detail
+
+namespace design {
 
 // From braces: `OperatingPoint{.x = {…}, .u = {…}}`. A braced list deduces the bound of a C array,
 // not the size of a ColVec, so each guide takes its fields as `const S (&)[N]`, by position, one
@@ -163,5 +176,7 @@ OperatingPoint(detail::NotGiven, detail::NotGiven, Matrix<NY, 1, T>) -> Operatin
 /** @brief Sizes and scalar from ColVecs: x and y, with `.u = {}`. */
 template<size_t NX, size_t NY, typename T>
 OperatingPoint(Matrix<NX, 1, T>, detail::NotGiven, Matrix<NY, 1, T>) -> OperatingPoint<NX, 0, NY, T>;
+
+} // namespace design
 
 } // namespace damp

@@ -139,6 +139,10 @@ What the gain does not depend on is an option, not part of the cost.
 
 ### How an option is spelled
 
+- Every option is `design::`, as the spec before it and the result after it: `design::InputLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}`, `design::DemandLimit{…}`.
+  - A type is `design::` when it exists for a design call: its spec, its options, its result and the limits structs a result hands its law. The plant (`StateSpace`, `TransferFunction`), the math it is written in (`Matrix`, `Bounds`) and the runtimes are `damp::`.
+  - A type keeps its one name where something else takes it too: `discretize(sys, kTs, design::InputDelay{θ})`, `law.set_operating_point(design::OperatingPoint{…})`, `l.demand = design::DemandLimit{…}`.
+  - [tools/option_table.py](../tools/option_table.py) fails on an option type declared outside `damp::design`.
 - A weight an option's size comes from is a value, a scalar or a `Matrix`.
 - `KalmanNoise` deduces its sizes from its fields, and a disturbance model its walk's from `.walk`, beside its list.
 - A limit option's ends are flat, `.lower` and `.upper`, each unbounded when left out, as a `Bounds`' are.
@@ -167,7 +171,7 @@ What the gain does not depend on is an option, not part of the cost.
 
 - The LTI path is a continuous state space, `discretize(..., ZOH)`, then the step matrices.
 - Prefer ZOH to a hand-rolled Euler step when an LTI model exists.
-- An input delay is `discretize(sys, Ts, InputDelay<N>{θ})`, with $`\theta \le N T_s`$, in N delay states of the plant.
+- An input delay is `discretize(sys, Ts, design::InputDelay<N>{θ})`, with $`\theta \le N T_s`$, in N delay states of the plant.
   - `InputDelay{θ}` is N = 1.
   - A late reading is an `OutputDelay<N>{θ}`, the same way.
   - A `ColVec` of seconds gives one delay per channel.

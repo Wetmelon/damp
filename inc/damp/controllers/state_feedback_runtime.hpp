@@ -60,8 +60,8 @@ namespace damp {
  * | track(u, …) | in place of each step while another source drives the plant: step's arguments with the input applied first | beside each step |
  * | predict(), back_calculate(u_sat, u_ff) | the time update on the input applied; the input a clamp after the law let through | always |
  * | limits(), set_limits(lim) | the limits in force (design::StateFeedbackLimits); change them at run time, false and nothing changed for an end NaN or ±Inf, a lower end above its upper one or a demand limit this law cannot hold, and on a ::Tunable for a limit its design left out | limits() always; set_limits but on a Law<kRes, T> |
- * | reset(), valid(), getK() | clear the integrators and the input memory; whether the design ran; K, dense, by value | always |
- * | gains(), set_gains(K), set_gains(res) | K in force; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included; false and nothing changed for a failed or continuous result, a K on a law that is not valid(), an entry that is not finite, a tracking time negative or not finite, an unwind that cannot be formed, and on a ::Tunable a nonzero where its design has an exact 0 | always but on a Law<kRes, T> |
+ * | reset(), valid() | clear the integrators and the input memory; whether the design ran | always |
+ * | gains(), set_gains(K), set_gains(res) | K in force, dense, by value; retune K alone (integrators' unwind recomputed); install a redesign of the same shape, the filter's model and gain and the tracking time included; false and nothing changed for a failed or continuous result, a K on a law that is not valid(), an entry that is not finite, a tracking time negative or not finite, an unwind that cannot be formed, and on a ::Tunable a nonzero where its design has an exact 0 | always but on a Law<kRes, T> |
  * | K | the gain on [x; ξ]: a Matrix, or on a `constexpr` design's Law<kRes, T> its nonzeros (read K(i, j)) | always |
  * | applied() | the input the next predict uses, as the command (a number with one input): the last command, or back_calculate's after it (no last_command(): no tick reads the command once applied() holds it) | the law keeps it: integrators, a filter or delay states |
  * | integral, tracking_time() | the integrators; their back-calculation tracking time, the design's (a redesign's through set_gains(res)) | NI > 0: LQI, LQGI |
@@ -70,7 +70,7 @@ namespace damp {
  * | disturbance_estimate() | d̂ | a disturbance model: an LQG with one |
  * | set_operating_point(op) | move the point the law works about, the limits kept absolute | a design about a point, but on a Law<kRes, T> |
  *
- * A design on a linearization, `design::state_feedback(design::linearize(f, h, OperatingPoint{…}), kTs, …)`, or with an OperatingPoint option runs about that point, and everything it
+ * A design on a linearization, `design::state_feedback(design::linearize(f, h, design::OperatingPoint{…}), kTs, …)`, or with an OperatingPoint option runs about that point, and everything it
  * takes and reports is in absolute units: update takes the absolute state or reading, r is in y's
  * units, a planned trajectory (x*, u*) without r is absolute, the command, applied(), limits(),
  * state_estimate() and the target are absolute, and the limits clamp the command as it is. x_ref
@@ -192,7 +192,6 @@ struct StateFeedback
     using Core::back_calculate;
     using Core::disturbance_estimate;
     using Core::gains;
-    using Core::getK;
     using Core::limits;
     using Core::predict;
     using Core::reset;

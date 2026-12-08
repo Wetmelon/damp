@@ -8,7 +8,7 @@
  * @brief Laws on a plant with an input delay of at most one sample, and the applied input they
  *        predict with.
  *
- * The delay is part of the plant model: discretize(plant, Ts, InputDelay{θ}) appends one delay state
+ * The delay is part of the plant model: discretize(plant, Ts, design::InputDelay{θ}) appends one delay state
  * state v(k−1), checked against the block's closed-form response. A law designed on that model
  * (per-step weights, none on the delay state) is, for one whole sample, the delay-free law on the
  * state predicted one sample ahead, K₀·[Φ Γ], with the delay-free closed-loop pole; its Kalman
@@ -150,17 +150,17 @@ const Matrix       kRn{{1e-4}};
 
 TEST_SUITE("Input delay: a model of the plant") {
     TEST_CASE("InputDelay: one delay state, for no delay, a fraction of a sample or a whole sample") {
-        static_assert(std::is_same_v<decltype(InputDelay{kFrac}), InputDelay<1, double>>); // one delay state, the scalar from the seconds
-        constexpr auto none = discretize(heater_block(), kTs, InputDelay{0.0});
-        constexpr auto frac = discretize(heater_block(), kTs, InputDelay{kFrac});
-        constexpr auto whole = discretize(heater_block(), kTs, InputDelay{kTs});
+        static_assert(std::is_same_v<decltype(design::InputDelay{kFrac}), design::InputDelay<1, double>>); // one delay state, the scalar from the seconds
+        constexpr auto none = discretize(heater_block(), kTs, design::InputDelay{0.0});
+        constexpr auto frac = discretize(heater_block(), kTs, design::InputDelay{kFrac});
+        constexpr auto whole = discretize(heater_block(), kTs, design::InputDelay{kTs});
         static_assert(none.has_value() && frac.has_value() && whole.has_value());
         static_assert(std::is_same_v<decltype(none), decltype(whole)>); // NX + NU states for any delay up to a sample
 
         // against the closed-form response, the delay state loading the command in each
         for (const double theta : {0.0, kFrac, kTs}) {
             CAPTURE(theta);
-            const auto got = *discretize(heater_block(), kTs, InputDelay{theta});
+            const auto got = *discretize(heater_block(), kTs, design::InputDelay{theta});
             const auto ref = delayed_heater(theta);
             CHECK(got.A(0, 0) == doctest::Approx(ref.A(0, 0)).epsilon(1e-12));
             CHECK(got.A(0, 1) == doctest::Approx(ref.A(0, 1)).epsilon(1e-12));
@@ -176,12 +176,12 @@ TEST_SUITE("Input delay: a model of the plant") {
 
         // within a few eps of Ts the delay is the whole sample; beyond it, refused
         constexpr double eps = std::numeric_limits<double>::epsilon();
-        const auto       snapped = discretize(heater_block(), kTs, InputDelay{kTs * (1.0 + (4.0 * eps))});
+        const auto       snapped = discretize(heater_block(), kTs, design::InputDelay{kTs * (1.0 + (4.0 * eps))});
         REQUIRE(snapped.has_value());
         CHECK(snapped->B(0, 0) == 0.0);
         for (const double theta : {kTs * (1.0 + 1e-9), 1.5 * kTs, runtime_inf(), 1e300}) {
             CAPTURE(theta);
-            CHECK_FALSE(discretize(heater_block(), kTs, InputDelay{theta}).has_value());
+            CHECK_FALSE(discretize(heater_block(), kTs, design::InputDelay{theta}).has_value());
         }
     }
 
@@ -194,7 +194,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         const double k0 = scalar_lqr_gain(phi, gam, kLq.Q(0, 0), kLq.R(0, 0));
         const double pole = phi - (gam * k0); // the delay-free closed loop
 
-        constexpr auto model = *discretize(heater_block(), kTs, InputDelay{kTs});
+        constexpr auto model = *discretize(heater_block(), kTs, design::InputDelay{kTs});
         constexpr auto res = design::state_feedback(model, kLqModel);
         static_assert(res.success);
         CHECK(res.K(0, 0) == doctest::Approx(k0 * phi).epsilon(1e-10));
@@ -258,7 +258,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         REQUIRE(lq0.success);
         Matrix<3, 3> Q3{};
         Q3.block<2, 2>(0, 0) = kQ; // on the plant states, not the delay state
-        const auto spring = design::state_feedback(discretize(kPlantD, kTsSpring, InputDelay{kTsSpring}).value(), design::LQRCost{.Q = Q3, .R = kR});
+        const auto spring = design::state_feedback(discretize(kPlantD, kTsSpring, design::InputDelay{kTsSpring}).value(), design::LQRCost{.Q = Q3, .R = kR});
         REQUIRE(spring.success);
         Matrix<1, 3> K_pred{};
         K_pred.block<1, 2>(0, 0) = lq0.K * kPlantD.A;
@@ -269,7 +269,7 @@ TEST_SUITE("Input delay: a model of the plant") {
     TEST_CASE("the Kalman filter's delay state is the input back_calculate recorded, else the last command") {
         // The delay state is a command already sent: no noise reaches it, so the filter's gain on it
         // is zero and predict loads it with the input the plant received.
-        constexpr auto model = *discretize(heater_block(), kTs, InputDelay{kFrac});
+        constexpr auto model = *discretize(heater_block(), kTs, design::InputDelay{kFrac});
         constexpr auto res = design::state_feedback(model, kLqModel, design::KalmanNoise<1, 1>{.Q = 0.02, .R = 0.01});
         static_assert(res.success);
         CHECK(damp::abs(res.observer.M(1, 0)) <= 1e-12 * damp::abs(res.observer.M(0, 0)));
@@ -306,7 +306,7 @@ TEST_SUITE("Input delay: a model of the plant") {
 
         for (const double theta : {kFrac, kTs}) {
             CAPTURE(theta);
-            const auto model = discretize(heater_block(), kTs, InputDelay{theta});
+            const auto model = discretize(heater_block(), kTs, design::InputDelay{theta});
             REQUIRE(model.has_value());
             const auto lqg = design::state_feedback(*model, kLqModel, kNoise, load);
             const auto mpc = design::mpc<30, 4>(*model, w, c, kNoise, load);

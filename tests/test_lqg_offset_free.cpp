@@ -284,6 +284,6 @@ TEST_CASE("an LQG, an LQGI and an LQG with a disturbance model read a plant with
 
     //! From the continuous plant with a delay, the noise braced at the call.
     constexpr StateSpace plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-    constexpr auto       delayed = design::state_feedback(plant, 0.1, lq, design::KalmanNoise{.Q = diag(0.01, 0.01), .R = 0.1}, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{0.15});
+    constexpr auto       delayed = design::state_feedback(plant, 0.1, lq, design::KalmanNoise{.Q = diag(0.01, 0.01), .R = 0.1}, design::InputDisturbance{.walk = 1.0}, design::InputDelay<2>{0.15});
     static_assert(delayed.success);
 }

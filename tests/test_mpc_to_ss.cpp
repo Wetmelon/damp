@@ -492,8 +492,8 @@ TEST_SUITE("MPC to_ss") {
     }
 
     TEST_CASE("an InputDelay: x is the delayed model's state, the delay states the runtime holds") {
-        const InputDelay<2> delay{1.5 * kTs};
-        const auto          res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, design::TrackedOutputs{}, delay);
+        const design::InputDelay<2> delay{1.5 * kTs};
+        const auto                  res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, design::TrackedOutputs{}, delay);
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc);                  // the ulps two computations of the law agree to
         const auto   truth = discretize(kDampedMass, kTs, delay).value(); // [x; v(k−1); v(k−2)]
@@ -594,7 +594,7 @@ TEST_SUITE("MPC to_ss") {
 
     TEST_CASE("an offset-free MPC on a late reading: its filter carries the readings' delay states, the block reads x̂ and d̂ alone") {
         const design::KalmanNoise<2, 1> noise{.Q = diag(1e-4, 1e-4), .R = Matrix{{1e-4}}};
-        const OutputDelay<2>            late{1.4 * kTs};
+        const design::OutputDelay<2>    late{1.4 * kTs};
         const auto                      res = design::mpc<20, 5>(kDampedMass, kTs, weights(), kLoose, noise, design::InputDisturbance{.walk = 1e-2}, late);
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc);                 // the ulps two computations of the law agree to

@@ -427,9 +427,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4}, InputDelay<3>{0.022});
- * constexpr auto kObs = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0}, InputDelay<3>{0.022});
- * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.004});
+ * constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4}, design::InputDelay<3>{0.022});
+ * constexpr auto kObs = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<3>{0.022});
+ * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.004});
  * @endcode
  *
  * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point.
@@ -446,7 +446,7 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant, none on the
  *   input's delay states, and on a late reading's what the plant moved under it until the reading
  *   was taken.
- * - `InputDelay`: the filter is on discretize(plant, Ts, InputDelay<N>{θ}), the plant then the
+ * - `InputDelay`: the filter is on discretize(plant, Ts, design::InputDelay<N>{θ}), the plant then the
  *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M has no
  *   rows on them (predict shifts the applied input in, the readings do not correct it), and their
  *   error poles are at 0; with an InputDisturbance they carry d's correction. A given M has a row

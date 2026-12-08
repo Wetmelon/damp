@@ -89,7 +89,7 @@ namespace damp {
  *   the filter on the design's nonzeros; set_gains(K) retunes the gain (the integrators'
  *   back-calculation map recomputed), set_gains(res) installs a redesign of the same shape.
  * - The observers (estimation/fixed_gain_observer.hpp), design::observer's of any kind:
- *   FixedGainObserver's A, B, C, D and M, set_gain(M) and set_gains(res). A filter designed from a
+ *   FixedGainObserver's A, B, C, D and M, set_gains(M) and set_gains(res). A filter designed from a
  *   noise (design::kalman's) also names its recursive filter, `Law<kRes, float>::Recursive` (and
  *   `::Tunable::Recursive`, the same type): the KalmanFilter of the same model and noise, on the
  *   design's constants, as it has no gain to set. On a gain placed or given, `::Recursive` does not

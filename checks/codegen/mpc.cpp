@@ -20,7 +20,7 @@ constexpr MPCCost kMpcCost{
     .Ru = damp::Matrix{{1.0}},
 };
 constexpr auto kMpc = mpc<10, 5>(
-    codegen::kBalancer, codegen::kTs, kMpcCost, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, damp::InputDelay<3>{codegen::kDelay}, codegen::kTorque,
+    codegen::kBalancer, codegen::kTs, kMpcCost, codegen::kNoise, CustomDisturbance{.Bd = codegen::kLoads, .outputs = {0}, .walk = codegen::kLoadWalk}, InputDelay<3>{codegen::kDelay}, codegen::kTorque,
     OutputLimits{.outputs = {1, 2}, .lower = {-1.5, -0.26}, .upper = {1.5, 0.26}}
 );
 

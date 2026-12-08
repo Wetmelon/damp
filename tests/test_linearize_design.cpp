@@ -52,7 +52,7 @@ constexpr ColVec<2, double> encoders(const ColVec<4, double>& x, const ColVec<1,
 // Upright at rest; and tilted by 0.3 rad, the stage accelerating at g·tan θ, which holds it there
 constexpr double      kTilt = 0.3;
 inline constexpr auto kUpright = design::linearize(stage_pole, encoders);
-inline constexpr auto kTilted = design::linearize(stage_pole, encoders, OperatingPoint{.x = {0.0, 0.0, kTilt, 0.0}, .u = {kG * damp::tan(kTilt)}});
+inline constexpr auto kTilted = design::linearize(stage_pole, encoders, design::OperatingPoint{.x = {0.0, 0.0, kTilt, 0.0}, .u = {kG * damp::tan(kTilt)}});
 
 // The examples' LQG on the upright linearization: the continuous plant and the sample time, a
 // Kalman filter on the two encoders, the stage's position held at r, its acceleration limited

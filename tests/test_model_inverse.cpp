@@ -499,11 +499,11 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
     TEST_CASE_TEMPLATE("output_inverse with an InputDelay inverts the plant whose input arrives late", T, float, double) {
         // θ = 1.5 samples: a whole sample, which adds one to the relative degree, then half a
         // sample, which splits each input over two periods and moves the zeros.
-        constexpr size_t    NP = 40;
-        const auto          plant = lag_pair<T>();
-        const T             Ts = T{0.125};
-        const InputDelay<2> late{0.1875};
-        const auto          inv = design::output_inverse<NP>(plant, Ts, late);
+        constexpr size_t            NP = 40;
+        const auto                  plant = lag_pair<T>();
+        const T                     Ts = T{0.125};
+        const design::InputDelay<2> late{0.1875};
+        const auto                  inv = design::output_inverse<NP>(plant, Ts, late);
         REQUIRE(inv.success);
         static_assert(std::is_same_v<decltype(inv), const design::OutputInverseResult<4, 1, NP, T>>); // [x; v(k−1); v(k−2)]
         CHECK(inv.relative_degree[0] == 2);
@@ -514,7 +514,7 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
         CHECK(damp::test::within_ulps(inv.u_preview, inv_model.u_preview, T{64}));
 
         // The delayed model's own trajectory, in double: x* carries the inputs on their way.
-        const auto                 model = *discretize(lag_pair<double>(), 0.125, InputDelay<2>{0.1875});
+        const auto                 model = *discretize(lag_pair<double>(), 0.125, design::InputDelay<2>{0.1875});
         const auto                 t = simulate<200>(model, 30, 90);
         OutputInverse<4, 1, NP, T> runtime{inv};
         double                     err_x = 0.0;
@@ -536,11 +536,11 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
 
     TEST_CASE_TEMPLATE("state_feedforward with an InputDelay recovers the input of the plant whose input arrives late", T, float, double) {
         const auto plant = lag_pair<T>();
-        const auto ff = design::state_feedforward(plant, T{0.125}, InputDelay{0.0625}); // half a sample
+        const auto ff = design::state_feedforward(plant, T{0.125}, design::InputDelay{0.0625}); // half a sample
         REQUIRE(ff.success);
         static_assert(std::is_same_v<decltype(ff), const design::StateFeedforwardResult<3, 1, T>>); // [x; v(k−1)]
 
-        const auto             model = *discretize(lag_pair<double>(), 0.125, InputDelay{0.0625});
+        const auto             model = *discretize(lag_pair<double>(), 0.125, design::InputDelay{0.0625});
         const auto             t = simulate<60>(model, 3, 40);
         const StateFeedforward run{ff};
         double                 worst = 0.0;
@@ -556,11 +556,11 @@ TEST_SUITE("Model inverse: the sampled forms and an input delay") {
 
     TEST_CASE("the sampled forms refuse a delay or a preview that does not fit, and a plant in the other domain") {
         const auto plant = lag_pair<double>();
-        CHECK(design::output_inverse<12>(plant, 0.125, InputDelay<2>{0.3}).status == design::DesignStatus::invalid_parameter);   // θ > N·Ts
-        CHECK(design::output_inverse<2>(plant, 0.125, InputDelay<2>{0.1875}).status == design::DesignStatus::invalid_parameter); // r = 2 needs NP ≥ 3
-        CHECK(design::state_feedforward(plant, 0.125, InputDelay{-0.01}).status == design::DesignStatus::invalid_parameter);     // θ < 0
-        CHECK(design::state_feedforward(plant, 0.0).status == design::DesignStatus::invalid_sample_time);                        // no Ts
-        CHECK(design::state_feedforward(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);  // a discrete plant sampled again
+        CHECK(design::output_inverse<12>(plant, 0.125, design::InputDelay<2>{0.3}).status == design::DesignStatus::invalid_parameter);   // θ > N·Ts
+        CHECK(design::output_inverse<2>(plant, 0.125, design::InputDelay<2>{0.1875}).status == design::DesignStatus::invalid_parameter); // r = 2 needs NP ≥ 3
+        CHECK(design::state_feedforward(plant, 0.125, design::InputDelay{-0.01}).status == design::DesignStatus::invalid_parameter);     // θ < 0
+        CHECK(design::state_feedforward(plant, 0.0).status == design::DesignStatus::invalid_sample_time);                                // no Ts
+        CHECK(design::state_feedforward(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);          // a discrete plant sampled again
         CHECK(design::output_inverse<12>(*discretize(plant, 0.125), 0.125).status == design::DesignStatus::invalid_sample_time);
         auto broken = plant;
         broken.A(1, 0) = runtime_nan();

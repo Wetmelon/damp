@@ -93,7 +93,7 @@
  * // each tick: x_hat = estimator.step(y, u_previous);
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
- * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
+ * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
  * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
@@ -134,7 +134,7 @@ namespace design {
  * Without it the arrival weight is P∞⁻¹, the steady-state Kalman covariance's inverse, and the QP's
  * Hessian and its factor are constant. With it the runtime carries the arrival covariance P as its
  * lower-triangular factor S, P = S Sᵀ, from the design's P∞ or the P₀ of
- * MHE::set_initial_state(x0, P0), and as each sample leaves the window takes one Kalman step on it:
+ * MHE::reset(x0, P0), and as each sample leaves the window takes one Kalman step on it:
  * @f[
  *   P^+ = P - P C^\top (C P C^\top + R)^{-1} C P, \qquad P \leftarrow A P^+ A^\top + Q,
  * @f]
@@ -148,7 +148,7 @@ namespace design {
  * On a linear model the recursion is the Riccati recursion of the Kalman filter, which reads no
  * data and converges to P∞ from any P₀: started at P∞ the estimator is the steady-state one, to
  * rounding. What it adds is a weight that is right while it has not converged: after
- * set_initial_state(x0, P0) with the uncertainty of a prior guess (at start-up, or after an event
+ * reset(x0, P0) with the uncertainty of a prior guess (at start-up, or after an event
  * that moved the state by an unknown amount), the readings take over the window at once where
  * P∞⁻¹ holds the guess as if it were known to P∞; and after a reading it refuses (not finite),
  * the covariance grows by a time update alone and the weight loosens with it.
@@ -365,7 +365,7 @@ constexpr void mhe_box_bounds(design::MHEResult<NX, NU, NY, NH, T, NXC, NID, NOD
 /**
  * @brief The window's covariance W + δ I, δ = √ε·max diag(W): invertible when W is singular
  *        (noise on fewer channels than states, a late reading's delay states that hold no noise of
- *        their own). The design takes its noise so, and MHE::set_initial_state its P₀.
+ *        their own). The design takes its noise so, and MHE::reset(x0, P0) its P₀.
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr Matrix<N, N, T> window_covariance(const Matrix<N, N, T>& W) {
@@ -1001,8 +1001,8 @@ template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * @code
  * constexpr double kTs = 0.1;
  * constexpr double kTsFast = 0.01;
- * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, OutputDelay<2>{0.015});
+ * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
+ * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, design::OutputDelay<2>{0.015});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
  * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
@@ -1086,7 +1086,7 @@ constexpr auto mhe(const P& plant, const Args&... args) {
  *
  * The first update primes the whole window with the first sample, so there is no warm-up branch
  * — early estimates simply assume the system was at rest at the first measurement. Seed
- * set_initial_state() beforehand when a better prior is available.
+ * the prior with reset(x0) beforehand when a better one is available.
  *
  * state() is the estimate on the design's model, [x; v; late readings; d]: after update the
  * window's last state, after predict its prediction A x̂ + B u, as KalmanFilter's. A QP that gives
@@ -1162,8 +1162,8 @@ public:
         }
     }
 
-    /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step): the input delay states are the inputs applied before it. */
-    constexpr void set_initial_state(const ColVec<NXE, T>& x0) {
+    /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step; the window stays, reset() forgets it): the input delay states are the inputs applied before it. */
+    constexpr void reset(const ColVec<NXE, T>& x0) {
         x_bar = window_part(x0);
         c_last_ = x_bar;
         for (size_t i = 0; i < NXD; ++i) {
@@ -1185,7 +1185,7 @@ public:
      *         is P∞⁻¹), on an estimator that is not valid(), or when that block is not positive
      *         definite or not finite, or the Hessian does not factor with its inverse
      */
-    [[nodiscard]] constexpr bool set_initial_state(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
         if (!valid_ || !art.recursive_arrival) {
             return false;
         }
@@ -1200,7 +1200,7 @@ public:
             return false;
         }
         S_ = *S;
-        set_initial_state(x0);
+        reset(x0);
         return true;
     }
 

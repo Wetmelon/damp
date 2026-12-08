@@ -56,7 +56,7 @@ inline constexpr double kTs = 0.01;       // 100 Hz control
  *        in pendulum_f for θ̇ and the torque, τ = −m g ℓ sin θ, the torque that cancels gravity
  */
 [[nodiscard]] constexpr auto held_at(double theta) {
-    return design::trim(pendulum_f, OperatingPoint{.x = {theta, 0.0}}, design::FixedStates{0});
+    return design::trim(pendulum_f, design::OperatingPoint{.x = {theta, 0.0}}, design::FixedStates{0});
 }
 
 /** @brief Upright and at rest, trimmed by the compiler: where the law the firmware starts with holds the pendulum */

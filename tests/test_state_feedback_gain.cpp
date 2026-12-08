@@ -265,8 +265,8 @@ TEST_SUITE("State feedback given: Gain{.K}") {
     TEST_CASE("with an InputDelay K covers the delay states, between the plant's and the integrators' columns") {
         //! An LQI on a plant whose input arrives 1.5 periods late: K on [x; v(k−1); v(k−2); ξ].
         const design::IntegralAction integral{.Q = 1.0};
-        const auto                   lqi = design::state_feedback(kCart, kTs, kWeights, integral, InputDelay<2>{0.015}, kLimits);
-        const auto                   given = design::state_feedback(kCart, kTs, design::Gain{.K = lqi.K}, integral, InputDelay<2>{0.015}, kLimits);
+        const auto                   lqi = design::state_feedback(kCart, kTs, kWeights, integral, design::InputDelay<2>{0.015}, kLimits);
+        const auto                   given = design::state_feedback(kCart, kTs, design::Gain{.K = lqi.K}, integral, design::InputDelay<2>{0.015}, kLimits);
         REQUIRE(lqi.success);
         REQUIRE(given.success);
         static_assert(same_type<decltype(given), decltype(lqi)>);
@@ -274,7 +274,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(given.delay_gain() == lqi.delay_gain());
         CHECK(same_poles(given.e, lqi.e, 1e-10));
         //! The plant is the delayed model; the law reads its first two states and holds the rest itself.
-        const auto delayed = discretize(kCart, kTs, InputDelay<2>{0.015}).value();
+        const auto delayed = discretize(kCart, kTs, design::InputDelay<2>{0.015}).value();
         LQI        a{lqi};
         LQI        b{given};
         CHECK(widest_gap(a, b, delayed, ColVec<4>{}, kTrackState, 600) <= 64.0);
@@ -284,16 +284,16 @@ TEST_SUITE("State feedback given: Gain{.K}") {
 
         //! Two inputs, one period of delay: two rows, three plant columns, then two delay states.
         const design::LQRCost<3, 2> w2{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()};
-        const auto                  two = design::state_feedback(kTwoInput, kTs, w2, InputDelay{0.004});
-        const auto                  two_given = design::state_feedback(kTwoInput, kTs, design::Gain{.K = two.K}, InputDelay{0.004});
+        const auto                  two = design::state_feedback(kTwoInput, kTs, w2, design::InputDelay{0.004});
+        const auto                  two_given = design::state_feedback(kTwoInput, kTs, design::Gain{.K = two.K}, design::InputDelay{0.004});
         REQUIRE(two_given.success);
         static_assert(same_type<decltype(two_given), decltype(two)>);
         static_assert(decltype(two_given.K)::rows() == 2 && decltype(two_given.K)::cols() == 5);
         CHECK(same_poles(two_given.e, two.e, 1e-10));
 
         //! A late reading: the filter carries its delay state, the gain reads none of it.
-        const auto late = design::state_feedback(kCart, kTs, kWeights, kNoise, OutputDelay{0.005});
-        const auto late_given = design::state_feedback(kCart, kTs, design::Gain{.K = late.K}, kNoise, OutputDelay{0.005});
+        const auto late = design::state_feedback(kCart, kTs, kWeights, kNoise, design::OutputDelay{0.005});
+        const auto late_given = design::state_feedback(kCart, kTs, design::Gain{.K = late.K}, kNoise, design::OutputDelay{0.005});
         REQUIRE(late_given.success);
         static_assert(same_type<decltype(late_given), decltype(late)>);
         static_assert(decltype(late_given.K)::cols() == 2);
@@ -319,7 +319,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         REQUIRE(fast.success);
         CHECK(design::state_feedback(kCart, kTs, design::Gain{.K = fast.K}).success);
         const Matrix<1, 4> blind{{fast.K(0, 0), fast.K(0, 1), 0.0, 0.0}};
-        CHECK(design::state_feedback(kCart, kTs, design::Gain{.K = blind}, InputDelay<2>{0.015}).status == design::DesignStatus::not_stabilizable);
+        CHECK(design::state_feedback(kCart, kTs, design::Gain{.K = blind}, design::InputDelay<2>{0.015}).status == design::DesignStatus::not_stabilizable);
 
         //! Not finite: NaN and ±∞, from their bits at run time.
         for (const double bad : {runtime_nan(), runtime_inf(), -runtime_inf()}) {
@@ -345,7 +345,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         //! At compile time (each one a static_assert):
         //!   design::state_feedback(kCart, kTs, design::Gain{.K = Matrix{{1.0}}});                                     // controller_gain_size<1, 2, 1, 1>
         //!   design::state_feedback(kCart, kTs, design::Gain{.K = Matrix{{1.0, 2.0}}}, design::IntegralAction{.Q = 1.0}); // controller_gain_size<1, 3, 1, 2>
-        //!   design::state_feedback(kCart, kTs, design::Gain{.K = Matrix{{1.0, 2.0}}}, InputDelay<2>{0.015});          // controller_gain_size<1, 4, 1, 2>
+        //!   design::state_feedback(kCart, kTs, design::Gain{.K = Matrix{{1.0, 2.0}}}, design::InputDelay<2>{0.015});          // controller_gain_size<1, 4, 1, 2>
         //!   design::state_feedback(kCart, kTs, kWeights, design::Gain{.K = Matrix{{1.0, 2.0}}});                      // the weights given twice
     }
 }

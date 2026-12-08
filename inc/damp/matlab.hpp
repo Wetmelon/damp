@@ -640,7 +640,7 @@ template<size_t N, typename T>
  */
 template<size_t NX, size_t NU, typename T = double, typename F, typename H>
 [[nodiscard]] constexpr auto linmod(const F& dynamics, const H& output, const ColVec<NX, T>& x_op, const ColVec<NU, T>& u_op, T epsilon = T{0}) {
-    const OperatingPoint point{.x = x_op, .u = u_op};
+    const design::OperatingPoint point{.x = x_op, .u = u_op};
     if (damp::isfinite(epsilon) && !damp::finite_positive(epsilon)) {
         return design::linearize(dynamics, output, point);
     }

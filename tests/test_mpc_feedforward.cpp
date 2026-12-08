@@ -221,9 +221,9 @@ TEST_SUITE("MPC feedforward") {
     TEST_CASE("a measured-state MPC with an InputDelay pads x_ref with u_ref on the delay states it holds") {
         //! At the planned point each input on its way is u_ref, as the LQ laws pad it. The shifted
         //! law holds its own inputs, u − u_ref: the same QP once its delay states start there.
-        const auto art = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kMoveLim, design::TrackedOutputs{{1}}, InputDelay<2>{1.5 * kTs});
+        const auto art = design::mpc<20, 5>(kLagsC, kTs, both_weighed(), kMoveLim, design::TrackedOutputs{{1}}, design::InputDelay<2>{1.5 * kTs});
         REQUIRE(art.success);
-        const auto   truth = discretize(kLagsC, kTs, InputDelay<2>{1.5 * kTs}).value(); // [x; v(k−1); v(k−2)]
+        const auto   truth = discretize(kLagsC, kTs, design::InputDelay<2>{1.5 * kTs}).value(); // [x; v(k−1); v(k−2)]
         const double u_ref = 0.4;
         MPC          fed{art};
         MPC          hand{art};
@@ -255,8 +255,8 @@ TEST_SUITE("MPC feedforward") {
         constexpr StateSpace<2, 1, 2, double, 2, 2> noisy{.A = kLagsC.A, .B = kLagsC.B, .C = kLagsC.C};
         const design::KalmanNoise                   noise{.Q = diag(1e-3, 1e-3), .R = diag(1e-6, 1e-6)};
         const design::CustomDisturbance             load{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {1}, .walk = 1e-1};
-        const InputDelay                            in{0.4 * kTs};
-        const OutputDelay<2>                        out{1.4 * kTs};
+        const design::InputDelay                    in{0.4 * kTs};
+        const design::OutputDelay<2>                out{1.4 * kTs};
         const auto                                  art = design::mpc<20, 5>(noisy, kTs, both_weighed(), kMoveLim, noise, load, in, out);
         REQUIRE(art.success);
         auto truth = discretize(noisy, kTs, in, out).value(); // [x; v(k−1); the readings on their way]

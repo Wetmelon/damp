@@ -273,7 +273,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
 }
 
 /// The Kalman design on that plant with its input 2.2 samples late: [x; v(k−1); v(k−2); v(k−3)].
-inline constexpr auto kDelayedDesign = design::kalman(mass_spring(), 0.01, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4}, InputDelay<3>{0.022});
+inline constexpr auto kDelayedDesign = design::kalman(mass_spring(), 0.01, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4}, design::InputDelay<3>{0.022});
 
 inline constexpr auto kSecondSensorPattern = SparsityPattern<2, 3>{}.unit_diagonal(0, 0, 1).values(1, 1, 1, 2); // [1 0 0; 0 · ·]
 
@@ -676,7 +676,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
     TEST_CASE_TEMPLATE("a delay-state model, its Q singular: the delay states hold the inputs exactly, with zero rows in the factor", T, float, double) {
         // A mass on a spring whose input arrives 1.5 samples late: [x; v(k−1); v(k−2)], the
         // process noise on the plant only (G has no row for a delay state).
-        const auto model = *discretize(mass_spring(), 0.01, InputDelay<2>{0.015});
+        const auto model = *discretize(mass_spring(), 0.01, design::InputDelay<2>{0.015});
         const auto sys = model.template as<T>();
         static_assert(std::is_same_v<decltype(sys), const StateSpace<4, 1, 1, T, 2, 1>>);
         const Matrix<2, 2, T> Q = Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-2)});

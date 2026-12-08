@@ -101,7 +101,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 `design::fn(...) → Result { gains, success, .as<U>() } → Runtime.tick(...)` is the ladder; plant builders and host sim are not on it. [docs/architecture.md](docs/architecture.md) gives each rule's context.
 
 - The trailing pack is the one spelling: no options or config struct.
-- A new option is a new type that names its kind, `using option_kind = design::kind::…;`, and a new kind is a tag in `design/options.hpp`.
+- A new option is a new type in `damp::design` that names its kind, `using option_kind = design::kind::…;`, and a new kind is a tag in `design/options.hpp`. Every option is `design::`, wherever else it is taken (`discretize`, a runtime): `make option-table-check` fails on one outside.
 - What the gain does not depend on is an option, not a weight.
 - A limit option's ends are `.lower` and `.upper`, a box inside another option is `.limits`, and a list of indices is a C array.
 - A new design has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
