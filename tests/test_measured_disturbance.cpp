@@ -741,7 +741,11 @@ TEST_SUITE("MeasuredDisturbance") {
         //! The held outputs in one place, in every design that holds r: a disturbance model's .outputs, or a TrackedOutputs without one (one_of).
         static_assert(!Targets::apart<design::InputDisturbance<1>, Held> && !design::detail::mpc_options::apart<design::InputDisturbance<1>, Held>);
         static_assert(!Targets::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M> && !design::detail::state_feedback_options::apart<Held, design::CustomDisturbance<2, 0, 1, 1>, M>);
-        static_assert(Targets::apart<Held, M, InputDelay<>> && !Targets::apart<design::NoDisturbance, Held>); // NoDisturbance too: one option of the group
+        static_assert(Targets::apart<Held, M, InputDelay<>> && Targets::apart<design::NoDisturbance, Held>); // NoDisturbance stands for no model: beside a TrackedOutputs
+        static_assert(design::detail::state_feedback_options::apart<design::NoDisturbance, Held> && design::detail::mpc_options::apart<design::NoDisturbance, Held>);
+        static_assert(!Targets::unique<design::InputDisturbance<1>, design::NoDisturbance>); // a model and none: still two of one kind
+        //! NoDisturbance given is the default left out: the same target, and an LQR without a filter.
+        CHECK(design::steady_state_target(*kLags, design::NoDisturbance{}, design::TrackedOutputs{{0}}).target_r == design::steady_state_target(*kLags, design::TrackedOutputs{{0}}).target_r);
 
         //! An output out of range or listed twice, as the LQR refuses it.
         CHECK(design::steady_state_target(*kLags, design::TrackedOutputs{{2}}).status == design::DesignStatus::bad_weights);

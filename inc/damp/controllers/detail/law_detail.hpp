@@ -424,7 +424,7 @@ consteval bool check_delays() {
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
-    constexpr bool spec = Filtered || option_count<kind::Disturbance, Opts...> == 0;
+    constexpr bool spec = Filtered || given_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
     constexpr bool kept = Filtered || option_count<kind::InnovationRecord, Opts...> == 0;
     static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
