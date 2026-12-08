@@ -1032,6 +1032,8 @@ def main() -> int:
     designs = {d: Design(d, c) for d in PAGED}
 
     BUILD.mkdir(parents=True, exist_ok=True)
+    for stale in BUILD.glob("*.html"):  # a page renamed or removed since the last run
+        stale.unlink()
     written = 0
 
     def write(file: str, title: str, crumb: str, page: tuple[str, list[tuple[str, str]]], tab: str) -> None:
