@@ -816,7 +816,7 @@ TEST_SUITE("LQ limits") {
         const auto res = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
         REQUIRE(res.success);
         LQI        law{res.template as<T>()};
-        const T    du_dxi = -law.getK()(0, 2);
+        const T    du_dxi = -law.gains()(0, 2);
         const T    h = static_cast<T>(kTs);
         const auto tick = [&](T xi, T r) {
             law.integral.xi(0) = xi;

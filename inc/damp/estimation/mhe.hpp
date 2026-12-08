@@ -1513,9 +1513,9 @@ public:
 private:
     /** @brief The operating point on the design's model: x_op with u_op in each input delay state, y_op in each late reading's and 0 on d; u_op then 0 on a measured d; y_op; and the plant's own. */
     struct HeldPoint {
-        ColVec<NXE, T>                x{};     ///< x_op on the model
-        ColVec<NUT, T>                u{};     ///< [u_op; 0]
-        ColVec<NY, T>                 y{};     ///< y_op
+        ColVec<NXE, T>                        x{};     ///< x_op on the model
+        ColVec<NUT, T>                        u{};     ///< [u_op; 0]
+        ColVec<NY, T>                         y{};     ///< y_op
         design::OperatingPoint<NX, NU, NY, T> plant{}; ///< The plant's point, as the design or set_operating_point gave it
     };
     using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mhe_point>; ///< The operating point, where the design took one

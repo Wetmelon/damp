@@ -39,12 +39,12 @@ constexpr double kTs = 0.05;
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5,
 // read by a sensor with its own offset (y off C·x). kMoved is another point of the same model: the
 // cart 0.3 further up, the same pull, the reading 0.3 more.
-constexpr StateSpace      kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-constexpr design::OperatingPoint  kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
-constexpr design::OperatingPoint  kMoved{.x = {0.8, 0.0}, .u = {2.0}, .y = {1.0}};
-constexpr double          kLow = 0.5;
-constexpr double          kHigh = 3.5;
-constexpr design::MPCCost kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
+constexpr StateSpace             kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr design::OperatingPoint kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
+constexpr design::OperatingPoint kMoved{.x = {0.8, 0.0}, .u = {2.0}, .y = {1.0}};
+constexpr double                 kLow = 0.5;
+constexpr double                 kHigh = 3.5;
+constexpr design::MPCCost        kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
 
 // The limits about the point, and by hand on the deviations: u, its rate, the output and the position.
 constexpr design::InputLimits     kInput{.lower = {kLow}, .upper = {kHigh}};
@@ -85,15 +85,15 @@ static_assert(kMhe.success && kMheHand.success && kMheMoved.success && kMheLoad.
 
 // The inverses, on a lag that the stable inverse takes (the sampled double integrator's zero at −1
 // it refuses): 1/((s + 1)(s + 2)), held at x = 0.4 by u = 0.8.
-constexpr StateSpace     kLag{.A = Matrix{{0.0, 1.0}, {-2.0, -3.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr StateSpace             kLag{.A = Matrix{{0.0, 1.0}, {-2.0, -3.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
 constexpr design::OperatingPoint kHeld{.x = {0.4, 0.0}, .u = {0.8}, .y = {0.45}};
 constexpr design::OperatingPoint kHeldMoved{.x = {0.6, 0.0}, .u = {1.2}, .y = {0.65}};
-constexpr auto           kForward = design::state_feedforward(kLag, kTs, kHeld);
-constexpr auto           kForwardHand = design::state_feedforward(kLag, kTs);
-constexpr auto           kForwardMoved = design::state_feedforward(kLag, kTs, kHeldMoved);
-constexpr auto           kInverse = design::output_inverse<4>(kLag, kTs, kHeld);
-constexpr auto           kInverseHand = design::output_inverse<4>(kLag, kTs);
-constexpr auto           kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
+constexpr auto                   kForward = design::state_feedforward(kLag, kTs, kHeld);
+constexpr auto                   kForwardHand = design::state_feedforward(kLag, kTs);
+constexpr auto                   kForwardMoved = design::state_feedforward(kLag, kTs, kHeldMoved);
+constexpr auto                   kInverse = design::output_inverse<4>(kLag, kTs, kHeld);
+constexpr auto                   kInverseHand = design::output_inverse<4>(kLag, kTs);
+constexpr auto                   kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
 static_assert(kForward.success && kForwardHand.success && kForwardMoved.success && kInverse.success && kInverseHand.success && kInverseMoved.success);
 
 // The model the loops run on, in deviations from the point.
