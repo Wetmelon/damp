@@ -7,7 +7,7 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRWeights, Gain, IntegralAction;
+ * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
  *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
@@ -22,6 +22,7 @@
 #include "damp/controllers/law.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/lqr_cost.hpp"     // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -30,6 +31,7 @@
 #include "damp/estimation/observer.hpp" // IWYU pragma: export
 #include "damp/math/complex.hpp"
 #include "damp/matrix/matrix.hpp"
+#include "damp/systems/operating_point.hpp"
 #include "damp/systems/state_space.hpp"
 #include "damp/toolbox/bounds.hpp"
 
@@ -78,9 +80,9 @@ struct runtime_estimator {
 };
 
 /** @brief An ObserverResult, any kind, runs as the FixedGainObserver of its sizes (its fixed gain M), in the runtime's scalar @p T. */
-template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, typename T>
-struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec>, T> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer and the disturbance
+template<size_t NXK, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, typename T>
+struct runtime_estimator<design::ObserverResult<NXK, NU, NY, U, NW, NV, ND, Spec, OP>, T> {
+    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, OP>>; ///< The observer and the disturbance, about the design's point where it took one
 };
 
 /** @brief The runtime of a design's filter half (`Filter`: an ObserverResult or NoEstimator), in the scalar @p T. */
@@ -96,7 +98,7 @@ struct held_estimator {
 /** @brief A FixedGainObserver on any store: the one of its sizes on members. */
 template<size_t NXK, size_t NU, size_t NY, typename T, size_t ND, typename Store>
 struct held_estimator<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
-    using type = FixedGainObserver<NXK, NU, NY, T, ND>; ///< The observer of these sizes, on members
+    using type = FixedGainObserver<NXK, NU, NY, T, ND, HeldObserver<NXK, NU, NY, T, Store::point>>; ///< The observer of these sizes, on members
 };
 
 /** @brief The estimator @p E on members: what a design's filter half runs as (runtime_estimator_t), whatever store @p E is on. */
@@ -175,6 +177,28 @@ template<size_t NXL, size_t NU, size_t NK, size_t N, typename T>
     return g;
 }
 
+/**
+ * @brief What the reference reads at the operating point @p op: @p map·y_op, less on a law that
+ *        integrates its measured state the integrated outputs' model there, Ci·C·x_op (@p Ci_x, on
+ *        the law's model with each delay state at u_op) + Ci·D·u_op (@p Ci_u). The law subtracts it
+ *        from r, so r is in y's units and the target or the integrators work about the point.
+ *
+ * design::state_feedback forms it for a `constexpr` design's Law, and the runtime where its point
+ * is set (the design, set_gains(res), set_operating_point). NI = 0: a target's, map·y_op alone.
+ */
+template<size_t NID, size_t NR, size_t NYP, size_t NX, size_t NU, size_t NI, size_t NXL, typename T>
+[[nodiscard]] constexpr ColVec<NR, T> point_reference(const Matrix<NR, NYP, T>& map, const OperatingPoint<NX, NU, NYP, T>& op, const Matrix<NI, NXL, T>& Ci_x, const Matrix<NI, NU, T>& Ci_u) {
+    ColVec<NR, T> r = map * op.y;
+    if constexpr (NI > 0) {
+        static_assert(NI == NR && NXL == NX + (NID * NU), "The integrators' reference is theirs, on the law's model.");
+        r -= (Ci_x * on_law_model<NID>(op.x, op.u)) + (Ci_u * op.u);
+    } else {
+        static_cast<void>(Ci_x);
+        static_cast<void>(Ci_u);
+    }
+    return r;
+}
+
 } // namespace detail
 
 namespace design {
@@ -187,6 +211,7 @@ namespace detail {
 
 using ::damp::detail::estimator_traits;
 using ::damp::detail::integrator_unwind;
+using ::damp::detail::point_reference;
 using ::damp::detail::runtime_estimator_t;
 
 /**
@@ -204,91 +229,12 @@ struct Integrators {
 } // namespace detail
 
 /**
- * @struct LQRWeights
- * @brief The cost of an LQ design: what to penalize and how much.
- *
- * The weights Q, R and N, in the plant's own time domain: a cost integral on a continuous plant
- * (with a Ts argument it is discretized exactly), per step on a discrete one. Q penalizes the
- * plant states x, R the inputs u, and N the cross term 2xᵀNu. Braces size it from the call:
- * `{.Q = Q, .R = R}`, a 1 × 1 weight there a bare scalar or braced (`.R = 0.5` or `.R = {0.5}`
- * for one input). Named, it takes its sizes from its fields, as inline:
- * `LQRWeights{.Q = diag(1.0, 0.1), .R = 0.5}` is LQRWeights<2, 1>, a scalar one input's weight
- * (or one state's, `.Q = 1.0`), and NU is 1 unless a field says otherwise. Q gives the scalar,
- * double for an integer. Integral action brings its own cost:
- * IntegralAction{.Q, …} among the options. The limits the law runs within are not the cost's:
- * InputLimits among the options.
- *
- * An R that is not positive definite is refused with DesignStatus::bad_weights.
- */
-template<size_t NX, size_t NU = 1, typename T = double>
-struct LQRWeights {
-    using option_kind = kind::Weights; ///< Its kind of design option
-    Matrix<NX, NX, T> Q{};             ///< The weight on the plant states x: NX × NX, positive semidefinite (default zero)
-    Matrix<NU, NU, T> R{};             ///< The weight on the inputs u: NU × NU, positive definite (required: the default zero is refused)
-    Matrix<NX, NU, T> N{};             ///< The weight on the cross term 2xᵀNu between x and u: NX × NU (default zero)
-};
-
-// Sizes from the fields, as KalmanNoise's: a Matrix gives its size, a scalar is 1 × 1, and a field
-// in braces gives none (`.R = {0.5}` and `.R = {{0.5}}` are one input, the struct's NU = 1). Q gives
-// the scalar, double for an integer, and R and N take it (type_identity_t). A guide reads the
-// fields in order, not by name, so the guides on two matrices tell R from N by their shapes: a
-// square one is R, one with Q's rows N (R left out), one with R's columns N (Q left out).
-
-/** @brief LQRWeights{.Q = Q}: NX from Q, one input. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.N = N} alone, N not square: NX and NU from N. */
-template<size_t NX, size_t NU, typename T>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NU, T>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = R}: NX from Q, NU from R. */
-template<size_t NX, typename T, size_t NU = 1>
-LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = r}: one input's weight, a scalar. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.Q = q, .R = R}: one state's weight, a scalar. */
-template<typename Q, size_t NU = 1>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = q, .R = r}: one state, one input. */
-template<typename Q>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, detail::literal_scalar_t<Q>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = Q, .N = N}, R left out: N has Q's rows and is not square. */
-template<size_t NX, typename T, size_t NU>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NX, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .N = {{…}}}, R left out: N's rows are Q's, its columns NU. */
-template<size_t NX, typename T, size_t NU>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NX, T>, const damp::type_identity_t<T> (&)[NX][NU]) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.R = R, .N = N}, Q left out: N has R's columns and is not square. */
-template<size_t NX, size_t NU, typename T>
-    requires(NX != NU)
-LQRWeights(Matrix<NU, NU, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = R, .N = N}. */
-template<size_t NX, typename T, size_t NU = 1>
-LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = r, .N = N}: one input's weight, a scalar. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>, damp::type_identity_t<Matrix<NX, 1, T>>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.Q = q, .R = R, .N = N}: one state's weight, a scalar. */
-template<typename Q, size_t NU = 1>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>, Matrix<1, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = q, .R = r, .N = n}: one state, one input, scalars. */
-template<typename Q>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, detail::literal_scalar_t<Q>>>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
-
-/**
  * @struct Gain
- * @brief The law's gain K, given in place of LQ weights or poles.
+ * @brief The law's gain K, given in place of an LQ cost or poles.
  *
  * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
  * u = −K·[x; v; ξ], about the target, and builds everything else from the plant and the options as
- * the LQ weights would: the target, the filter, the integrators and their anti-windup map (from
+ * the LQ cost would: the target, the filter, the integrators and their anti-windup map (from
  * K), the limits, the delays and a disturbance model. The result and its runtime are the LQ
  * design's types, S zero.
  *
@@ -316,7 +262,7 @@ LQRWeights(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, de
  */
 template<size_t NU, size_t NK, typename T = double>
 struct Gain {
-    using option_kind = kind::Weights;   ///< Its kind of design option
+    using option_kind = kind::GainSpec;  ///< Its kind of design option
     static constexpr size_t inputs = NU; ///< The rows of K: the inputs
     static constexpr size_t states = NK; ///< The columns of K: the states of the law's model
     static_assert(damp::is_floating_point_v<T>, "A Gain's K is a Matrix of floating-point entries, or one floating-point number.");
@@ -332,9 +278,21 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 Gain(T) -> Gain<1, 1, T>;
 
-/** @brief The spec of a law's gain: LQRWeights for the LQ gain, Poles for a placed one, a Gain for one given. The weights are an argument, never an option. */
+namespace detail {
+
+/** @brief Whether @p S is an LQRCost. */
+template<typename S>
+inline constexpr bool is_lq_cost = false;
+
+/** @brief An LQRCost is. */
+template<size_t NX, size_t NU, typename T>
+inline constexpr bool is_lq_cost<LQRCost<NX, NU, T>> = true;
+
+} // namespace detail
+
+/** @brief The spec of a law's gain: LQRCost for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
 template<typename W>
-concept GainSpec = OptionOf<W, kind::Weights>;
+concept GainSpec = OptionOf<W, kind::GainSpec>;
 
 /** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, an ObserverGain for one given. */
 template<typename F>
@@ -342,7 +300,7 @@ concept FilterSpec = OptionOf<F, kind::KalmanNoise> || OptionOf<F, kind::Observe
 
 namespace detail {
 
-/** @brief The gain of a design is the LQ one, from its weights. */
+/** @brief The gain of a design is the LQ one, from its cost. */
 struct LQGain {};
 
 /** @brief The demand limit among @p opts on the gain's terms (@p Terms, a DemandTerms), or off without one. */
@@ -360,8 +318,8 @@ template<typename Terms, typename... Opts>
 /**
  * @brief Integral action: integrators on r − y, with the cost and the limits that go with them.
  *
- * The cost on the integrators is the action's own, so the design's LQRWeights are the same with
- * or without it: `state_feedback(plant, Ts, {.Q = Q, .R = {1.0}}, IntegralAction{.Q = 80.0})`.
+ * The cost on the integrators is the action's own, so the design's LQRCost is the same with
+ * or without it: `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`.
  * `.Q`'s type is its value's: a floating-point scalar for one integrator, an NI × NI Matrix for
  * NI; the fields it sizes take braces.
  *
@@ -379,7 +337,7 @@ template<typename Terms, typename... Opts>
  * their fields share it (docs/known_limitations.md).
  *
  * Q is the cost on the Euler-integrated error ξ ≈ ∫e dt, not a block of a generic augmented Q.
- * LQRWeights' Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
+ * LQRCost's Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
  * on both the continuous and discrete routes. The stacked DARE cost is block-diagonal in the two:
  * x–ξ cross terms are not a public weight. The closed loop still couples x and ξ, so raising Q
  * speeds the integral and moves the regulator poles too. A Q that is not positive definite is
@@ -501,6 +459,10 @@ struct IntegralDesign {
  * its kind, LQR, LQI, LQG, LQGI or OFLQG, which refuses another kind's. The
  * gain is on the law's state [x; xi]: the plant, then the integrators (NI > 0).
  *
+ * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,
+ * the filter and the target are the deviation model's, and the law works in absolute units: x, y
+ * and r in, u out, x − x_op, y − y_op and u_op + δu formed inside (StateFeedback).
+ *
  * With a MeasuredDisturbance (NM > 0) the target is the steady state under it: target_d is [x_t; u_t]
  * per unit [d̂; d], the filter's disturbance then the measured one, and on a law whose r is not the
  * target's (a regulator, NZ = 0, holding every output at 0; an LQI or LQGI, its integrated outputs)
@@ -519,10 +481,11 @@ struct IntegralDesign {
  * @tparam NM     Measured-disturbance inputs (MeasuredDisturbance; 0: none)
  * @tparam NDU    Inputs with a move limit: NU with an InputRateLimits (0: none)
  * @tparam HO     Whether the law fades the mismatch after a track (a Handover among the options; false: none)
+ * @tparam NYP    The operating point's outputs, the plant's NY, for a design about one (0: none)
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §4 and §8
  */
-template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, typename T = double, size_t NI = 0, size_t NY = NX, typename Observer = NoEstimator, size_t NZ = 0, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
 struct [[nodiscard]] StateFeedbackResult {
     using Filter = detail::estimator_traits<detail::runtime_estimator_t<Observer, T>>;
     static constexpr bool   kEstimated = Filter::present;         ///< A filter estimates the state
@@ -534,11 +497,19 @@ struct [[nodiscard]] StateFeedbackResult {
     static constexpr size_t ND = Filter::ND;                      ///< Disturbance states of the filter
     static constexpr size_t NXF = kEstimated ? Filter::NXE : NXL; ///< The filter's model before d: the law's, then the delay states of late readings
     using Integral = detail::maybe<(NI > 0), IntegralDesign<NI, NXL, NU, NY, T>, detail::OffSlot::design_integral>;
-    using Target = detail::maybe<kTarget, SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T>, detail::OffSlot::design_target>;
+    using Target = detail::maybe<kTarget, SteadyStateTargetResult<NXF, NU, ND + NM, NZ, T, (NYP > 0)>, detail::OffSlot::design_target>;
     using TrackingTime = detail::maybe<(NI > 0), T, detail::OffSlot::design_tracking_time>;
     using FadeTime = detail::maybe<HO, T, detail::OffSlot::design_fade_time>;
+    static constexpr size_t kStates = NX;                                                  ///< Plant states
+    static constexpr size_t kInputs = NU;                                                  ///< Inputs
+    static constexpr size_t kInputDelays = NID;                                            ///< Input delay states per input
+    static constexpr bool   kPoint = NYP > 0;                                              ///< The design runs about an operating point
+    static constexpr size_t NR = (NI > 0) ? NI : NZ;                                       ///< The reference r: integrated or held outputs (0: none)
+    static constexpr bool   kPointReference = kPoint && NR > 0 && !(NI > 0 && kEstimated); ///< r reads an offset at the point (point_reference): a target's, or integrators on the measured state
+    using Point = detail::maybe<kPoint, OperatingPoint<NX, NU, NYP, T>, detail::OffSlot::design_point>;
+    using PointMap = detail::maybe<kPointReference, Matrix<NR, NYP, T>, detail::OffSlot::design_point_map>;
 
-    Matrix<NU, NK, T>                           K{};                                 ///< The law's gain: u = −K·[x; v; ξ], the plant's states, the delay states, then the integrators (optimal for LQRWeights, placed at Poles, or given as a Gain)
+    Matrix<NU, NK, T>                           K{};                                 ///< The law's gain: u = −K·[x; v; ξ], the plant's states, the delay states, then the integrators (optimal for an LQRCost, placed at Poles, or given as a Gain)
     Matrix<NK, NK, T>                           S{};                                 ///< The Riccati solution, positive semidefinite (zero for a gain placed at Poles or given as a Gain)
     damp::array<damp::complex<T>, NK>           e{};                                 ///< The closed-loop poles of the law's model: z-plane when Ts > 0, s-plane when Ts = 0
     bool                                        success{false};                      ///< True when status is DesignStatus::ok
@@ -546,10 +517,12 @@ struct [[nodiscard]] StateFeedbackResult {
     T                                           Ts{0};                               ///< The law's sample time [s]: 0 continuous (e in the s-plane), > 0 discrete
     [[no_unique_address]] Observer              observer{};                          ///< The filter, design::observer's result, with a KalmanNoise, ObserverPoles or an ObserverGain among the options (LQG, LQGI, OFLQG)
     [[no_unique_address]] Integral              integral{};                          ///< The integral action: the integrated outputs Ci, Ci·C, Ci·D and the step (NI > 0)
-    [[no_unique_address]] Target                target{};                            ///< The steady-state target, design::steady_state_target's result (NZ > 0, or NM > 0: under the measured disturbance)
+    [[no_unique_address]] Target                target{};                            ///< The steady-state target, design::steady_state_target's result (NZ > 0, or NM > 0: under the measured disturbance); absolute about an operating point
     StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits(): input, input_rate, integral, demand, disturbance (default unbounded, the demand limit off)
     [[no_unique_address]] TrackingTime          tracking_time{};                     ///< The integrators' back-calculation tracking time [s], IntegralAction::tracking_time (NI > 0; default 0)
     [[no_unique_address]] FadeTime              fade_time{};                         ///< The handover's fade time [s], Handover::fade_time (with a Handover among the options)
+    [[no_unique_address]] Point                 operating_point{};                   ///< The point the model was linearized about, x, u and y, y the model's C·x + D·u where the point gave none (NYP > 0: a linearization as the plant, or an OperatingPoint option): the law works in absolute units about it
+    [[no_unique_address]] PointMap              reference_map{};                     ///< r's map of y at the point: the target's held outputs, or the integrated ones on a measured state (kPointReference: NYP > 0 with a target, or integrators on the measured state)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -577,7 +550,7 @@ struct [[nodiscard]] StateFeedbackResult {
     /** @brief The same design in the scalar `U`: `res.as<float>()` for the embedded runtime. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO>;
+        using Out = StateFeedbackResult<NX, NU, U, NI, NY, typename Observer::template as_t<U>, NZ, NID, NM, NDU, HO, NYP>;
         Out out{K.template as<U>(), S.template as<U>(), array_as<damp::complex<U>>(e), success, status, static_cast<U>(Ts), observer.template as<U>()};
         if constexpr (NI > 0) {
             out.integral = integral.template as<U>();
@@ -588,6 +561,12 @@ struct [[nodiscard]] StateFeedbackResult {
         }
         if constexpr (HO) {
             out.fade_time = static_cast<U>(fade_time);
+        }
+        if constexpr (kPoint) {
+            out.operating_point = operating_point.template as<U>();
+        }
+        if constexpr (kPointReference) {
+            out.reference_map = reference_map.template as<U>();
         }
         out.limits = limits.template as<U>();
         return out;
@@ -643,7 +622,8 @@ struct [[nodiscard]] StateFeedbackResult {
      * u = C_c s + D_c y, its sign included. The block is the
      * law within its limits: the limits on the command, its move and the integrators, and the demand limit, are not part of it. A
      * measured disturbance (NM > 0) is a feedforward outside it as r is: the block is the law at
-     * d = 0, its filter on the plant's inputs alone.
+     * d = 0, its filter on the plant's inputs alone. About an operating point it is the law in
+     * deviations from it: u − u_op from y − y_op.
      */
     [[nodiscard]] constexpr auto to_ss() const {
         if constexpr (!kEstimated && NI == 0) {
@@ -789,8 +769,8 @@ template<typename R>
 struct is_state_feedback_result : damp::false_type {};
 
 /** @brief A StateFeedbackResult. */
-template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
-struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO>> : damp::true_type {};
+template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Observer, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
+struct is_state_feedback_result<design::StateFeedbackResult<NX, NU, T, NI, NY, Observer, NZ, NID, NM, NDU, HO, NYP>> : damp::true_type {};
 
 /**
  * @brief A StateFeedbackResult of any sizes: what StateFeedback's constructor takes, so a parameter

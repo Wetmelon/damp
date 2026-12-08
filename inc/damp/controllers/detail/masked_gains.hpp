@@ -546,6 +546,101 @@ inline constexpr bool is_masked_matrix = false;
 template<const auto& Mask, typename T, typename Values>
 inline constexpr bool is_masked_matrix<MaskedMatrix<Mask, T, Values>> = true;
 
+/** @brief Whether the store @p S holds entry (@p R, @p C): a masked store's mask says, a dense one holds every entry. */
+template<typename S, size_t R, size_t C>
+[[nodiscard]] constexpr bool store_holds() {
+    if constexpr (is_masked_matrix<S>) {
+        return S::held(R, C);
+    } else {
+        return true;
+    }
+}
+
+/** @brief Entry @p I of @p v, less the column store @p p's, where @p p holds one. */
+template<size_t I, typename S, size_t N, typename T>
+constexpr void subtract_column_entry(ColVec<N, T>& v, const S& p) {
+    if constexpr (store_holds<S, I, 0>()) {
+        v(I) -= store_entry<I, 0>(p);
+    } else {
+        static_cast<void>(p);
+    }
+}
+
+/** @brief Entry @p I of @p v, plus the column store @p p's, where @p p holds one. */
+template<size_t I, typename S, size_t N, typename T>
+constexpr void add_column_entry(ColVec<N, T>& v, const S& p) {
+    if constexpr (store_holds<S, I, 0>()) {
+        v(I) += store_entry<I, 0>(p);
+    } else {
+        static_cast<void>(p);
+    }
+}
+
+/** @brief @p v less entry @p I of the column store @p p, where @p p holds one: @p v itself where it is a constant 0. */
+template<size_t I, typename S, typename T>
+[[nodiscard]] constexpr T less_column_entry(T v, const S& p) {
+    if constexpr (store_holds<S, I, 0>()) {
+        return v - store_entry<I, 0>(p);
+    } else {
+        static_cast<void>(p);
+        return v;
+    }
+}
+
+/** @brief Entry @p I of the column store @p p plus @p v, where @p p holds one: @p v itself where it is a constant 0. */
+template<size_t I, typename S, typename T>
+[[nodiscard]] constexpr T more_column_entry(T v, const S& p) {
+    if constexpr (store_holds<S, I, 0>()) {
+        return store_entry<I, 0>(p) + v;
+    } else {
+        static_cast<void>(p);
+        return v;
+    }
+}
+
+/** @brief subtract_column's entries @p I. */
+template<typename S, size_t N, typename T, size_t... I>
+constexpr void subtract_column_entries(ColVec<N, T>& v, const S& p, damp::index_sequence<I...> /*entries*/) {
+    (subtract_column_entry<I>(v, p), ...);
+}
+
+/** @brief add_column's entries @p I. */
+template<typename S, size_t N, typename T, size_t... I>
+constexpr void add_column_entries(ColVec<N, T>& v, const S& p, damp::index_sequence<I...> /*entries*/) {
+    (add_column_entry<I>(v, p), ...);
+}
+
+/**
+ * @brief @p v − @p p, @p p a column store: a ColVec, every entry, or a masked column (an operating
+ *        point that is a constant of the type), whose entries off its mask, exactly 0, are no code
+ *        under any floating-point flags. At constant indices up to kConstantIndexEntries (core.hpp)
+ *        on a dense column, a loop past it.
+ */
+template<typename S, size_t N, typename T>
+[[nodiscard]] constexpr ColVec<N, T> minus_column(ColVec<N, T> v, const S& p) {
+    if constexpr (!is_masked_matrix<S> && N > kConstantIndexEntries) {
+        for (size_t i = 0; i < N; ++i) {
+            v(i) -= p(i, 0);
+        }
+    } else {
+        subtract_column_entries(v, p, damp::make_index_sequence<N>{});
+    }
+    return v;
+}
+
+/** @brief @p v + @p p, @p p a column store, as minus_column. */
+template<typename S, size_t N, typename T>
+[[nodiscard]] constexpr ColVec<N, T> plus_column(ColVec<N, T> v, const S& p) {
+    if constexpr (!is_masked_matrix<S> && N > kConstantIndexEntries) {
+        for (size_t i = 0; i < N; ++i) {
+            v(i) += p(i, 0);
+        }
+    } else {
+        add_column_entries(v, p, damp::make_index_sequence<N>{});
+    }
+    return v;
+}
+
 /** @brief A store as the dense matrix it is: a Matrix itself. */
 template<size_t R, size_t C, typename T>
 [[nodiscard]] constexpr const Matrix<R, C, T>& dense_of(const Matrix<R, C, T>& m) {

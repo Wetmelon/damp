@@ -47,8 +47,7 @@ take them too.
 
 ## Linearization at the origin
 
-`origin` is `design::linearize(plant_nonlinear, plant_output, [0, 0], [0])`, central differences
-at compile time. At $`(x,u)=(0,0)`$, $`\sin(x_1)\approx x_1`$:
+`origin` is `design::linearize(plant_nonlinear, plant_output)`, central differences at compile time, at the origin since no `OperatingPoint` is given. At $`(x,u)=(0,0)`$, $`\sin(x_1)\approx x_1`$:
 
 ```math
 A
@@ -82,7 +81,7 @@ The integrator supplies the difference.
 
 ## Design (what the controller header does)
 
-`kLqgi = design::state_feedback(origin.to_state_space(), kTs, {.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`:
+`kLqgi = design::state_feedback(origin, kTs, design::LQRCost{.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's):
 the continuous plant plus `kTs` discretizes the dynamics (ZOH), the cost and the process noise
 (Van Loan), then solves the regulator's DARE (with the integrator) and the filter's, at compile time.
 

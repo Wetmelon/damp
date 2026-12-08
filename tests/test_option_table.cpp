@@ -20,6 +20,10 @@
  * Kinds that exclude each other are a group on the list, `one_of<kind::A, kind::B>`: the design
  * takes each, and a call one of them at most. The groups are pinned here too, and the matrices
  * mark their rows.
+ *
+ * The spec after the plant (and Ts) is pinned the same way (#343): each design's `using fn_spec =
+ * spec_set<…>;`, whose refusal is the slot's message, and a spec in another scalar than the
+ * plant's, converted as an option is.
  */
 
 #include <type_traits>
@@ -35,10 +39,12 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/design/trim.hpp"
 #include "damp/encoder/tracker.hpp"
 #include "damp/estimation/dob.hpp"
 #include "damp/estimation/eso.hpp"
@@ -49,6 +55,7 @@
 #include "damp/estimation/rls.hpp"
 #include "damp/filters/pll.hpp"
 #include "doctest.h"
+#include "ulps.hpp"
 
 using namespace damp::design;
 
@@ -73,6 +80,26 @@ inline constexpr bool takes_all = false;
 /** @brief Of is an option_set. */
 template<typename Set, typename... Kinds>
 inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (takes_entry<Set, Kinds> && ...);
+
+/** @brief The kinds @p A and @p B, where the list @p Target excludes them and the list @p Law takes both, are excluded by @p Law too. */
+template<typename Law, typename Target, typename A, typename... Bs>
+inline constexpr bool excluded_alike = ((!Target::template excludes<A, Bs> || !Law::template takes<A> || !Law::template takes<Bs> || Law::template excludes<A, Bs>) && ...);
+
+/** @brief Every two kinds of the entry @p Entry of the list @p Target that @p Law takes are excluded by @p Law too: a kind alone excludes none. */
+template<typename Law, typename Target, typename Entry>
+inline constexpr bool group_within = true;
+
+/** @brief Entry is a group. */
+template<typename Law, typename Target, typename... Kinds>
+inline constexpr bool group_within<Law, Target, detail::one_of<Kinds...>> = (excluded_alike<Law, Target, Kinds, Kinds...> && ...);
+
+/** @brief The list @p Target excludes no two kinds the list @p Law takes together: a call's pack that @p Law takes, @p Target takes. */
+template<typename Law, typename Target>
+inline constexpr bool groups_within = false;
+
+/** @brief Target is an option_set. */
+template<typename Law, typename... Entries>
+inline constexpr bool groups_within<Law, detail::option_set<Entries...>> = (group_within<Law, detail::option_set<Entries...>, Entries> && ...);
 
 /** @brief In the design whose list is @p Set, the kinds @p Kinds exclude each other, every pair: one group. */
 template<typename Set, typename First, typename... Rest>
@@ -126,7 +153,8 @@ static_assert(takes_exactly<
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
-              kind::InnovationRecord>);
+              kind::InnovationRecord,
+              kind::OperatingPoint>);
 static_assert(takes_exactly<
               detail::steady_state_target_options,
               kind::InputDelay,
@@ -147,9 +175,12 @@ static_assert(takes_exactly<
               kind::StateLimits,
               kind::Terminal,
               kind::QPIterations,
-              kind::InnovationRecord>);
-static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // a law's pack fits its target
+              kind::InnovationRecord,
+              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
+static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
+static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_options>); // and refuses nothing more: a law's pack fits its target
+static_assert(groups_within<detail::mpc_options, detail::steady_state_target_options>);
 static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
 static_assert(holds_r_one_way<detail::steady_state_target_options> && one_filter<detail::steady_state_target_options>);
 static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model
@@ -185,7 +216,7 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord>);
+static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord, kind::OperatingPoint>);
 static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
 static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
 static_assert(takes_exactly<
@@ -207,6 +238,20 @@ static_assert(takes_exactly<detail::rls_options, kind::ParameterLimits, kind::In
 static_assert(std::is_same_v<detail::first_order_plant_estimator_options, detail::rls_options>); // design::rls on θ = (a, b)
 
 // ---------------------------------------------------------------------------------------------
+// Nonlinear models
+// ---------------------------------------------------------------------------------------------
+
+static_assert(takes_exactly<detail::linearize_options, kind::OperatingPoint, kind::JacobianStep>);
+static_assert(takes_exactly<
+              detail::trim_options,
+              kind::OperatingPoint,
+              kind::FixedStates,
+              kind::FixedInputs,
+              kind::TrackedOutputs,
+              kind::StateDerivative,
+              kind::JacobianStep>);
+
+// ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
 // ---------------------------------------------------------------------------------------------
 
@@ -217,8 +262,117 @@ static_assert(detail::option_of_kinds<KalmanNoise<2, 1>, kind::InputLimits, deta
 static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, AntiWindup<double>, DerivativeFilter<double>>, DerivativeFilter<double>>);
 static_assert(std::is_same_v<detail::unlisted_t<detail::pr_options, InputLimits<1>, Harmonics<2>>, void>);
 
+// ---------------------------------------------------------------------------------------------
+// The spec's slot, after the plant (and Ts): its kinds, spec_set<kind::...>, whose refusal names
+// them; every spec of a listed kind taken, and bare braces (Unspelled), another slot's spec and an
+// option refused. The spec is never an option.
+// ---------------------------------------------------------------------------------------------
+
+static_assert(std::is_same_v<detail::state_feedback_spec, detail::spec_set<kind::GainSpec>>); // LQRCost, Poles, Gain
+static_assert(std::is_same_v<detail::observer_spec, detail::spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>);
+static_assert(std::is_same_v<detail::kalman_spec, detail::spec_set<kind::KalmanNoise>>); // design::kalman and design::mhe
+static_assert(std::is_same_v<detail::mpc_spec, detail::spec_set<kind::MPCCost>>);
+static_assert(std::is_same_v<detail::classical_dob_spec, detail::spec_set<kind::ClassicalDobSpec>>);
+static_assert(std::is_same_v<detail::pll_spec, detail::spec_set<kind::PLLSpec>>); // after f_nom and Ts
+static_assert(detail::state_feedback_spec::takes<LQRCost<2, 1>> && detail::state_feedback_spec::takes<Poles<2>> && detail::state_feedback_spec::takes<Gain<1, 2>>);
+static_assert(detail::observer_spec::takes<KalmanNoise<2, 1>> && detail::observer_spec::takes<ObserverPoles<2>> && detail::observer_spec::takes<ObserverGain<2, 1>>);
+static_assert(detail::kalman_spec::takes<KalmanNoise<2, 1>> && detail::mpc_spec::takes<MPCCost<>> && detail::classical_dob_spec::takes<ClassicalDobSpec<>> && detail::pll_spec::takes<PLLSpec<>>);
+static_assert(!detail::state_feedback_spec::takes<detail::Unspelled> && !detail::observer_spec::takes<detail::Unspelled> && !detail::kalman_spec::takes<detail::Unspelled>);
+static_assert(!detail::mpc_spec::takes<detail::Unspelled> && !detail::classical_dob_spec::takes<detail::Unspelled> && !detail::pll_spec::takes<detail::Unspelled>);
+static_assert(!detail::state_feedback_spec::takes<KalmanNoise<2, 1>> && !detail::state_feedback_spec::takes<MPCCost<>> && !detail::observer_spec::takes<LQRCost<2, 1>>);
+static_assert(!detail::kalman_spec::takes<ObserverPoles<2>> && !detail::mpc_spec::takes<LQRCost<2, 1>> && !detail::pll_spec::takes<InputLimits<1>>);
+static_assert(!detail::state_feedback_options::takes<kind::GainSpec> && !detail::mpc_options::takes<kind::MPCCost>);
+static_assert(!detail::classical_dob_options::takes<kind::ClassicalDobSpec> && !detail::pll_options::takes<kind::PLLSpec>);
+
+namespace {
+
+constexpr double kQ = 2.0; // a constant declared outside the templates below
+
+/**
+ * Every spec deduces in a function template on clang too, from a literal or a constant declared
+ * outside it (llvm/llvm-project#114870), through its guides; MPCCost, which has none, names its
+ * weights' types there.
+ */
+template<typename T>
+constexpr bool specs_deduce_in_a_template() {
+    constexpr LQRCost          lq{.Q = kQ, .R = 0.5};
+    constexpr LQRCost          lone{.R = damp::diag(T{1}, T{2})};
+    constexpr Poles            poles{T{-1}, T{-2}};
+    constexpr Gain             gain{.K = kQ};
+    constexpr KalmanNoise      noise{.Q = kQ, .R = 0.5};
+    constexpr ObserverPoles    filter_poles{T{-1}};
+    constexpr ObserverGain     filter_gain{.M = kQ};
+    constexpr ClassicalDobSpec q_filter{.q_bandwidth = T{200}};
+    constexpr PLLSpec          loop{.bandwidth = T{60}, .damping = 0.75};
+    constexpr TerminalCost     terminal{.Qy = kQ};
+    return std::is_same_v<decltype(lq), const LQRCost<1, 1>> && std::is_same_v<decltype(lone), const LQRCost<2, 2, T>> && std::is_same_v<decltype(poles), const Poles<2, T>>
+        && std::is_same_v<decltype(gain), const Gain<1, 1>> && std::is_same_v<decltype(noise), const KalmanNoise<1, 1>> && std::is_same_v<decltype(filter_poles), const ObserverPoles<1, T>>
+        && std::is_same_v<decltype(filter_gain), const ObserverGain<1, 1>> && std::is_same_v<decltype(q_filter), const ClassicalDobSpec<T>> && std::is_same_v<decltype(loop), const PLLSpec<T>>
+        && std::is_same_v<decltype(terminal), const TerminalCost<double>>;
+}
+static_assert(specs_deduce_in_a_template<float>() && specs_deduce_in_a_template<double>());
+
+constexpr double                    kTs = 0.01;
+constexpr damp::StateSpace<2, 1, 1> kPlant{.A = {{1.0, 0.1}, {0.0, 1.0}}, .B = {{0.005}, {0.1}}, .C = {{1.0, 0.0}}, .Ts = 0.1};
+constexpr damp::StateSpace<2, 1, 1> kPlantC{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+constexpr damp::StateSpace<1, 1, 1> kLag{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
+
+} // namespace
+
 TEST_SUITE("Design options") {
     TEST_CASE("every design's option list is pinned at compile time") {
         CHECK(detail::pid_options::takes<kind::AntiWindup>); // the static_asserts above are the test
+    }
+
+    TEST_CASE("a spec in another scalar is converted to the plant's, as an option is") {
+        using damp::Matrix;
+        using damp::test::within_ulps;
+        //! Each spec in float, its values exact in float, designs as the same spec in double: the
+        //! design converts it, as it converts an InputLimits, an IntegralAction or an MPCCost's weight.
+        const auto lq = state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5});
+        const auto lq_f = state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2, float>::identity(), .R = 0.5f});
+        static_assert(std::is_same_v<decltype(lq), decltype(lq_f)>); // the plant's scalar
+        REQUIRE(lq.success);
+        CHECK(within_ulps(lq.K, lq_f.K, 64.0));
+        const auto placed = state_feedback(kPlant, Poles{0.5, 0.75});
+        const auto placed_f = state_feedback(kPlant, Poles{0.5f, 0.75f});
+        static_assert(std::is_same_v<decltype(placed), decltype(placed_f)>);
+        REQUIRE(placed.success);
+        CHECK(within_ulps(placed.K, placed_f.K, 64.0));
+        const auto given = state_feedback(kPlant, Gain{.K = Matrix{{1.0, 2.0}}});
+        const auto given_f = state_feedback(kPlant, Gain{.K = Matrix{{1.0f, 2.0f}}});
+        REQUIRE(given.success);
+        CHECK(given.K == given_f.K);
+        //! A noise, in the slot of observer, kalman and mhe, and among state_feedback's and mpc's options.
+        const KalmanNoise noise{.Q = Matrix<2, 2>::identity(), .R = 0.0078125};
+        const KalmanNoise noise_f{.Q = Matrix<2, 2, float>::identity(), .R = 0.0078125f};
+        const auto        kf = kalman(kPlantC, kTs, noise);
+        REQUIRE(kf.success);
+        CHECK(within_ulps(kf.M, kalman(kPlantC, kTs, noise_f).M, 64.0));
+        CHECK(within_ulps(kf.M, observer(kPlantC, kTs, noise_f).M, 64.0));
+        CHECK(within_ulps(mhe<4>(kPlant, noise).H, mhe<4>(kPlant, noise_f).H, 64.0));
+        CHECK(within_ulps(state_feedback(kPlantC, kTs, LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.5}, noise_f).observer.M, kf.M, 64.0));
+        const auto placed_filter = observer(kPlant, ObserverPoles{0.25, 0.5});
+        REQUIRE(placed_filter.success);
+        CHECK(within_ulps(placed_filter.M, observer(kPlant, ObserverPoles{0.25f, 0.5f}).M, 64.0));
+        CHECK(observer(kPlant, ObserverGain{.M = Matrix{{0.5}, {1.0}}}).M == observer(kPlant, ObserverGain{.M = Matrix{{0.5f}, {1.0f}}}).M);
+        //! An MPC's cost, a terminal cost and a noise among its options.
+        const auto mpc_d = mpc<8, 3>(kPlant, MPCCost{.Qy = 2.0, .Rdu = 0.5}, TerminalCost{.Qy = 4.0}, noise);
+        const auto mpc_f = mpc<8, 3>(kPlant, MPCCost{.Qy = 2.0f, .Rdu = 0.5f}, TerminalCost{.Qy = 4.0f}, noise_f);
+        static_assert(std::is_same_v<decltype(mpc_d), decltype(mpc_f)>);
+        REQUIRE(mpc_d.success);
+        CHECK(within_ulps(mpc_d.mpc.H, mpc_f.mpc.H, 64.0));
+        //! The single-scalar specs.
+        const auto dob = classical_dob<1>(kLag, 1e-3, ClassicalDobSpec{.q_bandwidth = 256.0});
+        const auto dob_f = classical_dob<1>(kLag, 1e-3, ClassicalDobSpec{.q_bandwidth = 256.0f});
+        static_assert(std::is_same_v<decltype(dob), decltype(dob_f)>);
+        REQUIRE(dob.success);
+        CHECK(within_ulps(dob.q_step, dob_f.q_step, 64.0));
+        const auto pll_d = pll(50.0, 1e-4, PLLSpec{.bandwidth = 64.0, .damping = 0.75});
+        const auto pll_f = pll(50.0, 1e-4, PLLSpec{.bandwidth = 64.0f, .damping = 0.75f});
+        static_assert(std::is_same_v<decltype(pll_d), decltype(pll_f)>);
+        REQUIRE(pll_d.success);
+        CHECK(pll_f.gains.bandwidth == pll_d.gains.bandwidth);
+        CHECK(pll_f.gains.damping == pll_d.gains.damping);
     }
 }

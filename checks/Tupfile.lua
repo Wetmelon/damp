@@ -110,3 +110,37 @@ tup.rule(
         .. ' -ffunction-sections -fdata-sections',
     { 'build/pay_for_use.ok', '^build/pay_for_use-sizes\\..*' }
 )
+
+-- ---------------------------------------------------------------------------
+-- Two files, one law (#244): two_file_law/ shares an `inline constexpr` design through a header,
+-- defines its Law in law.cpp and ticks it in isr.cpp, as firmware with an ISR does. Linked with
+-- -flto by the build's compiler and by clang, then run: make fails when either link fails or the
+-- ISR's commands are not the law's (two_file_law/law.hpp says why the design is inline). The clang
+-- build is skipped (and passes) without clang++ 19+ on PATH (tools/clang_cxx.sh), and needs no
+-- second run on a clang build.
+-- ---------------------------------------------------------------------------
+
+local two_file_law = { 'two_file_law/law.cpp', 'two_file_law/isr.cpp' }
+local two_file_law_flags = '-ffast-math -flto -static -I../inc'
+
+local function run_two_file_law(exe, skip_empty)
+    local stamp = exe:gsub('%.exe$', '.ok')
+    tup.rule({ exe, '../tools/run_example.sh' }, 'sh ../tools/run_example.sh ' .. exe .. ' ' .. stamp .. (skip_empty and ' skip-empty' or ''), stamp)
+end
+
+tup.rule(
+    two_file_law,
+    CXX .. ' ' .. CXXFLAGS .. two_file_law_flags .. ' ' .. WARNINGS .. ' ' .. LDFLAGS .. ' %f -o %o',
+    'build/two_file_law.exe'
+)
+run_two_file_law('build/two_file_law.exe')
+
+if not string.find(CXX, 'clang', 1, true) then
+    tup.rule(
+        two_file_law,
+        'sh ../tools/clang_cxx.sh ' .. CXX .. ' %o ' .. CLANG_CXXFLAGS .. two_file_law_flags .. ' ' .. CLANG_WARNINGS
+            .. ' ' .. LDFLAGS .. ' %f -o %o',
+        'build/two_file_law_clang.exe'
+    )
+    run_two_file_law('build/two_file_law_clang.exe', true)
+end

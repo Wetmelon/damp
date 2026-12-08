@@ -84,7 +84,7 @@ the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs vi
 | `damp/workbench.hpp` | Host: analysis, sim, `matlab::` |
 
 - `damp::design::` — heavy CST synthesis only (not PWM-rate).
-- **Design calls:** the plant, `Ts` for a continuous one and the weights or rule are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
+- **Design calls:** the plant, `Ts` for a continuous one and the spec (a cost, a gain spec or a rule) are positional; everything else is a trailing pack of typed options, at most one per kind, refused at compile time otherwise.
 - **Delays:** a delay is a model of the plant, an `InputDelay<N>{θ}` or `OutputDelay<M>{θ}` option of the sampled design, never a parameter of a law's tick.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
 - **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.
@@ -105,6 +105,7 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - A limit option's ends are `.lower` and `.upper`, a box inside another option is `.limits`, and a list of indices is a C array.
 - A new design has two overloads, `fn(sys, …, opts...)` and `fn(plant, Ts, …, opts...)`.
 - A new design lists the kinds it takes once, `using fn_options = option_set<kind::…>;`: `tests/test_option_table.cpp` pins it, and `make option-table` rewrites the matrices.
+- A spec after the plant (and `Ts`) names its type: the design lists the kinds its slot takes once, `using fn_spec = spec_set<kind::…>;`, pinned in the same test, and bare braces reach the slot as `detail::Unspelled`, refused with the slot's message.
 - A new law gets the whole contract, which `tests/test_contract.cpp` checks on every SISO runtime (`SisoLaw`):
   - every limit it clamps into is a design option;
   - its memory holds against its clamp and against one reported with `back_calculate`;

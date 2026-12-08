@@ -11,8 +11,8 @@
  *        design in design:: and its runtime
  *
  * Both take the design shape: `design::dob({.bandwidth, .leak_time}, Ts, opts...)` in normal units,
- * and `design::classical_dob<NQ>(plant, Ts, {.q_bandwidth}, opts...)` on the continuous nominal
- * plant (or `(sys, {.q_bandwidth}, opts...)` on a discrete one), each with a DisturbanceLimits that
+ * and `design::classical_dob<NQ>(plant, Ts, design::ClassicalDobSpec{.q_bandwidth}, opts...)` on the continuous nominal
+ * plant (or `(sys, design::ClassicalDobSpec{.q_bandwidth}, opts...)` on a discrete one), each with a DisturbanceLimits that
  * the runtime reads and moves with limits() / set_limits().
  *
  * @code
@@ -274,16 +274,23 @@ template<typename T, typename... Opts>
 
 /**
  * @struct ClassicalDobSpec
- * @brief The Q filter of a classical disturbance observer: design::classical_dob's input
+ * @brief The Q filter of a classical disturbance observer: design::classical_dob's spec, after the
+ *        plant (and Ts), spelled: `ClassicalDobSpec{.q_bandwidth = 200.0}`
  *
  * Q is NQ first-order low-pass sections, each with its pole at e^{−ω_q·Ts} and unity DC gain,
  * Q(z) = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}; NQ is design::classical_dob's template
- * argument.
+ * argument. The scalar is deduced from q_bandwidth, and the design converts it to the plant's.
  */
 template<typename T = double>
 struct ClassicalDobSpec {
-    T q_bandwidth{}; ///< ω_q, the corner of each of Q's sections (finite, > 0) [rad/s]
+    using option_kind = kind::ClassicalDobSpec; ///< Its kind: design::classical_dob's spec
+    T q_bandwidth{};                            ///< ω_q, the corner of each of Q's sections (finite, > 0) [rad/s]
 };
+
+/** @brief ClassicalDobSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+ClassicalDobSpec(T) -> ClassicalDobSpec<detail::literal_scalar_t<T>>;
 
 namespace detail {
 
@@ -518,6 +525,26 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
     return out;
 }
 
+
+/** @brief The kinds design::classical_dob's spec takes: a ClassicalDobSpec, by its type. */
+using classical_dob_spec = spec_set<kind::ClassicalDobSpec>;
+
+/**
+ * @brief design::classical_dob once the spec in its slot is read: a ClassicalDobSpec, in the
+ *        plant's scalar. Anything else there, bare braces included, does not compile.
+ */
+template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
+[[nodiscard]] constexpr ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T> classical_dob_spec_of(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
+    if constexpr (!classical_dob_spec::check<Spec>()) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(spec);
+        (static_cast<void>(opts), ...);
+        return ClassicalDobResult<NX, NX + 1, 1, NQ + 1, T>{}; // the message says why: nothing further
+    } else {
+        return classical_dob_with<NQ, D>(sys, Ts, ClassicalDobSpec<T>{static_cast<T>(spec.q_bandwidth)}, opts...);
+    }
+}
 } // namespace detail
 
 /**
@@ -550,7 +577,7 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
  *
  * @code
  * constexpr double kTs = 1e-3;
- * constexpr auto kDob = design::classical_dob<2>(plant, kTs, {.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
+ * constexpr auto kDob = design::classical_dob<2>(plant, kTs, design::ClassicalDobSpec{.q_bandwidth = 200.0}, design::DisturbanceLimits{.lower = {-3.0}, .upper = {3.0}});
  * static constinit ClassicalDOB dob{kDob.as<float>()};
  * // each tick: u = dob.step(y, u_command);
  * @endcode
@@ -584,11 +611,10 @@ classical_dob_with(const StateSpace<NX, 1, 1, T, NW, NV>& sys, T Ts, const Class
  * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
  * @see "Robust Motion Control by Disturbance Observer" (Ohnishi et al., 1996)
  */
-template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto
-classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const ClassicalDobSpec<T>& spec, const Opts&... opts) {
+template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
     static_assert(NQ >= 1, "design::classical_dob<NQ>: Q has at least one section.");
-    return detail::classical_dob_with<NQ, detail::Domain::sampled>(plant, Ts, spec, opts...);
+    return detail::classical_dob_spec_of<NQ, detail::Domain::sampled>(plant, Ts, spec, opts...);
 }
 
 /**
@@ -607,10 +633,11 @@ classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_
  * @par Errors
  * - `invalid_sample_time`: a plant that is not discrete.
  */
-template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const ClassicalDobSpec<T>& spec, const Opts&... opts) {
+template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
+    requires(!damp::is_arithmetic_v<Spec>)
+[[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& sys, const Spec& spec = Spec{}, const Opts&... opts) {
     static_assert(NQ >= 1, "design::classical_dob<NQ>: Q has at least one section.");
-    return detail::classical_dob_with<NQ, detail::Domain::plant>(sys, T{0}, spec, opts...);
+    return detail::classical_dob_spec_of<NQ, detail::Domain::plant>(sys, T{0}, spec, opts...);
 }
 
 } // namespace design

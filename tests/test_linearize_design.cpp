@@ -51,15 +51,15 @@ constexpr ColVec<2, double> encoders(const ColVec<4, double>& x, const ColVec<1,
 
 // Upright at rest; and tilted by 0.3 rad, the stage accelerating at g·tan θ, which holds it there
 constexpr double      kTilt = 0.3;
-inline constexpr auto kUpright = design::linearize(stage_pole, encoders, ColVec{0.0, 0.0, 0.0, 0.0}, ColVec{0.0});
-inline constexpr auto kTilted = design::linearize(stage_pole, encoders, ColVec{0.0, 0.0, kTilt, 0.0}, ColVec{kG * damp::tan(kTilt)});
+inline constexpr auto kUpright = design::linearize(stage_pole, encoders);
+inline constexpr auto kTilted = design::linearize(stage_pole, encoders, OperatingPoint{.x = {0.0, 0.0, kTilt, 0.0}, .u = {kG * damp::tan(kTilt)}});
 
 // The examples' LQG on the upright linearization: the continuous plant and the sample time, a
 // Kalman filter on the two encoders, the stage's position held at r, its acceleration limited
 inline constexpr auto kLqg = design::state_feedback(
     kUpright.to_state_space(),
     kTs,
-    {.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0},
+    design::LQRCost{.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0},
     design::KalmanNoise{.Q = diag(0.0, 1e-3, 0.0, 1e-2), .R = diag(1e-8, 1e-6)},
     design::TrackedOutputs{0},
     design::InputLimits{.lower = {-5.0}, .upper = {5.0}}
@@ -127,7 +127,7 @@ TEST_SUITE("Linearize into a design") {
         constexpr double c = damp::cos(kTilt);
         static_assert(near(kTilted.A(3, 2), kG / (kL * c)) && near(kTilted.A(3, 3), -kC));
         static_assert(near(kTilted.B(1, 0), 1.0) && near(kTilted.B(3, 0), -c / kL));
-        static_assert(kTilted.y_op(0) == 0.0 && kTilted.y_op(1) == kTilt);
+        static_assert(kTilted.operating_point.y(0) == 0.0 && kTilted.operating_point.y(1) == kTilt);
 
         // The design took the upright plant: continuous, with the sample time its own
         static_assert(kUpright.to_state_space().Ts == 0.0);

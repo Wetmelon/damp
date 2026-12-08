@@ -19,15 +19,15 @@
  * @code
  * using namespace damp;
  * constexpr double kTs = 0.01;
- * // the steady-state Kalman gain: designated braces are a noise
- * constexpr auto kf = design::observer(plant, kTs, {.Q = Qc, .R = 1e-4});
- * // a gain placed: plain braces are the error poles, s-plane in rad/s, one per plant state and per disturbance state
- * constexpr auto res = design::observer(plant, kTs, {-30.0, -35.0, -40.0}, design::InputDisturbance{});
+ * // the steady-state Kalman gain of a noise
+ * static constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4});
+ * // a gain placed at the error poles, s-plane in rad/s, one per plant state and per disturbance state
+ * static constexpr auto kRes = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
  * // a gain given, checked on the model: its error dynamics Schur stable
- * constexpr auto given = design::observer(plant, kTs, design::ObserverGain{.M = M});
+ * static constexpr auto kGiven = design::observer(plant, kTs, design::ObserverGain{.M = M});
  * // discrete plant: z-plane poles
- * constexpr auto res_d = design::observer(plant_d, {0.6, 0.65});
- * static constinit Law<res, float> obs;   // the FixedGainObserver on the design's nonzeros
+ * static constexpr auto kResD = design::observer(plant_d, design::ObserverPoles{0.6, 0.65});
+ * static constinit Law<kRes, float> obs;   // the FixedGainObserver on the design's nonzeros
  * // each tick: auto xhat = obs.step(y, u);
  * @endcode
  */
@@ -52,11 +52,11 @@ namespace design {
  * @struct ObserverPoles
  * @brief The error poles of a filter whose gain is placed, in place of a KalmanNoise's Kalman gain.
  *
- * design::observer takes it as its spec, in braces:
- * `design::observer(plant, Ts, {-30.0, -35.0, -40.0}, InputDisturbance{})` places a filter's error
- * poles. design::state_feedback and design::mpc take it among their trailing options in place of
- * a KalmanNoise:
- * `design::state_feedback(plant, Ts, weights, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`
+ * design::observer takes it as its spec, spelled:
+ * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})` places a
+ * filter's error poles. design::state_feedback and design::mpc take it among their trailing
+ * options in place of a KalmanNoise, with any spec of the law's gain, LQRCost, Poles or a Gain:
+ * `design::state_feedback(plant, kTs, LQRCost{.Q = Q, .R = R}, ObserverPoles{-40.0, -40.0, -40.0}, InputDisturbance{})`
  * gives the law's filter a placed gain where a KalmanNoise gives it the steady-state Kalman gain.
  * Either is the same FixedGainObserver in the current form,
  * @f$\hat x[k|k] = \hat x[k|k-1] + M (y - C \hat x[k|k-1] - D u)@f$, on the same model, and the
@@ -72,8 +72,8 @@ namespace design {
  * The list is in the plant's own time domain: rad/s (s-plane) on the sampled form, mapped to
  * z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as adjacent conjugate pairs,
  * `ObserverPoles{damp::complex{-30.0, 20.0}, damp::complex{-30.0, -20.0}}`, and a real one
- * converts. The count and the scalar are deduced from the entries, with bare braces (a deduction
- * guide over the C array): the first entry's scalar, real or complex, is the list's.
+ * converts. The count and the scalar are deduced from the entries (a deduction guide): the first
+ * entry's scalar, real or complex, is the list's.
  *
  * @tparam N The poles listed
  * @tparam T Their scalar (the plant's, or converted to it)
@@ -129,7 +129,7 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
  * @code
  * constexpr double kTs = 1e-4;          // the control tick
  * constexpr double kTsRead = 4.0 * kTs; // a reading every 4 ticks
- * constexpr auto at_reading = design::observer(axis, kTsRead, {-40.0, -45.0, -50.0}, design::InputDisturbance{});
+ * constexpr auto at_reading = design::observer(axis, kTsRead, design::ObserverPoles{-40.0, -45.0, -50.0}, design::InputDisturbance{});
  * constexpr auto encoder = design::observer(axis, kTs, design::ObserverGain{.M = at_reading.M}, design::InputDisturbance{});
  * static constinit Law<encoder, float> enc;
  * // each tick: if (reading) { enc.update(ColVec{theta}); } u = law(enc.state_estimate()); enc.predict(ColVec{u});
@@ -215,67 +215,6 @@ consteval bool check_filter_spec_size() {
 }
 
 /**
- * @brief design::observer's poles as bare braces, sized from the plant and the options: the N it
- *        places, from the entries `{p, …}`, each real or complex, in any scalar.
- *
- * The parameter's type is never deduced from the argument, so the braces need no type and the
- * count is the design's: a list of another count does not compile (observer_pole_count), where an
- * aggregate of N entries would take a shorter list and fill the rest with poles at 0. The
- * constructor is implicit, as the braces' conversion.
- */
-template<size_t N, typename T>
-struct PoleList {
-    damp::array<damp::complex<T>, N> poles{}; ///< The poles listed, in the plant's scalar
-
-    /** @brief From the entries of bare braces, each a real or complex number. */
-    template<typename... P>
-        requires(damp::is_constructible_v<damp::complex<T>, const P&> && ...)
-    constexpr PoleList(const P&... listed) { // NOLINT(google-explicit-constructor): the braces of a pole list
-        if constexpr (observer_pole_count<N, sizeof...(P)>()) {
-            size_t i = 0;
-            ((poles[i++] = damp::complex<T>(listed)), ...);
-        }
-    }
-};
-
-/** @brief The poles design::observer takes as braces on this plant with the options `Opts`: the plant's states and the disturbance's, never deduced. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, typename... Opts>
-using poles_for = damp::type_identity_t<PoleList<NX + disturbance_states_in<NX, NU, NY, NW, Opts...>, T>>;
-
-/** @brief A brace list's poles as the placement takes them. */
-template<size_t N, typename T>
-[[nodiscard]] constexpr PlacedPoles<N, T> placed_of(const PoleList<N, T>& listed) {
-    return {listed.poles};
-}
-
-/** @brief The field of NoiseBraces that no number converts to: braces without designators cannot fill it. */
-struct DesignatedOnly {};
-
-/**
- * @brief design::observer's noise as bare designated braces, sized from the plant and the
- *        options: KalmanNoise's fields, behind one that plain braces cannot fill
- *
- * `observer(plant, Ts, {.Q = Qc, .R = 0.01})` is a noise and
- * `observer(plant, Ts, {-30.0, -35.0})` a list of poles. A KalmanNoise whose process noise has one
- * input would take the plain list too, its first entries as a 1 × 1 process and measurement
- * noise, and the call would be ambiguous: the leading field, which no number converts to, keeps
- * plain braces out. Designators skip it.
- */
-template<size_t NW, size_t NV, typename T>
-struct NoiseBraces {
-    [[no_unique_address]] DesignatedOnly designated{};                                           ///< Keeps braces without designators out
-    Matrix<NW, NW, T>                    Q = required_noise<Matrix<NW, NW, T>, NoiseField::Q>(); ///< KalmanNoise::Q, required
-    Matrix<NV, NV, T>                    R = required_noise<Matrix<NV, NV, T>, NoiseField::R>(); ///< KalmanNoise::R, required
-
-    /** @brief The KalmanNoise of these fields. */
-    [[nodiscard]] constexpr KalmanNoise<NW, NV, T> noise() const { return {.Q = Q, .R = R}; }
-};
-
-/** @brief The noise design::observer takes as designated braces on this plant: plant_noise's sizes, never deduced. */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV>
-using noise_braces_for = damp::type_identity_t<NoiseBraces<noise_inputs<NX, NW>, noise_inputs<NY, NV>, T>>;
-
-/**
  * @brief The filter spec among @p opts, for design::state_feedback and design::mpc alike: the
  *        KalmanNoise sized to the plant (noise_of), ObserverPoles' poles or an ObserverGain's gain
  *        in the plant's scalar (observer_spec_of).
@@ -340,36 +279,26 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The compile error of design::observer with something else, or nothing, where its gain spec goes (@p kGiven false). */
-template<bool kGiven>
-consteval void check_spec_given() {
-    static_assert(
-        kGiven,
-        "observer takes its gain spec as the argument after the plant (and Ts): observer(plant, [Ts,] spec, opts...), the spec a KalmanNoise {.Q = ..., .R = ...} "
-        "for the steady-state Kalman gain, ObserverPoles {p, ...} for a gain placed there, or an ObserverGain{.M = ...} for a gain given."
-    );
-}
+/** @brief The kinds design::observer's spec takes: a KalmanNoise, ObserverPoles or an ObserverGain, by its type. */
+using observer_spec = spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>;
 
 /**
- * @brief design::observer with a gain spec spelled out (a KalmanNoise, ObserverPoles or an
- *        ObserverGain), in the plant's own domain (@p D plant) or at `Ts`: checked against the
- *        model the options build, then designed as bare braces of the same spec would be.
- *        Anything else where the spec goes does not compile.
+ * @brief design::observer once its spec is read (a KalmanNoise, ObserverPoles or an ObserverGain),
+ *        in the plant's own domain (@p D plant) or at `Ts`: checked against the model the options
+ *        build, its scalar converted to the plant's, then designed. Anything else where the spec
+ *        goes, bare braces included, does not compile (observer_spec).
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
 [[nodiscard]] constexpr auto observer_named(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Opts&... opts) {
-    constexpr bool kSpec = OptionOf<Spec, kind::KalmanNoise> || OptionOf<Spec, kind::ObserverPoles> || OptionOf<Spec, kind::ObserverGain>;
-    check_spec_given<kSpec>();
-    if constexpr (!kSpec) {
+    if constexpr (!observer_spec::check<Spec>()) {
         static_cast<void>(sys);
         static_cast<void>(Ts);
         static_cast<void>(spec);
         (static_cast<void>(opts), ...);
         return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
     } else if constexpr (OptionOf<Spec, kind::KalmanNoise>) {
-        check_noise_size<NX, NY, T, NW, NV, Spec>();
-        if constexpr (damp::is_same_v<Spec, plant_noise<NX, NY, T, NW, NV>>) {
-            return kalman_with<D>(sys, Ts, spec, opts...);
+        if constexpr (check_noise_size<NX, NY, T, NW, NV, Spec>()) {
+            return kalman_with<D>(sys, Ts, spec.template as<T>(), opts...);
         } else {
             static_cast<void>(sys);
             static_cast<void>(Ts);
@@ -391,26 +320,25 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The filter on a discrete plant with the steady-state Kalman gain of a noise, given as
- *        designated braces `{.Q, .R}`.
+ * @brief The filter on a discrete plant, its gain the steady-state Kalman gain of a noise, placed
+ *        at error poles in the z-plane, or given.
  *
  * The filter design call: the FixedGainObserver on the model the options build, its gain the
  * steady-state Kalman gain of a noise, placed at error poles, or given. One call for every filter
- * gain: the spec is the argument after the plant, positional, and sizes itself from the plant and
- * the options, so bare braces take it. design::kalman is this call for a noise, under its
- * searchable name. The result is the ObserverResult of the spec's kind on the filter's model, so
- * `FixedGainObserver obs{res}` and `Law<kRes, T>` deploy any of them; `Law<kRes, T>::Recursive`,
- * the recursive KalmanFilter, is the Kalman kind's only (a placed or given gain has no noise to
- * propagate).
+ * gain: the spec is the argument after the plant, positional, its kind recognized by its type.
+ * design::kalman is this call for a noise, under its searchable name. The result is the
+ * ObserverResult of the spec's kind on the filter's model, so `FixedGainObserver obs{res}` and
+ * `Law<kRes, T>` deploy any of them; `Law<kRes, T>::Recursive`, the recursive KalmanFilter, is the
+ * Kalman kind's only (a placed or given gain has no noise to propagate).
  *
- * The spec is one of three:
- * - `{.Q = Q, .R = R}` (designated braces, or KalmanNoise{…}): the steady-state Kalman gain,
- *   design::kalman's design, its result the KalmanResult with Q, R and P∞. See design::kalman for
- *   the filter DARE and the noise.
- * - `{p, …}` (plain braces, or ObserverPoles{…} in any scalar): the gain placed at the error poles
- *   eig((I − M·C)·A), one per plant state and per state of the disturbance model, real entries
- *   converting, complex ones in adjacent conjugate pairs; another count does not compile. A plain
- *   list is poles on any plant, even one whose KalmanNoise has 1 × 1 fields that would take it.
+ * The spec is one of three, each in any scalar (converted to the plant's) and sized to the plant
+ * and the options (another size does not compile). Bare braces name no kind and do not compile,
+ * nor does anything else in the spec's place:
+ * - KalmanNoise{.Q, .R}: the steady-state Kalman gain, design::kalman's design, its result the
+ *   KalmanResult with Q, R and P∞. See design::kalman for the filter DARE and the noise.
+ * - ObserverPoles{p, …}: the gain placed at the error poles eig((I − M·C)·A), one per plant state
+ *   and per state of the disturbance model, real entries converting, complex ones in adjacent
+ *   conjugate pairs; another count does not compile.
  * - ObserverGain{.M = M}: the gain given, one row per state of the model and one column per
  *   reading, checked as the design checks its own (see Errors).
  *
@@ -419,15 +347,19 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @f$e[k|k] = (I - M C) A\, e[k-1|k-1]@f$; its poles, those of the predictor error A − L·C with
  * L = A·M, are the result's @c e for every kind.
  *
- * This form takes a discrete plant (Ts > 0) and the noise as designated braces; plain braces are
- * the poles' form, observer(sys, poles, opts…), and a spec spelled out is observer(sys, spec,
- * opts…). A gain spec among the options (a KalmanNoise, ObserverPoles or an ObserverGain) does not
- * compile, with a message of its own: it is the argument after the plant. A refused design's status
- * is the first check that fails, in this order: a pole that is not finite, the plant's sample
- * time, the model's entries, then the spec's own.
+ * This form takes a discrete plant (Ts > 0), the poles in the z-plane. A gain spec among the
+ * options (a KalmanNoise, ObserverPoles or an ObserverGain) does not compile, with a message of its
+ * own: it is the argument after the plant. A refused design's status is the first check that
+ * fails, in this order: a pole that is not finite, the plant's sample time, the model's entries,
+ * then the spec's own.
  *
- * @param sys The discrete plant (Ts > 0).
- * @param noise The noise as designated braces {.Q, .R}, sized from the plant and the options: Q the process covariance per step, R the covariance of each sample's readings.
+ * The plant is a StateSpace or a linearization, which carries its operating point. A design about
+ * a point, the linearization's or an OperatingPoint option's, keeps it as the result's
+ * operating_point, and its runtime takes absolute readings and inputs and reports an absolute
+ * estimate (FixedGainObserver). A linearization that failed is refused with its own status.
+ *
+ * @param sys The discrete plant (Ts > 0), a StateSpace or a linearization that carries its operating point.
+ * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or ObserverGain{.M}.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, e and the status, and with a noise Q, R and P.
  *
@@ -443,10 +375,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   not measured.
  * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
  *   not compile. A delay is sampled with the continuous plant, observer(plant, Ts, spec, opts…).
+ * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
+ *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
+ *   filter's model before the disturbance, and the runtime forms u − u_op and y − y_op itself, its
+ *   estimate absolute. Beside a linearization, which carries its own point, it does not compile.
  *
  * @par Errors
  * - `invalid_parameter`: a pole that is not finite, checked first; an entry of a given gain that is
- *   not finite.
+ *   not finite; an operating point with an entry that is not finite.
  * - `invalid_sample_time`: a plant that is not discrete.
  * - `bad_weights`: an entry of the model or of a measured channel that is not finite.
  * - `not_placeable`: poles on a mode the readings do not observe, a disturbance augment among them,
@@ -471,50 +407,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings, 2003), AIChE Journal 49(2)
  * @see design::kalman, the same call for a noise under its searchable name
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::noise_braces_for<NX, NY, T, NW, NV>& noise, const Opts&... opts) {
-    return detail::kalman_with<detail::Domain::plant>(sys, T{0}, noise.noise(), opts...);
-}
-
-/**
- * @brief The filter placed at error poles on a discrete plant, the z-plane poles given as plain
- *        braces `{p, …}`.
- *
- * The gain placed at the error poles eig((I − M·C)·A), as observer(sys, spec, opts…) with
- * ObserverPoles: one pole per plant state, then one per state of the disturbance model, in the
- * z-plane. Another count does not compile.
- *
- * @param sys The discrete plant (Ts > 0).
- * @param poles The error poles in the z-plane as plain braces: the plant's states', then the disturbance's.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the placed kind on the filter's model: M, L, e and the status.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const detail::poles_for<NX, NU, NY, T, NW, Opts...>& poles, const Opts&... opts) {
-    return detail::observer_with<detail::Domain::plant>(sys, T{0}, detail::placed_of(poles), opts...);
-}
-
-/**
- * @brief The filter on a discrete plant, its gain spec spelled out: KalmanNoise{…},
- *        ObserverPoles{…} in any scalar, or ObserverGain{.M}.
- *
- * Designed as the braces of the same spec would be. Anything else in the spec's place does not
- * compile, its message saying what that place takes, nor does a spec not sized to the plant.
- *
- * @param sys The discrete plant (Ts > 0).
- * @param spec The gain spec: a KalmanNoise, ObserverPoles (z-plane) or an ObserverGain, sized to the plant and the options.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind on the filter's model.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Spec& spec, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::plant>(sys, T{0}, spec, opts...);
+[[nodiscard]] constexpr auto observer(const P& sys, const Spec& spec = Spec{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::plant>(detail::plant_of(sys), detail::plant_scalar_t<P>{0}, spec, opts...), opts...);
 }
 
 /**
  * @brief The filter for a continuous plant sampled at Ts, on the model design::kalman(plant, Ts, …)
- *        is on, with the steady-state Kalman gain of a noise density given as designated braces.
+ *        is on, its gain the Kalman gain of a noise density, placed at s-plane poles, or given.
  *
  * The plant is discretized by ZOH at @p Ts, with its delays when the options hold them, and the
  * filter designed on that model as observer(sys, spec, opts…) designs it: the steady-state Kalman
@@ -526,14 +427,14 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto kf = design::observer(plant, kTs, {.Q = Qc, .R = 1e-4}, InputDelay<3>{0.022});
- * constexpr auto obs = design::observer(plant, kTs, {-30.0, -35.0}, InputDelay<3>{0.022});
- * constexpr auto late = design::observer(plant, kTs, {-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.004});
+ * constexpr auto kKf = design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = 1e-4}, InputDelay<3>{0.022});
+ * constexpr auto kObs = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0}, InputDelay<3>{0.022});
+ * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, OutputDelay{0.004});
  * @endcode
  *
- * @param sys The continuous plant (sys.Ts = 0).
+ * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param noise The noise as designated braces {.Q, .R}: Q a density, R the covariance of each sample's readings.
+ * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q a density, R the covariance of each sample's readings), ObserverPoles{p, …} in the s-plane [rad/s], or ObserverGain{.M} on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the sampled model, its delay states and d.
  *
@@ -565,65 +466,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell & Workman, 1998), §8.2 (current estimator)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&           sys,
-    damp::type_identity_t<T>                           Ts,
-    const detail::noise_braces_for<NX, NY, T, NW, NV>& noise,
-    const Opts&... opts
-) {
-    return detail::kalman_with<detail::Domain::sampled>(sys, Ts, noise.noise(), opts...);
-}
-
-/**
- * @brief The filter placed at error poles for a continuous plant sampled at Ts, the s-plane poles
- *        in rad/s given as plain braces `{p, …}`.
- *
- * As observer(sys, Ts, spec, opts…) with ObserverPoles: one pole per plant state, then one per
- * state of the disturbance model, in the s-plane, mapped to z = e^{s·Ts}, so the same poles give
- * the same error dynamics at any rate. The delay states take theirs at 0.
- *
- * @param sys The continuous plant (sys.Ts = 0).
- * @param Ts The filter's sample period, finite and positive [s]
- * @param poles The error poles in the s-plane as plain braces, the plant's states' then the disturbance's [rad/s]
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the placed kind on the sampled model, its delay states and d.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto observer(
-    const StateSpace<NX, NU, NY, T, NW, NV>&             sys,
-    damp::type_identity_t<T>                             Ts,
-    const detail::poles_for<NX, NU, NY, T, NW, Opts...>& poles,
-    const Opts&... opts
-) {
-    return detail::observer_with<detail::Domain::sampled>(sys, Ts, detail::placed_of(poles), opts...);
-}
-
-/**
- * @brief The filter for a continuous plant sampled at Ts, its gain spec spelled out:
- *        KalmanNoise{…}, ObserverPoles{…} in any scalar, or ObserverGain{.M}.
- *
- * Designed as the braces of the same spec would be. Anything else in the spec's place, or a spec
- * not sized to the plant, does not compile.
- *
- * @param sys The continuous plant (sys.Ts = 0).
- * @param Ts The filter's sample period, finite and positive [s]
- * @param spec The gain spec: a KalmanNoise (Q a density), ObserverPoles in the s-plane, or an ObserverGain on the sampled model.
- * @param opts The options, in any order, at most one of each kind.
- * @return The design, an @ref ObserverResult of the spec's kind on the sampled model, its delay states and d.
- */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename... Opts>
-[[nodiscard]] constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Spec& spec, const Opts&... opts) {
-    return detail::observer_named<detail::Domain::sampled>(sys, Ts, spec, opts...);
-}
-
-/** @brief Refuses design::observer(plant, Ts) with no gain spec. Does not compile. */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr auto observer(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts) {
-    detail::check_spec_given<sizeof(T) == 0>(); // no spec: never given
-    static_cast<void>(sys);
-    static_cast<void>(Ts);
-    return KalmanResult<NX, NU, NY, T>{};
+template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto observer(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
+    return detail::filter_about<Opts...>(sys, detail::observer_named<detail::Domain::sampled>(detail::plant_of(sys), Ts, spec, opts...), opts...);
 }
 
 } // namespace design

@@ -10,7 +10,7 @@
  * @brief Phase-locked loops for grid and signal synchronization: design::pll → SinglePhasePLL,
  *        ThreePhasePLL, DsogiPll
  *
- * Every PLL takes the same design call, `design::pll(f_nom, Ts, {.bandwidth, .damping}, opts...)`:
+ * Every PLL takes the same design call, `design::pll(f_nom, Ts, design::PLLSpec{.bandwidth, .damping}, opts...)`:
  * the loop filter's PI from the phase loop's natural frequency and damping. The SOGI and MSTOGI
  * front ends keep their own α.
  */
@@ -34,7 +34,7 @@ namespace design {
 
 /**
  * @struct PLLSpec
- * @brief A PLL's phase loop, in normal units: design::pll's input, the result's gains, and what
+ * @brief A PLL's phase loop, in normal units: design::pll's spec, the result's gains, and what
  *        each PLL's gains and set_gains read and take
  *
  * The loop filter is a PI from the per-unit phase error e = sin(θ − θ̂) ≈ θ − θ̂ to the frequency
@@ -42,10 +42,14 @@ namespace design {
  * loop is 2π(Kp s + Kᵢ)/(s² + 2π Kp s + 2π Kᵢ): its natural frequency @f$\omega_n@f$ and damping
  * ζ set @f$K_p = 2\zeta\omega_n/(2\pi)@f$ and @f$K_i = \omega_n^2/(2\pi)@f$.
  *
+ * design::pll takes it after f_nom and Ts, spelled: `PLLSpec{.bandwidth = …, .damping = …}`; bare
+ * braces do not compile. The design converts it to f_nom's scalar.
+ *
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
 struct PLLSpec {
+    using option_kind = kind::PLLSpec;      ///< Its kind: design::pll's spec
     T                        bandwidth{};   ///< The linearized phase loop's natural frequency ωn [rad/s], finite and > 0
     damp::type_identity_t<T> damping{T{1}}; ///< Its damping ratio ζ, finite and > 0; default 1
 
@@ -55,6 +59,19 @@ struct PLLSpec {
         return PLLSpec<U>{static_cast<U>(bandwidth), static_cast<U>(damping)};
     }
 };
+
+// The scalar from the first field given (double for an integer), by guides, so clang deduces it
+// inside a template too (llvm/llvm-project#114870). Both fields are T, so `.damping` alone, which a
+// guide reads as the first field, deduces the same type.
+
+/** @brief PLLSpec{.bandwidth = w}, or .damping alone: the scalar is the value's. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+PLLSpec(T) -> PLLSpec<detail::literal_scalar_t<T>>;
+/** @brief PLLSpec{.bandwidth = w, .damping = z}: the scalar is w's. */
+template<typename T = double>
+    requires damp::is_arithmetic_v<T>
+PLLSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> PLLSpec<detail::literal_scalar_t<T>>;
 
 /**
  * @brief A PLL's design: its phase loop, its nominal frequency, the loop filter's PI design, and
@@ -114,6 +131,9 @@ using ::damp::detail::pll_loop_gains;
 /** @brief The options design::pll takes: an InputLimits on the loop filter's output, the frequency offset Δf [Hz] about nominal. */
 using pll_options = option_set<kind::InputLimits>;
 
+/** @brief The kinds design::pll's spec takes: a PLLSpec, by its type. */
+using pll_spec = spec_set<kind::PLLSpec>;
+
 } // namespace detail
 
 /**
@@ -130,14 +150,14 @@ using pll_options = option_set<kind::InputLimits>;
  *
  * @code
  * constexpr double kTs = 1e-4;
- * constexpr auto kPll = design::pll(50.0, kTs, {.bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707});
+ * constexpr auto kPll = design::pll(50.0, kTs, design::PLLSpec{.bandwidth = 2.0 * damp::numbers::pi * 10.0, .damping = 0.707});
  * static constinit ThreePhasePLL<float> pll{kPll.as<float>()};
  * // each tick: pll.step(v_abc); theta = pll.phase();
  * @endcode
  *
  * @param f_nom The nominal frequency f_nom [Hz], finite and positive.
  * @param Ts The loop's sample period [s], finite and positive.
- * @param spec The phase loop's natural frequency ωn [rad/s], and its damping ζ, each finite and positive.
+ * @param given The phase loop, PLLSpec{.bandwidth, .damping}: its natural frequency ωn [rad/s] and its damping ζ, each finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PLLResult with the phase loop, the nominal frequency, Ts and the
  *         loop filter's PI design.
@@ -166,33 +186,42 @@ using pll_options = option_set<kind::InputLimits>;
  * @see "Grid Converters for Photovoltaic and Wind Power Systems" (Teodorescu, Liserre &
  *      Rodríguez, 2011), ch. 8: the linearized SRF-PLL and its PI tuning
  */
-template<typename T, typename... Opts>
+template<typename T, typename Spec = detail::Unspelled, typename... Opts>
     requires damp::floating_point<T>
-[[nodiscard]] constexpr PLLResult<T> pll(T f_nom, damp::type_identity_t<T> Ts, const PLLSpec<T>& spec, const Opts&... opts) {
+[[nodiscard]] constexpr PLLResult<T> pll(T f_nom, damp::type_identity_t<T> Ts, const Spec& given = Spec{}, const Opts&... opts) {
     detail::pll_options::check<Opts...>();
     using Result = PLLResult<T>;
-    const auto gains = detail::pll_loop_gains(spec);
-    if (!damp::finite_positive(Ts)) {
-        return detail::refused<Result>(DesignStatus::invalid_sample_time);
-    }
-    if (!damp::finite_positive(f_nom) || !gains) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter);
-    }
-    const Parallel<T>   pi{.Kp = gains->Kp, .Ki = gains->Ki};
-    const AntiWindup<T> aw{.tracking_time = gains->tracking_time};
-    const auto          loop = [&] {
-        if constexpr (detail::option_count<kind::InputLimits, Opts...> > 0) {
-            return design::pid(pi, Ts, aw, opts...);
-        } else {
-            const T deviation = f_nom / T{2}; // ±50 % of nominal
-            return design::pid(pi, Ts, aw, InputLimits<1, T>{.lower = {-deviation}, .upper = {deviation}});
+    if constexpr (!detail::pll_spec::check<Spec>()) {
+        static_cast<void>(f_nom);
+        static_cast<void>(Ts);
+        static_cast<void>(given);
+        (static_cast<void>(opts), ...);
+        return Result{}; // the message says why: nothing further
+    } else {
+        const PLLSpec<T> spec = given.template as<T>();
+        const auto       gains = detail::pll_loop_gains(spec);
+        if (!damp::finite_positive(Ts)) {
+            return detail::refused<Result>(DesignStatus::invalid_sample_time);
         }
-    }();
-    if (!loop.success) {
-        return detail::refused<Result>(loop.status); // the loop filter's (an InputLimits that is not a box): empty, as every refusal
+        if (!damp::finite_positive(f_nom) || !gains) {
+            return detail::refused<Result>(DesignStatus::invalid_parameter);
+        }
+        const Parallel<T>   pi{.Kp = gains->Kp, .Ki = gains->Ki};
+        const AntiWindup<T> aw{.tracking_time = gains->tracking_time};
+        const auto          loop = [&] {
+            if constexpr (detail::option_count<kind::InputLimits, Opts...> > 0) {
+                return design::pid(pi, Ts, aw, opts...);
+            } else {
+                const T deviation = f_nom / T{2}; // ±50 % of nominal
+                return design::pid(pi, Ts, aw, InputLimits<1, T>{.lower = {-deviation}, .upper = {deviation}});
+            }
+        }();
+        if (!loop.success) {
+            return detail::refused<Result>(loop.status); // the loop filter's (an InputLimits that is not a box): empty, as every refusal
+        }
+        Result out{.gains = spec, .nominal_frequency = f_nom, .Ts = Ts, .loop_filter = loop};
+        return detail::set_status(out, DesignStatus::ok);
     }
-    Result out{.gains = spec, .nominal_frequency = f_nom, .Ts = Ts, .loop_filter = loop};
-    return detail::set_status(out, DesignStatus::ok);
 }
 
 } // namespace design

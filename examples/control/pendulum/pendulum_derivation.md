@@ -57,7 +57,7 @@ Modeling assumptions:
 
 ## Nonlinear dynamics (the one model)
 
-`pendulum_f` in `pendulum_controller.hpp`: both designs linearize it and the SIL integrates it.
+`pendulum_f` in `pendulum_controller.hpp`: `design::trim` finds the holding torque from it, both designs linearize it and the SIL integrates it.
 From Newton–Euler about the pivot (or Lagrange with generalized coordinate $`\theta`$):
 
 ```math
@@ -78,7 +78,7 @@ First-order form $`\dot x = f(x,u)`$ with $`x = [\theta,\, \dot\theta]^\top`$:
 ## Operating points
 
 The pendulum is held still at any angle $`\theta_{op}`$ by the torque that cancels gravity there
-($`\ddot\theta = 0`$ at $`\dot\theta = 0`$), `held_at(theta)`:
+($`\ddot\theta = 0`$ at $`\dot\theta = 0`$). `held_at(theta)` doesn't write it down: it is `design::trim(pendulum_f, OperatingPoint{.x = {theta, 0.0}}, design::FixedStates{0})`, which holds $`\theta`$ at $`\theta_{op}`$ and solves $`\dot x = f(x, u) = 0`$ in `pendulum_f` for $`\dot\theta`$ and $`\tau`$. It finds
 
 ```math
 \tau_{op} = -m g \ell \sin\theta_{op}
@@ -88,7 +88,7 @@ At $`\theta_{op} = 0.5`$ rad that is $`\tau_{op} = -4.703`$ N·m, 59 % of the mo
 
 ## Linearization at $`(\theta_{op}, \tau_{op})`$
 
-`linearized_at(op)` is `design::linearize(pendulum_f, [θ_op, 0], [τ_op])`, central differences
+`linearized_at(op)` is `design::linearize(pendulum_f, op)` at the point `held_at` found, central differences
 at compile time for upright and at run time for another angle. It finds
 
 ```math
@@ -133,8 +133,7 @@ P(s)
 
 ## Control design (what the controller header does)
 
-1. `lqr_at(op)`: the plant `linearized_at(op).to_state_space()`, continuous, and
-   `design::state_feedback(plant, kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost, then the DARE.
+1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, design::LQRCost{.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
 2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |
@@ -145,19 +144,17 @@ P(s)
 
    (`Q = diag(10.0, 10.0)`.) Upright $`K = [19.76,\ 6.84]`$; at 0.5 rad, where gravity's stiffness is 12 % lower, $`K = [17.48,\ 6.52]`$.
 
-3. `InputLimits`: the law's command is the torque beyond $`\tau_{op}`$, so its limits are
-   $`[-\tau_{max} - \tau_{op},\ \tau_{max} - \tau_{op}]`$ and the motor's torque stays within $`\pm\tau_{max}`$.
-4. Law: `torque_command(law, op, x)` $`= \tau_{op} + \text{law.step}(x - [\theta_{op}, 0])`$, the
-   LQR $`u = -K(x - x_{op})`$ clamped into its limits, the holding torque added back. Upright it is `law.step(x)`.
+3. `InputLimits`: the motor's own, $`\pm\tau_{max}`$. The law's command is the torque itself, holding included, so its limits are absolute at every angle.
+4. Law: `law.step(x)` $`= \mathrm{clamp}\bigl(\tau_{op} - K(x - x_{op})\bigr)`$, the LQR about the point it was designed at, formed inside the law: it takes the angle and rate as the encoder reads them and returns the torque to write.
 5. Deploy: `static constinit Law<lqr, float>::Dense law{lqr.as<float>()};` — the upright design, made
-   by the compiler (`lqr = lqr_at({})`), on dense members. In `setup()` the sketch reads the angle
-   to hold, designs `lqr_at(held_at(angle))` on the MCU and, if it succeeded, assigns it
-   (`law = redesign.as<float>()`). A design made at start-up has no constants to fold, so it runs
+   by the compiler (`lqr = lqr_at(upright.operating_point)`, `upright = held_at(0.0)`), on dense members. In `setup()` the sketch reads the angle
+   to hold, trims `held_at(angle)`, designs `lqr_at` its point on the MCU and, if both succeeded, assigns it
+   (`law = redesign.as<float>()`), its point with it. `law.set_operating_point(op)` moves the point alone, the gain kept. A design made at start-up has no constants to fold, so it runs
    as `::Dense`, which takes any design of the same shape.
 
 ## SIL
 
-The SIL integrates `pendulum_f` with RK4 at 1 ms and ticks the sketch's law and `torque_command` at
+The SIL integrates `pendulum_f` with RK4 at 1 ms and ticks the sketch's law, `law.step(x)`, at
 $`T_s`$ through `sim::simulate_sampled`, for 5 s each:
 
 1. **Upright, from a 30° tip**, the compile-time design. The motor's 8 N·m beat gravity's 4.9 N·m

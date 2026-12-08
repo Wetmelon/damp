@@ -137,12 +137,12 @@ All designs share the plant above and take `motor_limits`, $`|u| \le u_{\max}`$:
 | ADRC | `design::adrc<2>({.wc = 8, .wo = 40, .b0 = b_u}, Ts, motor_limits)` | Treats $`\ddot\theta = f + b_0 u`$: gravity and any torque are $`f`$ |
 | SMC / STSMC | `design::smc({.lambda, .k, .b0, .phi}, Ts, motor_limits)` / `design::stsmc({.disturbance_bound, .lambda}, Ts, motor_limits)` | Sliding on $`e,\dot e`$ (ST continuous $`u`$) |
 | Placed | `design::state_feedback(plant, Ts, design::Poles{-8.0, -12.0}, motor_limits)` | An LQ law placed at s-plane poles: the discrete gain on the ZOH model |
-| LQR | `design::state_feedback(plant, Ts, lqr_weights, motor_limits)` | The same call, weighted |
-| LQI | `… lqr_weights, integral, motor_limits)` | An integrator on $`r-y`$ |
-| LQGI | `… lqr_weights, estimator_noise, integral, motor_limits)` | Separation: a Kalman filter on $`y`$, and the integrator |
-| OF-MPC | `design::mpc<10, 4>(plant, Ts, {.Qy, .Rdu}, motor_limits, estimator_noise, InputDisturbance{.walk})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
+| LQR | `design::state_feedback(plant, Ts, lqr_cost, motor_limits)` | The same call, weighted |
+| LQI | `… lqr_cost, integral, motor_limits)` | An integrator on $`r-y`$ |
+| LQGI | `… lqr_cost, estimator_noise, integral, motor_limits)` | Separation: a Kalman filter on $`y`$, and the integrator |
+| OF-MPC | `design::mpc<10, 4>(plant, Ts, design::MPCCost{.Qy, .Rdu}, motor_limits, estimator_noise, InputDisturbance{.walk})` | From $`y`$; a constant torque estimated as an input disturbance; the torque limit in the QP |
 
-The options pick the law: `IntegralAction` makes the LQR an LQI, a `KalmanNoise` an LQG, both an LQGI; `Poles` or `LQRWeights` in the weights' slot give the same runtime. The LQG, `lqr_weights, estimator_noise`, is not in the gallery: without a disturbance model its filter reads a constant torque as a tilt, and it settles further off than the LQR.
+The options pick the law: `IntegralAction` makes the LQR an LQI, a `KalmanNoise` an LQG, both an LQGI; `Poles` or `LQRCost` in the spec's slot give the same runtime. The LQG, `lqr_cost, estimator_noise`, is not in the gallery: without a disturbance model its filter reads a constant torque as a tilt, and it settles further off than the LQR.
 
 Cascade tick: `cascade.step(r, θ, ω)`, the angle PI's $`\omega^*`$ into the rate PI's torque. While the rate PI's torque is clamped, the inner loop cannot follow $`\omega^*`$, and the Cascade holds the angle PI's integral at the last command the inner loop could follow. The full-state laws step on $`x`$ (`step(x)`, LQI `step(r, x)`), LQGI and the MPC on $`y`$ (`step(r, y)`), the SISO laws on $`(r, \theta)`$.
 

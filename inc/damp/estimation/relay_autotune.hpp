@@ -91,6 +91,7 @@
 #include "damp/design/status.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix_traits.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export
 #include "damp/toolbox/bounds.hpp"
 
 namespace damp {
@@ -127,22 +128,6 @@ struct RelayTestSpec {
     [[nodiscard]] constexpr RelayTestSpec<U> as() const {
         return RelayTestSpec<U>{static_cast<U>(amplitude), static_cast<U>(hysteresis), static_cast<U>(amplitude_neg)};
     }
-};
-
-/**
- * @struct OperatingPoint
- * @brief The point a relay test oscillates about: the setpoint r it relays around and the bias
- *        u_bias its two levels sit about.
- *
- * The relay switches about the setpoint, to u_bias + d⁺ below it and to u_bias − d⁻ above it, so
- * its two levels sit about the bias. Left out, both are 0. The design refuses a value that is not
- * finite with DesignStatus::invalid_parameter.
- */
-template<typename T = double>
-struct OperatingPoint {
-    using option_kind = kind::OperatingPoint; ///< Its kind of design option
-    T                        setpoint{T{0}};  ///< The setpoint r the relay switches about [units of y]; default 0
-    damp::type_identity_t<T> bias{T{0}};      ///< The bias u_bias the two relay levels sit about [units of u]; default 0
 };
 
 /**
@@ -199,14 +184,14 @@ struct RelayLimits {
  */
 template<typename T = double>
 struct [[nodiscard]] RelayTestResult {
-    RelayTestSpec<T>  relay{};                                 ///< The relay: d⁺, ε and d⁻
-    OperatingPoint<T> operating_point{};                       ///< The setpoint r and the bias u_bias
-    LimitCycle<T>     cycle{};                                 ///< The half-periods discarded and measured, and the spread
-    T                 timeout{T{30}};                          ///< The time the experiment may run before it fails [s]
-    RelayLimits<T>    limits{};                                ///< The command's box (InputLimits; unbounded without one)
-    T                 Ts{0};                                   ///< The period the experiment ticks at [s]
-    bool              success{false};                          ///< status == DesignStatus::ok
-    DesignStatus      status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+    RelayTestSpec<T>           relay{};                                 ///< The relay: d⁺, ε and d⁻
+    OperatingPoint<0, 1, 1, T> operating_point{};                       ///< The point: the bias u_bias in .u and the setpoint r in .y
+    LimitCycle<T>              cycle{};                                 ///< The half-periods discarded and measured, and the spread
+    T                          timeout{T{30}};                          ///< The time the experiment may run before it fails [s]
+    RelayLimits<T>             limits{};                                ///< The command's box (InputLimits; unbounded without one)
+    T                          Ts{0};                                   ///< The period the experiment ticks at [s]
+    bool                       success{false};                          ///< status == DesignStatus::ok
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -216,7 +201,7 @@ struct [[nodiscard]] RelayTestResult {
     [[nodiscard]] constexpr RelayTestResult<U> as() const {
         return RelayTestResult<U>{
             relay.template as<U>(),
-            OperatingPoint<U>{static_cast<U>(operating_point.setpoint), static_cast<U>(operating_point.bias)},
+            operating_point.template as<U>(),
             LimitCycle<U>{cycle.warmup, cycle.measure, static_cast<U>(cycle.period_tolerance)},
             static_cast<U>(timeout),
             limits.template as<U>(),
@@ -249,6 +234,33 @@ using ::damp::detail::relay_levels_fit;
 /** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
 using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
 
+/**
+ * @brief A relay test's point in its scalar @p T, from its options: the bias in .u and the setpoint in .y, each 0 when left out
+ *
+ * A point with an .x, or with more than one entry in .u or .y, does not compile: the loop a relay
+ * test drives has one input and one output, and no state the test knows.
+ */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr OperatingPoint<0, 1, 1, T> relay_point_of(const Opts&... opts) {
+    using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
+    constexpr bool kLoop = Point::states == 0 && Point::inputs <= 1 && Point::outputs <= 1;
+    static_assert(
+        kLoop,
+        "A relay test's point is its loop's: the bias in .u and the setpoint in .y, one entry each, OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}, the state not given."
+    );
+    OperatingPoint<0, 1, 1, T> out{};
+    if constexpr (kLoop) {
+        const Point point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+        if constexpr (Point::inputs == 1) {
+            out.u[0] = static_cast<T>(point.u[0]);
+        }
+        if constexpr (Point::outputs == 1) {
+            out.y[0] = static_cast<T>(point.y[0]);
+        }
+    }
+    return out;
+}
+
 } // namespace detail
 
 /**
@@ -272,6 +284,8 @@ using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, k
  * constexpr double kTs = 0.02;
  * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
+ * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
+ * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
  * @endcode
  *
  * @param spec The relay: d⁺ > 0, ε ≥ 0 and d⁻ ≥ 0 (0: symmetric), each finite.
@@ -284,6 +298,10 @@ using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, k
  * - `InputLimits`: the relay's command is clamped into them, and both relay levels, u_bias + d⁺
  *   and u_bias − d⁻, must lie inside: a clipped level is not the d that Kᵤ = 4d/(πa) uses. The
  *   autotuner's set_limits moves them at run time (RelayLimits::input).
+ * - `OperatingPoint`: the loop's point, the bias u_bias the two relay levels sit about in .u and
+ *   the setpoint r the relay switches about in .y, each 0 when left out, and no state, `.x = {}`.
+ *   The relay switches to u_bias + d⁺ below the setpoint and to u_bias − d⁻ above it. A point with
+ *   an .x, or with more than one entry in .u or .y, does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
@@ -316,22 +334,21 @@ template<typename T, typename... Opts>
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    const auto         op = detail::option<kind::OperatingPoint>(OperatingPoint<T>{}, opts...);
     const auto         cycle = detail::option<kind::LimitCycle>(LimitCycle<T>{}, opts...);
     const T            timeout = static_cast<T>(detail::option<kind::Timeout>(Timeout<T>{}, opts...).seconds);
     const Bounds<1, T> box = detail::siso_input_limits_of<T>(opts...);
     Result             out{
         .relay = spec,
-        .operating_point = {static_cast<T>(op.setpoint), static_cast<T>(op.bias)},
+        .operating_point = detail::relay_point_of<T>(opts...),
         .cycle = {cycle.warmup, cycle.measure, static_cast<T>(cycle.period_tolerance)},
         .timeout = timeout,
         .limits = {box},
         .Ts = Ts,
     };
     const bool relay_ok = damp::finite_positive(spec.amplitude) && damp::finite_non_negative(spec.amplitude_neg) && damp::finite_non_negative(spec.hysteresis);
-    const bool point_ok = damp::isfinite(out.operating_point.setpoint) && damp::isfinite(out.operating_point.bias);
+    const bool point_ok = damp::isfinite(out.operating_point.y[0]) && damp::isfinite(out.operating_point.u[0]);
     const bool cycle_ok = out.cycle.measure >= size_t{2} && damp::finite_positive(out.cycle.period_tolerance) && damp::finite_positive(timeout);
-    if (!relay_ok || !point_ok || !cycle_ok || !detail::relay_levels_fit(spec, out.operating_point.bias, box)) {
+    if (!relay_ok || !point_ok || !cycle_ok || !detail::relay_levels_fit(spec, out.operating_point.u[0], box)) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
     return detail::set_status(out, DesignStatus::ok);
@@ -394,8 +411,8 @@ public:
      */
     constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : relay_(design.relay),
-          setpoint_(design.operating_point.setpoint),
-          bias_(design.operating_point.bias),
+          setpoint_(design.operating_point.y[0]),
+          bias_(design.operating_point.u[0]),
           cycle_(design.cycle),
           timeout_(design.timeout),
           limits_(design.limits),

@@ -92,8 +92,8 @@ struct ModelPlant {
 };
 
 /// The delay-free cost per step, and the same on the delayed model: the temperature weighted, the delay state not.
-constexpr design::LQRWeights<1, 1> kLq{.Q = 1.0, .R = 0.02};
-constexpr design::LQRWeights<2, 1> kLqModel{.Q = {{1.0, 0.0}, {0.0, 0.0}}, .R = 0.02};
+constexpr design::LQRCost<1, 1> kLq{.Q = 1.0, .R = 0.02};
+constexpr design::LQRCost<2, 1> kLqModel{.Q = {{1.0, 0.0}, {0.0, 0.0}}, .R = 0.02};
 
 /// The offset-free designs' noise per step: model error on the block, the reading. The heat loss's walk is its model's.
 constexpr design::KalmanNoise<1, 1> kNoise{.Q = 0.02, .R = 0.01};
@@ -259,7 +259,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         REQUIRE(lq0.success);
         Matrix<3, 3> Q3{};
         Q3.block<2, 2>(0, 0) = kQ; // on the plant states, not the delay state
-        const auto spring = design::state_feedback(discretize(kPlantD, kTsSpring, InputDelay{kTsSpring}).value(), {.Q = Q3, .R = kR});
+        const auto spring = design::state_feedback(discretize(kPlantD, kTsSpring, InputDelay{kTsSpring}).value(), design::LQRCost{.Q = Q3, .R = kR});
         REQUIRE(spring.success);
         Matrix<1, 3> K_pred{};
         K_pred.block<1, 2>(0, 0) = lq0.K * kPlantD.A;
@@ -297,7 +297,7 @@ TEST_SUITE("Input delay: a model of the plant") {
     }
 
     TEST_CASE("offset-free LQG and MPC on the model hold the true delayed plant at r under a load; the delay-blind designs overshoot") {
-        constexpr design::MPCWeights<1, 1> w{.Rdu = 10.0}; // per step: Qy = 1
+        constexpr design::MPCCost          w{.Rdu = 10.0}; // per step: Qy = 1
         constexpr design::InputLimits<1>   c{.lower = {0.0}, .upper = {40.0}};
         constexpr design::InputDisturbance load{.walk = 0.1}; // the heat loss's walk, per step
         const auto                         lqg_blind = design::state_feedback(*kPlain, kLq, kNoise, load);
@@ -357,7 +357,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
-        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, {}, noise, design::InputDisturbance{.walk = qd});
+        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
         REQUIRE(ofmpc.success);
         CHECK(within_ulps(ofmpc.observer.Q, res.observer.Q, 64.0));
         CHECK(ofmpc.observer.R(0, 0) == 0.01);
@@ -403,7 +403,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
     TEST_CASE("LQGI with a clamp; without back_calculate the step predicts with the last command") {
         constexpr double clamped[] = {33.210771066535429, 21.698602436461023, 0.30528446320147395, -24.341242954954595, -4.0558405401675799, 67.446982029701559, 40.217762773741939};
         constexpr double unclamped[] = {65.106839026183209, 6.5445551085095417, 2.4076864909603728, -15.855437674242751, -1.7288642913350714, -58.284596307229833, 1.4312379783334563};
-        const auto       res = design::state_feedback(kPlantD, {.Q = kQ, .R = kR}, kNoiseSpring, design::IntegralAction{.Q = kQint});
+        const auto       res = design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, kNoiseSpring, design::IntegralAction{.Q = kQint});
         for (const bool clamp : {true, false}) {
             LQGI      law{res};
             ColVec<2> x{};
@@ -424,7 +424,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
     }
 
     TEST_CASE("a feedforward inside the limits is not saturation: the integrator runs as without one") {
-        auto      with_ff = LQI{design::state_feedback(kPlantD, {.Q = kQ, .R = kR}, design::IntegralAction{.Q = kQint})};
+        auto      with_ff = LQI{design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, design::IntegralAction{.Q = kQint})};
         auto      plain = with_ff;
         ColVec<2> x{};
         double    xi_scale = 0.0;
@@ -441,7 +441,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
         CHECK(damp::abs(with_ff.integral.xi[0] - plain.integral.xi[0]) <= 16.0 * damp::eps<double>() * xi_scale);
 
         // The same input reported without its feedforward reads as a clamp and holds an integrator.
-        auto      misread = LQI{design::state_feedback(kPlantD, {.Q = kQ, .R = kR}, design::IntegralAction{.Q = kQint})};
+        auto      misread = LQI{design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, design::IntegralAction{.Q = kQint})};
         auto      reference = misread;
         ColVec<2> z{};
         bool      held = false;

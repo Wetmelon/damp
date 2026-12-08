@@ -61,7 +61,7 @@ constexpr StateSpace kTwoInput{
     .C = Matrix{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}},
 };
 
-constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
 
 /// Two designs of the same result type, cv aside.
 template<typename A, typename B>
@@ -267,7 +267,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         static_assert(same_type<decltype(lqg.observer.sys), decltype(lqg_kalman.observer.sys)>);
         const auto z = to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs);
         CHECK(has_spectrum(error_dynamics(lqg.observer), z, 1e-12));
-        const auto observer = design::observer(kCart, kTs, {-30.0, -35.0});
+        const auto observer = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0});
         REQUIRE(observer.success);
         CHECK((lqg.observer.M - observer.M).norm() <= 1e-12 * observer.M.norm());
         CHECK((lqg.observer.L - (lqg.observer.sys.A * lqg.observer.M)).norm() <= 1e-15 * lqg.observer.L.norm() + 1e-15);
@@ -313,7 +313,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(of.observer.M(3, 0) == doctest::Approx(of.observer.M(4, 0)).epsilon(1e-12));
 
         //! Two readings, three delay states per input: more poles at 0 than readings, which the core leaves out.
-        const auto two = design::state_feedback(kTwoInput, kTs, design::LQRWeights<3, 2>{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()}, design::ObserverPoles{-20.0, -25.0, -30.0}, InputDelay<3>{0.025});
+        const auto two = design::state_feedback(kTwoInput, kTs, design::LQRCost<3, 2>{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()}, design::ObserverPoles{-20.0, -25.0, -30.0}, InputDelay<3>{0.025});
         REQUIRE(two.success);
         const auto          zt = to_z(std::array<Cplx, 3>{Cplx{-20.0, 0.0}, Cplx{-25.0, 0.0}, Cplx{-30.0, 0.0}}, kTs);
         std::array<Cplx, 9> want{};
@@ -329,7 +329,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(has_spectrum(error_dynamics(late.observer), {zp[0], zp[1], Cplx{}}, 1e-9));
     }
 
-    TEST_CASE("the mixed combinations: LQRWeights with ObserverPoles, Poles with a KalmanNoise") {
+    TEST_CASE("the mixed combinations: LQRCost with ObserverPoles, Poles with a KalmanNoise") {
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto                lq_kalman = design::state_feedback(kCart, kTs, kWeights, noise);
         const auto                lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
@@ -471,7 +471,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     }
 
     TEST_CASE("design::mpc takes ObserverPoles as state_feedback does: the same placed filter, the same runtime") {
-        constexpr design::MPCWeights w{.Qy = {{10.0}}, .Rdu = {0.1}};
+        constexpr design::MPCCost w{.Qy = Matrix{{10.0}}, .Rdu = 0.1};
         //! Without a disturbance model: the LQG-shaped filter of the same poles.
         const auto regulator = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0}, design::DareCost{});
         REQUIRE(regulator.success);

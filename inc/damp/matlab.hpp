@@ -628,23 +628,23 @@ template<size_t N, typename T>
 /**
  * @brief MATLAB®-style nonlinear linearization about an operating point
  *
- * Forwards to design::linearize: the Jacobians of the Dynamics ẋ = f(x, u) and the
- * Measurement y = h(x, u) about (x_op, u_op), analytic when the model provides them,
- * else by central differences.
+ * Forwards to design::linearize with the point (x_op, u_op) as an OperatingPoint: the
+ * Jacobians of the Dynamics ẋ = f(x, u) and the Measurement y = h(x, u) there, analytic when the
+ * model provides them, else by central differences.
  *
+ * @param epsilon The relative central-difference step, a JacobianStep; 0 (or less): ∛eps, as
+ *                MATLAB®'s linmod takes an empty perturbation
  * @return design::LinearizationResult with Jacobians A, B, C, D and the operating point
  * @note Compare with MATLAB®'s [A,B,C,D] = linmod(model, x, u). MATLAB®'s several
  *       outputs are one design::LinearizationResult here.
  */
-template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = design::detail::measurement_outputs<H, NX, NU, T>()>
-[[nodiscard]] constexpr design::LinearizationResult<NX, NU, NY, T> linmod(
-    const F&             dynamics,
-    const H&             output,
-    const ColVec<NX, T>& x_op,
-    const ColVec<NU, T>& u_op,
-    T                    epsilon = T{0}
-) {
-    return design::linearize<NX, NU, T>(dynamics, output, x_op, u_op, epsilon);
+template<size_t NX, size_t NU, typename T = double, typename F, typename H>
+[[nodiscard]] constexpr auto linmod(const F& dynamics, const H& output, const ColVec<NX, T>& x_op, const ColVec<NU, T>& u_op, T epsilon = T{0}) {
+    const OperatingPoint point{.x = x_op, .u = u_op};
+    if (damp::isfinite(epsilon) && !damp::finite_positive(epsilon)) {
+        return design::linearize(dynamics, output, point);
+    }
+    return design::linearize(dynamics, output, point, design::JacobianStep<T>{epsilon});
 }
 
 /** @brief MATLAB® spellings of core size-deducing vocabulary (see matrix/concat.hpp). */
@@ -875,7 +875,7 @@ template<size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
     for (size_t i = 0; i < NI; ++i) {
         action.outputs[i] = outputs ? (*outputs)[i] : NY; // none: out of range, refused below as well
     }
-    auto res = design::state_feedback(sys, design::LQRWeights<NX, NU, T>{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R}, action, filter...);
+    auto res = design::state_feedback(sys, design::LQRCost<NX, NU, T>{.Q = Q_aug.template block<NX, NX>(0, 0), .R = R}, action, filter...);
     if (!outputs || !integral_weight_splits<NX, NI>(Q_aug)) {
         res = ::damp::detail::refused<decltype(res)>(design::DesignStatus::bad_weights);
     }
@@ -1020,7 +1020,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, {Q, R, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, design::LQRCost{Q, R, N}), false);
 }
 
 /**
@@ -1040,7 +1040,7 @@ template<size_t NX, size_t NU, typename T = double>
     const Matrix<NU, NU, T>& R,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, {Q, R, N}), true); // a carrier Ts, as dlqe's: the DARE does not read it
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B, .Ts = T{1}}, design::LQRCost{Q, R, N}), true); // a carrier Ts, as dlqe's: the DARE does not read it
 }
 
 /**
@@ -1056,7 +1056,7 @@ template<size_t NX, size_t NU, typename T = double>
     T                        Ts,
     const Matrix<NX, NU, T>& N = Matrix<NX, NU, T>{}
 ) {
-    return design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, Ts, {Q, R, N});
+    return design::state_feedback(StateSpace<NX, NU, 1, T>{.A = A, .B = B}, Ts, design::LQRCost{Q, R, N});
 }
 
 /**
@@ -1071,7 +1071,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     T                                        Ts,
     const Matrix<NX, NU, T>&                 N = Matrix<NX, NU, T>{}
 ) {
-    return design::state_feedback(sys, Ts, {Q, R, N});
+    return design::state_feedback(sys, Ts, design::LQRCost{Q, R, N});
 }
 
 /**
@@ -1146,7 +1146,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double>
     const Matrix<NX, NX, T> Qx = C.transpose() * Qy * C;
     const Matrix<NX, NU, T> N = C.transpose() * Qy * D;
     const Matrix<NU, NU, T> Ru = R + (D.transpose() * Qy * D);
-    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, {Qx, Ru, N}), false);
+    return detail::bare_gain(design::state_feedback(StateSpace<NX, NU, NY, T>{.A = A, .B = B, .C = C, .D = D}, design::LQRCost{Qx, Ru, N}), false);
 }
 
 /**
@@ -1168,7 +1168,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const Matrix<NX, NX, T> Qx = sys.C.transpose() * Qy * sys.C;
     const Matrix<NX, NU, T> N = sys.C.transpose() * Qy * sys.D;
     const Matrix<NU, NU, T> Ru = R + (sys.D.transpose() * Qy * sys.D);
-    return design::state_feedback(sys, {Qx, Ru, N});
+    return design::state_feedback(sys, design::LQRCost{Qx, Ru, N});
 }
 
 /**
@@ -1177,7 +1177,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * Discrete plants only (@p sys.Ts > 0): a continuous @p sys is refused with
  * DesignStatus::invalid_sample_time rather than a DARE solution of the wrong problem.
  *
- * Q is MATLAB®'s, on [x; xi], (NX+NI)×(NX+NI): its diagonal blocks are the design's LQRWeights::Q
+ * Q is MATLAB®'s, on [x; xi], (NX+NI)×(NX+NI): its diagonal blocks are the design's LQRCost::Q
  * and the IntegralAction's .Q. Cross weights between x and xi are refused with
  * DesignStatus::bad_weights, as design::state_feedback weighs the two apart. Integrates every
  * output. To integrate a subset, add an index list, `lqi(sys, Q, R, {0, 3})`, or an NI×NY selector
@@ -1185,7 +1185,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  * are unbounded and hold against a clamp (tracking_time 0), as design::state_feedback's
  * IntegralAction{.Q} without limits: a law with them is that call.
  *
- * @note Calls design::state_feedback(sys, {.Q, .R}, IntegralAction{.Q, .outputs}). Compare with
+ * @note Calls design::state_feedback(sys, design::LQRCost{.Q, .R}, IntegralAction{.Q, .outputs}). Compare with
  *       MATLAB®'s lqi(sys, Q, R).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
@@ -1237,13 +1237,13 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
     const detail::NoiseMatrix<NY, NV, T>&    R_kf,
     const Matrix<NX, NU, T>&                 N = Matrix<NX, NU, T>{}
 ) {
-    return design::state_feedback(sys, {Q_lqr, R_lqr, N}, design::KalmanNoise{Q_kf, R_kf});
+    return design::state_feedback(sys, design::LQRCost{Q_lqr, R_lqr, N}, design::KalmanNoise{Q_kf, R_kf});
 }
 
 /**
  * @brief Combine separate Kalman filter and LQR designs into an LQG controller
  *
- * The LQG design of design::state_feedback(plant, weights, KalmanNoise{…}) assembled from its
+ * The LQG design of design::state_feedback(plant, LQRCost{…}, KalmanNoise{…}) assembled from its
  * halves, through the steps state_feedback takes: the gain of @p reg (with_gain), its limits
  * (with_limits), then the filter @p kest, the status the first failure (the regulator's, its
  * limits', the filter's). The regulator must be discrete: a continuous one (Ts = 0, not discrete)
@@ -1302,7 +1302,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
  * list, `lqgtrack(sys, Q_aug, R, Q_kf, R_kf, {0, 3})`, or an NI×NY selector Ci (one 1 per row).
  * The noise is sized as lqg's, and the integrators as lqi's: unbounded, holding against a clamp.
  *
- * @note Calls design::state_feedback(sys, {.Q, .R}, KalmanNoise{Q_kf, R_kf}, IntegralAction{.Q,
+ * @note Calls design::state_feedback(sys, design::LQRCost{.Q, .R}, KalmanNoise{Q_kf, R_kf}, IntegralAction{.Q,
  *       .outputs}). Compare with MATLAB®'s lqgtrack(...).
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>

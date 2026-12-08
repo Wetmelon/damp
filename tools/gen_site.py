@@ -80,6 +80,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("State estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob"]),
         ("Single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
         ("Identification and tuning", ["rls", "first_order_plant_estimator", "relay_test"]),
+        ("Linearization and trim", ["linearize", "trim"]),
         ("Signals and sensors", ["pll", "encoder_tracker"]),
     ],
     "option": [
@@ -88,9 +89,10 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "NoDisturbance", "MeasuredDisturbance"]),
         ("Filters", ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "InnovationRecord", "RecursiveArrival"]),
         ("Delays", ["InputDelay", "OutputDelay"]),
-        ("MPC", ["DareCost", "InvariantSet", "TerminalWeight", "QPIterations"]),
+        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
         ("PID and PR", ["DerivativeFilter", "AntiWindup", "Harmonics"]),
-        ("Experiments", ["OperatingPoint", "LimitCycle", "Timeout"]),
+        ("Operating point and trim", ["OperatingPoint", "JacobianStep", "FixedStates", "FixedInputs", "StateDerivative"]),
+        ("Experiments", ["LimitCycle", "Timeout"]),
         ("Encoders", ["InterpolatePosition"]),
     ],
 }
@@ -387,7 +389,7 @@ def bare_type(p: ET.Element) -> str:
 
 
 def snake(name: str) -> str:
-    """StateSpace -> state_space, FOPDT -> fopdt, LQRWeights -> lqr_weights."""
+    """StateSpace -> state_space, FOPDT -> fopdt, LQRCost -> lqr_cost."""
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)).lower()
 
 

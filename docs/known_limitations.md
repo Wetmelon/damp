@@ -25,7 +25,7 @@
 
 On the input, in the design:
 
-- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `steady_state_target`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, weights, noise, InputDelay<N>{θ})`.
+- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `steady_state_target`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, cost, noise, InputDelay<N>{θ})`.
 - The model has N·NU delay states after the plant's, one delay per channel or one for all.
 
 On the measurement, in the filter's design:
@@ -117,12 +117,13 @@ Units:
 - Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.
   - There, a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template ([llvm/llvm-project#114870](https://github.com/llvm/llvm-project/issues/114870)).
   - `design::IntegralAction{.Q = 80.0}` there is `IntegralAction<>`, and the design does not compile.
-  - `MPCWeights` and `Bounds` fail alike.
+  - `MPCCost` and `Bounds` fail alike: name the weights' types there, `MPCCost<double, double>{.Qy = 1.0, .Rdu = 0.1}`. An `MPCCost` that does not deduce there is refused with a message that says so. It has no deduction guide: a guide reads the fields in order, not by name, and it could not tell `.Rdu = 0.1` from `.Qy = 0.1`.
   - So do `OutputLimits` and `StateLimits` with an end set to such a constant (a `ColVec` declared outside).
   - A `DemandLimit` whose ends are `float` literals stays `DemandLimit<M, double>`.
   - A field computed in the template (`diag(1.0, 2.0)`, `Matrix{{…}}`, `2.0 * q`, a `ColVec` local) or an index list in braces deduces. On clang, a field set to a `ColVec{…}` literal itself does not.
-  - The types with deduction guides deduce: `KalmanNoise`, `LQRWeights`, `ObserverGain`, `Gain`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
+  - The types with deduction guides deduce: `KalmanNoise`, `LQRCost`, `Poles`, `ObserverPoles`, `ObserverGain`, `Gain`, `TerminalCost`, `ClassicalDobSpec`, `PLLSpec`, `MeasuredDisturbance`, `StateSpace`, `InputDelay`, `OutputDelay`, the disturbance models with their `.walk` (`CustomDisturbance` too), and the lists `TrackedOutputs{0, 2}`, the disturbance models', `Harmonics` and `InitialEstimate`, in one pair of braces or two.
   - A `CustomDisturbance`'s guides read its fields in order, B_d, C_d, the outputs, the walk, not by name. With two or more disturbances, a square ND × ND matrix right after B_d is the walk and any other shape is C_d, so `{.Bd = Bd, .walk = q}` deduces. With one, a 1 × 1 matrix there is C_d (a SISO plant's D), and the walk is a scalar. A square C_d of two or more rows with neither a walk nor outputs (only a design without a Kalman filter takes one) names the type. A scalar walk deduces in every form.
+  - An `LQRCost`'s guides read Q, R and N in order too, and tell them apart by their shapes. A lone `.Q` or `.R` is square either way, so it sizes both, NX = NU: on a plant with as many states as inputs, `LQRCost{.R = R}` is that cost, Q zero; on any other, give both or name the type, `LQRCost<3, 2>{.R = R}`.
   - `InputLimits` and `InputRateLimits` deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, `InputLimits{.upper = {kUpper, kUpper}}` included.
   - In a template, name the type of the others: `IntegralAction<double>{.Q = 80.0}`, with a list its length too, `IntegralAction<double, double, 1>{.Q = 80.0, .outputs = {1}}`, and `DemandLimit<2, float>{…}`.
   - GCC deduces all of them.
@@ -159,7 +160,7 @@ Units:
   - A runtime spelled out by hand with either names their counts and needs its solver sized for the extra rows; `MPC law{res}` and `Law<kRes, T>` size it.
 - MPC, outputs with feedthrough:
   - The QP weighs and predicts every output of the plant as y = C·x, so an output it weighs or bounds must have D = 0 (`bad_weights`).
-  - A reading with feedthrough is measured but left out of the cost: a zero row and column of Qy (and of a `TerminalWeight`'s), and no `OutputLimits` row.
+  - A reading with feedthrough is measured but left out of the cost: a zero row and column of Qy (and of a `TerminalCost`'s), and no `OutputLimits` row.
   - `to_ss()` is the law while no limit is active, r held. A preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it.
 - Measured disturbance (`MeasuredDisturbance`):
   - d is held over each period, as the input is, and on an MPC over its horizon too.
@@ -182,7 +183,7 @@ Units:
   - A limit that becomes active leaves that region, and on an unstable plant only an `InvariantSet` keeps the constrained loop stable and its QP feasible.
   - The DARE terminal cost, the default, needs RΔu + Ru positive definite and every mode on the unit circle weighed.
   - An input combination that moves no weighed output at steady state while Ru = 0 (a plant with more inputs than weighed outputs) is refused (`bad_weights`), where the plain cost left it to drift.
-  - A `TerminalWeight` design is refused the same way.
+  - A `TerminalCost` design is refused the same way.
 - MPC, an iterate that does not finish:
   - With a hard output row or a terminal set, a MaxIterations or Degenerate iterate that fails the primal row check is held (last applied input).
   - That hold does not restore output or terminal-set feasibility.

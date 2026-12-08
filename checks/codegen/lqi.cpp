@@ -17,7 +17,7 @@ namespace {
 using namespace damp::design;
 
 constexpr auto kLqi = state_feedback(
-    codegen::kBalancerPosition, codegen::kTs, codegen::kWeights, damp::InputDelay<3>{codegen::kDelay}, IntegralAction{.Q = 20.0},
+    codegen::kBalancerPosition, codegen::kTs, codegen::kCost, damp::InputDelay<3>{codegen::kDelay}, IntegralAction{.Q = 20.0},
     damp::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}, codegen::kTorque
 );
 

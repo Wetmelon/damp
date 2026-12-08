@@ -102,8 +102,8 @@ TEST_SUITE("Dynamics model") {
         const ColVec<2> points[] = {{0.0, 0.0}, {0.3, -0.5}, {2.0, 1.5}, {-3.0, 4.0}};
         for (const ColVec<2>& x : points) {
             const ColVec u{0.4};
-            const auto   exact = design::linearize(pendulum, sensor, x, u);
-            const auto   fd = design::linearize(f_fd, h_fd, x, u);
+            const auto   exact = design::linearize(pendulum, sensor, OperatingPoint{.x = x, .u = u});
+            const auto   fd = design::linearize(f_fd, h_fd, OperatingPoint{.x = x, .u = u});
 
             // A central difference with the default step ∛eps carries a relative
             // error of order ∛eps² against the Jacobian's own scale.
@@ -113,7 +113,7 @@ TEST_SUITE("Dynamics model") {
             CHECK(max_abs_diff(exact.B, fd.B) <= tol);
             CHECK(max_abs_diff(exact.C, fd.C) <= tol);
             CHECK(max_abs_diff(exact.D, fd.D) <= tol);
-            CHECK(within_ulps(exact.y_op, fd.y_op)); // h at the point, through two wrappers: to rounding
+            CHECK(within_ulps(exact.operating_point.y, fd.operating_point.y)); // h at the point, through two wrappers: to rounding
         }
     }
 
@@ -123,10 +123,10 @@ TEST_SUITE("Dynamics model") {
         const double      Ts = 0.01;
 
         // Design: linearize at the upright (sin θ ≈ θ), then a digital LQR.
-        const auto lin = design::linearize(pendulum, sensor, ColVec<2>{}, ColVec<1>{});
+        const auto lin = design::linearize(pendulum, sensor);
         CHECK(lin.A(1, 0) == doctest::Approx(pendulum.g_over_l));
         CHECK(lin.C(0, 0) == doctest::Approx(sensor.length));
-        const auto res = design::state_feedback(lin.to_state_space(), Ts, {.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = Matrix{{0.1}}});
+        const auto res = design::state_feedback(lin.to_state_space(), Ts, design::LQRCost{.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = Matrix{{0.1}}});
         REQUIRE(res.success);
         LQR law{res};
 

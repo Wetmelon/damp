@@ -63,18 +63,18 @@ inline constexpr auto kStsmcBare = design::stsmc({.disturbance_bound = 2.0, .lam
 inline constexpr auto kAdrcBare = design::adrc<2>({.wc = 10.0, .wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kEscBare = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0, .lp_omega = 2.0 * kPi * 8.0}, 1e-3);
 
-constexpr StateSpace<2, 1, 1>      kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
-inline constexpr auto              kLqrBare = design::state_feedback(kCart, 0.01, kWeights);
-inline constexpr auto              kLqrBox = design::state_feedback(kCart, 0.01, kWeights, kBox);
-inline constexpr auto              kLqiBare = design::state_feedback(kCart, 0.01, kWeights, design::IntegralAction{.Q = 80.0});
+constexpr StateSpace<2, 1, 1>   kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+inline constexpr auto           kLqrBare = design::state_feedback(kCart, 0.01, kWeights);
+inline constexpr auto           kLqrBox = design::state_feedback(kCart, 0.01, kWeights, kBox);
+inline constexpr auto           kLqiBare = design::state_feedback(kCart, 0.01, kWeights, design::IntegralAction{.Q = 80.0});
 
 constexpr design::KalmanNoise<2, 1>    kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-4}}};
 constexpr design::DisturbanceLimits<1> kLoad{.lower = {-0.5}, .upper = {0.5}};
 inline constexpr auto                  kOflqgBare = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
 inline constexpr auto                  kOflqgLoad = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
-inline constexpr auto                  kOfmpcBare = design::mpc<10, 3>(kCart, 0.01, {}, kNoise, design::InputDisturbance{.walk = 1.0});
-inline constexpr auto                  kOfmpcLoad = design::mpc<10, 3>(kCart, 0.01, {}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kOfmpcBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kOfmpcLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});

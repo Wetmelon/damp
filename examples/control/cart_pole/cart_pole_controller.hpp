@@ -67,9 +67,10 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
 }
 
 // The model at upright and at rest, linearized at compile time: A and B from cart_pole, C from
-// encoders (central differences; a coordinate a function does not read gives an exact 0).
-inline constexpr auto upright = design::linearize(cart_pole, encoders, ColVec{0.0, 0.0, 0.0, 0.0}, ColVec{0.0});
-inline constexpr auto plant = upright.to_state_space();
+// encoders (central differences; a coordinate a function does not read gives an exact 0). With no
+// OperatingPoint, linearize takes the origin, its sizes from cart_pole's parameter types. The
+// linearization is the design's plant, and its point, the origin, the law's.
+inline constexpr auto upright = design::linearize(cart_pole, encoders);
 
 // The weights, on p, ṗ, θ, θ̇ and on F: the pole upright tightly, the cart moderately
 inline constexpr auto   Q = diag(10.0, 0.1, 100.0, 10.0);
@@ -88,9 +89,9 @@ inline constexpr auto encoder_noise = diag(cart_lsb * cart_lsb / 12.0, pole_lsb*
  * at compile time. The force is clamped to ±force_max, and the filter runs on the clamped force.
  */
 inline constexpr auto lqg = design::state_feedback(
-    plant,
+    upright,
     Ts,
-    {.Q = Q, .R = R},
+    design::LQRCost{.Q = Q, .R = R},
     design::KalmanNoise{.Q = process_noise, .R = encoder_noise},
     design::TrackedOutputs{.outputs = {0}},
     design::InputLimits{.lower = {-force_max}, .upper = {force_max}}

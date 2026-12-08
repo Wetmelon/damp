@@ -40,7 +40,7 @@ inline constexpr damp::StateSpace kBalancer{
 /// The position alone, for the measured-state LQI: its integrator is on the position error.
 inline constexpr damp::StateSpace kBalancerPosition{.A = kBalancer.A, .B = kBalancer.B, .C = damp::Matrix{{1.0, 0.0, 0.0, 0.0}}};
 
-inline constexpr damp::design::LQRWeights kWeights{.Q = damp::Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}}, .R = 1.0};
+inline constexpr damp::design::LQRCost kCost{.Q = damp::Matrix{{4.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 50.0, 0.0}, {0.0, 0.0, 0.0, 1.0}}, .R = 1.0};
 
 /// The wheel torque's limits.
 inline constexpr damp::design::InputLimits kTorque{.lower = {-6.0}, .upper = {6.0}};

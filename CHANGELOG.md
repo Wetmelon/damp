@@ -9,9 +9,23 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes ([#336](https://github.com/Wetmelon/damp/issues/336)).
+- `OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
+- `design::state_feedback`, `design::observer`, `design::kalman` and `design::steady_state_target` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
+- `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law or a filter runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
+
 ### Changed
 
 - The option matrices of `docs/design_calls.md` mark the options that exclude each other and name each group under the matrix: `IntegralAction`, `TrackedOutputs` and a disturbance model, and the filter specs. `steady_state_target` now refuses a second filter spec, as the laws do, and every design with a target refuses a `NoDisturbance` beside a `TrackedOutputs`, as it did one beside an `IntegralAction` ([#355](https://github.com/Wetmelon/damp/issues/355)).
+- Breaking: `design::linearize` takes its point as an `OperatingPoint` option and its step as a `JacobianStep`, and without a point linearizes at the origin with the sizes from the model's parameter types, `design::linearize(cart_pole, encoders)`; `LinearizationResult::operating_point` replaces `x_op`, `u_op` and `y_op`.
+- Breaking: `design::relay_test` takes its bias and setpoint as `OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}`, and `RelayTestResult::operating_point` is one; the relay test's own `design::OperatingPoint{.setpoint, .bias}` is gone.
+- The pendulum example finds its holding torque with `design::trim` instead of writing τ = −m g ℓ sin θ by hand, and the cart-pole and end-to-end examples linearize at the origin with no point spelled.
+- The pendulum's law carries its trimmed point, so its tick is `law.step(x)` and its `InputLimits` are the motor's own; the cart-pole and end-to-end examples pass their linearization as the plant, with no `to_state_space()`.
+- Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles` or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles` or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob` and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec` and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
+- Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
+- Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
 
 ## [0.4.1] — 2026-12-04
 
@@ -19,56 +33,49 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
-- A named `LQRWeights` and `MeasuredDisturbance` take a scalar for a 1 × 1 field as inline braces do, inside a template on clang too, and the lists take one pair of braces as `Poles` does: `TrackedOutputs{0, 2}`, `InputDisturbance{0, 2}`, `Harmonics{1, 5, 7}`, `InitialEstimate{2.0, 0.1}` ([#258](https://github.com/Wetmelon/damp/issues/258)).
+- A named `LQRWeights` and `MeasuredDisturbance` take a scalar for a 1 × 1 field as inline braces do, and the lists take one pair of braces as `Poles` does: `TrackedOutputs{0, 2}`, `Harmonics{1, 5, 7}` ([#258](https://github.com/Wetmelon/damp/issues/258)).
 - `docs/migrating_0.4.md`: the 0.3 spelling and its 0.4 replacement for every break, by topic, linked from the README and the guide.
 - `damp::reading_variance(asd, B)`: a reading's variance for `KalmanNoise::R` from a datasheet's noise density and the noise bandwidth of the sensor's filter.
-- A test runs `design::linearize` at compile time into an LQG and its `Law`, the examples' path for a nonlinear plant, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
+- `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
+- A test runs `design::linearize` at compile time into an LQG and its `Law`, and `make` checks that it fits clang's default constexpr budget, as the sketches must.
+- `make` compiles a reference tick of each family for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call.
 
 ### Changed
 
-- Breaking: `KalmanNoise` is `{.Q, .R}`, both required, and a disturbance model carries d's random walk as `.walk` (`InputDisturbance{.walk = q}`), so one noise serves a design with or without a disturbance model; the concept `DisturbanceSpec` is `DisturbanceModel`.
+- Breaking: `KalmanNoise` is `{.Q, .R}`, both required, and a disturbance model carries d's random walk as `.walk` (`InputDisturbance{.walk = q}`), so one noise serves a design with or without one. The concept `DisturbanceSpec` is `DisturbanceModel`.
 - Breaking: `PIDController`'s `integral()`, `set_integral()` and `derivative()` are `i_term()`, `set_i_term()` and `d_term()`: they return the I and D terms in u's units, not ∫e or de/dt.
 - Breaking: on a measured state with no delay states, `step(x)` hands x to the law without storing it, so a `control()` after a `step()` reads the state the last `update()` gave.
-- The LQ, PID and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3. `damp::clamp_with_side` returns a clamp's value and the end it was clamped to.
-- The heater LQG's SIL writes `heater_lqg.html`: the temperature over the setpoint, and the power with the law's disturbance estimate under the fan, as the MPC heater's does.
-- The cart-pole example is the path from a nonlinear model to firmware: one `constexpr` model that `design::linearize` reads at compile time, an LQG on the two encoders that moves the cart to a position r within its force limit, and a SIL that runs the flashed float law at its period and fails when it misses a band.
-- The LQI example and the guide's canonical snippet design on the continuous plant and `Ts` with the force limit as an `InputLimits`, so the tick is `law.step(r, x)` with no clamp or `back_calculate` around it; the SIL shows the same LQI clamped outside its design winding up.
-- The PID example tunes a motor's speed PI with `design::pid` on its bump-test `FOPDT` model, `SIMC` and the supply as `InputLimits`, deploys it as `static constinit Law<speed_pi, float>`, and its SIL closes the loop on that model and checks the rise SIMC promises and the recovery from the clamp.
-- The ADRC and low-pass examples deploy `static constinit Law<position_adrc, float>` and `LowPass lpf{coeffs1.as<float>()}` and tick the law or the filter itself, with no forwarding wrapper or hand clamp; the low-pass SIL checks both filters at −3 dB at fc, and `example_math_backend.cpp` checks a Clarke/Park round trip through the math backend.
-- The heater examples design on the continuous block with the dead time as an `InputDelay` and the 0 … Pmax limit as an `InputLimits`, their weights and noise per second, and tick `law.step` with no hand clamp; the LQG's R and the MPC's cost are retuned to the same per-second cost, so the heat-up ends without overshoot, and both SILs run the sketch's float law through `sim::simulate_sampled`.
-- The reaction-wheel example designs every law on the continuous plant and `Ts` with one `motor_limits`, deploys the cascade PI as `Cascade<Law<angle_pi, float>, Law<rate_pi, float>>`, which holds the angle PI while the torque is clamped, and its SIL balances the body with each law through a push and a payload and fails when one leaves its band.
-- The pendulum example redesigns at start-up: one `constexpr` model, linearized by the compiler for upright and on the MCU for an angle it learns then, with the torque that holds it there and a torque limit, deployed as `::Dense`, and a SIL that checks both at the law's period.
-- The end-to-end workflow example designs its LQGI at compile time on `design::linearize` of its model, with its noise, integrator and limit as options, deploys it as `Law<kLqgi, float>` in the sketch and the SIL, and checks the loop's gain, phase and disk margins from the design's `to_ss()`; the PR summed beside it is gone.
-- The ESKF example deploys `ESKFOrientationFilter filt{kDesign.as<float>()}`, its size deduced, and its SIL runs that filter on a rotating body with a gyro bias from a wrong initial attitude, failing when the attitude or the bias estimate leaves its band; it absorbs the `imu_pose` example.
-- One INS example, `ins_navigator`: its sketch and SIL run `InsNavigator nav{kIns.as<float>(), kFrame}`, the SIL on a vehicle with a biased IMU and noisy GPS and heading fixes, failing when the position, the heading or the gyro bias leaves its band; `ins_eskf` and `ins_mechanization` are gone.
-- The encoder-velocity example deploys `EncoderTracker tracker{kTracker.as<float>()}` from `design::encoder_tracker` in place of a hand PLL, one float estimator on the counts, and its SIL fails when the tracker's speed error leaves the lag its bandwidth promises.
-- The first-order plant example identifies J and b with `FirstOrderPlantEstimator est{kEst.as<float>()}` under a `design::prbs` torque, its axis only in the SIL as `discretize(StateSpace{…}, kTs)`, and refuses a gain that is not finite and positive, a NaN included under fast-math.
-- `make` names, on its last lines, each check that passed without running because its tool is missing (clang++ 19+, `arm-none-eabi-g++`, an AVX2 and FMA CPU), and the option-table check fails on a design list it can't read instead of leaving it out.
+- The LQ, PID and super-twisting `Law` ticks cost about what careful hand-written C does: the balancer LQI's is 16% shorter on Cortex-M4F at g++ -O3.
+- Every example deploys its design as `Law<kRes, float>` or as the runtime built from the result, designed on the continuous plant with its delays and limits as options, and ticks it with no hand clamp or forwarding wrapper.
+- Every example's SIL runs the sketch's own float law and fails when a result leaves its band, so `make` catches a change in behavior, not only a crash.
+- The cart-pole example is the path from a nonlinear model to firmware: `design::linearize` at compile time, an LQG on the two encoders within a force limit, and a SIL on the flashed law.
+- The pendulum example redesigns at start-up as `::Dense`, for an angle it learns then, and the end-to-end workflow example checks its LQGI's margins from the design's `to_ss()`.
+- The heater examples design with the dead time as an `InputDelay` and one per-second cost, so the heat-up ends without overshoot, and the LQG's SIL writes `heater_lqg.html`.
+- The ESKF example absorbs `imu_pose`, and one INS example, `ins_navigator`, replaces `ins_eskf` and `ins_mechanization`.
+- Every sketch includes one Arduino host stand-in, `examples/arduino_host.hpp`, and `tools/run_example.sh` runs a failing example once with its stderr shown.
+- `make` names on its last lines each check that passed without running because its tool is missing, and the option-table check fails on a design list it can't read.
 - The README and the guide deploy a `constexpr` design as `Law<kRes, float>`, `::Tunable` or `::Dense`, and a design made at start-up as its runtime, `LQR law{res.as<float>()}`.
-- `docs/known_limitations.md` gives the constexpr budget each kind of design needs, measured on g++ and clang: every example fits both compilers' defaults, and an `InvariantSet` MPC needs 185 M g++ operations.
-- `docs/design_calls.md` is down to the rules every design call shares, the option matrices and one line per design: each design's inputs, refusals and runtime are in its header's Doxygen, which now holds what only the page said.
-- `AGENTS.md` is a page of rules and links again: the API narrative it held (design calls, delays, ticks, limits, errors, the `Law` spellings) is `docs/architecture.md`, linked from it and from the guide.
-- The guide and `docs/known_limitations.md` split their long paragraphs and table cells into bullets, one claim each, and each gives delays a section of its own.
-- `make` compiles a reference tick of each family with GCC and clang at the optimization levels and for the Cortex-M cores firmware ships with, and fails when one grows past its budget or gains a division, a square root or a library call, until `make codegen-budget` records the change.
-- Damp forces no inlining, so the compiler's optimization level decides: the filter and LQ ticks get faster at -O2 and smaller at -Os, the ESKF update by about a third, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
-- The ring buffers (FIR, NLMS, moving average, median, delay, repetitive) step their indices with a compare instead of a division, and the PLLs take a fixed-rate `step(…)` at the design's Ts with one division and one square root a tick: a 32-tap FIR on a Cortex-M33 runs 6 instructions a tap, not 10.
-- ADRC and super-twisting `::Tunable` and `::Dense`, the moving average, the classical DOB, RLS, the drift monitor and the excitation generators store each reciprocal where its value is set, so their ticks no longer divide by it, and a quaternion, dq, αβ or complex divided by a scalar divides once.
-- An MPC or MHE on the default warm-started QP solver ticks faster on every compiler: the solver forms each limit's pair of rows with one set of products, divides by nothing it knew before the tick, and hands back its active set, and a law built at compile time factors nothing on its first tick; a BalanceBot-sized offset-free MPC tick with no active limit takes about 30% less at clang -O2.
-- An MPC tick on a held reference forms no preview of it and each pair of bound rows once, about a third less work at GCC -O2; `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
-- `ActionGovernor` and `design::project_affine` project on the known factor of the identity: no factorization, triangular solve or array of multipliers per call, about a third less at GCC -O2.
-- An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it and back-calculation take of the gain is formed where gains or limits are set, as a `ClassicalDOB`'s filter now is; an LQI with a demand limit takes about a quarter fewer cycles at GCC -O2.
-- The filter of an LQG, an OFLQG or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite, and an OFLQG's filter reads its anchor in place and moves it in one pass, so the OFLQG tick takes about a fifth fewer cycles at GCC -O2.
-- The matrix arithmetic every tick runs on does less work: results built in place, solves on reciprocal pivots with no copy, a one-pass `norm()`, products summed in a register, and `damp::sqrt` the compiler's own under fast-math; the INS ESKF update needs 16% fewer estimated cycles at GCC -O2.
-- The Kalman-family ticks do less work: no library call per row, the reading noise factor's reciprocals stored, the EKF's Jacobian step and the UKF's γ terms formed once, and the ESKF's H P formed once; a 9-state KF update needs 8% fewer estimated cycles at GCC -O2. An ESKF predict now adds Q_c's symmetric part for every G, where a G other than the identity added Q_c as given.
-- The FOC example deploys its current regulator in float from the header's PI and I-P designs, and its SIL runs the sketch's own tick, voltage circle included, on the dq windings discretized exactly at the period, the scenario out of the deploy header.
-- Examples housekeeping: every sketch includes one host stand-in for the Arduino core, `examples/arduino_host.hpp`, in place of its own copy and with no `pinMode` on a pin it doesn't use; `tools/run_example.sh` runs a failing example once, its stderr shown and its exit code kept; the unused `animate_2d.hpp` is gone.
+- `docs/known_limitations.md` gives the constexpr budget each kind of design needs on g++ and clang, and every example fits both compilers' defaults.
+- `docs/design_calls.md` is down to the shared rules, the option matrices and one line per design; the rest is in each design's Doxygen.
+- `AGENTS.md` is a page of rules and links again, and the API narrative it held is `docs/architecture.md`.
+- The guide and `docs/known_limitations.md` give one claim per bullet, and each gives delays a section of its own.
+- Damp forces no inlining, so the optimization level decides, and a `Matrix` is trivially copyable, so a small one comes back from a call in registers.
+- The ring buffers step their indices with a compare instead of a division, and the PLLs take a fixed-rate `step(…)` at the design's Ts: a FIR tap takes 40% fewer instructions on a Cortex-M33.
+- The ADRC, super-twisting, moving-average, classical DOB, RLS, drift-monitor and excitation ticks no longer divide: each reciprocal is stored where its value is set.
+- An MPC or MHE on the default QP solver ticks faster on every compiler, and a law built at compile time factors nothing on its first tick.
+- An MPC tick on a held reference forms no preview of it: `MPC::Reference` is the held reference and a `Preview` the tick's other argument, every call spelled as before.
+- `ActionGovernor` and `design::project_affine` project on the known factor of the identity, with no factorization per call.
+- An LQ law's tick does no division and no design-time work: a `DemandLimit` is part of a `Law`'s gain, and on `::Tunable` and `::Dense` what it takes of the gain is formed where gains or limits are set.
+- The filter of an LQG, an OFLQG or an MPC updates in the function that fences its estimate, with one test for a reading that is not finite.
+- The matrix arithmetic and the Kalman-family ticks do less work: results built in place, reciprocal pivots, no library call per row, and each fixed term formed once.
 
 ### Fixed
 
-- A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries, `.B = {{0}, {200}}` beside a double A and a float `.Ts` deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
-- Docs that disagreed with 0.4: a filter's innovation and a reading that is not finite, `design::mpc`'s weights scaled by its limits' ranges (#255), stale `lqr(…)` cites, dead `foc_switching` links, and two Doxygen blocks that documented nothing, which `doxygen-style-check` now catches.
-- A law default-constructed is no longer `valid()`: it commands 0 until a design is assigned, or a `set_gains` installs the whole law, a PID's gains or an LQR's K ([#256](https://github.com/Wetmelon/damp/issues/256)).
-- A misuse's first error now says what to do: an LQ alias or `OFMPC` given another kind's design names the options that make that kind, an option a design does not take names the designs that do, a continuous or failed design's `Law` names its status, and a family with no `Law` says to build its runtime from the result ([#257](https://github.com/Wetmelon/damp/issues/257)).
+- An ESKF predict adds Q_c's symmetric part for every G; with a G other than the identity it added Q_c as given.
+- A braced `StateSpace` takes its scalar from A alone, as a `Matrix` literal does, so integer entries beside a double A deduce instead of failing ([#291](https://github.com/Wetmelon/damp/issues/291)).
+- Docs that disagreed with 0.4: a filter's innovation and a reading that is not finite, `design::mpc`'s weights scaled by its limits' ranges (#255), stale `lqr(…)` cites, dead `foc_switching` links, and two Doxygen blocks that documented nothing.
+- A law default-constructed is no longer `valid()`: it commands 0 until a design is assigned or a `set_gains` installs the whole law ([#256](https://github.com/Wetmelon/damp/issues/256)).
+- A misuse's first error now says what to do: a wrong LQ alias names the options that make its kind, an option a design doesn't take names the designs that do, and a family with no `Law` says to build its runtime ([#257](https://github.com/Wetmelon/damp/issues/257)).
 
 ## [0.4.0] — 2026-12-01
 

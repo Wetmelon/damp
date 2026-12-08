@@ -58,9 +58,9 @@ constexpr StateSpace kTwoInput{
     .C = Matrix{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}},
 };
 
-constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
-constexpr design::KalmanNoise      kNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-constexpr design::InputLimits      kLimits{.lower = {-2.0}, .upper = {2.0}};
+constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {0.1}};
+constexpr design::KalmanNoise   kNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+constexpr design::InputLimits   kLimits{.lower = {-2.0}, .upper = {2.0}};
 
 /// A constexpr LQ design and the same law, its gain given.
 constexpr auto kLq = design::state_feedback(kCartD, kWeights);
@@ -183,11 +183,11 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(af, bf, kCartD.as<float>(), ColVec{1.5f, 0.0f}, kRegulate, 600) <= 4.0);
 
         //! Designed in float: the plant, the LQ gain and the given one.
-        const auto                            cart_f = kCart.as<float>();
-        const design::LQRWeights<2, 1, float> w_f{.Q = kWeights.Q.as<float>(), .R = kWeights.R.as<float>()};
-        const design::InputLimits<1, float>   limits_f{.lower = {-2.0f}, .upper = {2.0f}};
-        const auto                            lq_f = design::state_feedback(cart_f, 0.01f, w_f, limits_f);
-        const auto                            given_f = design::state_feedback(cart_f, 0.01f, design::Gain{.K = lq_f.K}, limits_f);
+        const auto                          cart_f = kCart.as<float>();
+        const design::LQRCost<2, 1, float>  w_f{.Q = kWeights.Q.as<float>(), .R = kWeights.R.as<float>()};
+        const design::InputLimits<1, float> limits_f{.lower = {-2.0f}, .upper = {2.0f}};
+        const auto                          lq_f = design::state_feedback(cart_f, 0.01f, w_f, limits_f);
+        const auto                          given_f = design::state_feedback(cart_f, 0.01f, design::Gain{.K = lq_f.K}, limits_f);
         REQUIRE(lq_f.success);
         REQUIRE(given_f.success);
         CHECK(same_poles(given_f.e, lq_f.e, 1e-5));
@@ -284,9 +284,9 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(af, bf, delayed.as<float>(), ColVec<4, float>{}, kTrackState, 600) <= 64.0);
 
         //! Two inputs, one period of delay: two rows, three plant columns, then two delay states.
-        const design::LQRWeights<3, 2> w2{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()};
-        const auto                     two = design::state_feedback(kTwoInput, kTs, w2, InputDelay{0.004});
-        const auto                     two_given = design::state_feedback(kTwoInput, kTs, design::Gain{.K = two.K}, InputDelay{0.004});
+        const design::LQRCost<3, 2> w2{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()};
+        const auto                  two = design::state_feedback(kTwoInput, kTs, w2, InputDelay{0.004});
+        const auto                  two_given = design::state_feedback(kTwoInput, kTs, design::Gain{.K = two.K}, InputDelay{0.004});
         REQUIRE(two_given.success);
         static_assert(same_type<decltype(two_given), decltype(two)>);
         static_assert(decltype(two_given.K)::rows() == 2 && decltype(two_given.K)::cols() == 5);

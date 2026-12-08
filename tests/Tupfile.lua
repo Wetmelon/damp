@@ -76,7 +76,7 @@ if tup.getconfig('TUP_ARCH') == 'x86_64' then
         v3_flags = v3_flags..' -Wa,-muse-unaligned-vector-move'
     end
     local v3_sources = {
-        'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp',
+        'test_delayed_law.cpp', 'test_fixed_gain_observer.cpp', 'test_lqgi.cpp', 'test_lqg_offset_free.cpp', 'test_operating_point_design.cpp',
         'test_kalman.cpp', 'test_sqrt_kalman.cpp', 'test_kalman_estimator.cpp', 'test_ekf.cpp', 'test_ukf.cpp',
         'test_eso.cpp', 'test_adrc.cpp', 'test_mhe.cpp', 'test_eskf.cpp', 'test_sensor_fusion.cpp', 'test_ins_eskf.cpp',
         'test_pll.cpp', 'test_sogi.cpp', 'test_encoder.cpp', 'test_differentiator.cpp', 'test_rls.cpp', 'test_parameter_estimation.cpp',

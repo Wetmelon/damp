@@ -23,20 +23,21 @@ constexpr auto plant = StateSpace{
 };
 } // namespace
 
-// Configure tuning parameters (control weights) for an LQI: on position and speed, and on the force
-constexpr auto weights = design::LQRWeights{.Q = diag(10.0, 1.0), .R = 0.1};
+// The LQ cost of an LQI: its weights on position and speed, and on the force
+constexpr auto cost = design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1};
 
 // Discretize the plant and the cost, add an integrator on the position, clamp the force to ±1.2 N
-constexpr auto kRes = design::state_feedback(
+static constexpr auto kRes = design::state_feedback(
     plant,
     kTs,
-    weights,
+    cost,
     design::IntegralAction{.Q = 80.0},
     design::InputLimits{.lower = {-1.2}, .upper = {1.2}}
 );
 
-// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile
-constinit Law<kRes, float> law;
+// The design's LQI in single precision, its gains and limits constants of the type; a failed design does not compile.
+// static: the design and its law stay in the file that ticks them (see "Sharing a design between files")
+static constinit Law<kRes, float> law;
 
 int main() {
     const ColVec x{0.0f, 0.0f}; // position, speed from sensors

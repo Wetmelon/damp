@@ -20,7 +20,7 @@ Numbers in [`lqi_controller.hpp`](lqi_controller.hpp): $`m = 1\,\mathrm{kg}`$, $
 ## Design
 
 ```cpp
-design::state_feedback(plant, Ts, {.Q = diag(10.0, 1.0), .R = 0.1},
+design::state_feedback(plant, Ts, design::LQRCost{.Q = diag(10.0, 1.0), .R = 0.1},
                        design::IntegralAction{.Q = 80.0},
                        design::InputLimits{.lower = {-u_max}, .upper = {u_max}})
 ```

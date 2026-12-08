@@ -50,9 +50,8 @@ constexpr StateSpace double_integrator_full{
 };
 
 /// The move weight @p rdu, the position weighted by the default Qy = 1.
-design::MPCWeights<1, 1> move_weight(double rdu) {
-    design::MPCWeights<1, 1> w{};
-    w.Rdu = rdu;
+auto move_weight(double rdu) {
+    design::MPCCost w{.Rdu = rdu};
     return w;
 }
 
@@ -77,9 +76,8 @@ constexpr StateSpace two_axes{
     .Ts = Ts,
 };
 
-constexpr design::MPCWeights<2, 2> two_axes_weights() {
-    design::MPCWeights<2, 2> weights{};
-    weights.Rdu = Matrix<2, 2>::identity() * 0.1;
+constexpr auto two_axes_weights() {
+    design::MPCCost weights{.Rdu = Matrix<2, 2>::identity() * 0.1};
     return weights;
 }
 
@@ -124,25 +122,25 @@ constexpr ColVec<2> plant_step(const ColVec<2>& x, double u) {
 } // namespace
 
 TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box formula") {
-    const auto art = design::mpc<8, 4>(double_integrator, {}, design::TrackedOutputs{});
+    const auto art = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{});
     REQUIRE(art.success);
     CHECK(art.status == design::DesignStatus::ok);
     CHECK(art.mpc.n_terminal == 0);
     CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
     CHECK(std::remove_cvref_t<decltype(art.mpc)>::NI == 2 * 4); // u rows; Δu has none without an InputRateLimits, the outputs none without an OutputLimits
-    CHECK(std::remove_cvref_t<decltype(design::mpc<8, 4>(double_integrator, {}, position_box(false), design::TrackedOutputs{}).mpc)>::NI == (2 * 4) + (2 * 8));
+    CHECK(std::remove_cvref_t<decltype(design::mpc<8, 4>(double_integrator, design::MPCCost{}, position_box(false), design::TrackedOutputs{}).mpc)>::NI == (2 * 4) + (2 * 8));
     CHECK(art.mpc.P(0, 0) > 0.0);
     CHECK(art.mpc.K_terminal(0, 0) > 0.0);
 
     //! DareCost{} spells it: the same QP, to the rounding of two instantiations.
-    const auto spelled = design::mpc<8, 4>(double_integrator, {}, design::TrackedOutputs{}, design::DareCost{});
+    const auto spelled = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::DareCost{});
     REQUIRE(spelled.success);
     CHECK(within_ulps(spelled.mpc.H, art.mpc.H, 64.0));
     CHECK(within_ulps(spelled.mpc.F_x, art.mpc.F_x, 64.0));
     CHECK(within_ulps(spelled.mpc.P, art.mpc.P, 64.0));
 
-    //! TerminalWeight opts out: no terminal cost, the same rows.
-    const auto plain = design::mpc<8, 4>(double_integrator, {}, design::TrackedOutputs{}, design::TerminalWeight{});
+    //! TerminalCost opts out: no terminal cost, the same rows.
+    const auto plain = design::mpc<8, 4>(double_integrator, design::MPCCost{}, design::TrackedOutputs{}, design::TerminalCost{});
     REQUIRE(plain.success);
     CHECK(plain.mpc.terminal == design::detail::MPCTerminal::weight);
     CHECK(plain.mpc.n_terminal == 0);
@@ -154,11 +152,11 @@ TEST_CASE("default mpc: the DARE terminal cost, no terminal rows, NI is the box 
 TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the default's are stable") {
     //! A double integrator at 10 ms, its position read through an offset-free filter, r = 1 under
     //! an input load of 0.5 the filter is not told of, for 30 s.
-    constexpr double             h = 0.01;
-    constexpr StateSpace         cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-    const auto                   cart_d = discretize(cart, h).value();
-    constexpr design::MPCWeights w{.Qy = {{10.0}}, .Rdu = {0.1}};
-    const design::KalmanNoise    noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
+    constexpr double          h = 0.01;
+    constexpr StateSpace      cart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+    const auto                cart_d = discretize(cart, h).value();
+    constexpr design::MPCCost w{.Qy = Matrix{{10.0}}, .Rdu = 0.1};
+    const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
     struct Run {
         double last{};
         double peak{};
@@ -182,11 +180,11 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
     //! The plain cost, MATLAB®'s default: nothing weighs the state left at NP, so a horizon short
     //! of the loop's settling closes a loop that diverges (x ≈ −57 and −1.3e6 at 30 s, when it
     //! designed). The design certifies its unconstrained loop and refuses each.
-    CHECK(design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
-    CHECK(design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
-    CHECK(design::mpc<50, 50>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<10, 5>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<50, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{}).status == design::DesignStatus::not_stabilizable);
+    CHECK(design::mpc<50, 50>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{}).status == design::DesignStatus::not_stabilizable);
     //! Two seconds of horizon cover it: stable, with a 50 % overshoot, settled in 8.5 s.
-    const auto long_plain = design::mpc<200, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalWeight{});
+    const auto long_plain = design::mpc<200, 10>(cart, h, w, noise, design::InputDisturbance{.walk = 1.0}, design::TerminalCost{});
     REQUIRE(long_plain.success);
     const Run slow = run(long_plain);
     CHECK(slow.last == doctest::Approx(1.0).epsilon(1e-6));
@@ -214,10 +212,7 @@ TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
     const auto   lqr = design::detail::discrete_lqr(double_integrator_full.A, double_integrator_full.B, Q, R);
     REQUIRE(lqr.success);
 
-    design::MPCWeights<1, 2> weights{};
-    weights.Qy = Q;
-    weights.Rdu = Matrix<1, 1>{};
-    weights.Ru = R;
+    design::MPCCost weights{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
 
     const auto art = design::mpc<8, 8>(double_integrator_full, weights, design::DareCost{}); // a regulator, as the LQR
     REQUIRE(art.success);
@@ -236,7 +231,7 @@ TEST_CASE("unconstrained DARE terminal reproduces the LQR law") {
     CHECK(art.mpc.K_terminal(0, 2) == doctest::Approx(1.0).epsilon(1e-8));
 
     MPC    controller{art};
-    LQR    regulator{design::state_feedback(double_integrator_full, {.Q = Q, .R = R})}; // the LQR regulator: the same ticks, step(x)
+    LQR    regulator{design::state_feedback(double_integrator_full, design::LQRCost{.Q = Q, .R = R})}; // the LQR regulator: the same ticks, step(x)
     ColVec x{1.0, -0.5};
     double V_prev = -1.0;
     for (size_t k = 0; k < 30; ++k) {
@@ -266,8 +261,8 @@ TEST_CASE("short-horizon SIL is infeasible without the set and recursively feasi
 
     bool saw_infeasible = false;
     {
-        //! The plain cost (TerminalWeight): its unconstrained loop is stable, so it designs.
-        const auto art = design::mpc<4, 2>(double_integrator, weights, kUnitInput, position, design::TrackedOutputs{}, design::TerminalWeight{});
+        //! The plain cost (TerminalCost): its unconstrained loop is stable, so it designs.
+        const auto art = design::mpc<4, 2>(double_integrator, weights, kUnitInput, position, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(art.success);
         MPC       controller{art};
         ColVec<2> x = x0;

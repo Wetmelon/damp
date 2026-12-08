@@ -706,7 +706,7 @@ TEST_CASE("10-state LQI and steady-state Kalman designs fit a 2^26 constexpr bud
     // must stay designable at compile time.
     constexpr auto sys = mass_chain();
     // A stiff integrator weight on ∫e: the budget tripwire needs a well-separated closed loop.
-    constexpr auto lqi = design::state_feedback(sys, {.Q = Matrix<10, 10>::identity(), .R = Matrix<2, 2>::identity()}, design::IntegralAction{.Q = Matrix<2, 2>::identity() * (1.0 / (0.01 * 0.01))});
+    constexpr auto lqi = design::state_feedback(sys, design::LQRCost{.Q = Matrix<10, 10>::identity(), .R = Matrix<2, 2>::identity()}, design::IntegralAction{.Q = Matrix<2, 2>::identity() * (1.0 / (0.01 * 0.01))});
     static_assert(lqi.success);
     constexpr StateSpace noisy{.A = sys.A, .B = sys.B, .C = sys.C, .G = Matrix<10, 10>::identity(), .H = Matrix<2, 2>::identity(), .Ts = sys.Ts};
     constexpr auto       kf = design::kalman(noisy, design::KalmanNoise{.Q = Matrix<10, 10>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-2});
@@ -1060,9 +1060,9 @@ TEST_SUITE("Riccati refusals") {
         const auto cont = design::detail::continuous_lqr(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}});
         CHECK(cont.status == design::DesignStatus::bad_weights);
         const StateSpace plant{.A = Matrix{{0.95}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 0.1};
-        CHECK(design::state_feedback(plant, {.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(plant, design::LQRCost{.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
         const StateSpace plant_c{.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}};
-        CHECK(design::state_feedback(plant_c, 0.1, {.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(plant_c, 0.1, design::LQRCost{.Q = 1.0, .R = 0.0}).status == design::DesignStatus::bad_weights);
         // dare() itself keeps R ≥ 0 for the estimator dual.
         CHECK(dare(Matrix{{0.95}}, Matrix{{1.0}}, Matrix{{1.0}}, Matrix{{0.0}}).has_value());
     }

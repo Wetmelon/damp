@@ -30,8 +30,10 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
+#include "damp/controllers/detail/masked_gains.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -97,28 +99,41 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
  * then the measured one's NM, as every law's target is: SteadyStateTarget::equilibrium(r, [d̂; d])
  * gives the (x_t, u_t) the law holds under that d.
  *
+ * About an operating point (design::steady_state_target or a law's design on a linearization, or
+ * with an OperatingPoint option) the maps are the deviation model's and r is in y's units: @c offset
+ * is the point on the target's model less target_r times the held outputs' y_op, so
+ * [x_t; u_t] = target_d·d + target_r·r + offset is absolute, and at r = y_op and d = 0 it is the
+ * point itself.
+ *
  * @tparam NX States of the filter's model before the disturbance (the plant, then the delay states of an InputDelay and an OutputDelay)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
  * @tparam NZ Controlled outputs (the listed measured outputs, or all of them)
+ * @tparam OP Whether the target is about an operating point (offset; false: none)
  */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = double>
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = double, bool OP = false>
 struct [[nodiscard]] SteadyStateTargetResult {
     /** @brief The maps in another scalar: as<U>()'s type. */
     template<typename U>
-    using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U>;
+    using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>;
+    using Offset = detail::maybe<OP, ColVec<NX + NU, T>, detail::OffSlot::target_offset>;
 
-    Matrix<NX + NU, ND, T> target_d{};                          ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
-    Matrix<NX + NU, NZ, T> target_r{};                          ///< The steady state and input [x_t; u_t], per unit reference r: one column per controlled output
-    bool                   success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus           status{DesignStatus::not_converged}; ///< ok, or why the target is refused
+    Matrix<NX + NU, ND, T>       target_d{};                          ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
+    Matrix<NX + NU, NZ, T>       target_r{};                          ///< The steady state and input [x_t; u_t], per unit reference r: one column per controlled output
+    bool                         success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
+    DesignStatus                 status{DesignStatus::not_converged}; ///< ok, or why the target is refused
+    [[no_unique_address]] Offset offset{};                            ///< The steady state and input [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
 
     /** @brief The maps in another scalar. */
     template<typename U>
-    [[nodiscard]] constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U> as() const {
-        return SteadyStateTargetResult<NX, NU, ND, NZ, U>{target_d.template as<U>(), target_r.template as<U>(), success, status};
+    [[nodiscard]] constexpr SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> as() const {
+        SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> out{target_d.template as<U>(), target_r.template as<U>(), success, status};
+        if constexpr (OP) {
+            out.offset = offset.template as<U>();
+        }
+        return out;
     }
 };
 
@@ -239,7 +254,8 @@ using steady_state_target_options = option_set<
     kind::StateLimits,
     kind::Terminal,
     kind::QPIterations,
-    kind::InnovationRecord>;
+    kind::InnovationRecord,
+    kind::OperatingPoint>;
 
 /**
  * @brief The target maps of a model: [A − I, B; C_z, D_z]·[x_t; u_t] = [−B_d·d; r − C_{d,z}·d]
@@ -385,6 +401,39 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     return set_status(out, full.status);
 }
 
+/**
+ * @brief The outputs a target under @p spec holds, as a map of y: a 1 in row i at the i-th held
+ *        output, every output in order where it lists none. r's map of y at an operating point
+ *        (target_offset); zero for a list the target refuses.
+ */
+template<size_t NY, typename T, typename Spec>
+[[nodiscard]] constexpr Matrix<target_outputs<Spec, NY>, NY, T> held_selector(const Spec& spec) {
+    Matrix<target_outputs<Spec, NY>, NY, T> S{};
+    if (const auto rows = selected_outputs<NY>(listed_outputs(spec))) {
+        for (size_t i = 0; i < target_outputs<Spec, NY>; ++i) {
+            S(i, (*rows)[i]) = T{1};
+        }
+    }
+    return S;
+}
+
+/**
+ * @brief The target @p res about the operating point @p point: the same maps, carrying the offset
+ *        that makes it absolute (target_offset), r in y's units through @p map, the outputs it holds.
+ *        design::steady_state_target's and design::state_feedback's, on the target's model with
+ *        @p NID input delay states per input.
+ */
+template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
+[[nodiscard]] constexpr SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> target_at_point(
+    const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res,
+    const Matrix<NZ, NY, T>&                           map,
+    const OperatingPoint<NX, NU, NY, T>&               point
+) {
+    SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> out{res.target_d, res.target_r, res.success, res.status};
+    out.offset = target_offset<NID>(res.target_r, map, point);
+    return out;
+}
+
 /** @brief Ci of the integrators on the listed outputs, one row each; nullopt for an index out of range or listed twice. */
 template<size_t NI, size_t NY, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<NI, NY, T>> output_selector(const damp::array<size_t, NI>& outputs) {
@@ -504,6 +553,38 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
+/**
+ * @brief The target @p res about the point @p plant carries or an OperatingPoint among @p opts
+ *        gives (point_of): its offset, the point on the target's model less target_r·y_op on the
+ *        outputs it holds at r, so r is in y's units (target_at_point); refused with a failed
+ *        linearization's status, and with invalid_parameter for a point that is not finite. Itself
+ *        without a point.
+ */
+template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T>
+[[nodiscard]] constexpr auto target_about(const P& plant, const SteadyStateTargetResult<NXE, NU, ND, NZ, T>& res, const Opts&... opts) {
+    static_cast<void>(check_point<P, Opts...>());
+    const auto point = point_of(plant, opts...);
+    if constexpr (has_point<decltype(point)>) {
+        using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, true>;
+        const auto map = [&] {
+            if constexpr (NZ > 0) {
+                return held_selector<plant_outputs<P>, T>(target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...)));
+            } else {
+                return Matrix<0, plant_outputs<P>, T>{}; // a regulator's target: the point itself
+            }
+        }();
+        const Out out = target_at_point<input_delay_states<decltype(delays_of(opts...))>>(res, map, point);
+        if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
+            return refused<Out>(model);
+        }
+        return (out.success && !point_finite(point)) ? refused<Out>(DesignStatus::invalid_parameter) : out;
+    } else if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
+        return refused<SteadyStateTargetResult<NXE, NU, ND, NZ, T>>(model);
+    } else {
+        return res;
+    }
+}
+
 } // namespace detail
 
 /**
@@ -533,6 +614,12 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * MeasuredDisturbance. Without a MeasuredDisturbance too it would hold nothing, and does not
  * compile: TrackedOutputs{} holds every output at r.
  *
+ * About an operating point, the linearization as the plant or an OperatingPoint option, the maps
+ * are the deviation model's, r is in y's units and the target is in absolute units, its offset
+ * added (SteadyStateTargetResult::offset): the target of design::state_feedback on the same plant
+ * and point, as its law's equilibrium() reports it. A linearization that failed is refused with its
+ * own status.
+ *
  * Offset-free control needs the steady state to exist and the augment detectable (design::kalman
  * checks it). An option of a kind given twice, a TrackedOutputs beside a disturbance model, an
  * IntegralAction beside either, two filter specs, more held outputs than inputs, or a delay on this form does not
@@ -542,7 +629,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * constexpr auto tgt = design::steady_state_target(kPlantD, design::InputDisturbance{});
  * @endcode
  *
- * @param sys The discrete plant (Ts > 0).
+ * @param sys The discrete plant (Ts > 0): a StateSpace, or a linearization that carries its operating point.
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least; the rest are accepted and ignored.
  * @return The target's maps and status, a @ref SteadyStateTargetResult.
  *
@@ -565,8 +652,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   integrates (its integrators hold r). Beside a disturbance model or a TrackedOutputs it does not
  *   compile.
  * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `InnovationRecord`, `DareCost`,
- *   `InvariantSet`, `TerminalWeight`, `QPIterations`: accepted and ignored, as it does not move
+ *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
  *   the target.
+ * - `OperatingPoint`: the point a StateSpace plant's target is about, its fields left out filled
+ *   (x and u zero, y the model's C·x + D·u there): r is in y's units and the target absolute.
+ *   Beside a linearization, which carries its own point, it does not compile.
  * - `InputLimits`, `InputRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
  *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
@@ -578,6 +668,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `bad_weights`: a controlled or integrated output out of range or listed twice, or a non-finite
  *   entry of the plant, of B_d or C_d, or of a MeasuredDisturbance's B_d.
  * - `invalid_sample_time`: a continuous plant on this form.
+ * - `invalid_parameter`: an operating point with an entry that is not finite.
  *
  * @par Algorithm
  * With NZ = NU the system is square and solved. With NZ < NU the solution is the minimum-norm one,
@@ -591,9 +682,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @see "Disturbance modeling for offset-free linear model predictive control" (Muske &
  *      Badgwell, 2002), Journal of Process Control 12(5)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto steady_state_target(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Opts&... opts) {
-    return detail::target_with<detail::Domain::plant>(sys, T{0}, detail::NoDelay{}, opts...);
+template<PlantModel P, typename... Opts>
+[[nodiscard]] constexpr auto steady_state_target(const P& sys, const Opts&... opts) {
+    return detail::target_about<Opts...>(sys, detail::target_with<detail::Domain::plant>(detail::plant_of(sys), detail::plant_scalar_t<P>{0}, detail::NoDelay{}, opts...), opts...);
 }
 
 /**
@@ -609,7 +700,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
  * @endcode
  *
- * @param sys The continuous plant (sys.Ts = 0).
+ * @param sys The continuous plant (sys.Ts = 0): a StateSpace, or a linearization that carries its operating point.
  * @param Ts The law's sample period, finite and positive [s].
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least, an IntegralAction, an InputDelay, an OutputDelay; the rest are accepted and ignored.
  * @return The target's maps and status on the sampled model, a @ref SteadyStateTargetResult.
@@ -631,9 +722,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * - `invalid_parameter`: an InputDelay or an OutputDelay that is negative, not finite or longer
  *   than its N·Ts.
  */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto steady_state_target(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::type_identity_t<T> Ts, const Opts&... opts) {
-    return detail::target_with<detail::Domain::sampled>(sys, Ts, detail::delays_of(opts...), opts...);
+template<PlantModel P, typename... Opts>
+[[nodiscard]] constexpr auto steady_state_target(const P& sys, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Opts&... opts) {
+    return detail::target_about<Opts...>(sys, detail::target_with<detail::Domain::sampled>(detail::plant_of(sys), Ts, detail::delays_of(opts...), opts...), opts...);
 }
 
 } // namespace design
@@ -652,13 +743,25 @@ struct TargetPoint {
  * Shared by the laws that track through a target (OFLQG, MPC, OFMPC): equilibrium() for a law
  * on the absolute state, anchor() for one on the estimator's deviation (ND > 0).
  *
+ * About an operating point (OP: design::steady_state_target, or a law's design, on a linearization
+ * or with an OperatingPoint option) the target is absolute: r is in y's units and equilibrium()
+ * returns the state and input themselves, the offset added (SteadyStateTargetResult::offset), so
+ * anchor() hands an estimator about the same point an absolute anchor, as its other readings are.
+ *
  * @tparam NX States of the filter's model before the disturbance; ND Disturbance states;
  *            NZ Controlled outputs (0: a regulator's target, TargetR then any empty type)
+ * @tparam OP Whether the target is about an operating point (offset; false: none)
+ * @tparam OffsetStore The offset's store: a column member, or a `constexpr` design's constants of the type, its zeros no code
  */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>>
+template<
+    size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>, bool OP = false,
+    typename OffsetStore = ColVec<NX + NU, T>>
 struct SteadyStateTarget {
+    using Offset = detail::maybe<OP, OffsetStore, detail::OffSlot::target_offset>;
+
     [[no_unique_address]] TargetD target_d{}; ///< [x_t; u_t] per unit d̂
     [[no_unique_address]] TargetR target_r{}; ///< [x_t; u_t] per unit r
+    [[no_unique_address]] Offset  offset{};   ///< [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
 
     constexpr SteadyStateTarget() = default;
 
@@ -669,41 +772,44 @@ struct SteadyStateTarget {
      */
     template<typename U>
         requires(damp::constructible_from<TargetD, Matrix<NX + NU, ND, T>> && damp::constructible_from<TargetR, Matrix<NX + NU, NZ, T>>)
-    constexpr SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, U>& result) // NOLINT
+    constexpr SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>& result) // NOLINT
         : target_d(TargetD(result.target_d.template as<T>())), target_r(TargetR(result.target_r.template as<T>())) {
+        if constexpr (OP) {
+            offset = OffsetStore(result.offset.template as<T>());
+        }
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
         }
     }
 
-    /** @brief The steady state (x_t, u_t) that holds z = @p r under the disturbance @p d (a regulator's, NZ = 0: under d alone). */
+    /**
+     * @brief The steady state (x_t, u_t) that holds z = @p r under the disturbance @p d (a
+     *        regulator's, NZ = 0: under d alone); absolute about an operating point, r in y's units
+     */
     [[nodiscard]] constexpr TargetPoint<NX, NU, T> equilibrium(const ColVec<NZ, T>& r, const ColVec<ND, T>& d = ColVec<ND, T>{}) const {
-        ColVec<NX + NU, T> s{};
-        if constexpr (ND > 0 && NZ > 0) {
-            s = (target_d * d) + (target_r * r);
-        } else if constexpr (ND > 0) {
-            static_cast<void>(r);
-            s = target_d * d; // no map of r: TargetR may hold nothing
-        } else if constexpr (NZ > 0) {
-            static_cast<void>(d);
-            s = target_r * r;
+        if constexpr (OP) {
+            return split(detail::plus_column(moved(r, d), offset)); // about the point: absolute
         } else {
-            static_cast<void>(r);
-            static_cast<void>(d);
+            return split(moved(r, d));
         }
-        TargetPoint<NX, NU, T> p{};
-        for (size_t i = 0; i < NX; ++i) {
-            p.x(i) = s(i);
-        }
-        for (size_t i = 0; i < NU; ++i) {
-            p.u(i) = s(NX + i);
-        }
-        return p;
     }
+
+    /**
+     * @brief The steady state's move with @p r and @p d from where it is at r = 0 and d = 0:
+     *        equilibrium(r, d) less the offset about an operating point, equilibrium(r, d) itself
+     *        without one. What a law adds to a planned trajectory of its own, absolute, under a
+     *        measured disturbance.
+     */
+    [[nodiscard]] constexpr TargetPoint<NX, NU, T> shift(const ColVec<NZ, T>& r, const ColVec<ND, T>& d = ColVec<ND, T>{}) const { return split(moved(r, d)); }
 
     /**
      * @brief Move @p estimator's anchor to the target for @p r about the reference point
      *        (@p x_ref, @p u_ref) under its d̂: x_a = x_t + x*, u_a = u_t + u*.
+     *
+     * About an operating point the anchor is absolute, as equilibrium() is, and the estimator is
+     * one about the same point (FixedGainObserver::anchor takes it so); x* and u* are a difference
+     * from the target, no point in them. A target and an estimator of which one runs about a point
+     * and the other not do not compile.
      */
     template<typename Estimator>
         requires(ND > 0)
@@ -713,6 +819,7 @@ struct SteadyStateTarget {
         const ColVec<NX, T>& x_ref = ColVec<NX, T>{},
         const ColVec<NU, T>& u_ref = ColVec<NU, T>{}
     ) const {
+        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (design::steady_state_target and design::kalman or design::observer), or to neither.");
         const auto p = equilibrium(r, estimator.disturbance_estimate());
         estimator.anchor(ColVec<NX, T>(p.x + x_ref), ColVec<NU, T>(p.u + u_ref), x_ref, u_ref);
     }
@@ -726,15 +833,54 @@ struct SteadyStateTarget {
     template<typename Estimator, size_t NM>
         requires(NM > 0 && NM < ND)
     constexpr void anchor(Estimator& estimator, const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
+        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (design::steady_state_target and design::kalman or design::observer), or to neither.");
         const auto               d_hat = estimator.disturbance_estimate();
         const auto               p = equilibrium(r, detail::stacked(d_hat, d));
         const ColVec<NU + NM, T> u_a = detail::stacked(ColVec<NU, T>(p.u + u_ref), d);
         estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, detail::stacked(u_ref, ColVec<NM, T>{}));
     }
+
+private:
+    /** @brief Whether @p Estimator runs about an operating point exactly when the target does: the anchor's units agree. */
+    template<typename Estimator>
+    [[nodiscard]] static constexpr bool same_point() {
+        constexpr bool about = requires(const Estimator& e) { e.operating_point(); };
+        return about == OP;
+    }
+
+    /** @brief target_d·@p d + target_r·@p r, stacked [x_t; u_t]: no offset. */
+    [[nodiscard]] constexpr ColVec<NX + NU, T> moved(const ColVec<NZ, T>& r, const ColVec<ND, T>& d) const {
+        ColVec<NX + NU, T> s{};
+        if constexpr (ND > 0 && NZ > 0) {
+            s = (target_d * d) + (target_r * r);
+        } else if constexpr (ND > 0) {
+            static_cast<void>(r);
+            s = target_d * d; // no map of r: TargetR may hold nothing
+        } else if constexpr (NZ > 0) {
+            static_cast<void>(d);
+            s = target_r * r;
+        } else {
+            static_cast<void>(r);
+            static_cast<void>(d);
+        }
+        return s;
+    }
+
+    /** @brief [x_t; u_t] @p s as the state and the input. */
+    [[nodiscard]] static constexpr TargetPoint<NX, NU, T> split(const ColVec<NX + NU, T>& s) {
+        TargetPoint<NX, NU, T> p{};
+        for (size_t i = 0; i < NX; ++i) {
+            p.x(i) = s(i);
+        }
+        for (size_t i = 0; i < NU; ++i) {
+            p.u(i) = s(NX + i);
+        }
+        return p;
+    }
 };
 
 /** @brief Deduce the target from its design, keeping the result's scalar: SteadyStateTarget target{res.as<float>()}. */
-template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T>
-SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, T>&) -> SteadyStateTarget<NX, NU, ND, NZ, T>;
+template<size_t NX, size_t NU, size_t ND, size_t NZ, typename T, bool OP>
+SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, T, OP>&) -> SteadyStateTarget<NX, NU, ND, NZ, T, Matrix<NX + NU, ND, T>, Matrix<NX + NU, NZ, T>, OP>;
 
 } // namespace damp

@@ -54,12 +54,12 @@ constexpr design::InputLimits kLoose{.lower = {-50.0}, .upper = {50.0}};
 /// Move limits as loose: the QP carries their rows, never active.
 constexpr design::InputRateLimits kLooseMoves{.lower = {-20.0 / kTs}, .upper = {20.0 / kTs}}; // 20 a tick
 
-/// The weights act on u / S_u (MPCWeights): S_u² puts them on u itself.
+/// The weights act on u / S_u (MPCCost): S_u² puts them on u itself.
 constexpr double kOnU = 100.0 * 100.0;
 
 /// The move weight, and Ru pulling the input toward the target's, on u.
-design::MPCWeights<1, 1> weights() {
-    return design::MPCWeights<1, 1>{.Rdu = 0.05 * kOnU, .Ru = 0.2 * kOnU};
+auto weights() {
+    return design::MPCCost{.Rdu = 0.05 * kOnU, .Ru = 0.2 * kOnU};
 }
 
 /// The runs' length.
@@ -289,7 +289,7 @@ damp::array<damp::complex<double>, N> poles_of(const Matrix<N, N>& A) {
  * The law in absolute coordinates, the block MPCArtifacts::to_ss() gave before the target was
  * folded in (single input and output): r through the QP's own reference columns held over the
  * horizon, d through its disturbance columns, x and u_prev as they are, the input target at 0.
- * Exact only where the target's pull cancels: a TerminalWeight and no Ru.
+ * Exact only where the target's pull cancels: a TerminalCost and no Ru.
  */
 template<typename Art>
 StateSpace<1, 1 + Art::nd + Art::nx, 1> absolute_block(const Art& a) {
@@ -367,7 +367,7 @@ TEST_SUITE("MPC to_ss") {
         CHECK(within_ulps(cf.B, c.B.as<float>(), static_cast<float>(kappa)));
     }
 
-    TEST_CASE("without the target, the block in absolute coordinates misses the terminal cost's and Ru's pull: exact only with a TerminalWeight and no Ru") {
+    TEST_CASE("without the target, the block in absolute coordinates misses the terminal cost's and Ru's pull: exact only with a TerminalCost and no Ru") {
         //! The default terminal cost and Ru are posed about the target: in absolute coordinates the
         //! r gain is the QP's reference columns alone, and the loop settles off r.
         const auto dare = design::mpc<15, 5>(kDouble, weights(), kLoose, design::TrackedOutputs{});
@@ -380,10 +380,10 @@ TEST_SUITE("MPC to_ss") {
         CHECK(std::fabs((*old_dc)(0, 0) - 1.0) > 0.05);
         CHECK(within_ulps((*new_dc)(0, 0), 1.0, 64.0));
 
-        //! A TerminalWeight and no Ru: the target is an equilibrium of the plain cost, whose
+        //! A TerminalCost and no Ru: the target is an equilibrium of the plain cost, whose
         //! gradient is then zero there, so the absolute form is the same law: both blocks agree,
         //! a measured d's column too.
-        const auto plain = design::mpc<15, 5>(kDouble, design::MPCWeights<1, 1>{.Rdu = 0.05 * kOnU}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalWeight{});
+        const auto plain = design::mpc<15, 5>(kDouble, design::MPCCost{.Rdu = 0.05 * kOnU}, kLoose, design::MeasuredDisturbance{kDouble.B}, design::TrackedOutputs{}, design::TerminalCost{});
         REQUIRE(plain.success);
         const double kappa = hessian_condition(plain.mpc); // the ulps two computations of the law agree to
         const auto   a = absolute_block(plain.mpc);
@@ -395,7 +395,7 @@ TEST_SUITE("MPC to_ss") {
 
     TEST_CASE("TrackedOutputs on one output of two: r on the held one, the other settling where the target puts it") {
         const auto lags = discretize(kLags, kTs).value();
-        const auto res = design::mpc<20, 5>(lags, design::MPCWeights<1, 2>{.Qy = diag(1.0, 10.0), .Rdu = 0.1 * kOnU, .Ru = 0.5 * kOnU}, kLoose, design::TrackedOutputs{{1}});
+        const auto res = design::mpc<20, 5>(lags, design::MPCCost{.Qy = diag(1.0, 10.0), .Rdu = 0.1 * kOnU, .Ru = 0.5 * kOnU}, kLoose, design::TrackedOutputs{{1}});
         REQUIRE(res.success);
         const double kappa = hessian_condition(res.mpc); // the ulps two computations of the law agree to
         const auto   c = res.to_ss();                    // in [r; x], r on output 1 alone

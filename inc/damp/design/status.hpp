@@ -140,9 +140,9 @@ inline void not_placeable() noexcept {
 /**
  * @brief Refused: Ts ≤ 0 or non-finite, a Ts for a discrete plant, or a continuous design for a discrete runtime.
  *
- * Plain braces in the second argument are the sample time: fn(plant, {}, {…}) is the sampled
+ * Plain braces in the second argument are the sample time: fn(plant, {}, spec) is the sampled
  * form with Ts = 0, whichever plant it is given. A discrete plant's design takes no Ts,
- * fn(plant, weights, options…); a continuous plant's takes one above 0, fn(plant, Ts, weights, options…).
+ * fn(plant, spec, options…); a continuous plant's takes one above 0, fn(plant, Ts, spec, options…).
  */
 inline void invalid_sample_time() noexcept {
     refuse_failed_design();

@@ -35,7 +35,7 @@
  * @f$ \varepsilon \ge 0 @f$ relaxes every soft row, @f$ x_i / s_i \le \bar x_i / s_i + V_i \varepsilon @f$
  * with @f$ s_i @f$ the state's range (1 where an end is unbounded) and @f$ V_i @f$ the row's
  * ECR coefficient (StateLimits::lower_ecr, upper_ecr), at the cost
- * @f$ \rho_\varepsilon \varepsilon^2 @f$, @f$ \rho_\varepsilon = 10^5 @f$ (MPCWeights::ecr_weight's
+ * @f$ \rho_\varepsilon \varepsilon^2 @f$, @f$ \rho_\varepsilon = 10^5 @f$ (MPCCost::ecr_weight's
  * default). The residuals of J are in standard deviations of their noise, so a violation of
  * @f$ s_i V_i / 100 @f$ costs about as much as one reading 3σ off: a limit that holds against
  * noise but gives way to a run of readings that disagree with it (a sensor offset, a limit set
@@ -88,14 +88,14 @@
  * constexpr double kTs = 0.1;
  * // Level estimator that can never report a negative level (a hard lower end), its QP capped at 20 iterations a tick:
  * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
- * constexpr auto res = design::mhe<8>(tank, {.Q = Q, .R = R}, level, design::QPIterations{20});
+ * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
- * constexpr auto sampled = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, InputDelay{0.03});
+ * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
- * constexpr auto leak = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  */
@@ -107,6 +107,7 @@
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/qp.hpp"           // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -440,7 +441,7 @@ using ::damp::detail::window_covariance;
 /** @brief The options design::mhe takes after the noise: limits, a QP budget, the delays, a disturbance model, a measured disturbance, the arrival's recursion. */
 using mhe_options = option_set<kind::StateLimits, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::ArrivalCost>;
 
-/** @brief The slack penalty ρ_ε of an MHE's soft rows: 10⁵, MPCWeights::ecr_weight's default. */
+/** @brief The slack penalty ρ_ε of an MHE's soft rows: 10⁵, MPCCost::ecr_weight's default. */
 template<typename T>
 inline constexpr T mhe_ecr_weight = static_cast<T>(1.0e5);
 
@@ -641,7 +642,7 @@ template<typename Result, size_t NXW, size_t NUW, size_t NY, typename T>
     }
 
     const StateSpace<NXW, NUW, NY, T, NXW, NY> sys_noise{.A = w.A, .B = w.B, .C = w.C, .Ts = w.Ts};
-    const auto                                 kf = kalman(sys_noise, {.Q = Q_process, .R = R_measurement});
+    const auto                                 kf = kalman(sys_noise, KalmanNoise{.Q = Q_process, .R = R_measurement});
     if (!kf.success) {
         return set_status(art, kf.status);
     }
@@ -788,7 +789,7 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
 ) {
     static_assert(
         option_count<kind::KalmanNoise, Opts...> == 0,
-        "mhe takes its noise once, as the argument after the plant (and Ts): mhe<NH>(plant, Ts, {.Q = ..., .R = ...}, opts...)."
+        "mhe takes its noise once, as the argument after the plant (and Ts): mhe<NH>(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...)."
     );
     if constexpr (option_count<kind::KalmanNoise, Opts...> == 0) {
         mhe_options::check<Opts...>();
@@ -823,23 +824,20 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
 }
 
 /**
- * @brief The compile error of a design::mhe call whose argument after the plant (and Ts) is not the
- *        noise the plant takes: a KalmanNoise of another size, or something else where the noise
- *        goes (an option, or nothing), as design::kalman's (refuse_kalman_noise).
+ * @brief design::mhe once the noise in its slot is read: a KalmanNoise sized to the plant, in its
+ *        scalar, designed by mhe_with; anything else, bare braces included, refused as
+ *        design::kalman refuses it (noise_spec_fits).
  */
-template<size_t NX, size_t NY, typename T, size_t NW, size_t NV, typename Noise>
-consteval void refuse_mhe_noise() {
-    if constexpr (OptionOf<Noise, kind::KalmanNoise>) {
-        static_assert(
-            damp::is_same_v<Noise, plant_noise<NX, NY, T, NW, NV>>,
-            "The KalmanNoise is sized to the plant: .Q NX x NX (or the columns of G when the plant names them), .R NY x NY (or the columns of H), in the plant's scalar. "
-            "Bare braces take that size: mhe<NH>(plant, Ts, {.Q = ..., .R = ...}). A disturbance model's random walk is its own: InputDisturbance{.walk = ...}."
-        );
+template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
+[[nodiscard]] constexpr auto mhe_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Noise& noise, const Opts&... opts) {
+    if constexpr (!noise_spec_fits<NX, NY, T, NW, NV, Noise>()) {
+        static_cast<void>(sys);
+        static_cast<void>(Ts);
+        static_cast<void>(noise);
+        (static_cast<void>(opts), ...);
+        return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
     } else {
-        static_assert(
-            OptionOf<Noise, kind::KalmanNoise>,
-            "mhe takes its noise as the argument after the plant (and Ts), sized from the plant: mhe<NH>(plant, Ts, {.Q = ..., .R = ...}, opts...)."
-        );
+        return mhe_with<D, NH>(sys, Ts, noise.template as<T>(), opts...);
     }
 }
 
@@ -860,10 +858,12 @@ consteval void refuse_mhe_noise() {
  *
  * This form takes a discrete plant (Ts > 0), with Q per step. It builds the constant window
  * Hessian (block tridiagonal from the dynamics and measurement weights), the rows on the listed
- * states, and the gradient maps. The plant and the noise are positional, so braces size the noise
- * from the plant: `mhe<4>(tank, {.Q = 1e-4, .R = 1e-3})`. The rest trails as options. A
- * KalmanNoise among them does not compile, with a message of its own: the noise is given once,
- * after the plant. Feedthrough is not supported (D = 0), matching the MPC.
+ * states, and the gradient maps. The plant and the noise are positional, the noise spelled and
+ * sized to the plant: `mhe<4>(tank, KalmanNoise{.Q = 1e-4, .R = 1e-3})`; bare braces do not
+ * compile. The rest trails as options. A KalmanNoise among them does not compile, with a message
+ * of its own: the noise is given once, after the plant. Feedthrough is not supported (D = 0),
+ * matching the MPC. A linearization as the plant does not compile yet (#336): design on its
+ * to_state_space(), in deviations from its operating point.
  *
  * Q is the trust in the model (smaller = dynamics enforced harder); R the trust in the
  * sensor — the same covariances a Kalman filter design uses, and a good design reuses exactly
@@ -872,7 +872,7 @@ consteval void refuse_mhe_noise() {
  * @code
  * // A level estimator that never reports a negative level (a hard lower end), its QP capped at 20 iterations a tick:
  * constexpr design::StateLimits level{.states = {0}, .lower = {0.0}, .lower_ecr = {0.0}};
- * constexpr auto res = design::mhe<8>(tank, {.Q = Q, .R = R}, level, design::QPIterations{20});
+ * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
@@ -880,7 +880,7 @@ consteval void refuse_mhe_noise() {
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
  * @param plant The discrete plant (Ts > 0, D = 0); G and H carry the noise.
- * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult, the window QP's data: deploy it with `MHE estimator{res}`.
  *
@@ -888,7 +888,7 @@ consteval void refuse_mhe_noise() {
  * - `StateLimits`: rows on every state of the estimation window: a level, a pressure or a state of
  *   charge the estimate must respect. The states it lists are the plant's, never d, bounded at
  *   every window state, soft by default (`.lower_ecr = {0.0}` for a hard lower end, which the
- *   estimate then never leaves). The slack's weight is 10⁵, MPCWeights::ecr_weight's default,
+ *   estimate then never leaves). The slack's weight is 10⁵, MPCCost::ecr_weight's default,
  *   against a window cost whose residuals are counted in standard deviations of their noise: a
  *   violation of sᵢ·Vᵢ/100, sᵢ the state's range and Vᵢ the row's ECR, costs about as much as one
  *   reading 3σ off, so a soft limit holds against noise but gives way to a run of readings that
@@ -975,27 +975,10 @@ consteval void refuse_mhe_noise() {
  * @see "Model Predictive Control: Theory, Computation, and Design" (Rawlings, Mayne & Diehl, 2017),
  *      §1.5.2: the disturbance model and its estimator for offset-free control
  */
-template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      plant,
-    const detail::plant_noise<NX, NY, T, NW, NV>& noise,
-    const Opts&... opts
-) {
-    return detail::mhe_with<detail::Domain::plant, NH>(plant, T{0}, noise, opts...);
-}
-
-/**
- * @brief Refuses a design::mhe call whose argument after the plant is not the plant's noise: a
- *        KalmanNoise of another size, or an option where the noise goes. Does not compile.
- */
-template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
-    requires(!damp::is_arithmetic_v<Noise> && !damp::is_same_v<Noise, detail::plant_noise<NX, NY, T, NW, NV>>)
-constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& noise, const Opts&... opts) {
-    detail::refuse_mhe_noise<NX, NY, T, NW, NV, Noise>();
-    static_cast<void>(plant);
-    static_cast<void>(noise);
-    (static_cast<void>(opts), ...);
-    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
+template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
+    requires(!damp::is_arithmetic_v<Noise>)
+[[nodiscard]] constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::mhe_spec_of<detail::Domain::plant, NH>(plant, T{0}, noise, opts...);
 }
 
 /**
@@ -1018,17 +1001,17 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  * @code
  * constexpr double kTs = 0.1;
  * constexpr double kTsFast = 0.01;
- * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, kTsFast, {.Q = Qc, .R = R}, OutputDelay<2>{0.015});
+ * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
+ * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, OutputDelay<2>{0.015});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
- * constexpr auto leak = design::mhe<8>(tank_c, kTs, {.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
+ * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
  * @param plant The continuous plant (Ts = 0, D = 0); G and H carry the noise.
  * @param Ts The window's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized from the plant: Q the process-noise density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process-noise density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult on the sampled model: deploy it with `MHE estimator{res}`.
  *
@@ -1070,38 +1053,20 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, const Noise& 
  *
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  */
-template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr detail::mhe_result_t<NX, NU, NY, NW, NH, T, Opts...> mhe(
-    const StateSpace<NX, NU, NY, T, NW, NV>&      plant,
-    damp::type_identity_t<T>                      Ts,
-    const detail::plant_noise<NX, NY, T, NW, NV>& noise,
-    const Opts&... opts
-) {
-    return detail::mhe_with<detail::Domain::sampled, NH>(plant, Ts, noise, opts...);
+template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Noise& noise = Noise{}, const Opts&... opts) {
+    return detail::mhe_spec_of<detail::Domain::sampled, NH>(plant, Ts, noise, opts...);
 }
 
-/**
- * @brief Refuses a sampled design::mhe call whose argument after Ts is not the plant's noise: a
- *        KalmanNoise of another size, or an option where the noise goes. Does not compile.
- */
-template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Noise, typename... Opts>
-    requires(!damp::is_same_v<Noise, detail::plant_noise<NX, NY, T, NW, NV>>)
-constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Noise& noise, const Opts&... opts) {
-    detail::refuse_mhe_noise<NX, NY, T, NW, NV, Noise>();
-    static_cast<void>(plant);
-    static_cast<void>(Ts);
-    static_cast<void>(noise);
-    (static_cast<void>(opts), ...);
-    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
-}
-
-/** @brief Refuses design::mhe<NH>(plant, Ts) with no noise. Does not compile. */
-template<size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
-constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts) {
-    detail::refuse_mhe_noise<NX, NY, T, NW, NV, NoDisturbance>(); // no noise where the noise goes
-    static_cast<void>(plant);
-    static_cast<void>(Ts);
-    return MHEResult<NX, NU, NY, NH, T>{};
+/** @brief Refuses design::mhe<NH> on a linearization as the plant, either form: not taken yet (#336). Does not compile. */
+template<size_t NH, LinearizedModel P, typename... Args>
+constexpr auto mhe(const P& plant, const Args&... args) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::mhe does not take a linearization as its plant yet (#336): its QP bounds the estimated states. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
+        "it takes y - y_op and u - u_op, and its estimate and its StateLimits are less x_op."
+    );
+    return decltype(mhe<NH>(plant.to_state_space(), args...)){}; // the message says why: nothing further
 }
 
 } // namespace design

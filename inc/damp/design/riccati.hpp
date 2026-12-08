@@ -19,6 +19,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/input_limits.hpp"
+#include "damp/design/lqr_cost.hpp" // IWYU pragma: export
 #include "damp/design/lyapunov.hpp"
 #include "damp/design/stability.hpp"
 #include "damp/design/status.hpp"
@@ -1494,7 +1495,7 @@ template<size_t N, typename T>
  *
  * Contains the optimal gain K, Riccati solution S, and closed-loop poles: the bare gain
  * (MATLAB®'s lqr and dlqr). The law of the same weights, which a runtime runs, is
- * design::state_feedback(sys, [Ts,] LQRWeights{.Q, .R, .N}, opts…); no runtime takes an LQRResult.
+ * design::state_feedback(sys, [Ts,] LQRCost{.Q, .R, .N}, opts…); no runtime takes an LQRResult.
  *
  * @note Compare with MATLAB®'s [K,S,P] = dlqr(...) output structure.
  * @see "Optimal Control" (Anderson & Moore, 1990), §4.3
@@ -1554,19 +1555,6 @@ struct [[nodiscard]] LQRResult {
         }
         return true;
     }
-};
-
-/**
- * @struct LQRCost
- * @brief A quadratic cost on (x, u): state cost Q, input cost R, cross term N
- *
- * What discretize_lqr_cost returns: the discrete weights of a continuous cost integral.
- */
-template<size_t NX, size_t NU, typename T = double>
-struct LQRCost {
-    Matrix<NX, NX, T> Q{}; ///< State cost
-    Matrix<NU, NU, T> R{}; ///< Input cost
-    Matrix<NX, NU, T> N{}; ///< Cross-term cost
 };
 
 /**

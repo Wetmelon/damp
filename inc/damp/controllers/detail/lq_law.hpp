@@ -116,6 +116,13 @@ struct LqMatrices {
             return Matrix<0, 0, T>{};
         }
     }(); ///< The target per unit r
+    static constexpr auto kTargetOffset = [] {
+        if constexpr (Design::kTarget && Design::kPoint) {
+            return Matrix<decltype(kTargetD)::rows(), 1, T>(design.target.offset);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< The target's offset about the operating point (target_offset): what makes it absolute
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr bool kInputLimited = bounds_anything(design.limits.input);  ///< The design bounds u: an InputLimits that bounds something
@@ -150,6 +157,27 @@ struct LqMatrices {
             return T{0};
         }
     }(); ///< The handover fade's factor per tick, exp(−Ts/fade_time) (0 without a Handover)
+    static constexpr auto kPointX = [] {
+        if constexpr (Design::kPoint && !Design::kEstimated) {
+            return Matrix<Design::kStates, 1, T>(design.operating_point.x);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< The operating point's x, on a measured state (a filter holds its own)
+    static constexpr auto kPointU = [] {
+        if constexpr (Design::kPoint) {
+            return Matrix<Design::kInputs, 1, T>(design.operating_point.u);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< The operating point's u
+    static constexpr auto kPointR = [] {
+        if constexpr (Design::kPointReference && Design::kIntegral) {
+            return Matrix<Design::NR, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, design.integral.Ci_x, design.integral.Ci_u));
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< The integrators' reference at the point (point_reference): what a law on the measured state takes off r
 };
 
 /**
@@ -186,7 +214,17 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t, size_t, typename>
     using TargetR = MaskedOf<Matrices::kTargetR>; ///< The target per unit r
     template<size_t N, typename U>
+    using TargetOffset = ColVec<N, U>; ///< The target's offset about the point: a member, which set_operating_point moves
+    template<size_t N, typename U>
     using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
+    template<size_t N, typename U>
+    using PointX = ColVec<N, U>; ///< The operating point's x: a member, which set_operating_point moves
+    template<size_t N, typename U>
+    using PointU = ColVec<N, U>; ///< The operating point's u
+    template<size_t N, typename U>
+    using PointR = ColVec<N, U>; ///< The integrators' reference at the point
+    template<size_t R, size_t C, typename U>
+    using PointMap = Matrix<R, C, U>; ///< The reference's map of y
 };
 
 /**
@@ -219,7 +257,17 @@ struct ConstantGains : LqMatrices<Res, T> {
     template<size_t, size_t, typename>
     using TargetR = ConstantMasked<Matrices::kTargetR>; ///< The target per unit r
     template<size_t, typename>
+    using TargetOffset = ConstantMasked<Matrices::kTargetOffset>; ///< The target's offset about the point: constants of the type, an entry at 0 no code
+    template<size_t, typename>
     using Demand = ConstDemand<Matrices::kDemand>; ///< The limit on what the outer terms ask of a state
+    template<size_t, typename>
+    using PointX = ConstantMasked<Matrices::kPointX>; ///< The operating point's x: constants of the type, an entry at 0 no code
+    template<size_t, typename>
+    using PointU = ConstantMasked<Matrices::kPointU>; ///< The operating point's u
+    template<size_t, typename>
+    using PointR = ConstantMasked<Matrices::kPointR>; ///< The integrators' reference at the point
+    template<size_t R, size_t C, typename U>
+    using PointMap = Matrix<R, C, U>; ///< Unused: nothing moves the point of a Law<kRes, T>
 };
 
 /** @brief The filters of a `constexpr` design's Law and its ::Tunable: none for a measured state. */
@@ -230,8 +278,8 @@ struct law_estimators {
 };
 
 /** @brief A design with a filter, any kind, runs its FixedGainObserver on the design's nonzeros: NUK inputs, u and then a measured disturbance's. */
-template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO>
-struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::ObserverResult<NXK, NUK, NY, U, NW, NV, ND, Spec>, NZ, NID, NM, NDU, HO>> {
+template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
+struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::ObserverResult<NXK, NUK, NY, U, NW, NV, ND, Spec, OP>, NZ, NID, NM, NDU, HO, NYP>> {
     using masked = FixedGainObserver<NXK, NUK, NY, T, ND, MaskedObserver<Res, T, NXK - ND>>;     ///< Law<kRes, T>::Tunable's: the nonzeros as members
     using constant = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< Law<kRes, T>'s: the nonzeros as constants of the type
 };

@@ -30,7 +30,7 @@
  * design::state_feedback(sys, [Ts,] Poles{…}, opts…), the same placement on the law's model, with
  * every option of an LQ design (a target, limits, integrators, a filter, a disturbance model,
  * delays), which runs as LQR, LQI, LQG, LQGI or OFLQG. A filter placed at its error poles is
- * design::observer(plant, [Ts,] {p, …}). MATLAB®'s bare gain is matlab::place or matlab::acker,
+ * design::observer(plant, [Ts,] ObserverPoles{p, …}). MATLAB®'s bare gain is matlab::place or matlab::acker,
  * a PlaceResult, which no runtime takes.
  *
  * ## Time domain

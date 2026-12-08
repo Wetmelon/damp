@@ -246,7 +246,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
     }
 
     SUBCASE("FixedGainObserver") {
-        const auto ld = design::observer(sys, {0.5, 0.6});
+        const auto ld = design::observer(sys, design::ObserverPoles{0.5, 0.6});
         REQUIRE(ld.success);
         FixedGainObserver<2, 1, 1, double> fused{ld};
         FixedGainObserver<2, 1, 1, double> manual{ld};
@@ -285,7 +285,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         tank.B = Matrix{{0.1}};
         tank.C = Matrix{{1.0}};
         tank.Ts = Ts;
-        const auto art = design::mhe<4>(tank, {.Q = 1e-4, .R = 1e-3});
+        const auto art = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3});
         REQUIRE(art.success);
 
         MHE est{art};
@@ -297,7 +297,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
         }
 
         //! The same with a hard ceiling under the readings: the runtime sized by the design.
-        const auto bounded = design::mhe<4>(tank, {.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .upper_ecr = {0.0}});
+        const auto bounded = design::mhe<4>(tank, design::KalmanNoise{.Q = 1e-4, .R = 1e-3}, design::StateLimits{.states = {0}, .upper = {0.35}, .upper_ecr = {0.0}});
         REQUIRE(bounded.success);
         MHE capped{bounded};
         static_assert(damp::is_same_v<decltype(capped), MHE<1, 1, 1, 4, double, 1>>);
@@ -390,37 +390,37 @@ TEST_CASE("each LQ law's basic step(r, m) and control(r) equal the feedforward f
     };
 
     SUBCASE("LQR") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R});
         REQUIRE(res.success);
         check_basic_equals_full(LQR{res}, sys, state, basic_reg, full_reg);
     }
     SUBCASE("LQG") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, noise);
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, noise);
         REQUIRE(res.success);
         check_basic_equals_full(LQG{res}, sys, output, basic_reg, full_reg);
     }
     SUBCASE("LQR with a tracked output") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, design::TrackedOutputs{});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, design::TrackedOutputs{});
         REQUIRE(res.success);
         check_basic_equals_full(LQR{res}, sys, state, basic_r, full_r);
     }
     SUBCASE("LQG with a tracked output") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, noise, design::TrackedOutputs{});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, noise, design::TrackedOutputs{});
         REQUIRE(res.success);
         check_basic_equals_full(LQG{res}, sys, output, basic_r, full_r);
     }
     SUBCASE("LQI") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, design::IntegralAction{.Q = Qi});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = Qi});
         REQUIRE(res.success);
         check_basic_equals_full(LQI{res}, sys, state, basic_r, full_r);
     }
     SUBCASE("LQGI") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, noise, design::IntegralAction{.Q = Qi});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, noise, design::IntegralAction{.Q = Qi});
         REQUIRE(res.success);
         check_basic_equals_full(LQGI{res}, sys, output, basic_r, full_r);
     }
     SUBCASE("OFLQG") {
-        const auto res = design::state_feedback(sys, {.Q = Q, .R = R}, load_noise, design::InputDisturbance{.walk = 1.0});
+        const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, load_noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
         check_basic_equals_full(OFLQG{res}, sys, output, basic_r, full_r);
     }

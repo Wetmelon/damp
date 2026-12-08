@@ -342,7 +342,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
     TEST_CASE("LQG, offset-free LQG and MPC on the late reading hold the position, under a load for the offset-free ones") {
         constexpr size_t     NS = 4;
         const Matrix<NS, NS> Q = blkdiag(Matrix{{1e3, 0.0}, {0.0, 0.0}}, Matrix<2, 2>{});
-        const auto           lqg = design::state_feedback(kLate, {.Q = Q, .R = Matrix{{1e-4}}}, design::KalmanNoise<2, 1>{.Q = kQn, .R = 1e-6});
+        const auto           lqg = design::state_feedback(kLate, design::LQRCost{.Q = Q, .R = Matrix{{1e-4}}}, design::KalmanNoise<2, 1>{.Q = kQn, .R = 1e-6});
         REQUIRE(lqg.success);
         LQG      regulating{lqg};
         Truth<4> r{kLate, ColVec{1.0, 0.0, 0.0, 0.0}};
@@ -354,7 +354,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
         CHECK(tr.worst < 1e-6);
 
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-        const auto                oflqg = design::state_feedback(kLate, {.Q = Q, .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
+        const auto                oflqg = design::state_feedback(kLate, design::LQRCost{.Q = Q, .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(oflqg.success);
         OFLQG    holding{oflqg};
         Truth<4> a{kLate};
@@ -365,10 +365,8 @@ TEST_SUITE("Delay per channel and on the measurement") {
         }
         CHECK(ta.worst < 1e-4);
 
-        design::MPCWeights<1, 1> w{};
-        w.Qy = 1e3;
-        w.Rdu = 1e-4;
-        const auto ofmpc = design::mpc<25, 5>(kLate, w, noise, design::InputDisturbance{.walk = 1e-2});
+        design::MPCCost w{.Qy = 1e3, .Rdu = 1e-4};
+        const auto      ofmpc = design::mpc<25, 5>(kLate, w, noise, design::InputDisturbance{.walk = 1e-2});
         REQUIRE(ofmpc.success);
         OFMPC    planner{ofmpc};
         Truth<4> b{kLate};
@@ -381,13 +379,12 @@ TEST_SUITE("Delay per channel and on the measurement") {
     }
 
     TEST_CASE("MPC counts an output delay's dead time: a horizon the move cannot reach is refused, the suggestion covers it") {
-        constexpr StateSpace     lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
-        constexpr auto           model = discretize(lag, kTs, OutputDelay<5>{5.0 * kTs}).value();
-        design::MPCWeights<1, 1> w{};
-        w.Rdu = 0.05;
-        //! The reach check is the plain cost's (TerminalWeight); the terminal cost, the default, sees past NP.
-        CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalWeight{}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}, design::TerminalWeight{}).success);
+        constexpr StateSpace lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
+        constexpr auto       model = discretize(lag, kTs, OutputDelay<5>{5.0 * kTs}).value();
+        design::MPCCost      w{.Rdu = 0.05};
+        //! The reach check is the plain cost's (TerminalCost); the terminal cost, the default, sees past NP.
+        CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<6, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).success);
         CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}).success);
         constexpr auto h = design::suggest_mpc_horizon(model);
         static_assert(h.success);
@@ -397,7 +394,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
 
     TEST_CASE("a placed observer on the output delay states: one pole per output pinned at 0, the error gone") {
         const auto model = discretize(mass_spring(), kTsSpring, OutputDelay<2>{2.0 * kTsSpring}).value();
-        const auto placed = design::observer(model, {0.9, 0.92, 0.0, 1e-3});
+        const auto placed = design::observer(model, design::ObserverPoles{0.9, 0.92, 0.0, 1e-3});
         REQUIRE(placed.success);
         CHECK(placed.is_stable());
         FixedGainObserver observer{placed};

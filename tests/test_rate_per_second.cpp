@@ -42,7 +42,7 @@ namespace {
 /// A cart: x = [position, speed], continuous, the force in.
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
 
-constexpr design::LQRWeights<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr design::LQRCost<2, 1> kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 
 /// The double integrator sampled at 0.1 s, as test_mpc.cpp's.
 constexpr double     kMpcTs = 0.1;
@@ -188,9 +188,8 @@ TEST_SUITE("InputRateLimits per second") {
     }
 
     TEST_CASE_TEMPLATE("an MPC's Δu rows are the rate times T_s; it moves at most that a tick, and set_limits rewrites the rows the same way", T, float, double) {
-        design::MPCWeights<1, 1> w{};
-        w.Rdu = 0.05;
-        const auto res = design::mpc<20, 8>(kDoubleIntegrator, w, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
+        design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 0.05};                                                                                                                       // named: clang deduces nothing here (llvm/llvm-project#114870)
+        const auto                      res = design::mpc<20, 8>(kDoubleIntegrator, w, design::InputLimits{.lower = {-0.5}, .upper = {0.5}}, per_second(2.0), design::TrackedOutputs{}); // 0.2 a tick
         REQUIRE(res.success);
         CHECK(res.limits.input_rate.upper(0) == 2.0);                  // per second, as given
         CHECK(res.mpc.constraints.limits.input_rate.lower(0) == -2.0); // the QP's copy too
@@ -271,8 +270,8 @@ TEST_SUITE("InputRateLimits per second") {
         //! An LQR at T_s = 10 s with the same rate in the law's scalar: max()/8 times 10 passes max(), so the move is unbounded.
         constexpr StateSpace<1, 1, 1> slow{.A = {{-0.05}}, .B = {{1.0}}, .C = {{1.0}}};
         const double                  big = static_cast<double>(max / T{8});
-        const auto                    rated = design::state_feedback(slow, 10.0, design::LQRWeights<1, 1>{.Q = 1.0, .R = 1.0}, per_second(big));
-        const auto                    plain = design::state_feedback(slow, 10.0, design::LQRWeights<1, 1>{.Q = 1.0, .R = 1.0});
+        const auto                    rated = design::state_feedback(slow, 10.0, design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0}, per_second(big));
+        const auto                    plain = design::state_feedback(slow, 10.0, design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0});
         REQUIRE(rated.success);
         LQR a{rated.template as<T>()};
         LQR b{plain.template as<T>()};
@@ -293,12 +292,12 @@ TEST_SUITE("InputRateLimits per second") {
         for (const T bad : {nan, inf, -inf}) {
             CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::InputRateLimits<1, T>{.upper = {bad}})));
             CHECK(refused(design::state_feedback(kCart, 0.01, kWeights, design::InputRateLimits<1, T>{.lower = {bad}})));
-            CHECK(design::mpc<10, 4>(kDoubleIntegrator, design::MPCWeights<1, 1>{}, design::InputRateLimits<1, T>{.upper = {bad}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
+            CHECK(design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, design::InputRateLimits<1, T>{.upper = {bad}}, design::TrackedOutputs{}).status == design::DesignStatus::invalid_parameter);
             CHECK(refused(design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), design::InputRateLimits<1, T>{.lower = {bad}})));
         }
 
         LQR  lq{design::state_feedback(kCart, 0.01, kWeights, per_second(2.0)).template as<T>()};
-        MPC  qp{design::mpc<10, 4>(kDoubleIntegrator, design::MPCWeights<1, 1>{}, per_second(2.0), design::TrackedOutputs{}).template as<T>()};
+        MPC  qp{design::mpc<10, 4>(kDoubleIntegrator, design::MPCCost{}, per_second(2.0), design::TrackedOutputs{}).template as<T>()};
         auto pid = PIDController<T>{design::pid(design::Parallel{.Kp = T{1}}, static_cast<T>(0.01), per_second(T{2}))};
         REQUIRE(lq.valid());
         REQUIRE(qp.valid());

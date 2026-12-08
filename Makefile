@@ -78,7 +78,8 @@ SKIPPABLE = "the clang constexpr budget:examples/build/clang_budget/*.ok tests/b
             "the pay-for-use check:checks/build/pay_for_use.ok" \
             "the codegen budget on GCC:checks/codegen/build/gcc-*/*.asm" \
             "the codegen budget on clang 19:checks/codegen/build/clang19-*/*.asm" \
-            "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm"
+            "the codegen budget on the newest clang:checks/codegen/build/clang-*/*.asm" \
+            "the two-file law on clang:checks/build/two_file_law_clang.ok"
 define report_skips
 	@for c in $(SKIPPABLE); do \
 		why=$$(cat $${c#*:} 2>/dev/null | grep -m1 '^skipped'); \

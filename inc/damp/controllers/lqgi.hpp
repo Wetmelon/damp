@@ -9,7 +9,7 @@
  * @file lqgi.hpp
  * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction, and LQGIResult
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is
  * update(y), control(r), back_calculate, predict. With feedforward from a
  * planned trajectory: control(r, x_ref, u_ref), step(r, x_ref, u_ref, y). While another source
@@ -80,9 +80,10 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
+ * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
     requires(NI > 0 && detail::runs_filter<Est> && !detail::estimates_disturbance<Est>)
-using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO>;
+using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO, NYP>;
 
 } // namespace damp

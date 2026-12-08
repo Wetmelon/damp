@@ -84,26 +84,30 @@ constexpr auto kSmithBare = smith_of(1.0);   // whole samples: no gain on the co
 constexpr auto kSmithStale = smith_of(1.05); // half a sample more: the stale gain is a term
 
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-constexpr LQRWeights<2, 1>    kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr LQRCost<2, 1>    kCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 
 constexpr auto lqr_of(const auto&... opts) {
-    return state_feedback(kCart, 0.01, kWeights, opts...);
+    return state_feedback(kCart, 0.01, kCost, opts...);
 }
 constexpr auto kLqrBare = lqr_of();
 constexpr auto kLqrInput = lqr_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});
 constexpr auto kLqrRate = lqr_of(InputRateLimits{.lower = {-2.0}, .upper = {2.0}});
 constexpr auto kLqrDemand = lqr_of(DemandLimit{.state = 1, .outer = {0}, .lower = -0.3, .upper = 0.3});
 constexpr auto kLqrHandover = lqr_of(Handover{.fade_time = 0.1});
+constexpr auto kLqrPoint = lqr_of(OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // a point: x − x_op and u_op + δu
 
 constexpr auto kLqiBare = lqr_of(IntegralAction{.Q = 80.0});
 constexpr auto kLqiIntegral = lqr_of(IntegralAction{.Q = 80.0, .limits = {.lower = -1.0, .upper = 1.0}});
+constexpr auto kLqiPoint = lqr_of(IntegralAction{.Q = 80.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // and r at the point
 
 constexpr KalmanNoise<2, 1> kNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
 constexpr auto              kLqgBare = lqr_of(kNoise);
 constexpr auto              kLqgInput = lqr_of(kNoise, InputLimits{.lower = {-1.0}, .upper = {1.0}});
+constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}}); // the filter's y − y_op and u − u_op
 
 constexpr auto                         kOflqgBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
 constexpr auto                         kOflqgDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto                         kOflqgPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
 
 } // namespace
 
@@ -210,12 +214,16 @@ PFU_STATE(lqr, input, kLqrInput)
 PFU_STATE(lqr, rate, kLqrRate)
 PFU_STATE(lqr, demand, kLqrDemand)
 PFU_STATE(lqr, handover, kLqrHandover)
+PFU_STATE(lqr, point, kLqrPoint)
 
 PFU_TRACKING(lqi, bare, kLqiBare)
 PFU_TRACKING(lqi, integral, kLqiIntegral)
+PFU_TRACKING(lqi, point, kLqiPoint)
 
 PFU_FILTERED(lqg, bare, kLqgBare)
 PFU_FILTERED(lqg, input, kLqgInput)
+PFU_FILTERED(lqg, point, kLqgPoint)
 
 PFU_OFFSET(oflqg, bare, kOflqgBare)
 PFU_OFFSET(oflqg, disturbance, kOflqgDisturbance)
+PFU_OFFSET(oflqg, point, kOflqgPoint)
