@@ -169,8 +169,12 @@ namespace design {
  *        ESKF (design::ins_eskf), each field named with its units
  *
  * The IMU drives the error state between aiding readings, so its noise is a density, as a
- * continuous process noise is everywhere in Damp: read the angle and velocity random walks and
- * the bias random walks off the datasheet. The navigator integrates it over each predict's dt. The position reading's noise is the standard deviation
+ * continuous process noise is everywhere in Damp. @c gyro_density and @c accel_density are the
+ * datasheet's noise densities, one-sided amplitude densities per √Hz, as @ref reading_variance takes
+ * one: each white noise's intensity is half the square (KalmanNoise's Q = N²/2), and the angle and
+ * velocity random walks, the Allan deviations at 1 s, are the densities over √2. The two bias walks
+ * are random-walk coefficients K, a bias drifting by K·√t in t seconds, with the intensity K². The
+ * navigator integrates them over each predict's dt. The position reading's noise is the standard deviation
  * of one reading, and the initial uncertainties one standard deviation of the prior. Name the
  * fields you set:
  *
@@ -184,10 +188,10 @@ namespace design {
  */
 template<typename T = double>
 struct InsNoise {
-    T gyro_density{};                              ///< Gyro white noise, a density [rad/s/√Hz] (angle random walk), ≥ 0
-    T accel_density{};                             ///< Accelerometer white noise, a density [m/s²/√Hz] (velocity random walk), ≥ 0
-    T gyro_bias_walk{};                            ///< Gyro bias random walk, a density [rad/s/√s] (rad/s^{3/2}), ≥ 0
-    T accel_bias_walk{};                           ///< Accelerometer bias random walk, a density [m/s²/√s] (m/s^{5/2}), ≥ 0
+    T gyro_density{};                              ///< Gyro white noise, the datasheet's one-sided amplitude density N [rad/s/√Hz], ≥ 0: an intensity of N²/2, an angle random walk of N/√2 [rad/√s]
+    T accel_density{};                             ///< Accelerometer white noise, the datasheet's one-sided amplitude density N [m/s²/√Hz], ≥ 0: an intensity of N²/2, a velocity random walk of N/√2 [m/s/√s]
+    T gyro_bias_walk{};                            ///< Gyro bias random walk, its coefficient K [rad/s/√s] (rad/s^{3/2}), ≥ 0: the bias drifts by K·√t in t seconds, an intensity of K²
+    T accel_bias_walk{};                           ///< Accelerometer bias random walk, its coefficient K [m/s²/√s] (m/s^{5/2}), ≥ 0: the bias drifts by K·√t in t seconds, an intensity of K²
     T position_std{T{1}};                          ///< Position aiding noise of one reading, 1σ [m] per axis, > 0: the navigator's default R
     T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial attitude 1σ [rad], ≥ 0
     T initial_velocity_std{T{1}};                  ///< Initial velocity 1σ [m/s], ≥ 0
@@ -199,12 +203,13 @@ struct InsNoise {
 /**
  * @brief Build Q_c / R / P0 for a 15-state INS ESKF from the IMU's noise densities
  *
- * Q_c is the IMU's densities on δẋ: σ_g² I on δθ̇, σ_a² I on δv̇, σ_bg² I on δḃ_g and σ_ba² I on
+ * Q_c is the IMU's densities on δẋ: σ_g²/2 I on δθ̇ and σ_a²/2 I on δv̇ (σ_g and σ_a one-sided
+ * amplitude densities, so each intensity is half the square), σ_bg² I on δḃ_g and σ_ba² I on
  * δḃ_a, none on δṗ. The navigator integrates it over each predict's dt through the transition
  * (ErrorStateKalmanFilter::predict), so the noise reaches position through δṗ = δv, the attitude
  * through the gyro bias, and velocity through R(q)·δb_a, with the attitude the IMU has then: the
- * integral gives Q_pv = σ_a² dt²/2 and Q_θb = −σ_bg² dt²/2 exactly, and Q_pp = σ_a² dt³/2 against
- * the exact dt³/3, a term of order dt³. R is the position reading's variance, @f$ \sigma_p^2 I @f$,
+ * integral gives Q_pv = q_a dt²/2 and Q_θb = −σ_bg² dt²/2 exactly, and Q_pp = q_a dt³/2 against
+ * the exact dt³/3, a term of order dt³, with q_a = σ_a²/2. R is the position reading's variance, @f$ \sigma_p^2 I @f$,
  * the navigator's default for update_position; P₀ is diagonal from the initial standard deviations.
  *
  * Refused with bad_weights for a field that is negative or not finite, or a position_std not
@@ -230,8 +235,8 @@ template<typename T = double>
     r.P0 = Matrix<kInsErrorDim, kInsErrorDim, T>::zeros();
     r.R = Matrix<kInsMeasDim, kInsMeasDim, T>::zeros();
     for (size_t i = 0; i < 3; ++i) {
-        r.Qc(ins_err::dtheta + i, ins_err::dtheta + i) = noise.gyro_density * noise.gyro_density;
-        r.Qc(ins_err::dv + i, ins_err::dv + i) = noise.accel_density * noise.accel_density;
+        r.Qc(ins_err::dtheta + i, ins_err::dtheta + i) = T{0.5} * noise.gyro_density * noise.gyro_density;
+        r.Qc(ins_err::dv + i, ins_err::dv + i) = T{0.5} * noise.accel_density * noise.accel_density;
         r.Qc(ins_err::dbg + i, ins_err::dbg + i) = noise.gyro_bias_walk * noise.gyro_bias_walk;
         r.Qc(ins_err::dba + i, ins_err::dba + i) = noise.accel_bias_walk * noise.accel_bias_walk;
 

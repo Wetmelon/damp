@@ -129,13 +129,14 @@ template<typename M, NoiseField F>
 [[nodiscard]] constexpr M required_noise() {
     static_assert(
         F != NoiseField::Q || M::rows() == 0,
-        "KalmanNoise's .Q is required: the covariance of the process noise, a density on a continuous plant, a covariance per step on a discrete one. "
+        "KalmanNoise's .Q is required: the covariance of the process noise, a density on a continuous plant (the design integrates it over Ts: do not "
+        "multiply it by Ts), a covariance per step on a discrete one. "
         "No value stands for one left out (Q = 0 is a model with no error): give both, {.Q = ..., .R = ...}."
     );
     static_assert(
         F != NoiseField::R || M::rows() == 0,
-        "KalmanNoise's .R is required: the covariance of each sample's readings, each reading's variance on its diagonal (damp::reading_variance from a "
-        "datasheet's noise density). No value stands for one left out (R = 0 is a perfect reading): give both, {.Q = ..., .R = ...}."
+        "KalmanNoise's .R is required: the covariance of each sample's readings, each reading's variance on its diagonal, not a density and never divided "
+        "by Ts (damp::reading_variance from a datasheet's noise density). No value stands for one left out (R = 0 is a perfect reading): give both, {.Q = ..., .R = ...}."
     );
     return M{};
 }
@@ -144,25 +145,65 @@ template<typename M, NoiseField F>
 
 /**
  * @brief The estimator's noise: Q, the covariance of the process noise w on the plant's noise inputs
- *        (through G), and R, the covariance of the measurement noise v at each sample (through H)
+ *        (through G), a density on a continuous plant, and R, the variance of each reading's noise v
+ *        (through H), never a density and never scaled by Ts
  *
  * The letters are Kalman's and name the covariances the design reads, not the signals: the filter is
  * designed for ẋ = Ax + Bu + Gw, @f$x[k+1] = A x[k] + B u[k] + G w[k]@f$ on a discrete plant, read
  * as y = Cx + Du + Hv.
  *
- * The meaning of @c Q follows the plant's time domain, as LQRCost does. On a continuous plant (the
- * `kalman(sys, Ts, noise)` form) it is the density Q_c of w, the intensity of the white noise in ẋ;
- * the design integrates it over one sample (Van Loan, @ref discretize_process_noise, which is that
- * step on its own), so the same density gives the same filter at any rate. On a discrete plant it is
- * the covariance added per step.
+ * On a continuous plant (the `kalman(sys, Ts, noise)` form) Q and R are not the same kind of number:
+ * Q is a density and R is a variance. That is the continuous-discrete Kalman filter, also called the
+ * sampled-data or hybrid filter, the model of a continuous process read at instants:
+ * @f[
+ *   \dot x = A x + B u + G w, \quad E[w(t)\,w(\tau)^\top] = Q\,\delta(t - \tau), \qquad
+ *   y_k = C x(t_k) + D u_k + H v_k, \quad E[v_k v_k^\top] = R .
+ * @f]
+ * Each is the kind its noise has:
+ * - `Q` is a density because the plant integrates w between readings. White noise has no value at an
+ *   instant, only an integral: over t seconds the integral of w has covariance Q·t, so Q is in
+ *   (units of w)²·s, the same as per Hz. The design integrates it over one period through the
+ *   dynamics (Van Loan, @ref discretize_process_noise, which is that step on its own), so the same
+ *   Q gives the same filter at any rate. Do not multiply it by Ts. From a one-sided amplitude
+ *   density N in units/√Hz, as @ref reading_variance takes one, Q = N²/2.
+ * - `R` is a variance because a reading is one number taken at an instant. White noise sampled at an
+ *   instant would have an infinite variance: a reading's noise has passed the sensor's own filter
+ *   by the time the firmware gets it, and its scatter is what a log of the
+ *   sensor at rest shows, in (units of y)². It is a property of the sensor as configured, not of the
+ *   tick: read at 1 kHz or at 10 kHz, a reading that scatters by 10 mV has R = 1e-4 V². So R is the
+ *   same on either plant and the design never scales it by Ts. Its diagonal holds each reading's
+ *   variance and its off-diagonal entries the cross-covariances between readings, usually 0. Log the
+ *   sensor at rest and take the variance, or give its datasheet's density and its filter's noise
+ *   bandwidth to @ref reading_variance.
  *
- * @c R is the covariance of each sample's reading noise as the firmware gets it, on either plant,
- * with no Ts scaling: its diagonal holds each reading's variance and its off-diagonal entries the
- * cross-covariances between readings, usually 0. Q describes the plant between readings, so a
- * continuous plant takes a density; R describes a reading, which is discrete even on a continuous
- * plant. White noise sampled at an instant has an infinite variance: a density becomes a variance
- * only through the sensor's own filter, which the design cannot see. Log the sensor at rest and
- * take the variance, or give its density and its filter's noise bandwidth to @ref reading_variance.
+ * On a discrete plant both are covariances per sample: Q the covariance added per step, R as above.
+ * The meaning of Q follows the plant's time domain, as LQRCost does.
+ *
+ * Neither field can take the other's kind without a model the design does not have:
+ * - A density for R becomes a variance only through the sensor's noise bandwidth, which the design
+ *   cannot see. MATLAB®'s kalmd takes a density and uses R/Ts, the variance of a reading averaged
+ *   over exactly one period (an integrate-and-dump sampler). A sensor with a filter or an output
+ *   rate of its own keeps its variance when Ts changes, and R/Ts would move it; an encoder's
+ *   quantization, q²/12, has no density at all. Where the reading is such an average,
+ *   `reading_variance(asd, 1 / (2 * kTs))` says so, and matlab::kalmd keeps MATLAB®'s convention.
+ * - A covariance per step for Q on a continuous plant would have to be redone at each rate, and has
+ *   the wrong shape: what w adds to the state over a period is a full NX × NX covariance, since the
+ *   dynamics correlate the states within it (a double integrator's position takes Ts³/3 of the
+ *   velocity's noise), not an NW × NW one on the inputs of G. Q·Ts is only its first-order term.
+ *
+ * To give both per sample, use the discrete form: `discretize(plant, kTs)` for the model and
+ * @ref discretize_process_noise for Q are the two steps the continuous form takes. It also folds a
+ * delay and a disturbance's walk into the period's noise, which the two steps alone do not.
+ *
+ * Q and R differ by a time in their units, so their sizes do not compare, and nothing in the numbers
+ * tells a density from a variance: no design can check it. The result does not show it either. A
+ * wrong kind is a factor of Ts, 1000 at 1 kHz, and the filter's bandwidth moves with a root of Q/R, the
+ * fourth root on a double integrator: the filter comes out a few times faster or slower, which is
+ * still a plausible filter. Check the noise against the sensor:
+ * - At rest, the variance of a log of the readings is R's diagonal.
+ * - Running, the innovations y − ŷ of a filter with the right noise are white, with the covariance
+ *   S = CPCᵀ + HRHᵀ of its design (an InnovationRecord keeps the last one). A variance well above S
+ *   says Q or R was given too small, and one well below S too large.
  *
  * design::kalman, design::observer and design::mhe take the noise as the argument after the plant
  * (and Ts): `design::kalman(plant, kTs, KalmanNoise{.Q = Qc, .R = 0.01})`. design::state_feedback
@@ -184,14 +225,16 @@ template<typename M, NoiseField F>
  * (`InputDisturbance{.walk = q}`), not the noise's: the same KalmanNoise passes to a design with a
  * disturbance model or without one.
  *
- * Both are covariances, symmetric and positive semidefinite (GQGᵀ and HRHᵀ the DARE's weights),
+ * Both are symmetric and positive semidefinite (GQGᵀ and HRHᵀ the DARE's weights),
  * refused with DesignStatus::bad_weights otherwise. A singular @c R is a reading, or a combination of
  * readings, with no noise of its own: taken as long as the innovation covariance S = CPCᵀ + HRHᵀ the
  * gain inverts is not singular, refused with DesignStatus::singular when it is.
  *
- * @note Compare with MATLAB®'s kalmd, which converts a density with R/Ts: that assumes an
- *       integrate-and-dump sampler whose noise bandwidth tracks Ts. damp does not, and
- *       matlab::kalmd keeps that convention.
+ * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which takes both as densities and passes Rn/Ts
+ *       as the reading's variance. matlab::kalmd keeps that convention.
+ * @see "Stochastic Processes and Filtering Theory" (Jazwinski, 1970), ch. 7 (the continuous-discrete
+ *      filter)
+ * @see "Optimal State Estimation" (Simon, 2006), §8.1 (continuous and discrete white noise)
  *
  * @tparam NW Process-noise inputs (columns of G); NV Measurement-noise inputs (columns of H). A plant
  *            that declares none (`StateSpace<NX, NU, NY>`, NW = NV = 0) has noise on every state and
@@ -204,8 +247,8 @@ template<size_t NW, size_t NV, typename T = double>
 struct KalmanNoise {
     using option_kind = kind::KalmanNoise; ///< Its kind of design option
     // Left out, Q and R do not compile: detail::required_noise is their default member initializer.
-    Matrix<NW, NW, T> Q = detail::required_noise<Matrix<NW, NW, T>, detail::NoiseField::Q>(); ///< Q, the covariance of the process noise w on the NW inputs of G, NW × NW, positive semidefinite: a density on a continuous plant, a covariance per step on a discrete one (required)
-    Matrix<NV, NV, T> R = detail::required_noise<Matrix<NV, NV, T>, detail::NoiseField::R>(); ///< R, the covariance of the measurement noise v at each sample, NV × NV, positive semidefinite: each reading's variance on the diagonal, the cross-covariances between readings off it, usually 0; the same on either plant (required unless it has no entries)
+    Matrix<NW, NW, T> Q = detail::required_noise<Matrix<NW, NW, T>, detail::NoiseField::Q>(); ///< Q, the covariance of the process noise w on the NW inputs of G, NW × NW, positive semidefinite: on a continuous plant a density in (units of w)²·s that the design integrates over Ts, never multiplied by Ts (from a one-sided density N in units/√Hz, N²/2); on a discrete plant the covariance added per step (required)
+    Matrix<NV, NV, T> R = detail::required_noise<Matrix<NV, NV, T>, detail::NoiseField::R>(); ///< R, the covariance of the measurement noise v at each sample, NV × NV, positive semidefinite: each reading's variance σ² in (units of y)² on the diagonal, not a density and never divided by Ts, the cross-covariances between readings off it, usually 0; the same on either plant (required unless it has no entries)
 
     /** @brief The noise in another scalar. */
     template<typename U>
@@ -1121,7 +1164,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * @endcode
  *
  * @param sys The discrete plant (Ts > 0), a StateSpace or a linearization that carries its operating point; G and H carry the noise.
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, NW × NW, not a density on this form; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P and the status.
  *
@@ -1204,20 +1247,25 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief The steady-state Kalman filter for a continuous plant sampled at Ts, its process noise a
- *        density discretized with the plant (ZOH, Van Loan).
+ * @brief The steady-state Kalman filter for a continuous plant sampled at Ts, the continuous-discrete
+ *        design: its process noise a density discretized with the plant (ZOH, Van Loan), each
+ *        reading's noise a variance.
  *
- * The sampled-data Kalman design: the plant is discretized by ZOH at @p Ts and the process-noise
+ * The continuous-discrete (sampled-data) Kalman design: the plant is discretized by ZOH at @p Ts and the process-noise
  * density by @ref discretize_process_noise (Van Loan), then the discrete filter is designed as
  * kalman(sys, noise) designs it. The result is the discrete model and its noise: its @c sys has
  * Ts = Ts and G = I (Q_d is a full NX × NX covariance, so the process noise has NX inputs), its
  * Q is Q_d and its R is noise.R. It deploys as any other KalmanResult.
  *
- * noise.Q is a density, as the weights of state_feedback(sys, Ts, w) are a cost integral, so the
- * same number means the same at any rate. noise.R is the covariance of each sample's readings and
- * is used as it is: log the sensor at rest and take the variance, or give the datasheet's noise
- * density to @ref reading_variance (σ² = ASD²·B, B the noise bandwidth of the configured sensor
- * filter). MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler; damp does not.
+ * The two fields of noise are not the same kind of number on this form, and KalmanNoise gives the
+ * reasons. noise.Q is a density, since the plant integrates the process noise between readings, as
+ * the weights of state_feedback(sys, Ts, w) are a cost integral: the same number means the same at
+ * any rate, and the caller never multiplies it by Ts. noise.R is the covariance of each sample's
+ * readings, since a reading is taken at an instant with the variance its sensor gives it at any
+ * rate, and is used as it is: log the sensor at rest and take the variance, or give the datasheet's
+ * noise density to @ref reading_variance (σ² = ASD²·B, B the noise bandwidth of the configured
+ * sensor filter). MATLAB®'s kalmd R/Ts assumes an integrate-and-dump sampler, a reading averaged
+ * over one period; damp does not.
  *
  * The options are those of kalman(sys, noise, opts…) and mean the same, with the delays on this
  * form only. Errors past the discretization are the discrete form's.
@@ -1230,7 +1278,7 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *
  * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point: its A, B, C, D, G and H.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process-noise density on the NW inputs of G, R the covariance of each sample's readings on the NV inputs of H with no Ts scaling; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process-noise density on the NW inputs of G, a density never multiplied by Ts; R the covariance of each sample's readings on the NV inputs of H, a variance per reading, not a density, with no Ts scaling; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P and the status.
  *
@@ -1274,6 +1322,8 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *
  * @note Compare with MATLAB®'s kalmd(sys, Qn, Rn, Ts), which passes Rn/Ts as the
  *       measurement variance; matlab::kalmd keeps that convention and forwards here.
+ * @see "Stochastic Processes and Filtering Theory" (Jazwinski, 1970), ch. 7 (the continuous-discrete
+ *      filter)
  * @see "Optimal State Estimation" (Simon, 2006), §8.1 (continuous and discrete white noise)
  */
 template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>

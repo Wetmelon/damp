@@ -14,10 +14,10 @@ Canonical references: Solà (ESKF, 2017); Groves, *Principles of GNSS, Inertial,
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`0.01`$ s | IMU period (100 Hz) |
 | Frame | `kFrame` | ENU | East–North–Up local level |
-| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density |
-| $`\sigma_a`$ | `kAccelDensity` | $`0.03`$ m/s²/√Hz | Accel noise density |
-| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias RW density |
-| $`\sigma_{ba}`$ | `kAccelBiasWalk` | $`10^{-3}`$ m/s^{5/2} (≡ m/s³/√Hz) | Accel bias RW density |
+| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density, one-sided as a datasheet gives it: an intensity $`q_g = \sigma_g^2/2`$ |
+| $`\sigma_a`$ | `kAccelDensity` | $`0.03`$ m/s²/√Hz | Accel noise density, one-sided: an intensity $`q_a = \sigma_a^2/2`$ |
+| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s^{3/2} | Gyro bias random-walk coefficient: the bias drifts $`\sigma_{bg}\sqrt{t}`$ in $`t`$ seconds |
+| $`\sigma_{ba}`$ | `kAccelBiasWalk` | $`10^{-3}`$ m/s^{5/2} (≡ m/s³/√Hz) | Accel bias random-walk coefficient |
 | $`\sigma_p`$ | `kPositionStd` | $`1.0`$ m | A GPS fix, 1σ per axis |
 | $`\sigma_\psi`$ | `kHeadingStd` | $`0.02`$ rad | A dual-antenna heading along body x, 1σ (about 1°) |
 
@@ -155,8 +155,12 @@ Process noise input matrix $`G = I`$: the design's density $`Q_c`$ is on $`\delt
 `design::ins_eskf` holds the IMU's densities on $`\delta\dot x`$, none on position:
 
 ```math
-Q_c = \operatorname{diag}\bigl(\sigma_g^2 I_3,\; \sigma_a^2 I_3,\; 0,\; \sigma_{bg}^2 I_3,\; \sigma_{ba}^2 I_3\bigr)
+Q_c = \operatorname{diag}\bigl(q_g I_3,\; q_a I_3,\; 0,\; \sigma_{bg}^2 I_3,\; \sigma_{ba}^2 I_3\bigr)
+,\qquad
+q_g = \frac{\sigma_g^2}{2},\quad q_a = \frac{\sigma_a^2}{2}
 ```
+
+$`\sigma_g`$ and $`\sigma_a`$ are one-sided amplitude densities, the numbers a datasheet gives and `damp::reading_variance` takes: over a noise bandwidth $`B`$ each gives a variance $`\sigma^2 B`$, so the intensity of its white noise, the variance its integral gains per second, is $`\sigma^2/2`$. The bias walks are random-walk coefficients, so their intensities are the squares.
 
 Each `predict(imu, dt)` integrates it over that step's $`\Delta t`$ through the step's $`F`$, by the trapezoidal rule:
 
@@ -170,7 +174,7 @@ Level and at rest, from $`P = 0`$, that adds per axis:
 \begin{aligned}
 Q_{\theta\theta}
 &=
-\sigma_g^2\,\Delta t + \sigma_{bg}^2\frac{\Delta t^3}{2}
+q_g\,\Delta t + \sigma_{bg}^2\frac{\Delta t^3}{2}
 \\
 Q_{\theta,b_g}
 &=
@@ -182,7 +186,7 @@ Q_{b_g b_g}
 \\
 Q_{vv}
 &=
-\sigma_a^2\,\Delta t + \sigma_{ba}^2\frac{\Delta t^3}{2}
+q_a\,\Delta t + \sigma_{ba}^2\frac{\Delta t^3}{2}
 \\
 Q_{v,b_a}
 &=
@@ -194,11 +198,11 @@ Q_{b_a b_a}
 \\
 Q_{pp}
 &=
-\sigma_a^2\frac{\Delta t^3}{2}
+q_a\frac{\Delta t^3}{2}
 \\
 Q_{pv}
 &=
-\sigma_a^2\frac{\Delta t^2}{2}
+q_a\frac{\Delta t^2}{2}
 \end{aligned}
 ```
 
@@ -266,7 +270,7 @@ a_n(t) =
 a_m = R(q)^\top \bigl(a_n - g_n\bigr) + b_a + n_a
 ```
 
-with $`b_g = (0.003, -0.002, 0.005)`$ rad/s and $`b_a = (0.05, 0, 0)`$ m/s², within the design's priors, and $`n_g`$, $`n_a`$ of $`\sigma_g/\sqrt{\Delta t}`$ and $`\sigma_a/\sqrt{\Delta t}`$ per sample. Every 50 samples (2 Hz) a GPS fix reads the true position with noise of $`\sigma_p`$ per axis, and the dual antenna the true heading with noise of $`\sigma_\psi`$ (a fixed seed, so the run repeats).
+with $`b_g = (0.003, -0.002, 0.005)`$ rad/s and $`b_a = (0.05, 0, 0)`$ m/s², within the design's priors, and $`n_g`$, $`n_a`$ of $`\sigma_g/\sqrt{2\Delta t}`$ and $`\sigma_a/\sqrt{2\Delta t}`$ per sample, each density over the band a sample holds, $`1/(2\Delta t)`$. Every 50 samples (2 Hz) a GPS fix reads the true position with noise of $`\sigma_p`$ per axis, and the dual antenna the true heading with noise of $`\sigma_\psi`$ (a fixed seed, so the run repeats).
 
 Beside the navigator the same IMU is mechanized open loop, with no fixes (`mechanize_step`): the biases integrate into position, $`\tfrac12 |b_a|\,t^2 = 90`$ m in the minute from the accelerometer's alone, and far more from the tilt the gyro's bias builds, $`g\,|b_g|\,t^3/6`$.
 
@@ -285,9 +289,9 @@ Over the last 30 s, with the navigator settled:
 The accelerometer's bias is not checked: with position fixes alone, a horizontal accelerometer bias looks like a tilt, $`g\,\delta\theta`$, and the two separate only as the vehicle turns, slowly. The navigator estimates their sum, which is what the position needs.
 
 ```text
-Over the last 30 s: position error 0.94 m rms, 1.77 m at most (the GPS fixes': 1.65 m rms); heading error 0.0133 rad at most
-Gyro bias: true (0.0030, -0.0020, 0.0050), estimated (0.0037, -0.0024, 0.0052) rad/s, error 0.0008 (the navigator's 1σ: 0.0011)
-The IMU alone, mechanized open loop: 1243 m from the truth at most
+Over the last 30 s: position error 0.89 m rms, 1.66 m at most (the GPS fixes': 1.65 m rms); heading error 0.0113 rad at most
+Gyro bias: true (0.0030, -0.0020, 0.0050), estimated (0.0035, -0.0022, 0.0052) rad/s, error 0.0006 (the navigator's 1σ: 0.0009)
+The IMU alone, mechanized open loop: 1196 m from the truth at most
 ```
 
 Host plot: `plots/estimation/ins_navigator_3d.html` (Play): the truth (green), the IMU alone (orange, off the scene), the navigator (cyan), the vehicle's body axes.

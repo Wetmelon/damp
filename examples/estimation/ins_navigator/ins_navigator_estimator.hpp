@@ -28,8 +28,8 @@ namespace damp::examples_ins_navigator {
 // Nameplate
 inline constexpr double   kTs = 0.01;             // 100 Hz IMU [s]
 inline constexpr NavFrame kFrame = NavFrame::ENU; // the local level: east, north, up
-inline constexpr double   kGyroDensity = 0.003;   // gyro white noise [rad/s/√Hz] (angle random walk)
-inline constexpr double   kAccelDensity = 0.03;   // accelerometer white noise [m/s²/√Hz] (velocity random walk)
+inline constexpr double   kGyroDensity = 0.003;   // gyro white noise, one-sided as a datasheet gives it [rad/s/√Hz]
+inline constexpr double   kAccelDensity = 0.03;   // accelerometer white noise, one-sided [m/s²/√Hz]
 inline constexpr double   kGyroBiasWalk = 1e-4;   // gyro bias random walk [rad/s/√s]
 inline constexpr double   kAccelBiasWalk = 1e-3;  // accelerometer bias random walk [m/s²/√s]
 inline constexpr double   kPositionStd = 1.0;     // a GPS fix, 1σ per axis [m]
