@@ -73,8 +73,8 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
         constexpr auto r = design::ins_eskf({.gyro_density = 0.01, .accel_density = 0.1, .gyro_bias_walk = 0.001, .accel_bias_walk = 0.01, .position_std = 2.0});
         static_assert(r.success);
         CHECK(r.success);
-        CHECK(r.Qc(ins_err::dtheta, ins_err::dtheta) == doctest::Approx(0.01 * 0.01));
-        CHECK(r.Qc(ins_err::dv, ins_err::dv) == doctest::Approx(0.1 * 0.1));
+        CHECK(r.Qc(ins_err::dtheta, ins_err::dtheta) == doctest::Approx(0.01 * 0.01 / 2.0)); // one-sided amplitude densities: half the square
+        CHECK(r.Qc(ins_err::dv, ins_err::dv) == doctest::Approx(0.1 * 0.1 / 2.0));
         CHECK(r.Qc(ins_err::dbg, ins_err::dbg) == doctest::Approx(0.001 * 0.001));
         CHECK(r.Qc(ins_err::dba, ins_err::dba) == doctest::Approx(0.01 * 0.01));
         CHECK(r.Qc(ins_err::dp, ins_err::dp) == 0.0); // position's noise comes through δṗ = δv
@@ -91,19 +91,20 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
     }
 
     TEST_CASE("one predict integrates the design's density through the transition: position's noise from the accelerometer's") {
-        //! From P = 0 over dt, level and at rest: Q_vv = σ_a² dt, Q_pv = σ_a² dt²/2 (exact), Q_pp = σ_a² dt³/2
+        //! From P = 0 over dt, level and at rest: Q_vv = q_a dt, Q_pv = q_a dt²/2 (exact), Q_pp = q_a dt³/2, q_a = σ_a²/2
         //! (the trapezoid; dt³/3 exactly), and the bias walks reach v and θ through R and −I.
         const double dt = 0.1;
         const double sa = 0.1;
         const double sba = 0.2;
+        const double qa = sa * sa / 2.0; // the intensity of a one-sided amplitude density
         const auto   r = design::ins_eskf({.accel_density = sa, .accel_bias_walk = sba, .initial_attitude_std = 0.0, .initial_velocity_std = 0.0, .initial_position_std = 0.0, .initial_gyro_bias_std = 0.0, .initial_accel_bias_std = 0.0});
         REQUIRE(r.success);
         ErrorStateKalmanFilter<kInsErrorDim, double> eskf{r};
         eskf.predict(ins_error_jacobian(Quaternion<double>::identity(), Vec3<double>{}, Vec3<double>{}, dt), dt);
         const auto& P = eskf.covariance();
-        CHECK(P(ins_err::dv, ins_err::dv) == doctest::Approx((sa * sa * dt) + (sba * sba * dt * dt * dt / 2.0)).epsilon(1e-12));
-        CHECK(P(ins_err::dp, ins_err::dv) == doctest::Approx(sa * sa * dt * dt / 2.0).epsilon(1e-12));
-        CHECK(P(ins_err::dp, ins_err::dp) == doctest::Approx(sa * sa * dt * dt * dt / 2.0).epsilon(1e-12));
+        CHECK(P(ins_err::dv, ins_err::dv) == doctest::Approx((qa * dt) + (sba * sba * dt * dt * dt / 2.0)).epsilon(1e-12));
+        CHECK(P(ins_err::dp, ins_err::dv) == doctest::Approx(qa * dt * dt / 2.0).epsilon(1e-12));
+        CHECK(P(ins_err::dp, ins_err::dp) == doctest::Approx(qa * dt * dt * dt / 2.0).epsilon(1e-12));
         CHECK(P(ins_err::dv, ins_err::dba) == doctest::Approx(-sba * sba * dt * dt / 2.0).epsilon(1e-12)); // −R(q) σ_ba² dt²/2, R = I
     }
 

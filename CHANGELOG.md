@@ -28,6 +28,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `OFLQG` and `OFMPC` are gone: an LQG or an MPC with a disturbance model deploys as `LQG law{res}` or `MPC law{res}` (or `Law<kRes, T>`), and `LQG` takes a design with a disturbance model ([#271](https://github.com/Wetmelon/damp/issues/271)).
 - Breaking: `design::steady_state_target` is the designs' detail: a law's target is its design's `res.target`, which `SteadyStateTarget target{res.target}` runs, beside a filter of your own if you compose one ([#272](https://github.com/Wetmelon/damp/issues/272)).
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
+- Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
 
 ## [0.4.1] — 2026-12-04
 

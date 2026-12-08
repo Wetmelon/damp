@@ -26,7 +26,7 @@ namespace damp::examples_eskf {
 
 // Nameplate
 inline constexpr double kTs = 0.01;                 // 100 Hz IMU [s]
-inline constexpr double kGyroDensity = 0.003;       // gyro white noise [rad/s/√Hz] (angle random walk)
+inline constexpr double kGyroDensity = 0.003;       // gyro white noise, one-sided as a datasheet gives it [rad/s/√Hz]
 inline constexpr double kGyroBiasWalk = 1e-4;       // gyro bias random walk [rad/s/√s]
 inline constexpr double kAccelStd = 0.3;            // accelerometer, 1σ of one reading [m/s²]
 inline constexpr double kMagStd = 3.0;              // magnetometer, 1σ of one reading [µT]

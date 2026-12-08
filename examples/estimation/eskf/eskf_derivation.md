@@ -13,8 +13,8 @@ Canonical reference: Solà et al., *Quaternion kinematics for the error-state Ka
 | Symbol | Code | Value | Meaning |
 | ------ | ---- | ----- | ------- |
 | $`\Delta t`$ | `kTs` | $`0.01`$ s | IMU period (100 Hz) |
-| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density (angle random walk) |
-| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s/√s | Gyro bias random-walk density |
+| $`\sigma_g`$ | `kGyroDensity` | $`0.003`$ rad/s/√Hz | Gyro noise density, one-sided as a datasheet gives it: an intensity $`q_g = \sigma_g^2/2`$, an angle random walk of $`\sigma_g/\sqrt2`$ |
+| $`\sigma_{bg}`$ | `kGyroBiasWalk` | $`10^{-4}`$ rad/s/√s | Gyro bias random-walk coefficient: the bias drifts $`\sigma_{bg}\sqrt{t}`$ in $`t`$ seconds |
 | $`\sigma_a`$ | `kAccelStd` | $`0.3`$ m/s² | Accelerometer noise of one reading, 1σ (a $`0.03`$ m/s²/√Hz density over a 100 Hz noise bandwidth) |
 | $`\sigma_m`$ | `kMagStd` | $`3`$ µT | Magnetometer noise of one reading, 1σ |
 | $`\sigma_{\theta,0}`$ | `kInitialAttitudeStd` | $`0.5`$ rad | The attitude at power-up, unknown to about 30° |
@@ -123,8 +123,12 @@ b_g \leftarrow b_g + \delta b_g,
 The design holds the gyro's densities on $`\delta\dot x`$ (`design::detail::attitude_bias_density` in `eskf.hpp`):
 
 ```math
-Q_c = \operatorname{diag}\bigl(\sigma_g^2 I_3,\; \sigma_{bg}^2 I_3\bigr)
+Q_c = \operatorname{diag}\bigl(q_g I_3,\; \sigma_{bg}^2 I_3\bigr)
+,\qquad
+q_g = \frac{\sigma_g^2}{2}
 ```
+
+The two numbers are not the same kind. $`\sigma_g`$ is a one-sided amplitude density, the number a datasheet gives and `damp::reading_variance` takes: over a noise bandwidth $`B`$ it gives a variance $`\sigma_g^2 B`$, so the intensity of the white noise, the variance its integral gains per second, is $`\sigma_g^2/2`$. $`\sigma_{bg}`$ is a random walk's coefficient, so its intensity is $`\sigma_{bg}^2`$.
 
 Each predict integrates it over its own $`\Delta t`$ through the step's transition $`F`$, by the trapezoidal rule (as the EKF and UKF do with theirs):
 
@@ -138,7 +142,7 @@ From $`P = 0`$ that adds, per axis,
 \begin{aligned}
 Q_{\theta\theta}
 &=
-\sigma_g^2\,\Delta t
+q_g\,\Delta t
 + \sigma_{bg}^2\,\frac{\Delta t^3}{2}
 \\
 Q_{\theta b}
@@ -243,7 +247,7 @@ a_m = -R(q)^\top g_n + n_a,
 m_m = R(q)^\top m_n + n_m
 ```
 
-with a constant turn-on bias $`b_g = (0.02, -0.03, 0.05)`$ rad/s, within the design's 1σ, and white noise at the design's numbers: $`n_g`$ of $`\sigma_g/\sqrt{\Delta t} = 0.03`$ rad/s per sample, $`n_a`$ of $`\sigma_a`$, $`n_m`$ of $`\sigma_m`$ (a fixed seed, so the run repeats).
+with a constant turn-on bias $`b_g = (0.02, -0.03, 0.05)`$ rad/s, within the design's 1σ, and white noise at the design's numbers: $`n_g`$ of $`\sigma_g/\sqrt{2\Delta t} = 0.021`$ rad/s per sample (the density over the 50 Hz a sample at 100 Hz holds), $`n_a`$ of $`\sigma_a`$, $`n_m`$ of $`\sigma_m`$ (a fixed seed, so the run repeats).
 
 The gyro integrated alone, from the true start, shows why the filter exists: the bias turns it away from the truth by up to $`|b_g|\,t`$, 1.8 rad in 30 s, less what the turns cancel.
 
@@ -253,21 +257,21 @@ What the design promises, per reading and at steady state:
 
 - One reading's angle: the accelerometer gives the tilt to $`\sigma_a/g \approx 0.031`$ rad, the field's 20 µT north gives the yaw to $`\sigma_m/20 = 0.15`$ rad.
 - The prior's 1σ (0.5 rad) is far above both, so the first readings take out most of the 0.64 rad start, within 0.2 s.
-- At steady state an angle that walks by $`\sigma_g^2\Delta t`$ a step, under readings of it with variance $`\sigma_r^2`$, settles at a variance $`P \approx \sigma_g\,\sigma_r\sqrt{\Delta t}`$, with a time constant $`\sigma_r\sqrt{\Delta t}/\sigma_g`$: a 1σ of about 0.003 rad and 1 s on each tilt axis, 0.007 rad and 5 s on yaw, 0.008 rad for the three together. The filter's own covariance, which carries the bias's share too, reads 0.009 rad.
+- At steady state an angle that walks by $`q_g\Delta t`$ a step, under readings of it with variance $`\sigma_r^2`$, settles at a variance $`P \approx \sqrt{q_g}\,\sigma_r\sqrt{\Delta t}`$, with a time constant $`\sigma_r\sqrt{\Delta t}/\sqrt{q_g}`$: a 1σ of about 0.0026 rad and 1.5 s on each tilt axis, 0.006 rad and 7 s on yaw, 0.007 rad for the three together. The filter's own covariance, which carries the bias's share too, reads 0.008 rad.
 
 Until the filter has learned the bias, the yaw carries it, and the magnetometer corrects that over seconds. So the SIL fails when:
 
 | Check | Band | Why |
 | ----- | ---- | --- |
 | The attitude error from 1 s on, through the turns | 0.15 rad | The start taken out; the yaw holds the unlearned bias for a few seconds |
-| The attitude error over the last 10 s, at rest | 0.04 rad | About 4σ of the filter's 0.009 rad, the largest of 1000 ticks |
-| The gyro bias estimate at the end | 0.005 rad/s | About 4σ of the filter's 0.0012 rad/s, a tenth of the bias |
+| The attitude error over the last 10 s, at rest | 0.04 rad | About 5σ of the filter's 0.008 rad, the largest of 1000 ticks |
+| The gyro bias estimate at the end | 0.005 rad/s | About 5σ of the filter's 0.0010 rad/s, a tenth of the bias |
 | The gyro alone's drift | at least half of $`\lvert b_g\rvert\,t`$ | The scenario's bias has to test the filter |
 
 ```text
-Attitude error: 0.638 rad at the start, 0.0365 at most from 1 s on, 0.0173 at most over the last 10 s at rest (the filter's 1σ: 0.0090)
-Gyro bias: true (0.0200, -0.0300, 0.0500), estimated (0.0204, -0.0302, 0.0505) rad/s, error 0.0007 (filter's 1σ 0.0012)
-The gyro integrated alone drifts 1.544 rad in 30 s (|b_g|·t = 1.849 rad)
+Attitude error: 0.638 rad at the start, 0.0369 at most from 1 s on, 0.0158 at most over the last 10 s at rest (the filter's 1σ: 0.0080)
+Gyro bias: true (0.0200, -0.0300, 0.0500), estimated (0.0203, -0.0301, 0.0504) rad/s, error 0.0005 (filter's 1σ 0.0010)
+The gyro integrated alone drifts 1.538 rad in 30 s (|b_g|·t = 1.849 rad)
 ```
 
 Host plot: `plots/estimation/eskf_3d.html` (Play): world axes, the true body (solid), the filter from its wrong start (dashed), the gyro alone (dotted).
