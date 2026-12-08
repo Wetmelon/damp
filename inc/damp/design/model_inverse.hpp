@@ -38,6 +38,7 @@
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
@@ -197,6 +198,17 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto state_feedforward(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {
     return detail::feedforward_with<detail::Domain::sampled>(plant, Ts, detail::option<kind::InputDelay>(detail::NoDelay{}, opts...), opts...);
+}
+
+/** @brief Refuses design::state_feedforward on a linearization as the plant, either form: not taken yet (#336). Does not compile. */
+template<LinearizedModel P, typename... Args>
+constexpr auto state_feedforward(const P& plant, const Args&... args) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::state_feedforward does not take a linearization as its plant yet (#336). Design it on lin.to_state_space(): its x* and u* are then deviations from lin.operating_point, "
+        "the point added where they are wanted absolute."
+    );
+    return decltype(state_feedforward(plant.to_state_space(), args...)){}; // the message says why: nothing further
 }
 
 // ---- Output reference → state and input -------------------------------------------------
@@ -882,6 +894,17 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
 template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
 [[nodiscard]] constexpr auto output_inverse(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Opts&... opts) {
     return detail::inverse_with<NP, detail::Domain::sampled>(plant, Ts, detail::option<kind::InputDelay>(detail::NoDelay{}, opts...), opts...);
+}
+
+/** @brief Refuses design::output_inverse<NP> on a linearization as the plant, either form: not taken yet (#336). Does not compile. */
+template<size_t NP, LinearizedModel P, typename... Args>
+constexpr auto output_inverse(const P& plant, const Args&... args) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::output_inverse does not take a linearization as its plant yet (#336). Design it on lin.to_state_space(): its references y* are then less lin.operating_point's y, "
+        "and its x* and u* deviations from the point, the point added where they are wanted absolute."
+    );
+    return decltype(output_inverse<NP>(plant.to_state_space(), args...)){}; // the message says why: nothing further
 }
 
 } // namespace design
