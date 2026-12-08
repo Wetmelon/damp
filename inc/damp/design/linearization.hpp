@@ -238,6 +238,30 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename F, typename H>
     return set_status(out, finite_result ? DesignStatus::ok : DesignStatus::bad_weights);
 }
 
+/**
+ * @brief The compile-time check that none of @p Args is a point's x or u given after the model:
+ *        the point is an OperatingPoint option
+ * @return None is: false refuses, and the call's options go unchecked (one error per misuse)
+ */
+template<typename... Args>
+consteval bool point_as_option() {
+    constexpr bool kOption = !(MatrixLike<damp::remove_cvref_t<Args>> || ...); // a ColVec, as linearize took x and u before the OperatingPoint option
+    static_assert(kOption, "The point is an option: design::linearize(f, h, OperatingPoint{.x = x0, .u = u0}), not x0 and u0 after the model.");
+    return kOption;
+}
+
+/**
+ * @brief The compile-time check that the point's .y, which linearize does not read, has the
+ *        model's NY outputs where it is given, as design::trim and the designs about a point check it
+ * @return It has: false refuses
+ */
+template<typename Point, size_t NY>
+consteval bool point_outputs_fit() {
+    constexpr bool kFits = Point::outputs == 0 || Point::outputs == NY;
+    static_assert(kFits, "The OperatingPoint's .y has another size than the model's y = h(x, u). linearize does not read it (the result's point holds h(x, u)): leave it out.");
+    return kFits;
+}
+
 /** @brief linearize(f, h, opts...) once its options are checked: the sizes, then the Jacobians (or, refused at compile time, nothing more). */
 template<bool kStateOutput, typename F, typename H, typename... Opts>
 [[nodiscard]] constexpr auto linearize_checked(const F& dynamics, const H& output, const Opts&... opts) {
@@ -261,9 +285,18 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
             return LinearizationResult<NX, NU, 1, T>{}; // refused at compile time above
         } else if constexpr (kStateOutput) {
             static_cast<void>(output);
-            return linearized<NX, NU, NX, T>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
+            if constexpr (!point_outputs_fit<Point, NX>()) {
+                return LinearizationResult<NX, NU, NX, T>{}; // refused at compile time
+            } else {
+                return linearized<NX, NU, NX, T>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
+            }
         } else {
-            return linearized<NX, NU, measurement_outputs<H, NX, NU, T>(), T>(dynamics, output, x, u, epsilon);
+            constexpr size_t NY = measurement_outputs<H, NX, NU, T>();
+            if constexpr (!point_outputs_fit<Point, NY>()) {
+                return LinearizationResult<NX, NU, NY, T>{}; // refused at compile time
+            } else {
+                return linearized<NX, NU, NY, T>(dynamics, output, x, u, epsilon);
+            }
         }
     }
 }
@@ -284,7 +317,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *
  * The point is an OperatingPoint option, whose .x and .u are where the model is linearized; a
  * field left out is zero, and without one the model is linearized at the origin. The result's
- * point holds y = h(x, u) there, so a .y given is not read. The sizes come from the point where it
+ * point holds y = h(x, u) there, so a .y given is not read (one of another size than h's does not compile). The sizes come from the point where it
  * gives them, else from the model's parameter types: a plain function, or a struct or lambda with
  * one non-template operator()(x, u) const, gives NX and NU, and so does the point of a generic one,
  * whose call names neither (without a point it does not compile). NY is the rows of what h
@@ -310,8 +343,12 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)
 [[nodiscard]] constexpr auto linearize(const F& dynamics, const H& output, const Opts&... opts) {
-    detail::linearize_options::check<Opts...>();
-    return detail::linearize_checked<false>(dynamics, output, opts...);
+    if constexpr (!detail::point_as_option<H, Opts...>()) {
+        return LinearizationResult<1, 1, 1>{}; // refused at compile time
+    } else {
+        detail::linearize_options::check<Opts...>();
+        return detail::linearize_checked<false>(dynamics, output, opts...);
+    }
 }
 
 /**
