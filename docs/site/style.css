@@ -14,6 +14,11 @@ code{overflow-wrap:anywhere}
 p code,li code,td code,summary code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:13.5px}
 pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--rule);border-radius:6px;padding:14px 16px;margin:0;overflow-x:auto}
 pre code{background:none;padding:0;overflow-wrap:normal}
+.code{position:relative}
+.code>.wrapbtn{position:absolute;top:6px;right:6px;font:500 12px Inter,sans-serif;padding:3px 8px;border:1px solid var(--rule);border-radius:5px;background:var(--bg);color:var(--mute);cursor:pointer;opacity:0;transition:opacity .15s}
+.code:hover>.wrapbtn,.code>.wrapbtn:focus-visible{opacity:1}
+.wrap pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(hover:none){.code>.wrapbtn{opacity:1}}
 .tk-k{color:var(--tk-k)}.tk-c,.tk-p{color:var(--tk-c)}.tk-t{color:var(--tk-t)}.tk-f{color:var(--tk-f)}.tk-v{color:var(--tk-v)}.tk-K{color:var(--tk-K)}.tk-s{color:var(--tk-s)}.tk-n{color:var(--tk-n)}.tk-m{color:var(--tk-m)}
 
 /* The top bar */
@@ -68,9 +73,13 @@ h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 4px}
 .links a{border:1px solid var(--rule);border-radius:6px;padding:8px 14px;text-decoration:none;font-weight:500;font-size:15px;background:var(--bg)}
 .links a:hover{border-color:var(--red)}
-.optcat{margin:6px 0;line-height:2.1}
-.optcat>a:first-child{text-decoration:none;margin-right:10px}
-.optcat code{margin-right:2px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:16px}
+.cards a{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;background:var(--bg)}
+.cards a:hover{border-color:var(--red)}
+.cards b{font:600 16px/1.3 Inter,sans-serif}
+.cards span{font-size:14px;line-height:1.45;color:var(--mute)}
+.cards small{margin-top:auto;padding-top:4px;font-size:12.5px;color:var(--mute)}
+.catnote{color:var(--mute);margin:-4px 0 12px}
 
 /* Syntax: a line per form, each linked to its entry under Description */
 .syn{display:grid;grid-template-columns:max-content minmax(0,1fr);background:var(--code-bg);border:1px solid var(--rule);border-radius:6px;overflow:hidden}

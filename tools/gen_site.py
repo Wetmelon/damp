@@ -6,6 +6,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
 
     docs/site/build/index.html             the front page: README.md's own words, then a line per category
     docs/site/build/designs.html           every design call, by category
+    docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
     docs/site/build/options.html           every option type, by category
     docs/site/build/design.<name>.html     one per design call: option_table's designs and FAMILIES
     docs/site/build/option.<Type>.html     one per option type those designs take
@@ -96,6 +97,25 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
         ("Experiments", ["LimitCycle", "Timeout"]),
         ("Encoders", ["InterpolatePosition"]),
     ],
+}
+# What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
+CATEGORY_NOTES = {
+    "State feedback and MPC": "LQ laws and model-predictive control, with the steady-state targets and model inverses they track through.",
+    "State estimation": "Kalman filters, observers, moving-horizon estimation, and extended-state and disturbance observers.",
+    "Single-loop control": "PID and PR, lead-lag, sliding mode, ADRC, the Smith predictor, and repetitive and extremum-seeking control.",
+    "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, and the relay test.",
+    "Linearization and trim": "A nonlinear model's Jacobians at a point, and the point where it rests.",
+    "Signals and sensors": "A phase-locked loop and an encoder's position and velocity.",
+    "Limits": "Bounds on inputs and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
+    "Reference and handover": "How a law holds r (integral action, tracked outputs, setpoint weights) and takes over without a bump.",
+    "Disturbances": "The disturbance a law's filter estimates, or one it is given measured.",
+    "Filters": "How an estimator's gain is set, where it starts, and what it does with its innovation and its arrival cost.",
+    "Delays": "An input or a reading that arrives late, modelled in the design.",
+    "MPC": "The terminal cost and set, and the QP's iteration cap.",
+    "PID and PR": "The derivative filter, anti-windup, and a resonant controller's harmonics.",
+    "Operating point and trim": "The point a model is linearized or trimmed about, the Jacobian's step, and what a trim holds.",
+    "Experiments": "The relay test's limit cycle and its timeout.",
+    "Encoders": "The encoder tracker's position interpolation.",
 }
 SECTION_TITLES = {"design": "Designs", "option": "Options"}
 SECTION_HOME = {"design": "designs.html", "option": "options.html"}
@@ -585,7 +605,7 @@ def md_inline(s: str) -> str:
 
     def link(m: re.Match[str]) -> str:
         href = m.group(2)
-        return f'<a href="{href if "://" in href else f"{GITHUB}/blob/main/{href}"}">{m.group(1)}</a>'
+        return f'<a href="{doc_href(href, "README.md")}">{m.group(1)}</a>'
 
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, out)
 
@@ -959,31 +979,116 @@ def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
     return f'<div class="scroll"><table class="stack {cls}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
 
-DOCS = [  # The front page's links: the Markdown docs, which are not part of the site, on GitHub.
-    ("Guide", "docs/guide.md"), ("Examples", "examples/README.md"), ("Design calls", "docs/design_calls.md"),
-    ("Architecture", "docs/architecture.md"), ("CHANGELOG", "CHANGELOG.md"),
+DOCS = [  # The Markdown docs written as pages, (title, source, page); the first six are the front page's links row.
+    ("Guide", "docs/guide.md", "guide.html"),
+    ("Examples", "examples/README.md", "examples.html"),
+    ("Design calls", "docs/design_calls.md", "design-calls.html"),
+    ("Architecture", "docs/architecture.md", "architecture.html"),
+    ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
+    ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
+    ("Migrating to 0.4", "docs/migrating_0.4.md", "migrating-0.4.html"),
+    ("Known limitations", "docs/known_limitations.md", "known-limitations.html"),
+    ("Known issues", "docs/known_issues.md", "known-issues.html"),
 ]
+DOC_PAGES = {src: page for _, src, page in DOCS}
+LINKS_ROW = 6
+
+
+def doc_href(target: str, base: str = "") -> str:
+    """The href of a link in a doc at @p base (a path from the repo root) to @p target: a doc the site writes is its page, anything else in the repo is the file on GitHub."""
+    if "://" in target or target.startswith(("#", "mailto:")):
+        return target
+    path, _, anchor = target.partition("#")
+    resolved = (Path(base).parent / path).as_posix() if path else base
+    resolved = re.sub(r"(^|/)\./", r"\1", resolved)
+    while "/../" in "/" + resolved:
+        resolved = re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)
+    page = DOC_PAGES.get(resolved)
+    if page:
+        return page + (f"#{anchor}" if anchor else "")
+    return f"{GITHUB}/blob/main/{resolved}" + (f"#{anchor}" if anchor else "")
+
+
+def gh_slug(text: str, seen: dict[str, int]) -> str:
+    """GitHub's heading anchor: lower case, punctuation dropped, spaces to hyphens, a repeat numbered."""
+    base = re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+    n = seen.get(base, 0)
+    seen[base] = n + 1
+    return base if n == 0 else f"{base}-{n}"
+
+
+def doc_page(src: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """A Markdown doc as a page: its title (its first heading), its body, and its h2 headings for the contents list."""
+    from markdown_it import MarkdownIt  # pip install markdown-it-py: the docs pages only
+
+    md = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+    tokens = md.parse((ROOT / src).read_text(encoding="utf-8"))
+    title, toc, seen = "", [], {}
+    # A contents list ahead of the first h2, every link in it an anchor: the page's own list replaces it.
+    first_h2 = next((i for i, t in enumerate(tokens) if t.type == "heading_open" and t.tag == "h2"), len(tokens))
+    for i, t in enumerate(tokens[:first_h2]):
+        if t.type == "bullet_list_open" and t.level == 0:
+            end = next(j for j in range(i + 1, len(tokens)) if tokens[j].type == "bullet_list_close" and tokens[j].level == 0)
+            hrefs = [c.attrGet("href") or "" for tk in tokens[i:end] if tk.type == "inline" for c in tk.children or [] if c.type == "link_open"]
+            if hrefs and all(h.startswith("#") for h in hrefs):
+                del tokens[i:end + 1]
+            break
+    skip: set[int] = set()
+    for i, t in enumerate(tokens):
+        if t.type == "heading_open":
+            text = "".join(c.content for c in tokens[i + 1].children or [] if c.type in ("text", "code_inline"))
+            t.attrSet("id", gh_slug(text, seen))
+            if t.tag == "h1" and not title:
+                title = text
+                skip.update((i, i + 1, i + 2))
+            elif t.tag == "h2":
+                toc.append((t.attrGet("id"), text))
+        if t.type == "inline":
+            for c in t.children or []:
+                if c.type == "link_open":
+                    c.attrSet("href", doc_href(c.attrGet("href") or "", src))
+                elif c.type == "image":
+                    c.attrSet("src", doc_href(c.attrGet("src") or "", src))
+    keep = [t for i, t in enumerate(tokens) if i not in skip]
+
+    def fence(renderer, tokens_, idx, options, env):  # noqa: ARG001: markdown-it-py's render rule
+        t = tokens_[idx]
+        lang = t.info.strip().split(" ")[0].lower()
+        if lang == "math":
+            return f"<p>\\[{esc(t.content)}\\]</p>"
+        cls = " class=hl" if lang in ("", "cpp", "c++", "c", "hpp") else ""
+        return f"<pre><code{cls}>{esc(t.content.rstrip())}</code></pre>"
+
+    md.add_render_rule("fence", fence)
+    md.add_render_rule("code_block", fence)
+    html_ = md.renderer.render(keep, md.options, {})
+    html_ = re.sub(r"\$<code>(.*?)</code>\$", r"\\(\1\\)", html_)  # GitHub's inline math, $`…`$
+    html_ = html_.replace("<table>", '<div class="scroll"><table class="md">').replace("</table>", "</table></div>")
+    return title or src, html_, toc
+
+
 
 
 def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
     r = readme()
-    links = "".join(f'<a href="{GITHUB}/blob/main/{p}">{t}</a>' for t, p in DOCS) + f'<a href="{GITHUB}">Source on GitHub</a>'
+    links = "".join(f'<a href="{page}">{esc(t)}</a>' for t, _, page in DOCS[:LINKS_ROW])
     body = ['<h1 class="home">Damp</h1>', f'<p class="lede">{md_inline(r["tagline"])}</p>', f'<p class="intro">{md_inline(r["intro"])}</p>', f'<div class="links">{links}</div>']
     toc: list[tuple[str, str]] = []
-    sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From <a href="{GITHUB}/blob/main/README.md">README.md</a>.</p>'
+    sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From README.md.</p>'
     section("sample", r["title"], sample, toc, body)
-    ds = "".join(
-        f'<p class="optcat"><a href="designs.html#{slug(cat)}"><b>{esc(cat)}</b></a> ' + " ".join(f'<a href="design.{n}.html"><code>{esc(n)}</code></a>' for n in names) + "</p>"
-        for cat, names in CATEGORIES["design"]
-    )
-    section("designs", "Designs", ds, toc, body)
-    pages = {r_.findtext("name"): f"option.{r_.findtext('name')}.html" for _, r_ in option_recs}
-    os_ = "".join(
-        f'<p class="optcat"><a href="options.html#{slug(cat)}"><b>{esc(cat)}</b></a> ' + " ".join(f'<a href="{pages[n]}"><code>{esc(n)}</code></a>' for n in names) + "</p>"
-        for cat, names in CATEGORIES["option"]
-    )
-    section("options", "Options", os_, toc, body)
+    for kind, noun in (("design", "design"), ("option", "option")):
+        section(SECTION_TITLES[kind].lower(), SECTION_TITLES[kind], category_cards(kind, noun), toc, body)
     return "\n".join(body), toc
+
+
+def category_cards(kind: str, noun: str) -> str:
+    """The categories of @p kind as a grid of cards, each its name, its note and its count, a link to its section of the index page."""
+    cards = "".join(
+        f'<a href="{SECTION_HOME[kind]}#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
+        f'<small>{len(names)} {noun}{"s" if len(names) > 1 else ""}</small></a>'
+        for cat, names in CATEGORIES[kind]
+    )
+    return f'<div class="cards">{cards}</div>'
 
 
 def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]]]:
@@ -991,7 +1096,7 @@ def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]
     toc: list[tuple[str, str]] = []
     for cat, names in CATEGORIES["design"]:
         rows = [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names]
-        section(slug(cat), cat, table(["Design", "What it designs"], rows, "cat"), toc, body)
+        section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + table(["Design", "What it designs"], rows, "cat"), toc, body)
     return "\n".join(body), toc
 
 
@@ -1001,7 +1106,7 @@ def options_index(option_recs: list[tuple[str, ET.Element]], c: Corpus, lists: d
     by_name = {r.findtext("name"): (k, r) for k, r in option_recs}
     for cat, names in CATEGORIES["option"]:
         rows = [[f'<a href="option.{n}.html"><code>{esc(n)}</code></a>', brief(by_name[n][1], c), taken_by(by_name[n][0], lists)] for n in names]
-        section(slug(cat), cat, table(["Option", "What it is", "Taken by"], rows, "cat opts"), toc, body)
+        section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + table(["Option", "What it is", "Taken by"], rows, "cat opts"), toc, body)
     return "\n".join(body), toc
 
 
@@ -1050,6 +1155,9 @@ def main() -> int:
         write(file, r.findtext("name") or "", crumb_html("option", where[file]), option_page(r, k, c, lists, list(designs.values()), where[file]), "option")
     write("index.html", "", "", landing(designs, option_recs, c), "home")
     write("designs.html", "Designs", "", designs_index(designs), "design")
+    for _, src, page in DOCS:
+        title, body, toc = doc_page(src)
+        write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), "doc")
     write("options.html", "Options", "", options_index(option_recs, c, lists), "option")
     for f in ("style.css", "site.js"):
         shutil.copyfile(SITE / f, BUILD / f)

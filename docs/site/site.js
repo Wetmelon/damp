@@ -94,6 +94,30 @@
     setTheme(forced !== null ? forced : saved !== null ? saved : (root.dataset.theme || ""), false);
     for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t, true));
 
+    // --- Code blocks wrap their long lines, or scroll them: one choice for every block, kept -------
+    let wrap = true;
+    try { wrap = localStorage.getItem("damp-wrap") !== "0"; } catch (e) { }
+    const wraps = [];
+    const setWrap = on => {
+        wrap = on;
+        root.classList.toggle("wrap", on);
+        for (const b of wraps) { b.textContent = on ? "No wrap" : "Wrap"; b.setAttribute("aria-pressed", on); }
+        try { localStorage.setItem("damp-wrap", on ? "1" : "0"); } catch (e) { }
+    };
+    for (const pre of document.querySelectorAll("main pre")) {
+        const box = document.createElement("div");
+        box.className = "code";
+        pre.replaceWith(box);
+        box.append(pre);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "wrapbtn";
+        b.addEventListener("click", () => setWrap(!wrap));
+        box.append(b);
+        wraps.push(b);
+    }
+    setWrap(wrap);
+
     // --- On a phone the tree, the tabs and the theme sit behind the Menu button ------------------
     const menu = document.querySelector(".top .menu");
     if (menu) menu.addEventListener("click", () => menu.setAttribute("aria-expanded", document.body.classList.toggle("menu-open")));
