@@ -85,7 +85,7 @@ static constinit Law<result, float> pendulum; // the design's LQR, in float, in 
 
 // ISR: measurement x at this sample, command u
 ColVec x{0.1f, 0.0f};
-ColVec<1, float> u = pendulum.step(x);
+ColVec u = pendulum.step(x);
 ```
 
 That is the design-is-deploy path. The deploy line chooses where the design runs:
