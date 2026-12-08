@@ -81,6 +81,26 @@ inline constexpr bool takes_all = false;
 template<typename Set, typename... Kinds>
 inline constexpr bool takes_all<Set, detail::option_set<Kinds...>> = (takes_entry<Set, Kinds> && ...);
 
+/** @brief The kinds @p A and @p B, where the list @p Target excludes them and the list @p Law takes both, are excluded by @p Law too. */
+template<typename Law, typename Target, typename A, typename... Bs>
+inline constexpr bool excluded_alike = ((!Target::template excludes<A, Bs> || !Law::template takes<A> || !Law::template takes<Bs> || Law::template excludes<A, Bs>) && ...);
+
+/** @brief Every two kinds of the entry @p Entry of the list @p Target that @p Law takes are excluded by @p Law too: a kind alone excludes none. */
+template<typename Law, typename Target, typename Entry>
+inline constexpr bool group_within = true;
+
+/** @brief Entry is a group. */
+template<typename Law, typename Target, typename... Kinds>
+inline constexpr bool group_within<Law, Target, detail::one_of<Kinds...>> = (excluded_alike<Law, Target, Kinds, Kinds...> && ...);
+
+/** @brief The list @p Target excludes no two kinds the list @p Law takes together: a call's pack that @p Law takes, @p Target takes. */
+template<typename Law, typename Target>
+inline constexpr bool groups_within = false;
+
+/** @brief Target is an option_set. */
+template<typename Law, typename... Entries>
+inline constexpr bool groups_within<Law, detail::option_set<Entries...>> = (group_within<Law, detail::option_set<Entries...>, Entries> && ...);
+
 /** @brief In the design whose list is @p Set, the kinds @p Kinds exclude each other, every pair: one group. */
 template<typename Set, typename First, typename... Rest>
 inline constexpr bool one_group = (Set::template excludes<First, Rest> && ...) && one_group<Set, Rest...>;
@@ -156,9 +176,11 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::InnovationRecord,
-              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
-static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // a law's pack fits its target
+              kind::OperatingPoint>); // the point the model was linearized about: r in y's units
+static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
+static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_options>); // and refuses nothing more: a law's pack fits its target
+static_assert(groups_within<detail::mpc_options, detail::steady_state_target_options>);
 static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
 static_assert(holds_r_one_way<detail::steady_state_target_options> && one_filter<detail::steady_state_target_options>);
 static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model

@@ -88,6 +88,7 @@ enum class OffSlot : uint8_t {
     mpc_held_gradient,     ///< MPC's gradient term of a held reference (fewer outputs held than read: none)
     filter_point,          ///< ObserverResult::operating_point (a design about no point)
     observer_point,        ///< FixedGainObserver's operating point (a design about no point)
+    kalman_point,          ///< KalmanFilter's operating point (a design about no point)
     design_point,          ///< StateFeedbackResult::operating_point (a design about no point)
     design_point_map,      ///< StateFeedbackResult::reference_map (no point, or a reference with no offset at it)
     law_point,             ///< StateFeedbackCore's operating point (a design about no point)
@@ -324,6 +325,28 @@ template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, ty
     return out;
 }
 
+/**
+ * @brief The offset of a steady-state target about the operating point @p op: [x_t; u_t] at d = 0
+ *        and r at the point, @p map·y_op, which makes target_d·d + target_r·r + offset absolute with r
+ *        in y's units. The point on the target's model (filter_point, @p NID input delay states per
+ *        input) less @p target_r·map·y_op, @p map the outputs r holds (none: the point itself).
+ *        design::steady_state_target's and design::state_feedback's, and set_operating_point's at
+ *        run time.
+ */
+template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_r, const Matrix<NZ, NY, T>& map, const OperatingPoint<NX, NU, NY, T>& op) {
+    static_assert(NS >= NU, "The target is [x_t; u_t].");
+    const auto    on_model = filter_point<NS - NU, NU, NID>(op);
+    ColVec<NS, T> offset = stacked(on_model.x, on_model.u);
+    if constexpr (NZ > 0) {
+        offset -= target_r * ColVec<NZ, T>(map * op.y);
+    } else {
+        static_cast<void>(target_r);
+        static_cast<void>(map);
+    }
+    return offset;
+}
+
 /** @brief A reference point @p ref on a filter's model of N states: the law's, then 0 on the delay states of late readings, which the law does not read. */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr ColVec<N, T> on_filter_model(const ColVec<M, T>& ref) {
@@ -349,6 +372,7 @@ using ::damp::detail::filter_point;
 using ::damp::detail::maybe;
 using ::damp::detail::OffSlot;
 using ::damp::detail::stacked;
+using ::damp::detail::target_offset;
 
 /**
  * @brief The time domain of a design: the plant's own (fn(sys, …): a discrete plant at its Ts, or
@@ -464,7 +488,7 @@ consteval bool check_delays() {
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
-    constexpr bool spec = Filtered || option_count<kind::Disturbance, Opts...> == 0;
+    constexpr bool spec = Filtered || given_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
     constexpr bool kept = Filtered || option_count<kind::InnovationRecord, Opts...> == 0;
     static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");

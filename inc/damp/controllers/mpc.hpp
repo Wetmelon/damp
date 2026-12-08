@@ -185,6 +185,7 @@
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/pole_placement.hpp"
 #include "damp/design/qp.hpp" // IWYU pragma: export
 #include "damp/design/riccati.hpp"
@@ -2539,6 +2540,33 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
 template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
 [[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Cost& cost = Cost{}, const Opts&... opts) {
     return detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...);
+}
+
+/** @brief Refuses design::mpc<NP, NC>(lin, weights, opts...) on a linearization as the plant: not taken yet (#336). Does not compile. */
+template<size_t NP, size_t NC, LinearizedModel P, typename... Opts>
+constexpr auto mpc(const P& plant, const damp::type_identity_t<MPCWeights<detail::plant_inputs<P>, detail::plant_outputs<P>, detail::plant_scalar_t<P>>>& weights, const Opts&... opts) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::mpc does not take a linearization as its plant yet (#336): its QP's bounds are absolute. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
+        "the law takes x - x_op and y - y_op, its command adds u_op, and its bounds and references are less the point."
+    );
+    return decltype(mpc<NP, NC>(plant.to_state_space(), weights, opts...)){}; // the message says why: nothing further
+}
+
+/** @brief Refuses design::mpc<NP, NC>(lin, Ts, weights, opts...) on a linearization as the plant: not taken yet (#336). Does not compile. */
+template<size_t NP, size_t NC, LinearizedModel P, typename... Opts>
+constexpr auto mpc(
+    const P&                                                                                                               plant,
+    damp::type_identity_t<detail::plant_scalar_t<P>>                                                                       Ts,
+    const damp::type_identity_t<MPCWeights<detail::plant_inputs<P>, detail::plant_outputs<P>, detail::plant_scalar_t<P>>>& weights,
+    const Opts&... opts
+) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::mpc does not take a linearization as its plant yet (#336): its QP's bounds are absolute. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
+        "the law takes x - x_op and y - y_op, its command adds u_op, and its bounds and references are less the point."
+    );
+    return decltype(mpc<NP, NC>(plant.to_state_space(), Ts, weights, opts...)){}; // the message says why: nothing further
 }
 
 /**

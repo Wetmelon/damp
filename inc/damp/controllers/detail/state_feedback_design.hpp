@@ -249,9 +249,10 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        point @p point (point_of's: an OperatingPoint, or NoPoint). NoDisturbance is the absent
  *        disturbance model and track. The result's type is worked out first and filled once.
  *
- * The point does not move the gain, the filter or the target, which are the deviation model's: the
- * result carries it, the filter's on its own model (with_operating_point), and r's map of y there
- * (reference_map: the held outputs, or the integrated ones on a measured state).
+ * The point does not move the gain, the filter or the target's maps, which are the deviation
+ * model's: the result carries it, the filter's on its own model (with_operating_point), the
+ * target's offset that makes it absolute (target_at_point, as design::steady_state_target's), and
+ * r's map of y there (reference_map: the held outputs, or the integrated ones on a measured state).
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's,
  *         then invalid_parameter for a point with an entry that is not finite
  */
@@ -306,22 +307,36 @@ template<
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;
     }
-    if constexpr (kTarget && NM == 0) {
-        out.target = target_design<D>(sys, Ts, spec, delay);
-    } else if constexpr (kTarget) {
-        out.target = measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
+    const auto held = [&] {
+        if constexpr (NZ > 0) {
+            return held_selector<NY, T>(spec); // the outputs r holds, as a map of y
+        } else {
+            return Matrix<0, NY, T>{};
+        }
+    }();
+    if constexpr (kTarget) {
+        const auto target = [&] {
+            if constexpr (NM == 0) {
+                return target_design<D>(sys, Ts, spec, delay);
+            } else {
+                return measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
+            }
+        }();
+        if constexpr (has_point<Point>) {
+            out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::steady_state_target's
+        } else {
+            out.target = target;
+        }
+        status = (status == DesignStatus::ok) ? out.target.status : status;
     } else {
         static_cast<void>(Bm);
-    }
-    if constexpr (kTarget) {
-        status = (status == DesignStatus::ok) ? out.target.status : status;
     }
     if constexpr (has_point<Point>) {
         out.operating_point = point;
         if constexpr (Result::kPointReference && NI > 0) {
             out.reference_map = integ.Ci; // integrators on the measured state: r − y, y the model's there
         } else if constexpr (Result::kPointReference) {
-            out.reference_map = held_selector<NY, T>(spec); // the target's held outputs
+            out.reference_map = held; // the target's held outputs
         }
         status = (status == DesignStatus::ok && !point_finite(point)) ? DesignStatus::invalid_parameter : status;
     } else {

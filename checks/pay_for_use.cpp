@@ -107,6 +107,7 @@ constexpr auto              kLqgPoint = lqr_of(kNoise, OperatingPoint{.x = {0.5,
 
 constexpr auto                         kOflqgBare = lqr_of(kNoise, InputDisturbance{.walk = 1.0});
 constexpr auto                         kOflqgDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
+constexpr auto                         kOflqgPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
 
 } // namespace
 
@@ -225,3 +226,4 @@ PFU_FILTERED(lqg, point, kLqgPoint)
 
 PFU_OFFSET(oflqg, bare, kOflqgBare)
 PFU_OFFSET(oflqg, disturbance, kOflqgDisturbance)
+PFU_OFFSET(oflqg, point, kOflqgPoint)
