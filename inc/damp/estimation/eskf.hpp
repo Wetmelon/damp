@@ -79,8 +79,12 @@ namespace design {
  *        design::eskf_marg), each field named with its units
  *
  * The gyro's noise drives the error state between readings, so it is a density, as a continuous
- * process noise is everywhere in Damp: read it off the datasheet (angle random walk, and the bias
- * instability's random walk). The filter integrates it over each predict's dt, so one design runs
+ * process noise is everywhere in Damp. @c gyro_density is the datasheet's rate noise density, a
+ * one-sided amplitude density in rad/s/√Hz, as @ref reading_variance takes one: the white noise's
+ * intensity on the attitude's rate is half its square (KalmanNoise's Q = N²/2), and the angle
+ * random walk, the Allan deviation at 1 s, is gyro_density/√2. @c gyro_bias_walk is the bias's
+ * random-walk coefficient K, the bias drifting by K·√t in t seconds, and its intensity is K². The
+ * filter integrates both over each predict's dt, so one design runs
  * at any rate and through a late or missed IMU sample. The accelerometer and the magnetometer are
  * readings, so their noise
  * is the standard deviation of one reading as the firmware gets it, with no sample-time scaling:
@@ -97,8 +101,8 @@ namespace design {
  */
 template<typename T = double>
 struct AttitudeNoise {
-    T gyro_density{};                              ///< Gyro white noise, a density [rad/s/√Hz] (angle random walk), ≥ 0
-    T gyro_bias_walk{};                            ///< Gyro bias random walk, a density [rad/s/√s] (rad/s^{3/2}), ≥ 0
+    T gyro_density{};                              ///< Gyro white noise, the datasheet's one-sided amplitude density N [rad/s/√Hz], ≥ 0: an intensity of N²/2, an angle random walk of N/√2 [rad/√s]
+    T gyro_bias_walk{};                            ///< Gyro bias random walk, its coefficient K [rad/s/√s] (rad/s^{3/2}), ≥ 0: the bias drifts by K·√t in t seconds, an intensity of K²
     T accel_std{};                                 ///< Accelerometer noise of one reading, 1σ [m/s²] per axis, > 0
     T mag_std{};                                   ///< Magnetometer noise of one reading, 1σ, in the reading's units, per axis: > 0 for eskf_marg; eskf_imu reads no magnetometer
     T initial_attitude_std{static_cast<T>(0.1)};   ///< Initial attitude 1σ [rad], ≥ 0
@@ -145,10 +149,13 @@ template<typename T>
 }
 
 /**
- * @brief The density of the attitude and gyro-bias random walks on δẋ = [δθ̇; δḃ_g]: σ_g² I₃ on
+ * @brief The density of the attitude and gyro-bias random walks on δẋ = [δθ̇; δḃ_g]: σ_g²/2 I₃ on
  *        the attitude, σ_bg² I₃ on the bias
  *
- * The gyro's white noise drives δθ̇ and the bias's random walk drives δḃ_g. The transition couples
+ * The gyro's white noise drives δθ̇ and the bias's random walk drives δḃ_g. σ_g is the gyro's
+ * one-sided amplitude density, so the intensity of its white noise is σ_g²/2, as
+ * reading_variance(σ_g, B) is σ_g²·B over a noise bandwidth B; σ_bg is the walk's coefficient, so
+ * its intensity is σ_bg². The transition couples
  * them (δθ̇ = −[ω]× δθ − δb_g), so a predict over dt carries the bias's walk into the attitude,
  * Q_θb = −σ_bg² dt²/2 and σ_bg² dt³/2 more on Q_θθ by the trapezoidal rule (dt³/3 exactly).
  */
@@ -156,7 +163,7 @@ template<typename T>
 [[nodiscard]] constexpr Matrix<6, 6, T> attitude_bias_density(T gyro_density, T gyro_bias_walk) {
     Matrix<6, 6, T> Qc{};
     for (size_t i = 0; i < 3; ++i) {
-        Qc(i, i) = gyro_density * gyro_density;
+        Qc(i, i) = T{0.5} * gyro_density * gyro_density;
         Qc(i + 3, i + 3) = gyro_bias_walk * gyro_bias_walk;
     }
     return Qc;
@@ -213,7 +220,7 @@ template<size_t NY, typename T>
  * Observability: pitch/roll from gravity (specific force); yaw is free without
  * a heading aid (e.g. steel structures / excavator bases where mag is unreliable).
  *
- * Q_c is the gyro's densities on δẋ, σ_g² I₃ on δθ̇ and σ_bg² I₃ on δḃ_g
+ * Q_c is the gyro's densities on δẋ, σ_g²/2 I₃ on δθ̇ (σ_g the one-sided gyro_density) and σ_bg² I₃ on δḃ_g
  * (@c detail::attitude_bias_density): the filter integrates it over each step's dt, so the design
  * takes no sample time. R is the accelerometer's variance per reading, @f$ \sigma_a^2 I @f$, with
  * no sample-time scaling: a reading's noise is set by the sensor's own filter, not by how often the

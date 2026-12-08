@@ -1,6 +1,6 @@
 # Architecture
 
-How Damp's public API is shaped: the design calls, the ticks, the limits, the errors, delays, and the three spellings of a deployed law. [AGENTS.md](../AGENTS.md) holds the rules a change must keep, and this page is the context for them. Each design's own detail is in its header's Doxygen, indexed by [REFERENCE.md](../REFERENCE.md), and the option matrices are in [design_calls.md](design_calls.md).
+How Damp's public API is shaped: the design calls, the ticks, the limits, the errors, delays, the noise, and the three spellings of a deployed law. [AGENTS.md](../AGENTS.md) holds the rules a change must keep, and this page is the context for them. Each design's own detail is in its header's Doxygen, indexed by [REFERENCE.md](../REFERENCE.md), and the option matrices are in [design_calls.md](design_calls.md).
 
 - [Architecture](#architecture)
   - [Design to deploy](#design-to-deploy)
@@ -15,6 +15,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
     - [How an option is spelled](#how-an-option-is-spelled)
     - [Why a pack](#why-a-pack)
   - [Delays](#delays)
+  - [Noise](#noise)
   - [Ticks](#ticks)
     - [The forms of an LQ law's and an MPC's tick](#the-forms-of-an-lq-laws-and-an-mpcs-tick)
     - [Handing over](#handing-over)
@@ -93,7 +94,7 @@ What the gain does not depend on is an option, not part of the cost.
 - An operating point is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
   - `IntegralAction{.Q, .limits, .tracking_time, .outputs}` carries the integrators' cost and limits.
-  - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', with no Ts scaling (`damp::reading_variance` from a noise density). Both are required: no value stands for one left out.
+  - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
   - `InputDelay<N>{θ}` and `OutputDelay<M>{θ}` carry the delays.
 
@@ -183,6 +184,45 @@ What the gain does not depend on is an option, not part of the cost.
   - The gain and the QP read none of them.
 - A model with the delay built in is the plant route, for a model one holds.
 - Many samples of dead time call for a slower sample or a `SmithPredictor`.
+
+## Noise
+
+A Kalman design on a continuous plant takes two numbers of different kinds: `KalmanNoise{.Q, .R}` is a density and a variance. This is the continuous-discrete Kalman filter (the sampled-data, or hybrid, filter): a continuous process read at instants.
+
+```math
+\dot x = A x + B u + G w,\quad E[w(t)\,w(\tau)^\top] = Q\,\delta(t - \tau)
+\qquad
+y_k = C x(t_k) + D u_k + H v_k,\quad E[v_k v_k^\top] = R
+```
+
+- `.Q` is a density, in (units of w)²·s, because the plant integrates w between readings.
+  - White noise has no value at an instant, only an integral: over t seconds it has covariance Q·t.
+  - The design integrates it over one period through the dynamics (Van Loan, `design::discretize_process_noise`), so the same Q gives the same filter at any rate. The caller never multiplies it by Ts.
+  - From a one-sided amplitude density N in units/√Hz, Q = N²/2.
+- `.R` is a variance, in (units of y)², because a reading is one number taken at an instant.
+  - Its noise has passed the sensor's own filter before the firmware gets it. A reading that scatters by 10 mV has R = 1e-4 V² at 1 kHz and at 10 kHz.
+  - It is what a log of the sensor at rest shows, or `damp::reading_variance(asd, B)` from a datasheet's density and the sensor filter's noise bandwidth B.
+  - It is the same on a continuous plant and on a discrete one, and no design scales it by Ts.
+- On a discrete plant both are covariances per sample: `.Q` is the covariance added per step.
+
+Neither field takes the other's kind, since each would need a model the design does not have.
+
+- A density for R becomes a variance only through the sensor's noise bandwidth, which the design cannot see.
+  - MATLAB®'s `kalmd` takes one and uses R/Ts. That is the variance of a reading averaged over exactly one period, an integrate-and-dump sampler.
+  - A sensor with a filter or an output rate of its own keeps its variance when Ts changes, and an encoder's quantization (q²/12) has no density at all.
+  - A reading that is such an average is `reading_variance(asd, 1 / (2 * kTs))`, and `matlab::kalmd` keeps MATLAB®'s convention.
+- A covariance per step for Q on a continuous plant would be redone at each rate, and has the wrong shape.
+  - What w adds to the state over a period is a full NX × NX covariance, not an NW × NW one on the inputs of G: the dynamics correlate the states within the period.
+  - Q·Ts is only its first-order term. A double integrator's position takes Ts³/3 of the velocity's noise.
+  - The two steps by hand are `discretize(plant, kTs)` and `design::discretize_process_noise`, then the discrete form. The continuous form also folds a delay and a disturbance's walk into the period's noise.
+
+No design can check the kind of a number given to it.
+
+- Q and R differ by a time in their units, so their sizes do not compare.
+- A wrong kind is a factor of Ts, 1000 at 1 kHz, and the filter's bandwidth moves with a root of Q/R (the fourth root on a double integrator). The filter comes out a few times faster or slower, which is still a plausible filter.
+- Check the noise against the sensor instead.
+  - At rest, the variance of a log of the readings is R's diagonal.
+  - Running, the innovations of a filter with the right noise are white, with the covariance S = CPCᵀ + HRHᵀ of its design. A variance well above S says Q or R was given too small, and one well below S too large.
 
 ## Ticks
 

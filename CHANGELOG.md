@@ -30,6 +30,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
 - Breaking: an LQ law or an MPC with one input returns its command as a number, as a SISO law does, so a tick no longer ends in `(0)`; `applied()`, an MPC's `input_target()` and `StateFeedforward::control` read a number too ([#376](https://github.com/Wetmelon/damp/issues/376)).
 - `StateFeedback` and `MPC` share one set of tick forms, `control`, `step` and `track` with or without r, d and a planned trajectory, so the two can't drift apart ([#270](https://github.com/Wetmelon/damp/issues/270)).
+- Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
 
 ## [0.4.1] — 2026-12-04
 
