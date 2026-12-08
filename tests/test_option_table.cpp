@@ -171,7 +171,7 @@ static_assert(takes_exactly<
               kind::Terminal,
               kind::QPIterations,
               kind::InnovationRecord,
-              kind::OperatingPoint>); // the point the model was linearized about: r in y's units
+              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
 static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_options>); // and refuses nothing more: a law's pack fits its target
