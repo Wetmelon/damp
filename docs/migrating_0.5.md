@@ -44,3 +44,36 @@ Every estimator's `predict` and `update` return nothing, and `last_status()` say
 | --- | --- |
 | `design::kalman(plant, kTs, noise, design::InnovationRecord{})`, and on `observer`, `state_feedback` and `mpc` | `design::kalman(plant, kTs, noise)`: drop the option |
 | `ObserverResult::innovation_record`, `design::kind::InnovationRecord` | none |
+
+## A law with one input returns a number
+
+A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one input returns its command as a number, as a SISO law does ([#376](https://github.com/Wetmelon/damp/issues/376)). With more inputs nothing changes. u, u_ref and `back_calculate` took a number already, as a `ColVec<1>` does.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `write_force(law.step(r, x)(0));` | `write_force(law.step(r, x));` |
+| `ColVec<1, float> u = law.step(r, x);`, `auto u = …; u(0)` | `float u = law.step(r, x);`, `auto u = …;` a `float` (a `ColVec<1, float>` still takes it) |
+| `law.step(r, y).as<double>()` in a simulation | `static_cast<double>(law.step(r, y))` |
+| `law.applied()(0)`, an MPC's `law.input_target()(0)` | `law.applied()`, `law.input_target()` |
+| `ff.control(x_ref, x_ref_next)(0)` on a `StateFeedforward` | `ff.control(x_ref, x_ref_next)` |
+
+## An LQG or an MPC with a disturbance model
+
+`OFLQG` and `OFMPC` are gone ([#271](https://github.com/Wetmelon/damp/issues/271)). They were aliases of `StateFeedback` and `MPC` whose only job was to refuse a design without a disturbance model. An LQG or an MPC with a disturbance model is the same runtime under its own name, and `Law<kRes, T>` still picks it.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `OFLQG law{res}` | `LQG law{res}`: `LQG` takes a filter with or without a disturbance model |
+| `OFLQG<NX, NU, NY, NZ, T, Est, Store, NID, NM, NDU, HO, NYP>` | `LQG<NX, NU, NY, T, Est, NZ, Store, NID, NM, NDU, HO, NYP>`: `NZ` after the filter |
+| `#include "damp/controllers/oflqg.hpp"` | `#include "damp/controllers/lqg.hpp"` |
+| `OFMPC law{res}` | `MPC law{res}` |
+| `OFMPC<NX, NU, NY, NP, NC, T, Solver, NT_max, Est, NXC, NYC, NID, NH, NDU>` | `MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Est>`: `ND` the measured-disturbance inputs, the filter last |
+
+## The steady-state target
+
+`design::steady_state_target` is the designs' detail ([#272](https://github.com/Wetmelon/damp/issues/272)). Every law that holds r through a target has it in its design's result, and `SteadyStateTarget` runs it, with `anchor` for a filter composed by hand.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `design::steady_state_target(plant, kTs, opts...)` | `res.target` of `design::state_feedback(plant, kTs, spec, opts...)` or `design::mpc<NP, NC>(plant, kTs, cost, opts...)` with the same options |
+| `SteadyStateTarget target{design::steady_state_target(plant, kTs, opts...)}` | `SteadyStateTarget target{res.target}` |

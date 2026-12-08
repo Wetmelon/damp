@@ -44,5 +44,5 @@ int main() {
     const ColVec r{1.0f};       // where the mass should be
 
     // One tick: the force, clamped into the InputLimits, the integrator held while the clamp is against it
-    write_force(law.step(r, x)(0));
+    write_force(law.step(r, x));
 }

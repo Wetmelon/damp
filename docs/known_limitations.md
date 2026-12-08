@@ -25,7 +25,7 @@
 
 On the input, in the design:
 
-- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `steady_state_target`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, cost, noise, InputDelay<N>{θ})`.
+- The sampled designs (`state_feedback`, `kalman`, `observer`, `mhe`, `mpc`) take the continuous plant and the `InputDelay`: `design::state_feedback(sys, Ts, cost, noise, InputDelay<N>{θ})`.
 - The model has N·NU delay states after the plant's, one delay per channel or one for all.
 
 On the measurement, in the filter's design:
@@ -71,7 +71,7 @@ Other gaps:
 One contract ([guide](guide.md#limits-and-anti-windup)), with these gaps:
 
 - `SwitchedController` starts a law without `track(u, r, y)` (a `SisoController` that is not a `SisoLaw`) from its reset state.
-- Of the disturbance estimates, `OFLQG`'s, `OFMPC`'s and the DOBs' have a limit (`disturbance`, through `set_limits()`; a DOB's also a `DisturbanceLimits` among its design's options). `ESO`'s and `ADRCController`'s do not.
+- Of the disturbance estimates, an LQG's or an MPC's with a disturbance model and the DOBs' have a limit (`disturbance`, through `set_limits()`; a DOB's also a `DisturbanceLimits` among its design's options). `ESO`'s and `ADRCController`'s do not.
 - `STSMCController`'s integral state holds against its `InputLimits` and `InputRateLimits`, but has no limit of its own.
 - A `DemandLimit` is a heuristic on the gain, with no stability certificate while it binds.
 
@@ -106,12 +106,12 @@ Units:
   | MHE, 4 states, a window of 10 | 5.2 M | 0.72 M |
   | LQG, 4 states, 2 readings | 7.9 M | 1.0 M |
   | LQG with an `InputDisturbance` and `InputDelay<3>`: 8 filter states | 31 M | 3.9 M |
-  | Offset-free `mpc<10, 5>`, 4 states, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 55 M | 7.3 M |
+  | `mpc<10, 5>` with a disturbance model, 4 states, 2 disturbance states, `InputDelay<3>`, `DareCost`: 9 filter states | 55 M | 7.3 M |
   | `mpc<8, 8>` with `InvariantSet<128>`, 2 states | 185 M | 25 M |
 
   - The cost grows with the size of the model a design works on, the plant with its delay and disturbance states.
   - The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size, and so does the DARE's Schur form.
-  - In the offset-free MPC the filter's design is still running at 17 M operations and done by 34 M; the MPC's period cost and terminal DARE take the rest.
+  - In the MPC with a disturbance model the filter's design is still running at 17 M operations and done by 34 M; the MPC's period cost and terminal DARE take the rest.
   - An `InvariantSet` dominates its design: it solves a QP per candidate row.
 - GCC 11: `Mat2 A = {{…}}` does not deduce its scalar type; write `Mat2<double>`. GCC 11.2 and older cannot assign a `std::optional` at compile time, which some designs do.
 - Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.
@@ -167,13 +167,12 @@ Units:
   - A d known ahead has no preview, and the law is the steady state under the d it reads now.
   - A law whose r is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI).
   - So a regulator whose outputs no steady state can hold under d is refused (`singular`), and one with more outputs than inputs does not compile: list the ones to hold with `TrackedOutputs`, r = 0.
-- Steady-state target (`steady_state_target`, and every law that holds r through one): at most one held output per input.
+- Steady-state target (every law that holds r through one): at most one held output per input.
   - A design whose target would hold more does not compile: a `TrackedOutputs` or a disturbance model's `.outputs` longer than the inputs, or one that lists none on a plant with more outputs than inputs.
   - MATLAB® takes the weighted least-squares compromise, which holds none of them.
   - A regulator (no `TrackedOutputs`, no spec: an LQR, an MPC) holds nothing at r and needs no list, until a `MeasuredDisturbance` has it hold every output at 0.
-  - `steady_state_target` with neither a list nor a `MeasuredDisturbance` holds nothing, and does not compile.
   - An MPC holding every output takes r in the plant's order: a full list in another order is refused (`bad_weights`).
-  - `OFMPC` always takes r (its spec's outputs) and has no regulator form, as `OFLQG`.
+  - An MPC or an LQG with a disturbance model always takes r (the model's outputs) and has no regulator form.
 - MPC, the feedforward `x_ref`, `u_ref`:
   - It is one point, not a preview: the plan carries it on the model over the horizon.
   - So a planned trajectory that leaves the model's path (a stop the plan has not reached yet) is seen as it comes, tick by tick.

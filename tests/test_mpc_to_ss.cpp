@@ -538,7 +538,7 @@ TEST_SUITE("MPC to_ss") {
 
         //! The block on the runtime's own estimates gives its command.
         {
-            OFMPC     law{res};
+            MPC       law{res};
             ColVec<2> x{};
             ColVec<1> xc{};
             Gap       u_gap{};
@@ -562,7 +562,7 @@ TEST_SUITE("MPC to_ss") {
 
         //! Closed through its filter around the plant: the runtime's loop, the r step held and the load rejected.
         const auto cl = through_filter<1, 2, 1>(c, res.observer, kDouble.A, kDouble.B, kDouble.C, kDouble.B);
-        OFMPC      law{res};
+        MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(
             cl, kDouble.A, kDouble.B, kDouble.C, load, [](size_t k) { return ColVec<2>{reference(k), (k < 15) ? 0.0 : 0.3}; },
@@ -605,7 +605,7 @@ TEST_SUITE("MPC to_ss") {
         const Matrix<4, 2> load{{0.0, truth.B(0, 0)}, {0.0, truth.B(1, 0)}, {0.0, truth.B(2, 0)}, {0.0, truth.B(3, 0)}}; // [r; w]: a load at the input
 
         const auto cl = through_filter<1, 2, 1>(c, res.observer, truth.A, truth.B, truth.C, truth.B);
-        OFMPC      law{res};
+        MPC        law{res};
         bool       free = true;
         const auto gap = side_by_side(
             cl, truth.A, truth.B, truth.C, load, [](size_t k) { return ColVec<2>{reference(k), (k < 15) ? 0.0 : 0.3}; },

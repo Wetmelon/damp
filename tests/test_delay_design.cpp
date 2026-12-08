@@ -25,7 +25,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -167,7 +166,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_a;
     Tail             ta;
     for (int k = 0; k < 1000; ++k) {
-        const double u = regulator.step(applied_a.after(a.plant()))[0];
+        const double u = regulator.step(applied_a.after(a.plant()));
         a.step(u);
         applied_a.push(u);
         ta.add(k, 1000, a.position());
@@ -182,7 +181,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_b;
     Tail             tb;
     for (int k = 0; k < 2000; ++k) {
-        const double u = integrating.step(ColVec{0.3}, applied_b.after(b.plant()))[0];
+        const double u = integrating.step(ColVec{0.3}, applied_b.after(b.plant()));
         b.step(u, 0.2);
         applied_b.push(u);
         tb.add(k, 2000, b.position() - 0.3);
@@ -197,7 +196,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_c;
     Tail             tc;
     for (int k = 0; k < 1500; ++k) {
-        const double u = planner.step(ColVec{0.2}, applied_c.after(c.plant()))[0];
+        const double u = planner.step(ColVec{0.2}, applied_c.after(c.plant()));
         c.step(u);
         applied_c.push(u);
         tc.add(k, 1500, c.position() - 0.2);
@@ -219,42 +218,42 @@ void check_output_laws(double theta) {
     Truth<NS> a{truth};
     Tail      ta;
     for (int k = 0; k < 2000; ++k) {
-        a.step(integrating.step(ColVec{0.3}, a.y())[0], 0.2);
+        a.step(integrating.step(ColVec{0.3}, a.y()), 0.2);
         ta.add(k, 2000, a.position() - 0.3);
     }
     CHECK(ta.worst < 1e-4);
 
     const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-    const auto                oflqg = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
-    REQUIRE(oflqg.success);
-    OFLQG     holding{oflqg};
+    const auto                lqg_dist = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
+    REQUIRE(lqg_dist.success);
+    LQG       holding{lqg_dist};
     Truth<NS> b{truth};
     Tail      tb;
     for (int k = 0; k < 2000; ++k) {
-        b.step(holding.step(ColVec{0.3}, b.y())[0], (k > 500) ? 0.5 : 0.0);
+        b.step(holding.step(ColVec{0.3}, b.y()), (k > 500) ? 0.5 : 0.0);
         tb.add(k, 2000, b.position() - 0.3);
     }
     CHECK(tb.worst < 1e-4);
 
     design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      ofmpc = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
-    REQUIRE(ofmpc.success);
-    OFMPC     planner{ofmpc};
+    const auto                      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
+    REQUIRE(mpc_dist.success);
+    MPC       planner{mpc_dist};
     Truth<NS> c{truth};
     Tail      tc;
     for (int k = 0; k < 2000; ++k) {
-        c.step(planner.step(ColVec{0.2}, c.y())[0], (k > 500) ? 0.5 : 0.0);
+        c.step(planner.step(ColVec{0.2}, c.y()), (k > 500) ? 0.5 : 0.0);
         tc.add(k, 2000, c.position() - 0.2);
     }
     CHECK(tc.worst < 1e-4);
 
     // Deployed in float: the same offset-free law, to float's precision.
-    OFLQG     single{oflqg.template as<float>()};
+    LQG       single{lqg_dist.template as<float>()};
     Truth<NS> d{truth};
     Tail      td;
     for (int k = 0; k < 2000; ++k) {
         const ColVec<1, float> y{static_cast<float>(d.y()[0])};
-        d.step(static_cast<double>(single.step(ColVec{0.3F}, y)[0]), (k > 500) ? 0.5 : 0.0);
+        d.step(static_cast<double>(single.step(ColVec{0.3F}, y)), (k > 500) ? 0.5 : 0.0);
         td.add(k, 2000, d.position() - 0.3);
     }
     CHECK(td.worst < 1e-3);
@@ -402,10 +401,10 @@ TEST_SUITE("Design on the delayed model") {
         Tail              ta;
         Tail              tb;
         for (int k = 0; k < n; ++k) {
-            const double u = ka.step(with_last_input(a.plant(), u_last))[0];
+            const double u = ka.step(with_last_input(a.plant(), u_last));
             a.step(u);
             u_last = u;
-            b.step(std::clamp(kb.step(b.plant())[0], -1e6, 1e6));
+            b.step(std::clamp(kb.step(b.plant()), -1e6, 1e6));
             ta.add(k, n, a.position());
             tb.add(k, n, b.position());
         }
@@ -466,8 +465,8 @@ TEST_SUITE("Design on the delayed model") {
         Tail            tb;
         constexpr int   n = 2000;
         for (int k = 0; k < n; ++k) {
-            a.step(ca.step(r, ColVec<3>{0.3, 0.0, u_star}, u_ref, a.y())[0], 0.2);
-            b.step(std::clamp(cb.step(r, ColVec{0.3, 0.0}, u_ref, b.y())[0], -1e6, 1e6), 0.2);
+            a.step(ca.step(r, ColVec<3>{0.3, 0.0, u_star}, u_ref, a.y()), 0.2);
+            b.step(std::clamp(cb.step(r, ColVec{0.3, 0.0}, u_ref, b.y()), -1e6, 1e6), 0.2);
             ta.add(k, n, a.position() - 0.3);
             tb.add(k, n, b.position() - 0.3);
         }
@@ -497,10 +496,10 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 3000;
             for (int k = 0; k < n; ++k) {
-                const double u = li.step(r, with_last_input(a.plant(), u_last))[0];
+                const double u = li.step(r, with_last_input(a.plant(), u_last));
                 a.step(u, 0.2);
                 u_last = u;
-                b.step(lg.step(r, b.y())[0], 0.2);
+                b.step(lg.step(r, b.y()), 0.2);
                 ta.add(k, n, a.position() - 0.3);
                 tb.add(k, n, b.position() - 0.3);
             }
@@ -530,10 +529,10 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 800;
             for (int k = 0; k < n; ++k) {
-                const double u = ca.step(r, with_last_input(a.plant(), u_last))[0];
+                const double u = ca.step(r, with_last_input(a.plant(), u_last));
                 a.step(u);
                 u_last = u;
-                b.step(std::clamp(cb.step(r, b.plant())[0], -1e6, 1e6));
+                b.step(std::clamp(cb.step(r, b.plant()), -1e6, 1e6));
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -555,8 +554,8 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware) {
             REQUIRE(aware.success);
-            OFMPC         ca{aware};
-            OFMPC         cb{naive};
+            MPC           ca{aware};
+            MPC           cb{naive};
             Truth<3>      a{kTrue1};
             Truth<3>      b{kTrue1};
             const ColVec  r{0.2};
@@ -565,8 +564,8 @@ TEST_SUITE("Design on the delayed model") {
             constexpr int n = 2000;
             for (int k = 0; k < n; ++k) {
                 const double load = (k > n / 4) ? 0.5 : 0.0;
-                a.step(ca.step(r, a.y())[0], load);
-                b.step(std::clamp(cb.step(r, b.y())[0], -1e6, 1e6), load);
+                a.step(ca.step(r, a.y()), load);
+                b.step(std::clamp(cb.step(r, b.y()), -1e6, 1e6), load);
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -654,8 +653,8 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 800;
             for (int k = 0; k < n; ++k) {
-                a.step(ca.step(r, a.plant())[0]); // the plant's state only
-                b.step(std::clamp(cb.step(r, b.plant())[0], -1e6, 1e6));
+                a.step(ca.step(r, a.plant())); // the plant's state only
+                b.step(std::clamp(cb.step(r, b.plant()), -1e6, 1e6));
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -670,28 +669,28 @@ TEST_SUITE("Design on the delayed model") {
 
     TEST_CASE("offset-free MPC with an InputDelay: design::kalman's filter with the same delay, offset-free under a load") {
         // The noise as densities of the continuous plant; the filter and the target are the ones
-        // design::kalman and design::steady_state_target give with the same options.
+        // design::kalman and design::detail::steady_state_target give with the same options.
         const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
         const auto                aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
         REQUIRE(aware.success);
         CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
-        CHECK(within_ulps(aware.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
-        OFMPC         ca{aware};
+        CHECK(within_ulps(aware.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
+        MPC           ca{aware};
         Truth<3>      a{kTrue1};
         const ColVec  r{0.2};
         Tail          ta;
         constexpr int n = 2000;
         for (int k = 0; k < n; ++k) {
             const double load = (k > n / 4) ? 0.5 : 0.0;
-            a.step(ca.step(r, a.y())[0], load);
+            a.step(ca.step(r, a.y()), load);
             ta.add(k, n, a.position() - 0.2);
         }
         CHECK(ta.worst < 1e-5);
         CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
     }
 
-    TEST_CASE("an OFMPC on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
+    TEST_CASE("an MPC with a disturbance model on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
         // The QP is on the input-delayed plant as without the late reading; the filter carries the
         // readings' delay states after it. The true plants are the late models themselves.
         const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
@@ -703,14 +702,14 @@ TEST_SUITE("Design on the delayed model") {
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
         CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
-        CHECK(within_ulps(both.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
-        OFMPC         cb{both};
+        CHECK(within_ulps(both.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
+        MPC           cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
         const ColVec  r{0.2};
         Tail          tb;
         constexpr int n = 2000;
         for (int k = 0; k < n; ++k) {
-            b.step(cb.step(r, b.y())[0], (k > n / 4) ? 0.5 : 0.0);
+            b.step(cb.step(r, b.y()), (k > n / 4) ? 0.5 : 0.0);
             tb.add(k, n, b.position() - 0.2);
         }
         CHECK(tb.worst < 1e-5);
@@ -740,9 +739,9 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
-        OFLQG            ca{aware};
-        OFLQG            cc{aware}; // the same law, its feedforward not led
-        OFLQG            cb{naive};
+        LQG              ca{aware};
+        LQG              cc{aware}; // the same law, its feedforward not led
+        LQG              cb{naive};
         Truth<3>         a{kTrue1};
         Truth<3>         c{kTrue1};
         Truth<3>         b{kTrue1};
@@ -760,9 +759,9 @@ TEST_SUITE("Design on the delayed model") {
             tc.add(k, n, c.position() - xs[0]);
             tb.add(k, n, b.position() - xs[0]);
             const ColVec<3> x_ref{xs[0], xs[1], u_star(t)};
-            a.step(ca.step({}, x_ref, ColVec<1>{u_star(t + kTs)}, a.y())[0], 0.3);
-            c.step(cc.step({}, x_ref, ColVec<1>{u_star(t)}, c.y())[0], 0.3);
-            b.step(std::clamp(cb.step({}, xs, ColVec<1>{u_star(t)}, b.y())[0], -1e6, 1e6), 0.3);
+            a.step(ca.step({}, x_ref, ColVec<1>{u_star(t + kTs)}, a.y()), 0.3);
+            c.step(cc.step({}, x_ref, ColVec<1>{u_star(t)}, c.y()), 0.3);
+            b.step(std::clamp(cb.step({}, xs, ColVec<1>{u_star(t)}, b.y()), -1e6, 1e6), 0.3);
         }
         CHECK(ta.worst < 2e-6); // of the 0.2 amplitude, under the load
         CHECK(ta.worst < tc.worst);
@@ -844,7 +843,7 @@ TEST_SUITE("Design on the delayed model") {
         int              clamped = 0;
         for (int k = 0; k < 300; ++k) {
             law.update(t.y());
-            const double requested = law.control()[0];
+            const double requested = law.control();
             const double u = std::clamp(requested, -0.5, 0.5);
             clamped += (u != requested) ? 1 : 0;
             law.back_calculate(ColVec<1>{u});
@@ -917,13 +916,13 @@ TEST_SUITE("Design on the delayed model") {
 
         const auto lq = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix<2, 2>::identity() * 1e3, Matrix<4, 4>{}), .R = Matrix<2, 2>::identity() * 1e-2}, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(lq.success);
-        OFLQG holding{lq};
+        LQG holding{lq};
         run(holding);
 
         design::MPCCost w{.Qy = Matrix<2, 2>::identity() * 1e3, .Rdu = Matrix<2, 2>::identity() * 1e-2};
         const auto      mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(mpc.success);
-        OFMPC planning{mpc};
+        MPC planning{mpc};
         run(planning);
     }
 
@@ -933,7 +932,7 @@ TEST_SUITE("Design on the delayed model") {
         static constexpr auto                              res = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.Q = 0.05, .R = 0.001});
         static_assert(res.success);
         static constinit LQG law{res.as<float>()};
-        CHECK(damp::isfinite(law.step(ColVec{1.0F})[0]));
+        CHECK(damp::isfinite(law.step(ColVec{1.0F})));
     }
 
     TEST_CASE("a disturbance in G is discretized with the plant and kept off the delay state") {
@@ -1018,8 +1017,8 @@ TEST_SUITE("Design on the delayed model") {
         double                    ja = 0.0;
         double                    jb = 0.0;
         for (int k = 0; k < 1000; ++k) {
-            a.step(la.step(a.y())[0]);
-            b.step(lb.step(b.y())[0]);
+            a.step(la.step(a.y()));
+            b.step(lb.step(b.y()));
             ja += a.position() * a.position();
             jb += b.position() * b.position();
         }
@@ -1035,13 +1034,13 @@ TEST_SUITE("Design on the delayed model") {
         const auto                      of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, dnoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay<2>{1.4 * kTs});
         REQUIRE(of.success);
         static_assert(decltype(of)::NK == 2); // the gain reads the plant's state alone
-        OFLQG         cof{of};
+        LQG           cof{of};
         Truth<4>      a{discretize(mass_spring(), kTs, OutputDelay<2>{1.4 * kTs}).value()};
         const ColVec  r{0.3};
         Tail          ta;
         constexpr int n = 3000;
         for (int k = 0; k < n; ++k) {
-            a.step(cof.step(r, a.y())[0], 0.2);
+            a.step(cof.step(r, a.y()), 0.2);
             ta.add(k, n, a.position() - 0.3);
         }
         CHECK(ta.worst < 1e-4);
@@ -1055,7 +1054,7 @@ TEST_SUITE("Design on the delayed model") {
         Truth<5> b{discretize(mass_spring(), kTs, InputDelay{0.4 * kTs}, OutputDelay<2>{1.4 * kTs}).value()};
         Tail     tb;
         for (int k = 0; k < 2 * n; ++k) { // the integrator settles slower than the disturbance estimate
-            b.step(cgi.step(r, b.y())[0], 0.2);
+            b.step(cgi.step(r, b.y()), 0.2);
             tb.add(k, 2 * n, b.position() - 0.3);
         }
         CHECK(tb.worst < 1e-4);
@@ -1097,7 +1096,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(a.sys.A(2, 4) == doctest::Approx(moved.B(0, 0) + kBias(0, 0)).epsilon(1e-12));
         CHECK(moved.B(0, 0) > 1e-6);
 
-        //! The OFLQG's and the OFMPC's filter is that one.
+        //! The filter of the LQG and the MPC with a disturbance model is that one.
         const design::MPCCost w{.Qy = 1e3, .Rdu = 1e-3};
         const auto            of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = 1e-3}, kHeldNoise, dm, in, late);
         const auto            ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
@@ -1116,7 +1115,7 @@ TEST_SUITE("Design on the delayed model") {
 
         //! The target holds a late reading's delay states at the steady output, C·x_t + C_d·d̂: per
         //! unit d̂ the output r holds does not move.
-        const auto tg = design::steady_state_target(mass_spring(), kTs, dm, late);
+        const auto tg = design::detail::steady_state_target(mass_spring(), kTs, dm, late);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<decltype(tg.target_d), Matrix<5, 1>>); // [x; the readings on their way] then u
         CHECK(tg.target_d(0, 0) == doctest::Approx(-0.5).epsilon(1e-12));
@@ -1125,7 +1124,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(tg.target_r(2, 0) == doctest::Approx(1.0).epsilon(1e-12));
     }
 
-    TEST_CASE("after a step in an estimated d, an OFLQG on a late reading predicts every reading exactly, and its d̂ settles at d") {
+    TEST_CASE("after a step in an estimated d, an LQG with a disturbance model on a late reading predicts every reading exactly, and its d̂ settles at d") {
         // The true plant is the delayed model of the plant with d held, d stepping to 0.2 at k0.
         // Told the step at once (reset to the true state), the filter predicts each late reading
         // exactly: those taken before the step hold the old d, the first taken after it what the
@@ -1137,7 +1136,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {
             CAPTURE(told);
-            OFLQG         law{of};
+            LQG           law{of};
             ColVec<5>     s{};
             const ColVec  r{0.3};
             constexpr int k0 = 1500;
@@ -1146,7 +1145,7 @@ TEST_SUITE("Design on the delayed model") {
             double        after = 0.0;
             double        drift = 0.0; // the largest |d̂ − d| after the step
             for (int k = 0; k < n; ++k) {
-                const double u = law.step(r, truth.C * s)[0];
+                const double u = law.step(r, truth.C * s);
                 double&      worst = (k <= k0) ? before : after;
                 worst = std::max(worst, std::abs(law.estimator.innovation()(0)));
                 if (k > k0) {

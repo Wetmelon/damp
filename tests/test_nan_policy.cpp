@@ -58,6 +58,9 @@ bool all_finite(const ColVec<N, T>& v) {
     return true;
 }
 
+/** @brief A single-input law's command: a number. */
+bool all_finite(float v) { return damp::isfinite(v); }
+
 } // namespace
 
 TEST_SUITE("NaN/Inf policy") {
@@ -196,13 +199,13 @@ TEST_SUITE("NaN/Inf policy") {
         for (const float r : kEdges) {
             const auto u = mpc.step(ColVec<1, float>{r}, ColVec<2, float>{r, -r});
             CHECK(all_finite(u));
-            CHECK(u[0] == 0.0f);
+            CHECK(u == 0.0f);
         }
-        using OffsetFree = OFMPC<2, 1, 1, 10, 3, float, design::WarmStartActiveSetSolver<4, 7, float>, 0, FixedGainObserver<3, 1, 1, float, 1>>;
+        using OffsetFree = MPC<2, 1, 1, 10, 3, 0, float, design::WarmStartActiveSetSolver<4, 7, float>, 0, 0, 0, 0, 1, 0, FixedGainObserver<3, 1, 1, float, 1>>;
         const auto failed = design::mpc<10, 3>(StateSpace<2, 1, 1, float, 2, 1>{}, design::MPCCost{}, design::KalmanNoise<2, 1, float>{.Q = Matrix<2, 2, float>::identity(), .R = 1.0f}, design::InputDisturbance{.walk = 1.0f}); // a continuous plant: refused
         REQUIRE_FALSE(failed.success);
-        OffsetFree ofmpc{failed};
-        CHECK(all_finite(ofmpc.step(ColVec{1.0f}, ColVec{0.5f})));
+        OffsetFree loaded{failed};
+        CHECK(all_finite(loaded.step(ColVec{1.0f}, ColVec{0.5f})));
     }
 
     TEST_CASE("controllers from failed designs emit finite output on edge inputs") {

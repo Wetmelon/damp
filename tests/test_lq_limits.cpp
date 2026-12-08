@@ -18,7 +18,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
@@ -97,7 +96,7 @@ T gap(const StateSpace<NXM, 1, 1, T>& model, A& bounded, B& clamped, Feed feed, 
         feed(bounded, za);
         feed(clamped, zb);
         const ColVec<1, T> ua = control(bounded);
-        const ColVec<1, T> ub{damp::clamp(control(clamped)(0), -lim, lim)};
+        const ColVec<1, T> ub{damp::clamp(control(clamped), -lim, lim)};
         clamped.back_calculate(ub);
         bounded.predict();
         clamped.predict();
@@ -131,7 +130,7 @@ T slew_gap(const StateSpace<NXM, 1, 1, T>& model, A& rated, B& outside, Feed fee
         feed(rated, za);
         feed(outside, zb);
         const ColVec<1, T> ua = rated.control(ColVec<1, T>{T{1}});
-        const T            asked = outside.control(ColVec<1, T>{T{1}})(0);
+        const T            asked = outside.control(ColVec<1, T>{T{1}});
         const ColVec<1, T> ub{damp::clamp(asked, prev - step, prev + step)};
         outside.back_calculate(ub);
         rated.predict();
@@ -173,13 +172,13 @@ TEST_SUITE("LQ limits") {
         const ColVec<2, T> near{static_cast<T>(0.01), T{0}};
         law.update(far);
         open.update(far);
-        const T u_far = open.control()(0);
+        const T u_far = open.control();
         REQUIRE(damp::abs(u_far) > static_cast<T>(kLimit));
-        CHECK(law.control()(0) == ((u_far > T{0}) ? static_cast<T>(kLimit) : -static_cast<T>(kLimit)));
+        CHECK(law.control() == ((u_far > T{0}) ? static_cast<T>(kLimit) : -static_cast<T>(kLimit)));
         law.update(near);
         open.update(near);
-        const T u_near = open.control()(0);
-        CHECK(damp::abs(law.control()(0) - u_near) <= T{4} * eps<T>() * damp::abs(u_near)); // inside the box: the law itself
+        const T u_near = open.control();
+        CHECK(damp::abs(law.control() - u_near) <= T{4} * eps<T>() * damp::abs(u_near)); // inside the box: the law itself
 
         // A rail that moves is set at run time.
         auto lim = law.limits();
@@ -188,7 +187,7 @@ TEST_SUITE("LQ limits") {
         REQUIRE(law.set_limits(lim));
         CHECK(law.limits().input.upper(0) == T{5});
         law.update(far);
-        CHECK(damp::abs(law.control()(0)) == T{5});
+        CHECK(damp::abs(law.control()) == T{5});
     }
 
     TEST_CASE_TEMPLATE("LQI with InputLimits is the law clamped outside with back_calculate: the integrator holds against its own clamp", T, float, double) {
@@ -224,7 +223,7 @@ TEST_SUITE("LQ limits") {
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
     }
 
-    TEST_CASE_TEMPLATE("LQGI and OFLQG with InputLimits: the filter predicts with the clamped command", T, float, double) {
+    TEST_CASE_TEMPLATE("LQGI and an LQG with a disturbance model, with InputLimits: the filter predicts with the clamped command", T, float, double) {
         auto feed = [](auto& law, const ColVec<2, T>& z) { law.update(ColVec<1, T>{z(0)}); };
         auto control = [](auto& law) { return law.control(ColVec<1, T>{T{1}}); };
         int  saturated = 0;
@@ -243,8 +242,8 @@ TEST_SUITE("LQ limits") {
         const auto                      of_bound = design::state_feedback(plant(), kTs, kFree, kBound, noise, design::InputDisturbance{.walk = 1.0});
         const auto                      of_free = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of_bound.success);
-        OFLQG of_bounded{of_bound.template as<T>()};
-        OFLQG of_clamped{of_free.template as<T>()};
+        LQG of_bounded{of_bound.template as<T>()};
+        LQG of_clamped{of_free.template as<T>()};
         CHECK(gap(sampled<T>(), of_bounded, of_clamped, feed, control, saturated, y) <= tol<T>);
         CHECK(saturated > 0);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -253,9 +252,9 @@ TEST_SUITE("LQ limits") {
         REQUIRE(lqg_bound.success);
         LQG regulator{lqg_bound.template as<T>()};
         regulator.update(ColVec<1, T>{T{100}});
-        const T u = regulator.control()(0);
+        const T u = regulator.control();
         CHECK(damp::abs(u) == static_cast<T>(kLimit));
-        CHECK(regulator.applied()(0) == u); // what predict moves the filter on
+        CHECK(regulator.applied() == u); // what predict moves the filter on
 
         // The LQG is its halves: the regulator's gain and limits, the filter's gain.
         CHECK(lqg_bound.limits.input.upper(0) == kLimit);
@@ -285,11 +284,11 @@ TEST_SUITE("LQ limits") {
         CHECK(hold(T{-1}) == static_cast<T>(-0.5));
     }
 
-    TEST_CASE_TEMPLATE("the disturbance limit clamps OFLQG's disturbance estimate, and moves at run time", T, float, double) {
+    TEST_CASE_TEMPLATE("the disturbance limit clamps an LQG's disturbance estimate, and moves at run time", T, float, double) {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      res = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
-        OFLQG        law{res.template as<T>()};
+        LQG          law{res.template as<T>()};
         const auto   model = sampled<T>();
         const T      load = static_cast<T>(0.5); // on the input, the plant held at r = 0 against it
         ColVec<2, T> x{};
@@ -342,8 +341,8 @@ TEST_SUITE("LQ limits") {
         for (int k = 0; k < 3000; ++k) {
             bounded.update(xa);
             clamped.update(xb);
-            const T ua = bounded.control(r)(0);
-            T       ub = clamped.control(r)(0);
+            const T ua = bounded.control(r);
+            T       ub = clamped.control(r);
             const T outer = -((K(0, 0) * (xb(0) - T{0})) + (K(0, 2) * clamped.integral.xi(0)));
             const T asked = outer / K(0, 1);
             worst_free_demand = damp::max(worst_free_demand, damp::abs(asked));
@@ -362,14 +361,14 @@ TEST_SUITE("LQ limits") {
         CHECK(worst_free_demand > lim); // the limit bound: without it the outer terms ask for more
         CHECK(worst <= T{64} * tol<T> * T{5});
         CHECK(static_cast<double>(xa(0)) == doctest::Approx(5.0).epsilon(1e-3)); // the integrator held, then settled
-        // OFLQG: the same on the deviation from its target, d̂ standing in for the integral.
+        // An LQG with a disturbance model: the same on the deviation from its target, d̂ standing in for the integral.
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         constexpr StateSpace            noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
         const auto                      of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
-        OFLQG of_bounded{of.template as<T>()};
-        OFLQG of_clamped{of.template as<T>()};
-        auto  of_limits = of_bounded.limits();
+        LQG  of_bounded{of.template as<T>()};
+        LQG  of_clamped{of.template as<T>()};
+        auto of_limits = of_bounded.limits();
         of_limits.demand = DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
         REQUIRE(of_bounded.set_limits(of_limits));
         const auto& Kf = of_clamped.K;
@@ -380,8 +379,8 @@ TEST_SUITE("LQ limits") {
         for (int k = 0; k < 3000; ++k) {
             of_bounded.update(ColVec<1, T>(model.C * xa));
             of_clamped.update(ColVec<1, T>(model.C * xb));
-            const T ua = of_bounded.control(r)(0);
-            T       ub = of_clamped.control(r)(0);
+            const T ua = of_bounded.control(r);
+            T       ub = of_clamped.control(r);
             const T outer = -(Kf(0, 0) * of_clamped.estimator.at_command()(0));
             const T asked = outer / Kf(0, 1);
             if (damp::abs(asked) > lim) {
@@ -448,7 +447,7 @@ TEST_SUITE("LQ limits") {
         CHECK(lqi.limits().integral.lower(0) == -0.05f);
         CHECK(lqr.limits().input.lower(0) == -1.05f);
         lqr.update(ColVec{100.0f, 0.0f});
-        CHECK(lqr.control()(0) == -1.05f);
+        CHECK(lqr.control() == -1.05f);
 
         // No limit given: unbounded in float too (an end at double's max is float's, not an overflow).
         static constexpr auto      kOpen = design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0}, design::IntegralAction{.Q = 80.0});
@@ -528,8 +527,8 @@ TEST_SUITE("LQ limits") {
             for (int k = 0; k < 4000; ++k) {
                 law.update(za);
                 outside.update(zb);
-                const double ua = law.control()(0);
-                const double asked = outside.control()(0);
+                const double ua = law.control();
+                const double asked = outside.control();
                 const double ub = damp::clamp(asked, prev - kStep, prev + kStep); // the slew clamp, by hand
                 bound += (ub != asked) ? 1 : 0;
                 worst = damp::max(worst, damp::abs(ua - ub));
@@ -556,7 +555,7 @@ TEST_SUITE("LQ limits") {
         law.update(ColVec{-100.0, 0.0});
         double prev = 0.0;
         for (int k = 0; k < 20; ++k) { // up by a step a tick until the input box stops it
-            const double u = law.control()(0);
+            const double u = law.control();
             CHECK(u == doctest::Approx(damp::min(prev + step, kLimit)).epsilon(1e-15));
             prev = u;
         }
@@ -564,16 +563,16 @@ TEST_SUITE("LQ limits") {
         auto lim = law.limits();
         lim.input = {.lower = -0.5, .upper = 0.5}; // u_prev = 1.05 now lies outside the input box
         REQUIRE(law.set_limits(lim));
-        CHECK(law.control()(0) == 0.5); // [0.95, 1.15] and [−0.5, 0.5] do not meet: the input box's nearest end
+        CHECK(law.control() == 0.5); // [0.95, 1.15] and [−0.5, 0.5] do not meet: the input box's nearest end
         law.update(ColVec{100.0, 0.0});
-        CHECK(law.control()(0) == doctest::Approx(0.5 - step).epsilon(1e-15)); // then a move from there
+        CHECK(law.control() == doctest::Approx(0.5 - step).epsilon(1e-15)); // then a move from there
 
         //! After reset() the next move is from 0, as an MPC's.
         law.reset();
-        CHECK(law.control()(0) == doctest::Approx(-step).epsilon(1e-15));
+        CHECK(law.control() == doctest::Approx(-step).epsilon(1e-15));
     }
 
-    TEST_CASE_TEMPLATE("an LQ law's memory holds against its rate clamp as against one outside it: LQI, delayed LQI, LQGI, OFLQG", T, float, double) {
+    TEST_CASE_TEMPLATE("an LQ law's memory holds against its rate clamp as against one outside it: LQI, delayed LQI, LQGI, LQG with a disturbance model", T, float, double) {
         //! The rated law and the free one clamped outside with back_calculate are one tick: the
         //! integrators compare the input applied with the one asked, a filter and the delay states
         //! move on the clamped command.
@@ -604,8 +603,8 @@ TEST_SUITE("LQ limits") {
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
 
-        OFLQG of{design::state_feedback(plant(), kTs, kFree, kRate, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
-        OFLQG of_out{design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
+        LQG of{design::state_feedback(plant(), kTs, kFree, kRate, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
+        LQG of_out{design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}).template as<T>()};
         CHECK(slew_gap(sampled<T>(), of, of_out, read, bound, y) <= tol<T>);
         CHECK(bound > 10);
         CHECK(static_cast<double>(y) == doctest::Approx(1.0).epsilon(1e-3));
@@ -621,9 +620,9 @@ TEST_SUITE("LQ limits") {
         REQUIRE(rated.set_limits(lim));
         CHECK(rated.limits().input_rate.upper(0) == 50.0); // read back as set
         rated.update(ColVec{-100.0, 0.0});
-        CHECK(within_ulps(rated.control()(0), 0.5));
+        CHECK(within_ulps(rated.control(), 0.5));
         rated.update(ColVec{100.0, 0.0});
-        CHECK(within_ulps(rated.control()(0), 0.25));
+        CHECK(within_ulps(rated.control(), 0.25));
         const double nan = runtime_nan();
         for (const Bounds<1>& bad : {Bounds<1>{.lower = 0.1, .upper = -0.1}, Bounds<1>{.lower = nan}, Bounds<1>{.upper = nan}}) {
             auto refused = rated.limits();
@@ -641,7 +640,7 @@ TEST_SUITE("LQ limits") {
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kIntegral)));                                     // LQI
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise)));                                        // LQG
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, kIntegral)));                             // LQGI
-        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, design::InputDisturbance{.walk = 1.0}))); // OFLQG
+        CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, kNoise, design::InputDisturbance{.walk = 1.0}))); // an LQG with a disturbance model
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, inverted, InputDelay<2>{0.014})));                          // on the delayed plant
         CHECK(refused(design::state_feedback(discretize(plant(), kTs).value(), kFree, inverted)));                            // a discrete plant
         CHECK(refused(design::state_feedback(plant(), kTs, kFree, design::InputRateLimits{.upper = {nan}})));
@@ -679,10 +678,10 @@ TEST_SUITE("LQ limits") {
         REQUIRE(law.set_limits(lim));
         REQUIRE(fresh.set_limits(lim));
         for (int k = 0; k < 50; ++k) {
-            const ColVec           x{-4.0f, 0.0f};
-            const ColVec<1, float> u = law.step(ColVec{1.0f}, x);
-            CHECK(within_ulps(u, fresh.step(ColVec{1.0f}, x), 64.0f, 1.0f));
-            CHECK(damp::abs(u(0)) <= (0.01f * static_cast<float>(k + 1)) * 1.0001f); // from 0, at most 0.01 a tick
+            const ColVec x{-4.0f, 0.0f};
+            const float  u = law.step(1.0f, x);
+            CHECK(within_ulps(u, fresh.step(1.0f, x), 64.0f, 1.0f));
+            CHECK(damp::abs(u) <= (0.01f * static_cast<float>(k + 1)) * 1.0001f); // from 0, at most 0.01 a tick
         }
     }
 
@@ -696,7 +695,7 @@ TEST_SUITE("LQ limits") {
         CHECK(lqr.limits.input.upper(0) == damp::numeric_limits<double>::max());
         LQR law{lqr};
         law.update(ColVec{1.0, 1.0});
-        CHECK(law.control()(0) == 0.0);
+        CHECK(law.control() == 0.0);
         CHECK_FALSE(law.valid());
         CHECK(LQR{design::state_feedback(plant(), kTs, design::LQRCost{.Q = Q, .R = 1.0})}.valid());
 
@@ -719,7 +718,7 @@ TEST_SUITE("LQ limits") {
         LQI        law{res.template as<T>()};
         const auto tick = [&] {
             law.update(ColVec<2, T>{});
-            const T u = law.control(ColVec<1, T>{T{100}})(0); // far above what the input limits allow
+            const T u = law.control(ColVec<1, T>{T{100}}); // far above what the input limits allow
             law.predict();
             return u;
         };
@@ -746,7 +745,7 @@ TEST_SUITE("LQ limits") {
             CHECK(static_cast<double>(law.integral.unwind(0, 0) * du_dxi) == doctest::Approx(1.0).epsilon(1e-5));
             law.integral.xi(0) = T{3} * static_cast<T>(kLimit) / du_dxi; // asks three times the limit
             law.update(ColVec<2, T>{});
-            const T u = law.control(ColVec<1, T>{T{5}})(0);
+            const T u = law.control(ColVec<1, T>{T{5}});
             REQUIRE(u == static_cast<T>(kLimit));
             const T xi = law.integral.xi(0);
             const T e = law.integral.e(0);
@@ -796,7 +795,7 @@ TEST_SUITE("LQ limits") {
                 seed = (seed * 1664525U) + 1013904223U;                                               // a fixed sequence: the same on every host
                 const double noise = 0.0346 * ((static_cast<double>(seed >> 8U) / 16777216.0) - 0.5); // uniform, σ ≈ 0.01
                 law.update(ColVec<2, float>{static_cast<float>(x(0) + noise), static_cast<float>(x(1))});
-                const float u = law.control(ColVec{1.0f})(0);
+                const float u = law.control(ColVec{1.0f});
                 law.predict();
                 x = (model.A * x) + (model.B * ColVec<1>{static_cast<double>(u)});
                 if (k >= kTicks - kTail) {
@@ -899,9 +898,9 @@ TEST_SUITE("LQ limits") {
         lim.demand = DemandLimit{.state = 1, .outer = {0}, .lower = inverted.lower(0), .upper = inverted.upper(0)};
         CHECK(refused(lim));
         law.update(ColVec{100.0, 0.0});
-        CHECK(law.control(ColVec{0.0})(0) == -kLimit); // the design's box, still
+        CHECK(law.control(ColVec{0.0}) == -kLimit); // the design's box, still
 
-        //! Every LQ law refuses one, and OFLQG an inverted disturbance limit too.
+        //! Every LQ law refuses one, and an LQG with a disturbance model an inverted disturbance limit too.
         const auto inverted_refused = [&](auto runtime) {
             auto       l = runtime.limits();
             const auto u = l.input;
@@ -911,7 +910,7 @@ TEST_SUITE("LQ limits") {
         CHECK(inverted_refused(LQR{design::state_feedback(plant(), kTs, kFree, kBound)}));
         CHECK(inverted_refused(LQG{design::state_feedback(plant(), kTs, kFree, kBound, kNoise)}));
         CHECK(inverted_refused(LQGI{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, kIntegral)}));
-        OFLQG of{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, design::InputDisturbance{.walk = 1.0})};
+        LQG of{design::state_feedback(plant(), kTs, kFree, kBound, kNoise, design::InputDisturbance{.walk = 1.0})};
         CHECK(inverted_refused(of));
         auto d = of.limits();
         d.disturbance = inverted;
@@ -953,9 +952,9 @@ TEST_SUITE("LQ limits") {
         CHECK(law.limits().integral.lower(0) == -damp::numeric_limits<float>::max());
         for (int k = 0; k < 50; ++k) {
             const ColVec<2, float> x{-4.0f + (0.01f * static_cast<float>(k)), 0.0f};
-            const ColVec<1, float> u = law.step(ColVec{1.0f}, x);
-            CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f));
-            CHECK(damp::abs(u(0)) <= 0.5f);
+            const float            u = law.step(1.0f, x);
+            CHECK(within_ulps(u, held.step(1.0f, x), 64.0f, 1.0f));
+            CHECK(damp::abs(u) <= 0.5f);
         }
 
         //! The design gives a demand limit, so its Law holds one: another, or none, is taken as the runtime takes it.
@@ -984,24 +983,24 @@ TEST_SUITE("LQ limits") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kFree, kIntegral);
         static constexpr auto kLqg = design::state_feedback(plant(), kTs, kFree, kNoise);
         static constexpr auto kLqgi = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral);
-        static constexpr auto kOflqg = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0});
+        static constexpr auto kLqgDist = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0});
         static constexpr auto kLqrRate = design::state_feedback(plant(), kTs, kFree, kRate);
         static constexpr auto kLqiRate = design::state_feedback(plant(), kTs, kFree, kIntegral, kRate);
         static constexpr auto kLqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, kRate);
         static constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kFree, kNoise, kIntegral, kRate);
-        static constexpr auto kOflqgRate = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
+        static constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kFree, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
         static_assert(std::is_same_v<decltype(LQR{kLqr}), LQR<2, 1, double>>);                               // without: the type it was
         constexpr size_t kBoxes = 5;                                                                         // the box, the period and the move's box, for one input
         static_assert(sizeof(LQR{kLqrRate}) == sizeof(LQR{kLqr}) + ((kBoxes + 1) * sizeof(double)));         // and the base of the move
         static_assert(sizeof(LQI{kLqiRate}) == sizeof(LQI{kLqi}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
         static_assert(sizeof(LQG{kLqgRate}) == sizeof(LQG{kLqg}) + ((kBoxes + 1) * sizeof(double)));         // and the feedforward
         static_assert(sizeof(LQGI{kLqgiRate}) == sizeof(LQGI{kLqgi}) + ((kBoxes + 1) * sizeof(double)));     // and the feedforward
-        static_assert(sizeof(OFLQG{kOflqgRate}) == sizeof(OFLQG{kOflqg}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
+        static_assert(sizeof(LQG{kLqgDistRate}) == sizeof(LQG{kLqgDist}) + ((kBoxes + 1) * sizeof(double))); // and the feedforward
         static_assert(sizeof(Law<kLqrRate, float>) == sizeof(Law<kLqr, float>) + sizeof(float));             // the base of the move
         static_assert(sizeof(Law<kLqiRate, float>) == sizeof(Law<kLqi, float>) + sizeof(float));             // the feedforward
         static_assert(sizeof(Law<kLqgRate, float>) == sizeof(Law<kLqg, float>) + sizeof(float));             // the feedforward
         static_assert(sizeof(Law<kLqgiRate, float>) == sizeof(Law<kLqgi, float>) + sizeof(float));
-        static_assert(sizeof(Law<kOflqgRate, float>) == sizeof(Law<kOflqg, float>) + sizeof(float));
+        static_assert(sizeof(Law<kLqgDistRate, float>) == sizeof(Law<kLqgDist, float>) + sizeof(float));
     }
 
     TEST_CASE("an LQ law's limits and an MPC's are read and set the same way, and both bind from the next tick") {
@@ -1016,8 +1015,8 @@ TEST_SUITE("LQ limits") {
         const ColVec far{-1.0, 0.0};
         lqr.update(far);
         law.update(far);
-        REQUIRE(lqr.control()(0) > 0.1);
-        REQUIRE(law.control()(0) > 0.1);
+        REQUIRE(lqr.control() > 0.1);
+        REQUIRE(law.control() > 0.1);
 
         auto lq_lim = lqr.limits();
         auto mpc_lim = law.limits();
@@ -1025,8 +1024,8 @@ TEST_SUITE("LQ limits") {
         mpc_lim.input = {.lower = -0.1, .upper = 0.1};
         REQUIRE(lqr.set_limits(lq_lim));
         REQUIRE(law.set_limits(mpc_lim));
-        CHECK(lqr.control()(0) == 0.1);
-        CHECK(law.control()(0) == doctest::Approx(0.1).epsilon(1e-12));
+        CHECK(lqr.control() == 0.1);
+        CHECK(law.control() == doctest::Approx(0.1).epsilon(1e-12));
         CHECK(law.last_status() == design::QPStatus::Success);
 
         lq_lim.input = {.lower = 0.1, .upper = -0.1};

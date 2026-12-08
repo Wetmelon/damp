@@ -5,7 +5,7 @@
 
 /**
  * @file heater_lqg_sketch.cpp
- * @brief Heater with dead time — offset-free LQG, the dead time in one sample, flashable sketch
+ * @brief Heater with dead time — LQG with a disturbance model, the dead time in one sample, flashable sketch
  *
  * Target: copy this file + heater_lqg_controller.hpp; replace the thermistor read and
  * the heater PWM write. Closed-loop SIL: heater_lqg_sil.cpp (same law, same tick).
@@ -25,7 +25,7 @@ using namespace damp::examples_heater_lqg;
 
 static constexpr int kHeaterPin = 5;
 
-// The design's offset-free LQG in float: its gains, filter, delay state and power limit constants
+// The design's LQG with a disturbance model in float: its gains, filter, delay state and power limit constants
 // of the type, folded into the tick (::Tunable holds them as members, which set_gains and
 // set_limits retune)
 static constinit Law<kLaw, float> law;

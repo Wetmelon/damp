@@ -40,8 +40,8 @@
  * grids) via @c analysis::.
  *
  * No alias maps onto design::pr, the lead-lag designs, design::repetitive, design::smc,
- * design::stsmc, design::adrc, design::esc, design::smith_predictor, design::steady_state_target,
- * design::mpc, design::observer, design::mhe or design::eso: those are called by their own names.
+ * design::stsmc, design::adrc, design::esc, design::smith_predictor, design::mpc, design::observer,
+ * design::mhe or design::eso: those are called by their own names.
  */
 
 #include <cstddef>

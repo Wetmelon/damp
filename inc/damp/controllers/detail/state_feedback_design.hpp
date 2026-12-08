@@ -172,7 +172,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 
 /**
  * @brief The target of an LQ law with a measured disturbance, on the model of @p sys with @p delay,
- *        design::steady_state_target's with the same options (held_target): under [d̂; d] holding
+ *        design::detail::steady_state_target's with the same options (held_target): under [d̂; d] holding
  *        at r the outputs its disturbance model or TrackedOutputs @p spec lists, else the steady
  *        state under d that holds at 0 the integrated outputs @p Ci (an LQI's, NI > 0, whose
  *        integrators then hold r) or every output (a regulator), with no map of r. Either holds
@@ -251,7 +251,7 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *
  * The point does not move the gain, the filter or the target's maps, which are the deviation
  * model's: the result carries it, the filter's on its own model (with_operating_point), the
- * target's offset that makes it absolute (target_at_point, as design::steady_state_target's), and
+ * target's offset that makes it absolute (target_at_point, as design::detail::steady_state_target's), and
  * r's map of y there (reference_map: the held outputs, or the integrated ones on a measured state).
  * @return The result; status the first failure: the gain's, the limits', the filter's, the target's,
  *         then invalid_parameter for a point with an entry that is not finite
@@ -323,7 +323,7 @@ template<
             }
         }();
         if constexpr (has_point<Point>) {
-            out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::steady_state_target's
+            out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::detail::steady_state_target's
         } else {
             out.target = target;
         }

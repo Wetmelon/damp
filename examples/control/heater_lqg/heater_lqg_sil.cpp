@@ -5,7 +5,7 @@
 
 /**
  * @file heater_lqg_sil.cpp
- * @brief Heater with dead time — host SIL for the offset-free LQG, the dead time in one sample: the sketch's law on a
+ * @brief Heater with dead time — host SIL for the LQG with a disturbance model, the dead time in one sample: the sketch's law on a
  *        hotend with the true transport delay, a colder room than assumed, and a fan at 240 s
  *
  * The block, the header's kPlant in degrees above the true room, is integrated with RK4 every
@@ -36,7 +36,7 @@ using plotlypp::Figure;
 using plotlypp::Layout;
 using plotlypp::Scatter;
 
-// The same law as the sketch: the design's offset-free LQG in float
+// The same law as the sketch: the design's LQG with a disturbance model in float
 static constinit Law<kLaw, float> law;
 
 namespace {
@@ -69,7 +69,7 @@ void add_line(Figure& fig, const std::vector<double>& t, const std::vector<doubl
 } // namespace
 
 int main() {
-    fmt::print("===== Hotend, 5 s dead time: offset-free LQG, its power limit in the design (host SIL) =====\n\n");
+    fmt::print("===== Hotend, 5 s dead time: LQG with a disturbance model, its power limit in the design (host SIL) =====\n\n");
 
     // τ Ṫ = −(T − T_room) + K (P(t − θ) − fan loss): the header's block in x = T − T_room, the fan
     // a heat loss at the heater's input that nothing measures
@@ -134,7 +134,7 @@ int main() {
     add_line(fig, t_tick, d_hat, "disturbance estimate d̂", 1, 2, true);
     const auto xd = plot::panel_x_domain();
     auto       layout = Layout()
-                            .title([](auto& tt) { tt.text("Hotend, 5 s dead time: offset-free LQG from a cold start, a 5 W fan from 240 s"); })
+                            .title([](auto& tt) { tt.text("Hotend, 5 s dead time: LQG with a disturbance model from a cold start, a 5 W fan from 240 s"); })
                             .xaxis(Layout::Xaxis().domain(xd).showticklabels(false).anchor("y"))
                             .yaxis(Layout::Yaxis().title([](auto& tt) { tt.text("T [°C]"); }).domain({0.45, 1.0}))
                             .xaxis(2, Layout::Xaxis().domain(xd).matches("x").title([](auto& tt) { tt.text("Time (s)"); }).anchor("y2"))

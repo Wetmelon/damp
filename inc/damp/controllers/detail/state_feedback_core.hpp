@@ -11,8 +11,8 @@
  * @brief The runtime the LQ laws share: detail::StateFeedbackCore, one tick with every feature
  *        (integral action, a filter, a steady-state target, delay states) optional
  *
- * The runtime built on it is StateFeedback (state_feedback_runtime.hpp), which LQR, LQI, LQG, LQGI
- * and OFLQG (lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp, oflqg.hpp) alias; the design that feeds it is
+ * The runtime built on it is StateFeedback (state_feedback_runtime.hpp), which LQR, LQI, LQG and
+ * LQGI (lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp) alias; the design that feeds it is
  * design::state_feedback (state_feedback.hpp), and the types it hands it are in
  * state_feedback_types.hpp. Law<kRes, T> is in lq_law.hpp, beside this header.
  */
@@ -20,6 +20,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -167,8 +168,8 @@ struct LawPoint {
  * forms y − y_op and u − u_op itself (FixedGainObserver), its estimate absolute. The command is
  * u_op + δu, and the input applied, the move's base and the command the integrators compare it
  * with start at u_op. r is in y's units. The target is absolute, its offset added
- * (SteadyStateTarget::equilibrium, the same as design::steady_state_target's on the same plant and
- * point), and the law runs on the absolute state about it; with a disturbance model the filter is
+ * (SteadyStateTarget::equilibrium, the same as design::detail::steady_state_target's on the same
+ * plant and point), and the law runs on the absolute state about it; with a disturbance model the filter is
  * anchored on it in absolute units too. Integrators on the measured state take the reference's
  * value at the point off r (point_reference) and integrate r − y with y the model's output there;
  * through a filter they read the reading itself, r − y, which needs no offset. In a form with r,
@@ -211,13 +212,13 @@ struct LawPoint {
  * law ticked update → control → write → back_calculate → predict calls predict() once after the
  * last track, as step does at its start.
  *
- * A law with nothing to preload (LQR, LQG, an OFLQG away from a steady state) hands over with the
- * bump of its own command, within a move limit's box about u, unless its design took a
- * design::Handover (HO): then its first command after a track stores e = u_tracked − u_law,
- * u_tracked clamped into the input limits, and adds it, e decaying by exp(−Ts/fade_time) each tick;
- * the sum is clamped into the limits, and the integrators take e as a feedforward, not as
- * saturation (an LQI's, for what its preload leaves). Without HO there is no storage and no
- * per-tick work for it.
+ * A law with nothing to preload (LQR, LQG, one with a disturbance model away from a steady state)
+ * hands over with the bump of its own command, within a move limit's box about u, unless its
+ * design took a design::Handover (HO): then its first command after a track stores
+ * e = u_tracked − u_law, u_tracked clamped into the input limits, and adds it, e decaying by
+ * exp(−Ts/fade_time) each tick; the sum is clamped into the limits, and the integrators take e as a
+ * feedforward, not as saturation (an LQI's, for what its preload leaves). Without HO there is no
+ * storage and no per-tick work for it.
  *
  * With input delay states (NID > 0, a design on a plant whose input arrives late) the law's model is
  * [x; v(k−1); …; v(k−NID)]. On a measured state update takes the plant state x, and the law holds
@@ -296,13 +297,14 @@ struct LawPoint {
 template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NID = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
 struct StateFeedbackCore {
     using Traits = detail::estimator_traits<Est>;
-    static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its input delay states
-    static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
-    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before the disturbance (the law's without one)
-    static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
-    static constexpr size_t NM = kEstimated ? NY : NXL;           ///< What the integrators read: y, or the law's state
-    static constexpr size_t NR = (NI > 0) ? NI : NZ;              ///< The reference r: integrated or tracked outputs (0: none)
+    static constexpr bool   kEstimated = Traits::present;                              ///< A filter estimates the state
+    static constexpr size_t NXL = NX + (NID * NU);                                     ///< The law's model: the plant, then its input delay states
+    static constexpr size_t ND = Traits::ND;                                           ///< Disturbance states of the estimator
+    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL;                      ///< The filter's model before the disturbance (the law's without one)
+    static constexpr size_t NIn = kEstimated ? NY : NX;                                ///< What update takes: y, or the plant state
+    static constexpr size_t NM = kEstimated ? NY : NXL;                                ///< What the integrators read: y, or the law's state
+    static constexpr size_t NR = (NI > 0) ? NI : NZ;                                   ///< The reference r: integrated or tracked outputs (0: none)
+    using TickShape = detail::TickShape<T, NU, NX, NMD, NIn, (NR > 0), ColVec<NR, T>>; ///< What the ticks take: the forms of detail::TickForms
     static_assert(!kEstimated || Traits::NXE >= NXL, "The estimator is on the law's model, the delay states of late readings after it.");
     static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: one or the other, not both.");
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
@@ -668,11 +670,11 @@ public:
 
     // ---- state ---------------------------------------------------------------------------
 
-    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& applied() const
+    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
+    [[nodiscard]] constexpr decltype(auto) applied() const
         requires kRecord
     {
-        return applied_.applied;
+        return detail::held_command(applied_.applied);
     }
 
     /** @brief The estimated plant state x̂ (absolute). */

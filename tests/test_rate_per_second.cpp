@@ -117,8 +117,8 @@ TEST_SUITE("InputRateLimits per second") {
         for (int k = 0; k < 2000; ++k) {
             law.update(xa);
             free.update(xb);
-            const T ua = law.control()(0);
-            const T asked = free.control()(0);
+            const T ua = law.control();
+            const T asked = free.control();
             const T ub = damp::clamp(asked, prev - step, prev + step); // the old per-tick clamp, by hand
             free.back_calculate(ColVec<1, T>{ub});
             bound += (ub != asked) ? 1 : 0;
@@ -137,7 +137,7 @@ TEST_SUITE("InputRateLimits per second") {
         CHECK(law.limits().input_rate.upper(0) == static_cast<T>(per_tick / Ts));
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
-        CHECK(within_ulps(law.control()(0), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
+        CHECK(within_ulps(law.control(), static_cast<T>(per_tick / Ts) * static_cast<T>(slow)));
 
         //! A rate set after the redesign moves over its period, and reads back as it was set.
         auto lim = law.limits();
@@ -146,7 +146,7 @@ TEST_SUITE("InputRateLimits per second") {
         CHECK(law.limits().input_rate.upper(0) == static_cast<T>(0.7));
         law.reset();
         law.update(ColVec<2, T>{T{-100}, T{0}});
-        CHECK(within_ulps(law.control()(0), static_cast<T>(0.7) * static_cast<T>(slow)));
+        CHECK(within_ulps(law.control(), static_cast<T>(0.7) * static_cast<T>(slow)));
     }
 
     TEST_CASE_TEMPLATE("a fixed-rate tick reads the move formed once at T_s: step(r, y) is step(r, y, T_s), which forms it each tick, through a set_limits", T, float, double) {
@@ -203,7 +203,7 @@ TEST_SUITE("InputRateLimits per second") {
         T            prev{0};
         int          bound = 0;
         for (int k = 0; k < 60; ++k) {
-            const T u = law.step(ColVec<1, T>{T{1}}, x)(0);
+            const T u = law.step(ColVec<1, T>{T{1}}, x);
             CHECK(damp::abs(u - prev) <= static_cast<T>(0.2) * (T{1} + (T{64} * eps<T>())));
             bound += (damp::abs(u - prev) >= static_cast<T>(0.2) * (T{1} - static_cast<T>(1e-4))) ? 1 : 0;
             prev = u;
@@ -218,7 +218,7 @@ TEST_SUITE("InputRateLimits per second") {
         CHECK(law.limits().input_rate.upper(0) == static_cast<T>(0.5));
         bound = 0;
         for (int k = 0; k < 60; ++k) {
-            const T u = law.step(ColVec<1, T>{T{-1}}, x)(0);
+            const T u = law.step(ColVec<1, T>{T{-1}}, x);
             CHECK(damp::abs(u - prev) <= static_cast<T>(0.05) * (T{1} + (T{64} * eps<T>())));
             bound += (damp::abs(u - prev) >= static_cast<T>(0.05) * (T{1} - static_cast<T>(1e-4))) ? 1 : 0;
             prev = u;
@@ -279,9 +279,9 @@ TEST_SUITE("InputRateLimits per second") {
         for (const T x0 : {T{-3}, T{50}, T{0.25}}) {
             a.update(ColVec<1, T>{x0});
             b.update(ColVec<1, T>{x0});
-            const T ua = a.control()(0);
+            const T ua = a.control();
             CHECK(damp::isfinite(ua));
-            CHECK(within_ulps(ua, b.control()(0), T{64}));
+            CHECK(within_ulps(ua, b.control(), T{64}));
         }
     }
 

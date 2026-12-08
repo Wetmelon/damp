@@ -41,7 +41,7 @@ int main() {
     };
     // The flashable tick, at each control period
     const auto tick = [](double /*t*/, const ColVec<2, double>& y) -> ColVec<1, double> {
-        return law.step(ColVec{static_cast<float>(target)}, y.as<float>()).as<double>();
+        return static_cast<double>(law.step(static_cast<float>(target), y.as<float>()));
     };
 
     RK4<4>          rk4;

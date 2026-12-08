@@ -102,23 +102,23 @@ TEST_SUITE("MPC held outputs") {
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = 1e-2});
         REQUIRE(art.success);
-        static_assert(decltype(OFMPC{art})::NDE == 1);
-        static_assert(std::is_same_v<decltype(OFMPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
+        static_assert(decltype(MPC{art})::NDE == 1);
+        static_assert(std::is_same_v<decltype(MPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
 
-        OFMPC        law{art};
+        MPC          law{art};
         ColVec<2>    x{};
         const double r = 1.0;
         const double w = 0.4;
         for (size_t k = 0; k < 600; ++k) {
-            x = lags_step(x, law.step(r, kLags->C * x)(0), w);
+            x = lags_step(x, law.step(r, kLags->C * x), w);
         }
         const ColVec<3> t = target_point(art.target, r, w);
         CHECK(x(1) == doctest::Approx(r).epsilon(1e-6));                          // held at r, offset-free
         CHECK(x(0) == doctest::Approx(t(0)).epsilon(1e-6));                       // the other where the target puts it
         CHECK(std::abs(x(0) - r) > 0.3);                                          // which is not r
         CHECK(law.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-6)); // the load found
-        CHECK(law.applied()(0) == doctest::Approx(t(2)).epsilon(1e-6));           // and the input the target's
-        CHECK(law.input_target()(0) == doctest::Approx(t(2)).epsilon(1e-6));      // Ru's anchor, followed
+        CHECK(law.applied() == doctest::Approx(t(2)).epsilon(1e-6));              // and the input the target's
+        CHECK(law.input_target() == doctest::Approx(t(2)).epsilon(1e-6));         // Ru's anchor, followed
         CHECK(law.last_status() == design::QPStatus::Success);
     }
 
@@ -137,28 +137,28 @@ TEST_SUITE("MPC held outputs") {
         double     x_hand = 0.0;
         const auto settle = [&](auto& m, double& state) {
             for (size_t k = 0; k < 400; ++k) {
-                state = (lag->A(0, 0) * state) + (lag->B(0, 0) * m.step(1.0, ColVec<1>{state})(0));
+                state = (lag->A(0, 0) * state) + (lag->B(0, 0) * m.step(1.0, ColVec<1>{state}));
             }
         };
         by_hand.set_input_target(u_t); // the target's input written out: the same law
         for (size_t k = 0; k < 400; ++k) {
-            const double u = law.step(1.0, ColVec<1>{x})(0);
-            CHECK(u == doctest::Approx(by_hand.step(1.0, ColVec<1>{x_hand})(0)).epsilon(1e-12));
+            const double u = law.step(1.0, ColVec<1>{x});
+            CHECK(u == doctest::Approx(by_hand.step(1.0, ColVec<1>{x_hand})).epsilon(1e-12));
             x = (lag->A(0, 0) * x) + (lag->B(0, 0) * u);
             x_hand = x;
         }
         CHECK(x == doctest::Approx(1.0).epsilon(1e-9)); // no offset
-        CHECK(law.input_target()(0) == doctest::Approx(u_t).epsilon(1e-12));
+        CHECK(law.input_target() == doctest::Approx(u_t).epsilon(1e-12));
 
         law.set_input_target(0.0); // an operating point the application prefers: Ru trades it against r
         settle(law, x);
         CHECK(x < 0.95);
-        CHECK(law.input_target()(0) == 0.0);
+        CHECK(law.input_target() == 0.0);
 
         law.clear_input_target(); // back to the target's input
         settle(law, x);
         CHECK(x == doctest::Approx(1.0).epsilon(1e-9));
-        CHECK(law.input_target()(0) == doctest::Approx(u_t).epsilon(1e-12));
+        CHECK(law.input_target() == doctest::Approx(u_t).epsilon(1e-12));
     }
 
     TEST_CASE("the measured-state MPC with TrackedOutputs: r on the listed output, every output weighed") {
@@ -174,7 +174,7 @@ TEST_SUITE("MPC held outputs") {
         MPC       law{art};
         ColVec<2> x{};
         for (size_t k = 0; k < 400; ++k) {
-            x = lags_step(x, law.step(0.7, x)(0));
+            x = lags_step(x, law.step(0.7, x));
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(x(0) == doctest::Approx(0.7).epsilon(1e-9)); // the target's x₁: at rest both lags agree
@@ -182,19 +182,19 @@ TEST_SUITE("MPC held outputs") {
         SUBCASE("under a measured disturbance, the target under it") {
             const auto md = design::mpc<20, 5>(*kLags, both_weighed(), design::MeasuredDisturbance{kLoadOnX2}, design::TrackedOutputs{{1}});
             REQUIRE(md.success);
-            const auto same = design::steady_state_target(*kLags, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
+            const auto same = design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
             CHECK(same_map(md.target.target_d, same.target_d));
             CHECK(same_map(md.target.target_r, same.target_r));
             MPC          ml{md};
             ColVec<2>    z{};
             const double w = 0.4;
             for (size_t k = 0; k < 400; ++k) {
-                z = lags_step(z, ml.step(0.7, ColVec<1>{w}, z)(0), w);
+                z = lags_step(z, ml.step(0.7, ColVec<1>{w}, z), w);
             }
             const ColVec<3> t = target_point(md.target, 0.7, w);
             CHECK(z(1) == doctest::Approx(0.7).epsilon(1e-9));
             CHECK(z(0) == doctest::Approx(t(0)).epsilon(1e-9));
-            CHECK(ml.applied()(0) == doctest::Approx(t(2)).epsilon(1e-9));
+            CHECK(ml.applied() == doctest::Approx(t(2)).epsilon(1e-9));
         }
     }
 
@@ -222,9 +222,9 @@ TEST_SUITE("MPC held outputs") {
                 r[j] = ColVec<1>{rk};
                 y_r[j] = ColVec<1>{tracked.target.target_r(0, 0) * rk}; // C = I: the target's x₁
             }
-            const double ua = held.step(r, xa)(0);
-            const double ub = given.step(y_r, xb)(0);
-            const double uc = blind.step(r[0], xc)(0); // the same law, told r now only
+            const double ua = held.step(r, xa);
+            const double ub = given.step(y_r, xb);
+            const double uc = blind.step(r[0], xc); // the same law, told r now only
             gap = damp::max(gap, std::abs(ua - ub));
             lead = (k == 35) ? ua - uc : lead;
             xa = lags_step(xa, ua);
@@ -257,10 +257,10 @@ TEST_SUITE("MPC held outputs") {
                 for (auto& step : ahead) {
                     step = ColVec<1>{r};
                 }
-                const double ua = held.step(r, xa)(0);
-                const double ub = preview.step(ahead, xb)(0);
+                const double ua = held.step(r, xa);
+                const double ub = preview.step(ahead, xb);
                 CHECK(within_ulps(ua, ub, 256.0, 1.0));
-                CHECK(held.input_target()(0) == doctest::Approx(preview.input_target()(0)).epsilon(1e-12));
+                CHECK(held.input_target() == doctest::Approx(preview.input_target()).epsilon(1e-12));
                 xa = lags_step(xa, ua, 0.1);
                 xb = lags_step(xb, ub, 0.1);
             }
@@ -323,7 +323,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::InputDisturbance{.outputs = {0}, .walk = 1e-2}, d).target), design::SteadyStateTargetResult<2, 1, 2, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::TrackedOutputs{{0}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 0, double>>);
-        static_assert(std::is_same_v<decltype(design::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         //! A regulator with no measured d has no target: every output read, nothing held.
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<2, 1, double>>);
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(*kLags, both_weighed()).target), design::SteadyStateTargetResult<2, 1, 0, 0, double>>);
@@ -331,7 +331,7 @@ TEST_SUITE("MPC held outputs") {
 
     TEST_CASE("as many held outputs as inputs: every output held at r by TrackedOutputs{}, in all three designs") {
         //! kTwoInputs: two inputs, two readings, so the target holds both, square and unique.
-        const auto tg = design::steady_state_target(*kTwoInputs, design::TrackedOutputs{});
+        const auto tg = design::detail::steady_state_target(*kTwoInputs, design::TrackedOutputs{});
         const auto mpc = design::mpc<20, 5>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{});
         const auto lqr = design::state_feedback(*kTwoInputs, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()}, design::TrackedOutputs{});
         REQUIRE(tg.success);
@@ -365,8 +365,8 @@ TEST_SUITE("MPC held outputs") {
         MPC    b{second};
         ColVec x{1.0, -0.5};
         for (size_t k = 0; k < 30; ++k) {
-            const double u = a.step(0.0, x)(0);
-            CHECK(b.step(0.0, x)(0) == doctest::Approx(u).epsilon(1e-12)); // the same QP: r = 0 holds every output at 0
+            const double u = a.step(0.0, x);
+            CHECK(b.step(0.0, x) == doctest::Approx(u).epsilon(1e-12)); // the same QP: r = 0 holds every output at 0
             if (k == 0) {
                 CHECK(u == doctest::Approx(-0.52604853604519486).epsilon(1e-12));
             } else if (k == 5) {
@@ -390,7 +390,7 @@ TEST_SUITE("MPC held outputs") {
         //! A refused design still deploys and holds its input.
         MPC refused{design::mpc<10, 4>(*kLags, both_weighed(), design::TrackedOutputs{{2}})};
         CHECK_FALSE(refused.valid());
-        CHECK(refused.step(1.0, ColVec<2>{})(0) == 0.0);
+        CHECK(refused.step(1.0, ColVec<2>{}) == 0.0);
     }
 
     TEST_CASE("a reading with feedthrough is measured, not weighed: refused only where the QP weighs or bounds it") {
@@ -451,7 +451,7 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every.success);
         static_assert(std::is_same_v<decltype(reg.target), design::SteadyStateTargetResult<2, 2, 1, 0, double>>); // d's map, no r's
         //! The same target as steady_state_target's, the LQR regulator's, and TrackedOutputs{}'s at r = 0.
-        const auto tg = design::steady_state_target(*kTwoInputs, load);
+        const auto tg = design::detail::steady_state_target(*kTwoInputs, load);
         const auto lqr = design::state_feedback(*kTwoInputs, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()}, load);
         REQUIRE(tg.success);
         REQUIRE(lqr.success);
@@ -486,7 +486,7 @@ TEST_SUITE("MPC regulator") {
         MPC    law{reg};
         ColVec x{1.0, -0.5};
         for (size_t k = 0; k < 300; ++k) {
-            x = lags_step(x, law.step(x)(0));
+            x = lags_step(x, law.step(x));
         }
         CHECK(Matrix<2, 1>(x).norm() < 1e-6);
     }
@@ -494,7 +494,7 @@ TEST_SUITE("MPC regulator") {
     TEST_CASE("through a filter: the regulator's design is TrackedOutputs{}'s QP and filter, with no map of r") {
         //! design::mpc with a KalmanNoise and no disturbance model: the QP and the filter do not depend on the
         //! target, so they are those of the design that holds every output. Neither has a runtime:
-        //! OFMPC runs with a disturbance model, whose outputs it holds at r.
+        //! MPC runs with a disturbance model, whose outputs it holds at r.
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                reg = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise);
         const auto                every = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{});
@@ -510,6 +510,6 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every_d.success);
         static_assert(std::is_same_v<decltype(reg_d.target), design::SteadyStateTargetResult<2, 2, 1, 0, double>>);
         CHECK(same_map(reg_d.target.target_d, every_d.target.target_d));
-        CHECK(same_map(reg_d.target.target_d, design::steady_state_target(kNoisyTwo, load).target_d));
+        CHECK(same_map(reg_d.target.target_d, design::detail::steady_state_target(kNoisyTwo, load).target_d));
     }
 }

@@ -14,7 +14,6 @@
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
@@ -59,10 +58,10 @@ constexpr auto kLqiHand = design::state_feedback(kCart, kTs, kWeights, design::I
 constexpr design::KalmanNoise kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-4};
 constexpr auto                kLqg = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
 constexpr auto                kLqgHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
-constexpr auto                kOflqg = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
-constexpr auto                kOflqgHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
+constexpr auto                kLqgDist = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
+constexpr auto                kLqgDistHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
 
-static_assert(kLqr.success && kLqrHand.success && kLqrZero.success && kLqi.success && kLqiHand.success && kLqg.success && kLqgHand.success && kOflqg.success && kOflqgHand.success);
+static_assert(kLqr.success && kLqrHand.success && kLqrZero.success && kLqi.success && kLqiHand.success && kLqg.success && kLqgHand.success && kLqgDist.success && kLqgDistHand.success);
 
 // The input two thirds of a period late, two delay states per input, on the measured state.
 constexpr InputDelay<2> kDelay{0.015};
@@ -76,8 +75,8 @@ static_assert(kLqrDelay.success && kLqrDelayHand.success && kLqiDelay.success &&
 constexpr design::InputDisturbance    kLoad{.walk = 1e-2};
 constexpr auto                        kKfAbout = design::kalman(kCart, kTs, kNoise, kLoad, kPoint);
 constexpr auto                        kKfPlain = design::kalman(kCart, kTs, kNoise, kLoad);
-constexpr auto                        kTgAbout = design::steady_state_target(kCart, kTs, kLoad, kPoint);
-constexpr auto                        kTgPlain = design::steady_state_target(kCart, kTs, kLoad);
+constexpr auto                        kTgAbout = design::detail::steady_state_target(kCart, kTs, kLoad, kPoint);
+constexpr auto                        kTgPlain = design::detail::steady_state_target(kCart, kTs, kLoad);
 constexpr auto                        kKfP = design::kalman(kCart, kTs, kNoise, kPoint);
 constexpr auto                        kKf = design::kalman(kCart, kTs, kNoise);
 constexpr auto                        kLqgReg = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
@@ -112,7 +111,7 @@ void check_measured(Law& law, Hand& hand) {
     for (int k = 0; k < 300; ++k) {
         const ColVec<2, T> x = dx + p.x;
         const ColVec<1, T> u = law.step(x);
-        const ColVec<1, T> u_hand = hand.step(dx) + p.u;
+        const ColVec<1, T> u_hand = hand.step(dx) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{16}, damp::abs(p.u(0))));
         CHECK(u(0) >= static_cast<T>(kLow));
         CHECK(u(0) <= static_cast<T>(kHigh));
@@ -130,7 +129,7 @@ void check_integral(Law& law, Hand& hand) {
     for (int k = 0; k < 400; ++k) {
         const ColVec<2, T> x = dx + p.x;
         const ColVec<1, T> u = law.step(r, x);
-        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dx) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dx) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         const ColVec<1, T> applied{damp::min(u(0), rail(0))}; // an actuator's own clamp, after the law
         law.back_calculate(applied);
@@ -149,7 +148,7 @@ void check_filtered(Law& law, Hand& hand) {
     for (int k = 0; k < 300; ++k) {
         const ColVec<1, T> dy = kModel.C.as<T>() * dx;
         const ColVec<1, T> u = law.step(r, ColVec<1, T>(dy + p.y));
-        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dy) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dy) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         dx = next(dx, u, p);
     }
@@ -171,7 +170,7 @@ void check_trajectory(Law& law, Hand& hand) {
         const ColVec<1, T> u_ref{static_cast<T>(2.1)};
         const ColVec<1, T> dy = kModel.C.as<T>() * dx;
         const ColVec<1, T> u = law.step(x_ref, u_ref, ColVec<1, T>(dy + p.y));
-        const ColVec<1, T> u_hand = hand.step(ColVec<2, T>(x_ref - p.x), ColVec<1, T>(u_ref - p.u), dy) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<2, T>(x_ref - p.x), ColVec<1, T>(u_ref - p.u), dy) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         dx = next(dx, u, p);
     }
@@ -254,7 +253,7 @@ TEST_SUITE("Operating point designs") {
         }
     }
 
-    TEST_CASE("An LQG and an OFLQG about a point are the hand-offset laws: absolute readings, an absolute estimate") {
+    TEST_CASE("An LQG and an LQG with a disturbance model about a point are the hand-offset laws: absolute readings, an absolute estimate") {
         {
             Law<kLqg, float>     law;
             Law<kLqgHand, float> hand;
@@ -266,13 +265,13 @@ TEST_SUITE("Operating point designs") {
             check_filtered<double>(law, hand);
         }
         {
-            Law<kOflqg, float>     law;
-            Law<kOflqgHand, float> hand;
+            Law<kLqgDist, float>     law;
+            Law<kLqgDistHand, float> hand;
             check_filtered<float>(law, hand);
         }
         {
-            Law<kOflqg, double>::Dense     law{kOflqg};
-            Law<kOflqgHand, double>::Dense hand{kOflqgHand};
+            Law<kLqgDist, double>::Dense     law{kLqgDist};
+            Law<kLqgDistHand, double>::Dense hand{kLqgDistHand};
             check_filtered<double>(law, hand);
         }
     }
@@ -282,7 +281,7 @@ TEST_SUITE("Operating point designs") {
         Law<kLqrNone, float> none;
         for (int k = -20; k <= 20; ++k) {
             const ColVec<2, float> x{0.1f * static_cast<float>(k), -0.05f * static_cast<float>(k)};
-            CHECK(within_ulps(zero.step(x)(0), none.step(x)(0), 4.0f));
+            CHECK(within_ulps(zero.step(x), none.step(x), 4.0f));
         }
         static_assert(sizeof(Law<kLqrZero, float>) == sizeof(Law<kLqrNone, float>));
         static_assert(sizeof(Law<kLqr, float>) == sizeof(Law<kLqrNone, float>)); // a point on a Law: constants of the type
@@ -306,9 +305,9 @@ TEST_SUITE("Operating point designs") {
         CHECK(moved.limits().input.upper(0) == limits.input.upper(0));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2> x{-0.25 + (0.01 * k), 0.02};
-            const double    u = there.step(ColVec{0.3}, x)(0);
-            CHECK(within_ulps(moved.step(ColVec{0.3}, x)(0), u, 16.0, 1.0));
-            CHECK(within_ulps(tunable.step(ColVec{0.3}, x)(0), u, 16.0, 1.0));
+            const double    u = there.step(ColVec{0.3}, x);
+            CHECK(within_ulps(moved.step(ColVec{0.3}, x), u, 16.0, 1.0));
+            CHECK(within_ulps(tunable.step(ColVec{0.3}, x), u, 16.0, 1.0));
         }
 
         Law<kLqg, float>::Dense filtered{kLqg.as<float>()};
@@ -326,12 +325,12 @@ TEST_SUITE("Operating point designs") {
         const OperatingPoint bad{.x = {nan, 0.0}, .u = {2.0}};
         CHECK(design::state_feedback(kCart, kTs, kWeights, bad).status == design::DesignStatus::invalid_parameter);
         CHECK(design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0}, bad).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, bad).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, bad).status == design::DesignStatus::invalid_parameter);
 
         Law<kLqr, float>::Dense law{kLqr.as<float>()};
-        const float             before = law.step(ColVec{0.6f, 0.0f})(0);
+        const float             before = law.step(ColVec{0.6f, 0.0f});
         CHECK_FALSE(law.set_operating_point(OperatingPoint{.x = {runtime_nan<float>(), 0.0f}, .u = {2.0f}}));
-        CHECK(law.step(ColVec{0.6f, 0.0f})(0) == before);
+        CHECK(law.step(ColVec{0.6f, 0.0f}) == before);
     }
 
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {
@@ -345,7 +344,7 @@ TEST_SUITE("Operating point designs") {
         Law<kLqi, double>     b;
         for (int k = 0; k < 20; ++k) {
             const ColVec<2> x{0.5 + (0.02 * k), 0.0};
-            CHECK(within_ulps(a.step(ColVec{0.8}, x)(0), b.step(ColVec{0.8}, x)(0), 1e9, 1.0));
+            CHECK(within_ulps(a.step(ColVec{0.8}, x), b.step(ColVec{0.8}, x), 1e9, 1.0));
         }
 
         const double nan = runtime_nan();
@@ -378,8 +377,8 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("steady_state_target about a point: r in y's units, the target absolute") {
-        constexpr auto kAbout = design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint);
-        constexpr auto kPlain = design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}});
+        constexpr auto kAbout = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint);
+        constexpr auto kPlain = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}});
         static_assert(kAbout.success);
         const SteadyStateTarget about{kAbout};
         const SteadyStateTarget plain{kPlain};
@@ -397,7 +396,7 @@ TEST_SUITE("Operating point designs") {
             law.reset();
             hand.reset();
             check_measured<float>(law, hand);
-            CHECK(law.step(ColVec<2, float>(Point<float>{}.x))(0) != 0.0f);
+            CHECK(law.step(ColVec<2, float>(Point<float>{}.x)) != 0.0f);
         }
         {
             Law<kLqrDelay, double>::Tunable     law;
@@ -422,23 +421,23 @@ TEST_SUITE("Operating point designs") {
         }
         Law<kLqrDelay, double> at_rest;
         for (int k = 0; k < 4; ++k) {
-            CHECK(at_rest.step(kPoint.x)(0) == doctest::Approx(2.0).epsilon(1e-12)); // at the point from the first tick: u_op
+            CHECK(at_rest.step(kPoint.x) == doctest::Approx(2.0).epsilon(1e-12)); // at the point from the first tick: u_op
         }
     }
 
-    TEST_CASE("A target and an observer composed by hand about a point: the anchor absolute, the OFLQG's own command, float and double") {
+    TEST_CASE("A target and an observer composed by hand about a point: the anchor absolute, the command of an LQG with a disturbance model, float and double") {
         const auto run = []<typename T>(T /*scalar*/) {
-            FixedGainObserver              about{kKfAbout.as<T>()};
-            FixedGainObserver              plain{kKfPlain.as<T>()};
-            const SteadyStateTarget        tg_about{kTgAbout.as<T>()};
-            const SteadyStateTarget        tg_plain{kTgPlain.as<T>()};
-            typename Law<kOflqg, T>::Dense law{kOflqg.as<T>()};
-            const Point<T>                 p{};
-            const auto                     K = kOflqg.K.as<T>();
-            const ColVec<1, T>             r{static_cast<T>(1.0)};
-            const auto                     clamp = [](T u) { return damp::min(damp::max(u, static_cast<T>(kLow)), static_cast<T>(kHigh)); };
-            ColVec<2, T>                   dx{static_cast<T>(-0.3), T{0}};
-            ColVec<1, T>                   u_prev = p.u;
+            FixedGainObserver                about{kKfAbout.as<T>()};
+            FixedGainObserver                plain{kKfPlain.as<T>()};
+            const SteadyStateTarget          tg_about{kTgAbout.as<T>()};
+            const SteadyStateTarget          tg_plain{kTgPlain.as<T>()};
+            typename Law<kLqgDist, T>::Dense law{kLqgDist.as<T>()};
+            const Point<T>                   p{};
+            const auto                       K = kLqgDist.K.as<T>();
+            const ColVec<1, T>               r{static_cast<T>(1.0)};
+            const auto                       clamp = [](T u) { return damp::min(damp::max(u, static_cast<T>(kLow)), static_cast<T>(kHigh)); };
+            ColVec<2, T>                     dx{static_cast<T>(-0.3), T{0}};
+            ColVec<1, T>                     u_prev = p.u;
             for (int k = 0; k < 200; ++k) {
                 const ColVec<1, T> dy = kModel.C.as<T>() * dx;
                 about.predict(u_prev);
@@ -453,7 +452,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<2, T> x_dev = detail::leading<2>(about.at_command());
                 const T            u = clamp(about.anchor_input()(0) - (K * x_dev)(0));
                 const T            u_plain = clamp(plain.anchor_input()(0) + p.u(0) - (K * detail::leading<2>(plain.at_command()))(0));
-                const T            u_law = law.step(r, ColVec<1, T>(dy + p.y))(0);
+                const T            u_law = law.step(r, ColVec<1, T>(dy + p.y));
                 CHECK(within_ulps(u, u_plain, T{64}, damp::abs(p.u(0))));
                 CHECK(within_ulps(u_law, u, T{64}, damp::abs(p.u(0))));
                 u_prev = ColVec<1, T>{u};
@@ -461,20 +460,20 @@ TEST_SUITE("Operating point designs") {
             }
             const auto at_law = law.target.equilibrium(r, law.disturbance_estimate());
             const auto at_design = tg_about.equilibrium(r, law.disturbance_estimate());
-            CHECK(within_ulps(at_law.x, at_design.x, T{8}, T{1})); // the law's target is design::steady_state_target's
+            CHECK(within_ulps(at_law.x, at_design.x, T{8}, T{1})); // the law's target is design::detail::steady_state_target's
             CHECK(within_ulps(at_law.u, at_design.u, T{8}, T{1}));
         };
         run(0.0f);
         run(0.0);
     }
 
-    TEST_CASE("A law's target is design::steady_state_target's on the same plant and point: absolute, with delay states") {
+    TEST_CASE("A law's target is design::detail::steady_state_target's on the same plant and point: absolute, with delay states") {
         static constexpr auto kLate = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs}, kPoint);
-        static constexpr auto kTarget = design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs}, kPoint);
-        static constexpr auto kPlain = design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs});
+        static constexpr auto kTarget = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs}, kPoint);
+        static constexpr auto kPlain = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kDelay, OutputDelay<1>{kTs});
         static_assert(kLate.success && kTarget.success && kPlain.success);
         CHECK(within_ulps(kLate.target.offset, kTarget.offset, 8.0, 1.0));
-        CHECK(within_ulps(kLqg.target.offset, design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint).offset, 8.0, 1.0));
+        CHECK(within_ulps(kLqg.target.offset, design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, kPoint).offset, 8.0, 1.0));
 
         const SteadyStateTarget about{kTarget};
         const SteadyStateTarget plain{kPlain};
@@ -511,11 +510,11 @@ TEST_SUITE("Operating point designs") {
             const ColVec<2, float> x{0.6f, -0.1f};
             law.update(x);
             hand.update(x - p.x);
-            CHECK(within_ulps(law.control()(0), hand.control()(0) + p.u(0), 16.0f, 2.0f)); // regulated to the point
+            CHECK(within_ulps(law.control(), hand.control() + p.u(0), 16.0f, 2.0f)); // regulated to the point
             const ColVec<2, float> x_ref{0.55f, 0.05f};
             const ColVec<1, float> u_ref{1.9f};
-            CHECK(within_ulps(law.control(x_ref, u_ref)(0), hand.control(x_ref - p.x, u_ref - p.u)(0) + p.u(0), 16.0f, 2.0f));
-            CHECK(within_ulps(law.control(x_ref, u_ref)(0), (u_ref - (kLqr.K.as<float>() * (x - x_ref)))(0), 16.0f, 2.0f)); // the law about the trajectory, no point in it
+            CHECK(within_ulps(law.control(x_ref, u_ref), hand.control(x_ref - p.x, u_ref - p.u) + p.u(0), 16.0f, 2.0f));
+            CHECK(within_ulps(law.control(x_ref, u_ref), (u_ref - (kLqr.K.as<float>() * (x - x_ref)))(0), 16.0f, 2.0f)); // the law about the trajectory, no point in it
         }
         {
             Law<kLqrDelay, double>     law;
@@ -525,7 +524,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<2> x{0.5 + (0.004 * k), 0.1};
                 const ColVec<2> x_ref{0.5 + (0.003 * k), 0.08};
                 const ColVec<1> u_ref{2.0 + (0.01 * k)};
-                CHECK(within_ulps(law.step(x_ref, u_ref, x)(0), hand.step(x_ref - p.x, u_ref - p.u, x - p.x)(0) + 2.0, 16.0, 2.0)); // the delay states about u*, absolute
+                CHECK(within_ulps(law.step(x_ref, u_ref, x), hand.step(x_ref - p.x, u_ref - p.u, x - p.x) + 2.0, 16.0, 2.0)); // the delay states about u*, absolute
             }
         }
         {
@@ -537,8 +536,8 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<1, float> d{0.3f};
                 const ColVec<2, float> x_ref{0.45f, 0.0f};
                 const ColVec<1, float> u_ref{2.2f};
-                CHECK(within_ulps(law.step(d, x)(0), hand.step(d, x - p.x)(0) + p.u(0), 16.0f, 2.0f)); // the steady state under d, absolute
-                CHECK(within_ulps(law.step(x_ref, u_ref, d, x)(0), hand.step(x_ref - p.x, u_ref - p.u, d, x - p.x)(0) + p.u(0), 16.0f, 2.0f));
+                CHECK(within_ulps(law.step(d, x), hand.step(d, x - p.x) + p.u(0), 16.0f, 2.0f)); // the steady state under d, absolute
+                CHECK(within_ulps(law.step(x_ref, u_ref, d, x), hand.step(x_ref - p.x, u_ref - p.u, d, x - p.x) + p.u(0), 16.0f, 2.0f));
             }
         }
         {
@@ -552,7 +551,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<1> du_ref{0.05};
                 const ColVec<1> dy = kModel.C * dx;
                 const ColVec<1> u = law.step(r, dx_ref, du_ref, dy + p.y);
-                CHECK(within_ulps(u(0), hand.step(r - p.y, dx_ref, du_ref, dy)(0) + 2.0, 64.0, 2.0));
+                CHECK(within_ulps(u(0), hand.step(r - p.y, dx_ref, du_ref, dy) + 2.0, 64.0, 2.0));
                 dx = next(dx, u, p);
             }
         }
@@ -613,7 +612,7 @@ TEST_SUITE("Operating point designs") {
     TEST_CASE("set_gains(res) installs a redesign at a new point: its target and its filter's point, as the law designed there") {
         static constexpr OperatingPoint kOther{.x = {-0.25, 0.0}, .u = {-0.5}, .y = {-0.1}};
         static constexpr auto           kLqgThere = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
-        static constexpr auto           kOflqgThere = design::state_feedback(kCart, kTs, kWeights, kNoise, kLoad, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
+        static constexpr auto           kLqgDistThere = design::state_feedback(kCart, kTs, kWeights, kNoise, kLoad, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
         static constexpr auto           kLqiThere = design::state_feedback(kCart, kTs, kWeights, design::IntegralAction{.Q = 20.0, .tracking_time = 0.05}, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kOther);
         const auto                      tick_both = [](auto& moved, auto& there, double r) {
             moved.reset();
@@ -623,8 +622,8 @@ TEST_SUITE("Operating point designs") {
             ColVec<2> dx{0.1, 0.0};
             for (int k = 0; k < 100; ++k) {
                 const ColVec<1> y{(kModel.C * dx)(0) + kOther.y(0)};
-                const double    u = there.step(ColVec{r}, y)(0);
-                CHECK(within_ulps(moved.step(ColVec{r}, y)(0), u, 64.0, 1.0));
+                const double    u = there.step(ColVec{r}, y);
+                CHECK(within_ulps(moved.step(ColVec{r}, y), u, 64.0, 1.0));
                 dx = ColVec<2>((kModel.A * dx) + (kModel.B * ColVec{u - kOther.u(0)}));
             }
             if constexpr (requires { there.disturbance_estimate(); }) {
@@ -646,9 +645,9 @@ TEST_SUITE("Operating point designs") {
             tick_both(moved, there, 0.4);
         }
         {
-            Law<kOflqg, double>::Dense      moved{kOflqg};
-            Law<kOflqgThere, double>::Dense there{kOflqgThere};
-            CHECK(moved.set_gains(kOflqgThere));
+            Law<kLqgDist, double>::Dense      moved{kLqgDist};
+            Law<kLqgDistThere, double>::Dense there{kLqgDistThere};
+            CHECK(moved.set_gains(kLqgDistThere));
             tick_both(moved, there, 0.4);
         }
         {
@@ -660,8 +659,8 @@ TEST_SUITE("Operating point designs") {
             tick_both(moved, there, 0.4);
         }
         {
-            Law<kOflqg, float>::Tunable      moved;
-            Law<kOflqgThere, float>::Tunable there;
+            Law<kLqgDist, float>::Tunable      moved;
+            Law<kLqgDistThere, float>::Tunable there;
             CHECK(moved.set_operating_point(kOther.as<float>()));
             const auto at = there.target.equilibrium(ColVec{0.4f}, ColVec{0.1f});
             CHECK(within_ulps(moved.target.equilibrium(ColVec{0.4f}, ColVec{0.1f}).x, at.x, 16.0f, 1.0f));
@@ -673,22 +672,22 @@ TEST_SUITE("Operating point designs") {
             CHECK(moved.set_gains(kLqiThere));
             for (int k = 0; k < 50; ++k) {
                 const ColVec<2> x{-0.25 + (0.01 * k), 0.02};
-                CHECK(within_ulps(moved.step(ColVec{0.3}, x)(0), there.step(ColVec{0.3}, x)(0), 16.0, 1.0));
+                CHECK(within_ulps(moved.step(ColVec{0.3}, x), there.step(ColVec{0.3}, x), 16.0, 1.0));
             }
         }
     }
 
     TEST_CASE("A design without a point pays nothing for it: no storage, and the type it was") {
-        static_assert(sizeof(Law<kOflqg, float>) == sizeof(Law<kOflqgHand, float>)); // the target's offset and the filter's point: constants of the type
+        static_assert(sizeof(Law<kLqgDist, float>) == sizeof(Law<kLqgDistHand, float>)); // the target's offset and the filter's point: constants of the type
         static_assert(sizeof(Law<kLqrDelay, float>) == sizeof(Law<kLqrDelayHand, float>));
         static_assert(sizeof(Law<kLqgHand, float>::Dense) < sizeof(Law<kLqg, float>::Dense)); // ::Dense holds the point as members only where the design took one
-        static_assert(sizeof(Law<kOflqgHand, float>::Dense) < sizeof(Law<kOflqg, float>::Dense));
+        static_assert(sizeof(Law<kLqgDistHand, float>::Dense) < sizeof(Law<kLqgDist, float>::Dense));
         static_assert(sizeof(decltype(SteadyStateTarget{kTgPlain})) < sizeof(decltype(SteadyStateTarget{kTgAbout})));
         static_assert(sizeof(decltype(FixedGainObserver{kKfPlain})) < sizeof(decltype(FixedGainObserver{kKfAbout})));
         static_assert(sizeof(decltype(KalmanFilter{kKf})) < sizeof(decltype(KalmanFilter{kKfP})));
         static_assert(sizeof(Law<kKfP, float>::Recursive) == sizeof(Law<kKf, float>::Recursive));
         static_assert(std::is_same_v<decltype(kTgPlain), const design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kOflqgHand.target)>, design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
-        CHECK(kOflqgHand.target.success);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(kLqgDistHand.target)>, design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        CHECK(kLqgDistHand.target.success);
     }
 }

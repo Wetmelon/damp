@@ -189,7 +189,7 @@ TEST_SUITE("LQGI") {
             const ColVec<2> y = sys2.C * xp;
             const ColVec<3> in{r[0], y[0], y[1]};
             const ColVec<1> u = ss.C * xc + ss.D * in;
-            const ColVec<1> u_rt = runtime.step(r.as<float>(), y.as<float>()).as<double>();
+            const ColVec<1> u_rt{static_cast<double>(runtime.step(r.as<float>(), y.as<float>()))};
             if (k < 8) {
                 CHECK(u[0] == doctest::Approx(u_rt[0]).epsilon(1e-4));
             }
@@ -309,7 +309,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         ColVec<2>    x{};
         for (int k = 0; k < 20000; ++k) {
             const ColVec<1> y = plant_d.C * x;
-            const ColVec<1> u = law.step(r.as<float>(), y.as<float>()).as<double>();
+            const ColVec<1> u{static_cast<double>(law.step(r.as<float>(), y.as<float>()))};
             x = plant_d.A * x + plant_d.B * (u + ColVec{0.5}); // constant input disturbance
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-4));
@@ -378,14 +378,14 @@ TEST_SUITE("LQGI on a plant with feedthrough") {
                 double    us_prev = 0.0;
                 ColVec<3> s{};
                 for (int k = 0; k < 2000; ++k) {
-                    const double u = law.step(ColVec{1.0}, ColVec<1>{x + (D * u_prev)})[0];
+                    const double u = law.step(ColVec{1.0}, ColVec<1>{x + (D * u_prev)});
                     y = x + (D * u);
                     x = (a * x) + (b * u);
                     u_prev = u;
                     if (k < 200) {
                         const ColVec<2> in{1.0, xs + (D * us_prev)};
                         const double    u_ss = (ss.C * s + ss.D * in)[0];
-                        const double    u_rt = runtime.step(ColVec{1.0}, ColVec<1>{in[1]})[0];
+                        const double    u_rt = runtime.step(ColVec{1.0}, ColVec<1>{in[1]});
                         CHECK(u_ss == doctest::Approx(u_rt).epsilon(1e-9));
                         s = ss.A * s + ss.B * in;
                         xs = (a * xs) + (b * u_rt);

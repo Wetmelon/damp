@@ -35,6 +35,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -242,7 +243,7 @@ constexpr auto state_feedforward(const P& plant, const Args&... args) {
  *   u^\star_k = U_h y^\star_k + U_p d + U_s s_k,\qquad
  *   s_{k+1} = S s_k + S_p d .
  * @f]
- * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state of design::steady_state_target.
+ * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at r = y*.
  *
  * @tparam NX States of the model
  * @tparam NU Inputs, and as many controlled outputs
@@ -899,8 +900,8 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
  * terms exactly, and the reference held at its last sample supplies the rest.
  *
  * The inverse is certified on the steady state: its maps of the reference now must solve the
- * target system of design::steady_state_target with a normwise backward error below √ε, and each
- * output row is checked against its own scale.
+ * steady-state target system of the LQ laws and MPC with a normwise backward error below √ε, and
+ * each output row is checked against its own scale.
  *
  * @see "Decoupling in the design and synthesis of multivariable control systems" (Falb &
  *      Wolovich, 1967), IEEE TAC 12(6): the relative degrees and the decoupling matrix
@@ -1105,9 +1106,15 @@ struct StateFeedforward {
      * @brief The input that moves the model from @p x_ref to @p x_ref_next in one sample (least squares)
      * @param x_ref      State reference now, x*ₖ
      * @param x_ref_next State reference one sample ahead, x*ₖ₊₁
+     * @return u*, a number on a plant with one input (a law's u_ref takes it), else a ColVec
      */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
-        return ColVec<NU, T>((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+    [[nodiscard]] constexpr detail::command_t<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
+        const ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+        if constexpr (NU == 1) {
+            return u(0);
+        } else {
+            return u;
+        }
     }
 
 private:
@@ -1131,7 +1138,7 @@ StateFeedforward(const design::StateFeedforwardResult<NX, NU, T>&) -> StateFeedf
  *
  * Runs design::output_inverse. Each tick takes y*ₖ … y*ₖ₊NP₋₁ and returns x*ₖ and u*ₖ, the
  * state and the input now of the model's trajectory through them. A law takes them as its
- * reference point: `law.control({}, p.x, p.u)` for a law with a target (OFLQG), whose r is then
+ * reference point: `law.control({}, p.x, p.u)` for a law with a target (an LQG with a disturbance model), whose r is then
  * zero. The preview advances one sample per tick. The zero dynamics start at rest, and reset()
  * returns them there.
  *

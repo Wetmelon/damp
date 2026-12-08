@@ -183,15 +183,15 @@ TEST_CASE("warm-start default MPC matches the stateless policy tick for tick") {
     for (size_t k = 0; k < 200; ++k) {
         const auto uw = warm.step(r, xw);
         const auto uc = cold.step(r, xc);
-        CHECK(uw(0) == doctest::Approx(uc(0)).epsilon(1e-9));
+        CHECK(uw == doctest::Approx(uc).epsilon(1e-9));
         // Transient pick orders may differ either way; the guaranteed win is at
         // steady state, where the hint equals the active set.
         if (k >= 150) {
             warm_settled += warm.last_iterations();
             cold_settled += cold.last_iterations();
         }
-        xw = plant_step(xw, uw(0));
-        xc = plant_step(xc, uc(0));
+        xw = plant_step(xw, uw);
+        xc = plant_step(xc, uc);
     }
     CHECK(warm_settled <= cold_settled);
     CHECK(xw(0) == doctest::Approx(1.0).epsilon(0.02));
@@ -239,9 +239,9 @@ TEST_CASE("ADMM solver policy drives the MPC like the active-set default") {
     for (size_t k = 0; k < 120; ++k) {
         const auto ue = exact.step(r, xe);
         const auto ua = admm.step(r, xa);
-        CHECK(ua(0) == doctest::Approx(ue(0)).epsilon(1e-4));
-        xe = plant_step(xe, ue(0));
-        xa = plant_step(xa, ua(0));
+        CHECK(ua == doctest::Approx(ue).epsilon(1e-4));
+        xe = plant_step(xe, ue);
+        xa = plant_step(xa, ua);
     }
     CHECK(xa(0) == doctest::Approx(1.0).epsilon(0.02));
 }
@@ -375,8 +375,8 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     CHECK(exact.last_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_status() == design::QPStatus::Infeasible);
     CHECK(admm.last_iterations() < 2000); // was the whole 20000 budget, reported as MaxIterations
-    CHECK(ue(0) == doctest::Approx(0.5));
-    CHECK(ua(0) == doctest::Approx(0.5));
+    CHECK(ue == doctest::Approx(0.5));
+    CHECK(ua == doctest::Approx(0.5));
 
     exact.back_calculate(ColVec{0.3});
     admm.back_calculate(ColVec{0.3});
@@ -384,7 +384,7 @@ TEST_CASE("ADMM reports an MPC's infeasible constraint set like the active-set d
     const auto ua2 = admm.step(r, x);
     CHECK(exact.last_status() == design::QPStatus::Success);
     CHECK(admm.last_status() == design::QPStatus::Success);
-    CHECK(ua2(0) == doctest::Approx(ue2(0)).epsilon(1e-6));
+    CHECK(ua2 == doctest::Approx(ue2).epsilon(1e-6));
 }
 
 // --- Interior point ------------------------------------------------------------
@@ -439,9 +439,9 @@ TEST_CASE("interior-point solver policy drives the MPC like the active-set defau
     for (size_t k = 0; k < 120; ++k) {
         const auto ue = exact.step(r, xe);
         const auto ui = ip.step(r, xi);
-        CHECK(ui(0) == doctest::Approx(ue(0)).epsilon(1e-5));
-        xe = plant_step(xe, ue(0));
-        xi = plant_step(xi, ui(0));
+        CHECK(ui == doctest::Approx(ue).epsilon(1e-5));
+        xe = plant_step(xe, ue);
+        xi = plant_step(xi, ui);
     }
     CHECK(xi(0) == doctest::Approx(1.0).epsilon(0.02));
 }

@@ -25,5 +25,5 @@ constexpr auto kLqi = state_feedback(
 
 extern "C" float tick__lqi(const float* r, const float* x_ref, const float* u_ref, const float* x) {
     static constinit damp::Law<kLqi, float> law;
-    return law.step(damp::ColVec{*r}, codegen::read4(x_ref), damp::ColVec{*u_ref}, codegen::read4(x))(0);
+    return law.step(*r, codegen::read4(x_ref), *u_ref, codegen::read4(x));
 }

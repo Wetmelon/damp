@@ -351,17 +351,17 @@ TEST_SUITE("Model inverse: plant-inversion feedforward and the stable output inv
         double                 worst = 0.0;
         for (size_t k = 0; k + 30 < 200; ++k) {
             const auto next = again.step(preview_at<30>(t.y, k + 1));
-            worst = damp::max(worst, damp::abs(ff.control(p.x, next.x)(0) - p.u(0)));
+            worst = damp::max(worst, damp::abs(ff.control(p.x, next.x) - p.u(0)));
             p = next;
         }
         CHECK(worst <= ((64.0 * res.truncation) + (1024.0 * kEps)) * (size[1] + (max_abs(res.u_zero) * size[0])));
     }
 
-    TEST_CASE("output_inverse holds the steady state of design::steady_state_target at rest") {
+    TEST_CASE("output_inverse holds the steady state of design::detail::steady_state_target at rest") {
         const auto sys = sampled_third_order();
         const auto res = design::output_inverse<30>(sys);
         REQUIRE(res.success);
-        const auto target = design::steady_state_target(sys, design::TrackedOutputs{});
+        const auto target = design::detail::steady_state_target(sys, design::TrackedOutputs{});
         REQUIRE(target.success);
         // Per unit output: x_hold is O(1); u_hold carries x_hold's rounding through D*⁻¹ (u_zero).
         const double tol_x = 1024.0 * kEps;

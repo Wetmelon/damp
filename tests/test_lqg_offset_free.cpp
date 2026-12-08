@@ -10,7 +10,6 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqgi.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/disturbance.hpp"
@@ -40,7 +39,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> make_plant() {
 }
 } // namespace
 
-TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
+TEST_SUITE("LQG with a disturbance model") {
     TEST_CASE("design succeeds") {
         constexpr auto sys = make_plant();
         constexpr auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = Matrix{{0.1}}}, design::InputDisturbance{.walk = 1.0});
@@ -55,7 +54,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         //! A velocity held at r: [A−I, B; C, D] is singular (the first column is zero), so there is no unique target.
         auto velocity = sys;
         velocity.C = Matrix{{0.0, 1.0}};
-        CHECK(design::steady_state_target(velocity, design::TrackedOutputs{}).status == design::DesignStatus::singular);
+        CHECK(design::detail::steady_state_target(velocity, design::TrackedOutputs{}).status == design::DesignStatus::singular);
     }
 
     TEST_CASE("a continuous plant is refused, as by lqg; continuous plant + Ts designs at Ts") {
@@ -81,7 +80,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
 
-        auto         ctrl = OFLQG{result};
+        auto         ctrl = LQG{result};
         ColVec       x{0.0, 0.0};
         const ColVec r{1.0};
         const double w_true = 0.4;
@@ -140,7 +139,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}}, model);
         REQUIRE(res.success);
 
-        OFLQG        ctrl{res};
+        LQG          ctrl{res};
         ColVec<4>    x{};
         const ColVec r{0.01};
         const double load_force = -0.8;
@@ -159,8 +158,8 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
-        OFLQG     setpoint{result};
-        OFLQG     tracking{result};
+        LQG       setpoint{result};
+        LQG       tracking{result};
         ColVec<2> xs{};
         ColVec<2> xt{};
         double    worst = 0.0;
@@ -178,7 +177,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
-        OFLQG        ctrl{result};
+        LQG          ctrl{result};
         ColVec<2>    x{};
         const double w = 0.3; // [rad/s]
         const double Ts = 0.1;
@@ -214,7 +213,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
         );
         REQUIRE(result.success);
 
-        OFLQG        ctrl{result};
+        LQG          ctrl{result};
         ColVec       x{0.0, 0.0};
         ColVec<1>    u_held{};
         const ColVec r{1.0};
@@ -239,7 +238,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             const design::LQRCost<2, 1>     w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
             const auto                      result = design::state_feedback(sys, w, noise, spec);
             REQUIRE(result.success);
-            OFLQG        law{result};
+            LQG          law{result};
             ColVec<2>    x{};
             double       u = 0.0;
             double       y = 0.0;
@@ -247,7 +246,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             for (int k = 0; k < 6000; ++k) {
                 const double d_in = output_bias ? 0.0 : d;
                 y = (sys.C * x)(0) + (D * (u + d_in)) + (output_bias ? d : 0.0); // the held input is u[k−1]
-                u = law.step(ColVec{1.0}, ColVec<1>{y})(0);
+                u = law.step(ColVec{1.0}, ColVec<1>{y});
                 x = (sys.A * x) + (sys.B * ColVec<1>{u + d_in});
             }
             CHECK(law.disturbance_estimate()(0) == doctest::Approx(d).epsilon(1e-4));
@@ -259,7 +258,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
     }
 }
 
-TEST_CASE("lqg, lqgi and oflqg read a plant with no noise inputs as noise on every state and reading") {
+TEST_CASE("an LQG, an LQGI and an LQG with a disturbance model read a plant with no noise inputs as noise on every state and reading") {
     constexpr auto       full = make_plant(); // G = I, H = I
     constexpr StateSpace bare{.A = full.A, .B = full.B, .C = full.C, .Ts = full.Ts};
     static_assert(damp::is_same_v<decltype(bare), const StateSpace<2, 1, 1>>);

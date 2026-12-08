@@ -35,7 +35,7 @@ local function config_or(key, default)
     return value
 end
 
--- The constexpr budgets: the OFMPC's design (51 rows on a 9-state model) takes 2^28 of GCC's
+-- The constexpr budgets: the MPC's design (51 rows on a 9-state model) takes 2^28 of GCC's
 -- operations, four times the tests', and fits clang's under the tests' -fconstexpr-steps.
 local gcc_flags = WARNINGS_COMMON .. ' ' .. WARNINGS_GCC .. ' -fconstexpr-ops-limit=268435456'
 local clang_flags = CLANG_WARNINGS .. ' ' .. CXXFLAGS_CLANG .. CLANG_TEST_CXXFLAGS

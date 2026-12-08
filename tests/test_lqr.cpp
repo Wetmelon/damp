@@ -81,14 +81,14 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
         const ColVec x{1.0, 2.0};
         ctrl.update(x);
         const auto u = ctrl.control();
-        CHECK(u[0] == doctest::Approx(-(res.K(0, 0) * 1.0 + res.K(0, 1) * 2.0)));
+        CHECK(u == doctest::Approx(-(res.K(0, 0) * 1.0 + res.K(0, 1) * 2.0)));
     }
 
     SUBCASE("tracking error is zero at the reference") {
         const ColVec x{3.0, -1.0};
         ctrl.update(x);
         const auto u = ctrl.control(x, {}); // x_ref == x
-        CHECK(u[0] == doctest::Approx(0.0));
+        CHECK(u == doctest::Approx(0.0));
     }
 }
 

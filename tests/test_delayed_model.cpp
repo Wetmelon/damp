@@ -31,7 +31,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -53,7 +52,7 @@ using damp::test::within_ulps;
 
 namespace {
 
-/// The heater of examples/control/heater_ofmpc: K = 6 °C/W, τ = 30 s, sampled at Ts = 2 s here.
+/// The heater of examples/control/heater_mpc: K = 6 °C/W, τ = 30 s, sampled at Ts = 2 s here.
 constexpr double kA = -1.0 / 30.0; // [1/s] the block's pole
 constexpr double kB = 6.0 / 30.0;  // [°C/(W·s)] the heater's gain on it
 constexpr double kTs = 2.0;
@@ -117,7 +116,7 @@ SetpointRun setpoint_run(Law& law, const StateSpace<2, 1, 1>& truth, double r) {
     ModelPlant<2> plant{truth};
     SetpointRun   out{};
     for (int k = 0; k < 400; ++k) {
-        const double u = std::clamp(law.step(ColVec<1>{r}, ColVec<1>{plant.y()})[0], 0.0, 40.0);
+        const double u = std::clamp(law.step(ColVec<1>{r}, ColVec<1>{plant.y()}), 0.0, 40.0);
         law.back_calculate(ColVec<1>{u});
         plant.step(u, (k >= 200) ? -2.0 : 0.0);
         if (k < 200) {
@@ -216,7 +215,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         double        prev = plant.y();
         for (int k = 0; k < 20; ++k) {
             law.update(ColVec<2>{plant.y(), u_prev});
-            const double u = law.control()[0];
+            const double u = law.control();
             plant.step(u, 0.0);
             u_prev = u;
             const double expect = (k == 0) ? phi * prev : pole * prev;
@@ -240,7 +239,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         int           sign_changes = 0;
         double        last_turn = 0.0; // the largest |x| over the last full turn
         for (int k = 0; k < 20; ++k) {
-            blind_plant.step(blind_law.step(ColVec<1>{blind_plant.y()})[0], 0.0);
+            blind_plant.step(blind_law.step(ColVec<1>{blind_plant.y()}), 0.0);
             const double expect = (phi * x_k) - ((k == 0) ? 0.0 : gam * k0 * x_km1);
             CHECK(blind_plant.y() == doctest::Approx(expect).epsilon(1e-9));
             sign_changes += ((blind_plant.y() > 0.0) != (x_k > 0.0)) ? 1 : 0;
@@ -282,7 +281,7 @@ TEST_SUITE("Input delay: a model of the plant") {
             double        sent = 0.0;                                       // the input the plant received, or the command, at k − 1
             int           clamped = 0;
             for (int k = 0; k < 30; ++k) {
-                const double u = law.step(ColVec<1>{plant.y()})[0]; // predict with k − 1's input, update, control
+                const double u = law.step(ColVec<1>{plant.y()}); // predict with k − 1's input, update, control
                 CHECK(law.estimator.state_estimate()(1) == doctest::Approx(sent).epsilon(1e-12).scale(10.0));
                 const double applied = std::clamp(u, -10.0, 10.0);
                 clamped += (applied != u) ? 1 : 0;
@@ -313,14 +312,14 @@ TEST_SUITE("Input delay: a model of the plant") {
             const auto mpc = design::mpc<30, 4>(*model, w, c, kNoise, load);
             REQUIRE(lqg.success);
             REQUIRE(mpc.success);
-            using Est = std::remove_cvref_t<decltype(OFMPC{mpc}.estimator)>;
+            using Est = std::remove_cvref_t<decltype(MPC{mpc}.estimator)>;
             static_assert(Est::NXE == 2 && std::is_same_v<std::remove_cvref_t<decltype(std::declval<const Est&>().state())>, ColVec<3>>); // [x; v(k−1)], then d
 
             const auto truth = delayed_heater(theta);
-            OFLQG      lqg_law{lqg};
-            OFLQG      lqg_blind_law{lqg_blind};
-            OFMPC      mpc_law{mpc};
-            OFMPC      mpc_blind_law{mpc_blind};
+            LQG        lqg_law{lqg};
+            LQG        lqg_blind_law{lqg_blind};
+            MPC        mpc_law{mpc};
+            MPC        mpc_blind_law{mpc_blind};
             const auto a = setpoint_run(lqg_law, truth, 100.0);
             const auto b = setpoint_run(lqg_blind_law, truth, 100.0);
             const auto m = setpoint_run(mpc_law, truth, 185.0);
@@ -357,10 +356,10 @@ TEST_SUITE("Input delay: a model of the plant") {
         CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
-        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
-        REQUIRE(ofmpc.success);
-        CHECK(within_ulps(ofmpc.observer.Q, res.observer.Q, 64.0));
-        CHECK(ofmpc.observer.R(0, 0) == 0.01);
+        const auto mpc_dist = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
+        REQUIRE(mpc_dist.success);
+        CHECK(within_ulps(mpc_dist.observer.Q, res.observer.Q, 64.0));
+        CHECK(mpc_dist.observer.R(0, 0) == 0.01);
     }
 }
 
@@ -409,7 +408,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
             ColVec<2> x{};
             Recorded  rec{clamp ? clamped : unclamped};
             for (int k = 0; k < 300; ++k) {
-                const double u = law.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{(kPlantD.C * x)(0, 0)})[0];
+                const double u = law.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{(kPlantD.C * x)(0, 0)});
                 double       in = u;
                 if (clamp) {
                     in = std::clamp(u, -0.8, 0.8);
@@ -429,7 +428,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
         ColVec<2> x{};
         double    xi_scale = 0.0;
         for (int k = 0; k < 200; ++k) {
-            const double u = with_ff.step(ColVec<1>{setpoint_at(k)}, x)[0];
+            const double u = with_ff.step(ColVec<1>{setpoint_at(k)}, x);
             static_cast<void>(plain.step(ColVec<1>{setpoint_at(k)}, x));
             const double ff = 0.3 * std::sin(0.05 * k);
             with_ff.back_calculate(ColVec<1>{u + ff}, ColVec<1>{ff}); // no clamp: u_sat = u_cmd + u_ff
@@ -446,7 +445,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
         ColVec<2> z{};
         bool      held = false;
         for (int k = 0; k < 200; ++k) {
-            const double u = misread.step(ColVec<1>{setpoint_at(k)}, z)[0];
+            const double u = misread.step(ColVec<1>{setpoint_at(k)}, z);
             static_cast<void>(reference.step(ColVec<1>{setpoint_at(k)}, z));
             const double ff = 0.3 * std::sin(0.05 * k);
             misread.back_calculate(ColVec<1>{u + ff});

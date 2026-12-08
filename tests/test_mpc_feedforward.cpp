@@ -15,9 +15,9 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
@@ -84,8 +84,8 @@ double against_shifted(Law fed, Law hand, RefAt ref_at, double u_ref) {
         const auto      r = ref_at(k);
         const ColVec<2> x_ref = planned(k);
         hand.back_calculate(ColVec<1>{u_prev - u_ref});
-        const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, x)(0);
-        gap.add(u, hand.step(r, ColVec<2>(x - x_ref))(0) + u_ref);
+        const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, x);
+        gap.add(u, hand.step(r, ColVec<2>(x - x_ref)) + u_ref);
         x = lags_step(x, u);
         u_prev = u;
     }
@@ -155,15 +155,15 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<2> x_ref{0.2 * std::sin(0.2 * static_cast<double>(k)), 0.1};
             const ColVec    u_ref{0.05};
             lqr.update(x);
-            const double u_lqr = lqr.control(r, x_ref, u_ref)(0);
-            const double u_mpc = mpc.step(r, x_ref, u_ref, x)(0);
+            const double u_lqr = lqr.control(r, x_ref, u_ref);
+            const double u_mpc = mpc.step(r, x_ref, u_ref, x);
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
-            CHECK(mpc.input_target()(0) == doctest::Approx(lq.target.target_r(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
+            CHECK(mpc.input_target() == doctest::Approx(lq.target.target_r(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
             x = (di.A * x) + (di.B * ColVec<1>{u_mpc});
         }
     }
 
-    TEST_CASE("an offset-free MPC tracks a ramp given through x_ref, the speed its feedforward, as the OFLQG does") {
+    TEST_CASE("an MPC with a disturbance model tracks a ramp given through x_ref, the speed its feedforward, as the LQG does") {
         //! A mass with friction, the position read: v' = −c·v + b·u. The ramp at v_ref is a
         //! trajectory of the model under u_ref = c·v_ref/b: handed both, the law follows it with no
         //! lag and d̂ stays 0, the filter carrying the point's motion between ticks.
@@ -174,10 +174,10 @@ TEST_SUITE("MPC feedforward") {
         const auto                    truth = discretize(cart, kTs).value();
         const design::KalmanNoise     noise{.Q = diag(1e-4, 1e-2), .R = Matrix{{1e-6}}};
         design::MPCCost               w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
-        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
-        const auto                    oflqg = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
-        REQUIRE(ofmpc.success);
-        REQUIRE(oflqg.success);
+        const auto                    mpc_dist = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
+        const auto                    lqg_dist = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
+        REQUIRE(mpc_dist.success);
+        REQUIRE(lqg_dist.success);
 
         struct Run {
             double lag{0.0};   ///< The worst |p − p_ref| over the last third
@@ -192,15 +192,15 @@ TEST_SUITE("MPC feedforward") {
                     out.lag = std::max(out.lag, std::abs(x(0) - p_ref));
                 }
                 const ColVec<1> y{x(0)};
-                const double    u = fed ? law.step(0.0, ColVec<2>{p_ref, v_ref}, ColVec<1>{u_ff}, y)(0) : law.step(p_ref, y)(0);
+                const double    u = fed ? law.step(0.0, ColVec<2>{p_ref, v_ref}, ColVec<1>{u_ff}, y) : law.step(p_ref, y);
                 x = (truth.A * x) + (truth.B * ColVec<1>{u});
             }
             out.d_hat = law.disturbance_estimate()(0);
             return out;
         };
         const double u_hold = c * v_ref / b;
-        const Run    mpc_fed = run(OFMPC{ofmpc}, u_hold, true);
-        const Run    lqg_fed = run(OFLQG{oflqg}, u_hold, true);
+        const Run    mpc_fed = run(MPC{mpc_dist}, u_hold, true);
+        const Run    lqg_fed = run(LQG{lqg_dist}, u_hold, true);
         CHECK(mpc_fed.lag < 1e-9);
         CHECK(std::abs(mpc_fed.d_hat) < 1e-9);
         CHECK(lqg_fed.lag < 1e-9);
@@ -209,13 +209,13 @@ TEST_SUITE("MPC feedforward") {
         //! The plant carries no load, so the filter finds none either way. Without u_ref the model
         //! carries the point under no input, slowing it, and both laws lag the ramp; with r alone
         //! the target is a standstill at p_ref, and they lag more.
-        const Run mpc_speed_only = run(OFMPC{ofmpc}, 0.0, true);
-        const Run lqg_speed_only = run(OFLQG{oflqg}, 0.0, true);
+        const Run mpc_speed_only = run(MPC{mpc_dist}, 0.0, true);
+        const Run lqg_speed_only = run(LQG{lqg_dist}, 0.0, true);
         CHECK(mpc_speed_only.lag > 1e-2);
         CHECK(lqg_speed_only.lag > 1e-2);
         CHECK(std::abs(mpc_speed_only.d_hat) < 1e-9);
-        CHECK(run(OFMPC{ofmpc}, 0.0, false).lag > 5.0 * mpc_speed_only.lag);
-        CHECK(run(OFLQG{oflqg}, 0.0, false).lag > 5.0 * lqg_speed_only.lag);
+        CHECK(run(MPC{mpc_dist}, 0.0, false).lag > 5.0 * mpc_speed_only.lag);
+        CHECK(run(LQG{lqg_dist}, 0.0, false).lag > 5.0 * lqg_speed_only.lag);
     }
 
     TEST_CASE("a measured-state MPC with an InputDelay pads x_ref with u_ref on the delay states it holds") {
@@ -239,15 +239,15 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<2> x_ref = planned(k);
             const double    r = (k < 60) ? 0.0 : 0.3;
             hand.back_calculate(ColVec<1>{u_prev - u_ref});
-            const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, plant)(0);
-            gap.add(u, hand.step(r, plant - x_ref)(0) + u_ref);
+            const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, plant);
+            gap.add(u, hand.step(r, plant - x_ref) + u_ref);
             x = (truth.A * x) + (truth.B * ColVec<1>{u});
             u_prev = u;
         }
         CHECK(gap.worst < 1e-9);
     }
 
-    TEST_CASE("an OFMPC pads them through its filter: an InputDelay's delay states at u_ref, on a late reading") {
+    TEST_CASE("an MPC with a disturbance model pads them through its filter: an InputDelay's delay states at u_ref, on a late reading") {
         //! At a point the model holds, x_ref = (a, a) under u_ref = a, the law is the shifted one:
         //! readings less C·x_ref, the input less u_ref, both filters started at the point. The QP
         //! reads the input's delay states; the late readings' are the filter's alone, at 0 in the
@@ -265,8 +265,8 @@ TEST_SUITE("MPC feedforward") {
         const double    a = 0.6;
         const ColVec<2> x_ref{a, a};
         const ColVec<1> u_ref{a};
-        OFMPC           fed{art};
-        OFMPC           hand{art};
+        MPC             fed{art};
+        MPC             hand{art};
         ColVec<7>       x{};
         for (size_t i = 0; i < 7; ++i) {
             x(i) = a; // at rest at the point: each lag, the input on its way and every reading at a
@@ -280,8 +280,8 @@ TEST_SUITE("MPC feedforward") {
             const double    w = (k < 150) ? 0.0 : 0.3;
             const ColVec<2> y = truth.C * x;
             hand.back_calculate(ColVec<1>{u_prev - a});
-            const double u = fed.step(r, x_ref, u_ref, y)(0);
-            gap.add(u, hand.step(r, y - x_ref)(0) + a);
+            const double u = fed.step(r, x_ref, u_ref, y);
+            gap.add(u, hand.step(r, y - x_ref) + a);
             x = (truth.A * x) + (truth.B * ColVec<1>{u});
             x(1) += kTs * w; // a load on the second lag
             u_prev = u;
@@ -305,11 +305,11 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<1> d{(k < 80) ? 0.0 : 0.4};
             const ColVec<2> x_ref = planned(k);
             hand.back_calculate(ColVec<1>{u_prev - u_ref});
-            const double u = fed.step(0.3, x_ref, ColVec<1>{u_ref}, d, x)(0);
+            const double u = fed.step(0.3, x_ref, ColVec<1>{u_ref}, d, x);
             split.predict();
             split.update(x);
-            ticks.add(u, split.control(0.3, x_ref, ColVec<1>{u_ref}, d)(0));
-            gap.add(u, hand.step(0.3, d, x - x_ref)(0) + u_ref);
+            ticks.add(u, split.control(0.3, x_ref, ColVec<1>{u_ref}, d));
+            gap.add(u, hand.step(0.3, d, x - x_ref) + u_ref);
             x = lags_step(x, u, d(0));
             u_prev = u;
         }
@@ -328,7 +328,7 @@ TEST_SUITE("MPC feedforward") {
             ColVec<2> x{};
             double    peak = 0.0;
             for (size_t k = 0; k < 300; ++k) {
-                x = lags_step(x, law.step(0.0, ColVec{1.0, 1.0}, ColVec{1.0}, x)(0));
+                x = lags_step(x, law.step(0.0, ColVec{1.0, 1.0}, ColVec{1.0}, x));
                 peak = std::max(peak, x(1));
             }
             return ColVec<2>{x(1), peak};

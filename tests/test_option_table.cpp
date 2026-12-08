@@ -154,8 +154,10 @@ static_assert(takes_exactly<
               kind::DemandLimit,
               kind::Handover,
               kind::OperatingPoint>);
+// steady_state_target is the designs' detail, not a design: its list is named apart (no matrix in
+// docs/design_calls.md), and a law's pack fits it.
 static_assert(takes_exactly<
-              detail::steady_state_target_options,
+              detail::steady_state_target_kinds,
               kind::InputDelay,
               kind::OutputDelay,
               kind::IntegralAction, // an LQI's target holds its integrated outputs at 0 under a measured d
@@ -174,13 +176,13 @@ static_assert(takes_exactly<
               kind::StateLimits,
               kind::Terminal,
               kind::QPIterations,
-              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
-static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
-static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
-static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_options>); // and refuses nothing more: a law's pack fits its target
-static_assert(groups_within<detail::mpc_options, detail::steady_state_target_options>);
+              kind::OperatingPoint>);                                                        // the point the model was linearized about: r in y's units
+static_assert(takes_all<detail::steady_state_target_kinds, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
+static_assert(takes_all<detail::steady_state_target_kinds, detail::mpc_options>);
+static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_kinds>); // and refuses nothing more: a law's pack fits its target
+static_assert(groups_within<detail::mpc_options, detail::steady_state_target_kinds>);
 static_assert(holds_r_one_way<detail::state_feedback_options> && one_filter<detail::state_feedback_options>);
-static_assert(holds_r_one_way<detail::steady_state_target_options> && one_filter<detail::steady_state_target_options>);
+static_assert(holds_r_one_way<detail::steady_state_target_kinds> && one_filter<detail::steady_state_target_kinds>);
 static_assert(one_group<detail::mpc_options, kind::TrackedOutputs, kind::Disturbance> && one_filter<detail::mpc_options>); // no IntegralAction: an MPC holds r with a target or a disturbance model
 static_assert(!detail::state_feedback_options::excludes<kind::IntegralAction, kind::KalmanNoise> && !detail::state_feedback_options::excludes<kind::InputLimits, kind::InputRateLimits>);
 static_assert(!detail::state_feedback_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a measured d beside an estimated one

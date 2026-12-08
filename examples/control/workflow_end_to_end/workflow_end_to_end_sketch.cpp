@@ -44,6 +44,6 @@ static void write_command(float /*u*/) {
 void setup() {}
 
 void loop() {
-    write_command(law.step(ColVec{reference}, ColVec{read_angle()})(0));
+    write_command(law.step(reference, read_angle()));
     delay(static_cast<int>(kTs * 1000.0));
 }
