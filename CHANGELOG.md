@@ -11,7 +11,6 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
-- `make` builds a design shared by two files, its `Law` defined in one and ticked from an ISR in the other, with `-flto` under g++ and clang, and runs it, so the `inline constexpr` rule for a shared design is checked ([#244](https://github.com/Wetmelon/damp/issues/244)).
 - `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
 - `design::state_feedback`, `design::observer`, `design::kalman` and `design::steady_state_target` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
