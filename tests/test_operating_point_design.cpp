@@ -423,17 +423,17 @@ TEST_SUITE("Operating point designs") {
 
     TEST_CASE("A target and an observer composed by hand about a point: the anchor absolute, the command of an LQG with a disturbance model, float and double") {
         const auto run = []<typename T>(T /*scalar*/) {
-            FixedGainObserver              about{kKfAbout.as<T>()};
-            FixedGainObserver              plain{kKfPlain.as<T>()};
-            const SteadyStateTarget        tg_about{kTgAbout.as<T>()};
-            const SteadyStateTarget        tg_plain{kTgPlain.as<T>()};
+            FixedGainObserver                about{kKfAbout.as<T>()};
+            FixedGainObserver                plain{kKfPlain.as<T>()};
+            const SteadyStateTarget          tg_about{kTgAbout.as<T>()};
+            const SteadyStateTarget          tg_plain{kTgPlain.as<T>()};
             typename Law<kLqgDist, T>::Dense law{kLqgDist.as<T>()};
-            const Point<T>                 p{};
-            const auto                     K = kLqgDist.K.as<T>();
-            const ColVec<1, T>             r{static_cast<T>(1.0)};
-            const auto                     clamp = [](T u) { return damp::min(damp::max(u, static_cast<T>(kLow)), static_cast<T>(kHigh)); };
-            ColVec<2, T>                   dx{static_cast<T>(-0.3), T{0}};
-            ColVec<1, T>                   u_prev = p.u;
+            const Point<T>                   p{};
+            const auto                       K = kLqgDist.K.as<T>();
+            const ColVec<1, T>               r{static_cast<T>(1.0)};
+            const auto                       clamp = [](T u) { return damp::min(damp::max(u, static_cast<T>(kLow)), static_cast<T>(kHigh)); };
+            ColVec<2, T>                     dx{static_cast<T>(-0.3), T{0}};
+            ColVec<1, T>                     u_prev = p.u;
             for (int k = 0; k < 200; ++k) {
                 const ColVec<1, T> dy = kModel.C.as<T>() * dx;
                 about.predict(u_prev);

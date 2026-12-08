@@ -192,8 +192,8 @@ TEST_SUITE("MPC reference preview") {
         StateSpace<1, 1, 1, double, 1, 1> plant{.A = kModel->A, .B = kModel->B, .C = kModel->C, .Ts = kModel->Ts}; // process noise on the state
         const auto                        art = design::mpc<NP, NC>(plant, w, c, design::KalmanNoise{.Q = Matrix{{0.01}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 0.05});
         REQUIRE(art.success);
-        MPC  a{art};
-        MPC  b{art};
+        MPC    a{art};
+        MPC    b{art};
         double xa = 0.0;
         double xb = 0.0;
         for (int k = 0; k < 120; ++k) {

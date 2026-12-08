@@ -396,7 +396,7 @@ TEST_CASE("an MPC with a disturbance model on the sampled form with InputLimits 
     CHECK(of.mpc.b_bound(0) == doctest::Approx(0.047619047619047616).epsilon(1e-14)); // 0.1 over the range 2.1
     CHECK(of.mpc.b_bound(10) == doctest::Approx(0.5).epsilon(1e-14));
     const auto d = discretize(spring, 0.05).value();
-    MPC      law{of};
+    MPC        law{of};
     ColVec<2>  z{};
     for (int k = 0; k < 120; ++k) {
         const auto u = law.step(ColVec{1.0}, ColVec<1>{z(0)});
@@ -1015,7 +1015,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, cap);
     Law<of, double>::Tunable                           of_law{};
-    MPC                                              of_plain{of};
+    MPC                                                of_plain{of};
     CHECK(of_law.step(r, ColVec{0.0})(0) == doctest::Approx(of_plain.step(r, ColVec{0.0})(0)).epsilon(1e-12));
 }
 
@@ -1095,7 +1095,7 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
     static constexpr design::DisturbanceLimits<1>      kLoad{.lower = {-1.0}, .upper = {1.0}}; // without one its Law holds no box on d̂ to move (#228)
     static constexpr auto                              kOnConstants = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, kSoftCap, kLoad);
     Law<kOnConstants, double>::Tunable                 law{};
-    MPC                                              plain{kOnConstants};
+    MPC                                                plain{kOnConstants};
     auto                                               lim = law.limits();
     lim.input = {.lower = -0.4, .upper = 0.4};
     lim.output = {.upper = 0.5};

@@ -15,9 +15,9 @@
 #include <cstddef>
 
 #include "damp/backend.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
@@ -265,8 +265,8 @@ TEST_SUITE("MPC feedforward") {
         const double    a = 0.6;
         const ColVec<2> x_ref{a, a};
         const ColVec<1> u_ref{a};
-        MPC           fed{art};
-        MPC           hand{art};
+        MPC             fed{art};
+        MPC             hand{art};
         ColVec<7>       x{};
         for (size_t i = 0; i < 7; ++i) {
             x(i) = a; // at rest at the point: each lag, the input on its way and every reading at a

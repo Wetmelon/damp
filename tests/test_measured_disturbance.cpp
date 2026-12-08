@@ -263,8 +263,8 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_map(est, plain.target.target_d));
         CHECK(same_map(mea, plain.target.target_d));
 
-        LQG        law{md};
-        LQG        blind{plain};
+        LQG          law{md};
+        LQG          blind{plain};
         ColVec<2>    x{};
         ColVec<2>    xb{};
         const double w_measured = 0.4;
@@ -291,7 +291,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(same_map(of.target.target_r, ms.target.target_r));
 
         MPC filtered{of};
-        MPC   measured{ms};
+        MPC measured{ms};
         static_assert(decltype(filtered)::NM == 1);
         ColVec<2> xf{};
         ColVec<2> xm{};
@@ -306,7 +306,7 @@ TEST_SUITE("MeasuredDisturbance") {
         CHECK(std::abs(filtered.disturbance_estimate()(0)) < 1e-9); // every load measured: nothing left to estimate
 
         //! With a part it does not measure, d̂ takes that part.
-        MPC     partial{of};
+        MPC       partial{of};
         ColVec<2> xp{};
         for (size_t k = 0; k < 600; ++k) {
             xp = lags_step(xp, partial.step(0.7, ColVec{0.4}, xp)(0), 0.55);
@@ -376,10 +376,10 @@ TEST_SUITE("MeasuredDisturbance") {
         const auto                      ofm = design::mpc<10, 4>(kNoisyLags, both_weighed(), kNoise, dm, design::MeasuredDisturbance{kLoadOnX2});
         REQUIRE(of.success);
         REQUIRE(ofm.success);
-        LQG     a{of};
-        LQG     b{of};
-        MPC     c{ofm};
-        MPC     e{ofm};
+        LQG       a{of};
+        LQG       b{of};
+        MPC       c{ofm};
+        MPC       e{ofm};
         ColVec<2> z{};
         for (size_t k = 0; k < 30; ++k) {
             const ColVec<1> d{0.2 + (0.01 * static_cast<double>(k))};
@@ -488,12 +488,12 @@ TEST_SUITE("MeasuredDisturbance") {
         static constexpr auto kMpcDist = design::mpc<6, 2>(kNoisyLags, both_weighed(), kNoise, design::InputDisturbance{.outputs = {1}, .walk = kLoadWalk}, design::MeasuredDisturbance{kLoadOnX2});
         static_assert(kLqgDist.success && kLqr.success && kMpcDist.success);
         Law<kMpcDist, float>::Tunable f;
-        MPC                       g{kMpcDist.as<float>()};
+        MPC                           g{kMpcDist.as<float>()};
         Law<kLqgDist, float>::Tunable a;
-        LQG                       b{kLqgDist.as<float>()};
-        Law<kLqr, float>::Tunable   c;
-        LQR                         e{kLqr.as<float>()};
-        ColVec<2, float>            x{};
+        LQG                           b{kLqgDist.as<float>()};
+        Law<kLqr, float>::Tunable     c;
+        LQR                           e{kLqr.as<float>()};
+        ColVec<2, float>              x{};
         for (size_t k = 0; k < 50; ++k) {
             const ColVec d{0.3f};
             const float  u = a.step(0.5f, d, x)(0);
@@ -606,7 +606,7 @@ TEST_SUITE("MeasuredDisturbance") {
 
         //! The LQG settles at its steady state under [d̂; d], d̂ the part not measured.
         const SteadyStateTarget target{tg};
-        LQG                   law{of};
+        LQG                     law{of};
         ColVec<2>               x{};
         for (size_t k = 0; k < 800; ++k) {
             x = lags_step(x, law.step(0.7, ColVec{0.4}, x)(0), 0.55);
@@ -689,7 +689,7 @@ TEST_SUITE("MeasuredDisturbance") {
         const InputDelay<1>               late{0.05};
         const OutputDelay<1>              reading{0.04};
         const design::InputLimits         u_lim{.lower = {-2.0}, .upper = {2.0}};
-        const design::InputRateLimits     du_lim{.lower = {-5.0 / kTs}, .upper = {5.0 / kTs}};                     // 5 a tick
+        const design::InputRateLimits     du_lim{.lower = {-5.0 / kTs}, .upper = {5.0 / kTs}};                             // 5 a tick
         const auto                        own = design::detail::steady_state_target(kLagsC, kTs, dm, load, late, reading); // the target's options alone
         REQUIRE(own.success);
 

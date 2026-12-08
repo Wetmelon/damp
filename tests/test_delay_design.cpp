@@ -226,7 +226,7 @@ void check_output_laws(double theta) {
     const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
     const auto                lqg_dist = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(lqg_dist.success);
-    LQG     holding{lqg_dist};
+    LQG       holding{lqg_dist};
     Truth<NS> b{truth};
     Tail      tb;
     for (int k = 0; k < 2000; ++k) {
@@ -238,7 +238,7 @@ void check_output_laws(double theta) {
     design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
     const auto                      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
     REQUIRE(mpc_dist.success);
-    MPC     planner{mpc_dist};
+    MPC       planner{mpc_dist};
     Truth<NS> c{truth};
     Tail      tc;
     for (int k = 0; k < 2000; ++k) {
@@ -248,7 +248,7 @@ void check_output_laws(double theta) {
     CHECK(tc.worst < 1e-4);
 
     // Deployed in float: the same offset-free law, to float's precision.
-    LQG     single{lqg_dist.template as<float>()};
+    LQG       single{lqg_dist.template as<float>()};
     Truth<NS> d{truth};
     Tail      td;
     for (int k = 0; k < 2000; ++k) {
@@ -554,8 +554,8 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware) {
             REQUIRE(aware.success);
-            MPC         ca{aware};
-            MPC         cb{naive};
+            MPC           ca{aware};
+            MPC           cb{naive};
             Truth<3>      a{kTrue1};
             Truth<3>      b{kTrue1};
             const ColVec  r{0.2};
@@ -676,7 +676,7 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(aware.success);
         CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(aware.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
-        MPC         ca{aware};
+        MPC           ca{aware};
         Truth<3>      a{kTrue1};
         const ColVec  r{0.2};
         Tail          ta;
@@ -703,7 +703,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
         CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
         CHECK(within_ulps(both.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
-        MPC         cb{both};
+        MPC           cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
         const ColVec  r{0.2};
         Tail          tb;
@@ -739,9 +739,9 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
-        LQG            ca{aware};
-        LQG            cc{aware}; // the same law, its feedforward not led
-        LQG            cb{naive};
+        LQG              ca{aware};
+        LQG              cc{aware}; // the same law, its feedforward not led
+        LQG              cb{naive};
         Truth<3>         a{kTrue1};
         Truth<3>         c{kTrue1};
         Truth<3>         b{kTrue1};
@@ -1034,7 +1034,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto                      of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, dnoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay<2>{1.4 * kTs});
         REQUIRE(of.success);
         static_assert(decltype(of)::NK == 2); // the gain reads the plant's state alone
-        LQG         cof{of};
+        LQG           cof{of};
         Truth<4>      a{discretize(mass_spring(), kTs, OutputDelay<2>{1.4 * kTs}).value()};
         const ColVec  r{0.3};
         Tail          ta;
@@ -1136,7 +1136,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {
             CAPTURE(told);
-            LQG         law{of};
+            LQG           law{of};
             ColVec<5>     s{};
             const ColVec  r{0.3};
             constexpr int k0 = 1500;

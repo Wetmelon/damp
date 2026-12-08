@@ -288,7 +288,7 @@ TEST_SUITE("LQ limits") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      res = design::state_feedback(plant(), kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
-        LQG        law{res.template as<T>()};
+        LQG          law{res.template as<T>()};
         const auto   model = sampled<T>();
         const T      load = static_cast<T>(0.5); // on the input, the plant held at r = 0 against it
         ColVec<2, T> x{};
@@ -366,9 +366,9 @@ TEST_SUITE("LQ limits") {
         constexpr StateSpace            noisy{.A = mass.A, .B = mass.B, .C = mass.C, .G = Matrix<2, 2>::identity(), .H = Matrix<1, 1>::identity()};
         const auto                      of = design::state_feedback(noisy, kTs, kFree, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
-        LQG of_bounded{of.template as<T>()};
-        LQG of_clamped{of.template as<T>()};
-        auto  of_limits = of_bounded.limits();
+        LQG  of_bounded{of.template as<T>()};
+        LQG  of_clamped{of.template as<T>()};
+        auto of_limits = of_bounded.limits();
         of_limits.demand = DemandLimit{.state = 1, .outer = {0}, .lower = -lim, .upper = lim};
         REQUIRE(of_bounded.set_limits(of_limits));
         const auto& Kf = of_clamped.K;

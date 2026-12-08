@@ -80,7 +80,7 @@ TEST_CASE("offset-free MPC rejects an unknown input disturbance from output feed
     const auto art = offset_free<15, 5>(move_weight(0.05), {}, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}});
     REQUIRE(art.success);
 
-    MPC        controller{art};
+    MPC          controller{art};
     ColVec<2>    x{};
     const ColVec r{0.5};
     const double d_load = 0.3;
@@ -100,7 +100,7 @@ TEST_CASE("offset-free MPC rejects an unknown input disturbance from output feed
 TEST_CASE("the disturbance limit clamps an MPC's disturbance estimate, and moves at run time") {
     const auto art = offset_free<15, 5>(move_weight(0.05), {}, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}});
     REQUIRE(art.success);
-    MPC        controller{art};
+    MPC          controller{art};
     ColVec<2>    x{};
     const double d_load = 0.3;
     const auto   hold = [&] {
@@ -159,8 +159,8 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == (2 * 8) + (2 * 12) && std::remove_cvref_t<decltype(b.mpc)>::NI == (2 * 8) + (2 * 12 * 2));
     CHECK(design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::OutputLimits{.outputs = {3}}).status == design::DesignStatus::invalid_parameter); // three readings
 
-    MPC        la{a};
-    MPC        lb{b};
+    MPC          la{a};
+    MPC          lb{b};
     ColVec<4>    x{};
     const ColVec load{0.1, -0.1};
     double       peak = 0.0;
@@ -194,7 +194,7 @@ TEST_CASE("StateLimits bound an estimated state of an offset-free MPC: on the es
     const auto                   art = design::mpc<15, 5>(double_integrator, move_weight(0.01), limits, speed, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
     REQUIRE(art.success);
     const auto run = [&](double load) {
-        MPC     controller{art};
+        MPC       controller{art};
         ColVec<2> x{};
         double    peak = 0.0;
         for (size_t k = 0; k < 600; ++k) {
@@ -217,7 +217,7 @@ TEST_CASE("offset-free MPC removes steady-state error under plant gain mismatch"
     const auto art = offset_free<15, 5>(move_weight(0.05));
     REQUIRE(art.success);
 
-    MPC        controller{art};
+    MPC          controller{art};
     ColVec<2>    x{};
     const ColVec r{1.0};
 
@@ -238,7 +238,7 @@ TEST_CASE("offset-free MPC removes a sensor bias (OutputDisturbance, C_d = I)") 
     const auto                                  art = design::mpc<15, 5>(plant, move_weight(0.05), noise, design::OutputDisturbance{.walk = 0.01});
     REQUIRE(art.success);
 
-    MPC        controller{art};
+    MPC          controller{art};
     ColVec<2>    x{};
     const double bias = 0.3;
     double       y = 0.0;
@@ -256,7 +256,7 @@ TEST_CASE("offset-free MPC removes a sensor bias (OutputDisturbance, C_d = I)") 
     const auto                 limited = design::mpc<15, 5>(plant, move_weight(0.05), noise, design::OutputDisturbance{.walk = 0.01}, limit);
     REQUIRE(limited.success);
     const auto settle = [&](double b, double r) {
-        MPC     ctl{limited};
+        MPC       ctl{limited};
         ColVec<2> xs{};
         double    ys = 0.0;
         for (int k = 0; k < 6000; ++k) {
@@ -276,7 +276,7 @@ TEST_CASE("offset-free MPC respects input limits while rejecting a load") {
     const auto art = offset_free<15, 5>(move_weight(0.05), limits);
     REQUIRE(art.success);
 
-    MPC        controller{art};
+    MPC          controller{art};
     ColVec<2>    x{};
     const ColVec r{0.5};
 
@@ -364,7 +364,7 @@ TEST_CASE("offset-free MPC deploys in float") {
     const auto art = offset_free<10, 4>(move_weight(0.05));
     REQUIRE(art.success);
 
-    MPC            controller{art.as<float>()};
+    MPC              controller{art.as<float>()};
     ColVec<2, float> x{};
     const ColVec     r{0.5F};
 
@@ -389,7 +389,7 @@ TEST_CASE_TEMPLATE("offset-free MPC with soft output bounds, started outside the
     constexpr double load = 0.3; // unknown to the controller
     for (const double x0 : {1.5, 5.0}) {
         CAPTURE(x0);
-        MPC     controller{art.template as<T>()};
+        MPC       controller{art.template as<T>()};
         ColVec<2> x{x0, 0.0};
         size_t    unsolved = 0;
         for (size_t k = 0; k < 600; ++k) {
@@ -407,8 +407,8 @@ TEST_CASE("step with the applied input: a downstream clamp reaches the held inpu
     const auto art = offset_free<15, 5>(move_weight(0.05), {}, design::KalmanNoise{Matrix<2, 2>::identity(), Matrix{{0.01}}});
     REQUIRE(art.success);
 
-    MPC        fused{art};
-    MPC        split{art};
+    MPC          fused{art};
+    MPC          split{art};
     const ColVec r{0.5};
     ColVec<2>    x{};
     for (size_t k = 0; k < 5; ++k) {
@@ -515,8 +515,8 @@ TEST_CASE("offset-free MPC: a load force sensed by an accelerometer, the load he
     static_assert(decltype(MPC{art_load})::NDE == 1);
     static_assert(decltype(MPC{art_load})::NYM == 3);
 
-    MPC        c_load{art_load};
-    MPC        c_input{art_input};
+    MPC          c_load{art_load};
+    MPC          c_input{art_input};
     ColVec<4>    x_load{};
     ColVec<4>    x_input{};
     const ColVec r{0.01};
@@ -539,7 +539,7 @@ TEST_CASE("offset-free MPC with a general disturbance model honours the input an
     const auto                 art = design::mpc<40, 8>(plant.sys, load_weights(), limits, moves, drive_noise(), load_force_model(plant));
     REQUIRE(art.success);
 
-    MPC        ctrl{art};
+    MPC          ctrl{art};
     ColVec<4>    x{};
     const ColVec r{0.01};
     const double force = -0.8; // holding it takes u = 0.8 of the ±1 authority
@@ -567,8 +567,8 @@ TEST_CASE("offset-free MPC on the ADMM policy reports an infeasible tick like th
     REQUIRE(art.success);
 
     using Ctl = decltype(MPC{art});
-    MPC        exact{art};
-    MPC        admm{art, design::AdmmSolver<Ctl::NZ1, Ctl::NI1, double>{}};
+    MPC          exact{art};
+    MPC          admm{art, design::AdmmSolver<Ctl::NZ1, Ctl::NI1, double>{}};
     const ColVec r{1.0};
     const ColVec y{0.0};
 
@@ -620,7 +620,7 @@ TEST_CASE("offset-free MPC rejects an undetectable or unsupported general distur
     CHECK_FALSE(refused.success);
 
     // A failed design still deploys: zero estimate, finite (zero) move.
-    MPC      idle{refused};
+    MPC        idle{refused};
     const auto u = idle.step(ColVec{0.01}, ColVec<3>{});
     CHECK(damp::isfinite(u(0)));
 
@@ -690,7 +690,7 @@ TEST_SUITE("offset-free MPC float runtime") {
         const auto art = heater_design<30>(40.0, false);
         CHECK(mat::cholesky(art.mpc.H.as<float>()).has_value());
 
-        MPC     mpc{art.as<float>()};
+        MPC       mpc{art.as<float>()};
         ColVec<4> x{};
         float     u_peak = 0.0f;
         float     u = 0.0f;
@@ -744,7 +744,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
 
     TEST_CASE("equal to the absolute-coordinate tick in double, through saturation and a load step") {
         const auto              art = heater_design<4>(40.0);
-        MPC                   esk{art};
+        MPC                     esk{art};
         AbsoluteReplica<double> abs{art, 40.0};
         ColVec<4>               xa{};
         ColVec<4>               xb{};
@@ -769,7 +769,7 @@ TEST_SUITE("offset-free MPC error-state estimator") {
         // measurement y arrives as a float, so that resolution is the floor of any form. The
         // deviation form removes the filter recursion's and the gradient's own rounding at that
         // magnitude: the held input stays within a few ulp(y)·gain of 16667.
-        MPC     esk{heater_design<4>(5.0e4).as<float>()};
+        MPC       esk{heater_design<4>(5.0e4).as<float>()};
         ColVec<4> xa{};
         float     lo_e = 1e30f;
         float     hi_e = -1e30f;
@@ -875,7 +875,7 @@ TEST_CASE("more outputs than inputs: the listed one held, an equilibrium, so d̂
     REQUIRE(art.success);
     const auto nominal = design::mpc<20, 5>(StateSpace{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = 0.1}, w, design::TrackedOutputs{{0}});
     REQUIRE(nominal.success);
-    MPC     law{art};
+    MPC       law{art};
     MPC       reference{nominal};
     ColVec<2> x{};
     ColVec<2> x_ref{};
@@ -897,7 +897,7 @@ TEST_CASE("back_calculate: a clamp is the applied input, the next move starts fr
     design::InputLimits<1> limits{.lower = {-0.3}, .upper = {0.3}};
     const auto             art = offset_free<10, 4>(move_weight(0.05), limits);
     REQUIRE(art.success);
-    MPC     ctrl{art};
+    MPC       ctrl{art};
     ColVec<2> x{};
     double    last = 0.0;
     for (int k = 0; k < 80; ++k) {
@@ -943,6 +943,6 @@ TEST_CASE("MPC runs a design with a disturbance model: its filter on [x; d], d̂
         const ColVec<1> u = law.step(ColVec{1.0}, ColVec{x(0)});
         x = plant_step(x, u(0) + 0.2);
     }
-    CHECK(std::abs(x(0) - 1.0) < 1e-3);                            // r held under the load
+    CHECK(std::abs(x(0) - 1.0) < 1e-3);                          // r held under the load
     CHECK(std::abs(law.disturbance_estimate()(0) - 0.2) < 1e-3); // d̂ is the load
 }

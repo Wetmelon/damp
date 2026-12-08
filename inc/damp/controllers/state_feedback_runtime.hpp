@@ -387,10 +387,10 @@ struct lq_runtime<design::StateFeedbackResult<NX, NU, U, NI, NY, Observer, NZ, N
 
 /** @brief The kinds of LQ design, each named by the alias of StateFeedback that runs it. */
 enum class LQKind : unsigned char {
-    lqr,  ///< No filter, no integrators
-    lqi,  ///< Integrators, no filter
-    lqg,  ///< A filter and no integrators, with or without a disturbance model
-    lqgi  ///< A filter and integrators
+    lqr, ///< No filter, no integrators
+    lqi, ///< Integrators, no filter
+    lqg, ///< A filter and no integrators, with or without a disturbance model
+    lqgi ///< A filter and integrators
 };
 
 /** @brief The sizes and the kind of an LQ design @p R, for the refusals of its alias (none for other types). */
@@ -400,19 +400,19 @@ struct lq_design_of {};
 /** @brief Those of design::state_feedback's result. */
 template<size_t NX_, size_t NU_, typename U, size_t NI_, size_t NY_, typename Observer, size_t NZ_, size_t NID_, size_t NM_, size_t NDU_, bool HO_, size_t NYP_>
 struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer, NZ_, NID_, NM_, NDU_, HO_, NYP_>> {
-    using Scalar = U;                                 ///< The design's scalar
-    using Est = runtime_estimator_t<Observer, U>;     ///< The filter its law runs, NoEstimator for none
-    static constexpr size_t NX = NX_;                 ///< Plant states
-    static constexpr size_t NU = NU_;                 ///< Inputs
-    static constexpr size_t NI = NI_;                 ///< Integrators
-    static constexpr size_t NY = NY_;                 ///< Outputs
-    static constexpr size_t NZ = NZ_;                 ///< Outputs the target holds at r
-    static constexpr size_t NID = NID_;               ///< Input delay states per input
-    static constexpr size_t NM = NM_;                 ///< Measured-disturbance inputs
-    static constexpr size_t NDU = NDU_;               ///< Inputs with a move limit
-    static constexpr bool   HO = HO_;                 ///< A handover fade
-    static constexpr size_t NYP = NYP_;               ///< The operating point's outputs (0: none)
-    static constexpr size_t NXL = NX_ + (NID_ * NU_); ///< The law's model: the plant, then its input delay states
+    using Scalar = U;                                                                                                                  ///< The design's scalar
+    using Est = runtime_estimator_t<Observer, U>;                                                                                      ///< The filter its law runs, NoEstimator for none
+    static constexpr size_t NX = NX_;                                                                                                  ///< Plant states
+    static constexpr size_t NU = NU_;                                                                                                  ///< Inputs
+    static constexpr size_t NI = NI_;                                                                                                  ///< Integrators
+    static constexpr size_t NY = NY_;                                                                                                  ///< Outputs
+    static constexpr size_t NZ = NZ_;                                                                                                  ///< Outputs the target holds at r
+    static constexpr size_t NID = NID_;                                                                                                ///< Input delay states per input
+    static constexpr size_t NM = NM_;                                                                                                  ///< Measured-disturbance inputs
+    static constexpr size_t NDU = NDU_;                                                                                                ///< Inputs with a move limit
+    static constexpr bool   HO = HO_;                                                                                                  ///< A handover fade
+    static constexpr size_t NYP = NYP_;                                                                                                ///< The operating point's outputs (0: none)
+    static constexpr size_t NXL = NX_ + (NID_ * NU_);                                                                                  ///< The law's model: the plant, then its input delay states
     static constexpr LQKind kind = !runs_filter<Est> ? (NI_ > 0 ? LQKind::lqi : LQKind::lqr) : (NI_ > 0 ? LQKind::lqgi : LQKind::lqg); ///< The alias that runs it
 };
 

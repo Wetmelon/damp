@@ -139,7 +139,7 @@ TEST_SUITE("LQG with a disturbance model") {
         const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = 1.0e-4}, design::KalmanNoise{Matrix<4, 4>::identity() * 1.0e-8, Matrix{{1.0e-8, 0.0, 0.0}, {0.0, 1.0e-8, 0.0}, {0.0, 0.0, 1.0e-2}}}, model);
         REQUIRE(res.success);
 
-        LQG        ctrl{res};
+        LQG          ctrl{res};
         ColVec<4>    x{};
         const ColVec r{0.01};
         const double load_force = -0.8;
@@ -158,8 +158,8 @@ TEST_SUITE("LQG with a disturbance model") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.05}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
-        LQG     setpoint{result};
-        LQG     tracking{result};
+        LQG       setpoint{result};
+        LQG       tracking{result};
         ColVec<2> xs{};
         ColVec<2> xt{};
         double    worst = 0.0;
@@ -177,7 +177,7 @@ TEST_SUITE("LQG with a disturbance model") {
         const auto sys = make_plant();
         const auto result = design::state_feedback(sys, design::LQRCost{.Q = Matrix{{100.0, 0.0}, {0.0, 1.0}}, .R = 0.01}, design::KalmanNoise{.Q = Matrix{{0.05, 0.0}, {0.0, 0.05}}, .R = Matrix{{0.01}}}, design::InputDisturbance{.walk = 1.0});
         REQUIRE(result.success);
-        LQG        ctrl{result};
+        LQG          ctrl{result};
         ColVec<2>    x{};
         const double w = 0.3; // [rad/s]
         const double Ts = 0.1;
@@ -213,7 +213,7 @@ TEST_SUITE("LQG with a disturbance model") {
         );
         REQUIRE(result.success);
 
-        LQG        ctrl{result};
+        LQG          ctrl{result};
         ColVec       x{0.0, 0.0};
         ColVec<1>    u_held{};
         const ColVec r{1.0};
@@ -238,7 +238,7 @@ TEST_SUITE("LQG with a disturbance model") {
             const design::LQRCost<2, 1>     w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
             const auto                      result = design::state_feedback(sys, w, noise, spec);
             REQUIRE(result.success);
-            LQG        law{result};
+            LQG          law{result};
             ColVec<2>    x{};
             double       u = 0.0;
             double       y = 0.0;

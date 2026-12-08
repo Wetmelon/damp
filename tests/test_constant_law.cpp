@@ -300,8 +300,8 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("constinit, and in float by default construction") {
-        static constinit Law<kLqgDelayed, float>::Tunable   lqg;
-        static constinit Law<kLqr, float>::Tunable          lqr;
+        static constinit Law<kLqgDelayed, float>::Tunable     lqg;
+        static constinit Law<kLqr, float>::Tunable            lqr;
         static constinit Law<kLqgDistDelayed, float>::Tunable lqg_dist;
         CHECK(damp::isfinite(lqg.step(ColVec{0.5F})[0]));
         CHECK(damp::isfinite(lqr.step(ColVec{0.5F, 0.0F})[0]));
@@ -377,7 +377,7 @@ TEST_SUITE("Law of a constexpr design") {
         };
         check_three<kLqgDistDelayed, double>(point);
 
-        auto                                held = ::held<kLqgDistDelayed, double>();
+        auto                                  held = ::held<kLqgDistDelayed, double>();
         Law<kLqgDistDelayed, double>::Tunable fixed;
         for (int k = 0; k < 500; ++k) {
             static_cast<void>(held.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
@@ -644,7 +644,7 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         Law<kMpcDist, double>::Dense   held{kMpcDist};
         Law<kMpcDist, double>::Tunable fixed;
         Law<kMpcDist, double>          folded;
-        double                       worst = 0.0;
+        double                         worst = 0.0;
         for (int k = 0; k < 800; ++k) {
             const auto a = held.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
             const auto b = fixed.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];

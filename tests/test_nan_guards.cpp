@@ -1111,9 +1111,9 @@ TEST_SUITE("NaN guards") {
         REQUIRE(mpc.success);
         REQUIRE(mpc_dist.success);
         LQI        lq{lqi.template as<T>()};
-        LQG      of{lqg_dist.template as<T>()};
+        LQG        of{lqg_dist.template as<T>()};
         MPC        law{mpc.template as<T>()};
-        MPC      of_law{mpc_dist.template as<T>()};
+        MPC        of_law{mpc_dist.template as<T>()};
         const auto lq_before = lq.limits();
         const auto of_before = of.limits();
         const auto mpc_before = law.limits();

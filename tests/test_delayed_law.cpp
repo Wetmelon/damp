@@ -444,7 +444,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto ctrl = res.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 5); // [x; v(k−1); v(k−2); d]
         const auto model = delayed_model();
-        LQG      law{res};
+        LQG        law{res};
         ColVec     z{0.1, 0.0, 0.0, 0.0};
         ColVec<4>  zc = z;
         ColVec<5>  xc{};
@@ -467,7 +467,7 @@ TEST_SUITE("Delayed laws with a filter") {
 
         // Closed on a plant a period later than the design's: the loop the block makes is the runtime's there too.
         const auto later = discretize(noisy(), kTs, InputDelay<3>{kTheta + kTs}).value();
-        LQG      late_law{res};
+        LQG        late_law{res};
         ColVec     w{0.1, 0.0, 0.0, 0.0, 0.0};
         ColVec<5>  wc = w;
         xc = ColVec<5>{};
@@ -530,7 +530,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto co = of.to_ss();
         static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
         const auto clo = closed_on<0>(co, plant_late);
-        LQG      of_law{of};
+        LQG        of_law{of};
         const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y)(0); });
         MESSAGE("LQG with a disturbance model, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
         CHECK(of_gap.y.within(16.0));
@@ -589,7 +589,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      model = delayed_model();
         const auto                      run = [&](const auto& res, const ColVec<4>& on_plant, double at_input) {
-            LQG     law{res};
+            LQG       law{res};
             ColVec<4> z{};
             for (int k = 0; k < 600; ++k) {
                 law.update(ColVec<1>(model.C * z));

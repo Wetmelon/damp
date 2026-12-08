@@ -282,7 +282,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(within_ulps(kPlacedObserver.observer.sys.A, lqg_dist_kalman.observer.sys.A, 64.0)); // constant-evaluated, and at run time: to rounding
         CHECK((kPlacedObserver.observer.sys.G - lqg_dist_kalman.observer.sys.G).norm() == 0.0);
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
-        CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                // M reaches 250: the placement's rounding
+        CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                   // M reaches 250: the placement's rounding
         CHECK((kPlacedObserver.target.target_d - lqg_dist_kalman.target.target_d).norm() <= 1e-12); // the target is the model's
 
         //! A bias on the reading of a discrete plant: z-plane poles. (On the double integrator a bias and
@@ -386,8 +386,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(equal.success);
             CHECK(equal.K(0, 0) == doctest::Approx(adrc_res.Kp / b0).epsilon(1e-12));
             ADRCController<1, double> adrc{adrc_res};
-            LQG                     law{equal};
-            LQG                     zoh{sampled};
+            LQG                       law{equal};
+            LQG                       zoh{sampled};
             double                    x = 0.0;
             double                    worst = 0.0;
             double                    apart = 0.0;
@@ -428,8 +428,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(equal.success);
             CHECK((equal.K - K_adrc).norm() <= 1e-9 * K_adrc.norm());
             ADRCController<2, double> adrc{adrc_res};
-            LQG                     law{equal};
-            LQG                     zoh{sampled};
+            LQG                       law{equal};
+            LQG                       zoh{sampled};
             ColVec<2>                 x{};
             double                    worst = 0.0;
             double                    apart = 0.0;
@@ -492,7 +492,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         static_assert(same_mpc_runtime<decltype(of), decltype(of_kalman)>);
 
         //! In closed loop it holds r under a load at the input it is not told of, and estimates the load.
-        MPC            law{of};
+        MPC              law{of};
         ColVec           x{0.0, 0.0};
         constexpr double load = 0.5;
         for (size_t k = 0; k < 3000; ++k) { // 30 s: the move weight makes the loop slow

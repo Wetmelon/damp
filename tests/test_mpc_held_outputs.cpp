@@ -105,7 +105,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(decltype(MPC{art})::NDE == 1);
         static_assert(std::is_same_v<decltype(MPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
 
-        MPC        law{art};
+        MPC          law{art};
         ColVec<2>    x{};
         const double r = 1.0;
         const double w = 0.4;

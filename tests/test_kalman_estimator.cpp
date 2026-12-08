@@ -557,7 +557,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};             // the load on the plant, undelayed
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
-        LQG             law{old};
+        LQG               law{old};
         FixedGainObserver est{design::kalman(whole, nn, load)};
         SteadyStateTarget target{old.target}; // the target the law holds: its design's res.target
         static_assert(decltype(est)::NXE == 3);
@@ -759,8 +759,8 @@ TEST_SUITE("FixedGainObserver: the anchored law against the textbook form") {
         plant.G = Matrix<4, 4>::identity();
         const auto art = design::state_feedback(plant, design::LQRCost{.Q = kQ4, .R = kR2}, design::KalmanNoise{kQn4, kRn4}, design::InputDisturbance{.outputs = {0, 1}, .walk = kQd2});
         REQUIRE(art.success);
-        LQG law{art};
-        auto  oracle = textbook_law(art);
+        LQG  law{art};
+        auto oracle = textbook_law(art);
 
         Truth<4>      t{plant};
         ColVec<2>     u{};

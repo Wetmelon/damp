@@ -1053,12 +1053,12 @@ TEST_SUITE("Runtime contract") {
 
 namespace {
 
-constinit PIDController<float>            idle_pid;
-constinit LQR<2, 1, float>                idle_lqr;
-constinit Law<kLqgiSpring, float>::Dense  idle_lqgi;
+constinit PIDController<float>              idle_pid;
+constinit LQR<2, 1, float>                  idle_lqr;
+constinit Law<kLqgiSpring, float>::Dense    idle_lqgi;
 constinit Law<kMpcDistSpring, float>::Dense idle_mpc;
-constinit CascadePI                       idle_cascade;
-constinit Law<kSmith, float>::Dense       idle_smith;
+constinit CascadePI                         idle_cascade;
+constinit Law<kSmith, float>::Dense         idle_smith;
 
 /** @brief Whether a SISO law default-constructed, @p L, is not valid() and commands 0. */
 template<typename L, typename T>
@@ -1117,11 +1117,11 @@ TEST_SUITE("Runtime contract") {
 
         // The matrix families' ::Dense: the LQ laws, MPC (which holds its input), the observers and the ESO.
         using C1 = ColVec<1, T>;
-        typename Law<kLqrAxes, T>::Dense     lqr;
-        typename Law<kLqrSpring, T>::Dense   lqr_limited;
-        typename Law<kLqiSpring, T>::Dense   lqi;
-        typename Law<kLqgSpring, T>::Dense   lqg;
-        typename Law<kLqgiSpring, T>::Dense  lqgi;
+        typename Law<kLqrAxes, T>::Dense       lqr;
+        typename Law<kLqrSpring, T>::Dense     lqr_limited;
+        typename Law<kLqiSpring, T>::Dense     lqi;
+        typename Law<kLqgSpring, T>::Dense     lqg;
+        typename Law<kLqgiSpring, T>::Dense    lqgi;
         typename Law<kLqgDistSpring, T>::Dense lqg_dist;
         typename Law<kMpcDistSpring, T>::Dense mpc;
         CHECK_FALSE(lqr.valid());

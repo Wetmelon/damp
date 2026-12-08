@@ -163,7 +163,7 @@ TEST_CASE("#139: the plain cost's short horizons diverge and are refused; the de
         double settled{-1.0}; ///< [s] from when x stays within 2 % of r (−1: it does not)
     };
     const auto run = [&](const auto& res) {
-        MPC  law{res};
+        MPC    law{res};
         ColVec x{0.0, 0.0};
         Run    out{};
         for (size_t k = 0; k < 3000; ++k) {

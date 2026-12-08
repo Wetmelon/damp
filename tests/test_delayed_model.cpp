@@ -316,10 +316,10 @@ TEST_SUITE("Input delay: a model of the plant") {
             static_assert(Est::NXE == 2 && std::is_same_v<std::remove_cvref_t<decltype(std::declval<const Est&>().state())>, ColVec<3>>); // [x; v(k−1)], then d
 
             const auto truth = delayed_heater(theta);
-            LQG      lqg_law{lqg};
-            LQG      lqg_blind_law{lqg_blind};
-            MPC      mpc_law{mpc};
-            MPC      mpc_blind_law{mpc_blind};
+            LQG        lqg_law{lqg};
+            LQG        lqg_blind_law{lqg_blind};
+            MPC        mpc_law{mpc};
+            MPC        mpc_blind_law{mpc_blind};
             const auto a = setpoint_run(lqg_law, truth, 100.0);
             const auto b = setpoint_run(lqg_blind_law, truth, 100.0);
             const auto m = setpoint_run(mpc_law, truth, 185.0);

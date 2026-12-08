@@ -23,10 +23,10 @@
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/smc.hpp"
@@ -256,10 +256,10 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(typename Law<kLqgDistBare, T>::Dense) == sizeof(typename Law<kLqgDistLoad, T>::Dense));
         CHECK(kLqgDistLoad.limits.disturbance.upper(0) == 0.5);
         CHECK(kLqgDistBare.limits.disturbance.upper(0) == damp::numeric_limits<double>::max());
-        constexpr T                          max = damp::numeric_limits<T>::max();
+        constexpr T                            max = damp::numeric_limits<T>::max();
         typename Law<kLqgDistBare, T>::Tunable bare;
         typename Law<kLqgDistLoad, T>::Tunable load;
-        auto                                 lim = bare.limits();
+        auto                                   lim = bare.limits();
         CHECK(lim.disturbance.upper(0) == max);
         lim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a box the design left out: no clamp to move
@@ -290,7 +290,7 @@ TEST_SUITE("Pay for what you use") {
         static_assert(sizeof(typename Law<kMpcDistBare, T>::Dense) == sizeof(typename Law<kMpcDistLoad, T>::Dense));
         CHECK(kMpcDistLoad.limits.disturbance.upper(0) == 0.5);
         typename Law<kMpcDistBare, T>::Tunable mpc;
-        auto                                 mlim = mpc.limits();
+        auto                                   mlim = mpc.limits();
         mlim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(mpc.set_limits(mlim));
         typename Law<kMpcDistBare, T>::Dense mpc_dense{kMpcDistBare.template as<T>()};

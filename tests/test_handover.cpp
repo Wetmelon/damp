@@ -285,8 +285,8 @@ TEST_SUITE("Handover") {
         const auto       mpc_dist = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
         REQUIRE(mpc_dist.success);
-        LQG     lq{of};
-        MPC     mpc{mpc_dist};
+        LQG       lq{of};
+        MPC       mpc{mpc_dist};
         ColVec<2> x{y_r, 0.0};
         for (int k = 0; k < 3000; ++k) {
             const ColVec<1> y = kSampled.C * x;
@@ -539,7 +539,7 @@ TEST_SUITE("Handover") {
         Law<kLqi, float>::Tunable      lqi;
         Law<kLqrFaded, float>::Tunable lqr;
         Law<kLqgFaded, float>::Tunable lqg;
-        Law<kMpcDist, float>::Tunable    mpc_dist;
+        Law<kMpcDist, float>::Tunable  mpc_dist;
         Law<kAtInit, float>::Dense     lqgi{kAtInit.as<float>()};
         LQI                            lqi_held{kLqi.as<float>()};
         LQR                            lqr_held{kLqrFaded.as<float>()};
