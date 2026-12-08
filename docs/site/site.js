@@ -210,7 +210,8 @@
         const D = JSON.parse(data.textContent);
         const st = { form: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
         const ctl = document.getElementById("bctl"), out = document.getElementById("bcall"), links = document.getElementById("blinks");
-        const chosen = k => st.on.has(k) || st.pick.includes(k);
+        const takes = k => D.forms[st.form].sampled || !(D.sampledOnly || []).includes(k); // a delay only where the form samples the plant
+        const chosen = k => (st.on.has(k) || st.pick.includes(k)) && takes(k);
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
@@ -225,11 +226,11 @@
             }
             D.groups.forEach((g, gi) => {
                 const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
-                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off));
+                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));
                 h += group("At most one of", "", bs, "seg");
             });
             if (D.chips.length) {
-                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, D.kinds[k].title, st.on.has(k), off)), "chips");
+                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k))), "chips");
             }
             for (const k of D.order) {
                 if (!off && chosen(k) && D.kinds[k].types.length > 1) {

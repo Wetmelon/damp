@@ -818,6 +818,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "head": d.call(i).split("(")[0],
             "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
+            "sampled": "Ts" in d.args[i],  # a delay is a model of the plant: an option of the form that samples it
             "href": "#" + d.anchor(i),
             "title": plain_text(brief(f, c)),
         })
@@ -830,6 +831,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         "chips": [k for k in kinds if k not in grouped],
         "order": list(kinds),
         "kinds": kinds,
+        "sampledOnly": [k for k in kinds if kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
 
 
@@ -896,7 +898,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             inner = "".join(f"<p><code>{esc(next(u[0] for u in uses if u[2] == t))}</code>: {t}</p>" for t in texts)
         else:
             inner = f"<p>{texts[0]}</p>" if texts else ""
-        req += details(f"<code>{esc(n)}</code><span class=s>— {texts[0] if texts else ''}</span>", inner, esc(" | ".join(types)))
+        lead = texts[0] if len(texts) == 1 else "depends on the form, below"  # one form's text alone would read as the rule for all
+        req += details(f"<code>{esc(n)}</code><span class=s>— {lead}</span>", inner, esc(" | ".join(types)))
     section("inputs", "Input arguments", req, toc, body)
 
     opt = "<p>The options trail in any order, at most one of each kind.</p>" if listed.kinds else ""
