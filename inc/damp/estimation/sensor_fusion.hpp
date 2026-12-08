@@ -347,18 +347,20 @@ public:
      * A zero or non-finite @p accel skips the blend (gyro only), as the
      * @ref ESKFOrientationFilter accel gate does, and last_status() is refused. The first usable
      * one takes its tilt outright. A filter that is not valid() changes nothing.
+     *
+     * @return The orientation estimate q̂ (body→world), orientation()
      */
-    constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, T dt) {
         if (!valid()) {
             last_status_ = UpdateStatus::refused;
-            return;
+            return q;
         }
         q = q.integrate_body_rates(gyro, dt);
 
         const T a_mag = accel.norm();
         if (!damp::finite_positive(a_mag)) {
             last_status_ = UpdateStatus::refused;
-            return;
+            return q;
         }
 
         // Specific force in body for body→world ZYX attitude (ψ, θ, φ):
@@ -377,6 +379,7 @@ public:
             const Quaternion<T> q_accel = Quaternion<T>::from_euler(Euler<T, EulerOrder::ZYX>(yaw, pitch, roll));
             qhat = Quaternion<T>::slerp(qhat, q_accel, weight).normalized();
         });
+        return q;
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -436,27 +439,29 @@ public:
      * @param measurement Absolute (slow/noisy) reading
      * @param rate        Its derivative (fast/low-drift)
      * @param dt          Sample time [s]
+     * @return The estimate, value()
      */
-    constexpr void step(T measurement, T rate, T dt) {
+    constexpr T step(T measurement, T rate, T dt) {
         const bool usable = valid() && damp::isfinite(measurement);
         last_status_ = usable ? UpdateStatus::ok : UpdateStatus::refused;
         if (!valid()) {
-            return;
+            return y_;
         }
         if (!init_) {
             if (usable) {
                 y_ = measurement;
                 init_ = true;
             }
-            return;
+            return y_;
         }
         const T predicted = y_ + (rate * dt);
         if (!usable) {
             y_ = predicted;
-            return;
+            return y_;
         }
         const T alpha = detail::complementary_alpha(tau_, dt); // τ = dt = 0: follow the measurement
         y_ = (alpha * predicted) + ((T{1} - alpha) * measurement);
+        return y_;
     }
 
     /** @brief The estimate. */
@@ -570,11 +575,11 @@ public:
     constexpr MadgwickFilter(const design::MadgwickResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : beta(static_cast<T>(design.gains.beta)), valid_(detail::design_runs(design.success, design.status)) {}
 
-    /** @brief One tick: gyro rate plus a gradient-descent correction toward the accel/mag fields, integrated over @p dt. */
-    constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+    /** @brief One tick: gyro rate plus a gradient-descent correction toward the accel/mag fields, integrated over @p dt. Returns the orientation estimate q̂, orientation(). */
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
         if (!valid()) {
             last_status_ = UpdateStatus::refused;
-            return;
+            return q;
         }
         const auto    a_dir = detail::usable_direction(accel);
         const auto    m_dir = detail::usable_direction(mag);
@@ -598,6 +603,7 @@ public:
             const Quaternion<T> q_dot = Quaternion<T>(q_dot_gyro + beta * grad);
             qhat = (qhat + q_dot * dt).normalized();
         });
+        return q;
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -659,11 +665,11 @@ public:
     constexpr MahonyFilter(const design::MahonyResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : Kp(static_cast<T>(design.gains.Kp)), Ki(static_cast<T>(design.gains.Ki)), valid_(detail::design_runs(design.success, design.status)) {}
 
-    /** @brief One tick: gyro rate plus the PI correction toward the accel/mag fields, integrated over @p dt. */
-    constexpr void step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
+    /** @brief One tick: gyro rate plus the PI correction toward the accel/mag fields, integrated over @p dt. Returns the orientation estimate q̂, orientation(). */
+    constexpr const Quaternion<T>& step(const Vec3<T>& accel, const Vec3<T>& gyro, const Vec3<T>& mag, T dt) {
         if (!valid()) {
             last_status_ = UpdateStatus::refused;
-            return;
+            return q;
         }
         // Without the magnetometer term yaw drift is uncorrected.
         const auto    a_dir = detail::usable_direction(accel);
@@ -677,6 +683,7 @@ public:
             const Vec3<T> omega = gyro + Kp * error + Ki * integral_error;
             qhat = qhat.integrate_body_rates(omega, dt);
         });
+        return q;
     }
 
     [[nodiscard]] constexpr const Quaternion<T>& orientation() const { return q; } ///< body→world
@@ -782,7 +789,8 @@ constexpr void eskf_apply_field(
         innov[2] = meas[2] - pred[2];
         PatternMatrix<kAttitudeVectorPattern, T> H{};
         H.template set_block<0, 0>(skew_sym(pred));
-        if (eskf.update_innovation(innov, H, R)) {
+        eskf.update_innovation(innov, H, R);
+        if (eskf.last_status() == UpdateStatus::ok) {
             eskf_attitude_inject(eskf, q, b_g_nom);
         }
     });
@@ -977,8 +985,9 @@ public:
      * @param gyro   angular rate [rad/s] (body)
      * @param dt     sample period [s]
      * @param g_nav  gravity in nav frame (default ENU (0,0,-g))
+     * @return The orientation estimate q̂ (body→world), orientation()
      */
-    constexpr void step(
+    constexpr const Quaternion<T>& step(
         const Vec3<T>& accel,
         const Vec3<T>& gyro,
         T              dt,
@@ -988,10 +997,11 @@ public:
     {
         if (!valid()) {
             last_status_ = UpdateStatus::refused; // no design to run: changes nothing
-            return;
+            return q_nom_;
         }
         detail::eskf_tick_imu(eskf_, q_nom_, b_g_nom_, accel, gyro, dt, g_nav, accel_gate_, R_);
         last_status_ = eskf_.last_status();
+        return q_nom_;
     }
 
     /**
@@ -1007,8 +1017,9 @@ public:
      * @param dt     sample period [s]
      * @param g_nav  gravity in nav (default ENU (0,0,-g))
      * @param m_nav  magnetic reference in nav (default (0,1,0))
+     * @return The orientation estimate q̂ (body→world), orientation()
      */
-    constexpr void step(
+    constexpr const Quaternion<T>& step(
         const Vec3<T>& accel,
         const Vec3<T>& gyro,
         const Vec3<T>& mag,
@@ -1020,10 +1031,11 @@ public:
     {
         if (!valid()) {
             last_status_ = UpdateStatus::refused; // no design to run: changes nothing
-            return;
+            return q_nom_;
         }
         detail::eskf_tick_marg(eskf_, q_nom_, b_g_nom_, accel, gyro, mag, dt, g_nav, m_nav, accel_gate_, R_);
         last_status_ = eskf_.last_status();
+        return q_nom_;
     }
 
 private:

@@ -88,7 +88,6 @@ struct ArrivalCost {};          ///< RecursiveArrival: an MHE's arrival weight p
 struct ParameterLimits {};      ///< ParameterLimits: the box an RLS projects its estimate into
 struct InitialEstimate {};      ///< InitialEstimate: the estimate an RLS or an EncoderTracker starts from
 struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB takes as 0
-struct InnovationRecord {};     ///< InnovationRecord: a filter's runtime keeps its last innovation
 struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
 struct OperatingPoint {};       ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, a relay test oscillates about, or a design on a linearized model works about
 struct JacobianStep {};         ///< JacobianStep: the relative step of a central-difference Jacobian
@@ -518,8 +517,6 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "InitialEstimate is an option of design::rls, first_order_plant_estimator and encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InnovationDeadband>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InnovationDeadband is an option of design::dob, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
-    } else if constexpr (damp::is_same_v<K, kind::InnovationRecord>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "InnovationRecord keeps a filter's last innovation: an option of design::observer and kalman, and of design::state_feedback and mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InterpolatePosition is an option of design::encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {

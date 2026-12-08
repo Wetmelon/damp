@@ -129,7 +129,6 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `StateLimits` |  | ✓ | ✓ |
 | `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ | ✓ |
 | `QPIterations` |  | ✓ | ✓ |
-| `InnovationRecord` | ✓ | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |  |
 
 - ¹ At most one of `IntegralAction`, `TrackedOutputs` and a disturbance model per call.
@@ -138,7 +137,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
 
-- On `state_feedback` and `mpc`, a disturbance model, an `OutputDelay` or an `InnovationRecord` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
+- On `state_feedback` and `mpc`, a disturbance model or an `OutputDelay` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
 - A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles`, an `ObserverGain` and `steady_state_target` do not read it, and check only its size when it is given.
 
 `steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack gives the target the law holds. It reads the disturbance model, `TrackedOutputs`, `MeasuredDisturbance`, the delays and an `IntegralAction`'s outputs, and ignores the rest.
@@ -154,26 +153,25 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 
 ### Estimators
 
-<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator dob classical_dob pll encoder_tracker relay_test -->
-| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `dob` | `classical_dob` | `pll` | `encoder_tracker` | `relay_test` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `InputLimits` |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
-| `DisturbanceLimits` |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
-| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |
-| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |
-| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  | ✓ |  |
-| `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |  |  |
-| `InnovationRecord` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
-| `InterpolatePosition` |  |  |  |  |  |  |  |  |  | ✓ |  |
-| `OperatingPoint` | ✓ | ✓ |  |  |  |  |  |  |  |  | ✓ |
-| `LimitCycle` |  |  |  |  |  |  |  |  |  |  | ✓ |
-| `Timeout` |  |  |  |  |  |  |  |  |  |  | ✓ |
+<!-- option-matrix: observer kalman mhe eso rls first_order_plant_estimator parameter_drift_monitor dob classical_dob pll encoder_tracker relay_test -->
+| Option | `observer` | `kalman` | `mhe` | `eso` | `rls` | `first_order_plant_estimator` | `parameter_drift_monitor` | `dob` | `classical_dob` | `pll` | `encoder_tracker` | `relay_test` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `InputLimits` |  |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
+| `DisturbanceLimits` |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `StateLimits` |  |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `QPIterations` |  |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `RecursiveArrival` |  |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `ParameterLimits` |  |  |  |  | ✓ | ✓ |  |  |  |  |  |  |
+| `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  | ✓ |  |
+| `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |
+| `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `OperatingPoint` | ✓ | ✓ |  |  |  |  |  |  |  |  |  | ✓ |
+| `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `Timeout` |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
 
 - The gain spec is the argument after the plant, never an option: a noise for `observer`, `kalman` and `mhe`, and error poles or an `ObserverGain` for `observer`.

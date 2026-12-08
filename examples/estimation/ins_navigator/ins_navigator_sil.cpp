@@ -120,8 +120,8 @@ int main() {
             if (k % fix_every == 0) {
                 const Vec3<double> gps = truth.p + white(kPositionStd);
                 const double       heading = ins_heading(truth, kFrame) + (kHeadingStd * unit(rng));
-                (void)nav.update_position(gps.as<float>());
-                (void)nav.update_heading(static_cast<float>(heading), heading_variance);
+                nav.update_position(gps.as<float>());
+                nav.update_heading(static_cast<float>(heading), heading_variance);
                 if (t >= t_settled) {
                     const double fix_error = (gps - truth.p).norm();
                     fix_sq += fix_error * fix_error;

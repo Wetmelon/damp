@@ -42,7 +42,7 @@ int main() {
     // The flashable tick at each period: the torque for the next one, the speed it answers
     const auto tick = [](const ColVec<1, double>& y) {
         const float torque = excitation.step();
-        (void)est.update(static_cast<float>(y(0)), torque);
+        est.update(static_cast<float>(y(0)), torque);
         return ColVec{static_cast<double>(torque)};
     };
     const std::size_t n = excitation.period_bits() * static_cast<std::size_t>((kChipTime / kTs) + 0.5);

@@ -275,7 +275,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return ObserverResult<NX, NU, NY, T, 0, 0, 0, spec_kind_t<Filter>>{}; // the message says why: nothing further
     } else {
         const auto kf = filter_design<D>(noise_model(sys), Ts, filter, option<kind::Disturbance>(NoDisturbance{}, opts...), delay);
-        return recording_innovation<Opts...>(measured_filter<D>(kf, sys, Ts, measured, delay));
+        return measured_filter<D>(kf, sys, Ts, measured, delay);
     }
 }
 

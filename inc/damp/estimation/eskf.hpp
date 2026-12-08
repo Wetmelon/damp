@@ -339,12 +339,12 @@ struct ErrorStateKalmanFilterConfig {
  * couplings F makes (a bias's walk into the attitude, an accelerometer's noise into position) to
  * second order in dt.
  *
- * Its surface is KalmanFilter's where the error state allows: valid(), last_status(), an update
- * that returns whether the reading was taken, reset(dx0, P0). valid() is false for a filter that
+ * Its surface is KalmanFilter's where the error state allows: valid(), last_status(), which says
+ * whether the last update took its reading, reset(dx0, P0). valid() is false for a filter that
  * cannot run: built from a failed design, or with a Q_c or a P₀ that is not positive semidefinite
  * and finite (the last reset's P₀, if any). None of these compiles where the filter is
  * constant-evaluated. At run time an invalid filter changes nothing: predict leaves δx and P
- * where they are and every update returns false. A predict whose dt is not finite and positive
+ * where they are and every update is refused (last_status()). A predict whose dt is not finite and positive
  * changes nothing either, and an update whose innovation is not finite is refused. The filter
  * carries P itself (Joseph form, not a factor), so valid() checks P where it is set, not after
  * each tick.
@@ -479,25 +479,29 @@ struct ErrorStateKalmanFilter {
      * @param innovation ν = y − h(x_nom), with any wrap the reading needs (a heading residual on (−π, π])
      * @param H          ∂h/∂δx at the nominal state (NY × NDX)
      * @param R          Covariance of the reading's noise
-     * @return false if the filter is not valid(), the innovation is not finite or S is not positive definite: δx and P are unchanged
+     *
+     * Refused (last_status()), δx and P unchanged, if the filter is not valid(), the innovation is
+     * not finite or S is not positive definite.
      */
     template<size_t NY>
-    [[nodiscard]] constexpr bool update_innovation(
+    constexpr void update_innovation(
         const ColVec<NY, T>&                            innovation,
         const Matrix<NY, NDX, T>&                       H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R
     ) {
         if (!valid() || !finite(innovation)) {
-            return record(false);
+            record(false);
+            return;
         }
         Matrix<NDX, NY, T> K{detail::unfilled};
         if (!detail::joseph_update(P, H, R, K)) { // fail closed if S = H P Hᵀ + R is not positive definite
-            return record(false);
+            record(false);
+            return;
         }
         // Stack on any correction not yet injected. A single update after
         // reset_error_state (δx = 0) matches δx = K (y − h).
         correct(innovation, H, K);
-        return record(true);
+        record(true);
     }
 
     /**
@@ -513,24 +517,27 @@ struct ErrorStateKalmanFilter {
      * @param innovation ν = y − h(x_nom), with any wrap the reading needs
      * @param H          ∂h/∂δx at the nominal state, its runtime values filled in
      * @param R          Covariance of the reading's noise
-     * @return false if the filter is not valid(), the innovation is not finite or S = H P Hᵀ + R is not positive definite: δx and P are unchanged
+     *
+     * Refused (last_status()), δx and P unchanged, as update_innovation with H dense.
      */
     template<const auto& Pattern, size_t NY>
-    [[nodiscard]] constexpr bool update_innovation(
+    constexpr void update_innovation(
         const ColVec<NY, T>&                            innovation,
         const PatternMatrix<Pattern, T>&                H,
         const damp::type_identity_t<Matrix<NY, NY, T>>& R
     ) {
         static_assert(PatternMatrix<Pattern, T>::NR == NY && PatternMatrix<Pattern, T>::NC == NDX, "H is NY × NDX.");
         if (!valid() || !finite(innovation)) {
-            return record(false);
+            record(false);
+            return;
         }
         Matrix<NDX, NY, T> K{detail::unfilled};
         if (!detail::joseph_update(P, H, R, K)) {
-            return record(false);
+            record(false);
+            return;
         }
         correct(innovation, H, K);
-        return record(true);
+        record(true);
     }
 
     /**
@@ -557,7 +564,7 @@ struct ErrorStateKalmanFilter {
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& covariance() const { return P; }
     /** @brief The process-noise density Q_c on δẋ, which each predict integrates over its dt: the symmetric part of the one given. */
     [[nodiscard]] constexpr const Matrix<NDX, NDX, T>& process_noise_density() const { return Qc; }
-    /** @brief What the last measurement update did: taken, or refused (update_innovation returned false). */
+    /** @brief What the last measurement update did: taken, or refused (δx and P unchanged). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: from a successful design, or a Q_c that is a covariance,
@@ -627,11 +634,8 @@ private:
         return true;
     }
 
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     /**
      * @brief δx ← δx + K (ν − H δx), on one stored δx (detail::correct_estimate): both forms of

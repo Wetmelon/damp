@@ -211,13 +211,15 @@ TEST_SUITE("KalmanFilter refuses a non-finite reading covariance") {
                 INFO("value ", k, " at (", i, ", ", j, ")");
                 KalmanFilter kf{sys, {.Q = Matrix<2, 2, T>::identity() * T(0.25), .R = T(1)}};
                 kf.predict(ColVec<1, T>{T(0.5)});
-                REQUIRE(kf.update(ColVec<1, T>{T(0.75)})); // a finite x and a full P to keep
+                kf.update(ColVec<1, T>{T(0.75)}); // a finite x and a full P to keep
+                REQUIRE(kf.last_status() == UpdateStatus::ok);
                 const ColVec<2, T>    x0 = kf.state();
                 const Matrix<2, 2, T> P0 = kf.covariance();
                 Matrix<2, 2, T>       R = Matrix<2, 2, T>::diagonal({T(1), T(3)});
                 R(i, j) = non_finite<T>(k);
                 R(j, i) = R(i, j);
-                CHECK_FALSE(kf.update(ColVec<2, T>{T(2), T(4)}, Matrix<2, 2, T>::identity(), R));
+                kf.update(ColVec<2, T>{T(2), T(4)}, Matrix<2, 2, T>::identity(), R);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(same_bits(kf.state(), x0));
                 CHECK(same_bits(kf.covariance(), P0));
             }

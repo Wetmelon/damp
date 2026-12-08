@@ -43,7 +43,7 @@ void loop() {
     if (!excitation.done()) {
         // The torque for the next period, and the speed it answers, paired with the last one
         const float torque = excitation.step();
-        (void)est.update(read_speed(), torque);
+        est.update(read_speed(), torque);
         write_torque(torque);
     } else {
         write_torque(0.0f);

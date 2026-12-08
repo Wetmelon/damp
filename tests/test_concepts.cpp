@@ -239,7 +239,7 @@ TEST_CASE("fused step(y, u) equals the manual predict/update sequence") {
             const ColVec    u{0.5};
             const auto      xf = fused.step(y, u);
             manual.predict(u);
-            (void)manual.update(y);
+            manual.update(y);
             CHECK(xf(0) == doctest::Approx(manual.state()(0)).epsilon(1e-15));
             CHECK(xf(1) == doctest::Approx(manual.state()(1)).epsilon(1e-15));
         }

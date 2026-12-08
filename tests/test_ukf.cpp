@@ -99,7 +99,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         for (int k = 0; k < 100; ++k) {
             x_true = A * x_true;
             ukf.predict(kNoInput);
-            REQUIRE(ukf.update(Position{}, ColVec<1>{x_true[0]}, R));
+            ukf.update(Position{}, ColVec<1>{x_true[0]}, R);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
         }
 
         CHECK(ukf.state()[0] == doctest::Approx(x_true[0]).epsilon(1e-3));
@@ -114,7 +115,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.01, {.Q = Matrix<2, 2>::identity() * 1e-4}, ColVec{2.5, 4.5}};
         for (int k = 0; k < 50; ++k) {
             ukf.predict(kNoInput);
-            REQUIRE(ukf.update(Range{}, y, 1e-4));
+            ukf.update(Range{}, y, 1e-4);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
         }
 
         const double r_est = damp::sqrt((ukf.state()[0] * ukf.state()[0]) + (ukf.state()[1] * ukf.state()[1]));
@@ -131,7 +133,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         const double p_after_predict = ukf.covariance()(0, 0);
         CHECK(p_after_predict > p0);
 
-        REQUIRE(ukf.update(Position{}, ColVec{0.0}, 1e-2));
+        ukf.update(Position{}, ColVec{0.0}, 1e-2);
+        REQUIRE(ukf.last_status() == UpdateStatus::ok);
         CHECK(ukf.covariance()(0, 0) < p_after_predict);
     }
 
@@ -141,7 +144,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         UnscentedKalmanFilter<Stationary, double> ukf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}};
         ukf.predict(kNoInput);
         const auto x_before = ukf.state();
-        CHECK_FALSE(ukf.update(Blind{}, ColVec{1.0}, 0.0));
+        ukf.update(Blind{}, ColVec{1.0}, 0.0);
+        CHECK(ukf.last_status() == UpdateStatus::refused);
         CHECK(ukf.last_status() == UpdateStatus::refused);
         CHECK(ukf.valid());                                                       // a reading refused, the filter runs on
         CHECK(ukf.state()[0] == doctest::Approx(x_before[0]));                    // state unchanged on fail
@@ -154,7 +158,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 0.0}, {0.0, 1.0}}};
         for (int k = 0; k < 20; ++k) {
             ukf.predict(kNoInput);
-            REQUIRE(ukf.update(Position{}, ColVec{0.5}, 1e-2));
+            ukf.update(Position{}, ColVec{0.5}, 1e-2);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
         }
         CHECK(ukf.covariance()(0, 0) > 0.0);
         CHECK(ukf.state()[0] == doctest::Approx(0.5).epsilon(0.05));
@@ -163,7 +168,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         CHECK_FALSE(indefinite.valid());
         indefinite.predict(kNoInput);                // changes nothing
         CHECK(indefinite.covariance()(0, 0) == 1.0); // the identity it starts from at run time
-        CHECK_FALSE(indefinite.update(Position{}, ColVec{0.5}, 1e-2));
+        indefinite.update(Position{}, ColVec{0.5}, 1e-2);
+        CHECK(indefinite.last_status() == UpdateStatus::refused);
         UnscentedKalmanFilter<ConstantVelocity, double> coupled{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}, ColVec<2>{}, Matrix{{0.0, 1.0}, {1.0, 1.0}}};
         CHECK_FALSE(coupled.valid()); // a zero variance with a nonzero covariance
         coupled.reset(ColVec<2>{}, Matrix<2, 2>::identity());
@@ -192,8 +198,10 @@ TEST_SUITE("Unscented Kalman Filter") {
         // P = I, R = 1: a position reading 0.5 moves p by 0.5/2 = 0.25 whichever form h takes.
         auto a = kLambdaUKF;
         auto b = kLambdaUKF;
-        REQUIRE(a.update(by_lambda, ColVec{0.5F}, 1.0F));
-        REQUIRE(b.update(PositionF{}, ColVec{0.5F}, 1.0F));
+        a.update(by_lambda, ColVec{0.5F}, 1.0F);
+        REQUIRE(a.last_status() == UpdateStatus::ok);
+        b.update(PositionF{}, ColVec{0.5F}, 1.0F);
+        REQUIRE(b.last_status() == UpdateStatus::ok);
         CHECK(a.state()[0] == doctest::Approx(0.25).epsilon(1e-5));
         CHECK(b.state()[0] == doctest::Approx(0.25).epsilon(1e-5));
     }
@@ -203,7 +211,8 @@ TEST_SUITE("Unscented Kalman Filter") {
         static_assert(std::is_same_v<UnscentedKalmanFilter<ConstantVelocity>, UnscentedKalmanFilter<ConstantVelocity, double>>);
         UnscentedKalmanFilter<ConstantVelocityF> ukf{ConstantVelocityF{}, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
         ukf.predict({});
-        CHECK(ukf.update(PositionF{}, ColVec{0.5F}, 1e-2F));
+        ukf.update(PositionF{}, ColVec{0.5F}, 1e-2F);
+        CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(ukf.sample_time() == doctest::Approx(0.1));
     }
 
@@ -220,8 +229,10 @@ TEST_SUITE("Unscented Kalman Filter") {
             const ColVec u{0.7 * k};
             ukf.predict(u);
             ekf.predict(u);
-            REQUIRE(ukf.update(Position{}, ColVec{0.1 * k}, 1e-2));
-            REQUIRE(ekf.update(Position{}, ColVec{0.1 * k}, 1e-2));
+            ukf.update(Position{}, ColVec{0.1 * k}, 1e-2);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
+            ekf.update(Position{}, ColVec{0.1 * k}, 1e-2);
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
         }
         for (size_t i = 0; i < 2; ++i) {
             CHECK(ukf.state()[i] == doctest::Approx(ekf.state()[i]).epsilon(1e-10));
@@ -237,14 +248,16 @@ TEST_SUITE("Unscented Kalman Filter") {
             CHECK_FALSE(ukf.valid());
             ukf.predict(kNoInput);
             CHECK(ukf.state()[0] == 1.0);
-            CHECK_FALSE(ukf.update(Position{}, ColVec{0.0}, 1e-2));
+            ukf.update(Position{}, ColVec{0.0}, 1e-2);
+            CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(ukf.last_status() == UpdateStatus::refused);
         }
         UnscentedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}};
         CHECK_FALSE(indefinite_noise.valid());
         UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}};
         CHECK(ukf.valid());
-        CHECK(ukf.update(Position{}, ColVec{0.0}, 1e-2));
+        ukf.update(Position{}, ColVec{0.0}, 1e-2);
+        CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(ukf.last_status() == UpdateStatus::ok);
     }
 }
@@ -416,11 +429,13 @@ Gaps run_against_covariance_form(const UnscentedParams<T>& params) {
         ukf.predict(uk);
         oracle.predict(uk.template as<double>());
         const ColVec<1, T> y{static_cast<T>(std::sin(theta) + (0.01 * std::sin(1.7 * k)))};
-        REQUIRE(ukf.update(SinAngle<T>{}, y, static_cast<T>(1e-4)));
+        ukf.update(SinAngle<T>{}, y, static_cast<T>(1e-4));
+        REQUIRE(ukf.last_status() == UpdateStatus::ok);
         REQUIRE(oracle.update(SinAngle<double>{}, y.template as<double>(), Matrix<1, 1>{1e-4}));
         if (k % 3 == 0) {
             const ColVec<2, T> z{static_cast<T>(std::sqrt((theta * theta) + 1.0)), static_cast<T>(std::atan2(omega, 1.0 + theta))};
-            REQUIRE(ukf.update(RangeBearing<T>{}, z, R2));
+            ukf.update(RangeBearing<T>{}, z, R2);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
             REQUIRE(oracle.update(RangeBearing<double>{}, z.template as<double>(), R2.template as<double>()));
         }
         REQUIRE_FALSE(oracle.failed);
@@ -466,8 +481,9 @@ Tracking track_pendulum(const UnscentedParams<T>& params, double theta0 = 0.4) {
         const ColVec<1, T> y{static_cast<T>(std::sin(theta) + (0.01 * std::sin(1.7 * k)))};
         ukf.predict(uk);
         covariance_form.predict(uk);
-        out.refused += ukf.update(SinAngle<T>{}, y, static_cast<T>(1e-4)) ? 0 : 1;
-        (void)covariance_form.update(SinAngle<T>{}, y, Matrix<1, 1, T>{static_cast<T>(1e-4)});
+        ukf.update(SinAngle<T>{}, y, static_cast<T>(1e-4));
+        out.refused += (ukf.last_status() == UpdateStatus::ok) ? 0 : 1;
+        covariance_form.update(SinAngle<T>{}, y, Matrix<1, 1, T>{static_cast<T>(1e-4)});
         if (k >= 100) {
             const double e = static_cast<double>(ukf.state()[0]) - theta;
             sum += e * e;
@@ -548,14 +564,17 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         const auto S_before = ukf.covariance_factor();
         const auto unchanged = [&] { return (ukf.state() - x_before).norm() == T{0} && (ukf.covariance_factor() - S_before).norm() == T{0}; };
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
-            CHECK_FALSE(ukf.update(SinAngle<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2)));
+            ukf.update(SinAngle<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
+            CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(unchanged());
         }
-        CHECK_FALSE(ukf.update(Wall{}, ColVec<1, T>{T{0}}, static_cast<T>(1e-2))); // P = I puts a sigma point past the wall
+        ukf.update(Wall{}, ColVec<1, T>{T{0}}, static_cast<T>(1e-2)); // P = I puts a sigma point past the wall
+        CHECK(ukf.last_status() == UpdateStatus::refused);
         CHECK(unchanged());
         CHECK(ukf.valid()); // a refused reading leaves the filter running
-        CHECK(ukf.update(SinAngle<T>{}, ColVec<1, T>{static_cast<T>(0.1)}, static_cast<T>(1e-2)));
+        ukf.update(SinAngle<T>{}, ColVec<1, T>{static_cast<T>(0.1)}, static_cast<T>(1e-2));
+        CHECK(ukf.last_status() == UpdateStatus::ok);
     }
 
     TEST_CASE("a model that is not finite at a sigma point stops the filter, the estimate and the factor where they were") {
@@ -568,7 +587,8 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         CHECK_FALSE(ukf.valid());
         CHECK(ukf.state()[0] == 0.0);
         CHECK((ukf.covariance_factor() - S_before).norm() == 0.0);
-        CHECK_FALSE(ukf.update(Position{}, ColVec{0.0}, 1e-2));
+        ukf.update(Position{}, ColVec{0.0}, 1e-2);
+        CHECK(ukf.last_status() == UpdateStatus::refused);
         ukf.reset(ColVec<2>{}, Matrix<2, 2>::identity() * 1e-12); // a spread the model takes
         CHECK(ukf.valid());
         ukf.predict(ColVec<1>{});

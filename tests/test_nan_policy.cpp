@@ -182,7 +182,8 @@ TEST_SUITE("NaN/Inf policy") {
         UnscentedKalmanFilter<Still> ukf{Still{}, 0.01f, {.Q = Matrix<2, 2, float>::identity()}, ColVec{1.0f, 2.0f}, Matrix<2, 2, float>::identity(), p};
         ukf.predict({});
         CHECK(ukf.valid());
-        CHECK(ukf.update(First{}, ColVec{1.5f}, 0.1f));
+        ukf.update(First{}, ColVec{1.5f}, 0.1f);
+        CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(all_finite(ukf.state()));
         CHECK(ukf.state()[0] == doctest::Approx(1.45f).epsilon(0.05));
     }

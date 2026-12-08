@@ -280,23 +280,6 @@ using ::damp::detail::plant_noise;
 } // namespace detail
 
 /**
- * @struct InnovationRecord
- * @brief A record of a filter's last innovation y − C x̂ − D u in its runtime, for innovation() to read.
- *
- * The tick uses the innovation for its correction and nothing after, so without this option a
- * `constexpr` design's Law<kRes, T> and ::Tunable hold none (NY scalars less) and innovation() does
- * not compile on them. ::Dense, which any design of the shape fits, and so a design made at
- * start-up, keeps it whatever the options. Ask for it where something reads the innovation: a
- * residual test of the readings, or a log of them against the model. design::state_feedback and
- * design::mpc without a filter among their options refuse it at compile time.
- *
- * `design::kalman(plant, Ts, noise, design::InnovationRecord{})`.
- */
-struct InnovationRecord {
-    using option_kind = kind::InnovationRecord; ///< Its kind of design option
-};
-
-/**
  * @struct ObserverResult
  * @brief A filter design: its model, the innovation gain M and the predictor gain L = A M, the
  *        error poles, and for a Kalman gain the noise and the steady-state covariance
@@ -305,7 +288,7 @@ struct InnovationRecord {
  * half of a design::state_feedback or design::mpc with a filter, under MATLAB®'s names. The kind of
  * the gain spec it was designed from is part of the type, `Spec`: kind::KalmanNoise for the
  * steady-state Kalman gain (KalmanResult), kind::ObserverPoles for a gain placed at error poles,
- * kind::ObserverGain for a gain given. Every kind holds the model, M, L, e and innovation_record;
+ * kind::ObserverGain for a gain given. Every kind holds the model, M, L and e;
  * the Kalman kind also holds Q, R and P.
  *
  * FixedGainObserver runs M in the current form (`FixedGainObserver obs{res}`, `Law<kRes, T>`), any
@@ -354,7 +337,6 @@ struct [[nodiscard]] ObserverResult {
     Matrix<NX, NY, T>                  M{};                                 ///< Innovation gain, the current-form gain (MATLAB®'s Mx, dlqe's M): x̂(k|k) = x̂(k|k−1) + M·(y − C·x̂(k|k−1) − D·u); a Kalman gain's is P·Cᵀ·(C·P·Cᵀ + H·R·Hᵀ)⁻¹
     [[no_unique_address]] Covariance   P{};                                 ///< A priori error covariance P(k|k−1), the filter DARE's steady-state solution (MATLAB®'s P; the Kalman kind; an empty slot otherwise)
     damp::array<damp::complex<T>, NX>  e{};                                 ///< Error poles eig((I − M·C)·A), the current form's, the same as eig(A − L·C), z-plane (zero on a refused design)
-    bool                               innovation_record{false};            ///< The runtime keeps its last innovation for innovation() (InnovationRecord); a `constexpr` design's Law holds none without it
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or why the design failed
     [[no_unique_address]] Point        operating_point{};                   ///< The point the model was linearized about, on the filter's model before the disturbance (OP)
@@ -383,7 +365,6 @@ struct [[nodiscard]] ObserverResult {
             .L = L.template as<U>(),
             .M = M.template as<U>(),
             .e = array_as<damp::complex<U>>(e),
-            .innovation_record = innovation_record,
             .success = success,
             .status = status,
         };
@@ -715,7 +696,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
 /** @brief A plain design result as the result of a design with options: its ND. */
 template<size_t ND, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 [[nodiscard]] constexpr KalmanResult<NX, NU, NY, T, NW, NV, ND> with_disturbance_states(const KalmanResult<NX, NU, NY, T, NW, NV>& result) {
-    return KalmanResult<NX, NU, NY, T, NW, NV, ND>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.innovation_record, result.success, result.status};
+    return KalmanResult<NX, NU, NY, T, NW, NV, ND>{result.sys, result.Q, result.R, result.L, result.M, result.P, result.e, result.success, result.status};
 }
 
 /** @brief A filter design with the channel @p Bm of NM > 0 measured inputs after u (with_measured_inputs): B and D widened, the gain kept. */
@@ -724,7 +705,7 @@ template<size_t NXE, size_t NM, size_t NX, size_t NU, size_t NY, typename T, siz
     const ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>& result,
     const damp::optional<Matrix<NXE, NM, T>>&              Bm
 ) {
-    ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> out{.Q = result.Q, .R = result.R, .L = result.L, .M = result.M, .P = result.P, .e = result.e, .innovation_record = result.innovation_record, .success = result.success, .status = result.status};
+    ObserverResult<NX, NU + NM, NY, T, NW, NV, ND, Spec> out{.Q = result.Q, .R = result.R, .L = result.L, .M = result.M, .P = result.P, .e = result.e, .success = result.success, .status = result.status};
     out.sys = StateSpace<NX, NU + NM, NY, T, NW, NV>{.A = result.sys.A, .C = result.sys.C, .G = result.sys.G, .H = result.sys.H, .Ts = result.sys.Ts};
     out.sys.B.template block<NX, NU>(0, 0) = result.sys.B;
     out.sys.D.template block<NY, NU>(0, 0) = result.sys.D;
@@ -774,7 +755,6 @@ template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
         .L = result.L,
         .M = result.M,
         .e = result.e,
-        .innovation_record = result.innovation_record,
         .success = result.success,
         .status = result.status,
         .operating_point = filter_point<NX - ND, NU, NID>(point),
@@ -923,10 +903,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The options design::observer takes after its gain spec: a disturbance model, a
- *        MeasuredDisturbance, an InputDelay, an OutputDelay, an InnovationRecord. A gain spec among
+ *        MeasuredDisturbance, an InputDelay, an OutputDelay, an OperatingPoint. A gain spec among
  *        them is refused with check_filter_options' own message.
  */
-using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord, kind::OperatingPoint>;
+using observer_options = option_set<kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::OperatingPoint>;
 
 /**
  * @brief A filter design @p res on @p plant's StateSpace, about the point @p plant carries or an
@@ -953,13 +933,6 @@ template<typename... Opts, PlantModel P, typename R>
         return refused<damp::remove_cvref_t<decltype(out)>>(DesignStatus::invalid_parameter);
     }
     return out;
-}
-
-/** @brief @p res, its runtime keeping its last innovation where @p Opts hold an InnovationRecord. */
-template<typename... Opts, typename R>
-[[nodiscard]] constexpr R recording_innovation(R res) {
-    res.innovation_record = option_count<kind::InnovationRecord, Opts...> > 0;
-    return res;
 }
 
 /** @brief The options design::kalman takes after its noise: design::observer's, as it is design::observer with a KalmanNoise. */
@@ -1076,9 +1049,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         return KalmanResult<NX, NU, NY, T>{}; // the message says why: nothing further
     } else if constexpr (DisturbanceModel<Disturbance>) {
         const auto kf = kalman_design<D>(noise_model(sys), Ts, noise, the<kind::Disturbance>(opts...), delay);
-        return recording_innovation<Opts...>(measured_filter<D>(kf, sys, Ts, measured, delay));
+        return measured_filter<D>(kf, sys, Ts, measured, delay);
     } else {
-        return recording_innovation<Opts...>(measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay));
+        return measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay);
     }
 }
 
@@ -1424,7 +1397,7 @@ struct ConstantKalman {
  * R may be singular: a reading, or a row of one, with no noise of its own is a perfect
  * measurement, and is taken at the rounding of its own prior variance, so the estimate reads
  * C x̂ = y to within eps of the innovation and the factor keeps eps times the prior variance
- * there. An update returns false, and leaves the estimate and the factor bit for bit, when the
+ * there. An update is refused (last_status()), the estimate and the factor left bit for bit, when the
  * reading cannot be used: an R that is not positive semidefinite or not finite, a NaN or ±Inf
  * in C, an innovation variance past the scalar's range, or a perfect reading of what is already
  * known exactly (no noise and no prior variance: C P Cᵀ + R singular).
@@ -1434,7 +1407,7 @@ struct ConstantKalman {
  * that cannot run: from a failed design, or from a model whose Ts is not finite and positive or
  * whose P₀, Q or R is not positive semidefinite and finite. None of these compiles where the
  * filter is constant-evaluated. At run time an invalid filter changes nothing: predict leaves the
- * estimate and the factor where they are, every update returns false (last_status() refused),
+ * estimate and the factor where they are, every update is refused (last_status()),
  * and step returns the estimate as it was. reset(x0, P0) with a P₀ that factors makes it valid
  * again, unless its model or noise is what failed.
  *
@@ -1442,8 +1415,8 @@ struct ConstantKalman {
  * KalmanFilter kf{sys, {.Q = Q, .R = R}};         // x̂₀ = 0, P₀ = I
  * KalmanFilter kf0{sys, {.Q = Q, .R = R}, x0, P0}; // the initial estimate
  * kf.predict(u);
- * (void)kf.update(y);               // the model's own C, D and R
- * (void)kf.update(theta, C_enc, r); // a second sensor, y = C x
+ * kf.update(y);               // the model's own C, D and R; last_status() says whether it was taken
+ * kf.update(theta, C_enc, r); // a second sensor, y = C x
  * @endcode
  *
  * For a fixed (steady-state) gain, run the design on FixedGainObserver: `FixedGainObserver obs{design::kalman(sys, noise)}`
@@ -1596,16 +1569,17 @@ struct KalmanFilter {
         }
     }
 
-    /** @brief Measurement update with the model's own C, D and H R Hᵀ. False if the filter is not valid(), H R Hᵀ is not positive semidefinite, C P Cᵀ + H R Hᵀ is singular, or C P Cᵀ is past the scalar's range. */
-    [[nodiscard]] constexpr bool update(const ColVec<NY, T>& y) {
+    /** @brief Measurement update with the model's own C, D and H R Hᵀ. Refused (last_status()) if the filter is not valid(), H R Hᵀ is not positive semidefinite, C P Cᵀ + H R Hᵀ is singular, or C P Cᵀ is past the scalar's range. */
+    constexpr void update(const ColVec<NY, T>& y) {
         if (!valid()) {
-            return record(false);
+            record(false);
+            return;
         }
         const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
         if constexpr (Store::constant) {
-            return record(on_estimate(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
+            record(on_estimate(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
         } else {
-            return record(on_estimate(innovation, sys.C, Lr_));
+            record(on_estimate(innovation, sys.C, Lr_));
         }
     }
 
@@ -1615,11 +1589,13 @@ struct KalmanFilter {
      * @param y Reading (NY2 rows)
      * @param C Output matrix of the reading on the filter's state
      * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
-     * @return false if the filter is not valid(), R is not positive semidefinite, C P Cᵀ + R is singular or the reading is not finite: the estimate and the covariance are unchanged
+     *
+     * Refused (last_status()), the estimate and the covariance unchanged, if the filter is not
+     * valid(), R is not positive semidefinite, C P Cᵀ + R is singular or the reading is not finite.
      */
     template<size_t NY2>
-    [[nodiscard]] constexpr bool update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        return correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
+    constexpr void update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
+        correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
     }
 
     /**
@@ -1630,16 +1606,17 @@ struct KalmanFilter {
      * @param C Output matrix of the reading on the filter's state
      * @param D Feedthrough of the held input
      * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
-     * @return false if the filter is not valid(), R is not positive semidefinite, C P Cᵀ + R is singular or the reading is not finite: the estimate and the covariance are unchanged
+     *
+     * Refused (last_status()), the estimate and the covariance unchanged, as update(y, C, R).
      */
     template<size_t NY2>
-    [[nodiscard]] constexpr bool update(
+    constexpr void update(
         const ColVec<NY2, T>&                             y,
         const Matrix<NY2, NX, T>&                         C,
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        return correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
+        correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
     }
 
     /**
@@ -1649,22 +1626,23 @@ struct KalmanFilter {
      * @param y Reading (C's rows)
      * @param C Output matrix of the reading on the filter's state, on its pattern
      * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
-     * @return false if the filter is not valid(), R is not positive semidefinite, C P Cᵀ + R is singular or the reading is not finite: the estimate and the covariance are unchanged
+     *
+     * Refused (last_status()), the estimate and the covariance unchanged, as update(y, C, R).
      */
     template<const auto& Pattern, size_t NY2>
-    [[nodiscard]] constexpr bool update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        return correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
+    constexpr void update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
+        correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
     }
 
     /** @brief Measurement update with a linear reading y = C x + D u + v, C on its pattern: update(y, C, R) with the held input's feedthrough. */
     template<const auto& Pattern, size_t NY2>
-    [[nodiscard]] constexpr bool update(
+    constexpr void update(
         const ColVec<NY2, T>&                             y,
         const PatternMatrix<Pattern, T>&                  C,
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        return correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
+        correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
     }
 
     /**
@@ -1681,7 +1659,7 @@ struct KalmanFilter {
      */
     constexpr const ColVec<NX, T>& step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
         predict(u);
-        (void)update(y);
+        update(y);
         return x;
     }
 
@@ -1739,13 +1717,13 @@ struct KalmanFilter {
         return d;
     }
 
-    /** @brief What the last measurement update did: taken, or refused (update returned false, step() went on with the prediction). */
+    /** @brief What the last measurement update did: taken, or refused (the estimate and the covariance unchanged, step() going on with the prediction). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
     /**
      * @brief True when the filter runs: built from a successful design, or from a discrete model
      *        whose noise factors, with a P₀ that factors (the last reset(x0, P0)'s, if any). An
-     *        invalid filter changes nothing: predict holds the estimate, every update returns false.
+     *        invalid filter changes nothing: predict holds the estimate, every update is refused.
      */
     [[nodiscard]] constexpr bool valid() const { return model_valid_ && covariance_valid_; }
 
@@ -1943,11 +1921,12 @@ private:
 
     /** @brief The update with the innovation @p innovation(x̂), output matrix C (dense or on its pattern) and reading covariance R, factored here. */
     template<typename Innovation, typename CMatrix, size_t NYS>
-    [[nodiscard]] constexpr bool correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
+    constexpr void correct(Innovation innovation, const CMatrix& C, const Matrix<NYS, NYS, T>& R) {
         if (!valid()) {
-            return record(false);
+            record(false);
+            return;
         }
-        return record(on_estimate(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
+        record(on_estimate(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
     }
 
     /**
@@ -1960,11 +1939,8 @@ private:
         return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) { return detail::sqrt_measurement_update(S_, xhat, innovation(xhat), C, noise); });
     }
 
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     [[no_unique_address]] typename Store::Model         sys{};                          ///< The filter's model
     ColVec<NX, T>                                       x{};                            ///< Estimate (a deviation from the operating point about one)

@@ -19,7 +19,7 @@
  * constexpr double kTs = 1e-3;
  * constexpr auto kDob = design::dob({.bandwidth = 50.0}, kTs);
  * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick: (void)dob.update(y_model, y); u = dob.compensate(u_nominal);
+ * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
  */
 
@@ -216,7 +216,7 @@ template<typename T, typename... Opts>
  * constexpr double kTs = 1e-3;
  * constexpr auto kDob = design::dob({.bandwidth = 50.0, .leak_time = 2.0}, kTs, design::DisturbanceLimits{.lower = {-5.0}, .upper = {5.0}});
  * static constinit DOB<float> dob{kDob.as<float>()}; // a failed design does not compile
- * // each tick: (void)dob.update(y_model, y); u = dob.compensate(u_nominal);
+ * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
  *
  * @param spec The tuning DOBSpec{.bandwidth, .leak_time}: the bandwidth ω_b in rad/s, finite and > 0, and the leak time τ in seconds, ≥ 0 (0 or max(): none).
@@ -725,13 +725,13 @@ struct DOBState {
  *
  * | Member | What it is |
  * | --- | --- |
- * | update(ŷ, y) | one sample: false, d̂ unchanged, on a failed design or an innovation that is not finite (last_status() says so) |
+ * | update(ŷ, y) | one sample: refused, d̂ unchanged, on a failed design or an innovation that is not finite (last_status() says so) |
  * | compensate(u) | u − d̂ |
  * | gains(), set_gains(g) | the bandwidth and leak time in force (design::DOBSpec): the per-sample gain and leak recomputed at the design's Ts |
  * | limits(), set_limits(lim) | the box d̂ is clamped into (design::DOBLimits) |
  *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
- * time valid() is false, every update returns false and compensate() passes the command through.
+ * time valid() is false, every update is refused (last_status()) and compensate() passes the command through.
  *
  * @tparam T Scalar type (float or double)
  */
@@ -761,12 +761,15 @@ public:
 
     /**
      * @brief Update the disturbance estimate from the predicted and measured outputs
-     * @return false when the design failed or the innovation is not finite: the estimate is unchanged
+     *
+     * Refused (last_status()), the estimate unchanged, when the design failed or the innovation is
+     * not finite.
      */
-    [[nodiscard]] constexpr bool update(T y_predicted, T y_measured) {
+    constexpr void update(T y_predicted, T y_measured) {
         T innovation = y_measured - y_predicted;
         if (!valid_ || !damp::isfinite(innovation)) {
-            return record(false); // a NaN or ±Inf would stay in d̂
+            record(false); // a NaN or ±Inf would stay in d̂
+            return;
         }
         if (damp::abs(innovation) < deadband_) {
             innovation = T{0};
@@ -774,7 +777,7 @@ public:
         state_.disturbance_hat = limits_.disturbance.saturate(ColVec<1, T>{((T{1} - leak_) * state_.disturbance_hat) + (gain_ * innovation)})(0);
         state_.innovation = innovation;
         state_.initialized = true;
-        return record(true);
+        record(true);
     }
 
     /** @brief Disturbance-compensated command, u = u_nominal − d̂. */
@@ -837,15 +840,12 @@ public:
     [[nodiscard]] constexpr const auto& state() const { return state_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (update returned false). */
+    /** @brief What the last update did: taken, or refused (d̂ unchanged). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     design::DOBSpec<T>   gains_{};                       ///< The bandwidth and leak time
     T                    gain_{};                        ///< Per-sample gain

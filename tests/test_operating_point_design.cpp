@@ -190,10 +190,14 @@ void check_recursive(About& about, Plain& plain) {
         plain.predict(du);
         dx = ColVec<2, T>((kModel.A.as<T>() * dx) + (kModel.B.as<T>() * du));
         const ColVec<1, T> dy = kModel.C.as<T>() * dx;
-        CHECK(about.update(ColVec<1, T>(dy + p.y)) == plain.update(dy));
+        about.update(ColVec<1, T>(dy + p.y));
+        plain.update(dy);
+        CHECK(about.last_status() == plain.last_status());
         if (k % 3 == 0) {
             const ColVec<1, T> x0{dx(0) + p.x(0)};
-            CHECK(about.update(x0, C2, R2) == plain.update(ColVec<1, T>(x0 - ColVec<1, T>{p.x(0)}), C2, R2));
+            about.update(x0, C2, R2);
+            plain.update(ColVec<1, T>(x0 - ColVec<1, T>{p.x(0)}), C2, R2);
+            CHECK(about.last_status() == plain.last_status());
         }
         CHECK(within_ulps(about.state_estimate(), ColVec<2, T>(plain.state_estimate() + p.x), T{64}, T{1}));
         CHECK(within_ulps(about.covariance(), plain.covariance(), T{64}));

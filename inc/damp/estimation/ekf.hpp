@@ -94,7 +94,7 @@ namespace damp {
  * the filter is constant-evaluated. It is false too once a predict's step of f or its Jacobian
  * comes back not finite, the estimate and the factor then left as they were. At run time an
  * invalid filter changes nothing: predict leaves the estimate and the factor where they are and
- * every update returns false (last_status() refused). reset(x0, P0) with a P₀ that factors makes
+ * every update is refused (last_status()). reset(x0, P0) with a P₀ that factors makes
  * it valid again, unless Ts or the density is what failed. A default-constructed filter is not
  * valid. A reading whose h, Jacobian or value is not finite is refused, and the filter runs on.
  *
@@ -118,7 +118,7 @@ namespace damp {
  * constexpr auto angle = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{x[0]}; };
  * static constinit ExtendedKalmanFilter ekf{pendulum, kTs, {.Q = Qc}, x0, P0};
  * // each tick:
- * (void)ekf.update(angle, y, 1e-6F); // y[k], with the input the plant holds
+ * ekf.update(angle, y, 1e-6F);      // y[k], with the input the plant holds
  * u = law.step(ekf.state());
  * ekf.predict(u);                    // to k + 1 with the input applied now
  * @endcode
@@ -222,16 +222,19 @@ struct ExtendedKalmanFilter {
      *          (PatternMeasurement) has no term for its zeros and no multiply for its ones in C·S.
      * @param y Reading (NY rows)
      * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
-     * @return false if the filter is not valid(), R is not positive semidefinite, C·P·Cᵀ + R is singular or the reading is not finite: the estimate and the covariance are unchanged
+     *
+     * Refused (last_status()), the estimate and the covariance unchanged, if the filter is not
+     * valid(), R is not positive semidefinite, C·P·Cᵀ + R is singular or the reading is not finite.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    [[nodiscard]] constexpr bool update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
         if (!valid()) {
-            return record(false);
+            record(false);
+            return;
         }
         const auto noise = detail::reading_noise_factor(R); // an R that is not a covariance is refused below
-        return record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
+        record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
             const ColVec<NY, T> nu = y - h(xhat, u_);
             if constexpr (PatternMeasurement<H, NX, NU, NY, T>) {
                 return detail::sqrt_measurement_update(S_, xhat, nu, h.jacobian(xhat, u_), noise);
@@ -244,7 +247,7 @@ struct ExtendedKalmanFilter {
 
     /** @brief The state estimate x̂. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
-    /** @brief What the last measurement update did: taken, or refused (update returned false). */
+    /** @brief What the last measurement update did: taken, or refused (the estimate and the covariance unchanged). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: a Ts finite and positive and a density that factors, with a
@@ -299,11 +302,8 @@ private:
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
     }
 
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     Model             model_{};                       ///< Continuous dynamics ẋ = f(x, u)
     ColVec<NX, T>     x_{};                           ///< Estimate

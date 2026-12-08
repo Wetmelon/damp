@@ -82,7 +82,6 @@ struct HeldObserver {
     static constexpr bool checked = false;            ///< The design is checked at run time: valid() reports it
     static constexpr bool feedthrough = true;         ///< D is held, any value: the observer holds the input for it
     static constexpr bool disturbance_limited = true; ///< A law on it holds a box on d̂, unbounded by default (set_limits)
-    static constexpr bool innovation_record = true;   ///< The last innovation is held, for innovation(), whatever the design's options
     using Model = StateSpace<NX, NU, NY, T>;          ///< A, B, C, D and Ts
     using Gain = Matrix<NX, NY, T>;                   ///< M
     template<size_t NXE>
@@ -98,18 +97,6 @@ inline constexpr bool observer_result_for = false;
 /** @brief design::observer's of its sizes, any kind, about a point where the observer runs about one: its disturbance states, or any on an absolute observer (ND = 0). */
 template<size_t NX, size_t NU, size_t NY, size_t ND, bool Point, typename U, size_t NW, size_t NV, size_t NDR, typename Spec, bool OP>
 inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>, NX, NU, NY, ND, Point> = (ND == 0 || NDR == ND) && (OP == Point);
-
-/**
- * @brief Whether an observer's store holds the last innovation: the dense runtime's does, and a
- *        `constexpr` design's Law and ::Tunable hold it with design::InnovationRecord{} among its
- *        options
- *
- * Named so that a call to innovation() it refuses names the option in the compiler's note:
- * innovation() stays absent there (a requires-expression on it is false), so it cannot carry a
- * static_assert of its own.
- */
-template<typename Store>
-concept designed_with_InnovationRecord = Store::innovation_record;
 
 } // namespace detail
 
@@ -183,9 +170,9 @@ concept designed_with_InnovationRecord = Store::innovation_record;
  * `constexpr` design's Law holds the point as constants of the type, its zeros no code; without a
  * point the observer has none and runs as before.
  *
- * The last innovation is kept for innovation() on dense members, and on a `constexpr` design's
- * Law<kRes, T> and ::Tunable only where the design was given an InnovationRecord: the correction
- * uses it and nothing after, so without one it takes no RAM and innovation() does not compile.
+ * The last innovation is kept for innovation() on every store: the update forms it anyway to
+ * correct x̂, so keeping it is one store per reading and NY scalars of RAM, and it is the first
+ * signal to check on a filter (a log, a residual threshold, R against its variance).
  *
  * A failed or continuous (Ts = 0) design, or a continuous model, does not compile when
  * constant-evaluated; at run time it installs M = 0 (an open-loop predictor) and valid() is false.
@@ -249,12 +236,10 @@ public:
         : sys_(other.model().template as<T>()),
           M_(other.gain().template as<T>()),
           x_(other.x_.template as<T>()),
+          innov_(other.innov_.template as<T>()),
           u_prev_(other.held_input().template as<T>()),
           last_status_(other.last_status_),
           valid_(other.valid_) {
-        if constexpr (S::innovation_record) {
-            innov_ = other.innov_.template as<T>();
-        }
         if constexpr (S::point) {
             point_ = HeldPoint(other.operating_point().template as<T>());
         }
@@ -299,9 +284,7 @@ public:
             last_status_ = UpdateStatus::refused; // the estimate stays where predict left it
             return;
         }
-        if constexpr (Store::innovation_record) {
-            innov_ = innovation;
-        }
+        innov_ = innovation;
         xhat += M_ * innovation;
         last_status_ = UpdateStatus::ok;
     }
@@ -456,12 +439,8 @@ public:
     /** @brief The innovation gain M (MATLAB®'s Mx), dense; the predictor gain is A M. */
     [[nodiscard]] constexpr Matrix<NX, NY, T> gain() const { return detail::dense_of(M_); }
 
-    /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0): on a `constexpr` design's Law and ::Tunable, only with an InnovationRecord. */
-    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const
-        requires detail::designed_with_InnovationRecord<Store>
-    {
-        return innov_;
-    }
+    /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0) the update took: as it was before a refused one, 0 before the first. */
+    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
     /** @brief What the last measurement update did: taken, or refused (an observer that is not valid(), a reading or an input that is not finite), the estimate then as predict left it. */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
@@ -562,9 +541,7 @@ public:
             static_cast<void>(d0);
             x_ = from;
         }
-        if constexpr (Store::innovation_record) {
-            innov_ = ColVec<NY, T>{};
-        }
+        innov_ = ColVec<NY, T>{};
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
     }
@@ -573,8 +550,7 @@ private:
     template<size_t, size_t, size_t, typename, size_t, typename>
     friend class FixedGainObserver;
 
-    using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::OffSlot::observer_input>;                 ///< The input the plant holds, where D reads it
-    using HeldInnovation = detail::maybe<Store::innovation_record, ColVec<NY, T>, detail::OffSlot::observer_innovation>; ///< The last innovation, where the design asks for it
+    using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::OffSlot::observer_input>; ///< The input the plant holds, where D reads it
 
     /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
@@ -685,7 +661,7 @@ private:
     [[no_unique_address]] typename Store::Model                           sys_{};                         ///< The observer's model, [x; d]
     [[no_unique_address]] typename Store::Gain                            M_{};                           ///< The innovation gain (zero when !valid_)
     ColVec<NX, T>                                                         x_{};                           ///< Estimate (a deviation from the anchor when ND > 0)
-    [[no_unique_address]] HeldInnovation                                  innov_{};                       ///< y − C x̂ − D u: none on a `constexpr` design's Law without an InnovationRecord
+    ColVec<NY, T>                                                         innov_{};                       ///< The last innovation y − C x̂ − D u the update took
     [[no_unique_address]] HeldInput                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough: none where the design's D is 0
     [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
     [[no_unique_address]] Point                                           point_{};                       ///< The operating point the deviations are about (a design that took one)
@@ -828,7 +804,6 @@ struct ObserverMatrices {
             return false;
         }
     }(); ///< A law on it holds a box on d̂: its design gave a DisturbanceLimits that bounds something
-    static constexpr bool   innovation_record = filter.innovation_record;           ///< The design asks for the last innovation (InnovationRecord): the observer holds it
     static constexpr bool   point = damp::remove_cvref_t<decltype(filter)>::kPoint; ///< The design runs about an operating point
     static constexpr size_t NX = decltype(kA)::rows();                              ///< States
     static constexpr size_t NU = decltype(kB)::cols();                              ///< Inputs

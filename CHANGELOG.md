@@ -26,6 +26,9 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles` or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles` or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob` and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec` and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
+- Breaking: every estimator's `update` returns nothing, and `last_status()` says whether it took the reading; its `step` returns the estimate, now on the orientation filters, the PLLs, `SogiFll` and `StateVariableFilter` too, and `RLS::predict(φ)` is `RLS::output(φ)` ([#294](https://github.com/Wetmelon/damp/issues/294)).
+- Breaking: `ParameterDriftMonitor` is built from the new `design::parameter_drift_monitor({.fast_time, .slow_time, .threshold}, Ts)`, its two averages tuned by time constants in seconds instead of per-sample weights, and refuses a residual that is not finite.
+- Breaking: `design::InnovationRecord` is gone: every filter's `Law` and `::Tunable` keep their last innovation, NY scalars of RAM, so `innovation()` always compiles ([#295](https://github.com/Wetmelon/damp/issues/295)).
 
 ## [0.4.1] — 2026-12-04
 

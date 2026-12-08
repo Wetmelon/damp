@@ -27,7 +27,11 @@
  *
  * Naming convention the concepts encode: estimators say `predict` (time update)
  * and `update` (measurement update), an LQ or MPC law says `control` for its command, and `step`
- * combines one runtime's per-tick calls into one tick. `step(y, u)` is the fused
+ * combines one runtime's per-tick calls into one tick. Every estimator's ticks return one thing
+ * each: `predict` and `update` return nothing, and what the last update did is `last_status()`;
+ * `step` returns the estimate it holds (x̂, q̂, θ̂, …), by const reference, a scalar by value. A
+ * query for the model's output is not a time update and is named for what it returns
+ * (`RLS::output(φ)`). A ClassicalDOB's `step` returns its command u − d̂, as a law's does. `step(y, u)` is the fused
  * estimator tick (time update + measurement update + readout), so generic code
  * cannot silently skip the prediction step; the explicit `predict`/`update`
  * split remains available for multirate use. A SISO law (PID, PR, lead-lag, SMC, ADRC, …) has
@@ -155,9 +159,9 @@ concept SisoLaw = SisoController<C, T> && ReadsLimits<C> && SisoTracking<C, T> &
 /**
  * @brief An estimator that reports what its last measurement update did: last_status()
  *
- * UpdateStatus on the recursive filters (taken, or refused with the estimate unchanged), the QP's
- * status on MHE. An update that returns false says the same at the call; last_status() keeps it
- * for a tick that drops the return (step(y, u)).
+ * UpdateStatus on the filters (taken, or refused with the estimate unchanged), the QP's status on
+ * MHE. It is the one place an update's outcome is read: every update returns nothing, and a
+ * step(y, u) that ran one leaves it there too.
  */
 template<typename E>
 concept ReportsUpdateStatus = requires(const E& e) { e.last_status(); };
@@ -176,8 +180,8 @@ concept ResetsEstimate = requires(E e, const ColVec<NX, T>& x0, const Matrix<NX,
  * that cannot run, and an invalid filter changes nothing), reports its last update
  * (last_status()), carries its estimate and covariance (state(), covariance()), takes the input
  * applied now in its time update (predict(u)), and restarts with reset(x0, P0), or forgets the held
- * input and status with reset(). Its measurement update returns whether the reading was taken;
- * its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
+ * input and status with reset(). Its measurement update returns nothing, and last_status() says
+ * whether the reading was taken; its shape is the filter's own (update(y) and update(y, C, R) on KalmanFilter, update(h, y, R)
  * with a Measurement h on the EKF and UKF), so tests/test_contract.cpp checks it per filter.
  *
  * KalmanFilter, ExtendedKalmanFilter and UnscentedKalmanFilter are on it. The error-state
@@ -188,7 +192,7 @@ template<typename E, size_t NX, size_t NU, typename T>
 concept RecursiveEstimator = ReportsValidity<E> && ReportsUpdateStatus<E> && ResetsEstimate<E, NX, T> && requires(E e, const E& ce, const ColVec<NU, T>& u) {
     { ce.state() } -> damp::convertible_to<ColVec<NX, T>>;
     { ce.covariance() } -> damp::convertible_to<Matrix<NX, NX, T>>;
-    e.predict(u);
+    requires damp::is_same_v<decltype(e.predict(u)), void>;
     e.reset();
 };
 
@@ -229,12 +233,12 @@ concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVe
  * @brief State estimator: x̂ = step(y, u) — the fused per-tick form.
  *
  * step() runs the complete filter tick (time update with the applied input
- * u, measurement update with y) and returns the estimate; state() reads it
- * back without advancing.
+ * u, measurement update with y) and returns the estimate it holds, by const reference; state()
+ * reads it back without advancing.
  */
 template<typename E, size_t NX, size_t NU, size_t NY, typename T>
 concept StateEstimator = requires(E e, const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-    { e.step(y, u) } -> damp::convertible_to<ColVec<NX, T>>;
+    requires damp::is_same_v<decltype(e.step(y, u)), const ColVec<NX, T>&>;
     { e.state() } -> damp::convertible_to<ColVec<NX, T>>;
     e.reset();
 };

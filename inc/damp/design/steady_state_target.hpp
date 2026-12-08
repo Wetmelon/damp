@@ -236,8 +236,8 @@ template<typename Spec, typename Held>
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
- *        measured d; the rest (a filter spec, the limits, DemandLimit, Handover, InnovationRecord,
- *        an MPC's terminal option and QP budget) leave it as it is and are ignored.
+ *        measured d; the rest (a filter spec, the limits, DemandLimit, Handover, an
+ *        MPC's terminal option and QP budget) leave it as it is and are ignored.
  */
 using steady_state_target_options = option_set<
     kind::InputDelay,
@@ -254,7 +254,6 @@ using steady_state_target_options = option_set<
     kind::StateLimits,
     kind::Terminal,
     kind::QPIterations,
-    kind::InnovationRecord,
     kind::OperatingPoint>;
 
 /**
@@ -651,7 +650,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  *   disturbance model nor a TrackedOutputs, the target is an LQI's, which holds at 0 the outputs it
  *   integrates (its integrators hold r). Beside a disturbance model or a TrackedOutputs it does not
  *   compile.
- * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `InnovationRecord`, `DareCost`,
+ * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `DareCost`,
  *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
  *   the target.
  * - `OperatingPoint`: the point a StateSpace plant's target is about, its fields left out filled

@@ -120,7 +120,6 @@ using state_feedback_options = option_set<
     kind::DisturbanceLimits,
     kind::DemandLimit,
     kind::Handover,
-    kind::InnovationRecord,
     kind::OperatingPoint>;
 
 /** @brief The integrators of a state-feedback design's options: an IntegralAction's NI, else none. */
@@ -266,9 +265,6 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
         return StateFeedbackResult<NX, NU, T>{}; // the message says which: nothing further
     } else {
         auto out = state_feedback_counted<D>(sys, Ts, lq, gain_spec_of<T>(spec), point_of(plant, opts...), opts...);
-        if constexpr (kFilter) {
-            out.observer = recording_innovation<Opts...>(out.observer);
-        }
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
             out = refused<decltype(out)>(model); // a linearization that failed: refused as any failed design
         }
@@ -459,9 +455,6 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   arrives. An LQGI's integrators integrate that late reading, so they agree with the gain's model
  *   at a steady state, not in a transient. A law on the measured state has no filter to carry the
  *   late readings and does not compile.
- * - `InnovationRecord`: with a filter, it keeps the filter's last innovation for
- *   estimator.innovation(). Without it a `constexpr` design's Law and ::Tunable hold none. Without
- *   a filter it does not compile.
  * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
  *   and u zero, y the model's C·x + D·u there). The law runs about it in absolute units, as about a
  *   linearization's point, and the result carries it (StateFeedbackResult::operating_point).

@@ -30,7 +30,7 @@
  * constexpr auto svf = design::state_variable_filter(2.0 * pi * 20.0, kTs); // 20 Hz corner
  * StateVariableFilter<2, float> f{svf};
  * f.step({delta_um, force});                       // δ in µm: see the note on scaling
- * (void)rls.update(ColVec{f[0].x, f[0].dx}, f[1].x);
+ * rls.update(ColVec{f[0].x, f[0].dx}, f[1].x);
  * @endcode
  *
  * Choose ω above the dynamics being identified and below where the sensor noise lives.
@@ -160,11 +160,11 @@ public:
     constexpr StateVariableFilter(const design::StateVariableFilterResult<U>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : Ad_(design.Ad.template as<T>()), Bd_(design.Bd.template as<T>()), valid_(detail::design_runs(design.success, design.status)) {}
 
-    /** @brief Advance one sample with the raw signals @p u; one that is not finite, or any on a filter that is not valid(), is refused and every channel holds. */
-    constexpr void step(const ColVec<NS, T>& u) {
+    /** @brief Advance one sample with the raw signals @p u; one that is not finite, or any on a filter that is not valid(), is refused and every channel holds. Returns every signal after the filter, signals(). */
+    constexpr const damp::array<FilteredSignal<T>, NS>& step(const ColVec<NS, T>& u) {
         if (!valid_ || !mat::all_of(u, [](T v) { return damp::isfinite(v); })) {
             last_status_ = UpdateStatus::refused; // every channel holds: they stay in step, and no NaN enters
-            return;
+            return s_;
         }
         last_status_ = UpdateStatus::ok;
         for (size_t i = 0; i < NS; ++i) {
@@ -175,10 +175,14 @@ public:
             s_[i].dx = (Ad_(1, 0) * s0) + (Ad_(1, 1) * s1) + (Ad_(1, 2) * s2) + (Bd_[1] * u[i]);
             s_[i].ddx = (Ad_(2, 0) * s0) + (Ad_(2, 1) * s1) + (Ad_(2, 2) * s2) + (Bd_[2] * u[i]);
         }
+        return s_;
     }
 
     /** @brief Signal @p i after the filter. */
     [[nodiscard]] constexpr const FilteredSignal<T>& operator[](size_t i) const { return s_[i]; }
+
+    /** @brief Every signal after the filter, as step returns them. */
+    [[nodiscard]] constexpr const damp::array<FilteredSignal<T>, NS>& signals() const { return s_; }
 
     [[nodiscard]] constexpr bool valid() const { return valid_; } ///< false if the design failed
 
@@ -194,11 +198,11 @@ public:
     }
 
 private:
-    Matrix<3, 3, T>   Ad_{};
-    ColVec<3, T>      Bd_{};
-    UpdateStatus      last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
-    bool              valid_{false};
-    FilteredSignal<T> s_[NS]{};
+    Matrix<3, 3, T>                    Ad_{};
+    ColVec<3, T>                       Bd_{};
+    UpdateStatus                       last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    bool                               valid_{false};
+    damp::array<FilteredSignal<T>, NS> s_{};
 };
 
 } // namespace damp

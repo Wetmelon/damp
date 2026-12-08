@@ -510,7 +510,8 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
             nav.predict(imu_n, dt);
 
             if ((k % 50) == 0) {
-                CHECK(nav.update_pose_heading(truth.p, ins_heading(truth, frame), design.R, R_psi));
+                nav.update_pose_heading(truth.p, ins_heading(truth, frame), design.R, R_psi);
+                CHECK(nav.last_status() == UpdateStatus::ok);
             }
 
             err_free = damp::max(err_free, max_abs_diff(free_run.p, truth.p));
@@ -533,7 +534,8 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
             .accel = specific_force_at_rest(nav.state().q, NavFrame::ENU),
         };
         nav.predict(imu, 0.01f);
-        CHECK(nav.update_position(Vec3<float>{0.f, 0.f, 0.f}));
+        nav.update_position(Vec3<float>{0.f, 0.f, 0.f});
+        CHECK(nav.last_status() == UpdateStatus::ok);
         CHECK(nav.state().q.norm() == doctest::Approx(1.0f).epsilon(1e-5f));
 
         const auto nav_d = nav.as<double>();
@@ -584,14 +586,16 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         const ImuSample<double> imu{.gyro = {0.1, 0.0, 0.0}, .accel = {0.0, 0.0, 9.8}};
         nav.predict(imu, 0.01);
         CHECK(nav.state().v.norm() == 0.0); // no mechanization either
-        CHECK_FALSE(nav.update_position(Vec3<double>{1.0, 0.0, 0.0}));
+        nav.update_position(Vec3<double>{1.0, 0.0, 0.0});
+        CHECK(nav.last_status() == UpdateStatus::refused);
 
         const auto           good = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
         InsNavigator<double> held({.Qc = good.Qc, .P0 = good.P0}, Matrix<3, 3>::identity() * runtime_nan(), NavFrame::ENU);
         CHECK_FALSE(held.valid()); // a position R that is not a covariance
         InsNavigator<double> ok({.Qc = good.Qc, .P0 = good.P0}, Matrix<3, 3>::identity(), NavFrame::ENU);
         REQUIRE(ok.valid());
-        CHECK(ok.update_position(Vec3<double>{1.0, 0.0, 0.0}));
+        ok.update_position(Vec3<double>{1.0, 0.0, 0.0});
+        CHECK(ok.last_status() == UpdateStatus::ok);
         CHECK(ok.last_status() == UpdateStatus::ok);
         CHECK(InsNavigator<double>{}.valid() == false);
     }

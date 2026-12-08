@@ -103,7 +103,7 @@ bool run_scenario(const Scenario& s) {
 
         // The flashable tick, then the comparisons; speeds from counts/s to turns/s
         tracker.predict(Ts);
-        (void)tracker.update(SplitReal<float>{count, 0.0f}, Ts);
+        tracker.update(SplitReal<float>{count, 0.0f}, Ts);
         const float  fd_counts = static_cast<float>(count - count_prev) / Ts;
         const double fd = static_cast<double>(fd_counts) / cpr;
         const double lp = static_cast<double>(lpf(fd_counts)) / cpr;

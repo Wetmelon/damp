@@ -79,7 +79,6 @@ enum class OffSlot : uint8_t {
     filter_covariance,     ///< ObserverResult::P (a gain placed or given: no covariance)
     applied_feedforward,   ///< AppliedRecord's feedforward (a law that reads none: no move limit)
     observer_input,        ///< FixedGainObserver's held input (a design whose D is 0)
-    observer_innovation,   ///< FixedGainObserver's last innovation (a `constexpr` design without an InnovationRecord)
     esc_operating_limit,   ///< ExtremumSeekingController's box on û (a design without an OperatingPointLimits)
     esc_low_pass,          ///< ESCGainSet's gradient low-pass (a design at lp_omega = 0)
     esc_low_pass_state,    ///< ExtremumSeekingController's low-pass state (a design at lp_omega = 0)
@@ -482,19 +481,17 @@ consteval bool check_delays() {
 
 /**
  * @brief The compile-time check of what a filter estimates, carries or keeps, the same in every
- *        design: a disturbance model, an OutputDelay and an InnovationRecord among @p Opts only
- *        with a filter (@p Filtered).
+ *        design: a disturbance model and an OutputDelay among @p Opts only with a filter
+ *        (@p Filtered).
  * @return They are
  */
 template<bool Filtered, typename... Opts>
 consteval bool check_filtered() {
     constexpr bool spec = Filtered || given_count<kind::Disturbance, Opts...> == 0;
     constexpr bool late = Filtered || option_count<kind::OutputDelay, Opts...> == 0;
-    constexpr bool kept = Filtered || option_count<kind::InnovationRecord, Opts...> == 0;
     static_assert(spec, "A disturbance model is estimated by the law's filter: give one among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
     static_assert(late, "An OutputDelay is a late reading: it needs a filter to carry it among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
-    static_assert(kept, "An InnovationRecord keeps the law's filter's innovation: give a filter among the options, a KalmanNoise, ObserverPoles or an ObserverGain.");
-    return spec && late && kept;
+    return spec && late;
 }
 
 /**

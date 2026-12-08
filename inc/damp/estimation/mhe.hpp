@@ -1226,16 +1226,17 @@ public:
      * @brief Measurement update: slide the window with @p y and the input of the last predict,
      *        and solve for the current state
      *
+     * last_status() says what it did: Success, or MaxIterations (the minimizer on the last active
+     * set, held to the hard limits), when the QP gave the estimate; another status when it gave
+     * none, the prediction then standing; Refused, nothing else changed, on an estimator that is
+     * not valid().
+     *
      * @param y Measurement taken now (the reading as it arrives, with an OutputDelay)
-     * @return true when the QP gave the estimate (Success, or MaxIterations: the minimizer on the
-     *         last active set, held to the hard limits); false when it gave none, the prediction
-     *         then standing (last_status() says why), or the estimator is not valid()
-     *         (last_status() Refused, nothing else changed)
      */
-    [[nodiscard]] constexpr bool update(const ColVec<NY, T>& y) {
+    constexpr void update(const ColVec<NY, T>& y) {
         if (!valid_) {
             last_status_ = design::QPStatus::Refused; // no design to run: changes nothing
-            return false;
+            return;
         }
         const ColVec<NUW, T> uw = window_input(u_held_);
         slide(y, uw);
@@ -1267,7 +1268,6 @@ public:
         }
         c_last_ = window_part_of_z(NH);
         x_hat_ = assemble(c_last_, v_);
-        return solved;
     }
 
     /**
@@ -1279,7 +1279,7 @@ public:
      */
     constexpr const ColVec<NXE, T>& step(const ColVec<NY, T>& y, const ColVec<NUT, T>& u) {
         predict(u);
-        (void)update(y);
+        update(y);
         return x_hat_;
     }
 

@@ -317,7 +317,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
             Truth<4> t{kLate, ColVec{1.0, 0.0, 0.0, 0.0}};
             Tail     e;
             for (int k = 0; k < n; ++k) {
-                static_cast<void>(est.update(t.y()));
+                est.update(t.y());
                 const auto x_hat = [&] {
                     if constexpr (requires { est.state_estimate(); }) {
                         return est.state_estimate();

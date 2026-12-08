@@ -26,7 +26,7 @@
  * constexpr double kTs = 1e-3;
  * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}});
  * static constinit RLS<2, float> rls{kRls}; // a failed design does not compile
- * // each sample: (void)rls.update(phi, y);
+ * // each sample: rls.update(phi, y);
  * @endcode
  *
  * @note Compare with MATLAB®'s recursiveLS / dsp.RLSFilter (forgetting form), whose forgetting
@@ -289,7 +289,7 @@ template<size_t NP, typename T, typename... Opts>
  * constexpr double kTs = 1e-3;
  * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::InitialEstimate{{2.0, 0.1}});
  * static constinit RLS<2, float> rls{kRls}; // a failed design does not compile
- * // each sample: (void)rls.update(phi, y);
+ * // each sample: rls.update(phi, y);
  * @endcode
  *
  * @tparam NP Parameters (≥ 1)
@@ -389,7 +389,8 @@ struct RlsState {
  *
  * | Member | What it is |
  * | --- | --- |
- * | update(φ, y) | one sample: false, nothing changed, on a failed design, a regressor or reading that is not finite, or λ + φᵀPφ degenerate (last_status() says so) |
+ * | update(φ, y) | one sample: refused, nothing changed, on a failed design, a regressor or reading that is not finite, or λ + φᵀPφ degenerate (last_status() says so) |
+ * | output(φ) | the model's output φᵀθ, a query |
  * | gains(), set_gains(g) | the memory τ and prior p₀ in force (design::RlsGains): λ recomputed at the design's Ts |
  * | limits(), set_limits(lim) | the box θ is projected into (design::RlsLimits), on a real scalar |
  * | reset(), reset(θ₀) | back to the design's θ₀, or another, and P = p₀·I |
@@ -432,21 +433,23 @@ public:
     /**
      * @brief Update the estimate with one sample y = φᵀθ + noise
      *
-     * @return false, θ and P left as they were, if the design failed, the regressor or the reading
-     *         is not finite, or λ + φᵀPφ is degenerate (P has lost positive semi-definiteness);
-     *         last_status() says which happened. A zero regressor is a valid sample that carries
-     *         no information: θ is unchanged. Taken is not a PE claim.
+     * Refused (last_status()), θ and P left as they were, if the design failed, the regressor or
+     * the reading is not finite, or λ + φᵀPφ is degenerate (P has lost positive
+     * semi-definiteness). A zero regressor is a valid sample that carries no information: θ is
+     * unchanged. Taken is not a PE claim.
      */
-    [[nodiscard]] constexpr bool update(const ColVec<NP, T>& phi, T y) {
+    constexpr void update(const ColVec<NP, T>& phi, T y) {
         if (!valid_) {
-            return record(false);
+            record(false);
+            return;
         }
 
         const ColVec<NP, T> p_phi = state_.covariance * phi;
         const T             denom = static_cast<T>(lambda_) + dot(phi, p_phi);
         // denom ≥ λ > 0 while P ≥ 0 and φ is finite; otherwise skip without poisoning P or θ.
         if (!damp::finite_positive(detail::real_part(denom))) {
-            return record(false);
+            record(false);
+            return;
         }
         const bool finite = detail::correct_estimate(state_.theta, [this, &phi, &p_phi, y, denom](ColVec<NP, T>& theta) { // the residual and the step read one stored θ
             const T predicted = dot(phi, theta);
@@ -462,7 +465,8 @@ public:
             return true;
         });
         if (!finite) {
-            return record(false);
+            record(false);
+            return;
         }
 
         const auto phi_h = phi.conjugate_transpose();
@@ -479,11 +483,11 @@ public:
             state_.covariance = state_.covariance * static_cast<T>(tr_max / tr);
         }
         state_.initialized = true;
-        return record(true);
+        record(true);
     }
 
-    /** @brief The model's output φᵀθ for the regressor @p phi. */
-    [[nodiscard]] constexpr T predict(const ColVec<NP, T>& phi) const {
+    /** @brief The model's output φᵀθ for the regressor @p phi: a query, which changes nothing (no time update). */
+    [[nodiscard]] constexpr T output(const ColVec<NP, T>& phi) const {
         return dot(phi, state_.theta);
     }
 
@@ -548,7 +552,7 @@ public:
     [[nodiscard]] constexpr const auto& state() const { return state_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (update returned false). */
+    /** @brief What the last update did: taken, or refused (θ and P unchanged). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
@@ -565,11 +569,8 @@ private:
         }
     }
 
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     design::RlsGains<scalar_type>      gains_{};                       ///< The memory τ and prior p₀
     scalar_type                        lambda_{scalar_type{1}};        ///< λ = e^{−Ts/τ}

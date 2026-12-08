@@ -74,7 +74,7 @@ TEST_SUITE("StateVariableFilter") {
             const double delta_counts = std::round(delta / count) * count;
             f.step(ColVec<2, double>{delta_counts * um, force});
             if (k > 200) { // past the filter's start-up transient
-                (void)rls.update(ColVec<2, double>{f[0].x, f[0].dx}, f[1].x);
+                rls.update(ColVec<2, double>{f[0].x, f[0].dx}, f[1].x);
             }
         }
         CHECK(rls.state().theta[0] * um == doctest::Approx(k_true).epsilon(0.01)); // [N/µm] → [N/m]
@@ -103,7 +103,7 @@ TEST_SUITE("StateVariableFilter") {
             const double x_counts = std::round(x / count) * count;
             f.step(ColVec<2, float>{static_cast<float>(x_counts * mm), static_cast<float>(force)});
             if (k > 200) {
-                (void)rls.update(ColVec<2, float>{f[0].ddx, f[0].dx}, f[1].x);
+                rls.update(ColVec<2, float>{f[0].ddx, f[0].dx}, f[1].x);
             }
         }
         CHECK(static_cast<double>(rls.state().theta[0]) * mm == doctest::Approx(m_true).epsilon(0.02));

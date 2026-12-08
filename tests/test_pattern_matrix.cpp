@@ -231,8 +231,10 @@ TEST_SUITE("ESKF on sparse Jacobians") {
                 innov[i] = std::cos(seed + static_cast<double>(i));
             }
             const Matrix<NY, N> H_dense = H.to_matrix();
-            REQUIRE(sparse.update_innovation(innov, H, R));
-            REQUIRE(dense.update_innovation(innov, H_dense, R));
+            sparse.update_innovation(innov, H, R);
+            REQUIRE(sparse.last_status() == UpdateStatus::ok);
+            dense.update_innovation(innov, H_dense, R);
+            REQUIRE(dense.last_status() == UpdateStatus::ok);
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
             worst = std::fmax(worst, gap(Matrix<N, 1>(sparse.error_state()), Matrix<N, 1>(dense.error_state())));
 
@@ -284,7 +286,8 @@ TEST_SUITE("ESKF on sparse Jacobians") {
         ErrorStateKalmanFilter<N, double>       f{config};
         const ColVec<N>                         dx0{};
         const Matrix<N, N>                      before = f.covariance();
-        CHECK_FALSE(f.update_innovation(ColVec{1.0}, PatternMatrix<kP, double>{}, Matrix<1, 1>{})); // S = 0
+        f.update_innovation(ColVec{1.0}, PatternMatrix<kP, double>{}, Matrix<1, 1>{}); // S = 0
+        CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
         CHECK(gap(Matrix<N, 1>(f.error_state()), Matrix<N, 1>(dx0)) == 0.0);
     }
@@ -336,11 +339,15 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
             sparse.predict(u);
             dense.predict(u);
             if constexpr (WithFeedthrough) {
-                REQUIRE(sparse.update(y, C, D, R));
-                REQUIRE(dense.update(y, C.to_matrix(), D, R));
+                sparse.update(y, C, D, R);
+                REQUIRE(sparse.last_status() == UpdateStatus::ok);
+                dense.update(y, C.to_matrix(), D, R);
+                REQUIRE(dense.last_status() == UpdateStatus::ok);
             } else {
-                REQUIRE(sparse.update(y, C, R));
-                REQUIRE(dense.update(y, C.to_matrix(), R));
+                sparse.update(y, C, R);
+                REQUIRE(sparse.last_status() == UpdateStatus::ok);
+                dense.update(y, C.to_matrix(), R);
+                REQUIRE(dense.last_status() == UpdateStatus::ok);
             }
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
             worst = std::fmax(worst, gap(Matrix<NK, 1>(sparse.state()), Matrix<NK, 1>(dense.state())));
@@ -365,7 +372,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
     TEST_CASE("KalmanFilter: a reading on its pattern that cannot be solved leaves the filter as it was") {
         KalmanFilter         f{wiggled_plant(), {.Q = Matrix<NK, NK>{}, .R = Matrix<3, 3>::identity()}, {}, Matrix<NK, NK>{}};
         const Matrix<NK, NK> before = f.covariance();
-        CHECK_FALSE(f.update(ColVec{1.0, 1.0, 1.0}, PatternMatrix<kSelector, double>{}, Matrix<3, 3>{})); // S = 0
+        f.update(ColVec{1.0, 1.0, 1.0}, PatternMatrix<kSelector, double>{}, Matrix<3, 3>{}); // S = 0
+        CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
         CHECK(gap(Matrix<NK, 1>(f.state()), Matrix<NK, 1>{}) == 0.0);
     }
@@ -378,10 +386,12 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
         PatternMatrix<kLever, double> C{};
         fill(C, 0.4);
         const Matrix<NK, NK> before = f.covariance();
-        CHECK_FALSE(f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix<3, 3>::identity()));
+        f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix<3, 3>::identity());
+        CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(f.last_status() == UpdateStatus::refused);
         f.reset();
-        CHECK_FALSE(f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix{{0.2}, {-0.1}, {0.4}}, Matrix<3, 3>::identity()));
+        f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix{{0.2}, {-0.1}, {0.4}}, Matrix<3, 3>::identity());
+        CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
         CHECK(gap(Matrix<NK, 1>(f.state()), Matrix<NK, 1>{}) == 0.0);
@@ -424,8 +434,10 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
             const double    seed = 0.1 * static_cast<double>(k);
             const ColVec<1> u{0.2 * std::sin(seed)};
             const ColVec<2> y{0.3 * std::cos(seed), std::sin(0.5 * seed)};
-            REQUIRE(sparse.update(ReadingOnPattern{}, y, R));
-            REQUIRE(dense.update(ReadingDense{}, y, R));
+            sparse.update(ReadingOnPattern{}, y, R);
+            REQUIRE(sparse.last_status() == UpdateStatus::ok);
+            dense.update(ReadingDense{}, y, R);
+            REQUIRE(dense.last_status() == UpdateStatus::ok);
             sparse.predict(u);
             dense.predict(u);
             worst = std::fmax(worst, gap(sparse.covariance(), dense.covariance()));
