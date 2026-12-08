@@ -165,8 +165,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * states do not compile: no such B has full column rank. It takes no option on this form: a delay
  * is sampled with the plant, state_feedforward(plant, Ts, InputDelay<N>{θ}).
  *
- * @param sys The discrete model (Ts > 0).
- * @param opts None on this form: an InputDelay does not compile here.
+ * @param sys The model: discrete, or continuous with `Ts`.
+ * @param opts With `Ts`, an InputDelay<N>{θ} or none; without, none.
  * @return The feedforward's maps, a @ref StateFeedforwardResult; deploy it with `StateFeedforward ff{res}`.
  *
  * @par Errors
@@ -198,9 +198,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
  * form only. It is refused as state_feedforward(sys) is, and as below.
  *
- * @param plant The continuous plant (plant.Ts = 0).
+ * @param plant The model: discrete, or continuous with `Ts`.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts An InputDelay<N>{θ}, or none.
+ * @param opts With `Ts`, an InputDelay<N>{θ} or none; without, none.
  * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
@@ -862,9 +862,9 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
  * const auto u = law.control({}, p.x, p.u);
  * @endcode
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1; below 2 it does not compile
- * @param sys The discrete model (Ts > 0).
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs. A delay is sampled with the plant, output_inverse<NP>(plant, Ts, InputDelay<N>{θ}), and does not compile here.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
+ * @param sys The model: discrete, or continuous with `Ts`.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), and with `Ts` an InputDelay<N>{θ}.
  * @return The inverse's maps, an @ref OutputInverseResult; deploy it with `OutputInverse inverse{res}` or `Law<kRes, float>`.
  *
  * @par Options
@@ -925,10 +925,10 @@ template<size_t NP, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size
  * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
  * this form only. It is refused as output_inverse<NP>(sys) is, and as below.
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included
- * @param plant The continuous plant (plant.Ts = 0).
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
+ * @param plant The model: discrete, or continuous with `Ts`.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output) and an InputDelay<N>{θ}.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), and with `Ts` an InputDelay<N>{θ}.
  * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options

@@ -1163,8 +1163,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * // each tick: auto xhat = obs.step(y, u);
  * @endcode
  *
- * @param sys The discrete plant (Ts > 0), a StateSpace or a linearization that carries its operating point; G and H carry the noise.
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, NW × NW, not a density on this form; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q on the NW inputs of G, the process covariance per step, or with `Ts` a density, never multiplied by Ts; R on the NV inputs of H, the covariance of each sample's readings, a variance per reading with `Ts` too; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P and the status.
  *
@@ -1180,9 +1180,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   [B, B_d], its D is [D, 0], and its noise is unchanged, so M, L and P are the design's without
  *   it: d is not noise. Predict with [u; d]. Beside a disturbance model the readings no longer
  *   carry the part of a load d accounts for, so d̂ estimates only the part that is not measured.
- * - `InputDelay`, `OutputDelay`: on the sampled form only; among this form's options a delay does
- *   not compile. A delayed discrete plant is the model discretize(plant, Ts, InputDelay{θ},
- *   OutputDelay{θ}) returns, which this form takes as its plant.
+ * - `InputDelay`, `OutputDelay`: without `Ts`, a delayed plant is the model
+ *   discretize(plant, Ts, InputDelay{θ}, OutputDelay{θ}) returns, given as the discrete plant.
  * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
  *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
  *   filter's model before the disturbance: the plant's x, each input delay state at the point's u,
@@ -1276,9 +1275,9 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, OutputDelay<2>{0.015});
  * @endcode
  *
- * @param sys The continuous plant (sys.Ts = 0), a StateSpace or a linearization that carries its operating point: its A, B, C, D, G and H.
+ * @param sys The plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process-noise density on the NW inputs of G, a density never multiplied by Ts; R the covariance of each sample's readings on the NV inputs of H, a variance per reading, not a density, with no Ts scaling; both positive semidefinite.
+ * @param noise KalmanNoise{.Q, .R} sized to the plant: Q on the NW inputs of G, the process covariance per step, or with `Ts` a density, never multiplied by Ts; R on the NV inputs of H, the covariance of each sample's readings, a variance per reading with `Ts` too; both positive semidefinite.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P and the status.
  *

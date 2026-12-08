@@ -553,6 +553,7 @@ DISPLAY_TYPES = {
     "detail::plant_noise<NX, NY, T, NW, NV>": "KalmanNoise",
     "detail::noise_braces_for<NX, NY, T, NW, NV>": "{.Q = …, .R = …}",
     "detail::poles_for<NX, NU, NY, T, NW, Opts>": "{p, …}",
+    "detail::plant_scalar_t<P>": "the plant's scalar",
 }
 
 
@@ -744,6 +745,15 @@ class Design:
                     self.option_notes.setdefault(n, []).append(html_)
         self.targs = [spelled_tparams(f) for f in self.fs]
         self.args = [self.arg_names(f) for f in self.fs]
+        # A form with Ts is the twin of the form without it whose other arguments it repeats (its first may be named
+        # plant where the other's is sys): the page shows the two as one, design::fn(sys, [Ts,] …).
+        self.twin: dict[int, int] = {}  # the form with Ts -> its form without
+        for j, a in enumerate(self.args):
+            i = next((i for i, b in enumerate(self.args) if a[1:2] == ["Ts"] and b[1:] == a[2:] and self.targs_of(i) == self.targs_of(j)), None)
+            if i is not None:
+                self.twin[j] = i
+                a[0] = self.args[i][0]
+        self.sampled = {i: j for j, i in self.twin.items()}  # the form without Ts -> its twin
         lines = [self.call(i) for i in range(len(self.fs))]
         for ln in sorted({ln for ln in lines if lines.count(ln) > 1}):
             warn(f"two forms of design::{self.name} print the same Syntax line, {ln}")
@@ -759,14 +769,20 @@ class Design:
                 names[i] = snake(bare_type(p))
         return [n + "..." if is_pack(p) else n for n, p in zip(names, ps)]
 
-    def call(self, i: int, ns: str = "design::") -> str:
-        """Form i as its Syntax line writes it, untyped: design::mpc<NP, NC>(sys, weights, opts...)."""
-        targs = "<" + ", ".join(t.findtext("name") or "" for t in self.targs[i]) + ">" if self.targs[i] else ""
-        return f"{ns}{self.name}{targs}(" + ", ".join(self.args[i]) + ")"
+    def targs_of(self, i: int) -> list[str]:
+        return [t.findtext("name") or "" for t in self.targs[i]]
 
-    @staticmethod
-    def anchor(i: int) -> str:
-        return f"form-{i + 1}"
+    def call(self, i: int, ns: str = "design::") -> str:
+        """Form i as its Syntax line writes it, untyped: design::mpc<NP, NC>(sys, weights, opts...); a form with a twin
+        writes the two, design::mpc<NP, NC>(sys, [Ts,] weights, opts...)."""
+        targs = "<" + ", ".join(self.targs_of(i)) + ">" if self.targs[i] else ""
+        args = ", ".join(self.args[i])
+        if i in self.sampled:
+            args = args.replace(", ", ", [Ts,] ", 1) if len(self.args[i]) > 1 else args + "[, Ts]"
+        return f"{ns}{self.name}{targs}({args})"
+
+    def anchor(self, i: int) -> str:
+        return f"form-{self.twin.get(i, i) + 1}"
 
 
 def arg_type(p: ET.Element) -> str:
@@ -787,6 +803,8 @@ def option_spelling(rec: ET.Element, c: Corpus) -> str:
 def option_call(rec: ET.Element, c: Corpus) -> str:
     """An option with a placeholder per field, its real names in declaration order: design::InputLimits{.lower = {…}, .upper = {…}}."""
     fields = c.members(rec, "variables")
+    if len(fields) == 1 and fields[0].find("type/array") is not None:  # a list, its size deduced: ObserverPoles{…}
+        return option_spelling(rec, c) + "{…}"
     return option_spelling(rec, c) + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
 
 
@@ -810,11 +828,12 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else meanings.get(k, "").capitalize(),
             "types": [{"name": r.findtext("name"), "call": option_call(r, c), "href": c.pages.get(r.findtext("id") or "", ""), "title": plain_text(brief(r, c))} for r in recs],
         }
+    spec = spec_slot(d, labels)
     forms = []
     for i, f in enumerate(d.fs):
         ps = f.findall("params/param")
         forms.append({
-            "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p)),
+            "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p) and not (spec and a == spec["name"])),
             "head": d.call(i).split("(")[0],
             "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
@@ -822,17 +841,47 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "href": "#" + d.anchor(i),
             "title": plain_text(brief(f, c)),
         })
-    if len(forms) < 2 and not kinds:
+    if len(forms) < 2 and not kinds and not spec:
         return None
     grouped = {k for g in listed.groups for k in g}
     return {
         "forms": forms,
+        "spec": spec,
         "groups": [[k for k in g if k in kinds] for g in listed.groups],
         "chips": [k for k in kinds if k not in grouped],
         "order": list(kinds),
         "kinds": kinds,
         "sampledOnly": [k for k in kinds if kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
+
+
+def spec_slot(d: Design, labels: dict[str, str]) -> dict | None:
+    """The argument a design reads its gain or tuning from, as the builder spells it: the types its `<design>_spec`
+    list takes, else the record a parameter names when it is an option type or a *Spec (DOBSpec{.bandwidth = …, …})."""
+    c = d.c
+    if SPECS.get(d.name):
+        recs = [r for k in SPECS[d.name] for r in kind_types(k, c, labels)]
+        f = d.fs[0]
+        name = [a for a, p in zip(d.args[0], f.findall("params/param")) if not is_pack(p)][-1]
+        return {"name": name, "types": [spelled(r, c) for r in recs]}
+    for i, f in enumerate(d.fs):
+        for a, p in zip(d.args[i], f.findall("params/param")):
+            t = arg_type(p).split("<")[0].split("::")[-1]
+            if a == "Ts" or is_pack(p) or not (t.endswith("Spec") or any(r.findtext("name") == t for rs in c.options.values() for r in rs)):
+                continue
+            rec = next((r for r in c.root.iter("record") if r.findtext("name") == t and c.members(r, "variables")), None)
+            if rec is not None:
+                return {"name": a, "types": [spelled(rec, c)]}
+    return None
+
+
+def spelled(rec: ET.Element, c: Corpus) -> dict:
+    return {"name": rec.findtext("name"), "call": option_call(rec, c), "title": plain_text(brief(rec, c))}
+
+
+SPEC_LIST = re.compile(r"^[ \t]*using (\w+)_spec = spec_set<([^;]*)>;", re.M)
+SPECS = {n: re.findall(r"kind::(\w+)", listed) for h in sorted(option_table.HEADERS.rglob("*.hpp"))
+         for n, listed in SPEC_LIST.findall(h.read_text(encoding="utf-8"))}
 
 
 def builder_html(data: dict) -> str:
@@ -862,10 +911,18 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         toc.append(("build", "Build the call"))
         body.append(builder_html(data))
 
+    def body_of(k: int) -> list[ET.Element]:  # the first overload's opening paragraph is the lede
+        return d.parts[k][0][1:] if k == 0 and lede != brief(fs[0], c) else d.parts[k][0]
+
     desc = '<button class="reset" id="expand" type="button">Expand all</button>'
     for i, f in enumerate(fs):
-        bs = d.parts[i][0][1:] if i == 0 and lede != brief(fs[0], c) else d.parts[i][0]
-        inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, q))}</code></pre>' + blocks(bs, c)
+        if i in d.twin:
+            continue
+        j = d.sampled.get(i)
+        decl = declaration(f, q) + ("\n\n" + declaration(fs[j], q) if j is not None else "")
+        inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(i), c)
+        if j is not None:
+            inner += f"<h4>With <code>Ts</code></h4><p>{brief(fs[j], c)}</p>" + blocks(body_of(j), c)
         desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>{brief(f, c)}</span>", inner, id_=d.anchor(i))
     section("description", "Description", desc, toc, body)
 
@@ -875,7 +932,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     entries: dict[str, tuple[int, list[tuple[str, str, str]]]] = {}
     place: dict[str, int] = {}
     for i, f in enumerate(fs):
-        label = d.call(i, "")
+        label = "With Ts" if i in d.twin else "Without Ts" if i in d.sampled else d.call(i, "")
         tdocs = {t.findtext("name"): t for t in f.findall("doc/tparams/tParam")}
         for tp in d.targs[i]:
             n = tp.findtext("name") or ""
@@ -894,6 +951,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         uses = entries[n][1]
         texts = list(dict.fromkeys(t for _, _, t in uses if t))
         types = list(dict.fromkeys(ty for _, ty, _ in uses))
+        if len(texts) > 1 and {u[0] for u in uses} <= {"With Ts", "Without Ts"}:
+            warn(f"design::{name}'s {n} reads differently with Ts: give its two overloads one @param text that covers both")
         if len(texts) > 1:
             inner = "".join(f"<p><code>{esc(next(u[0] for u in uses if u[2] == t))}</code>: {t}</p>" for t in texts)
         else:
@@ -912,6 +971,8 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
             continue
         names = [r.findtext("name") or "" for r in recs]
         notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, [])))
+        if d.twin and names[0] in ("InputDelay", "OutputDelay"):
+            notes.insert(0, "<p>With <code>Ts</code> only: a delay is sampled with the plant.</p>")
         inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
         if notes:
             inner += f"<h4>On {esc(q)}</h4>" + "".join(notes)
@@ -939,7 +1000,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
 
     errs: dict[str, list[str]] = {}
     for i, (_, secs) in enumerate(d.parts):
-        label = "" if i == 0 else f"<code>{esc(d.call(i, ''))}</code>: "
+        label = "With <code>Ts</code>: " if i in d.twin else "" if i == 0 else f"<code>{esc(d.call(i, ''))}</code>: "
         for names, html_ in keyed_items(secs.get("Errors", []), c):
             html_ = html_.replace("<p>", "<p>" + label, 1)
             for n in names:

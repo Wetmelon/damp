@@ -1,8 +1,8 @@
 /* Damp reference site. Light and dark through light-dark(); data-theme on <html> forces one.
-   Code takes VS Code's Light+ and Dark+ token colors (extensions/theme-defaults/themes). */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#16191c);--ink:light-dark(#111417,#e6e9ec);--mute:light-dark(#56606a,#9aa4ad);--steel:light-dark(#d5dbe0,#262b30);--soft:light-dark(#eef1f3,#1d2125);--rule:light-dark(#c6cdd3,#353b41);--red:light-dark(#d4200f,#ff5d50);
-  --code-bg:light-dark(#fff,#1e1e1e);--code-fg:light-dark(#000,#d4d4d4);
-  --tk-k:light-dark(#0000ff,#569cd6);--tk-c:light-dark(#af00db,#c586c0);--tk-t:light-dark(#267f99,#4ec9b0);--tk-f:light-dark(#795e26,#dcdcaa);--tk-v:light-dark(#001080,#9cdcfe);--tk-K:light-dark(#0070c1,#4fc1ff);--tk-s:light-dark(#a31515,#ce9178);--tk-n:light-dark(#098658,#b5cea8);--tk-m:light-dark(#008000,#6a9955)}
+   Code: one OKLCH hue per token kind, green for comments alone, neighbours apart in lightness too, each at 4.5:1 on its background (comments 3.5:1). */
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf8,#16191c);--ink:light-dark(#25231f,#e6e9ec);--mute:light-dark(#66625b,#9aa4ad);--steel:light-dark(#ebe9e5,#262b30);--soft:light-dark(#f2f1ed,#1d2125);--rule:light-dark(#d5d2cc,#353b41);--red:light-dark(#ac3f42,#f69b98);
+  --code-bg:light-dark(#f6f5f2,#1e1e1e);--code-fg:light-dark(#25231f,#d4d4d4);
+  --tk-k:light-dark(#ac3f42,#f69b98);--tk-c:light-dark(#a04c84,#e19bc6);--tk-p:light-dark(#764a90,#e5c0fc);--tk-t:light-dark(#016869,#7ae6e5);--tk-N:light-dark(#06769a,#6cafcc);--tk-f:light-dark(#6d5d01,#e7d993);--tk-v:light-dark(#28414f,#cce2ef);--tk-K:light-dark(#195ab3,#abcdfe);--tk-s:light-dark(#a35e09,#d69d6b);--tk-n:light-dark(#6b66b3,#a4a3e2);--tk-m:light-dark(#568d58,#759f76);--tk-o:light-dark(#696969,#9e9e9e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:76px}
@@ -19,7 +19,7 @@ pre code{background:none;padding:0;overflow-wrap:normal}
 .code:hover>.wrapbtn,.code>.wrapbtn:focus-visible{opacity:1}
 .wrap pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(hover:none){.code>.wrapbtn{opacity:1}}
-.tk-k{color:var(--tk-k)}.tk-c,.tk-p{color:var(--tk-c)}.tk-t{color:var(--tk-t)}.tk-f{color:var(--tk-f)}.tk-v{color:var(--tk-v)}.tk-K{color:var(--tk-K)}.tk-s{color:var(--tk-s)}.tk-n{color:var(--tk-n)}.tk-m{color:var(--tk-m)}
+.tk-k{color:var(--tk-k)}.tk-c{color:var(--tk-c)}.tk-p{color:var(--tk-p)}.tk-t{color:var(--tk-t)}.tk-f{color:var(--tk-f)}.tk-v{color:var(--tk-v)}.tk-K{color:var(--tk-K)}.tk-s{color:var(--tk-s)}.tk-n{color:var(--tk-n)}.tk-m{color:var(--tk-m)}.tk-N{color:var(--tk-N)}.tk-o{color:var(--tk-o)}
 
 /* The top bar */
 .top{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;min-height:56px;padding:0 max(16px,2vw);background:var(--steel);border-bottom:1px solid var(--rule)}
@@ -125,7 +125,7 @@ summary .f{grid-column:1/-1;font:13px "JetBrains Mono",monospace;color:var(--mut
 table{border-collapse:collapse;width:100%;font-size:14.5px}
 th{text-align:left;font-weight:600;border-bottom:2px solid var(--ink);padding:8px 14px 6px 0}
 td{border-bottom:1px solid var(--rule);padding:8px 14px 8px 0;vertical-align:top}
-td:first-child{white-space:nowrap}
+table:not(.md) td:first-child{white-space:nowrap}
 table.fields td:nth-child(2){white-space:nowrap}
 table.cat th:first-child{width:16em}table.opts th:last-child{width:28%}
 table.opts td:last-child code{background:none;padding:0}
