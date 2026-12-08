@@ -123,7 +123,7 @@ void check_three(Tick tick) {
 template<typename T, typename Law, typename Control>
 [[nodiscard]] T isr_tick(Law& law, int k, const ColVec<Law::Core::NM, T>& m, Control control) {
     law.update(m);
-    const T requested = control(law)(0);
+    const T requested = control(law);
     const T applied = std::clamp(requested, T{-5}, T{5});
     law.back_calculate(ColVec<1, T>{applied});
     law.predict();
@@ -252,8 +252,8 @@ TEST_SUITE("Law of a constexpr design") {
         CHECK(tunable.tracking_time() == 0.05f);
         for (int k = 0; k < 300; ++k) {
             const ColVec<2, float> x{-4.0f + (0.02f * static_cast<float>(k)), 0.0f}; // saturated at first: back-calculation runs
-            const float            a = law.step(ColVec{1.0f}, x)(0);
-            const float            b = tunable.step(ColVec{1.0f}, x)(0);
+            const float            a = law.step(ColVec{1.0f}, x);
+            const float            b = tunable.step(ColVec{1.0f}, x);
             CHECK(a == doctest::Approx(b).epsilon(1e-5)); // folded constants may round otherwise than members, and the integrator carries it
         }
     }
@@ -292,7 +292,7 @@ TEST_SUITE("Law of a constexpr design") {
         CHECK(law.K(0, 0) > before);
 
         // The two forms are the same law.
-        check_same_commands<double>(Law<kAtInit, double>::Dense{kAtInit}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)})[0]; });
+        check_same_commands<double>(Law<kAtInit, double>::Dense{kAtInit}, Law<kLqg, double>::Tunable{}, [](auto& l, int k) { return l.step(ColVec<1, double>{reading(k)}); });
 
         static const auto                kKalmanAtInit = design::kalman(kPlant, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         Law<kKalmanAtInit, float>::Dense observer{kKalmanAtInit.as<float>()};
@@ -304,9 +304,9 @@ TEST_SUITE("Law of a constexpr design") {
         static constinit Law<kLqgDelayed, float>::Tunable   lqg;
         static constinit Law<kLqr, float>::Tunable          lqr;
         static constinit Law<kOflqgDelayed, float>::Tunable oflqg;
-        CHECK(damp::isfinite(lqg.step(ColVec{0.5F})[0]));
-        CHECK(damp::isfinite(lqr.step(ColVec{0.5F, 0.0F})[0]));
-        CHECK(damp::isfinite(oflqg.step(ColVec{0.5F}, ColVec{0.1F})[0]));
+        CHECK(damp::isfinite(lqg.step(ColVec{0.5F})));
+        CHECK(damp::isfinite(lqr.step(ColVec{0.5F, 0.0F})));
+        CHECK(damp::isfinite(oflqg.step(ColVec{0.5F}, ColVec{0.1F})));
     }
 
     TEST_CASE("what a law exposes reads the design's numbers") {
@@ -321,11 +321,11 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("LQR: the same commands") {
-        const auto tick = [](auto& law, int k) { return law.step(ColVec<2, double>{reading(k), second(k)})[0]; };
+        const auto tick = [](auto& law, int k) { return law.step(ColVec<2, double>{reading(k), second(k)}); };
         check_three<kLqr, double>(tick);
-        const auto delayed = [](auto& law, int k) { return law.step(ColVec<3, double>{reading(k), second(k), reading(k - 1)})[0]; };
+        const auto delayed = [](auto& law, int k) { return law.step(ColVec<3, double>{reading(k), second(k), reading(k - 1)}); };
         check_three<kLqrDelayed, double>(delayed);
-        const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<2, double>{reading(k), 0.1})[0]; };
+        const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<2, double>{reading(k), 0.1}); };
         check_three<kLqrTrack, double>(tracked);
     }
 
@@ -343,7 +343,7 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("LQG: the same commands, the filter on the input applied") {
-        const auto whole = [](auto& law, int k) { return law.step(ColVec<1, double>{reading(k)})[0]; };
+        const auto whole = [](auto& law, int k) { return law.step(ColVec<1, double>{reading(k)}); };
         check_three<kLqg, double>(whole);
         check_three<kLqgDelayed, double>(whole);
         const auto isr = [](auto& law, int k) {
@@ -351,9 +351,9 @@ TEST_SUITE("Law of a constexpr design") {
             return isr_tick<double>(law, k, ColVec<1, double>{reading(k)}, [](L& l) { return l.control(); });
         };
         check_three<kLqgDelayed, double>(isr);
-        const auto feedforward = [](auto& law, int k) { return law.step(ColVec<3, double>{second(k), 0.0, second(k - 1)}, ColVec{0.2}, ColVec<1, double>{reading(k)})[0]; };
+        const auto feedforward = [](auto& law, int k) { return law.step(ColVec<3, double>{second(k), 0.0, second(k - 1)}, ColVec{0.2}, ColVec<1, double>{reading(k)}); };
         check_three<kLqgDelayed, double>(feedforward);
-        const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<1, double>{reading(k)})[0]; };
+        const auto tracked = [](auto& law, int k) { return law.step(ColVec<1, double>{second(k)}, ColVec<1, double>{reading(k)}); };
         check_three<kLqgTrack, double>(tracked);
     }
 
@@ -374,7 +374,7 @@ TEST_SUITE("Law of a constexpr design") {
         check_three<kOflqg, double>(isr);
         check_three<kOflqgDelayed, double>(isr);
         const auto point = [](auto& law, int k) {
-            return law.step(ColVec<1, double>{second(k)}, ColVec<3, double>{0.1 * second(k), 0.0, 0.05}, ColVec{0.05}, ColVec<1, double>{reading(k)})[0];
+            return law.step(ColVec<1, double>{second(k)}, ColVec<3, double>{0.1 * second(k), 0.0, 0.05}, ColVec{0.05}, ColVec<1, double>{reading(k)});
         };
         check_three<kOflqgDelayed, double>(point);
 
@@ -562,9 +562,9 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("deployed in float: the same commands to float's precision") {
-        const auto lqg = [](auto& law, int k) { return law.step(ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
+        const auto lqg = [](auto& law, int k) { return law.step(ColVec<1, float>{static_cast<float>(reading(k))}); };
         check_three<kLqgDelayed, float>(lqg);
-        const auto oflqg = [](auto& law, int k) { return law.step(ColVec{0.2F}, ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
+        const auto oflqg = [](auto& law, int k) { return law.step(ColVec{0.2F}, ColVec<1, float>{static_cast<float>(reading(k))}); };
         check_three<kOflqgDelayed, float>(oflqg);
     }
 }
@@ -647,9 +647,9 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         Law<kOfmpc, double>          folded;
         double                       worst = 0.0;
         for (int k = 0; k < 800; ++k) {
-            const auto a = held.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
-            const auto b = fixed.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
-            const auto c = folded.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
+            const auto a = held.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)});
+            const auto b = fixed.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)});
+            const auto c = folded.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)});
             worst = std::max({worst, std::abs(a - b), std::abs(a - c)});
         }
         CHECK(worst < 1e-9);

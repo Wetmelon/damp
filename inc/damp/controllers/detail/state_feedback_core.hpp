@@ -20,6 +20,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -296,13 +297,14 @@ struct LawPoint {
 template<size_t NX, size_t NU, typename T, size_t NI, size_t NY, typename Est, size_t NZ, typename Store = HeldGains, size_t NID = 0, size_t NMD = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
 struct StateFeedbackCore {
     using Traits = detail::estimator_traits<Est>;
-    static constexpr bool   kEstimated = Traits::present;         ///< A filter estimates the state
-    static constexpr size_t NXL = NX + (NID * NU);                ///< The law's model: the plant, then its input delay states
-    static constexpr size_t ND = Traits::ND;                      ///< Disturbance states of the estimator
-    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL; ///< The filter's model before the disturbance (the law's without one)
-    static constexpr size_t NIn = kEstimated ? NY : NX;           ///< What update takes: y, or the plant state
-    static constexpr size_t NM = kEstimated ? NY : NXL;           ///< What the integrators read: y, or the law's state
-    static constexpr size_t NR = (NI > 0) ? NI : NZ;              ///< The reference r: integrated or tracked outputs (0: none)
+    static constexpr bool   kEstimated = Traits::present;                              ///< A filter estimates the state
+    static constexpr size_t NXL = NX + (NID * NU);                                     ///< The law's model: the plant, then its input delay states
+    static constexpr size_t ND = Traits::ND;                                           ///< Disturbance states of the estimator
+    static constexpr size_t NXE = kEstimated ? Traits::NXE : NXL;                      ///< The filter's model before the disturbance (the law's without one)
+    static constexpr size_t NIn = kEstimated ? NY : NX;                                ///< What update takes: y, or the plant state
+    static constexpr size_t NM = kEstimated ? NY : NXL;                                ///< What the integrators read: y, or the law's state
+    static constexpr size_t NR = (NI > 0) ? NI : NZ;                                   ///< The reference r: integrated or tracked outputs (0: none)
+    using TickShape = detail::TickShape<T, NU, NX, NMD, NIn, (NR > 0), ColVec<NR, T>>; ///< What the ticks take: the forms of detail::TickForms
     static_assert(!kEstimated || Traits::NXE >= NXL, "The estimator is on the law's model, the delay states of late readings after it.");
     static_assert(NI == 0 || NZ == 0, "Integral action and a disturbance model are two offset-free choices: one or the other, not both.");
     static_assert(ND == 0 || NZ > 0, "A disturbance model tracks through its steady-state target.");
@@ -668,11 +670,11 @@ public:
 
     // ---- state ---------------------------------------------------------------------------
 
-    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& applied() const
+    /** @brief The input applied this period, which the next predict takes: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
+    [[nodiscard]] constexpr decltype(auto) applied() const
         requires kRecord
     {
-        return applied_.applied;
+        return detail::held_command(applied_.applied);
     }
 
     /** @brief The estimated plant state x̂ (absolute). */

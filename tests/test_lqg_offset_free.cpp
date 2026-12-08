@@ -247,7 +247,7 @@ TEST_SUITE("Offset-free LQG: oflqg with a disturbance model") {
             for (int k = 0; k < 6000; ++k) {
                 const double d_in = output_bias ? 0.0 : d;
                 y = (sys.C * x)(0) + (D * (u + d_in)) + (output_bias ? d : 0.0); // the held input is u[k−1]
-                u = law.step(ColVec{1.0}, ColVec<1>{y})(0);
+                u = law.step(ColVec{1.0}, ColVec<1>{y});
                 x = (sys.A * x) + (sys.B * ColVec<1>{u + d_in});
             }
             CHECK(law.disturbance_estimate()(0) == doctest::Approx(d).epsilon(1e-4));

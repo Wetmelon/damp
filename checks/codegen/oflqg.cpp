@@ -24,5 +24,5 @@ constexpr auto kOflqg = state_feedback(
 
 extern "C" float tick__oflqg(const float* r, const float* x_ref, const float* u_ref, const float* y) {
     static constinit damp::Law<kOflqg, float> law;
-    return law.step(damp::ColVec{*r}, codegen::read4(x_ref), damp::ColVec{*u_ref}, codegen::read4(y))(0);
+    return law.step(*r, codegen::read4(x_ref), *u_ref, codegen::read4(y));
 }

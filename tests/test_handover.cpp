@@ -108,7 +108,7 @@ TEST_SUITE("Handover") {
             x = advance(x, u);
         }
         const double xi = law.integral.xi(0);
-        CHECK(law.step(r, x)(0) == doctest::Approx(u).epsilon(1e-12));
+        CHECK(law.step(r, x) == doctest::Approx(u).epsilon(1e-12));
 
         //! r moved at the handover: the first command is still u (ξ integrates the error the track
         //! held, zero), and the next moves by the integrators' step of the new error, not a jump.
@@ -130,7 +130,7 @@ TEST_SUITE("Handover") {
         CHECK(y == doctest::Approx(u).epsilon(1e-6));
         CHECK(damp::abs(u2(0) - u) < 0.1); // a move of the integrators' step, where the law untracked would jump
         LQI fresh{res};
-        CHECK(damp::abs(fresh.step(r_new, x)(0) - u) > 0.5);
+        CHECK(damp::abs(fresh.step(r_new, x) - u) > 0.5);
     }
 
     TEST_CASE("an LQI preloads its integrators at every tick of a transient, and an LQGI on its filter's estimate") {
@@ -160,8 +160,8 @@ TEST_SUITE("Handover") {
             settled.track(ColVec<1>{u}, ColVec<1>{u}, kSampled.C * x);
             x = advance(x, u);
         }
-        CHECK(settled.applied()(0) == u); // the input the step's predict takes: the tracked one
-        CHECK(settled.step(ColVec<1>{u}, kSampled.C * x)(0) == doctest::Approx(u).epsilon(1e-12));
+        CHECK(settled.applied() == u); // the input the step's predict takes: the tracked one
+        CHECK(settled.step(ColVec<1>{u}, kSampled.C * x) == doctest::Approx(u).epsilon(1e-12));
     }
 
     TEST_CASE("with fewer integrators than inputs the preload is the least-squares one, and a Handover fades what it leaves without the integrators reading it as saturation") {
@@ -223,7 +223,7 @@ TEST_SUITE("Handover") {
             x = advance(x, u);
         }
         const double tracked = 0.8 * damp::cos(0.03 * 99);
-        CHECK(plain.step(x)(0) == doctest::Approx(twin.step(x)(0)).epsilon(1e-14)); // nothing to preload: the plain step
+        CHECK(plain.step(x) == doctest::Approx(twin.step(x)).epsilon(1e-14)); // nothing to preload: the plain step
         ColVec<1> cmd = law.step(x);
         CHECK(cmd(0) == doctest::Approx(tracked).epsilon(1e-12));
         const double decay = std::exp(-kTs / kFade);
@@ -232,7 +232,7 @@ TEST_SUITE("Handover") {
         for (int k = 0; k < 40; ++k) {
             x = advance(x, cmd(0));
             cmd = law.step(x);
-            const double next = cmd(0) - twin.step(x)(0);
+            const double next = cmd(0) - twin.step(x);
             CHECK(next == doctest::Approx(mismatch * decay).epsilon(1e-9));
             mismatch = next;
         }
@@ -243,12 +243,12 @@ TEST_SUITE("Handover") {
         ColVec z{0.3, -0.1};
         for (int k = 0; k < 20; ++k) {
             const ColVec<1> a = idle.step(z);
-            CHECK(a(0) == doctest::Approx(own.step(z)(0)).epsilon(1e-14));
+            CHECK(a(0) == doctest::Approx(own.step(z)).epsilon(1e-14));
             z = advance(z, a(0));
         }
         idle.track(ColVec{2.0}, z);
         idle.reset();
-        CHECK(idle.step(z)(0) == doctest::Approx(own.step(z)(0)).epsilon(1e-14));
+        CHECK(idle.step(z) == doctest::Approx(own.step(z)).epsilon(1e-14));
     }
 
     TEST_CASE("a tracked input outside the input limits is one the law cannot emit: it hands over from u clamped") {
@@ -269,12 +269,12 @@ TEST_SUITE("Handover") {
             x = advance(x, u);
         }
         const double xi = integral.integral.xi(0);
-        CHECK(integral.step(r, x)(0) == doctest::Approx(1.0).epsilon(1e-12));
+        CHECK(integral.step(r, x) == doctest::Approx(1.0).epsilon(1e-12));
         CHECK(integral.integral.xi(0) == doctest::Approx(xi).epsilon(1e-12)); // the rest of u is the operator's: no excess to hold or unwind
-        CHECK(fade.step(x)(0) == doctest::Approx(1.0).epsilon(1e-12));
+        CHECK(fade.step(x) == doctest::Approx(1.0).epsilon(1e-12));
         for (int k = 0; k < 30; ++k) {
             x = advance(x, 1.0);
-            CHECK(damp::abs(fade.step(x)(0)) <= 1.0); // the sum, clamped
+            CHECK(damp::abs(fade.step(x)) <= 1.0); // the sum, clamped
         }
     }
 
@@ -298,9 +298,9 @@ TEST_SUITE("Handover") {
         CHECK(lq.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
         CHECK(mpc.disturbance_estimate()(0) == doctest::Approx(w).epsilon(1e-9));
         const ColVec<1> y = kSampled.C * x;
-        CHECK(lq.step(ColVec<1>{y_r}, y)(0) == doctest::Approx(u).epsilon(1e-9));
-        CHECK(mpc.step(ColVec<1>{y_r}, y)(0) == doctest::Approx(u).epsilon(1e-9));
-        CHECK(mpc.applied()(0) == u);
+        CHECK(lq.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
+        CHECK(mpc.step(ColVec<1>{y_r}, y) == doctest::Approx(u).epsilon(1e-9));
+        CHECK(mpc.applied() == u);
     }
 
     TEST_CASE("an MPC holds the tracked input as u_prev: Rdu and the move box shape its first move away from it") {
@@ -325,13 +325,13 @@ TEST_SUITE("Handover") {
             boxed.track(ColVec<1>{u}, ColVec{0.0}, x);
             x = advance(x, u);
         }
-        CHECK(fast.applied()(0) == u); // the base of the first move
-        const double first_fast = fast.step(ColVec{0.0}, x)(0);
-        const double first_slow = slow.step(ColVec{0.0}, x)(0);
-        const double first_boxed = boxed.step(ColVec{0.0}, x)(0);
+        CHECK(fast.applied() == u); // the base of the first move
+        const double first_fast = fast.step(ColVec{0.0}, x);
+        const double first_slow = slow.step(ColVec{0.0}, x);
+        const double first_boxed = boxed.step(ColVec{0.0}, x);
         CHECK(damp::abs(first_slow - u) < damp::abs(first_fast - u));
         CHECK(damp::abs(first_boxed - u) <= 0.02 + 1e-12);
-        CHECK(damp::abs(untracked.step(ColVec{0.0}, x)(0) - first_fast) > 0.1); // from u_prev = 0 instead
+        CHECK(damp::abs(untracked.step(ColVec{0.0}, x) - first_fast) > 0.1); // from u_prev = 0 instead
     }
 
     TEST_CASE("with an InputRateLimits the first command after a track moves at most the rate from the tracked u, on an LQ law as on an MPC") {
@@ -363,11 +363,11 @@ TEST_SUITE("Handover") {
             x = advance(x, u);
         }
         REQUIRE(-(lqr.K * x)(0, 0) < u - (2.0 * rate)); // the law's own command is far below u: the clamp binds
-        CHECK(a.step(x)(0) == doctest::Approx(u - rate).epsilon(1e-12));
-        CHECK(b.step(kSampled.C * x)(0) == doctest::Approx(u - rate).epsilon(1e-12));
-        CHECK(c.step(ColVec{0.0}, x)(0) == doctest::Approx(u - slow).epsilon(1e-12));
-        CHECK(a_fresh.step(x)(0) == doctest::Approx(-rate).epsilon(1e-12));
-        CHECK(c_fresh.step(ColVec{0.0}, x)(0) == doctest::Approx(-slow).epsilon(1e-12));
+        CHECK(a.step(x) == doctest::Approx(u - rate).epsilon(1e-12));
+        CHECK(b.step(kSampled.C * x) == doctest::Approx(u - rate).epsilon(1e-12));
+        CHECK(c.step(ColVec{0.0}, x) == doctest::Approx(u - slow).epsilon(1e-12));
+        CHECK(a_fresh.step(x) == doctest::Approx(-rate).epsilon(1e-12));
+        CHECK(c_fresh.step(ColVec{0.0}, x) == doctest::Approx(-slow).epsilon(1e-12));
 
         //! An LQI with fewer integrators than inputs: the preload leaves the command short of u, and
         //! the move is still from u, not from that command.
@@ -435,11 +435,11 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, x);
                 x = advance(x, u);
             }
-            CHECK(a.applied()(0) == u); // the base of the first move
+            CHECK(a.applied() == u); // the base of the first move
             const ColVec<1> first = a.step(x);
             same(first, b.step(r0, x));
             same(af.step(x_ref, u_ref, x), bf.step(r0, x_ref, u_ref, x));
-            CHECK(damp::abs(untracked.step(x)(0) - first(0)) > 0.1); // from u_prev = 0 instead
+            CHECK(damp::abs(untracked.step(x) - first(0)) > 0.1); // from u_prev = 0 instead
         }
         SUBCASE("under a measured d: track(u, d, x) and track(u, x_ref, u_ref, d, x)") {
             const auto reg = design::mpc<10, 3>(plant(), kTs, light, load);
@@ -461,7 +461,7 @@ TEST_SUITE("Handover") {
                 bf.track(ColVec<1>{u}, r0, x_ref, u_ref, d, x);
                 x = advance(x, u, w);
             }
-            CHECK(a.applied()(0) == u);
+            CHECK(a.applied() == u);
             same(a.step(d, x), b.step(r0, d, x));
             same(af.step(x_ref, u_ref, d, x), bf.step(r0, x_ref, u_ref, d, x));
         }
@@ -482,8 +482,8 @@ TEST_SUITE("Handover") {
                 b.track(ColVec<1>{u}, ColVec<1>{u}, x);
                 x = advance(x, u);
             }
-            CHECK(a.step(ColVec<1>{u}, x)(0) == doctest::Approx(u).epsilon(1e-12)); // the delay states at u: no command on its way to undo
-            CHECK(b.step(ColVec<1>{u}, x)(0) == doctest::Approx(u).epsilon(1e-9));
+            CHECK(a.step(ColVec<1>{u}, x) == doctest::Approx(u).epsilon(1e-12)); // the delay states at u: no command on its way to undo
+            CHECK(b.step(ColVec<1>{u}, x) == doctest::Approx(u).epsilon(1e-9));
         }
         SUBCASE("an LQI and an LQGI that read the load") {
             constexpr double                  w = 0.2;
@@ -503,8 +503,8 @@ TEST_SUITE("Handover") {
                 CHECK(probe(a, r, d)(0) == doctest::Approx(u).epsilon(1e-12));
                 x = advance(x, u, w);
             }
-            CHECK(a.step(r, d, x)(0) == doctest::Approx(u).epsilon(1e-12));
-            CHECK(b.step(r, d, kSampled.C * x)(0) == doctest::Approx(u).epsilon(1e-12)); // the filter predicted with [u; d]
+            CHECK(a.step(r, d, x) == doctest::Approx(u).epsilon(1e-12));
+            CHECK(b.step(r, d, kSampled.C * x) == doctest::Approx(u).epsilon(1e-12)); // the filter predicted with [u; d]
         }
         SUBCASE("an LQI, an LQR with a Handover and an MPC about a planned point") {
             const auto   lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
@@ -523,8 +523,8 @@ TEST_SUITE("Handover") {
                 CHECK(probe(a, ColVec{0.0}, x_ref, u_ref)(0) == doctest::Approx(u).epsilon(1e-12));
                 x = advance(x, u);
             }
-            CHECK(b.step(x_ref, u_ref, x)(0) == doctest::Approx(u).epsilon(1e-12));
-            CHECK(c.applied()(0) == u);
+            CHECK(b.step(x_ref, u_ref, x) == doctest::Approx(u).epsilon(1e-12));
+            CHECK(c.applied() == u);
             static_cast<void>(c.step(ColVec{0.0}, x_ref, u_ref, x));
         }
     }
@@ -563,15 +563,15 @@ TEST_SUITE("Handover") {
         const ColVec<1, float> y{xf(0)};
         constexpr float        tol = 64.0f * std::numeric_limits<float>::epsilon();
         const auto             near = [](float a, float b, float rel) { return damp::abs(a - b) <= rel * (1.0f + damp::max(damp::abs(a), damp::abs(b))); }; // as doctest::Approx
-        CHECK(near(lqi.step(r, xf)(0), u, tol));
-        CHECK(near(lqi_held.step(r, xf)(0), u, tol));
-        CHECK(near(lqgi.step(r, y)(0), u, tol));
-        CHECK(near(lqg.step(y)(0), u, tol));
-        CHECK(near(ofmpc.step(r, y)(0), u, 1e-3f)); // d-hat learned in float
-        CHECK(near(lqr.step(xf)(0), u, tol));
-        CHECK(near(lqr_held.step(xf)(0), u, tol));
+        CHECK(near(lqi.step(r, xf), u, tol));
+        CHECK(near(lqi_held.step(r, xf), u, tol));
+        CHECK(near(lqgi.step(r, y), u, tol));
+        CHECK(near(lqg.step(y), u, tol));
+        CHECK(near(ofmpc.step(r, y), u, 1e-3f)); // d-hat learned in float
+        CHECK(near(lqr.step(xf), u, tol));
+        CHECK(near(lqr_held.step(xf), u, tol));
         for (int k = 0; k < 20; ++k) {
-            CHECK(near(lqr.step(xf)(0), lqr_held.step(xf)(0), tol)); // the factor a constant of the type, or a member
+            CHECK(near(lqr.step(xf), lqr_held.step(xf), tol)); // the factor a constant of the type, or a member
         }
     }
 

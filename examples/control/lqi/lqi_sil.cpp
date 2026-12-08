@@ -79,12 +79,12 @@ int main() {
     fmt::print("===== Position LQI, force limited (host SIL, the sketch's law) =====\n\n");
     fmt::print("m={:.1f} kg, k={:.1f} N/m, c={:.1f} N·s/m, {:.0f} Hz, |u| <= {:.1f} N, r = {:.1f} m\n\n", m, k, c, 1.0 / Ts, u_max, target);
 
-    const auto r = ColVec{static_cast<float>(target)};
+    const auto r = static_cast<float>(target);
     const auto aware = run([&r](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
-        return law.step(r, x.as<float>()).as<double>();
+        return static_cast<double>(law.step(r, x.as<float>()));
     });
     const auto naive = run([&r](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
-        const float u = windup.step(r, x.as<float>())(0);
+        const float u = windup.step(r, x.as<float>());
         return ColVec{static_cast<double>(damp::clamp(u, static_cast<float>(-u_max), static_cast<float>(u_max)))};
     });
 

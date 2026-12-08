@@ -112,7 +112,7 @@ void check_measured(Law& law, Hand& hand) {
     for (int k = 0; k < 300; ++k) {
         const ColVec<2, T> x = dx + p.x;
         const ColVec<1, T> u = law.step(x);
-        const ColVec<1, T> u_hand = hand.step(dx) + p.u;
+        const ColVec<1, T> u_hand = hand.step(dx) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{16}, damp::abs(p.u(0))));
         CHECK(u(0) >= static_cast<T>(kLow));
         CHECK(u(0) <= static_cast<T>(kHigh));
@@ -130,7 +130,7 @@ void check_integral(Law& law, Hand& hand) {
     for (int k = 0; k < 400; ++k) {
         const ColVec<2, T> x = dx + p.x;
         const ColVec<1, T> u = law.step(r, x);
-        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dx) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dx) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         const ColVec<1, T> applied{damp::min(u(0), rail(0))}; // an actuator's own clamp, after the law
         law.back_calculate(applied);
@@ -149,7 +149,7 @@ void check_filtered(Law& law, Hand& hand) {
     for (int k = 0; k < 300; ++k) {
         const ColVec<1, T> dy = kModel.C.as<T>() * dx;
         const ColVec<1, T> u = law.step(r, ColVec<1, T>(dy + p.y));
-        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dy) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<1, T>(r - p.y), dy) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         dx = next(dx, u, p);
     }
@@ -171,7 +171,7 @@ void check_trajectory(Law& law, Hand& hand) {
         const ColVec<1, T> u_ref{static_cast<T>(2.1)};
         const ColVec<1, T> dy = kModel.C.as<T>() * dx;
         const ColVec<1, T> u = law.step(x_ref, u_ref, ColVec<1, T>(dy + p.y));
-        const ColVec<1, T> u_hand = hand.step(ColVec<2, T>(x_ref - p.x), ColVec<1, T>(u_ref - p.u), dy) + p.u;
+        const ColVec<1, T> u_hand = hand.step(ColVec<2, T>(x_ref - p.x), ColVec<1, T>(u_ref - p.u), dy) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         dx = next(dx, u, p);
     }
@@ -278,7 +278,7 @@ TEST_SUITE("Operating point designs") {
         Law<kLqrNone, float> none;
         for (int k = -20; k <= 20; ++k) {
             const ColVec<2, float> x{0.1f * static_cast<float>(k), -0.05f * static_cast<float>(k)};
-            CHECK(within_ulps(zero.step(x)(0), none.step(x)(0), 4.0f));
+            CHECK(within_ulps(zero.step(x), none.step(x), 4.0f));
         }
         static_assert(sizeof(Law<kLqrZero, float>) == sizeof(Law<kLqrNone, float>));
         static_assert(sizeof(Law<kLqr, float>) == sizeof(Law<kLqrNone, float>)); // a point on a Law: constants of the type
@@ -302,9 +302,9 @@ TEST_SUITE("Operating point designs") {
         CHECK(moved.limits().input.upper(0) == limits.input.upper(0));
         for (int k = 0; k < 50; ++k) {
             const ColVec<2> x{-0.25 + (0.01 * k), 0.02};
-            const double    u = there.step(ColVec{0.3}, x)(0);
-            CHECK(within_ulps(moved.step(ColVec{0.3}, x)(0), u, 16.0, 1.0));
-            CHECK(within_ulps(tunable.step(ColVec{0.3}, x)(0), u, 16.0, 1.0));
+            const double    u = there.step(ColVec{0.3}, x);
+            CHECK(within_ulps(moved.step(ColVec{0.3}, x), u, 16.0, 1.0));
+            CHECK(within_ulps(tunable.step(ColVec{0.3}, x), u, 16.0, 1.0));
         }
 
         Law<kLqg, float>::Dense filtered{kLqg.as<float>()};
@@ -325,9 +325,9 @@ TEST_SUITE("Operating point designs") {
         CHECK(design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, bad).status == design::DesignStatus::invalid_parameter);
 
         Law<kLqr, float>::Dense law{kLqr.as<float>()};
-        const float             before = law.step(ColVec{0.6f, 0.0f})(0);
+        const float             before = law.step(ColVec{0.6f, 0.0f});
         CHECK_FALSE(law.set_operating_point(OperatingPoint{.x = {runtime_nan<float>(), 0.0f}, .u = {2.0f}}));
-        CHECK(law.step(ColVec{0.6f, 0.0f})(0) == before);
+        CHECK(law.step(ColVec{0.6f, 0.0f}) == before);
     }
 
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {
@@ -341,7 +341,7 @@ TEST_SUITE("Operating point designs") {
         Law<kLqi, double>     b;
         for (int k = 0; k < 20; ++k) {
             const ColVec<2> x{0.5 + (0.02 * k), 0.0};
-            CHECK(within_ulps(a.step(ColVec{0.8}, x)(0), b.step(ColVec{0.8}, x)(0), 1e9, 1.0));
+            CHECK(within_ulps(a.step(ColVec{0.8}, x), b.step(ColVec{0.8}, x), 1e9, 1.0));
         }
 
         const double nan = runtime_nan();
@@ -393,7 +393,7 @@ TEST_SUITE("Operating point designs") {
             law.reset();
             hand.reset();
             check_measured<float>(law, hand);
-            CHECK(law.step(ColVec<2, float>(Point<float>{}.x))(0) != 0.0f);
+            CHECK(law.step(ColVec<2, float>(Point<float>{}.x)) != 0.0f);
         }
         {
             Law<kLqrDelay, double>::Tunable     law;
@@ -418,7 +418,7 @@ TEST_SUITE("Operating point designs") {
         }
         Law<kLqrDelay, double> at_rest;
         for (int k = 0; k < 4; ++k) {
-            CHECK(at_rest.step(kPoint.x)(0) == doctest::Approx(2.0).epsilon(1e-12)); // at the point from the first tick: u_op
+            CHECK(at_rest.step(kPoint.x) == doctest::Approx(2.0).epsilon(1e-12)); // at the point from the first tick: u_op
         }
     }
 
@@ -449,7 +449,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<2, T> x_dev = detail::leading<2>(about.at_command());
                 const T            u = clamp(about.anchor_input()(0) - (K * x_dev)(0));
                 const T            u_plain = clamp(plain.anchor_input()(0) + p.u(0) - (K * detail::leading<2>(plain.at_command()))(0));
-                const T            u_law = law.step(r, ColVec<1, T>(dy + p.y))(0);
+                const T            u_law = law.step(r, ColVec<1, T>(dy + p.y));
                 CHECK(within_ulps(u, u_plain, T{64}, damp::abs(p.u(0))));
                 CHECK(within_ulps(u_law, u, T{64}, damp::abs(p.u(0))));
                 u_prev = ColVec<1, T>{u};
@@ -507,11 +507,11 @@ TEST_SUITE("Operating point designs") {
             const ColVec<2, float> x{0.6f, -0.1f};
             law.update(x);
             hand.update(x - p.x);
-            CHECK(within_ulps(law.control()(0), hand.control()(0) + p.u(0), 16.0f, 2.0f)); // regulated to the point
+            CHECK(within_ulps(law.control(), hand.control() + p.u(0), 16.0f, 2.0f)); // regulated to the point
             const ColVec<2, float> x_ref{0.55f, 0.05f};
             const ColVec<1, float> u_ref{1.9f};
-            CHECK(within_ulps(law.control(x_ref, u_ref)(0), hand.control(x_ref - p.x, u_ref - p.u)(0) + p.u(0), 16.0f, 2.0f));
-            CHECK(within_ulps(law.control(x_ref, u_ref)(0), (u_ref - (kLqr.K.as<float>() * (x - x_ref)))(0), 16.0f, 2.0f)); // the law about the trajectory, no point in it
+            CHECK(within_ulps(law.control(x_ref, u_ref), hand.control(x_ref - p.x, u_ref - p.u) + p.u(0), 16.0f, 2.0f));
+            CHECK(within_ulps(law.control(x_ref, u_ref), (u_ref - (kLqr.K.as<float>() * (x - x_ref)))(0), 16.0f, 2.0f)); // the law about the trajectory, no point in it
         }
         {
             Law<kLqrDelay, double>     law;
@@ -521,7 +521,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<2> x{0.5 + (0.004 * k), 0.1};
                 const ColVec<2> x_ref{0.5 + (0.003 * k), 0.08};
                 const ColVec<1> u_ref{2.0 + (0.01 * k)};
-                CHECK(within_ulps(law.step(x_ref, u_ref, x)(0), hand.step(x_ref - p.x, u_ref - p.u, x - p.x)(0) + 2.0, 16.0, 2.0)); // the delay states about u*, absolute
+                CHECK(within_ulps(law.step(x_ref, u_ref, x), hand.step(x_ref - p.x, u_ref - p.u, x - p.x) + 2.0, 16.0, 2.0)); // the delay states about u*, absolute
             }
         }
         {
@@ -533,8 +533,8 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<1, float> d{0.3f};
                 const ColVec<2, float> x_ref{0.45f, 0.0f};
                 const ColVec<1, float> u_ref{2.2f};
-                CHECK(within_ulps(law.step(d, x)(0), hand.step(d, x - p.x)(0) + p.u(0), 16.0f, 2.0f)); // the steady state under d, absolute
-                CHECK(within_ulps(law.step(x_ref, u_ref, d, x)(0), hand.step(x_ref - p.x, u_ref - p.u, d, x - p.x)(0) + p.u(0), 16.0f, 2.0f));
+                CHECK(within_ulps(law.step(d, x), hand.step(d, x - p.x) + p.u(0), 16.0f, 2.0f)); // the steady state under d, absolute
+                CHECK(within_ulps(law.step(x_ref, u_ref, d, x), hand.step(x_ref - p.x, u_ref - p.u, d, x - p.x) + p.u(0), 16.0f, 2.0f));
             }
         }
         {
@@ -548,7 +548,7 @@ TEST_SUITE("Operating point designs") {
                 const ColVec<1> du_ref{0.05};
                 const ColVec<1> dy = kModel.C * dx;
                 const ColVec<1> u = law.step(r, dx_ref, du_ref, dy + p.y);
-                CHECK(within_ulps(u(0), hand.step(r - p.y, dx_ref, du_ref, dy)(0) + 2.0, 64.0, 2.0));
+                CHECK(within_ulps(u(0), hand.step(r - p.y, dx_ref, du_ref, dy) + 2.0, 64.0, 2.0));
                 dx = next(dx, u, p);
             }
         }
@@ -619,8 +619,8 @@ TEST_SUITE("Operating point designs") {
             ColVec<2> dx{0.1, 0.0};
             for (int k = 0; k < 100; ++k) {
                 const ColVec<1> y{(kModel.C * dx)(0) + kOther.y(0)};
-                const double    u = there.step(ColVec{r}, y)(0);
-                CHECK(within_ulps(moved.step(ColVec{r}, y)(0), u, 64.0, 1.0));
+                const double    u = there.step(ColVec{r}, y);
+                CHECK(within_ulps(moved.step(ColVec{r}, y), u, 64.0, 1.0));
                 dx = ColVec<2>((kModel.A * dx) + (kModel.B * ColVec{u - kOther.u(0)}));
             }
             if constexpr (requires { there.disturbance_estimate(); }) {
@@ -669,7 +669,7 @@ TEST_SUITE("Operating point designs") {
             CHECK(moved.set_gains(kLqiThere));
             for (int k = 0; k < 50; ++k) {
                 const ColVec<2> x{-0.25 + (0.01 * k), 0.02};
-                CHECK(within_ulps(moved.step(ColVec{0.3}, x)(0), there.step(ColVec{0.3}, x)(0), 16.0, 1.0));
+                CHECK(within_ulps(moved.step(ColVec{0.3}, x), there.step(ColVec{0.3}, x), 16.0, 1.0));
             }
         }
     }

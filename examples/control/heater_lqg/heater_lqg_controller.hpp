@@ -58,7 +58,7 @@ inline constexpr auto kLaw = design::state_feedback(
 /// 0 … Pmax. The law works in degrees above the assumed ambient.
 [[nodiscard]] inline float heater_period(Law<kLaw, float>& law, float setpoint_c, float temperature_c) {
     const auto ambient = static_cast<float>(kAmbient);
-    return law.step(setpoint_c - ambient, temperature_c - ambient)(0);
+    return law.step(setpoint_c - ambient, temperature_c - ambient);
 }
 
 } // namespace damp::examples_heater_lqg

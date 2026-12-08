@@ -167,7 +167,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_a;
     Tail             ta;
     for (int k = 0; k < 1000; ++k) {
-        const double u = regulator.step(applied_a.after(a.plant()))[0];
+        const double u = regulator.step(applied_a.after(a.plant()));
         a.step(u);
         applied_a.push(u);
         ta.add(k, 1000, a.position());
@@ -182,7 +182,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_b;
     Tail             tb;
     for (int k = 0; k < 2000; ++k) {
-        const double u = integrating.step(ColVec{0.3}, applied_b.after(b.plant()))[0];
+        const double u = integrating.step(ColVec{0.3}, applied_b.after(b.plant()));
         b.step(u, 0.2);
         applied_b.push(u);
         tb.add(k, 2000, b.position() - 0.3);
@@ -197,7 +197,7 @@ void check_measured_laws(double theta) {
     AppliedInputs<N> applied_c;
     Tail             tc;
     for (int k = 0; k < 1500; ++k) {
-        const double u = planner.step(ColVec{0.2}, applied_c.after(c.plant()))[0];
+        const double u = planner.step(ColVec{0.2}, applied_c.after(c.plant()));
         c.step(u);
         applied_c.push(u);
         tc.add(k, 1500, c.position() - 0.2);
@@ -219,7 +219,7 @@ void check_output_laws(double theta) {
     Truth<NS> a{truth};
     Tail      ta;
     for (int k = 0; k < 2000; ++k) {
-        a.step(integrating.step(ColVec{0.3}, a.y())[0], 0.2);
+        a.step(integrating.step(ColVec{0.3}, a.y()), 0.2);
         ta.add(k, 2000, a.position() - 0.3);
     }
     CHECK(ta.worst < 1e-4);
@@ -231,7 +231,7 @@ void check_output_laws(double theta) {
     Truth<NS> b{truth};
     Tail      tb;
     for (int k = 0; k < 2000; ++k) {
-        b.step(holding.step(ColVec{0.3}, b.y())[0], (k > 500) ? 0.5 : 0.0);
+        b.step(holding.step(ColVec{0.3}, b.y()), (k > 500) ? 0.5 : 0.0);
         tb.add(k, 2000, b.position() - 0.3);
     }
     CHECK(tb.worst < 1e-4);
@@ -243,7 +243,7 @@ void check_output_laws(double theta) {
     Truth<NS> c{truth};
     Tail      tc;
     for (int k = 0; k < 2000; ++k) {
-        c.step(planner.step(ColVec{0.2}, c.y())[0], (k > 500) ? 0.5 : 0.0);
+        c.step(planner.step(ColVec{0.2}, c.y()), (k > 500) ? 0.5 : 0.0);
         tc.add(k, 2000, c.position() - 0.2);
     }
     CHECK(tc.worst < 1e-4);
@@ -254,7 +254,7 @@ void check_output_laws(double theta) {
     Tail      td;
     for (int k = 0; k < 2000; ++k) {
         const ColVec<1, float> y{static_cast<float>(d.y()[0])};
-        d.step(static_cast<double>(single.step(ColVec{0.3F}, y)[0]), (k > 500) ? 0.5 : 0.0);
+        d.step(static_cast<double>(single.step(ColVec{0.3F}, y)), (k > 500) ? 0.5 : 0.0);
         td.add(k, 2000, d.position() - 0.3);
     }
     CHECK(td.worst < 1e-3);
@@ -402,10 +402,10 @@ TEST_SUITE("Design on the delayed model") {
         Tail              ta;
         Tail              tb;
         for (int k = 0; k < n; ++k) {
-            const double u = ka.step(with_last_input(a.plant(), u_last))[0];
+            const double u = ka.step(with_last_input(a.plant(), u_last));
             a.step(u);
             u_last = u;
-            b.step(std::clamp(kb.step(b.plant())[0], -1e6, 1e6));
+            b.step(std::clamp(kb.step(b.plant()), -1e6, 1e6));
             ta.add(k, n, a.position());
             tb.add(k, n, b.position());
         }
@@ -466,8 +466,8 @@ TEST_SUITE("Design on the delayed model") {
         Tail            tb;
         constexpr int   n = 2000;
         for (int k = 0; k < n; ++k) {
-            a.step(ca.step(r, ColVec<3>{0.3, 0.0, u_star}, u_ref, a.y())[0], 0.2);
-            b.step(std::clamp(cb.step(r, ColVec{0.3, 0.0}, u_ref, b.y())[0], -1e6, 1e6), 0.2);
+            a.step(ca.step(r, ColVec<3>{0.3, 0.0, u_star}, u_ref, a.y()), 0.2);
+            b.step(std::clamp(cb.step(r, ColVec{0.3, 0.0}, u_ref, b.y()), -1e6, 1e6), 0.2);
             ta.add(k, n, a.position() - 0.3);
             tb.add(k, n, b.position() - 0.3);
         }
@@ -497,10 +497,10 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 3000;
             for (int k = 0; k < n; ++k) {
-                const double u = li.step(r, with_last_input(a.plant(), u_last))[0];
+                const double u = li.step(r, with_last_input(a.plant(), u_last));
                 a.step(u, 0.2);
                 u_last = u;
-                b.step(lg.step(r, b.y())[0], 0.2);
+                b.step(lg.step(r, b.y()), 0.2);
                 ta.add(k, n, a.position() - 0.3);
                 tb.add(k, n, b.position() - 0.3);
             }
@@ -530,10 +530,10 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 800;
             for (int k = 0; k < n; ++k) {
-                const double u = ca.step(r, with_last_input(a.plant(), u_last))[0];
+                const double u = ca.step(r, with_last_input(a.plant(), u_last));
                 a.step(u);
                 u_last = u;
-                b.step(std::clamp(cb.step(r, b.plant())[0], -1e6, 1e6));
+                b.step(std::clamp(cb.step(r, b.plant()), -1e6, 1e6));
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -565,8 +565,8 @@ TEST_SUITE("Design on the delayed model") {
             constexpr int n = 2000;
             for (int k = 0; k < n; ++k) {
                 const double load = (k > n / 4) ? 0.5 : 0.0;
-                a.step(ca.step(r, a.y())[0], load);
-                b.step(std::clamp(cb.step(r, b.y())[0], -1e6, 1e6), load);
+                a.step(ca.step(r, a.y()), load);
+                b.step(std::clamp(cb.step(r, b.y()), -1e6, 1e6), load);
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -654,8 +654,8 @@ TEST_SUITE("Design on the delayed model") {
             Tail          tb;
             constexpr int n = 800;
             for (int k = 0; k < n; ++k) {
-                a.step(ca.step(r, a.plant())[0]); // the plant's state only
-                b.step(std::clamp(cb.step(r, b.plant())[0], -1e6, 1e6));
+                a.step(ca.step(r, a.plant())); // the plant's state only
+                b.step(std::clamp(cb.step(r, b.plant()), -1e6, 1e6));
                 ta.add(k, n, a.position() - 0.2);
                 tb.add(k, n, b.position() - 0.2);
             }
@@ -684,7 +684,7 @@ TEST_SUITE("Design on the delayed model") {
         constexpr int n = 2000;
         for (int k = 0; k < n; ++k) {
             const double load = (k > n / 4) ? 0.5 : 0.0;
-            a.step(ca.step(r, a.y())[0], load);
+            a.step(ca.step(r, a.y()), load);
             ta.add(k, n, a.position() - 0.2);
         }
         CHECK(ta.worst < 1e-5);
@@ -710,7 +710,7 @@ TEST_SUITE("Design on the delayed model") {
         Tail          tb;
         constexpr int n = 2000;
         for (int k = 0; k < n; ++k) {
-            b.step(cb.step(r, b.y())[0], (k > n / 4) ? 0.5 : 0.0);
+            b.step(cb.step(r, b.y()), (k > n / 4) ? 0.5 : 0.0);
             tb.add(k, n, b.position() - 0.2);
         }
         CHECK(tb.worst < 1e-5);
@@ -760,9 +760,9 @@ TEST_SUITE("Design on the delayed model") {
             tc.add(k, n, c.position() - xs[0]);
             tb.add(k, n, b.position() - xs[0]);
             const ColVec<3> x_ref{xs[0], xs[1], u_star(t)};
-            a.step(ca.step({}, x_ref, ColVec<1>{u_star(t + kTs)}, a.y())[0], 0.3);
-            c.step(cc.step({}, x_ref, ColVec<1>{u_star(t)}, c.y())[0], 0.3);
-            b.step(std::clamp(cb.step({}, xs, ColVec<1>{u_star(t)}, b.y())[0], -1e6, 1e6), 0.3);
+            a.step(ca.step({}, x_ref, ColVec<1>{u_star(t + kTs)}, a.y()), 0.3);
+            c.step(cc.step({}, x_ref, ColVec<1>{u_star(t)}, c.y()), 0.3);
+            b.step(std::clamp(cb.step({}, xs, ColVec<1>{u_star(t)}, b.y()), -1e6, 1e6), 0.3);
         }
         CHECK(ta.worst < 2e-6); // of the 0.2 amplitude, under the load
         CHECK(ta.worst < tc.worst);
@@ -844,7 +844,7 @@ TEST_SUITE("Design on the delayed model") {
         int              clamped = 0;
         for (int k = 0; k < 300; ++k) {
             law.update(t.y());
-            const double requested = law.control()[0];
+            const double requested = law.control();
             const double u = std::clamp(requested, -0.5, 0.5);
             clamped += (u != requested) ? 1 : 0;
             law.back_calculate(ColVec<1>{u});
@@ -933,7 +933,7 @@ TEST_SUITE("Design on the delayed model") {
         static constexpr auto                              res = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix{{1.0}}, Matrix<2, 2>{}), .R = 0.1}, design::KalmanNoise{.Q = 0.05, .R = 0.001});
         static_assert(res.success);
         static constinit LQG law{res.as<float>()};
-        CHECK(damp::isfinite(law.step(ColVec{1.0F})[0]));
+        CHECK(damp::isfinite(law.step(ColVec{1.0F})));
     }
 
     TEST_CASE("a disturbance in G is discretized with the plant and kept off the delay state") {
@@ -1018,8 +1018,8 @@ TEST_SUITE("Design on the delayed model") {
         double                    ja = 0.0;
         double                    jb = 0.0;
         for (int k = 0; k < 1000; ++k) {
-            a.step(la.step(a.y())[0]);
-            b.step(lb.step(b.y())[0]);
+            a.step(la.step(a.y()));
+            b.step(lb.step(b.y()));
             ja += a.position() * a.position();
             jb += b.position() * b.position();
         }
@@ -1041,7 +1041,7 @@ TEST_SUITE("Design on the delayed model") {
         Tail          ta;
         constexpr int n = 3000;
         for (int k = 0; k < n; ++k) {
-            a.step(cof.step(r, a.y())[0], 0.2);
+            a.step(cof.step(r, a.y()), 0.2);
             ta.add(k, n, a.position() - 0.3);
         }
         CHECK(ta.worst < 1e-4);
@@ -1055,7 +1055,7 @@ TEST_SUITE("Design on the delayed model") {
         Truth<5> b{discretize(mass_spring(), kTs, InputDelay{0.4 * kTs}, OutputDelay<2>{1.4 * kTs}).value()};
         Tail     tb;
         for (int k = 0; k < 2 * n; ++k) { // the integrator settles slower than the disturbance estimate
-            b.step(cgi.step(r, b.y())[0], 0.2);
+            b.step(cgi.step(r, b.y()), 0.2);
             tb.add(k, 2 * n, b.position() - 0.3);
         }
         CHECK(tb.worst < 1e-4);
@@ -1146,7 +1146,7 @@ TEST_SUITE("Design on the delayed model") {
             double        after = 0.0;
             double        drift = 0.0; // the largest |d̂ − d| after the step
             for (int k = 0; k < n; ++k) {
-                const double u = law.step(r, truth.C * s)[0];
+                const double u = law.step(r, truth.C * s);
                 double&      worst = (k <= k0) ? before : after;
                 worst = std::max(worst, std::abs(law.estimator.innovation()(0)));
                 if (k > k0) {

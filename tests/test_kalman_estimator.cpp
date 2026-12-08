@@ -575,7 +575,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         for (int k = 0; k < n; ++k) {
             const ColVec<1> r{((k / 300) % 2 == 0) ? 0.3 : -0.2};
             const ColVec<1> y{(kPlantD.C * x)(0, 0)};
-            const double    u_old = law.step(r, y)[0];
+            const double    u_old = law.step(r, y);
 
             est.predict(u_new);
             est.update(y);

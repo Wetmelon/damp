@@ -26,6 +26,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles` or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles` or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob` and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec` and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
+- Breaking: an LQ law or an MPC with one input returns its command as a number, as a SISO law does, so a tick no longer ends in `(0)`; `applied()`, an MPC's `input_target()` and `StateFeedforward::control` read a number too ([#376](https://github.com/Wetmelon/damp/issues/376)).
+- `StateFeedback` and `MPC` share one set of tick forms, `control`, `step` and `track` with or without r, d and a planned trajectory, so the two can't drift apart ([#270](https://github.com/Wetmelon/damp/issues/270)).
 
 ## [0.4.1] — 2026-12-04
 

@@ -20,3 +20,15 @@ A design's spec, the argument after the plant (or `pll`'s `f_nom`) and `Ts`, nam
 | `design::classical_dob<NQ>(plant, kTs, {.q_bandwidth = w}, opts...)` | `design::classical_dob<NQ>(plant, kTs, design::ClassicalDobSpec{.q_bandwidth = w}, opts...)` |
 | `design::pll(f_nom, kTs, {.bandwidth = w, .damping = z}, opts...)` | `design::pll(f_nom, kTs, design::PLLSpec{.bandwidth = w, .damping = z}, opts...)` |
 | `design::kind::Weights` | `design::kind::GainSpec`, `state_feedback`'s slot; `MPCCost`, `ClassicalDobSpec` and `PLLSpec` have kinds of their own |
+
+## A law with one input returns a number
+
+A `StateFeedback` (LQR, LQI, LQG, LQGI, OFLQG, poles, a `Gain`) or an `MPC` with one input returns its command as a number, as a SISO law does ([#376](https://github.com/Wetmelon/damp/issues/376)). With more inputs nothing changes. u, u_ref and `back_calculate` took a number already, as a `ColVec<1>` does.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `write_force(law.step(r, x)(0));` | `write_force(law.step(r, x));` |
+| `ColVec<1, float> u = law.step(r, x);`, `auto u = …; u(0)` | `float u = law.step(r, x);`, `auto u = …;` a `float` (a `ColVec<1, float>` still takes it) |
+| `law.step(r, y).as<double>()` in a simulation | `static_cast<double>(law.step(r, y))` |
+| `law.applied()(0)`, an MPC's `law.input_target()(0)` | `law.applied()`, `law.input_target()` |
+| `ff.control(x_ref, x_ref_next)(0)` on a `StateFeedforward` | `ff.control(x_ref, x_ref_next)` |

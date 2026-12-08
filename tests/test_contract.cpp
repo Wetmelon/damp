@@ -53,6 +53,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/stsmc.hpp"
 #include "damp/design/disturbance.hpp"
+#include "damp/design/model_inverse.hpp"
 #include "damp/design/pid_design.hpp"
 #include "damp/design/status.hpp"
 #include "damp/encoder/tracker.hpp"
@@ -765,6 +766,62 @@ static_assert(sizeof(Law<kLqgSpring, float>::Tunable) < sizeof(Law<kLqgSpring, f
 static_assert(sizeof(Law<kKalmanSpring, float>::Tunable) < sizeof(Law<kKalmanSpring, float>::Dense));
 static_assert(sizeof(Law<kEsoChain, float>::Tunable) < sizeof(Law<kEsoChain, float>::Dense)); // the chain of integrators' zeros
 
+// ---------------------------------------------------------------------------------------------
+// A law with one input returns its command as a number (#376), as a SISO law does, in every
+// family and every spelling: control and step return T, applied() reads T, and back_calculate,
+// track and u_ref take T. With more inputs the command is a ColVec<NU, T>.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+inline constexpr auto kPolesSpring = design::state_feedback(kSpring, design::Poles{0.9, 0.92});
+inline constexpr auto kGainSpring = design::state_feedback(kSpring, design::Gain{.K = kPolesSpring.K});
+inline constexpr auto kMpcSpring = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}); // a regulator on the measured state
+inline constexpr auto kFeedforwardSpring = design::state_feedforward(kSpring);
+
+/** @brief A law that keeps the input applied: applied(). */
+template<typename L>
+concept KeepsApplied = requires(const L& held) { held.applied(); };
+
+/**
+ * @brief A law that takes the input applied as a number, back_calculate(u_sat, u_ff), and reports
+ *        it as one where it keeps it, applied() (a law with no memory has none)
+ */
+template<typename L, typename T>
+concept InputIsNumber = requires(L& l, T u) { l.back_calculate(u, u); } && (!KeepsApplied<L> || damp::is_same_v<decltype(damp::declval<const L&>().applied()), T>);
+
+/** @brief The command of @p L's step(args...), as a type. */
+template<typename L, typename... Args>
+using step_t = decltype(damp::declval<L&>().step(damp::declval<Args>()...));
+
+/** @brief Each of the three spellings of @p Res's Law in float steps to a number on @p Args, and takes the input as one. */
+template<const auto& Res, typename... Args>
+inline constexpr bool single_input_on_contract = damp::is_same_v<step_t<Law<Res, float>, Args...>, float> && damp::is_same_v<step_t<typename Law<Res, float>::Tunable, Args...>, float>
+                                              && damp::is_same_v<step_t<typename Law<Res, float>::Dense, Args...>, float> && InputIsNumber<Law<Res, float>, float>
+                                              && InputIsNumber<typename Law<Res, float>::Tunable, float> && InputIsNumber<typename Law<Res, float>::Dense, float>;
+
+using F2 = ColVec<2, float>;
+using F3 = ColVec<3, float>;
+
+} // namespace
+
+static_assert(single_input_on_contract<kLqrSpring, F3>);                                                                                                                       // LQR: m the state
+static_assert(single_input_on_contract<kLqiSpring, float, F3>);                                                                                                                // LQI: r a number too
+static_assert(single_input_on_contract<kLqgSpring, float>);                                                                                                                    // LQG: m the reading
+static_assert(single_input_on_contract<kLqgiSpring, float, float>);                                                                                                            // LQGI
+static_assert(single_input_on_contract<kOflqgSpring, float, float>);                                                                                                           // OFLQG
+static_assert(single_input_on_contract<kOfmpcSpring, float, float>);                                                                                                           // offset-free MPC
+static_assert(single_input_on_contract<kMpcSpring, F2>);                                                                                                                       // MPC on the measured state
+static_assert(KeepsApplied<Law<kLqiSpring, float>> && KeepsApplied<Law<kLqgSpring, float>> && KeepsApplied<Law<kOfmpcSpring, float>> && KeepsApplied<Law<kMpcSpring, float>>); // applied() is checked where it is
+static_assert(damp::is_same_v<step_t<Law<kPolesSpring, float>, F2>, float> && damp::is_same_v<step_t<Law<kGainSpring, float>, F2>, float>);                                    // Poles and Gain
+static_assert(damp::is_same_v<step_t<Law<kLqrAxes, float>, ColVec<4, float>>, ColVec<2, float>>);                                                                              // two inputs: a ColVec
+// Every form returns the same command: control, and the trajectory's forms with u_ref a number.
+static_assert(damp::is_same_v<decltype(damp::declval<Law<kLqiSpring, float>&>().control(1.0f, F3{}, 0.5f)), float>);
+static_assert(damp::is_same_v<decltype(damp::declval<Law<kOfmpcSpring, float>&>().step(1.0f, F3{}, 0.5f, 1.0f)), float>);
+static_assert(requires(Law<kLqiSpring, float>& l) { l.track(0.5f, 1.0f, F3{}); });
+static_assert(damp::is_same_v<decltype(damp::declval<Law<kMpcSpring, float>&>().input_target()), float>);
+static_assert(damp::is_same_v<decltype(StateFeedforward{kFeedforwardSpring.as<float>()}.control(F2{}, F2{})), float>); // the model inverse's u*
+
 namespace {
 
 /**
@@ -806,10 +863,10 @@ TEST_SUITE("Runtime contract") {
     TEST_CASE_TEMPLATE("the matrix families' Law and ::Tunable give their ::Dense's outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
         const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
-        const auto lqr = [&](auto& l, int k) { return l.step(state_of(k))[0]; };
-        const auto lqi = [&](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k))[0]; };
-        const auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)})[0]; };
-        const auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)})[0]; };
+        const auto lqr = [&](auto& l, int k) { return l.step(state_of(k)); };
+        const auto lqi = [&](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, state_of(k)); };
+        const auto lqg = [](auto& l, int k) { return l.step(C1{matrix_reading<T>(k)}); };
+        const auto lqgi = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
         const auto axes = [](auto& l, int k) { return l.step(ColVec<4, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_second<T>(k + 7), matrix_reading<T>(k + 3)})[1]; };
         const auto observe = [](auto& o, int k) {
             o.predict(C1{matrix_second<T>(k)});
@@ -817,7 +874,7 @@ TEST_SUITE("Runtime contract") {
             return o.state()[0] + o.state()[1];
         };
         const auto eso = [](auto& o, int k) { return o.step(C1{matrix_reading<T>(k)}, C1{matrix_second<T>(k)})[2]; };
-        const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)})[0]; };
+        const auto mpc = [](auto& l, int k) { return l.step(C1{matrix_second<T>(k)}, C1{matrix_reading<T>(k)}); };
         // A few ulps a tick, which the filters' and the integrators' memory carries on.
         const double tol = 4096.0 * static_cast<double>(eps<T>());
         CHECK(worst_of_three_matrices<kLqrAxes, T>(axes, 2000) <= tol);
@@ -1117,7 +1174,6 @@ TEST_SUITE("Runtime contract") {
         CHECK(cascade.step(T{1}, T{0}, T{0}) == T{0});
 
         // The matrix families' ::Dense: the LQ laws, MPC (which holds its input), the observers and the ESO.
-        using C1 = ColVec<1, T>;
         typename Law<kLqrAxes, T>::Dense     lqr;
         typename Law<kLqrSpring, T>::Dense   lqr_limited;
         typename Law<kLqiSpring, T>::Dense   lqi;
@@ -1133,12 +1189,12 @@ TEST_SUITE("Runtime contract") {
         CHECK_FALSE(oflqg.valid());
         CHECK_FALSE(mpc.valid());
         CHECK(lqr.step(ColVec<4, T>{T{1}, T{1}, T{1}, T{1}}).norm() == T{0});
-        CHECK(lqr_limited.step(ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
-        CHECK(lqi.step(C1{T{1}}, ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
-        CHECK(lqg.step(C1{T{1}}).norm() == T{0});
-        CHECK(lqgi.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
-        CHECK(oflqg.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
-        CHECK(mpc.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
+        CHECK(lqr_limited.step(ColVec<3, T>{T{1}, T{1}, T{1}}) == T{0}); // one input: a number
+        CHECK(lqi.step(T{1}, ColVec<3, T>{T{1}, T{1}, T{1}}) == T{0});
+        CHECK(lqg.step(T{1}) == T{0});
+        CHECK(lqgi.step(T{1}, T{1}) == T{0});
+        CHECK(oflqg.step(T{1}, T{1}) == T{0});
+        CHECK(mpc.step(T{1}, T{1}) == T{0});
         CHECK(mpc.last_status() == design::QPStatus::Refused);
         CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
         CHECK_FALSE(typename Law<kPlacedSpring, T>::Dense{}.valid());

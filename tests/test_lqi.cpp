@@ -116,7 +116,7 @@ TEST_SUITE("LQI") {
             const ColVec    r{1.0};
             const ColVec<3> in{r[0], xp[0], xp[1]};
             const ColVec<1> u = ss.C * xc + ss.D * in;
-            CHECK(u[0] == doctest::Approx(runtime.step(r, xp)[0]).epsilon(1e-12));
+            CHECK(u[0] == doctest::Approx(runtime.step(r, xp)).epsilon(1e-12));
             xc = ss.A * xc + ss.B * in;
             xp = sys.A * xp + sys.B * u;
         }
@@ -192,7 +192,7 @@ TEST_SUITE("LQI") {
         CHECK_FALSE(both.success);
         auto idle = LQI{both};
         idle.update(ColVec<2>{});
-        CHECK(idle.control(ColVec{1.0, 1.0})[0] == 0.0); // failed design: zero output
+        CHECK(idle.control(ColVec{1.0, 1.0}) == 0.0); // failed design: zero output
     }
 
     TEST_CASE("control / predict hold the integrator while the actuator is clamped") {
@@ -254,7 +254,7 @@ TEST_SUITE("LQI") {
         bool       hit_lo = false;
         for (int k = 0; k < 400; ++k) {
             ctrl.update(x);
-            const double u = clamp_u(ctrl.control(ColVec{3.0})[0]);
+            const double u = clamp_u(ctrl.control(ColVec{3.0}));
             hit_hi = hit_hi || (u == 0.4);
             ctrl.back_calculate(ColVec<1>{u});
             ctrl.predict();
@@ -264,7 +264,7 @@ TEST_SUITE("LQI") {
         const double xi_hi = damp::abs(ctrl.integral.xi[0]);
         for (int k = 0; k < 400; ++k) {
             ctrl.update(x);
-            const double u = clamp_u(ctrl.control(ColVec{-3.0})[0]);
+            const double u = clamp_u(ctrl.control(ColVec{-3.0}));
             hit_lo = hit_lo || (u == -0.15);
             ctrl.back_calculate(ColVec<1>{u});
             ctrl.predict();
@@ -272,7 +272,7 @@ TEST_SUITE("LQI") {
         }
         CHECK(hit_lo);
         for (int k = 0; k < 2500; ++k) {
-            const double u = ctrl.step(ColVec{1.0}, x)[0];
+            const double u = ctrl.step(ColVec{1.0}, x);
             x = sys.A * x + sys.B * ColVec<1>{u};
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-3));
@@ -448,7 +448,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         const ColVec r{1.0};
         ColVec<2>    x{};
         for (int k = 0; k < 20000; ++k) {
-            const ColVec<1> u = law.step(r.as<float>(), x.as<float>()).as<double>();
+            const ColVec<1> u{static_cast<double>(law.step(r.as<float>(), x.as<float>()))};
             x = plant_d.A * x + plant_d.B * (u + ColVec{0.5});
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-4));
@@ -516,7 +516,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
                 double x = 0.0;
                 double y = 0.0;
                 for (int k = 0; k < 2000; ++k) {
-                    const double u = law.step(ColVec{1.0}, ColVec<1>{x})[0];
+                    const double u = law.step(ColVec{1.0}, ColVec<1>{x});
                     y = x + (D * u);
                     x = (plant.A(0, 0) * x) + (plant.B(0, 0) * u);
                 }

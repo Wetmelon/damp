@@ -178,6 +178,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp"                  // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp" // IWYU pragma: export
 #include "damp/design/detail/config.hpp"
@@ -3031,9 +3032,8 @@ public:
             : value(ColVec<NREF, T>{static_cast<T>(held_values)...}) {}
     };
 
-    /** @brief What a tick takes as its reference: a Reference or what converts to one (held), or a Preview. */
-    template<typename R>
-    static constexpr bool reference_arg = damp::is_same_v<R, Preview> || damp::convertible_to<const R&, Reference>;
+    /** @brief What the ticks take, the forms of detail::TickForms: r a Reference or what converts to one (held), or a Preview. */
+    using TickShape = detail::TickShape<T, NU, NXP, ND, NYM, (NH > 0), Reference, Preview>;
 
     /** @brief The reference @p r as a tick runs on it: the Preview itself, or the held value (a ColVec<NREF>). */
     template<typename R>
@@ -3334,10 +3334,10 @@ public:
     [[nodiscard]] constexpr Solver&       qp_solver() { return qp_solver_; }
     [[nodiscard]] constexpr const Solver& qp_solver() const { return qp_solver_; }
 
-    /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it. */
-    [[nodiscard]] constexpr const ColVec<NU, T>& applied() const { return applied_.applied; }
-    /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it). */
-    [[nodiscard]] constexpr const ColVec<NU, T>& input_target() const { return u_target_[0]; }
+    /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
+    [[nodiscard]] constexpr decltype(auto) applied() const { return detail::held_command(applied_.applied); }
+    /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it); a number on a law with one input. */
+    [[nodiscard]] constexpr decltype(auto) input_target() const { return detail::held_command(u_target_[0]); }
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
     /** @brief The status of the last QP solve, or Refused for a tick on a law that is not valid(). */
@@ -3977,6 +3977,11 @@ private:
  * state_estimate() a filter and disturbance_estimate() an estimated disturbance. estimator is a
  * member of every MPC, an empty NoEstimator with no storage on the measured state.
  *
+ * The forms of control, step and track are StateFeedback's, spelled once (detail::TickForms). On a
+ * law with one input (NU = 1) the command is a number, as a SISO law's: control and step return T,
+ * and applied() and input_target() read one; u, u_ref and back_calculate's u_sat and u_ff take one.
+ * With more inputs the command is a ColVec<NU, T>.
+ *
  * back_calculate(u_sat) records what went out, predict() holds it as the base of the next move and
  * moves the filter with it. A failed design does not compile when constant-evaluated. While
  * another source drives the plant, track(u, r, m) takes the place of step(r, m), and so in each of
@@ -4014,8 +4019,13 @@ template<
     size_t NH = NY,
     size_t NDU = 0,
     typename Estimator = NoEstimator>
-class MPC : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU> {
+class MPC
+    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>,
+      public detail::TickForms<
+          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>,
+          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>::TickShape> {
     using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>;
+    using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
 public:
     using Reference = Core::Reference;       ///< r held over the horizon: a ColVec, one value per held output in braces, or a scalar for one; a tick takes a Preview of the NP steps in its place
@@ -4052,185 +4062,9 @@ public:
     /** @brief The measurement update with `m`: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
 
-    /** @brief The move at the state of the last update: u = u_prev + Δu₀, clamped to the u and Δu boxes. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        return Core::control(Core::reference_of(r), ColVec<0, T>{});
-    }
-
-    /** @brief The move at the state of the last update under the measured disturbance @p d, held over the horizon. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<ND, T>& d)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        return Core::control(Core::reference_of(r), d);
-    }
-
-    /** @brief control(@p r) about the planned trajectory (@p x_ref, @p u_ref), which adds to the target's: feedforward, as LQR's control(r, x_ref, u_ref). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        return Core::control(Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{});
-    }
-
-    /** @brief control(@p r, @p d) about the planned trajectory (@p x_ref, @p u_ref): the reference and its feedforward, then the measured disturbance. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> control(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        return Core::control(Core::reference_of(r), x_ref, u_ref, d);
-    }
-
-    /** @brief The regulator's move at the state of the last update (NH = 0): the QP about x = 0, u = 0, as LQR's control(). */
-    [[nodiscard]] constexpr ColVec<NU, T> control()
-        requires(NH == 0 && ND == 0)
-    {
-        return Core::control(Core::no_reference(), ColVec<0, T>{});
-    }
-
-    /** @brief The regulator's move under the measured disturbance @p d, held over the horizon: the QP about the steady state under d that holds every output at 0. */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<ND, T>& d)
-        requires(NH == 0 && ND > 0)
-    {
-        return Core::control(Core::no_reference(), d);
-    }
-
-    /** @brief The regulator's move about the planned trajectory (@p x_ref, @p u_ref): the QP about that point, as LQR's control(x_ref, u_ref). */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref)
-        requires(NH == 0 && ND == 0)
-    {
-        return Core::control(Core::no_reference(), x_ref, u_ref, ColVec<0, T>{});
-    }
-
-    /** @brief control(@p d) about the planned trajectory (@p x_ref, @p u_ref), which adds to the steady state under d. */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
-        requires(NH == 0 && ND > 0)
-    {
-        return Core::control(Core::no_reference(), x_ref, u_ref, d);
-    }
-
-    /** @brief One tick: predict(), update(@p m), then control(@p r). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        return Core::step(Core::reference_of(r), ColVec<0, T>{}, m);
-    }
-
-    /** @brief In place of step(r, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        Core::track(u, Core::reference_of(r), ColVec<0, T>{}, m);
-    }
-
-    /** @brief One tick: predict(), update(@p m), then control(@p r, @p d). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        return Core::step(Core::reference_of(r), d, m);
-    }
-
-    /** @brief In place of step(r, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        Core::track(u, Core::reference_of(r), d, m);
-    }
-
-    /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref), the feedforward form. */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        return Core::step(Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{}, m);
-    }
-
-    /** @brief In place of step(r, x_ref, u_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND == 0 && Core::template reference_arg<R>)
-    {
-        Core::track(u, Core::reference_of(r), x_ref, u_ref, ColVec<0, T>{}, m);
-    }
-
-    /** @brief One tick: predict(), update(@p m), then control(@p r, @p x_ref, @p u_ref, @p d). */
-    template<typename R = Reference>
-    [[nodiscard]] constexpr ColVec<NU, T> step(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        return Core::step(Core::reference_of(r), x_ref, u_ref, d, m);
-    }
-
-    /** @brief In place of step(r, x_ref, u_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    template<typename R = Reference>
-    constexpr void track(const ColVec<NU, T>& u, const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH > 0 && ND > 0 && Core::template reference_arg<R>)
-    {
-        Core::track(u, Core::reference_of(r), x_ref, u_ref, d, m);
-    }
-
-    /** @brief The regulator's tick: predict(), update(@p m), then control(). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND == 0)
-    {
-        return Core::step(Core::no_reference(), ColVec<0, T>{}, m);
-    }
-
-    /** @brief In place of step(m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND == 0)
-    {
-        Core::track(u, Core::no_reference(), ColVec<0, T>{}, m);
-    }
-
-    /** @brief The regulator's tick: predict(), update(@p m), then control(@p d). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND > 0)
-    {
-        return Core::step(Core::no_reference(), d, m);
-    }
-
-    /** @brief In place of step(d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND > 0)
-    {
-        Core::track(u, Core::no_reference(), d, m);
-    }
-
-    /** @brief The regulator's tick: predict(), update(@p m), then control(@p x_ref, @p u_ref). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND == 0)
-    {
-        return Core::step(Core::no_reference(), x_ref, u_ref, ColVec<0, T>{}, m);
-    }
-
-    /** @brief In place of step(x_ref, u_ref, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND == 0)
-    {
-        Core::track(u, Core::no_reference(), x_ref, u_ref, ColVec<0, T>{}, m);
-    }
-
-    /** @brief The regulator's tick: predict(), update(@p m), then control(@p x_ref, @p u_ref, @p d). */
-    [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND > 0)
-    {
-        return Core::step(Core::no_reference(), x_ref, u_ref, d, m);
-    }
-
-    /** @brief In place of step(x_ref, u_ref, d, m) while another source drives the plant: its predict() and update(m), then the memory that starts the next command from @p u, the input applied. */
-    constexpr void track(const ColVec<NU, T>& u, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m)
-        requires(NH == 0 && ND > 0)
-    {
-        Core::track(u, Core::no_reference(), x_ref, u_ref, d, m);
-    }
+    using Forms::control;
+    using Forms::step;
+    using Forms::track;
 
     using Core::applied;
     using Core::back_calculate;
@@ -4251,6 +4085,35 @@ public:
     using Core::set_limits;
     using Core::state_estimate;
     using Core::valid;
+
+private:
+    friend Forms;
+
+    // The widest tick, which every form of detail::TickForms forwards to: FF whether the call gave a
+    // trajectory. Without one the move is control(r, d)'s, which forms no feedforward.
+
+    template<bool FF, typename R>
+    [[nodiscard]] constexpr ColVec<NU, T> tick_control(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d) {
+        if constexpr (FF) {
+            return Core::control(Core::reference_of(r), x_ref, u_ref, d);
+        } else {
+            return Core::control(Core::reference_of(r), d);
+        }
+    }
+
+    template<bool FF, typename R>
+    [[nodiscard]] constexpr ColVec<NU, T> tick_step(const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
+        if constexpr (FF) {
+            return Core::step(Core::reference_of(r), x_ref, u_ref, d, m);
+        } else {
+            return Core::step(Core::reference_of(r), d, m);
+        }
+    }
+
+    template<bool FF, typename R>
+    constexpr void tick_track(const ColVec<NU, T>& u, const R& r, const ColVec<Core::NXP, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d, const ColVec<NYM, T>& m) {
+        Core::track(u, Core::reference_of(r), x_ref, u_ref, d, m);
+    }
 };
 
 /**

@@ -117,7 +117,7 @@ SetpointRun setpoint_run(Law& law, const StateSpace<2, 1, 1>& truth, double r) {
     ModelPlant<2> plant{truth};
     SetpointRun   out{};
     for (int k = 0; k < 400; ++k) {
-        const double u = std::clamp(law.step(ColVec<1>{r}, ColVec<1>{plant.y()})[0], 0.0, 40.0);
+        const double u = std::clamp(law.step(ColVec<1>{r}, ColVec<1>{plant.y()}), 0.0, 40.0);
         law.back_calculate(ColVec<1>{u});
         plant.step(u, (k >= 200) ? -2.0 : 0.0);
         if (k < 200) {
@@ -216,7 +216,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         double        prev = plant.y();
         for (int k = 0; k < 20; ++k) {
             law.update(ColVec<2>{plant.y(), u_prev});
-            const double u = law.control()[0];
+            const double u = law.control();
             plant.step(u, 0.0);
             u_prev = u;
             const double expect = (k == 0) ? phi * prev : pole * prev;
@@ -240,7 +240,7 @@ TEST_SUITE("Input delay: a model of the plant") {
         int           sign_changes = 0;
         double        last_turn = 0.0; // the largest |x| over the last full turn
         for (int k = 0; k < 20; ++k) {
-            blind_plant.step(blind_law.step(ColVec<1>{blind_plant.y()})[0], 0.0);
+            blind_plant.step(blind_law.step(ColVec<1>{blind_plant.y()}), 0.0);
             const double expect = (phi * x_k) - ((k == 0) ? 0.0 : gam * k0 * x_km1);
             CHECK(blind_plant.y() == doctest::Approx(expect).epsilon(1e-9));
             sign_changes += ((blind_plant.y() > 0.0) != (x_k > 0.0)) ? 1 : 0;
@@ -282,7 +282,7 @@ TEST_SUITE("Input delay: a model of the plant") {
             double        sent = 0.0;                                       // the input the plant received, or the command, at k − 1
             int           clamped = 0;
             for (int k = 0; k < 30; ++k) {
-                const double u = law.step(ColVec<1>{plant.y()})[0]; // predict with k − 1's input, update, control
+                const double u = law.step(ColVec<1>{plant.y()}); // predict with k − 1's input, update, control
                 CHECK(law.estimator.state_estimate()(1) == doctest::Approx(sent).epsilon(1e-12).scale(10.0));
                 const double applied = std::clamp(u, -10.0, 10.0);
                 clamped += (applied != u) ? 1 : 0;
@@ -409,7 +409,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
             ColVec<2> x{};
             Recorded  rec{clamp ? clamped : unclamped};
             for (int k = 0; k < 300; ++k) {
-                const double u = law.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{(kPlantD.C * x)(0, 0)})[0];
+                const double u = law.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{(kPlantD.C * x)(0, 0)});
                 double       in = u;
                 if (clamp) {
                     in = std::clamp(u, -0.8, 0.8);
@@ -429,7 +429,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
         ColVec<2> x{};
         double    xi_scale = 0.0;
         for (int k = 0; k < 200; ++k) {
-            const double u = with_ff.step(ColVec<1>{setpoint_at(k)}, x)[0];
+            const double u = with_ff.step(ColVec<1>{setpoint_at(k)}, x);
             static_cast<void>(plain.step(ColVec<1>{setpoint_at(k)}, x));
             const double ff = 0.3 * std::sin(0.05 * k);
             with_ff.back_calculate(ColVec<1>{u + ff}, ColVec<1>{ff}); // no clamp: u_sat = u_cmd + u_ff
@@ -446,7 +446,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
         ColVec<2> z{};
         bool      held = false;
         for (int k = 0; k < 200; ++k) {
-            const double u = misread.step(ColVec<1>{setpoint_at(k)}, z)[0];
+            const double u = misread.step(ColVec<1>{setpoint_at(k)}, z);
             static_cast<void>(reference.step(ColVec<1>{setpoint_at(k)}, z));
             const double ff = 0.3 * std::sin(0.05 * k);
             misread.back_calculate(ColVec<1>{u + ff});

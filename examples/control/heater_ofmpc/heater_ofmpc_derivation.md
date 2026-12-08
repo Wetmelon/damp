@@ -86,7 +86,7 @@ flowchart LR
     F["fan: −5 W"] --> H
 ```
 
-Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)(0)`.
+Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)`.
 
 ---
 

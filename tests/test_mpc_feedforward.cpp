@@ -84,8 +84,8 @@ double against_shifted(Law fed, Law hand, RefAt ref_at, double u_ref) {
         const auto      r = ref_at(k);
         const ColVec<2> x_ref = planned(k);
         hand.back_calculate(ColVec<1>{u_prev - u_ref});
-        const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, x)(0);
-        gap.add(u, hand.step(r, ColVec<2>(x - x_ref))(0) + u_ref);
+        const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, x);
+        gap.add(u, hand.step(r, ColVec<2>(x - x_ref)) + u_ref);
         x = lags_step(x, u);
         u_prev = u;
     }
@@ -155,10 +155,10 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<2> x_ref{0.2 * std::sin(0.2 * static_cast<double>(k)), 0.1};
             const ColVec    u_ref{0.05};
             lqr.update(x);
-            const double u_lqr = lqr.control(r, x_ref, u_ref)(0);
-            const double u_mpc = mpc.step(r, x_ref, u_ref, x)(0);
+            const double u_lqr = lqr.control(r, x_ref, u_ref);
+            const double u_mpc = mpc.step(r, x_ref, u_ref, x);
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
-            CHECK(mpc.input_target()(0) == doctest::Approx(lq.target.target_r(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
+            CHECK(mpc.input_target() == doctest::Approx(lq.target.target_r(2, 0) * r + 0.05).epsilon(1e-12)); // Ru's anchor: u_t + u_ref
             x = (di.A * x) + (di.B * ColVec<1>{u_mpc});
         }
     }
@@ -192,7 +192,7 @@ TEST_SUITE("MPC feedforward") {
                     out.lag = std::max(out.lag, std::abs(x(0) - p_ref));
                 }
                 const ColVec<1> y{x(0)};
-                const double    u = fed ? law.step(0.0, ColVec<2>{p_ref, v_ref}, ColVec<1>{u_ff}, y)(0) : law.step(p_ref, y)(0);
+                const double    u = fed ? law.step(0.0, ColVec<2>{p_ref, v_ref}, ColVec<1>{u_ff}, y) : law.step(p_ref, y);
                 x = (truth.A * x) + (truth.B * ColVec<1>{u});
             }
             out.d_hat = law.disturbance_estimate()(0);
@@ -239,8 +239,8 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<2> x_ref = planned(k);
             const double    r = (k < 60) ? 0.0 : 0.3;
             hand.back_calculate(ColVec<1>{u_prev - u_ref});
-            const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, plant)(0);
-            gap.add(u, hand.step(r, plant - x_ref)(0) + u_ref);
+            const double u = fed.step(r, x_ref, ColVec<1>{u_ref}, plant);
+            gap.add(u, hand.step(r, plant - x_ref) + u_ref);
             x = (truth.A * x) + (truth.B * ColVec<1>{u});
             u_prev = u;
         }
@@ -280,8 +280,8 @@ TEST_SUITE("MPC feedforward") {
             const double    w = (k < 150) ? 0.0 : 0.3;
             const ColVec<2> y = truth.C * x;
             hand.back_calculate(ColVec<1>{u_prev - a});
-            const double u = fed.step(r, x_ref, u_ref, y)(0);
-            gap.add(u, hand.step(r, y - x_ref)(0) + a);
+            const double u = fed.step(r, x_ref, u_ref, y);
+            gap.add(u, hand.step(r, y - x_ref) + a);
             x = (truth.A * x) + (truth.B * ColVec<1>{u});
             x(1) += kTs * w; // a load on the second lag
             u_prev = u;
@@ -305,11 +305,11 @@ TEST_SUITE("MPC feedforward") {
             const ColVec<1> d{(k < 80) ? 0.0 : 0.4};
             const ColVec<2> x_ref = planned(k);
             hand.back_calculate(ColVec<1>{u_prev - u_ref});
-            const double u = fed.step(0.3, x_ref, ColVec<1>{u_ref}, d, x)(0);
+            const double u = fed.step(0.3, x_ref, ColVec<1>{u_ref}, d, x);
             split.predict();
             split.update(x);
-            ticks.add(u, split.control(0.3, x_ref, ColVec<1>{u_ref}, d)(0));
-            gap.add(u, hand.step(0.3, d, x - x_ref)(0) + u_ref);
+            ticks.add(u, split.control(0.3, x_ref, ColVec<1>{u_ref}, d));
+            gap.add(u, hand.step(0.3, d, x - x_ref) + u_ref);
             x = lags_step(x, u, d(0));
             u_prev = u;
         }
@@ -328,7 +328,7 @@ TEST_SUITE("MPC feedforward") {
             ColVec<2> x{};
             double    peak = 0.0;
             for (size_t k = 0; k < 300; ++k) {
-                x = lags_step(x, law.step(0.0, ColVec{1.0, 1.0}, ColVec{1.0}, x)(0));
+                x = lags_step(x, law.step(0.0, ColVec{1.0, 1.0}, ColVec{1.0}, x));
                 peak = std::max(peak, x(1));
             }
             return ColVec<2>{x(1), peak};

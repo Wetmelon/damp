@@ -140,7 +140,7 @@ TEST_SUITE("freestanding math") {
         static_assert(res.success);
         damp::LQR law{res.as<float>()};
         law.update(damp::ColVec<2, float>{opaque(0.1F), 0.0F});
-        const float u = law.control()(0, 0);
+        const float u = law.control();
         CHECK(damp::isfinite(u));
         CHECK(u < 0.0F); // the angle is pushed back toward upright
     }

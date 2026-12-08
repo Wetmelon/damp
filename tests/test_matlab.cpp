@@ -928,8 +928,8 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         LQG    b{halves};
         double y = 1.0;
         for (int k = 0; k < 200; ++k) {
-            const double u = a.step(ColVec{y})(0);
-            CHECK(within_ulps(b.step(ColVec{y})(0), u, 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
+            const double u = a.step(ColVec{y});
+            CHECK(within_ulps(b.step(ColVec{y}), u, 64.0, 1.0)); // two inlined copies of the tick: to rounding, which the filter carries
             y = (0.95 * y) + (0.01 * u);
         }
 
@@ -971,8 +971,8 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         LQG    b{bare};
         double y = 1.0;
         for (int k = 0; k < 200; ++k) {
-            const double u = a.step(ColVec{y})(0);
-            CHECK(b.step(ColVec{y})(0) == doctest::Approx(u).epsilon(1e-14));
+            const double u = a.step(ColVec{y});
+            CHECK(b.step(ColVec{y}) == doctest::Approx(u).epsilon(1e-14));
             y = (0.95 * y) + (0.01 * u);
         }
 
