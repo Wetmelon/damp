@@ -2,7 +2,7 @@
 
 Teaching notes for [`reaction_wheel_controller.hpp`](reaction_wheel_controller.hpp) and [`reaction_wheel_sil.cpp`](reaction_wheel_sil.cpp).
 
-One linear plant, many design calls (cascade PI, ADRC / SMC / STSMC, placed / LQR / LQI, LQGI, offset-free MPC), each deployed the same way, as the design's `Law<kRes, float>`, and each given the motor's torque limit. The sketch flashes the cascade PI; the SIL closes the loop on the plant with every law and fails when one leaves its band.
+One linear plant, many design calls (cascade PI, ADRC / SMC / STSMC, placed / LQR / LQI, LQGI, MPC with a disturbance model), each deployed the same way, as the design's `Law<kRes, float>`, and each given the motor's torque limit. The sketch flashes the cascade PI; the SIL closes the loop on the plant with every law and fails when one leaves its band.
 
 ---
 

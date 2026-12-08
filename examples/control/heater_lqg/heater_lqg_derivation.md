@@ -1,12 +1,12 @@
-# Heater with dead time — offset-free LQG, the dead time in one sample
+# Heater with dead time — LQG with a disturbance model, the dead time in one sample
 
-The fewest lines that design and step an offset-free LQG on a plant with a transport delay. The physics, the fitted numbers and the delay handling are in [`../heater_ofmpc/`](../heater_ofmpc/heater_ofmpc_derivation.md); this folder is the same hotend under the law that MPC reduces to while no limit binds. Numbers here match [`heater_lqg_controller.hpp`](heater_lqg_controller.hpp) and [`heater_lqg_sil.cpp`](heater_lqg_sil.cpp).
+The fewest lines that design and step an LQG with a disturbance model on a plant with a transport delay. The physics, the fitted numbers and the delay handling are in [`../heater_mpc/`](../heater_mpc/heater_mpc_derivation.md); this folder is the same hotend under the law that MPC reduces to while no limit binds. Numbers here match [`heater_lqg_controller.hpp`](heater_lqg_controller.hpp) and [`heater_lqg_sil.cpp`](heater_lqg_sil.cpp).
 
 ---
 
 ## The law
 
-Take the horizon away from the MPC and what is left is an offset-free LQG: an LQR on the same model with the same cost, the same disturbance-augmented Kalman filter, and a steady-state target computed from the estimated heat loss $`\hat w`$ so that $`y \to r`$ under it (run as `OFLQG`). It is the law the MPC applies whenever no constraint is active.
+Take the horizon away from the MPC and what is left is an LQG with a disturbance model: an LQR on the same model with the same cost, the same disturbance-augmented Kalman filter, and a steady-state target computed from the estimated heat loss $`\hat w`$ so that $`y \to r`$ under it (run as `LQG`). It is the law the MPC applies whenever no constraint is active.
 
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
@@ -14,7 +14,7 @@ inline constexpr auto kLaw = design::state_feedback(kPlant, kTs, design::LQRCost
                                                     design::KalmanNoise{.Q = 0.01, .R = 0.01},
                                                     design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime},
                                                     design::InputLimits{.lower = {0.0}, .upper = {kPmax}});
-static constinit Law<kLaw, float> law;  // the design's OFLQG: gains, filter, delay state and limit constants of the type
+static constinit Law<kLaw, float> law;  // the design's LQG: gains, filter, delay state and limit constants of the type
 ```
 
 `kPlant` is the continuous block. The design samples it at `kTs` with the dead time as an option: the power decided now reaches the block over the next period, so the law's model is the block temperature and one delay state, the power of the last period, which the filter carries. The delay state is not a guess, the law sent it, so it takes no process noise.
@@ -39,7 +39,7 @@ The block, `kPlant` in degrees above the true room, integrated with RK4 every 0.
 | --- | --- | --- | --- |
 | 0.00 °C | 8.48 °C | 0.000 °C | 31.3 … 40 W |
 
-The heat-up holds the heater at 40 W for the first 45 s and ends without overshoot. The 8.5 °C dip when the fan starts is physics: the law sees the fan a period after it starts and its answer reaches the block after the dead time, and over those 10 s the block falls $`5\,\mathrm{W}\cdot K\,(1 - e^{-10/30}) = 8.5`$ °C on its own. On this plant the clamped LQG matches the MPC of `heater_ofmpc/`: only full power during the heat-up ever binds, and a clamp with the filter on the applied power handles that one constraint as well as the QP. The MPC earns its keep where constraints bind during normal operation, where there are several of them, or where the setpoint is known ahead.
+The heat-up holds the heater at 40 W for the first 45 s and ends without overshoot. The 8.5 °C dip when the fan starts is physics: the law sees the fan a period after it starts and its answer reaches the block after the dead time, and over those 10 s the block falls $`5\,\mathrm{W}\cdot K\,(1 - e^{-10/30}) = 8.5`$ °C on its own. On this plant the clamped LQG matches the MPC of `heater_mpc/`: only full power during the heat-up ever binds, and a clamp with the filter on the applied power handles that one constraint as well as the QP. The MPC earns its keep where constraints bind during normal operation, where there are several of them, or where the setpoint is known ahead.
 
 The SIL fails if the heat-up does not reach full power, if the power leaves 0 … 40 W, on an overshoot above 0.1 °C (the thermistor's σ), on a dip under the fan more than 0.5 °C past the 8.5 °C no law can prevent, or on an offset above 0.1 °C in the last minute.
 

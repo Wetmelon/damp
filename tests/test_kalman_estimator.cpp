@@ -9,7 +9,7 @@
  *        with a disturbance model, the FixedGainObserver running its gain, and SteadyStateTarget.
  *
  * The disturbance-augmented filter and the target are checked against the offset-free design they
- * compose into (design::state_feedback with a KalmanNoise and a disturbance model, OFLQG): the same gains, maps and commands. A delayed plant is a
+ * compose into (design::state_feedback with a KalmanNoise and a disturbance model, an LQG): the same gains, maps and commands. A delayed plant is a
  * model, discretize(plant, Ts, InputDelay{θ}), designed on like any other: its delay state holds a
  * command already sent, so the filter puts no gain on it and
  * its plant part is the undelayed filter, and the target is the undelayed steady state with the
@@ -25,7 +25,6 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/lqg.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/config.hpp"
@@ -181,7 +180,7 @@ TEST_SUITE("Design options by type") {
     }
 
     TEST_CASE("an unknown type or a kind given twice is refused; an InputDelay is an option of the sampled designs") {
-        using TargetSet = design::detail::steady_state_target_options;
+        using TargetSet = design::detail::steady_state_target_kinds;
         static_assert(TargetSet::known<> && TargetSet::unique<>);
         static_assert(TargetSet::known<design::OutputDisturbance<>> && TargetSet::known<design::CustomDisturbance<2, 1, 1>>);
         static_assert(!TargetSet::known<design::OutputDisturbance<>, double>);
@@ -334,11 +333,11 @@ TEST_SUITE("design::kalman with a disturbance model") {
         check_delay_states_known<2>(part, kPlantD, n);
     }
 
-    TEST_CASE("an input disturbance is the offset-free filter and target of oflqg") {
+    TEST_CASE("an input disturbance is the filter and target of an LQG with a disturbance model") {
         const auto old = design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, design::KalmanNoise{kQp, kRn}, design::InputDisturbance{.walk = kQd});
         REQUIRE(old.success);
         const auto filt = design::kalman(kPlantD, design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd});
-        const auto tg = design::steady_state_target(kPlantD, design::InputDisturbance{});
+        const auto tg = design::detail::steady_state_target(kPlantD, design::InputDisturbance{});
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<3, 1, 1, double, 3, 1, 1>>);
@@ -359,7 +358,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
         const auto filt = design::kalman(whole, nn, load);
-        const auto tg = design::steady_state_target(whole, load);
+        const auto tg = design::detail::steady_state_target(whole, load);
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(filt)>, design::KalmanResult<4, 1, 1, double, 3, 1, 1>>); // [x; v(k−1); d]
@@ -376,7 +375,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const auto old_c = design::state_feedback(part, design::LQRCost{.Q = kQ3, .R = kR}, nn, design::InputDisturbance{.walk = kQd});
         REQUIRE(old_c.success);
         const auto filt_c = design::kalman(part, nn, design::InputDisturbance{.walk = kQd});
-        const auto tg_c = design::steady_state_target(part, design::InputDisturbance{});
+        const auto tg_c = design::detail::steady_state_target(part, design::InputDisturbance{});
         REQUIRE(filt_c.success);
         REQUIRE(tg_c.success);
         CHECK(gap(filt_c.M, old_c.observer.M) < 1e-12);
@@ -389,13 +388,13 @@ TEST_SUITE("design::kalman with a disturbance model") {
     TEST_CASE("a non-finite CustomDisturbance::Bd is refused, on a continuous plant and on a discrete one") {
         //! It returned success with a NaN target_d: the target has no filter to refuse it.
         const design::CustomDisturbance bad{.Bd = Matrix<2, 1>{{0.0}, {runtime_nan()}}};
-        const auto                      continuous = design::steady_state_target(mass_spring(), kTs, bad);
+        const auto                      continuous = design::detail::steady_state_target(mass_spring(), kTs, bad);
         CHECK_FALSE(continuous.success);
         CHECK(continuous.status == design::DesignStatus::bad_weights);
-        CHECK(design::steady_state_target(plant_d(), bad).status == design::DesignStatus::bad_weights);
-        CHECK(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).success);
+        CHECK(design::detail::steady_state_target(plant_d(), bad).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).success);
         //! C_d left out (NY 0) is C_d zero on the plant's outputs: the same target.
-        CHECK(within_ulps(design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d, design::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d, 64.0));
+        CHECK(within_ulps(design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance{.Bd = mass_spring().B}).target_d, design::detail::steady_state_target(mass_spring(), kTs, design::CustomDisturbance<2, 1, 1>{.Bd = mass_spring().B}).target_d, 64.0));
     }
 
     TEST_CASE("a non-finite CustomDisturbance B_d or C_d is refused with bad_weights by every filter design, as by the target") {
@@ -411,7 +410,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
             CHECK(design::observer(mass_spring(), kTs, design::ObserverPoles{-20.0, -25.0, -30.0}, bad).status == design::DesignStatus::bad_weights);
             CHECK(design::observer(kPlantD, design::ObserverGain{.M = Matrix<3, 1>{{0.5}, {1.0}, {0.1}}}, bad).status == design::DesignStatus::bad_weights);
             CHECK(design::state_feedback(mass_spring(), kTs, w, noise, bad).status == design::DesignStatus::bad_weights);
-            CHECK(design::steady_state_target(mass_spring(), kTs, bad).status == design::DesignStatus::bad_weights);
+            CHECK(design::detail::steady_state_target(mass_spring(), kTs, bad).status == design::DesignStatus::bad_weights);
         }
     }
 
@@ -421,21 +420,21 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const double nan = runtime_nan();
         auto         nan_a = plant_d();
         nan_a.A(0, 0) = nan;
-        CHECK(design::steady_state_target(nan_a, design::InputDisturbance{}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(nan_a, design::InputDisturbance{}).status == design::DesignStatus::bad_weights);
         auto nan_b = plant_d();
         nan_b.B(1, 0) = nan;
-        CHECK(design::steady_state_target(nan_b, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(nan_b, design::TrackedOutputs{}).status == design::DesignStatus::bad_weights);
         auto nan_c = discretize(two_sensors(), kTs).value();
         nan_c.C(1, 1) = nan;
-        CHECK(design::steady_state_target(nan_c, design::TrackedOutputs{{1}}).status == design::DesignStatus::bad_weights);
-        CHECK(design::steady_state_target(plant_d(), design::TrackedOutputs{}).success);
+        CHECK(design::detail::steady_state_target(nan_c, design::TrackedOutputs{{1}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(plant_d(), design::TrackedOutputs{}).success);
     }
 
     TEST_CASE("more outputs than inputs: the target holds the one listed, exactly") {
         //! Both outputs held, r = [1, 2], took the least squares, x₁ = x₂ = u = 1.5, which held
         //! neither; it no longer compiles. Listed, either output is held at its r.
         const StateSpace chain{.A = {{-1.0, 1.0}, {0.0, -1.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}, {0.0, 1.0}}};
-        for (const auto& tg : {design::steady_state_target(chain, 0.1, design::TrackedOutputs{{0}}), design::steady_state_target(chain, 0.1, design::TrackedOutputs{{1}})}) {
+        for (const auto& tg : {design::detail::steady_state_target(chain, 0.1, design::TrackedOutputs{{0}}), design::detail::steady_state_target(chain, 0.1, design::TrackedOutputs{{1}})}) {
             REQUIRE(tg.success);
             const auto s = tg.target_r * ColVec{2.0};
             CHECK(s(0) == doctest::Approx(2.0).epsilon(1e-12)); // x₁ = x₂ = u at every steady state
@@ -451,7 +450,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         REQUIRE(old.success);
         const design::CustomDisturbance dm{.Bd = sys.B, .outputs = {0}, .walk = kQd};
         const auto                      filt = design::kalman(sys, design::KalmanNoise{.Q = kQp, .R = Matrix{{1e-6, 0.0}, {0.0, 1e-4}}}, dm);
-        const auto                      tg = design::steady_state_target(sys, dm);
+        const auto                      tg = design::detail::steady_state_target(sys, dm);
         REQUIRE(filt.success);
         REQUIRE(tg.success);
         CHECK(gap(filt.M, old.observer.M) < 1e-12);
@@ -476,7 +475,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(undetectable.status == design::DesignStatus::not_detectable);
         CHECK(design::kalman(integrator, design::KalmanNoise{.Q = Matrix{{1e-4}}, .R = Matrix{{1e-6}}}, design::InputDisturbance{.walk = kQd}).success);
 
-        CHECK(design::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_weights);
+        CHECK(design::detail::steady_state_target(kPlantD, design::InputDisturbance{{1}}).status == design::DesignStatus::bad_weights);
         CHECK(design::kalman(mass_spring(), design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd}).status == design::DesignStatus::invalid_sample_time);
     }
 }
@@ -515,7 +514,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             kPlantD, design::KalmanNoise{.Q = kQp, .R = kRn}, design::InputDisturbance{.walk = kQd}
         );
         REQUIRE(res.success);
-        const SteadyStateTarget target{design::steady_state_target(kPlantD, design::InputDisturbance{})};
+        const SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
 
         FixedGainObserver<3, 1, 1, double, 1> dev{res};
         FixedGainObserver<3, 1, 1, double>    absf{res}; // the design on [x; d] as an absolute observer
@@ -558,9 +557,9 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
         const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};             // the load on the plant, undelayed
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
-        OFLQG             law{old};
+        LQG               law{old};
         FixedGainObserver est{design::kalman(whole, nn, load)};
-        SteadyStateTarget target{design::steady_state_target(whole, load)};
+        SteadyStateTarget target{old.target}; // the target the law holds: its design's res.target
         static_assert(decltype(est)::NXE == 3);
         const Matrix<1, 3> K = old.K; // on the law's model [x; v(k−1)]
 
@@ -596,12 +595,12 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
     }
 
     TEST_CASE("the target from r alone, and with a disturbance about a reference point") {
-        const SteadyStateTarget target{design::steady_state_target(kPlantD, design::TrackedOutputs{})};
+        const SteadyStateTarget target{design::detail::steady_state_target(kPlantD, design::TrackedOutputs{})};
         const auto              p = target.equilibrium(ColVec{0.3});
         CHECK(std::abs((kPlantD.C * p.x)(0, 0) - 0.3) < 1e-12);
         CHECK((kPlantD.A * p.x + kPlantD.B * p.u - p.x).norm() < 1e-12); // a steady state
 
-        const SteadyStateTarget with_d{design::steady_state_target(kPlantD, design::InputDisturbance{})};
+        const SteadyStateTarget with_d{design::detail::steady_state_target(kPlantD, design::InputDisturbance{})};
         const auto              q = with_d.equilibrium(ColVec{0.3}, ColVec{0.1});
         CHECK((kPlantD.A * q.x + kPlantD.B * (q.u + ColVec{0.1}) - q.x).norm() < 1e-12); // the input cancels the load
         CHECK(std::abs((kPlantD.C * q.x)(0, 0) - 0.3) < 1e-12);
@@ -636,7 +635,7 @@ constexpr StateSpace<4, 2, 4, double, 4, 4> four_readings() {
 /**
  * The textbook offset-free law (test oracle): the steady-state gain on the absolute [x; d], the
  * target for r under d̂ about the reference point (x*, u*), and u = u_t + u* − K·(x̂ − x_t − x*).
- * OFLQG runs the same filter in deviations from that target instead, carrying the
+ * An LQG with a disturbance model runs the same filter in deviations from that target instead, carrying the
  * reference point's motion between anchors; in exact arithmetic the two are one.
  */
 template<size_t NXK, size_t NU, size_t NY, size_t NW, size_t NV, size_t ND, size_t NZ>
@@ -719,7 +718,7 @@ TEST_SUITE("FixedGainObserver: the anchored law against the textbook form") {
         const design::CustomDisturbance load_model{.Bd = padded<2>(plant.B), .outputs = {0, 1}, .walk = kQd2};
         const auto                      art = design::state_feedback(whole, design::LQRCost{.Q = kQ6, .R = kR2}, design::KalmanNoise{kQn4, kRn4}, load_model);
         REQUIRE(art.success);
-        OFLQG law{art};
+        LQG law{art};
         static_assert(decltype(law.estimator)::NXE == 6 && decltype(law.disturbance_estimate())::rows() == 2);
         auto oracle = textbook_law(art);
 
@@ -760,8 +759,8 @@ TEST_SUITE("FixedGainObserver: the anchored law against the textbook form") {
         plant.G = Matrix<4, 4>::identity();
         const auto art = design::state_feedback(plant, design::LQRCost{.Q = kQ4, .R = kR2}, design::KalmanNoise{kQn4, kRn4}, design::InputDisturbance{.outputs = {0, 1}, .walk = kQd2});
         REQUIRE(art.success);
-        OFLQG law{art};
-        auto  oracle = textbook_law(art);
+        LQG  law{art};
+        auto oracle = textbook_law(art);
 
         Truth<4>      t{plant};
         ColVec<2>     u{};

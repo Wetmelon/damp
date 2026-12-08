@@ -21,7 +21,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -438,14 +437,14 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(z.norm() < 1e-4);
     }
 
-    TEST_CASE("to_ss of an OFLQG with an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
+    TEST_CASE("to_ss of an LQG with a disturbance model and an InputDelay is the runtime's tick at r = 0, d̂ in the gain") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      res = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, InputDelay<2>{kTheta});
         REQUIRE(res.success);
         const auto ctrl = res.to_ss();
         static_assert(damp::remove_cvref_t<decltype(ctrl.A)>::rows() == 5); // [x; v(k−1); v(k−2); d]
         const auto model = delayed_model();
-        OFLQG      law{res};
+        LQG        law{res};
         ColVec     z{0.1, 0.0, 0.0, 0.0};
         ColVec<4>  zc = z;
         ColVec<5>  xc{};
@@ -468,7 +467,7 @@ TEST_SUITE("Delayed laws with a filter") {
 
         // Closed on a plant a period later than the design's: the loop the block makes is the runtime's there too.
         const auto later = discretize(noisy(), kTs, InputDelay<3>{kTheta + kTs}).value();
-        OFLQG      late_law{res};
+        LQG        late_law{res};
         ColVec     w{0.1, 0.0, 0.0, 0.0, 0.0};
         ColVec<5>  wc = w;
         xc = ColVec<5>{};
@@ -487,7 +486,7 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(worst <= 1e-9 * scale);
     }
 
-    TEST_CASE("to_ss of an LQG, an LQGI and an OFLQG on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
+    TEST_CASE("to_ss of an LQG, an LQGI and an LQG with a disturbance model, on a late reading: x̂ on the filter's model, closed around the plant the runtime's loop") {
         //! The filter carries the late readings' delay states after the law's model, and the gain reads
         //! none of them. The block sized the filter by the law's model, and did not compile.
         const OutputDelay<2> late{kLateReading};
@@ -524,16 +523,16 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(within_ulps((*dc)(0, 0), 1.0, 64.0));      // r held
         CHECK(within_ulps((*dc)(0, 1), 0.0, 64.0, 1.0)); // the load rejected
 
-        //! An OFLQG at r = 0: d̂ after the readings' delay states, the target's u_t read past them.
+        //! An LQG with a disturbance model at r = 0: d̂ after the readings' delay states, the target's u_t read past them.
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      of = design::state_feedback(noisy(), kTs, kW, noise, design::InputDisturbance{.walk = 1.0}, late);
         REQUIRE(of.success);
         const auto co = of.to_ss();
         static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
         const auto clo = closed_on<0>(co, plant_late);
-        OFLQG      of_law{of};
+        LQG        of_law{of};
         const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y); });
-        MESSAGE("OFLQG, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
+        MESSAGE("LQG with a disturbance model, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
         CHECK(of_gap.y.within(16.0));
         CHECK(of_gap.u.within(16.0));
         const auto dco = analysis::dcgain(clo);
@@ -552,7 +551,7 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(gap(measured, filtered, [](auto& law) { return law.control(ColVec{0.5}); }, y) <= 1e-9);
         CHECK(y(0) == doctest::Approx(0.5).epsilon(1e-6));
 
-        const auto target = design::steady_state_target(noisy(), kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
+        const auto target = design::detail::steady_state_target(noisy(), kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
         REQUIRE(target.success);
         CHECK(target.target_r(2, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12)); // [x_t; v(k−1); v(k−2); u_t]
         CHECK(target.target_r(3, 0) == doctest::Approx(target.target_r(4, 0)).epsilon(1e-12));
@@ -586,11 +585,11 @@ TEST_SUITE("Delayed laws with a filter") {
         CHECK(f(1) == doctest::Approx(0.3).epsilon(1e-5));
     }
 
-    TEST_CASE("OFLQG with an InputDelay holds r against a constant disturbance, through the delay or on the plant at once") {
+    TEST_CASE("LQG with a disturbance model and an InputDelay holds r against a constant disturbance, through the delay or on the plant at once") {
         const design::KalmanNoise<2, 1> noise{.Q = kNoise.Q, .R = kNoise.R};
         const auto                      model = delayed_model();
         const auto                      run = [&](const auto& res, const ColVec<4>& on_plant, double at_input) {
-            OFLQG     law{res};
+            LQG       law{res};
             ColVec<4> z{};
             for (int k = 0; k < 600; ++k) {
                 law.update(ColVec<1>(model.C * z));
@@ -681,7 +680,7 @@ TEST_CASE("the designs take their features as trailing options, in any order") {
     //! The disturbance and the delay, of the filter, its target and the offset-free law.
     constexpr design::KalmanNoise<2, 1> noise{.Q = Matrix{{1e-3, 0.0}, {0.0, 1e-2}}, .R = 1e-3};
     static_assert(design::kalman(plant(), kTs, noise, design::InputDisturbance{.walk = 1e-2}, late).M == design::kalman(plant(), kTs, noise, late, design::InputDisturbance{.walk = 1e-2}).M);
-    static_assert(design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d == design::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d);
+    static_assert(design::detail::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d == design::detail::steady_state_target(plant(), kTs, design::InputDisturbance{}, late).target_d);
     constexpr auto ab = design::state_feedback(plant(), kTs, lq, noise, design::InputDisturbance{.walk = 1e-2}, late);
     constexpr auto ba = design::state_feedback(plant(), kTs, lq, noise, late, design::InputDisturbance{.walk = 1e-2});
     static_assert(ab.success && ab.K == ba.K && ab.observer.M == ba.observer.M);

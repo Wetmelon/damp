@@ -23,10 +23,10 @@
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/esc.hpp"
 #include "damp/controllers/lead_lag.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/smc.hpp"
@@ -71,10 +71,10 @@ inline constexpr auto           kLqiBare = design::state_feedback(kCart, 0.01, k
 
 constexpr design::KalmanNoise<2, 1>    kNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-4}}};
 constexpr design::DisturbanceLimits<1> kLoad{.lower = {-0.5}, .upper = {0.5}};
-inline constexpr auto                  kOflqgBare = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
-inline constexpr auto                  kOflqgLoad = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
-inline constexpr auto                  kOfmpcBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
-inline constexpr auto                  kOfmpcLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kLqgDistBare = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kLqgDistLoad = design::state_feedback(kCart, 0.01, kWeights, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
+inline constexpr auto                  kMpcDistBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto                  kMpcDistLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
 inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
 inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
@@ -250,28 +250,28 @@ TEST_SUITE("Pay for what you use") {
     }
 
     TEST_CASE_TEMPLATE("a DisturbanceLimits is structure: d̂'s box held and clamped only where the design gives one", T, float, double) {
-        //! OFLQG: the box on d̂ takes RAM on the Law only with a DisturbanceLimits, none on Law, and ::Dense holds one always.
-        static_assert(sizeof(typename Law<kOflqgBare, T>::Tunable) < sizeof(typename Law<kOflqgLoad, T>::Tunable));
-        static_assert(sizeof(Law<kOflqgBare, T>) == sizeof(Law<kOflqgLoad, T>));
-        static_assert(sizeof(typename Law<kOflqgBare, T>::Dense) == sizeof(typename Law<kOflqgLoad, T>::Dense));
-        CHECK(kOflqgLoad.limits.disturbance.upper(0) == 0.5);
-        CHECK(kOflqgBare.limits.disturbance.upper(0) == damp::numeric_limits<double>::max());
-        constexpr T                          max = damp::numeric_limits<T>::max();
-        typename Law<kOflqgBare, T>::Tunable bare;
-        typename Law<kOflqgLoad, T>::Tunable load;
-        auto                                 lim = bare.limits();
+        //! An LQG with a disturbance model: the box on d̂ takes RAM on the Law only with a DisturbanceLimits, none on Law, and ::Dense holds one always.
+        static_assert(sizeof(typename Law<kLqgDistBare, T>::Tunable) < sizeof(typename Law<kLqgDistLoad, T>::Tunable));
+        static_assert(sizeof(Law<kLqgDistBare, T>) == sizeof(Law<kLqgDistLoad, T>));
+        static_assert(sizeof(typename Law<kLqgDistBare, T>::Dense) == sizeof(typename Law<kLqgDistLoad, T>::Dense));
+        CHECK(kLqgDistLoad.limits.disturbance.upper(0) == 0.5);
+        CHECK(kLqgDistBare.limits.disturbance.upper(0) == damp::numeric_limits<double>::max());
+        constexpr T                            max = damp::numeric_limits<T>::max();
+        typename Law<kLqgDistBare, T>::Tunable bare;
+        typename Law<kLqgDistLoad, T>::Tunable load;
+        auto                                   lim = bare.limits();
         CHECK(lim.disturbance.upper(0) == max);
         lim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(bare.set_limits(lim)); // a box the design left out: no clamp to move
         CHECK(bare.limits().disturbance.upper(0) == max);
-        typename Law<kOflqgBare, T>::Dense dense{kOflqgBare.template as<T>()};
+        typename Law<kLqgDistBare, T>::Dense dense{kLqgDistBare.template as<T>()};
         CHECK(dense.set_limits(lim));
         CHECK(load.limits().disturbance.upper(0) == static_cast<T>(0.5));
         CHECK(load.set_limits(lim));
         CHECK(load.limits().disturbance.upper(0) == T{1});
         //! A load past the box: d̂ stops at it on the Law and on Law, and runs past it without one.
-        Law<kOflqgLoad, T>                   constant;
-        typename Law<kOflqgLoad, T>::Tunable held;
+        Law<kLqgDistLoad, T>                   constant;
+        typename Law<kLqgDistLoad, T>::Tunable held;
         CHECK(constant.limits().disturbance.upper(0) == static_cast<T>(0.5));
         ColVec<2, double> x{};
         for (int k = 0; k < 3000; ++k) {
@@ -285,17 +285,17 @@ TEST_SUITE("Pay for what you use") {
         CHECK(constant.disturbance_estimate()(0) <= static_cast<T>(0.5));
         CHECK(held.disturbance_estimate()(0) <= static_cast<T>(0.5));
         CHECK(bare.disturbance_estimate()(0) > static_cast<T>(0.5));
-        //! OFMPC: the same on its Law, its Law (whose QP data stay members) and its ::Dense.
-        static_assert(sizeof(typename Law<kOfmpcBare, T>::Tunable) < sizeof(typename Law<kOfmpcLoad, T>::Tunable));
-        static_assert(sizeof(typename Law<kOfmpcBare, T>::Dense) == sizeof(typename Law<kOfmpcLoad, T>::Dense));
-        CHECK(kOfmpcLoad.limits.disturbance.upper(0) == 0.5);
-        typename Law<kOfmpcBare, T>::Tunable mpc;
-        auto                                 mlim = mpc.limits();
+        //! An MPC with a disturbance model: the same on its Law, its ::Tunable (whose QP data stay members) and its ::Dense.
+        static_assert(sizeof(typename Law<kMpcDistBare, T>::Tunable) < sizeof(typename Law<kMpcDistLoad, T>::Tunable));
+        static_assert(sizeof(typename Law<kMpcDistBare, T>::Dense) == sizeof(typename Law<kMpcDistLoad, T>::Dense));
+        CHECK(kMpcDistLoad.limits.disturbance.upper(0) == 0.5);
+        typename Law<kMpcDistBare, T>::Tunable mpc;
+        auto                                   mlim = mpc.limits();
         mlim.disturbance = {.lower = T{-1}, .upper = T{1}};
         CHECK_FALSE(mpc.set_limits(mlim));
-        typename Law<kOfmpcBare, T>::Dense mpc_dense{kOfmpcBare.template as<T>()};
+        typename Law<kMpcDistBare, T>::Dense mpc_dense{kMpcDistBare.template as<T>()};
         CHECK(mpc_dense.set_limits(mlim));
-        typename Law<kOfmpcLoad, T>::Tunable mpc_load;
+        typename Law<kMpcDistLoad, T>::Tunable mpc_load;
         CHECK(mpc_load.limits().disturbance.upper(0) == static_cast<T>(0.5));
     }
 

@@ -17,8 +17,8 @@
  * |--------------------------|-----------------------------------|-----------------------------------|
  * | SisoController           | `u = step(r, y)`, `back_calculate(u_sat, u_ff)` | PID, ADRC, SMC, lead-lag, PR      |
  * | SisoLaw                  | SisoController + `limits()` (and `set_limits()` but on a `constexpr` design's Law), `track(u, r, y)`, `last_command()`, `valid()` | PID, PR, lead-lag, SMC, STSMC, ADRC, Smith, SwitchedController (tests/test_contract.cpp) |
- * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC (lifecycle) |
- * | FeedbackLaw              | FeedbackRuntime + `control(r)`, `step(r, m)`, `track(u, r, m)` | LQI, LQGI, OFLQG, OFMPC, LQR/LQG/MPC with TrackedOutputs |
+ * | FeedbackRuntime          | `update(m)`, `predict()`, `back_calculate(u)` | LQR, LQI, LQG, LQGI, MPC (lifecycle) |
+ * | FeedbackLaw              | FeedbackRuntime + `control(r)`, `step(r, m)`, `track(u, r, m)` | LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, LQG/MPC with a disturbance model |
  * | StateEstimator           | `x̂ = step(y, u)`, `state()`       | FixedGainObserver (fixed gain), KalmanFilter (recursive), MHE, ESO |
  * | RecursiveEstimator       | `valid()`, `last_status()`, `predict(u)`, `covariance()`, `reset(x0, P0)` | KalmanFilter, ExtendedKalmanFilter, UnscentedKalmanFilter (tests/test_contract.cpp) |
  * | SignalSource             | `u = step()`, `done()`            | Chirp, PRBS, StepTrain, Ramp, MultiSine, SteppedSine, Impulse, Step |
@@ -33,7 +33,7 @@
  * split remains available for multirate use. A SISO law (PID, PR, lead-lag, SMC, ADRC, …) has
  * no split: `step(r, y)` is its whole tick. Sources and experiments say `step`.
  *
- * Every LQ and MPC runtime (LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC) has the same
+ * Every LQ and MPC runtime (LQR, LQI, LQG, LQGI, MPC) has the same
  * verbs. `update(m)` takes the measurement at sample k (the state itself without
  * a filter). `control(…)` takes only the references and returns u_k.
  * `step(…, m)` is predict, then update, then control. The low-latency ISR order
@@ -215,8 +215,9 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
  * @brief An LQ or MPC law that holds outputs at r: control(r), step(r, m), and track(u, r, m) in
  *        place of step while another source drives the plant (u the input applied).
  *
- * LQI, LQGI, OFLQG, OFMPC, and LQR/LQG/MPC with TrackedOutputs. A regulator (LQR/LQG/MPC
- * with no tracked outputs) is FeedbackRuntime only: control(), step(m), track(u, m).
+ * LQI, LQGI, LQR/LQG/MPC with TrackedOutputs, and LQG/MPC with a disturbance model. A regulator
+ * (LQR/LQG/MPC with no tracked outputs or disturbance model) is FeedbackRuntime only: control(),
+ * step(m), track(u, m).
  */
 template<typename C, size_t NU, size_t NR, size_t NM, typename T>
 concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NM, T>& m) {

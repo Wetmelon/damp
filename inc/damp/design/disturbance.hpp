@@ -9,8 +9,8 @@
  * @file disturbance.hpp
  * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
- * A disturbance model is an option recognized by type among design::steady_state_target's
- * options, and the disturbance option of design::observer (and design::kalman), design::mhe, and design::state_feedback and design::mpc with a filter: ND
+ * A disturbance model is the disturbance option of design::observer (and design::kalman),
+ * design::mhe, and design::state_feedback and design::mpc with a filter: ND
  * unmeasured inputs or offsets, constant between kicks, estimated as random-walk states
  * d_{k+1} = d_k + w_d that enter the filter's model through B_d and the readings through C_d. The
  * walk's covariance is the model's own .walk, which a Kalman filter reads.
@@ -20,7 +20,7 @@
  * over the period, so each reading holds d as it was when the reading was taken (held_channel);
  * an InputDisturbance's adds to u, which the model carries there. A MeasuredDisturbance is the other kind, an input the
  * law reads each tick: the option of design::state_feedback, design::mpc, design::observer (and
- * design::kalman), design::mhe and design::steady_state_target, alone or beside a disturbance
+ * design::kalman) and design::mhe, alone or beside a disturbance
  * model, whose d̂ then estimates only
  * what it does not measure.
  */
@@ -95,8 +95,8 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * (a KalmanNoise among design::state_feedback's or design::mpc's options, design::kalman,
  * design::mhe): there a model without one does not compile, and one that is not positive definite
  * (a d that never moves, which no filter learns) is refused with DesignStatus::bad_weights. A
- * placed or given filter (ObserverPoles, ObserverGain) and design::steady_state_target do not read
- * it, and a walk given there is only checked for its size.
+ * placed or given filter (ObserverPoles, ObserverGain) does not read it, and a walk
+ * given there is only checked for its size.
  *
  * @tparam NZ  Outputs held offset-free, listed in @ref outputs (0: every measured output)
  * @tparam NDW The disturbances @ref walk is sized for, one per input (0: no walk given)
@@ -342,8 +342,8 @@ CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> C
  *        plant's state through @c Bd (a load torque, a feed rate, the ambient temperature), read
  *        each tick.
  *
- * The law's target is the steady state under it, steady_state_target's with the same options
- * (target_d per unit [d̂; d]): u = u_t(r, d) − K·(x − x_t(r, d)) on an LQ law and the QP posed
+ * The law's target is the steady state under it, its design's res.target (target_d per unit
+ * [d̂; d]): u = u_t(r, d) − K·(x − x_t(r, d)) on an LQ law and the QP posed
  * about that target on an MPC, which also holds d over its horizon; the runtime takes it each
  * tick, after the reference and its feedforward: control(r, d), control(r, x_ref, u_ref, d),
  * step(r, d, m), step(r, x_ref, u_ref, d, m). A filter (a KalmanNoise, ObserverPoles or an
@@ -412,7 +412,7 @@ struct DisturbanceChannels {
     Matrix<NX, ND, T>  Bd_c{}; ///< Into the continuous plant (Van Loan of the random walk)
 };
 
-/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::bad_weights, as steady_state_target does. */
+/** @brief Whether a disturbance's channels are finite: B_d on the model and on the continuous plant, and C_d. A filter design refuses one that is not with DesignStatus::bad_weights, as the target's design does. */
 template<size_t NX, size_t NXE, size_t NY, size_t ND, typename T>
 [[nodiscard]] constexpr bool finite_channels(const DisturbanceChannels<NX, NXE, NY, ND, T>& ch) {
     const auto finite = [](T v) { return damp::isfinite(v); };

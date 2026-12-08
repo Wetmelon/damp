@@ -17,7 +17,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/disturbance.hpp"
@@ -274,17 +273,17 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(within_ulps(lqg.observer.sys.A, lqg_kalman.observer.sys.A, 64.0)); // the Kalman design's model, to the rounding of two discretizations
         CHECK((lqg.observer.sys.G - lqg_kalman.observer.sys.G).norm() == 0.0);
 
-        //! OFLQG-shaped: the poles are the plant's and the disturbance's.
+        //! An LQG with a disturbance model: the poles are the plant's and the disturbance's.
         static_assert(kPlacedObserver.success);
-        const auto oflqg_kalman = design::state_feedback(
+        const auto lqg_dist_kalman = design::state_feedback(
             kCart, kTs, design::Poles{-8.0, -12.0}, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0}
         );
-        static_assert(same_runtime<decltype(kPlacedObserver), decltype(oflqg_kalman)>);
-        CHECK(within_ulps(kPlacedObserver.observer.sys.A, oflqg_kalman.observer.sys.A, 64.0)); // constant-evaluated, and at run time: to rounding
-        CHECK((kPlacedObserver.observer.sys.G - oflqg_kalman.observer.sys.G).norm() == 0.0);
+        static_assert(same_runtime<decltype(kPlacedObserver), decltype(lqg_dist_kalman)>);
+        CHECK(within_ulps(kPlacedObserver.observer.sys.A, lqg_dist_kalman.observer.sys.A, 64.0)); // constant-evaluated, and at run time: to rounding
+        CHECK((kPlacedObserver.observer.sys.G - lqg_dist_kalman.observer.sys.G).norm() == 0.0);
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
-        CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                // M reaches 250: the placement's rounding
-        CHECK((kPlacedObserver.target.target_d - oflqg_kalman.target.target_d).norm() <= 1e-12); // the target is the model's
+        CHECK(has_spectrum(error_dynamics(kPlacedObserver.observer), zd, 1e-10));                   // M reaches 250: the placement's rounding
+        CHECK((kPlacedObserver.target.target_d - lqg_dist_kalman.target.target_d).norm() <= 1e-12); // the target is the model's
 
         //! A bias on the reading of a discrete plant: z-plane poles. (On the double integrator a bias and
         //! the position are one mode at z = 1, which no filter tells apart.)
@@ -354,7 +353,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(within_ulps(handed.K, placed_kalman.K, 64.0));
     }
 
-    TEST_CASE("ADRC is an OFLQG of the chain of integrators: its ESO is ObserverPoles at −wo, its PD gain not ZOH-placed") {
+    TEST_CASE("ADRC is an LQG with a disturbance model on the chain of integrators: its ESO is ObserverPoles at −wo, its PD gain not ZOH-placed") {
         //! ADRC's observer is the ZOH-discretized ESO in current form, (I − L·C)·Φ, every pole at
         //! e^{−wo·Ts}; ObserverPoles at −wo on the chain with an InputDisturbance (d in u's units, f = b0·d)
         //! are the same filter. Its PD gains are the continuous design's (wc, or wc² and 2·wc), so its
@@ -373,7 +372,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(adrc_res.success);
             const auto sampled = design::state_feedback(chain, Ts, design::Poles{-wc}, design::ObserverPoles{-wo, -wo}, design::InputDisturbance{});
             REQUIRE(sampled.success);
-            static_assert(std::is_same_v<decltype(OFLQG{sampled}), OFLQG<1, 1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1>>>);
+            static_assert(std::is_same_v<decltype(LQG{sampled}), LQG<1, 1, 1, double, FixedGainObserver<2, 1, 1, double, 1>, 1>>);
             //! The filter is the ESO: M on [y; d] is L on [y; f], d = f / b0.
             CHECK(sampled.observer.M(0, 0) == doctest::Approx(adrc_res.L(0)).epsilon(1e-12));
             CHECK(sampled.observer.M(1, 0) * b0 == doctest::Approx(adrc_res.L(1)).epsilon(1e-12));
@@ -387,8 +386,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(equal.success);
             CHECK(equal.K(0, 0) == doctest::Approx(adrc_res.Kp / b0).epsilon(1e-12));
             ADRCController<1, double> adrc{adrc_res};
-            OFLQG                     law{equal};
-            OFLQG                     zoh{sampled};
+            LQG                       law{equal};
+            LQG                       zoh{sampled};
             double                    x = 0.0;
             double                    worst = 0.0;
             double                    apart = 0.0;
@@ -429,8 +428,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
             REQUIRE(equal.success);
             CHECK((equal.K - K_adrc).norm() <= 1e-9 * K_adrc.norm());
             ADRCController<2, double> adrc{adrc_res};
-            OFLQG                     law{equal};
-            OFLQG                     zoh{sampled};
+            LQG                       law{equal};
+            LQG                       zoh{sampled};
             ColVec<2>                 x{};
             double                    worst = 0.0;
             double                    apart = 0.0;
@@ -467,7 +466,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         constexpr auto lq_of = design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         static_assert(same_type<decltype(kPlacedDiscrete), decltype(lq)>);
         static_assert(same_runtime<decltype(kPlacedObserver), decltype(lq_of)>);
-        static_assert(std::is_same_v<Law<kPlacedObserver, float>::Dense, decltype(OFLQG{lq_of.as<float>()})>);
+        static_assert(std::is_same_v<Law<kPlacedObserver, float>::Dense, decltype(LQG{lq_of.as<float>()})>);
     }
 
     TEST_CASE("design::mpc takes ObserverPoles as state_feedback does: the same placed filter, the same runtime") {
@@ -478,13 +477,13 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         const auto lq_placed = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0});
         CHECK((regulator.observer.M - lq_placed.observer.M).norm() <= 1e-12 * lq_placed.observer.M.norm());
 
-        //! Offset-free: the filter on [x; d] at the plant's and the disturbance's poles, the OFLQG's. M
+        //! Offset-free: the filter on [x; d] at the plant's and the disturbance's poles, the LQG's with a disturbance model. M
         //! reaches 250, so the placement's rounding is relative to its conditioning, not to eps.
         const auto of = design::mpc<50, 10>(kCart, kTs, w, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::DareCost{});
         REQUIRE(of.success);
-        const auto oflqg = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
-        CHECK((of.observer.M - oflqg.observer.M).norm() <= 1e-10 * oflqg.observer.M.norm());
-        CHECK((of.observer.L - oflqg.observer.L).norm() <= 1e-10 * oflqg.observer.L.norm());
+        const auto lqg_dist = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
+        CHECK((of.observer.M - lqg_dist.observer.M).norm() <= 1e-10 * lqg_dist.observer.M.norm());
+        CHECK((of.observer.L - lqg_dist.observer.L).norm() <= 1e-10 * lqg_dist.observer.L.norm());
         CHECK(has_spectrum(error_dynamics(of.observer), to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs), 1e-10));
         //! A filter of the Kalman design's shape, so the same runtime.
         const auto of_kalman = design::mpc<50, 10>(
@@ -493,7 +492,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         static_assert(same_mpc_runtime<decltype(of), decltype(of_kalman)>);
 
         //! In closed loop it holds r under a load at the input it is not told of, and estimates the load.
-        OFMPC            law{of};
+        MPC              law{of};
         ColVec           x{0.0, 0.0};
         constexpr double load = 0.5;
         for (size_t k = 0; k < 3000; ++k) { // 30 s: the move weight makes the loop slow

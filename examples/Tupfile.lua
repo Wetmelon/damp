@@ -34,7 +34,7 @@ local product_dirs = {
     'control/lpf',
     'control/workflow_end_to_end',
     'control/adrc',
-    'control/heater_ofmpc',
+    'control/heater_mpc',
     'control/heater_lqg',
     'estimation/eskf',
     'estimation/ins_navigator',
@@ -98,9 +98,9 @@ local plot_outputs = {
     heater_lqg_sil = {
         'plots/control/heater_lqg.html',
     },
-    heater_ofmpc_sil = {
-        'plots/control/heater_ofmpc.html',
-        'plots/control/heater_ofmpc_preview.html',
+    heater_mpc_sil = {
+        'plots/control/heater_mpc.html',
+        'plots/control/heater_mpc_preview.html',
     },
     pendulum_sil = {
         'plots/control/pendulum_upright.html',

@@ -99,7 +99,7 @@ What the gain does not depend on is an option, not part of the cost.
 
 ### The reference and the target
 
-- Both families hold r through one target, `steady_state_target`'s.
+- Both families hold r through one target, the design's `res.target`.
 - The target holds the outputs a disturbance model's `.outputs` lists.
 - Without a disturbance model, it holds the outputs a `TrackedOutputs` lists, and every output when the one given lists none.
 - A target holds at most one output per input.
@@ -109,20 +109,18 @@ What the gain does not depend on is an option, not part of the cost.
 
 ### Which law the options pick
 
-`state_feedback`'s runtime is `StateFeedback`. Five names name what the options produce, each an alias of it that refuses another kind's design:
+`state_feedback`'s runtime is `StateFeedback`. Four names name what the options produce, each an alias of it that refuses another kind's design:
 
 | Name | Options |
 | --- | --- |
 | `LQR` | None of the below |
 | `LQI` | An `IntegralAction` |
-| `LQG` | A filter: a `KalmanNoise`, `ObserverPoles` (the filter placed) or an `ObserverGain` (its gain given) |
+| `LQG` | A filter: a `KalmanNoise`, `ObserverPoles` (the filter placed) or an `ObserverGain` (its gain given), with or without a disturbance model |
 | `LQGI` | A filter and an `IntegralAction` |
-| `OFLQG` | A filter and a disturbance model |
 
 - Each takes `LQRCost`, `Poles` or `Gain` as its spec, with the same result and runtime.
 - `mpc` runs as one runtime, `MPC`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles` or `ObserverGain`).
-- `OFMPC` names the offset-free MPC, with a noise and a disturbance model.
-  - It is an alias: `OFMPC law{res}` refuses a design without a disturbance.
+- With a filter and a disturbance model, an LQG or an MPC estimates d and holds r without offset: the same name, and no alias of its own ([#271](https://github.com/Wetmelon/damp/issues/271)).
 - A `MeasuredDisturbance` adds to any of them.
   - An LQI or an LQGI then takes at most one integrator per input.
   - The target is the steady state under d.
@@ -173,7 +171,7 @@ What the gain does not depend on is an option, not part of the cost.
   - A late reading is an `OutputDelay<N>{θ}`, the same way.
   - A `ColVec` of seconds gives one delay per channel.
 - A delay is a model of the plant, never a parameter of a law's tick.
-- `state_feedback` (every LQ law), `observer` (every filter), `mhe`, `steady_state_target` and `mpc` take the continuous plant and the delay as a trailing option, `fn(plant, Ts, config, …, InputDelay<N>{θ})`.
+- `state_feedback` (every LQ law), `observer` (every filter), `mhe` and `mpc` take the continuous plant and the delay as a trailing option, `fn(plant, Ts, config, …, InputDelay<N>{θ})`.
   - They design on that model, with the cost and the noise discretized exactly.
   - A filter's gain comes from a noise, from error poles, or is given; `kalman` is its name for a noise.
 - A measured-state law holds the delay states, and its `update` takes the plant state.
@@ -234,7 +232,7 @@ What the gain does not depend on is an option, not part of the cost.
   - `InputLimits` and `InputRateLimits`.
   - An `IntegralAction`'s and an `AntiWindup`'s `.limits`.
   - A `DemandLimit`.
-  - `DisturbanceLimits` on an OFLQG's, an OFMPC's or a DOB's d̂.
+  - `DisturbanceLimits` on the d̂ of an LQG or MPC with a disturbance model, or a DOB's.
   - An ESC's `OperatingPointLimits` ([#228](https://github.com/Wetmelon/damp/issues/228)).
 
 ### Reading and setting them

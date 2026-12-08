@@ -5,9 +5,9 @@
 
 /**
  * @file heater_lqg_controller.hpp
- * @brief Heater with dead time — offset-free LQG, the dead time in one sample: the fewest lines that design and step it
+ * @brief Heater with dead time — LQG with a disturbance model, the dead time in one sample: the fewest lines that design and step it
  *
- * The same hotend as heater_ofmpc/ (40 W cartridge, thermistor 5 s away, 5 s period) under the
+ * The same hotend as heater_mpc/ (40 W cartridge, thermistor 5 s away, 5 s period) under the
  * law the MPC reduces to while no limit binds: LQR on the block temperature, the
  * disturbance-augmented Kalman filter, a steady-state target from the estimated heat loss. The
  * design takes the continuous block, the dead time and the 0 … Pmax limit as options: the law
@@ -32,7 +32,7 @@ inline constexpr double kTs = 5.0;       // [s] control period: the dead time, s
 inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};
 
 /**
- * @brief The offset-free LQG on the block, the dead time and the limit options of the design
+ * @brief The LQG with a disturbance model on the block, the dead time and the limit options of the design
  *
  * Continuous plant + kTs: the dead time is one delay state, the power sent last period, which
  * the filter carries; the cost and the noise are per second, integrated exactly over the period.

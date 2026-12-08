@@ -18,7 +18,6 @@
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/disturbance.hpp"
@@ -223,7 +222,7 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         CHECK(widest_gap(af, bf, kCartD.as<float>(), ColVec{0.0f, 0.0f}, kTrackState, 600) <= 64.0);
     }
 
-    TEST_CASE("with a filter: the gain given, the filter designed from the options: LQG, LQGI and OFLQG") {
+    TEST_CASE("with a filter: the gain given, the filter designed from the options: LQG, LQGI and LQG with a disturbance model") {
         //! LQG holding the position at r through the target.
         const auto lqg = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kLimits);
         const auto given = design::state_feedback(kCart, kTs, design::Gain{.K = lqg.K}, kNoise, design::TrackedOutputs{{0}}, kLimits);
@@ -251,15 +250,15 @@ TEST_SUITE("State feedback given: Gain{.K}") {
         LQGI bi_f{given_i.as<float>()};
         CHECK(widest_gap(ai_f, bi_f, kCartD.as<float>(), ColVec{0.0f, 0.0f}, kTrackReading, 600) <= 64.0);
 
-        //! OFLQG: K on x alone, the disturbance's states none; the target cancels d̂.
+        //! LQG with a disturbance model: K on x alone, the disturbance's states none; the target cancels d̂.
         const design::KalmanNoise of_noise{.Q = Matrix<2, 2>::identity(), .R = 0.01};
-        const auto                oflqg = design::state_feedback(kCart, kTs, kWeights, of_noise, design::InputDisturbance{.walk = 1.0});
-        const auto                given_of = design::state_feedback(kCart, kTs, design::Gain{.K = oflqg.K}, of_noise, design::InputDisturbance{.walk = 1.0});
+        const auto                lqg_dist = design::state_feedback(kCart, kTs, kWeights, of_noise, design::InputDisturbance{.walk = 1.0});
+        const auto                given_of = design::state_feedback(kCart, kTs, design::Gain{.K = lqg_dist.K}, of_noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(given_of.success);
-        static_assert(same_type<decltype(given_of), decltype(oflqg)>);
+        static_assert(same_type<decltype(given_of), decltype(lqg_dist)>);
         static_assert(decltype(given_of.K)::cols() == 2);
-        OFLQG ao{oflqg};
-        OFLQG bo{given_of};
+        LQG ao{lqg_dist};
+        LQG bo{given_of};
         CHECK(widest_gap(ao, bo, kCartD, ColVec{0.0, 0.0}, kTrackReading, 600) <= 64.0);
     }
 

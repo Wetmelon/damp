@@ -3,8 +3,8 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// StateFeedback, the one runtime of the LQ designs: it deduces from any of them, LQR, LQI, LQG, LQGI
-// and OFLQG are the same type for their own kind and refuse another's, Law<kRes, T> names it, each
+// StateFeedback, the one runtime of the LQ designs: it deduces from any of them, LQR, LQI, LQG and
+// LQGI are the same type for their own kind and refuse another's, Law<kRes, T> names it, each
 // law is the type it was as one of five structs, and its Law holds only what its options keep.
 
 #include <algorithm>
@@ -20,7 +20,6 @@
 #include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_runtime.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
@@ -88,12 +87,12 @@ inline constexpr auto kLqgiDelayed = design::state_feedback(plant(), kTs, kW, kN
 inline constexpr auto kLqgiMeasured = design::state_feedback(plant(), kTs, kW, kNoise, kInt, design::MeasuredDisturbance{kLoad});
 inline constexpr auto kLqgiRate = design::state_feedback(plant(), kTs, kW, kNoise, kInt, kRate);
 inline constexpr auto kLqgiFaded = design::state_feedback(plant(), kTs, kW, kNoise, kInt, kFade);
-inline constexpr auto kOflqg = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0});
-inline constexpr auto kOflqgDelayed = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
-inline constexpr auto kOflqgLate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, OutputDelay{kTs});
-inline constexpr auto kOflqgMeasured = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, design::MeasuredDisturbance{kLoad});
-inline constexpr auto kOflqgRate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
-inline constexpr auto kOflqgFaded = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kFade);
+inline constexpr auto kLqgDist = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0});
+inline constexpr auto kLqgDistDelayed = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
+inline constexpr auto kLqgDistLate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, OutputDelay{kTs});
+inline constexpr auto kLqgDistMeasured = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, design::MeasuredDisturbance{kLoad});
+inline constexpr auto kLqgDistRate = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kRate);
+inline constexpr auto kLqgDistFaded = design::state_feedback(plant(), kTs, kW, kNoise, design::InputDisturbance{.walk = 1.0}, kFade);
 
 template<const auto& kRes>
 using Res = damp::remove_cvref_t<decltype(kRes)>;
@@ -127,33 +126,28 @@ template<typename R>
 concept lqg_takes = requires { LQG{std::declval<const R&>()}; } && runs<decltype(LQG{std::declval<const R&>()})>;
 template<typename R>
 concept lqgi_takes = requires { LQGI{std::declval<const R&>()}; } && runs<decltype(LQGI{std::declval<const R&>()})>;
-template<typename R>
-concept oflqg_takes = requires { OFLQG{std::declval<const R&>()}; } && runs<decltype(OFLQG{std::declval<const R&>()})>;
 
 constexpr int kLQR = 0;
 constexpr int kLQI = 1;
 constexpr int kLQG = 2;
 constexpr int kLQGI = 3;
-constexpr int kOFLQG = 4;
 
-/// Exactly one of the five names takes @p R, the one @p kind names, and StateFeedback takes it.
+/// Exactly one of the four names takes @p R, the one @p kind names, and StateFeedback takes it.
 template<typename R>
 constexpr bool only(int kind) {
-    const bool takes[] = {lqr_takes<R>, lqi_takes<R>, lqg_takes<R>, lqgi_takes<R>, oflqg_takes<R>};
+    const bool takes[] = {lqr_takes<R>, lqi_takes<R>, lqg_takes<R>, lqgi_takes<R>};
     bool       ok = feedback_takes<R>;
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < 4; ++k) {
         ok = ok && (takes[k] == (k == kind));
     }
     return ok;
 }
 
-// An alias named with another kind's filter, or LQI and LQGI with no integrators, does not form.
+// An alias named without a filter, or LQI and LQGI with no integrators, does not form.
 template<typename Est>
 concept forms_lqg = requires { typename LQG<2, 1, 1, double, Est>; };
 template<typename Est>
 concept forms_lqgi = requires { typename LQGI<2, 1, 1, 1, double, Est>; };
-template<typename Est>
-concept forms_oflqg = requires { typename OFLQG<2, 1, 1, 1, double, Est>; };
 template<size_t NI>
 concept forms_lqi = requires { typename LQI<2, 1, NI, double, 1>; };
 template<size_t NI>
@@ -330,12 +324,12 @@ static_assert(std::is_same_v<decltype(StateFeedback{kLqgiDelayed}), decltype(LQG
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiMeasured}), decltype(LQGI{kLqgiMeasured})> && std::is_same_v<decltype(LQGI{kLqgiMeasured}), LQGI<2, 1, 1, 1, double, MeasuredFilter, Held, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiRate}), decltype(LQGI{kLqgiRate})> && std::is_same_v<decltype(LQGI{kLqgiRate}), LQGI<2, 1, 1, 1, double, PlantFilter, Held, 0, 0, 1>>);
 static_assert(std::is_same_v<decltype(StateFeedback{kLqgiFaded}), decltype(LQGI{kLqgiFaded})> && std::is_same_v<decltype(LQGI{kLqgiFaded}), LQGI<2, 1, 1, 1, double, PlantFilter, Held, 0, 0, 0, true>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqg}), decltype(OFLQG{kOflqg})> && std::is_same_v<decltype(OFLQG{kOflqg}), OFLQG<2, 1, 1, 1, double, LoadFilter>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqgDelayed}), decltype(OFLQG{kOflqgDelayed})> && std::is_same_v<decltype(OFLQG{kOflqgDelayed}), OFLQG<2, 1, 1, 1, double, LoadDelay, Held, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqgLate}), decltype(OFLQG{kOflqgLate})> && std::is_same_v<decltype(OFLQG{kOflqgLate}), OFLQG<2, 1, 1, 1, double, LoadDelay>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqgMeasured}), decltype(OFLQG{kOflqgMeasured})> && std::is_same_v<decltype(OFLQG{kOflqgMeasured}), OFLQG<2, 1, 1, 1, double, LoadMeasured, Held, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqgRate}), decltype(OFLQG{kOflqgRate})> && std::is_same_v<decltype(OFLQG{kOflqgRate}), OFLQG<2, 1, 1, 1, double, LoadFilter, Held, 0, 0, 1>>);
-static_assert(std::is_same_v<decltype(StateFeedback{kOflqgFaded}), decltype(OFLQG{kOflqgFaded})> && std::is_same_v<decltype(OFLQG{kOflqgFaded}), OFLQG<2, 1, 1, 1, double, LoadFilter, Held, 0, 0, 0, true>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDist}), decltype(LQG{kLqgDist})> && std::is_same_v<decltype(LQG{kLqgDist}), LQG<2, 1, 1, double, LoadFilter, 1>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistDelayed}), decltype(LQG{kLqgDistDelayed})> && std::is_same_v<decltype(LQG{kLqgDistDelayed}), LQG<2, 1, 1, double, LoadDelay, 1, Held, 1>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistLate}), decltype(LQG{kLqgDistLate})> && std::is_same_v<decltype(LQG{kLqgDistLate}), LQG<2, 1, 1, double, LoadDelay, 1>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistMeasured}), decltype(LQG{kLqgDistMeasured})> && std::is_same_v<decltype(LQG{kLqgDistMeasured}), LQG<2, 1, 1, double, LoadMeasured, 1, Held, 0, 1>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistRate}), decltype(LQG{kLqgDistRate})> && std::is_same_v<decltype(LQG{kLqgDistRate}), LQG<2, 1, 1, double, LoadFilter, 1, Held, 0, 0, 1>>);
+static_assert(std::is_same_v<decltype(StateFeedback{kLqgDistFaded}), decltype(LQG{kLqgDistFaded})> && std::is_same_v<decltype(LQG{kLqgDistFaded}), LQG<2, 1, 1, double, LoadFilter, 1, Held, 0, 0, 0, true>>);
 
 // The scalar is the result's, and a gain K of its own is an LQR on the measured state.
 static_assert(std::is_same_v<decltype(StateFeedback{kLqr.as<float>()}), LQR<2, 1, float>>);
@@ -351,15 +345,14 @@ static_assert(only<Res<kLqi>>(kLQI) && only<Res<kLqiDelayed>>(kLQI) && only<Res<
 static_assert(only<Res<kLqg>>(kLQG) && only<Res<kLqgTrack>>(kLQG) && only<Res<kLqgDelayed>>(kLQG) && only<Res<kLqgLate>>(kLQG));
 static_assert(only<Res<kLqgMeasured>>(kLQG) && only<Res<kLqgRate>>(kLQG) && only<Res<kLqgFaded>>(kLQG) && only<Res<kLqgPlaced>>(kLQG));
 static_assert(only<Res<kLqgi>>(kLQGI) && only<Res<kLqgiDelayed>>(kLQGI) && only<Res<kLqgiMeasured>>(kLQGI) && only<Res<kLqgiRate>>(kLQGI) && only<Res<kLqgiFaded>>(kLQGI));
-static_assert(only<Res<kOflqg>>(kOFLQG) && only<Res<kOflqgDelayed>>(kOFLQG) && only<Res<kOflqgLate>>(kOFLQG));
-static_assert(only<Res<kOflqgMeasured>>(kOFLQG) && only<Res<kOflqgRate>>(kOFLQG) && only<Res<kOflqgFaded>>(kOFLQG));
+static_assert(only<Res<kLqgDist>>(kLQG) && only<Res<kLqgDistDelayed>>(kLQG) && only<Res<kLqgDistLate>>(kLQG));
+static_assert(only<Res<kLqgDistMeasured>>(kLQG) && only<Res<kLqgDistRate>>(kLQG) && only<Res<kLqgDistFaded>>(kLQG));
 static_assert(only<Matrix<1, 2>>(kLQR));                                                        // a gain K of its own
 static_assert(!feedback_takes<design::LQRResult<2, 1>> && !lqr_takes<design::LQRResult<2, 1>>); // the bare gain runs on no runtime
 
-// Named with its arguments, an alias does not form for another kind's filter, or without integrators.
-static_assert(forms_lqg<PlantFilter> && forms_lqg<DelayFilter> && !forms_lqg<NoEstimator> && !forms_lqg<LoadFilter>);
-static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator> && !forms_lqgi<LoadFilter>);
-static_assert(forms_oflqg<LoadFilter> && !forms_oflqg<PlantFilter> && !forms_oflqg<NoEstimator>);
+// Named with its arguments, an alias does not form without its filter, or without integrators.
+static_assert(forms_lqg<PlantFilter> && forms_lqg<DelayFilter> && forms_lqg<LoadFilter> && !forms_lqg<NoEstimator>);
+static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator>);
 static_assert(forms_lqi<1> && !forms_lqi<0> && forms_lqgi_with<1> && !forms_lqgi_with<0>);
 
 // Law<kRes, T> runs the same type: its ::Dense is the deduced law, each kind's name.
@@ -375,8 +368,8 @@ static_assert(std::is_same_v<Law<kLqgLate, double>::Dense, decltype(LQG{kLqgLate
 static_assert(std::is_same_v<Law<kLqgPlaced, double>::Dense, decltype(LQG{kLqgPlaced})>);
 static_assert(std::is_same_v<Law<kLqgi, double>::Dense, decltype(LQGI{kLqgi})>);
 static_assert(std::is_same_v<Law<kLqgiMeasured, double>::Dense, decltype(LQGI{kLqgiMeasured})>);
-static_assert(std::is_same_v<Law<kOflqg, double>::Dense, decltype(OFLQG{kOflqg})>);
-static_assert(std::is_same_v<Law<kOflqgDelayed, double>::Dense, decltype(OFLQG{kOflqgDelayed})>);
+static_assert(std::is_same_v<Law<kLqgDist, double>::Dense, decltype(LQG{kLqgDist})>);
+static_assert(std::is_same_v<Law<kLqgDistDelayed, double>::Dense, decltype(LQG{kLqgDistDelayed})>);
 static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::MaskedGains<kLqr, float>>, Law<kLqr, float>::Tunable>); // on the design's nonzeros, as members
 static_assert(std::is_base_of_v<StateFeedback<2, 1, float, 0, 2, NoEstimator, 0, detail::ConstantGains<kLqr, float>>, Law<kLqr, float>>);        // on the design's constants
 
@@ -423,8 +416,8 @@ using Lqg = decltype(LQG{kLqg});
 using LqgTrack = decltype(LQG{kLqgTrack});
 using LqgMeasured = decltype(LQG{kLqgMeasured});
 using Lqgi = decltype(LQGI{kLqgi});
-using Oflqg = decltype(OFLQG{kOflqg});
-using OflqgMeasured = decltype(OFLQG{kOflqgMeasured});
+using LqgDist = decltype(LQG{kLqgDist});
+using LqgDistMeasured = decltype(LQG{kLqgDistMeasured});
 
 static_assert(!has_state_estimate<Lqr> && !has_applied<Lqr> && !has_integrators<Lqr> && !has_target<Lqr> && !has_estimator<Lqr> && !has_tracking_time<Lqr>);
 static_assert(has_target<LqrTrack> && has_target<LqrMeasured> && !has_integrators<LqrTrack> && !has_applied<LqrTrack>);
@@ -432,8 +425,8 @@ static_assert(has_applied<LqrDelayed> && !has_last_command<LqrDelayed> && !has_s
 static_assert(has_integrators<Lqi> && has_tracking_time<Lqi> && has_applied<Lqi> && !has_last_command<Lqi> && !has_state_estimate<Lqi> && !has_target<Lqi> && has_target<LqiMeasured>);
 static_assert(has_state_estimate<Lqg> && has_estimator<Lqg> && !has_disturbance_estimate<Lqg> && !has_integrators<Lqg> && !has_target<Lqg> && has_target<LqgTrack>);
 static_assert(has_state_estimate<Lqgi> && has_integrators<Lqgi> && !has_disturbance_estimate<Lqgi> && !has_target<Lqgi>);
-static_assert(has_state_estimate<Oflqg> && has_disturbance_estimate<Oflqg> && has_target<Oflqg> && !has_integrators<Oflqg> && !has_tracking_time<Oflqg>);
-static_assert(limits_sized<Lqr, 0, 0, 0> && limits_sized<LqrRate, 0, 0, 1> && limits_sized<Lqi, 1, 0, 0> && limits_sized<Lqgi, 1, 0, 0> && limits_sized<Oflqg, 0, 1, 0>);
+static_assert(has_state_estimate<LqgDist> && has_disturbance_estimate<LqgDist> && has_target<LqgDist> && !has_integrators<LqgDist> && !has_tracking_time<LqgDist>);
+static_assert(limits_sized<Lqr, 0, 0, 0> && limits_sized<LqrRate, 0, 0, 1> && limits_sized<Lqi, 1, 0, 0> && limits_sized<Lqgi, 1, 0, 0> && limits_sized<LqgDist, 0, 1, 0>);
 
 // The tick each law takes: no r on a regulator, d on a measured disturbance's, and a track beside each step.
 static_assert(controls_with<Lqr> && steps_with<Lqr, X2> && tracks_with<Lqr, V1, X2> && !controls_with<Lqr, V1>);
@@ -442,7 +435,7 @@ static_assert(controls_with<LqrMeasured, X2, V1, V1> && steps_with<LqrMeasured, 
 static_assert(controls_with<Lqi, V1> && steps_with<Lqi, V1, X2> && tracks_with<Lqi, V1, V1, X2> && !controls_with<Lqi>);
 static_assert(controls_with<LqiMeasured, V1, V1> && steps_with<LqiMeasured, V1, V1, X2> && tracks_with<LqiMeasured, V1, V1, V1, X2> && !controls_with<LqiMeasured, V1>);
 static_assert(controls_with<LqgMeasured, V1> && steps_with<LqgMeasured, V1, V1> && !steps_with<LqgMeasured, V1, X2>);
-static_assert(controls_with<OflqgMeasured, V1, V1> && controls_with<OflqgMeasured, V1, X2, V1, V1> && !controls_with<OflqgMeasured, V1>);
+static_assert(controls_with<LqgDistMeasured, V1, V1> && controls_with<LqgDistMeasured, V1, X2, V1, V1> && !controls_with<LqgDistMeasured, V1>);
 
 TEST_SUITE("StateFeedback") {
     TEST_CASE("each LQ law's Law holds its kind's and what its option keeps, and no more than its ::Tunable") {
@@ -478,12 +471,12 @@ TEST_SUITE("StateFeedback") {
         sizes_are<kLqgiMeasured, kLqgi, 1>();
         sizes_are<kLqgiRate, kLqgi, 1>();
         sizes_are<kLqgiFaded, kLqgi, 1>();
-        sizes_are<kOflqg>();
-        sizes_are<kOflqgDelayed, kOflqg, 3>();
-        sizes_are<kOflqgLate, kOflqg, 3>();
-        sizes_are<kOflqgMeasured, kOflqg, 2>();
-        sizes_are<kOflqgRate, kOflqg, 1>();
-        sizes_are<kOflqgFaded, kOflqg, 1>();
+        sizes_are<kLqgDist>();
+        sizes_are<kLqgDistDelayed, kLqgDist, 3>();
+        sizes_are<kLqgDistLate, kLqgDist, 3>();
+        sizes_are<kLqgDistMeasured, kLqgDist, 2>();
+        sizes_are<kLqgDistRate, kLqgDist, 1>();
+        sizes_are<kLqgDistFaded, kLqgDist, 1>();
     }
 
     TEST_CASE("StateFeedback law{res} of each kind sends the commands of its Law on constants, through step, track and the ISR's order") {
@@ -513,12 +506,12 @@ TEST_SUITE("StateFeedback") {
         same_commands<kLqgiMeasured>();
         same_commands<kLqgiRate>();
         same_commands<kLqgiFaded>();
-        same_commands<kOflqg>();
-        same_commands<kOflqgDelayed>();
-        same_commands<kOflqgLate>();
-        same_commands<kOflqgMeasured>();
-        same_commands<kOflqgRate>();
-        same_commands<kOflqgFaded>();
+        same_commands<kLqgDist>();
+        same_commands<kLqgDistDelayed>();
+        same_commands<kLqgDistLate>();
+        same_commands<kLqgDistMeasured>();
+        same_commands<kLqgDistRate>();
+        same_commands<kLqgDistFaded>();
     }
 
     TEST_CASE("a design at init deploys as its ::Dense, a StateFeedback, which takes a redesign of the same kind") {

@@ -96,7 +96,6 @@
 #include "damp/controllers/lqi.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lqr.hpp"                    // IWYU pragma: export
 #include "damp/controllers/mpc.hpp"                    // IWYU pragma: export
-#include "damp/controllers/oflqg.hpp"                  // IWYU pragma: export
 #include "damp/controllers/pid.hpp"                    // IWYU pragma: export
 #include "damp/controllers/pr.hpp"                     // IWYU pragma: export
 #include "damp/controllers/repetitive.hpp"             // IWYU pragma: export

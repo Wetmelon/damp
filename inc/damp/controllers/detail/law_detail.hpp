@@ -330,7 +330,7 @@ template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, ty
  *        and r at the point, @p map·y_op, which makes target_d·d + target_r·r + offset absolute with r
  *        in y's units. The point on the target's model (filter_point, @p NID input delay states per
  *        input) less @p target_r·map·y_op, @p map the outputs r holds (none: the point itself).
- *        design::steady_state_target's and design::state_feedback's, and set_operating_point's at
+ *        design::detail::steady_state_target's and design::state_feedback's, and set_operating_point's at
  *        run time.
  */
 template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>

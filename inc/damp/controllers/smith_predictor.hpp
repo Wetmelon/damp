@@ -32,7 +32,7 @@
  * output, and @f$b_{\mathrm{stale}} = 0@f$ for a delay of whole samples.
  *
  * It is the dead-time compensator for a single loop whose delay spans many samples. The
- * state-space laws (LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC) take an input delay of N samples in the
+ * state-space laws (LQR, LQI, LQG, LQGI, MPC) take an input delay of N samples in the
  * model `discretize(sys, Ts, InputDelay<N>{θ})` returns, one state per delay state. The classic Smith structure is
  * not internally stable for an open-loop unstable plant: the model path ŷ − ŷ_d runs open
  * loop, so the plant's unstable pole stays in the map from a load disturbance to the output.
@@ -228,7 +228,7 @@ template<size_t N, typename T>
  * structure is not internally stable for an open-loop unstable plant: the model path runs open
  * loop, so the plant's unstable pole stays in the map from a load disturbance to the output. The
  * design deploys as `Law<kRes, T>`, or as a SmithPredictor built from the result, its primary the
- * result's PID or another SISO law. The state-space laws (LQR, LQI, LQG, LQGI, OFLQG, MPC, OFMPC)
+ * result's PID or another SISO law. The state-space laws (LQR, LQI, LQG, LQGI, MPC)
  * take an input delay in their model instead, one state per delay state.
  *
  * The model is the delay-free plant K/(τs + 1), `FOPDT{.K, .tau}` with L = 0: the dead time is the
