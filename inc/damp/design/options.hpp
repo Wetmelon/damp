@@ -120,9 +120,17 @@ concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } &
 
 namespace detail {
 
+/** @brief @p O stands for its kind left out (NoDisturbance, `static constexpr bool leaves_out_kind = true;`): no check counts it as given. */
+template<typename O>
+inline constexpr bool leaves_out_kind = requires { requires damp::remove_cvref_t<O>::leaves_out_kind; };
+
 /** @brief How many of @p Opts are of the kind @p Kind. */
 template<typename Kind, typename... Opts>
 inline constexpr size_t option_count = (size_t{0} + ... + (OptionOf<Opts, Kind> ? size_t{1} : size_t{0}));
+
+/** @brief How many of @p Opts give an option of the kind @p Kind: those of it but one that stands for it left out (leaves_out_kind), which no group or filter check counts. */
+template<typename Kind, typename... Opts>
+inline constexpr size_t given_count = (size_t{0} + ... + ((OptionOf<Opts, Kind> && !leaves_out_kind<Opts>) ? size_t{1} : size_t{0}));
 
 /** @brief A type carried as a value, so that a fold over a call's options can pick one (option_t). */
 template<typename Kind, typename T>
@@ -294,7 +302,7 @@ inline constexpr bool filter_kind = damp::is_same_v<Kind, kind::KalmanNoise> || 
  */
 template<typename A, typename B, typename... Opts>
 consteval void refuse_together() {
-    constexpr bool kApart = option_count<A, Opts...> == 0 || option_count<B, Opts...> == 0;
+    constexpr bool kApart = given_count<A, Opts...> == 0 || given_count<B, Opts...> == 0;
     if constexpr (kinds_are<A, B, kind::IntegralAction, kind::Disturbance>) {
         static_assert(kApart, "Integral action and a disturbance model are two offset-free choices: give an IntegralAction or a disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance), not both.");
     } else if constexpr (kinds_are<A, B, kind::IntegralAction, kind::TrackedOutputs>) {
@@ -317,7 +325,7 @@ template<typename... Opts>
 struct GivenOptions {
     /** @brief An option of the kind @p Kind is given. */
     template<typename Kind>
-    static constexpr bool has = option_count<Kind, Opts...> > 0;
+    static constexpr bool has = given_count<Kind, Opts...> > 0;
 
     /** @brief Refuses the kind @p Kind, given, beside the first of @p Next, @p Rest that is. */
     template<typename Kind, typename Next, typename... Rest>
@@ -393,7 +401,7 @@ struct set_entry<one_of<Kinds...>> {
 
     /** @brief One of its kinds is given at most. */
     template<typename... Opts>
-    static constexpr bool apart = (size_t{0} + ... + ((option_count<Kinds, Opts...> > 0) ? size_t{1} : size_t{0})) <= 1;
+    static constexpr bool apart = (size_t{0} + ... + ((given_count<Kinds, Opts...> > 0) ? size_t{1} : size_t{0})) <= 1;
 
     /** @brief The kinds @p A and @p B, two of its kinds, exclude each other. */
     template<typename A, typename B>

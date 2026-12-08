@@ -43,7 +43,8 @@ namespace design {
  * @brief No disturbance model (the default): the plain filter on x.
  */
 struct NoDisturbance {
-    using option_kind = kind::Disturbance; ///< Its kind of design option
+    using option_kind = kind::Disturbance;               ///< Its kind of design option
+    static constexpr bool leaves_out_kind = true;        ///< Given, it is the default: no disturbance model, beside a TrackedOutputs or without a filter
 };
 
 namespace detail {
