@@ -85,7 +85,7 @@ namespace damp {
  * The runtime's header defines it for the results that runtime is built from, each with the three
  * spellings and what set_gains retunes on ::Tunable:
  * - StateFeedback, the LQ runtime (controllers/state_feedback_runtime.hpp, which lqr.hpp, lqi.hpp,
- *   lqg.hpp, lqgi.hpp and oflqg.hpp include): K, the integrated outputs, the target's maps and
+ *   lqg.hpp and lqgi.hpp include): K, the integrated outputs, the target's maps and
  *   the filter on the design's nonzeros; set_gains(K) retunes the gain (the integrators'
  *   back-calculation map recomputed), set_gains(res) installs a redesign of the same shape.
  * - The observers (estimation/fixed_gain_observer.hpp), design::observer's of any kind:

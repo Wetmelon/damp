@@ -11,8 +11,8 @@
  * @brief The runtime the LQ laws share: detail::StateFeedbackCore, one tick with every feature
  *        (integral action, a filter, a steady-state target, delay states) optional
  *
- * The runtime built on it is StateFeedback (state_feedback_runtime.hpp), which LQR, LQI, LQG, LQGI
- * and OFLQG (lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp, oflqg.hpp) alias; the design that feeds it is
+ * The runtime built on it is StateFeedback (state_feedback_runtime.hpp), which LQR, LQI, LQG and
+ * LQGI (lqr.hpp, lqi.hpp, lqg.hpp, lqgi.hpp) alias; the design that feeds it is
  * design::state_feedback (state_feedback.hpp), and the types it hands it are in
  * state_feedback_types.hpp. Law<kRes, T> is in lq_law.hpp, beside this header.
  */
@@ -167,8 +167,8 @@ struct LawPoint {
  * forms y − y_op and u − u_op itself (FixedGainObserver), its estimate absolute. The command is
  * u_op + δu, and the input applied, the move's base and the command the integrators compare it
  * with start at u_op. r is in y's units. The target is absolute, its offset added
- * (SteadyStateTarget::equilibrium, the same as design::steady_state_target's on the same plant and
- * point), and the law runs on the absolute state about it; with a disturbance model the filter is
+ * (SteadyStateTarget::equilibrium, the same as design::detail::steady_state_target's on the same
+ * plant and point), and the law runs on the absolute state about it; with a disturbance model the filter is
  * anchored on it in absolute units too. Integrators on the measured state take the reference's
  * value at the point off r (point_reference) and integrate r − y with y the model's output there;
  * through a filter they read the reading itself, r − y, which needs no offset. In a form with r,
@@ -211,7 +211,7 @@ struct LawPoint {
  * law ticked update → control → write → back_calculate → predict calls predict() once after the
  * last track, as step does at its start.
  *
- * A law with nothing to preload (LQR, LQG, an OFLQG away from a steady state) hands over with the
+ * A law with nothing to preload (LQR, LQG, one with a disturbance model away from a steady state) hands over with the
  * bump of its own command, within a move limit's box about u, unless its design took a
  * design::Handover (HO): then its first command after a track stores e = u_tracked − u_law,
  * u_tracked clamped into the input limits, and adds it, e decaying by exp(−Ts/fade_time) each tick;

@@ -17,7 +17,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
+#include "damp/controllers/lqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
@@ -163,7 +163,7 @@ TEST_SUITE("MPC feedforward") {
         }
     }
 
-    TEST_CASE("an offset-free MPC tracks a ramp given through x_ref, the speed its feedforward, as the OFLQG does") {
+    TEST_CASE("an MPC with a disturbance model tracks a ramp given through x_ref, the speed its feedforward, as the LQG does") {
         //! A mass with friction, the position read: v' = −c·v + b·u. The ramp at v_ref is a
         //! trajectory of the model under u_ref = c·v_ref/b: handed both, the law follows it with no
         //! lag and d̂ stays 0, the filter carrying the point's motion between ticks.
@@ -174,10 +174,10 @@ TEST_SUITE("MPC feedforward") {
         const auto                    truth = discretize(cart, kTs).value();
         const design::KalmanNoise     noise{.Q = diag(1e-4, 1e-2), .R = Matrix{{1e-6}}};
         design::MPCCost               w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
-        const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
-        const auto                    oflqg = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
-        REQUIRE(ofmpc.success);
-        REQUIRE(oflqg.success);
+        const auto                    mpc_dist = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
+        const auto                    lqg_dist = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
+        REQUIRE(mpc_dist.success);
+        REQUIRE(lqg_dist.success);
 
         struct Run {
             double lag{0.0};   ///< The worst |p − p_ref| over the last third
@@ -199,8 +199,8 @@ TEST_SUITE("MPC feedforward") {
             return out;
         };
         const double u_hold = c * v_ref / b;
-        const Run    mpc_fed = run(OFMPC{ofmpc}, u_hold, true);
-        const Run    lqg_fed = run(OFLQG{oflqg}, u_hold, true);
+        const Run    mpc_fed = run(MPC{mpc_dist}, u_hold, true);
+        const Run    lqg_fed = run(LQG{lqg_dist}, u_hold, true);
         CHECK(mpc_fed.lag < 1e-9);
         CHECK(std::abs(mpc_fed.d_hat) < 1e-9);
         CHECK(lqg_fed.lag < 1e-9);
@@ -209,13 +209,13 @@ TEST_SUITE("MPC feedforward") {
         //! The plant carries no load, so the filter finds none either way. Without u_ref the model
         //! carries the point under no input, slowing it, and both laws lag the ramp; with r alone
         //! the target is a standstill at p_ref, and they lag more.
-        const Run mpc_speed_only = run(OFMPC{ofmpc}, 0.0, true);
-        const Run lqg_speed_only = run(OFLQG{oflqg}, 0.0, true);
+        const Run mpc_speed_only = run(MPC{mpc_dist}, 0.0, true);
+        const Run lqg_speed_only = run(LQG{lqg_dist}, 0.0, true);
         CHECK(mpc_speed_only.lag > 1e-2);
         CHECK(lqg_speed_only.lag > 1e-2);
         CHECK(std::abs(mpc_speed_only.d_hat) < 1e-9);
-        CHECK(run(OFMPC{ofmpc}, 0.0, false).lag > 5.0 * mpc_speed_only.lag);
-        CHECK(run(OFLQG{oflqg}, 0.0, false).lag > 5.0 * lqg_speed_only.lag);
+        CHECK(run(MPC{mpc_dist}, 0.0, false).lag > 5.0 * mpc_speed_only.lag);
+        CHECK(run(LQG{lqg_dist}, 0.0, false).lag > 5.0 * lqg_speed_only.lag);
     }
 
     TEST_CASE("a measured-state MPC with an InputDelay pads x_ref with u_ref on the delay states it holds") {
@@ -247,7 +247,7 @@ TEST_SUITE("MPC feedforward") {
         CHECK(gap.worst < 1e-9);
     }
 
-    TEST_CASE("an OFMPC pads them through its filter: an InputDelay's delay states at u_ref, on a late reading") {
+    TEST_CASE("an MPC with a disturbance model pads them through its filter: an InputDelay's delay states at u_ref, on a late reading") {
         //! At a point the model holds, x_ref = (a, a) under u_ref = a, the law is the shifted one:
         //! readings less C·x_ref, the input less u_ref, both filters started at the point. The QP
         //! reads the input's delay states; the late readings' are the filter's alone, at 0 in the
@@ -265,8 +265,8 @@ TEST_SUITE("MPC feedforward") {
         const double    a = 0.6;
         const ColVec<2> x_ref{a, a};
         const ColVec<1> u_ref{a};
-        OFMPC           fed{art};
-        OFMPC           hand{art};
+        MPC           fed{art};
+        MPC           hand{art};
         ColVec<7>       x{};
         for (size_t i = 0; i < 7; ++i) {
             x(i) = a; // at rest at the point: each lag, the input on its way and every reading at a

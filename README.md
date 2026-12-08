@@ -157,7 +157,7 @@ SIL should call the deploy tick — not reimplement the controller for the sim. 
 
 ## What’s in the tree
 
-Embeddable core: stack matrices, `constexpr` math, LTI types (SS / TF / ZPK) and discretize (with input delay), design-is-deploy controllers and estimators (PID, LQR family, OFLQG, MPC, ADRC, ESO, SMC, fixed-gain observers (a Kalman, placed or given gain), KF/EKF/UKF, ESKF, …), filters, encoders, fixed-step integrators, geometry, toolbox helpers.
+Embeddable core: stack matrices, `constexpr` math, LTI types (SS / TF / ZPK) and discretize (with input delay), design-is-deploy controllers and estimators (PID, LQR family, LQG with a disturbance model, MPC, ADRC, ESO, SMC, fixed-gain observers (a Kalman, placed or given gain), KF/EKF/UKF, ESKF, …), filters, encoders, fixed-step integrators, geometry, toolbox helpers.
 
 Opt-in, outside `control.hpp`: motor FOC in `damp/motor/` ([its README](inc/damp/motor/README.md)) and poses in `damp/kinematics/`. Include them by name.
 

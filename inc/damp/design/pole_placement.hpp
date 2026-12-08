@@ -29,7 +29,7 @@
  * Everything here is design::detail: the gain alone is not a law. A law placed at a spectrum is
  * design::state_feedback(sys, [Ts,] Poles{…}, opts…), the same placement on the law's model, with
  * every option of an LQ design (a target, limits, integrators, a filter, a disturbance model,
- * delays), which runs as LQR, LQI, LQG, LQGI or OFLQG. A filter placed at its error poles is
+ * delays), which runs as LQR, LQI, LQG or LQGI. A filter placed at its error poles is
  * design::observer(plant, [Ts,] ObserverPoles{p, …}). MATLAB®'s bare gain is matlab::place or matlab::acker,
  * a PlaceResult, which no runtime takes.
  *

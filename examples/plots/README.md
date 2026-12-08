@@ -18,8 +18,8 @@ Open a file in a browser after generation. Shared Plotly JS: `js/plotly.min.js`.
 | `cart_pole_lqg.html` | [`../control/cart_pole/`](../control/cart_pole/) |
 | `adrc_vs_pid.html` | [`../control/adrc/`](../control/adrc/) |
 | `heater_lqg.html` | [`../control/heater_lqg/`](../control/heater_lqg/) (the power and the disturbance estimate under the fan) |
-| `heater_ofmpc.html` | [`../control/heater_ofmpc/`](../control/heater_ofmpc/) |
-| `heater_ofmpc_preview.html` | [`../control/heater_ofmpc/`](../control/heater_ofmpc/) (setpoint known ahead vs held) |
+| `heater_mpc.html` | [`../control/heater_mpc/`](../control/heater_mpc/) |
+| `heater_mpc_preview.html` | [`../control/heater_mpc/`](../control/heater_mpc/) (setpoint known ahead vs held) |
 | `pendulum_upright.html`, `pendulum_held.html` | [`../control/pendulum/`](../control/pendulum/) (upright, and held at 0.5 rad by a start-up redesign) |
 | `workflow_end_to_end_step.html`, `workflow_end_to_end_loop.html` | [`../control/workflow_end_to_end/`](../control/workflow_end_to_end/) (the step, and the loop's Bode) |
 

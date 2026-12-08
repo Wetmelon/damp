@@ -13,7 +13,7 @@
  * FixedGainObserver is the fixed-gain observer: it holds a gain and the model, and runs any
  * design::observer result (observer.hpp): the steady-state Kalman gain of a KalmanNoise
  * (design::kalman, the filter DARE), a gain placed at ObserverPoles, or one given as an
- * ObserverGain, on the model the options build. It is the estimator inside LQG, LQGI, OFLQG and an
+ * ObserverGain, on the model the options build. It is the estimator inside LQG, LQGI and an
  * MPC through a filter, with the disturbance anchor the offset-free laws use. For a covariance that
  * updates (R or C changing per reading, a reading at no fixed rate) use KalmanFilter (kalman.hpp),
  * `Law<kRes, T>::Recursive` of a Kalman design.
@@ -121,7 +121,7 @@ concept designed_with_InnovationRecord = Store::innovation_record;
  * Built from design::observer, whatever its gain spec (the steady-state Kalman gain of
  * design::kalman, a gain placed at ObserverPoles or one given as an ObserverGain), or from the
  * model and a gain. Every result carries the innovation gain M (MATLAB®'s Mx) and the predictor
- * gain L = A M (MATLAB®'s L); the observer runs M. It is the estimator inside LQG, LQGI, OFLQG and
+ * gain L = A M (MATLAB®'s L); the observer runs M. It is the estimator inside LQG, LQGI and
  * an MPC through a filter. A fixed Kalman gain costs about 2–13 % of the recursive filter's
  * multiply-accumulates per tick (2.4 % at 10 states, 6 outputs), with no per-tick solve; for a
  * covariance that updates (R or C changing per reading, a reading at no fixed rate) use

@@ -102,10 +102,10 @@ TEST_SUITE("MPC held outputs") {
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                art = design::mpc<20, 5>(kNoisyLags, both_weighed(), noise, design::CustomDisturbance{.Bd = kLoadOnX2, .outputs = {1}, .walk = 1e-2});
         REQUIRE(art.success);
-        static_assert(decltype(OFMPC{art})::NDE == 1);
-        static_assert(std::is_same_v<decltype(OFMPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
+        static_assert(decltype(MPC{art})::NDE == 1);
+        static_assert(std::is_same_v<decltype(MPC{art})::Preview, damp::array<ColVec<1>, 20>>); // r on the one held output
 
-        OFMPC        law{art};
+        MPC        law{art};
         ColVec<2>    x{};
         const double r = 1.0;
         const double w = 0.4;
@@ -182,7 +182,7 @@ TEST_SUITE("MPC held outputs") {
         SUBCASE("under a measured disturbance, the target under it") {
             const auto md = design::mpc<20, 5>(*kLags, both_weighed(), design::MeasuredDisturbance{kLoadOnX2}, design::TrackedOutputs{{1}});
             REQUIRE(md.success);
-            const auto same = design::steady_state_target(*kLags, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
+            const auto same = design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, design::MeasuredDisturbance{kLoadOnX2});
             CHECK(same_map(md.target.target_d, same.target_d));
             CHECK(same_map(md.target.target_r, same.target_r));
             MPC          ml{md};
@@ -323,7 +323,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(kNoisyLags, both_weighed(), load, design::InputDisturbance{.outputs = {0}, .walk = 1e-2}, d).target), design::SteadyStateTargetResult<2, 1, 2, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::TrackedOutputs{{0}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}}, d).target), design::SteadyStateTargetResult<2, 1, 1, 0, double>>);
-        static_assert(std::is_same_v<decltype(design::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
+        static_assert(std::is_same_v<decltype(design::detail::steady_state_target(*kLags, design::TrackedOutputs{{1}}, d)), design::SteadyStateTargetResult<2, 1, 1, 1, double>>);
         //! A regulator with no measured d has no target: every output read, nothing held.
         static_assert(std::is_same_v<decltype(design::state_feedback(*kLags, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0})), design::StateFeedbackResult<2, 1, double>>);
         static_assert(std::is_same_v<decltype(design::mpc<10, 4>(*kLags, both_weighed()).target), design::SteadyStateTargetResult<2, 1, 0, 0, double>>);
@@ -331,7 +331,7 @@ TEST_SUITE("MPC held outputs") {
 
     TEST_CASE("as many held outputs as inputs: every output held at r by TrackedOutputs{}, in all three designs") {
         //! kTwoInputs: two inputs, two readings, so the target holds both, square and unique.
-        const auto tg = design::steady_state_target(*kTwoInputs, design::TrackedOutputs{});
+        const auto tg = design::detail::steady_state_target(*kTwoInputs, design::TrackedOutputs{});
         const auto mpc = design::mpc<20, 5>(*kTwoInputs, design::MPCCost{}, design::TrackedOutputs{});
         const auto lqr = design::state_feedback(*kTwoInputs, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()}, design::TrackedOutputs{});
         REQUIRE(tg.success);
@@ -451,7 +451,7 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every.success);
         static_assert(std::is_same_v<decltype(reg.target), design::SteadyStateTargetResult<2, 2, 1, 0, double>>); // d's map, no r's
         //! The same target as steady_state_target's, the LQR regulator's, and TrackedOutputs{}'s at r = 0.
-        const auto tg = design::steady_state_target(*kTwoInputs, load);
+        const auto tg = design::detail::steady_state_target(*kTwoInputs, load);
         const auto lqr = design::state_feedback(*kTwoInputs, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()}, load);
         REQUIRE(tg.success);
         REQUIRE(lqr.success);
@@ -494,7 +494,7 @@ TEST_SUITE("MPC regulator") {
     TEST_CASE("through a filter: the regulator's design is TrackedOutputs{}'s QP and filter, with no map of r") {
         //! design::mpc with a KalmanNoise and no disturbance model: the QP and the filter do not depend on the
         //! target, so they are those of the design that holds every output. Neither has a runtime:
-        //! OFMPC runs with a disturbance model, whose outputs it holds at r.
+        //! MPC runs with a disturbance model, whose outputs it holds at r.
         const design::KalmanNoise noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-6};
         const auto                reg = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise);
         const auto                every = design::mpc<10, 4>(kNoisyTwo, two_weighed(), noise, design::TrackedOutputs{});
@@ -510,6 +510,6 @@ TEST_SUITE("MPC regulator") {
         REQUIRE(every_d.success);
         static_assert(std::is_same_v<decltype(reg_d.target), design::SteadyStateTargetResult<2, 2, 1, 0, double>>);
         CHECK(same_map(reg_d.target.target_d, every_d.target.target_d));
-        CHECK(same_map(reg_d.target.target_d, design::steady_state_target(kNoisyTwo, load).target_d));
+        CHECK(same_map(reg_d.target.target_d, design::detail::steady_state_target(kNoisyTwo, load).target_d));
     }
 }

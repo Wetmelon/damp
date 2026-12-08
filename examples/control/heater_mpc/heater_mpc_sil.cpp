@@ -4,7 +4,7 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /**
- * @file heater_ofmpc_sil.cpp
+ * @file heater_mpc_sil.cpp
  * @brief Heater with dead time — host SIL: the delay-aware MPC vs the same MPC without the delay
  *
  * The block, the header's kPlant in degrees above the true room, is integrated with RK4 every
@@ -22,13 +22,13 @@
 #include "damp/workbench.hpp"
 #include "fmt/base.h"
 #include "fmt/core.h"
-#include "heater_ofmpc_controller.hpp"
+#include "heater_mpc_controller.hpp"
 #include "plotlypp/figure.hpp"
 #include "plotlypp/layout/layout.hpp"
 #include "plotlypp/traces/scatter.hpp"
 
 using namespace damp;
-using namespace damp::examples_heater_ofmpc;
+using namespace damp::examples_heater_mpc;
 using namespace damp::sim;
 using plotlypp::Figure;
 using plotlypp::Layout;
@@ -214,7 +214,7 @@ void write_plot(const Trace& a, const char* a_name, const Trace& b, const char* 
 static constexpr auto naive_law = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss);
 
 int main() {
-    fmt::print("===== Hotend, offset-free MPC through a one-period dead time (host SIL) =====\n\n");
+    fmt::print("===== Hotend, MPC with a disturbance model through a one-period dead time (host SIL) =====\n\n");
     Law<kLaw, float>      aware_mpc; // the sketch's law
     Law<naive_law, float> naive_mpc;
     const Trace           aware = run(aware_mpc, held_setpoint, false);
@@ -234,7 +234,7 @@ int main() {
     };
     row("delayed model", aware);
     row("ignoring delay", naive);
-    write_plot(aware, "MPC on the delayed model", naive, "MPC ignoring the delay", held_setpoint, "Hotend, 5 s dead time: offset-free MPC with and without the delay in its model", "plots/control/heater_ofmpc.html");
+    write_plot(aware, "MPC on the delayed model", naive, "MPC ignoring the delay", held_setpoint, "Hotend, 5 s dead time: MPC with and without the delay in its model", "plots/control/heater_mpc.html");
 
     // The profile runs: the sketch's MPC, told about the step down or not
     Law<kLaw, float> preview_mpc;
@@ -244,7 +244,7 @@ int main() {
     const double     err_with = integral_error(with, kStepDownAt - 60.0, kEnd);
     const double     err_without = integral_error(without, kStepDownAt - 60.0, kEnd);
     fmt::print("\nSetpoint 210 → 190 °C at 360 s, ∫|e| dt over 300 … 480 s:  known 60 s ahead {:6.1f} °C·s   held {:6.1f} °C·s\n", err_with, err_without);
-    write_plot(with, "setpoint known 60 s ahead", without, "setpoint held", profile_setpoint, "Hotend, 210 → 190 °C at 360 s: offset-free MPC with and without the setpoint known over its horizon", "plots/control/heater_ofmpc_preview.html");
+    write_plot(with, "setpoint known 60 s ahead", without, "setpoint held", profile_setpoint, "Hotend, 210 → 190 °C at 360 s: MPC with and without the setpoint known over its horizon", "plots/control/heater_mpc_preview.html");
 
     bool       ok = true;
     const auto check = [&ok](bool cond, const char* what) {

@@ -24,12 +24,12 @@
  * | KalmanNoise | none | LQG: LQR on a Kalman filter's estimate (lqg) |
  * | KalmanNoise | IntegralAction | LQGI (lqgtrack) |
  * | KalmanNoise | TrackedOutputs | LQG holding the outputs at r |
- * | KalmanNoise | a disturbance model | OFLQG: a filter on [x; d] and the target under d̂ |
+ * | KalmanNoise | a disturbance model | LQG holding the outputs at r without offset: a filter on [x; d] and the target under d̂ |
  * | either | MeasuredDisturbance{Bd}, beside any of these (an LQI or LQGI with at most NU integrators) | the same law, its target under the d it reads each tick |
  *
  * With Ts, InputDelay<N>{θ} among the options designs any of these on the plant whose input
  * arrives θ late, and OutputDelay<M>{θ} the ones with a filter on readings that arrive θ late. The options trail in any order, at most one of each kind (design/options.hpp).
- * This header includes StateFeedback and the five names, so the law a design names deploys from it. The matlab::
+ * This header includes StateFeedback and the four names, so the law a design names deploys from it. The matlab::
  * aliases (lqr, dlqr, lqrd, lqi, lqg, lqgtrack) take MATLAB®'s arguments and call through.
  */
 
@@ -40,7 +40,6 @@
 #include "damp/controllers/lqgi.hpp"                   // IWYU pragma: export
 #include "damp/controllers/lqi.hpp"                    // IWYU pragma: export
 #include "damp/controllers/lqr.hpp"                    // IWYU pragma: export
-#include "damp/controllers/oflqg.hpp"                  // IWYU pragma: export
 #include "damp/controllers/state_feedback_runtime.hpp" // IWYU pragma: export
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/detail/config.hpp"
@@ -334,9 +333,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * The linear-quadratic state-feedback law, run as the kind its options pick: an LQR on the
  * measured state, an LQI with an IntegralAction, an LQG or LQGI with a filter (a KalmanNoise,
- * ObserverPoles or an ObserverGain), and an offset-free OFLQG with a filter and a disturbance
- * model. It deploys as StateFeedback, as `Law<kRes, T>` or `StateFeedback law{res}`; the aliases
- * LQR, LQI, LQG, LQGI and OFLQG each take only their own kind's design (`LQI law{res}`).
+ * ObserverPoles or an ObserverGain), an LQG with a disturbance model holding r without offset. It
+ * deploys as StateFeedback, as `Law<kRes, T>` or `StateFeedback law{res}`; the aliases LQR, LQI,
+ * LQG and LQGI each take only their own kind's design (`LQI law{res}`).
  *
  * This form takes the plant as it is. On a discrete plant an LQRCost is a cost per sample,
  * @f$ \sum_k x_k^T Q x_k + u_k^T R u_k + 2 x_k^T N u_k @f$, and the gain solves the DARE at the
@@ -420,7 +419,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   M given: one row per state of the filter's model (the plant's, the delay states', the
  *   disturbance's) and one column per reading.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
- *   filter, the law runs as OFLQG: the filter estimates [x; d], and the law holds r at the target
+ *   filter, the law is an LQG whose filter estimates [x; d], and the law holds r at the target
  *   under d̂, u = u_t − K·(x̂ − x_t) with the plain gain (see Algorithm). Without a filter a
  *   disturbance model does not compile: the filter is what estimates d. ND > NY does not compile,
  *   and neither do more held outputs than inputs (a disturbance model that lists none, on a plant
@@ -444,14 +443,14 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   d enters the plant, not the delay states.
  * - `Handover`: the first command after the runtime's track(u, …) is u, and the mismatch with the
  *   law's own command decays by exp(−Ts/fade_time) each tick. It is for the laws with nothing to
- *   preload: LQR, LQG and an OFLQG's transient. An LQI's or LQGI's preload is exact with NI ≥ NU;
+ *   preload: LQR, LQG and the transient of an LQG with a disturbance model. An LQI's or LQGI's preload is exact with NI ≥ NU;
  *   with a Handover they fade what the preload leaves. The gain is the same.
  * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The cost and the
  *   noise are the plant's, as without the delay, and the cost is discretized exactly on the
  *   delayed model. A law on the measured state holds the inputs still on their way; a filter
  *   carries them. An InputDisturbance adds to u, so it reaches the plant through the delay states;
  *   a load on the plant itself, which acts at once, is CustomDisturbance{.Bd = sys.B, .Cd = sys.D}.
- * - `OutputDelay`: on the sampled form with a filter (LQG, LQGI, OFLQG), the readings arrive θ
+ * - `OutputDelay`: on the sampled form with a filter (LQG, LQGI), the readings arrive θ
  *   late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which carries
  *   the delay states of the readings already taken, so the estimate is the current state. The gain
  *   is the plant's (the input-delayed plant's with an InputDelay too) and reads none of those delay
@@ -477,7 +476,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   not Schur stable (Hurwitz for the continuous gain), or an ObserverGain's error dynamics
  *   (I − M·C)·A are not Schur stable.
  * - `not_converged`: the Riccati solve does not converge, or a target's least-squares solve does
- *   not (design::steady_state_target's).
+ *   not.
  * - `singular`: R + BᵀSB is not positive definite (the discrete gain), or a target's steady state
  *   is not unique (NZ = NU) or none holds every r (NZ < NU). Also a rank-deficient B under Poles,
  *   and a placement that fails through ObserverPoles.

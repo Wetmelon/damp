@@ -16,7 +16,6 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/lqg.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/status.hpp"
@@ -354,9 +353,9 @@ TEST_SUITE("Delay per channel and on the measurement") {
         CHECK(tr.worst < 1e-6);
 
         const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-        const auto                oflqg = design::state_feedback(kLate, design::LQRCost{.Q = Q, .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
-        REQUIRE(oflqg.success);
-        OFLQG    holding{oflqg};
+        const auto                lqg_dist = design::state_feedback(kLate, design::LQRCost{.Q = Q, .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
+        REQUIRE(lqg_dist.success);
+        LQG    holding{lqg_dist};
         Truth<4> a{kLate};
         Tail     ta;
         for (int k = 0; k < 2000; ++k) {
@@ -366,9 +365,9 @@ TEST_SUITE("Delay per channel and on the measurement") {
         CHECK(ta.worst < 1e-4);
 
         design::MPCCost w{.Qy = 1e3, .Rdu = 1e-4};
-        const auto      ofmpc = design::mpc<25, 5>(kLate, w, noise, design::InputDisturbance{.walk = 1e-2});
-        REQUIRE(ofmpc.success);
-        OFMPC    planner{ofmpc};
+        const auto      mpc_dist = design::mpc<25, 5>(kLate, w, noise, design::InputDisturbance{.walk = 1e-2});
+        REQUIRE(mpc_dist.success);
+        MPC    planner{mpc_dist};
         Truth<4> b{kLate};
         Tail     tb;
         for (int k = 0; k < 2000; ++k) {

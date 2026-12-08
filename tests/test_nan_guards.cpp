@@ -1102,22 +1102,22 @@ TEST_SUITE("NaN guards") {
         const auto                      weights = design::LQRCost<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 0.01};
         const auto                      noise = design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity() * 1e-3, .R = Matrix{{1e-4}}};
         const auto                      lqi = design::state_feedback(plant, weights, design::IntegralAction<double>{.Q = 1.0}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}); // 0.5 a tick
-        const auto                      oflqg = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
+        const auto                      lqg_dist = design::state_feedback(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, weights, noise, design::InputDisturbance{.walk = 1.0});
         design::MPCCost<double, double> mpc_weights{.Qy = 1.0, .Rdu = 0.05}; // named: clang deduces nothing here (llvm/llvm-project#114870)
         const auto                      mpc = design::mpc<10, 4>(plant, mpc_weights, design::InputLimits<1>{.lower = {-1.0}, .upper = {1.0}}, design::InputRateLimits<1>{.lower = {-5.0}, .upper = {5.0}}, design::OutputLimits<1>{.outputs = {0}, .lower = {-2.0}, .upper = {2.0}}, design::TrackedOutputs{});
-        const auto                      ofmpc = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
+        const auto                      mpc_dist = design::mpc<10, 4>(StateSpace<2, 1, 1, double, 2, 1>{.A = plant.A, .B = plant.B, .C = plant.C, .Ts = plant.Ts}, mpc_weights, noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(lqi.success);
-        REQUIRE(oflqg.success);
+        REQUIRE(lqg_dist.success);
         REQUIRE(mpc.success);
-        REQUIRE(ofmpc.success);
+        REQUIRE(mpc_dist.success);
         LQI        lq{lqi.template as<T>()};
-        OFLQG      of{oflqg.template as<T>()};
+        LQG      of{lqg_dist.template as<T>()};
         MPC        law{mpc.template as<T>()};
-        OFMPC      of_law{ofmpc.template as<T>()};
+        MPC      of_law{mpc_dist.template as<T>()};
         const auto lq_before = lq.limits();
         const auto of_before = of.limits();
         const auto mpc_before = law.limits();
-        const auto ofmpc_before = of_law.limits();
+        const auto mpc_dist_before = of_law.limits();
         for (const T bad : non_finite<T>()) {
             for (const T end : {bad, -bad}) {
                 auto l = lq_before;
@@ -1151,7 +1151,7 @@ TEST_SUITE("NaN guards") {
                 m = mpc_before;
                 m.output.upper(0) = end;
                 CHECK_FALSE(law.set_limits(m));
-                auto om = ofmpc_before;
+                auto om = mpc_dist_before;
                 om.disturbance.upper(0) = end;
                 CHECK_FALSE(of_law.set_limits(om));
             }
@@ -1164,7 +1164,7 @@ TEST_SUITE("NaN guards") {
         CHECK(law.limits().input.upper(0) == T{1});
         CHECK(law.limits().input_rate.lower(0) == T{-5});
         CHECK(law.limits().output.upper(0) == T{2});
-        CHECK(of_law.limits().disturbance.upper(0) == ofmpc_before.disturbance.upper(0));
+        CHECK(of_law.limits().disturbance.upper(0) == mpc_dist_before.disturbance.upper(0));
         static_cast<void>(law.step(ColVec<1, T>{T{1}}, ColVec<2, T>{}));
         CHECK(law.last_status() == design::QPStatus::Success);
     }

@@ -20,7 +20,7 @@
  *   2. ADRC / SMC / STSMC          — light-model SISO alternatives on θ
  *   3. placed / LQR / LQI          — full-state linear design, the same call
  *   4. LQGI                        — the same call with a Kalman filter, from θ alone
- *   5. Offset-free MPC             — constrained predictive, from θ alone
+ *   5. MPC, a disturbance model    — constrained predictive, from θ alone
  *
  * Every design takes the motor's torque limit, motor_limits: each law clamps its torque and holds
  * its memory against the clamp. The body's model, plant, lives here, where every design reads it;
@@ -75,7 +75,7 @@ inline constexpr auto lqi = design::state_feedback(plant, Ts, lqr_cost, integral
 inline constexpr auto lqgi = design::state_feedback(plant, Ts, lqr_cost, estimator_noise, integral, motor_limits);
 
 /**
- * @brief Offset-free MPC from θ: a constant torque on the axis estimated as an input disturbance
+ * @brief MPC from θ with a disturbance model: a constant torque on the axis estimated as an input disturbance
  *
  * Per second: θ at Qy = 20 and a light weight on the torque's rate, Rdu = 1e-7 (over the torque's
  * 24 N·m range), so the plan uses the motor's full torque. The estimator's noise is the LQGI's; the

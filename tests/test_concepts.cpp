@@ -14,7 +14,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
@@ -77,17 +76,17 @@ using LqiLaw = LQI<2, 1, 1, double, 1>;                                         
 using LqgLaw = LQG<2, 1, 1, double, PlantFilter>;                                                              // design::state_feedback with a KalmanNoise
 using LqgTrackLaw = LQG<2, 1, 1, double, PlantFilter, 1>;                                                      // design::state_feedback with a KalmanNoise, one tracked output
 using LqgiLaw = LQGI<2, 1, 1, 1, double, PlantFilter>;                                                         // design::state_feedback with a KalmanNoise and an IntegralAction
-using OflqgLaw = OFLQG<2, 1, 1, 1, double, LoadFilter>;                                                        // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
+using LqgLoadLaw = LQG<2, 1, 1, double, LoadFilter, 1>;                                                        // design::state_feedback with a KalmanNoise and a disturbance model, one controlled output
 using MpcLaw = MPC<2, 1, 1, 10, 4, 0, double>;                                                                 // design::mpc with TrackedOutputs{}: NH defaults to every output
-using OfmpcLaw = OFMPC<2, 1, 1, 10, 4, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
+using MpcLoadLaw = MPC<2, 1, 1, 10, 4, 0, double, design::WarmStartActiveSetSolver<5, 9, double>, 0, 0, 0, 0, 1, 0, LoadFilter>; // design::mpc with a KalmanNoise and a disturbance model
 
 static_assert(FeedbackRuntime<LqrLaw, 1, 2, double>);   // m = x
 static_assert(FeedbackRuntime<LqiLaw, 1, 2, double>);   // m = x
 static_assert(FeedbackRuntime<LqgLaw, 1, 1, double>);   // m = y
 static_assert(FeedbackRuntime<LqgiLaw, 1, 1, double>);  // m = y
-static_assert(FeedbackRuntime<OflqgLaw, 1, 1, double>); // m = y
+static_assert(FeedbackRuntime<LqgLoadLaw, 1, 1, double>); // m = y
 static_assert(FeedbackRuntime<MpcLaw, 1, 2, double>);   // m = x
-static_assert(FeedbackRuntime<OfmpcLaw, 1, 1, double>); // m = y
+static_assert(FeedbackRuntime<MpcLoadLaw, 1, 1, double>); // m = y
 static_assert(!FeedbackRuntime<LqrLaw, 1, 1, double>);  // needs x, not y
 static_assert(!FeedbackRuntime<LqgLaw, 1, 2, double>);  // needs y, not x
 static_assert(!FeedbackRuntime<MpcLaw, 1, 1, double>);  // needs x, not y
@@ -95,9 +94,9 @@ static_assert(!FeedbackRuntime<MpcLaw, 1, 1, double>);  // needs x, not y
 // FeedbackLaw: control(r), step(r, m). Regulators have no r.
 static_assert(FeedbackLaw<LqiLaw, 1, 1, 2, double>);
 static_assert(FeedbackLaw<LqgiLaw, 1, 1, 1, double>);
-static_assert(FeedbackLaw<OflqgLaw, 1, 1, 1, double>);
+static_assert(FeedbackLaw<LqgLoadLaw, 1, 1, 1, double>);
 static_assert(FeedbackLaw<MpcLaw, 1, 1, 2, double>);
-static_assert(FeedbackLaw<OfmpcLaw, 1, 1, 1, double>);
+static_assert(FeedbackLaw<MpcLoadLaw, 1, 1, 1, double>);
 static_assert(FeedbackLaw<LqrTrackLaw, 1, 1, 2, double>);
 static_assert(FeedbackLaw<LqgTrackLaw, 1, 1, 1, double>);
 static_assert(!FeedbackLaw<LqrLaw, 1, 1, 2, double>); // regulator: control(), step(x)
@@ -127,9 +126,9 @@ static_assert(!ControlsWith<LqrLaw, X2> && !StepsWith<LqrLaw, X2, X2>);         
 static_assert(!ControlsWith<LqrTrackLaw> && !StepsWith<LqrTrackLaw, X2>);       // a tracking design always takes r
 static_assert(ControlsWith<LqiLaw, V1> && StepsWith<LqiLaw, V1, X2>);           // control(r), step(r, x)
 static_assert(ControlsWith<LqgiLaw, V1> && StepsWith<LqgiLaw, V1, V1>);         // control(r), step(r, y)
-static_assert(ControlsWith<OflqgLaw, V1> && StepsWith<OflqgLaw, V1, V1>);       // control(r), step(r, y)
+static_assert(ControlsWith<LqgLoadLaw, V1> && StepsWith<LqgLoadLaw, V1, V1>);       // control(r), step(r, y)
 static_assert(ControlsWith<MpcLaw, V1> && StepsWith<MpcLaw, V1, X2>);           // control(r), step(r, x)
-static_assert(ControlsWith<OfmpcLaw, V1> && StepsWith<OfmpcLaw, V1, V1>);       // control(r), step(r, y)
+static_assert(ControlsWith<MpcLoadLaw, V1> && StepsWith<MpcLoadLaw, V1, V1>);       // control(r), step(r, y)
 
 // The LQ feedforward form from a planned trajectory (x_ref, u_ref).
 static_assert(ControlsWith<LqrLaw, X2, V1> && StepsWith<LqrLaw, X2, V1, X2>);                   // control(x_ref, u_ref), step(x_ref, u_ref, x)
@@ -138,7 +137,7 @@ static_assert(ControlsWith<LqgLaw, X2, V1> && StepsWith<LqgLaw, X2, V1, V1>);   
 static_assert(ControlsWith<LqrTrackLaw, V1, X2, V1> && StepsWith<LqrTrackLaw, V1, X2, V1, X2>); // control(r, x_ref, u_ref), step(r, x_ref, u_ref, x)
 static_assert(ControlsWith<LqgTrackLaw, V1, X2, V1> && StepsWith<LqgTrackLaw, V1, X2, V1, V1>); // control(r, x_ref, u_ref), step(r, x_ref, u_ref, y)
 static_assert(ControlsWith<LqgiLaw, V1, X2, V1> && StepsWith<LqgiLaw, V1, X2, V1, V1>);         // control(r, x_ref, u_ref), step(r, x_ref, u_ref, y)
-static_assert(ControlsWith<OflqgLaw, V1, X2, V1> && StepsWith<OflqgLaw, V1, X2, V1, V1>);       // control(r, x_ref, u_ref), step(r, x_ref, u_ref, y)
+static_assert(ControlsWith<LqgLoadLaw, V1, X2, V1> && StepsWith<LqgLoadLaw, V1, X2, V1, V1>);       // control(r, x_ref, u_ref), step(r, x_ref, u_ref, y)
 static_assert(!ControlsWith<LqiLaw, V1, X2> && !StepsWith<LqiLaw, V1, X2, X2>);                 // x_ref goes with u_ref, never alone
 
 // MPC: the d argument follows the design. Without a measured disturbance there is none to pass,
@@ -419,9 +418,9 @@ TEST_CASE("each LQ law's basic step(r, m) and control(r) equal the feedforward f
         REQUIRE(res.success);
         check_basic_equals_full(LQGI{res}, sys, output, basic_r, full_r);
     }
-    SUBCASE("OFLQG") {
+    SUBCASE("LQG with a disturbance model") {
         const auto res = design::state_feedback(sys, design::LQRCost{.Q = Q, .R = R}, load_noise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(res.success);
-        check_basic_equals_full(OFLQG{res}, sys, output, basic_r, full_r);
+        check_basic_equals_full(LQG{res}, sys, output, basic_r, full_r);
     }
 }

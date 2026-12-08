@@ -31,7 +31,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -53,7 +52,7 @@ using damp::test::within_ulps;
 
 namespace {
 
-/// The heater of examples/control/heater_ofmpc: K = 6 °C/W, τ = 30 s, sampled at Ts = 2 s here.
+/// The heater of examples/control/heater_mpc: K = 6 °C/W, τ = 30 s, sampled at Ts = 2 s here.
 constexpr double kA = -1.0 / 30.0; // [1/s] the block's pole
 constexpr double kB = 6.0 / 30.0;  // [°C/(W·s)] the heater's gain on it
 constexpr double kTs = 2.0;
@@ -313,14 +312,14 @@ TEST_SUITE("Input delay: a model of the plant") {
             const auto mpc = design::mpc<30, 4>(*model, w, c, kNoise, load);
             REQUIRE(lqg.success);
             REQUIRE(mpc.success);
-            using Est = std::remove_cvref_t<decltype(OFMPC{mpc}.estimator)>;
+            using Est = std::remove_cvref_t<decltype(MPC{mpc}.estimator)>;
             static_assert(Est::NXE == 2 && std::is_same_v<std::remove_cvref_t<decltype(std::declval<const Est&>().state())>, ColVec<3>>); // [x; v(k−1)], then d
 
             const auto truth = delayed_heater(theta);
-            OFLQG      lqg_law{lqg};
-            OFLQG      lqg_blind_law{lqg_blind};
-            OFMPC      mpc_law{mpc};
-            OFMPC      mpc_blind_law{mpc_blind};
+            LQG      lqg_law{lqg};
+            LQG      lqg_blind_law{lqg_blind};
+            MPC      mpc_law{mpc};
+            MPC      mpc_blind_law{mpc_blind};
             const auto a = setpoint_run(lqg_law, truth, 100.0);
             const auto b = setpoint_run(lqg_blind_law, truth, 100.0);
             const auto m = setpoint_run(mpc_law, truth, 185.0);
@@ -357,10 +356,10 @@ TEST_SUITE("Input delay: a model of the plant") {
         CHECK(res.observer.R(0, 0) == 0.01); // a variance per reading: no Ts scaling
 
         // offset-free MPC from the continuous plant: the same estimator noise
-        const auto ofmpc = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
-        REQUIRE(ofmpc.success);
-        CHECK(within_ulps(ofmpc.observer.Q, res.observer.Q, 64.0));
-        CHECK(ofmpc.observer.R(0, 0) == 0.01);
+        const auto mpc_dist = design::mpc<30, 4>(heater_block(), kTs, design::MPCCost{}, noise, design::InputDisturbance{.walk = qd});
+        REQUIRE(mpc_dist.success);
+        CHECK(within_ulps(mpc_dist.observer.Q, res.observer.Q, 64.0));
+        CHECK(mpc_dist.observer.R(0, 0) == 0.01);
     }
 }
 
