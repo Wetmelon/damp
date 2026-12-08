@@ -7,6 +7,7 @@ and this script writes static HTML into docs/site/build/, ready for GitHub Pages
     docs/site/build/index.html             the front page: README.md's own words, then a line per category
     docs/site/build/designs.html           every design call, by category
     docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
+    docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip, the whole site
     docs/site/build/options.html           every option type, by category
     docs/site/build/design.<name>.html     one per design call: option_table's designs and FAMILIES
     docs/site/build/option.<Type>.html     one per option type those designs take
@@ -616,6 +617,42 @@ MATHJAX_URL = "https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.
 VENDOR_CSS, VENDOR_JS = FONTS_URL, MATHJAX_URL  # vendor() points them at the build's own copies
 
 
+ZIP_NAME, ONE_PAGE = "damp-docs.zip", "damp-docs.html"
+
+
+def one_page(pages: list[tuple[str, str, str]]) -> tuple[str, list[tuple[str, str]]]:
+    """@p pages (file, title, body) as one page: each an article, its ids and links kept apart by its file's name, every section open, no call builder."""
+    stems = {f: "p-" + re.sub(r"[^a-z0-9]+", "-", f.removesuffix(".html").lower()) for f, _, _ in pages}
+
+    def href(m: re.Match[str]) -> str:
+        target, _, anchor = m.group(2).partition("#")
+        stem = stems.get(target) if target else here
+        if stem is None:
+            return m.group(0)
+        return f'{m.group(1)}"#{stem}--{anchor}"' if anchor else f'{m.group(1)}"#{stem}"'
+
+    out, toc = [], []
+    for f, title, body in pages:
+        here = stems[f]
+        body = re.sub(r'<section class="build".*?</section><script type="application/json" id="build-data">.*?</script>', "", body, flags=re.S)
+        body = re.sub(r'\bid="([^"]+)"', lambda m: f'id="{here}--{m.group(1)}"', body)
+        body = re.sub(r'(href=)"([^"]*)"', href, body)
+        body = re.sub(r"<details(?![^>]*\bopen\b)", "<details open", body)
+        out.append(f'<article class="onepage" id="{here}">{body}</article>')
+        toc.append((here, title or "Damp"))
+    return "\n".join(out), toc
+
+
+def package(pages: list[tuple[str, str, str]]) -> None:
+    """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script and the vendored fonts and MathJax."""
+    import zipfile
+
+    with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(BUILD.rglob("*")):
+            if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2"):
+                z.write(f, "damp-docs/" + f.relative_to(BUILD).as_posix())
+
+
 def vendor() -> None:
     """The fonts and MathJax copied into build/vendor/ once, and the pages pointed at them, so the site reads offline. Without a network the pages keep the CDN links."""
     global VENDOR_CSS, VENDOR_JS
@@ -668,6 +705,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <header class="top">
   <a class="logo" href="index.html">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
 </header>
@@ -1236,9 +1274,12 @@ def main() -> int:
         stale.unlink()
     written = 0
 
+    pages: list[tuple[str, str, str]] = []  # (file, title, body), for the one page
+
     def write(file: str, title: str, crumb: str, page: tuple[str, list[tuple[str, str]]], tab: str) -> None:
         nonlocal written
         body, toc = page
+        pages.append((file, title, body))
         (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, where), toc, tab), encoding="utf-8", newline="\n")
         written += 1
 
@@ -1254,8 +1295,13 @@ def main() -> int:
         title, body, toc = doc_page(src)
         write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), "doc")
     write("options.html", "Options", "", options_index(option_recs, c, lists), "option")
+    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file("design", n) for _, ns in CATEGORIES["design"] for n in ns]
+    order += ["options.html"] + [page_file("option", n) for _, ns in CATEGORIES["option"] for n in ns]
+    rank = {f: i for i, f in enumerate(order)}
+    write(ONE_PAGE, "Every page", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
     for f in ("style.css", "site.js"):
         shutil.copyfile(SITE / f, BUILD / f)
+    package(pages)
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
     print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix()}/")
