@@ -587,8 +587,8 @@ TEST_SUITE("Operating point designs") {
 
     TEST_CASE("An observer whose output reads the input holds the point's u before its first predict, and after reset") {
         static constexpr StateSpace kCartD{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.5}}};
-        static constexpr auto       kAbout = design::observer(kCartD, kTs, {-20.0, -25.0}, kPoint);
-        static constexpr auto       kPlain = design::observer(kCartD, kTs, {-20.0, -25.0});
+        static constexpr auto       kAbout = design::observer(kCartD, kTs, design::ObserverPoles{-20.0, -25.0}, kPoint);
+        static constexpr auto       kPlain = design::observer(kCartD, kTs, design::ObserverPoles{-20.0, -25.0});
         {
             Law<kAbout, float> about;
             Law<kPlain, float> plain;
