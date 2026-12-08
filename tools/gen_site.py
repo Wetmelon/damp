@@ -860,7 +860,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         toc.append(("build", "Build the call"))
         body.append(builder_html(data))
 
-    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a><p>{brief(f, c)}</p>' for i, f in enumerate(fs))
+    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a>' for i, f in enumerate(fs))  # the forms only: each one's sentence is under Description
     section("syntax", "Syntax", f'<div class="syn">{syn}</div>', toc, body)
 
     desc = '<button class="reset" id="expand" type="button">Expand all</button>'
