@@ -331,8 +331,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             about.reset();
             hand.reset();
             CHECK(within_ulps(about.state(), hand.state() + kPoint.x, 1.0, 1.0)); // the point, the deviation window's 0
-            about.set_initial_state(ColVec{0.6, 0.1});
-            hand.set_initial_state(ColVec{0.1, 0.1});
+            about.reset(ColVec{0.6, 0.1});
+            hand.reset(ColVec{0.1, 0.1});
             check_mhe<double>(about, hand);
         }
         {
@@ -357,8 +357,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             MHE                 there{kMheMoved};
             const Point<double> p{kMoved};
             ColVec<2>           dx{-0.1, -0.2};
-            moved.set_initial_state(ColVec{0.6, 0.0}); // the same prior, absolute
-            there.set_initial_state(ColVec{0.6, 0.0});
+            moved.reset(ColVec{0.6, 0.0}); // the same prior, absolute
+            there.reset(ColVec{0.6, 0.0});
             for (int k = 0; k < 60; ++k) {
                 if (k == at) {
                     REQUIRE(moved.set_operating_point(kMoved));
