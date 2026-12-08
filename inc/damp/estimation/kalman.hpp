@@ -1018,7 +1018,7 @@ template<Domain D, size_t NXK, size_t NU, size_t NY, typename T, size_t NWK, siz
 
 /** @brief The disturbance states of the disturbance model among @p Opts (0 without one). */
 template<size_t NX, size_t NU, size_t NY, size_t NW, typename... Opts>
-inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind::Disturbance, NoDisturbance, Opts...>, NU, NY, noise_inputs<NX, NW>>;
+inline constexpr size_t disturbance_states_in = disturbance_states<option_t<kind::Disturbance, detail::Absent, Opts...>, NU, NY, noise_inputs<NX, NW>>;
 
 /** @brief The KalmanNoise @p Noise in the scalar @p T: its sizes, which the plant's are compared to. */
 template<typename Noise, typename T>
@@ -1084,7 +1084,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr bool kModelFits = check_filter_options<Opts...>() && check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, true, Opts...>();
     const auto     delay = delays_of(opts...);
     const auto     measured = measured_of<NX, T>(opts...);
-    using Disturbance = option_t<kind::Disturbance, NoDisturbance, Opts...>;
+    using Disturbance = option_t<kind::Disturbance, detail::Absent, Opts...>;
     if constexpr (!kModelFits) {
         static_cast<void>(noise);
         static_cast<void>(delay);
@@ -1094,7 +1094,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         const auto kf = kalman_design<D>(noise_model(sys), Ts, noise, the<kind::Disturbance>(opts...), delay);
         return measured_filter<D>(kf, sys, Ts, measured, delay);
     } else {
-        return measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, NoDisturbance{}, delay), sys, Ts, measured, delay);
+        return measured_filter<D>(kalman_design<D>(noise_model(sys), Ts, noise, detail::Absent{}, delay), sys, Ts, measured, delay);
     }
 }
 

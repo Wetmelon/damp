@@ -114,7 +114,8 @@ OPTION_KIND = re.compile(r"^\s*using option_kind\s*=")
 
 
 def outside_design() -> list[str]:
-    """Every option type declared outside namespace damp::design, as header:line: each is spelled design::X (AGENTS.md)."""
+    """Every option type declared outside namespace damp::design, as header:line: each is spelled design::X (AGENTS.md).
+    design::detail::Absent, the stand-in for a kind left out, is no option a user spells."""
     found = []
     for header in sorted(HEADERS.rglob("*.hpp")):
         stack: list[str] = []
@@ -126,7 +127,7 @@ def outside_design() -> list[str]:
                     stack.pop()
             elif NAMESPACE_CLOSE.match(line):
                 stack.pop()
-            elif OPTION_KIND.match(line) and "::".join(stack) != "damp::design":
+            elif OPTION_KIND.match(line) and "::".join(stack) not in ("damp::design", "damp::design::detail"):
                 found.append(f"{header.relative_to(ROOT).as_posix()}:{number} (in {'::'.join(stack) or 'the global namespace'})")
     return found
 

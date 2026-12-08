@@ -312,7 +312,7 @@ TEST_SUITE("MPC held outputs") {
         static_assert(held_count<1, 2, 0, design::CustomDisturbance<2, 0, 1, 1>>() == 1);
         static_assert(held_count<2, 2, 0, design::TrackedOutputs<>>() == 2); // as many as the inputs: kTwoInputs
         //! The outputs r is on: none for a regulator.
-        static_assert(reference_outputs<design::NoDisturbance, 2> == 0);
+        static_assert(reference_outputs<design::detail::Absent, 2> == 0);
         static_assert(reference_outputs<design::TrackedOutputs<>, 2> == 2 && reference_outputs<design::TrackedOutputs<1>, 2> == 1);
         static_assert(reference_outputs<design::InputDisturbance<>, 2> == 2);
 

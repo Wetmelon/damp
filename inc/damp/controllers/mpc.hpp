@@ -2249,7 +2249,7 @@ template<size_t NID, typename Filter, typename Point>
  * @brief The MPC on the measured state: the measurement is x, the QP on the plant's model and its
  *        outputs C·x with the measured-disturbance channel, and the target of
  *        design::detail::steady_state_target with the same options (held_target): on the outputs a
- *        TrackedOutputs @p held lists, else a regulator's (NoDisturbance), under the measured d.
+ *        TrackedOutputs @p held lists, else a regulator's (Absent), under the measured d.
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Held,
@@ -2374,7 +2374,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       constraints = constraint_set<NU, T>(opts...);
     const auto       terminal = terminal_choice(weights.Qy, opts...);
     const auto       budget = qp_budget_of(opts...);
-    const auto       held = option<kind::TrackedOutputs>(NoDisturbance{}, opts...); // none: a regulator
+    const auto       held = option<kind::TrackedOutputs>(detail::Absent{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
     const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
@@ -2386,7 +2386,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
+            option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
         );
     } else {
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile

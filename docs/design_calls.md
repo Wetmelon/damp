@@ -119,7 +119,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DemandLimit` | ✓ |  |
 | `IntegralAction` ¹ | ✓ |  |
 | `TrackedOutputs` ¹ | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` ¹ | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` ¹ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ |
 | `KalmanNoise` ² | ✓ | ✓ |
 | `ObserverPoles` ² | ✓ | ✓ |
@@ -159,7 +159,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `InputLimits` |  |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
 | `DisturbanceLimits` |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |

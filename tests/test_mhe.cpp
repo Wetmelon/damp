@@ -1163,13 +1163,6 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
         KalmanFilter kf{design::kalman(kTank, noise, inflow)};
         CHECK(worst_gap(est, kf, ColVec<2>{0.3, 0.5}, kSettle) < damp::sqrt(eps<double>())); // 6e-15
     }
-    //! NoDisturbance is the plain window.
-    {
-        const auto plain = design::mhe<6>(kTank, kTankNoise);
-        const auto none = design::mhe<6>(kTank, kTankNoise, design::NoDisturbance{});
-        static_assert(damp::is_same_v<decltype(plain), decltype(none)>);
-        CHECK(within_ulps(plain.H, none.H, 64.0)); // two instantiations of one design: to rounding
-    }
 
     //! The refusals are design::kalman's: an augment that is not detectable (a bias on the reading
     //! of a position, which the integrator could hold as well), a d with no walk, a channel that is

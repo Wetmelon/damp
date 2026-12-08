@@ -247,8 +247,8 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay, and the filter's d̂
  *        within @p disturbance_limits (a DisturbanceLimits; Unset for none), about the operating
- *        point @p point (point_of's: an OperatingPoint, or NoPoint). NoDisturbance is the absent
- *        disturbance model and track. The result's type is worked out first and filled once.
+ *        point @p point (point_of's: an OperatingPoint, or NoPoint). Absent stands for a
+ *        disturbance model and a track left out. The result's type is worked out first and filled once.
  *
  * The point does not move the gain, the filter or the target's maps, which are the deviation
  * model's: the result carries it, the filter's on its own model (with_operating_point), the

@@ -762,7 +762,7 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
  *        when an InputDisturbance adds d to u on its way through them, which the window estimates.
  */
 template<typename... Opts>
-inline constexpr bool mhe_holds_input_delay = !(instance_of<option_t<kind::Disturbance, NoDisturbance, Opts...>, InputDisturbance> && (input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>> > 0));
+inline constexpr bool mhe_holds_input_delay = !(instance_of<option_t<kind::Disturbance, detail::Absent, Opts...>, InputDisturbance> && (input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>> > 0));
 
 /** @brief The result of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs and NW columns of G (0: none named), with @p Opts, about an operating point where @p OP. */
 template<size_t NX, size_t NU, size_t NY, size_t NW, size_t NH, typename T, bool OP, typename... Opts>
@@ -850,7 +850,7 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         static_cast<void>(point);
         return Result{}; // the message says why: nothing further
     } else {
-        const auto m = mhe_filter_model<D>(noise_model(sys), Ts, noise, option<kind::Disturbance>(NoDisturbance{}, opts...), delay);
+        const auto m = mhe_filter_model<D>(noise_model(sys), Ts, noise, option<kind::Disturbance>(detail::Absent{}, opts...), delay);
         if (m.status != DesignStatus::ok) {
             return refused<Result>(m.status); // a bad plant or Ts, a non-finite entry, a delay discretize refuses, an overflow or an augment not detectable
         }

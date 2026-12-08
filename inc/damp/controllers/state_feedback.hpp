@@ -174,8 +174,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return Unset{};
         }
     }();
-    const auto                                 offset_free = option<kind::Disturbance>(NoDisturbance{}, opts...);
-    const auto                                 track = option<kind::TrackedOutputs>(NoDisturbance{}, opts...);
+    const auto                                 offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
+    const auto                                 track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
     const auto                                 measured = measured_of<NX, T>(opts...);
     const auto                                 delay = delays_of(opts...);
     const auto                                 handover = option<kind::Handover>(Unset{}, opts...);

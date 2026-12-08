@@ -97,6 +97,7 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one in
 | `OutputDelay<M>{θ}`, `damp::OutputDelay` | `design::OutputDelay<M>{θ}` |
 | `DemandLimit{.state, .outer, .lower, .upper}`, `l.demand = DemandLimit{…}` | `design::DemandLimit{…}`, `l.demand = design::DemandLimit{…}` |
 | `OperatingPoint{.x, .u, .y}` (new in 0.5, first in `damp::`) | `design::OperatingPoint{.x, .u, .y}` |
+| `design::NoDisturbance{}` among the options | leave it out: no disturbance model is the default |
 
 ## The runtime contract's names
 

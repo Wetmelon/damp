@@ -158,7 +158,7 @@ TEST_SUITE("Design options by type") {
         static_assert(design::OptionOf<design::OutputDisturbance<2>, Disturbance> && design::OptionOf<const Noise&, KalmanNoise>);
         static_assert(!design::OptionOf<Noise, Disturbance> && !design::OptionOf<double, Disturbance>);
         //! The named concepts the designs check with.
-        static_assert(design::DisturbanceModel<design::InputDisturbance<>> && !design::DisturbanceModel<design::NoDisturbance>);
+        static_assert(design::DisturbanceModel<design::InputDisturbance<>> && !design::DisturbanceModel<design::detail::Absent>);
         static_assert(design::DisturbanceModelFor<design::CustomDisturbance<2, 1, 1>, 2, 1, double> && design::DisturbanceModelFor<design::CustomDisturbance<2, 0, 1>, 2, 1, double>);
         static_assert(!design::DisturbanceModelFor<design::CustomDisturbance<3, 1, 1>, 2, 1, double> && !design::DisturbanceModelFor<design::CustomDisturbance<2, 1, 1>, 2, 1, float>);
         static_assert(design::DisturbanceModelFor<design::OutputDisturbance<2>, 2, 1, double>);
@@ -169,14 +169,14 @@ TEST_SUITE("Design options by type") {
         static_assert(option_count<Disturbance, Noise, design::OutputDisturbance<2>> == 1);
         static_assert(option_count<KalmanNoise, design::OutputDisturbance<2>, Noise> == 1);
         static_assert(option_count<Disturbance, Noise> == 0);
-        static_assert(std::is_same_v<option_t<Disturbance, design::NoDisturbance, Noise, design::OutputDisturbance<2>>, design::OutputDisturbance<2>>);
-        static_assert(std::is_same_v<option_t<Disturbance, design::NoDisturbance, Noise>, design::NoDisturbance>);
+        static_assert(std::is_same_v<option_t<Disturbance, design::detail::Absent, Noise, design::OutputDisturbance<2>>, design::OutputDisturbance<2>>);
+        static_assert(std::is_same_v<option_t<Disturbance, design::detail::Absent, Noise>, design::detail::Absent>);
 
-        constexpr auto dm = damp::design::detail::option<Disturbance>(design::NoDisturbance{}, kUnitNoise, design::OutputDisturbance{{0, 3}});
+        constexpr auto dm = damp::design::detail::option<Disturbance>(design::detail::Absent{}, kUnitNoise, design::OutputDisturbance{{0, 3}});
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(dm)>, design::OutputDisturbance<2>>);
         static_assert(dm.outputs[1] == 3);
-        constexpr auto none = damp::design::detail::option<Disturbance>(design::NoDisturbance{}, kUnitNoise);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(none)>, design::NoDisturbance>);
+        constexpr auto none = damp::design::detail::option<Disturbance>(design::detail::Absent{}, kUnitNoise);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(none)>, design::detail::Absent>);
     }
 
     TEST_CASE("an unknown type or a kind given twice is refused; an InputDelay is an option of the sampled designs") {
@@ -184,7 +184,7 @@ TEST_SUITE("Design options by type") {
         static_assert(TargetSet::known<> && TargetSet::unique<>);
         static_assert(TargetSet::known<design::OutputDisturbance<>> && TargetSet::known<design::CustomDisturbance<2, 1, 1>>);
         static_assert(!TargetSet::known<design::OutputDisturbance<>, double>);
-        static_assert(!TargetSet::unique<design::InputDisturbance<>, design::NoDisturbance>);                                       // two disturbance models
+        static_assert(!TargetSet::unique<design::InputDisturbance<>, design::detail::Absent>);                                      // two disturbance models
         static_assert(TargetSet::known<Noise, design::InputDisturbance<>> && TargetSet::unique<Noise, design::InputDisturbance<>>); // the target takes the noise and ignores it
         static_assert(!TargetSet::unique<Noise, Noise>);
         static_assert(TargetSet::unique<Noise, design::ObserverPoles<2>> && !TargetSet::apart<Noise, design::ObserverPoles<2>>); // one filter, as the law's
@@ -281,7 +281,7 @@ TEST_SUITE("Disturbance models") {
     TEST_CASE("sizes: one per input, per output, per column of G, or the model's") {
         using design::detail::disturbance_states;
         using design::detail::outputs_listed;
-        static_assert(disturbance_states<design::NoDisturbance, 2, 3, 4> == 0);
+        static_assert(disturbance_states<design::detail::Absent, 2, 3, 4> == 0);
         static_assert(disturbance_states<design::InputDisturbance<>, 2, 3, 4> == 2);
         static_assert(disturbance_states<design::OutputDisturbance<2>, 2, 3, 4> == 3);
         static_assert(outputs_listed<design::OutputDisturbance<2>> == 2);
@@ -305,7 +305,7 @@ TEST_SUITE("Disturbance models") {
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanNoise<2, 1>>);
         using design::detail::walk_fits;
         using design::detail::walk_states;
-        static_assert(walk_states<design::InputDisturbance<>> == 0 && walk_states<design::NoDisturbance> == 0 && walk_states<design::TrackedOutputs<1>> == 0);
+        static_assert(walk_states<design::InputDisturbance<>> == 0 && walk_states<design::detail::Absent> == 0 && walk_states<design::TrackedOutputs<1>> == 0);
         static_assert(walk_states<design::OutputDisturbance<2, 3>> == 3 && walk_states<design::CustomDisturbance<2, 1, 2, 0, double, 2>> == 2);
         static_assert(walk_fits<design::InputDisturbance<>, 2, double> && walk_fits<design::InputDisturbance<0, 2>, 2, double>);
         static_assert(!walk_fits<design::InputDisturbance<0, 1>, 2, double> && !walk_fits<design::InputDisturbance<0, 2, float>, 2, double>);
