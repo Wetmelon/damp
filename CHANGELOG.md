@@ -7,12 +7,6 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
-## [Unreleased]
-
-### Added
-
-- `make` builds a design shared by two files, its `Law` defined in one and ticked from an ISR in the other, with `-flto` under g++ and clang, and runs it, so the `inline constexpr` rule for a shared design is checked ([#244](https://github.com/Wetmelon/damp/issues/244)).
-
 ## [0.4.1] — 2026-12-04
 
 0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and [docs/migrating_0.4.md](docs/migrating_0.4.md) lists them.
