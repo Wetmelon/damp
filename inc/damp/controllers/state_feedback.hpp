@@ -375,7 +375,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  * constexpr double kTs = 0.01;
  * constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
  * constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, KalmanNoise{.Q = Qn, .R = 0.01}, OutputDelay<2>{0.015});
- * constexpr auto kOflqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, KalmanNoise{.Q = Qn, .R = 0.01}, InputDisturbance{.walk = 0.25});
+ * constexpr auto kLqgLoad = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, KalmanNoise{.Q = Qn, .R = 0.01}, InputDisturbance{.walk = 0.25});
  * constexpr auto kPlaced = design::state_feedback(discrete_plant, design::Poles{0.9, 0.95});
  * constexpr auto kGiven = design::state_feedback(discrete_plant, design::Gain{.K = Matrix{{12.5, 4.2}}}, design::TrackedOutputs{{0}});
  * static constinit Law<kLqi, float> law;

@@ -242,7 +242,7 @@ constexpr auto state_feedforward(const P& plant, const Args&... args) {
  *   u^\star_k = U_h y^\star_k + U_p d + U_s s_k,\qquad
  *   s_{k+1} = S s_k + S_p d .
  * @f]
- * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state of a law's target (design::detail::steady_state_target).
+ * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at r = y*.
  *
  * @tparam NX States of the model
  * @tparam NU Inputs, and as many controlled outputs
@@ -899,8 +899,8 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
  * terms exactly, and the reference held at its last sample supplies the rest.
  *
  * The inverse is certified on the steady state: its maps of the reference now must solve the
- * target system of a law's target (design::detail::steady_state_target) with a normwise backward error below √ε, and each
- * output row is checked against its own scale.
+ * steady-state target system of the LQ laws and MPC with a normwise backward error below √ε, and
+ * each output row is checked against its own scale.
  *
  * @see "Decoupling in the design and synthesis of multivariable control systems" (Falb &
  *      Wolovich, 1967), IEEE TAC 12(6): the relative degrees and the decoupling matrix
