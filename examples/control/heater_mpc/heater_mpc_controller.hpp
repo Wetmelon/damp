@@ -40,6 +40,9 @@ inline constexpr double kTs = 5.0;       // [s] control period: the dead time, s
 
 // Plant: the block, first order in degrees above ambient, τ ẋ = −x + K P
 inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};
+/// Where that model sits in degrees C: at the assumed ambient with the heater off. The design takes
+/// it, so the law reads and holds °C and its limits are the cartridge's watts.
+inline constexpr design::OperatingPoint kAtAmbient{.x = {kAmbient}, .u = {0.0}, .y = {kAmbient}};
 
 inline constexpr std::size_t kHorizon = 12; // [periods] 60 s, two time constants
 
@@ -58,16 +61,14 @@ inline constexpr design::KalmanNoise kNoise{.Q = 0.01, .R = 0.01};
 inline constexpr design::InputDisturbance kHeatLoss{.walk = 0.05};
 
 /// 12 periods ahead, 4 moves, no offset under a heat loss at the heater's input (a disturbance model), the dead time
-/// one delay state the filter carries. Designed at compile time; a failed design does not compile
-/// into a Law.
-inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, design::InputDelay{kDeadTime});
+/// one delay state the filter carries, about the ambient point: in °C. Designed at compile time; a
+/// failed design does not compile into a Law.
+inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, design::InputDelay{kDeadTime}, kAtAmbient);
 
-/// One control period in degrees C: thermistor reading in, heater power out [W]. The law works
-/// in degrees above the assumed ambient.
+/// One control period in degrees C: thermistor reading in, heater power out [W].
 template<typename Mpc>
 [[nodiscard]] inline float heater_period(Mpc& mpc, float setpoint_c, float temperature_c) {
-    const auto ambient = static_cast<float>(kAmbient);
-    return mpc.step(setpoint_c - ambient, temperature_c - ambient);
+    return mpc.step(setpoint_c, temperature_c);
 }
 
 /// The setpoint over the next kHorizon periods (°C), when the print job knows it ahead: entry k
@@ -78,12 +79,11 @@ using SetpointAhead = damp::array<float, kHorizon>;
 /// setpoint before it happens (it stops heating ahead of a step down) instead of after.
 template<typename Mpc>
 [[nodiscard]] inline float heater_period(Mpc& mpc, const SetpointAhead& setpoint_c, float temperature_c) {
-    const auto            ambient = static_cast<float>(kAmbient);
     typename Mpc::Preview r{};
     for (std::size_t k = 0; k < kHorizon; ++k) {
-        r[k] = setpoint_c[k] - ambient;
+        r[k] = setpoint_c[k];
     }
-    return mpc.step(r, temperature_c - ambient);
+    return mpc.step(r, temperature_c);
 }
 
 } // namespace damp::examples_heater_mpc

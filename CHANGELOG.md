@@ -11,9 +11,11 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
+- User docs at [wetmelon.github.io/damp](https://wetmelon.github.io/damp/), and as `damp-docs.zip` to read offline: the guide, the examples, and a page per design and option written from the headers ([#102](https://github.com/Wetmelon/damp/issues/102)). The README is now for developers working on Damp.
 - `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `design::OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
 - `design::state_feedback`, `design::observer` and `design::kalman` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
+- `design::mpc`, `design::mhe`, `design::state_feedforward` and `design::output_inverse` take the linearization as the plant or an `OperatingPoint` option too: the MPC and the MHE run in absolute units with their limits absolute, the QP in deviations inside, and the inverses' x*, u* and y* are absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law or a filter runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
 
 ### Changed
@@ -23,6 +25,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::relay_test` takes its bias and setpoint as `design::OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}`, the point every design takes, and `RelayTestResult::operating_point` is one; the relay test's own `OperatingPoint{.setpoint, .bias}` is gone.
 - The pendulum example finds its holding torque with `design::trim` instead of writing τ = −m g ℓ sin θ by hand, and the cart-pole and end-to-end examples linearize at the origin with no point spelled.
 - The pendulum's law carries its trimmed point, so its tick is `law.step(x)` and its `InputLimits` are the motor's own; the cart-pole and end-to-end examples pass their linearization as the plant, with no `to_state_space()`.
+- The heater MPC example's law carries the ambient as its operating point, so its tick is `law.step(setpoint, temperature)` in °C.
 - Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles` or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles` or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob` and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec` and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
 - Breaking: `OFLQG` and `OFMPC` are gone: an LQG or an MPC with a disturbance model deploys as `LQG law{res}` or `MPC law{res}` (or `Law<kRes, T>`), and `LQG` takes a design with a disturbance model ([#271](https://github.com/Wetmelon/damp/issues/271)).
@@ -37,6 +40,10 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `motor::FOController`'s tick is `step(…)`, not `current_controller(…)`, and its model and PIs are private: `d_axis()` and `q_axis()` read the PIs, `set_limits(d, q)` moves their limits and `set_plant_inversion(on)` replaces `plant_inversion_ff` ([#259](https://github.com/Wetmelon/damp/issues/259)).
 - `StateFeedback` and `MPC` share one set of tick forms, `control`, `step` and `track` with or without r, d and a planned trajectory, so the two can't drift apart ([#270](https://github.com/Wetmelon/damp/issues/270)).
 - Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
+
+### Fixed
+
+- An LQI or LQGI with the default anti-windup rests on its input limit while the error holds it there: each integrator takes the part of its step the clamp leaves, where it held the whole step and the command dipped under the limit and back every few ticks ([#362](https://github.com/Wetmelon/damp/issues/362)).
 
 ## [0.4.1] — 2026-12-04
 

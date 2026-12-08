@@ -895,6 +895,33 @@ constexpr void mpc_box_bounds(design::MPCArtifacts<NX, NU, NY, NP, NC, ND, T, NT
     }
 }
 
+/**
+ * @brief MPC limits @p lim about an operating point, in the QP's deviations from it: u less @p u_op,
+ *        the outputs @p outputs lists less @p y_op there, the states @p states lists less @p x_op
+ *        there (the law's model, u_op in each input delay state), each by bounds_less; Δu and d̂
+ *        as they are (a move and d have no point). An index past the model, which the design
+ *        refuses, reads no point. design::mpc's QP bounds and the runtime's set_limits.
+ */
+template<size_t NU, size_t NXC, size_t NYC, typename T, size_t ND, size_t NDU, size_t NXL, size_t NY>
+[[nodiscard]] constexpr design::MPCLimits<NU, NXC, NYC, T, ND, NDU> mpc_limits_about(
+    const design::MPCLimits<NU, NXC, NYC, T, ND, NDU>& lim,
+    const damp::array<size_t, NYC>&                    outputs,
+    const damp::array<size_t, NXC>&                    states,
+    const ColVec<NXL, T>&                              x_op,
+    const ColVec<NU, T>&                               u_op,
+    const ColVec<NY, T>&                               y_op
+) {
+    ColVec<NYC, T> y_listed{};
+    for (size_t k = 0; k < NYC; ++k) {
+        y_listed(k) = (outputs[k] < NY) ? y_op(outputs[k]) : T{0};
+    }
+    ColVec<NXC, T> x_listed{};
+    for (size_t k = 0; k < NXC; ++k) {
+        x_listed(k) = (states[k] < NXL) ? x_op(states[k]) : T{0};
+    }
+    return {bounds_less(lim.input, u_op), lim.input_rate, bounds_less(lim.output, y_listed), bounds_less(lim.state, x_listed), lim.disturbance};
+}
+
 } // namespace detail
 
 namespace design {
@@ -903,6 +930,7 @@ namespace design {
 namespace detail {
 
 using ::damp::detail::mpc_box_bounds;
+using ::damp::detail::mpc_limits_about;
 using ::damp::detail::MpcRows;
 
 template<size_t NP, size_t NC, size_t NXA, size_t NX, size_t NU, size_t NY, typename T>
@@ -1874,19 +1902,32 @@ template<size_t NP, size_t NC, size_t ND, size_t NT_max = 0, size_t NX, size_t N
  * @tparam NH        Outputs the target holds at r, as a TrackedOutputs or the disturbance model lists
  *                   them, NY when it lists none (r then the QP's reference on each output); 0: a
  *                   regulator, which takes no r
+ * @tparam NYP       The operating point's outputs, the plant's NY, for a design about one (0: none)
+ *
+ * About an operating point (a linearization as the plant, or an OperatingPoint option) the QP, the
+ * filter and the target are the deviation model's, and the law works in absolute units: the QP's
+ * rows are the limits less the point, while limits, the target (its offset) and the filter's
+ * readings and estimate are absolute. operating_point holds the point and reference_map r's held
+ * outputs, which the runtime's set_operating_point reads.
  */
-template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0>
+template<typename Law, typename Estimator, typename Target, size_t NID = 0, size_t NH = 0, size_t NYP = 0>
 struct [[nodiscard]] MPCResult {
     using T = Law::scalar;                                                                                ///< The scalar
     static constexpr size_t ND = detail::estimator_traits<detail::runtime_estimator_t<Estimator, T>>::ND; ///< Disturbance states the filter estimates (0: none)
+    static constexpr bool   kPoint = NYP > 0;                                                             ///< The design runs about an operating point
+    static constexpr size_t NXP = Law::nx - (NID * Law::nu);                                              ///< The plant's states: the law's model before its input delay states
     using Limits = MPCLimits<Law::nu, Law::nxc, Law::nyc, T, ND, Law::ndu>;                               ///< What limits holds, and the runtime's limits() returns
+    using Point = detail::maybe<kPoint, OperatingPoint<NXP, Law::nu, NYP, T>, detail::OffSlot::mpc_point>;
+    using PointMap = detail::maybe<kPoint && (NH > 0), Matrix<NH, NYP, T>, detail::OffSlot::mpc_point_map>;
 
-    Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits
+    Law                             mpc{};                               ///< The condensed Δu QP on the law's model (MPCArtifacts), its rows built for the limits (less the operating point about one)
     [[no_unique_address]] Estimator observer{};                          ///< The filter, design::observer's result of the spec's kind (nothing on the measured state)
-    Target                          target{};                            ///< The steady-state target's maps from the reference r and the disturbance d to (x_t, u_t)
+    Target                          target{};                            ///< The steady-state target's maps from the reference r and the disturbance d to (x_t, u_t), absolute about an operating point (its offset)
     Limits                          limits{};                            ///< The limits the law starts with, its limits(): input, input_rate, output, state and disturbance, in physical units (unbounded on a refused design)
     bool                            success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
     DesignStatus                    status{DesignStatus::not_converged}; ///< ok, or why the design failed
+    [[no_unique_address]] Point     operating_point{};                   ///< The point the model was linearized about (NYP > 0): the law works in absolute units about it
+    [[no_unique_address]] PointMap  reference_map{};                     ///< r's map of y: the outputs the target holds (NYP > 0 and NH > 0), which moves the target's offset with the point
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -1894,11 +1935,18 @@ struct [[nodiscard]] MPCResult {
     /** @brief The design in another scalar; refused when the QP's Hessian does not factor in it. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        const auto         law = mpc.template as<U>();
-        const DesignStatus st = (status == DesignStatus::ok) ? law.status : status;
-        return MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH>{
+        const auto                                                                                                                       law = mpc.template as<U>();
+        const DesignStatus                                                                                                               st = (status == DesignStatus::ok) ? law.status : status;
+        MPCResult<typename Law::template as_t<U>, typename Estimator::template as_t<U>, typename Target::template as_t<U>, NID, NH, NYP> out{
             law, observer.template as<U>(), target.template as<U>(), limits.template as<U>(), st == DesignStatus::ok, st
         };
+        if constexpr (kPoint) {
+            out.operating_point = operating_point.template as<U>();
+        }
+        if constexpr (kPoint && NH > 0) {
+            out.reference_map = reference_map.template as<U>();
+        }
+        return out;
     }
 
     /**
@@ -1933,7 +1981,8 @@ struct [[nodiscard]] MPCResult {
      * and gain, outside this block). The block is the law with no limit active, r held (no
      * Preview), Ru toward the target's input (no set_input_target) and no planned trajectory
      * (x_ref, u_ref): its poles are those design::mpc certified. A failed design gives the zero
-     * block.
+     * block. About an operating point it is the law in deviations from it: u − u_op from
+     * [r − y_op; d; x − x_op].
      *
      * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
      *       without its estimator.
@@ -2012,7 +2061,7 @@ template<typename Result, size_t ND, typename T>
  */
 using mpc_options = option_set<
     kind::InputLimits, kind::InputRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, one_of<kind::TrackedOutputs, kind::Disturbance>, kind::MeasuredDisturbance,
-    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
+    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::OperatingPoint>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -2119,6 +2168,84 @@ template<size_t NY, typename Aim>
 }
 
 /**
+ * @brief The constraints @p c about the operating point @p point, on a law's model of @p NXL states
+ *        (@p NID input delay states per input, each at u_op): the QP's rows in deviations from it
+ *        (mpc_limits_about), as a design on deviations by hand would take them. Themselves without
+ *        a point.
+ */
+template<size_t NXL, size_t NID, size_t NU, size_t NXC, size_t NYC, typename T, size_t NDU, typename Point>
+[[nodiscard]] constexpr MPCConstraintSet<NU, NXC, NYC, T, NDU> constraints_about(const MPCConstraintSet<NU, NXC, NYC, T, NDU>& c, const Point& point) {
+    if constexpr (has_point<Point>) {
+        MPCConstraintSet<NU, NXC, NYC, T, NDU> out = c;
+        out.limits = mpc_limits_about(c.limits, c.y_outputs, c.x_states, filter_point<NXL, NU, NID>(point).x, point.u, point.y);
+        return out;
+    } else {
+        static_cast<void>(point);
+        return c;
+    }
+}
+
+/**
+ * @brief @p out, an MPC design on the deviation model, about the operating point @p point: its QP's
+ *        limits absolute again (@p limits, the call's), its filter carrying the point
+ *        (with_operating_point), its target the offset that makes it absolute (target_at_point,
+ *        r's map @p held), the point and r's map recorded; refused with invalid_parameter for a
+ *        point that is not finite. @p out itself without a point.
+ */
+template<size_t NID, typename Result, typename Point, size_t NH, size_t NY, typename T, typename Limits>
+constexpr void place_at_point(Result& out, const Point& point, const Matrix<NH, NY, T>& held, const Limits& limits) {
+    if constexpr (has_point<Point>) {
+        out.mpc.constraints.limits = limits; // absolute, as the runtime reads and sets them
+        out.operating_point = point;
+        if constexpr (NH > 0) {
+            out.reference_map = held;
+        }
+        if (out.success && !point_finite(point)) {
+            out = refused<Result>(DesignStatus::invalid_parameter);
+        }
+    } else {
+        static_cast<void>(out);
+        static_cast<void>(point);
+        static_cast<void>(held);
+        static_cast<void>(limits);
+    }
+}
+
+/** @brief r's map of y for the outputs a target under @p Aim holds (held_selector), none for a regulator. */
+template<size_t NY, typename T, typename Aim>
+[[nodiscard]] constexpr Matrix<reference_outputs<Aim, NY>, NY, T> held_map_of(const Aim& aim) {
+    if constexpr (reference_outputs<Aim, NY> > 0) {
+        return held_selector<NY, T>(aim);
+    } else {
+        static_cast<void>(aim);
+        return {};
+    }
+}
+
+/** @brief A target design @p target about @p point (target_at_point, r's map @p held), itself without one. */
+template<size_t NID, typename Target, typename Point, size_t NH, size_t NY, typename T>
+[[nodiscard]] constexpr auto target_at(const Target& target, const Point& point, const Matrix<NH, NY, T>& held) {
+    if constexpr (has_point<Point>) {
+        return target_at_point<NID>(target, held, point);
+    } else {
+        static_cast<void>(point);
+        static_cast<void>(held);
+        return target;
+    }
+}
+
+/** @brief A filter design @p filter about @p point (with_operating_point), itself without one. */
+template<size_t NID, typename Filter, typename Point>
+[[nodiscard]] constexpr auto filter_at(const Filter& filter, const Point& point) {
+    if constexpr (has_point<Point>) {
+        return with_operating_point<NID>(filter, point);
+    } else {
+        static_cast<void>(point);
+        return filter;
+    }
+}
+
+/**
  * @brief The MPC on the measured state: the measurement is x, the QP on the plant's model and its
  *        outputs C·x with the measured-disturbance channel, and the target of
  *        design::detail::steady_state_target with the same options (held_target): on the outputs a
@@ -2126,7 +2253,7 @@ template<size_t NY, typename Aim>
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Held,
-    typename Delay = NoDelay>
+    typename Point = NoPoint, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto mpc_measured(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
@@ -2136,12 +2263,14 @@ template<
     const damp::optional<size_t>&                 budget,
     const MeasuredDisturbance<NX, NM, T>&         measured,
     const Held&                                   held,
+    const Point&                                  point = Point{},
     const Delay&                                  delay = Delay{}
 ) {
     constexpr size_t NXL = NX + (input_delay_states<Delay> * NU); // the plant, then the delay states
+    constexpr size_t NID = input_delay_states<Delay>;
     using Law = MPCArtifacts<NXL, NU, NY, NP, NC, NM, T, NT_max, NXC, NYC, NDU>;
-    using Target = held_target_t<Held, NX, NU, NY, NW, Delay, NM, T>;
-    using Result = MPCResult<Law, NoEstimator, Target, input_delay_states<Delay>, reference_outputs<Held, NY>>; // the runtime holds the delay states
+    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Held, NX, NU, NY, NW, Delay, NM, T>>(), point, held_map_of<NY, T>(held)));
+    using Result = MPCResult<Law, NoEstimator, Target, NID, reference_outputs<Held, NY>, point_outputs<Point>>; // the runtime holds the delay states
     const auto m = sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
@@ -2153,9 +2282,12 @@ template<
     }
     Result     out{};
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
-    out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints, terminal, budget, cost);
-    out.target = held_target<D>(sys, Ts, held, delay, *Bd);
-    return with_mpc_limits(set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_weights)), Bounds<0, T>{});
+    const auto map = held_map_of<NY, T>(held);
+    out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, cost); // about a point, on the deviations
+    out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd), point, map);
+    out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_weights));
+    place_at_point<NID>(out, point, map, constraints.limits);
+    return with_mpc_limits(out, Bounds<0, T>{});
 }
 
 /**
@@ -2171,7 +2303,7 @@ template<
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec,
-    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Delay = NoDelay, typename DisturbanceBox = Unset>
+    typename Held, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Point = NoPoint, typename Delay = NoDelay, typename DisturbanceBox = Unset>
 [[nodiscard]] constexpr auto mpc_estimated_design(
     const StateSpace<NX, NU, NY, T, NW, NV>&      sys,
     T                                             Ts,
@@ -2183,19 +2315,22 @@ template<
     const Spec&                                   spec,
     const Held&                                   held,
     const MeasuredDisturbance<NX, NM, T>&         measured,
+    const Point&                                  point = Point{},
     const Delay&                                  delay = Delay{},
     const DisturbanceBox&                         disturbance_limits = DisturbanceBox{}
 ) {
-    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;   // the disturbance model's, its walk checked by check_disturbance
-    constexpr size_t NXL = NX + (input_delay_states<Delay> * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
+    constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>; // the disturbance model's, its walk checked by check_disturbance
+    constexpr size_t NID = input_delay_states<Delay>;
+    constexpr size_t NXL = NX + (NID * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
-    const auto       Bm = measured_channel<D>(sys, Ts, measured, delay); // on the filter's model
-    const auto       kf = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm);
+    const auto       Bm = measured_channel<D>(sys, Ts, measured, delay);                                                   // on the filter's model
+    const auto       kf = filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm), point); // its readings and inputs absolute about a point
     const auto       aim = target_spec_of(spec, held);
+    const auto       map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
-    using Target = held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>;
+    using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>>(), point, map));
     using Law = MPCArtifacts<NXL, NU, NY, NP, NC, ND + NM, T, NT_max, NXC, NYC, NDU>;
-    using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, input_delay_states<Delay>, reference_outputs<Aim, NY>>; // the filter carries the delay states
+    using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, NID, reference_outputs<Aim, NY>, point_outputs<Point>>; // the filter carries the delay states
     Result     out{.observer = kf};
     const auto m = sampled_model(sys, Ts, D, in);
     if (m.status != DesignStatus::ok || !Bm) {
@@ -2204,31 +2339,32 @@ template<
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
     const auto         channels = disturbance_channels(spec, sys, m.law, Ts);
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
+    const auto         about = constraints_about<NXL, NID>(constraints, point); // about a point, on the deviations
     Matrix<NXL, ND, T> Bd{};
     if constexpr (ND > 0) {
         Bd = channels.Bd.template block<NXL, ND>(0, 0);
     }
     if constexpr (NM == 0) {
-        out.mpc = mpc_impl<NP, NC, ND, NT_max>(m.law, Bd, channels.Cd, weights, constraints, terminal, budget, cost);
+        out.mpc = mpc_impl<NP, NC, ND, NT_max>(m.law, Bd, channels.Cd, weights, about, terminal, budget, cost);
     } else {
         const Matrix<NXL, NM, T> Bm_law = Bm->template block<NXL, NM>(0, 0); // the law's model: before the late readings' delay states
-        out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, constraints, terminal, budget, cost);
+        out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, cost);
     }
     //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
-    out.target = held_target<D>(sys, Ts, aim, delay, *Bm);
-    return with_mpc_limits(
-        set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights)),
-        disturbance_limits_of<ND, T>(disturbance_limits)
-    );
+    out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm), point, map);
+    out = set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights));
+    place_at_point<NID>(out, point, map, constraints.limits);
+    return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
 }
 
 /**
  * @brief design::mpc in the plant's time domain (@p D plant) or sampled at @p Ts, once the options
  *        pass check_mpc_options: the options sorted by kind, the QP's room for terminal rows the
- *        InvariantSet's (none without one).
+ *        InvariantSet's (none without one), about the operating point @p point (point_of's: an
+ *        OperatingPoint, or NoPoint).
  */
-template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename... Opts>
-[[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Opts&... opts) {
+template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Point, typename... Opts>
+[[nodiscard]] constexpr auto mpc_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const MPCStageCost<NU, NY, T>& weights, const Point& point, const Opts&... opts) {
     constexpr bool kEstimated = mpc_estimated<Opts...>;
     constexpr bool kKalman = option_count<kind::KalmanNoise, Opts...> > 0; // a Kalman filter reads a disturbance model's walk
     constexpr bool kModelFits = check_delays<D, Opts...>() && check_filtered<kEstimated, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, kKalman, Opts...>();
@@ -2245,15 +2381,16 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
         if constexpr (kModelFits) {
             static_cast<void>(check_filter_spec_size<FilterOption, NX, NU, NY, NW, Opts...>());
         }
+        static_cast<void>(point);
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, delays_of(opts...), disturbance_limits
+            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
         );
     } else {
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
-        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, option<kind::InputDelay>(NoDelay{}, opts...));
+        return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, point, option<kind::InputDelay>(NoDelay{}, opts...));
     }
 }
 
@@ -2265,12 +2402,29 @@ using mpc_spec = spec_set<kind::MPCCost>;
  *        the plant, sized and in its scalar (stage_cost_of). Anything else there, bare braces
  *        included, does not compile (mpc_spec), nor does a weight of another size.
  */
-template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost, typename... Opts>
-[[nodiscard]] constexpr auto mpc_spec_of(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Cost& cost, const Opts&... opts) {
+template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename... Opts>
+[[nodiscard]] constexpr auto mpc_spec_of(const P& plant, plant_scalar_t<P> Ts, const Cost& cost, const Opts&... opts) {
+    using T = plant_scalar_t<P>;
+    constexpr size_t NU = plant_inputs<P>;
+    constexpr size_t NY = plant_outputs<P>;
     check_mpc_options<NP, NC, NU, NY, Opts...>();
+    const auto& sys = plant_of(plant);
+    const auto  point = [&] {
+        if constexpr (check_point<P, Opts...>()) {
+            return point_of(plant, opts...);
+        } else {
+            return NoPoint{}; // the message says why: no point, no second error
+        }
+    }();
+    const auto refuse_model = [&](auto out) {
+        if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
+            return refused<decltype(out)>(model); // a linearization that failed: refused as any failed design
+        }
+        return out;
+    };
     if constexpr (!mpc_spec::check<Cost>()) {
         static_cast<void>(cost);
-        return mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, opts...); // the message says why: the default cost, no second error
+        return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why: the default cost, no second error
     } else {
         constexpr bool kFits = mpc_cost_fits<Cost, NU, NY>;
         static_assert(
@@ -2279,9 +2433,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
             "(Qy and Rdu the identity, Ru zero), and .ecr_weight a number."
         );
         if constexpr (kFits) {
-            return mpc_with<D, NP, NC>(sys, Ts, stage_cost_of<NU, NY, T>(cost), opts...);
+            return refuse_model(mpc_with<D, NP, NC>(sys, Ts, stage_cost_of<NU, NY, T>(cost), point, opts...));
         } else {
-            return mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, opts...); // the message says why
+            return refuse_model(mpc_with<D, NP, NC>(sys, Ts, MPCStageCost<NU, NY, T>{}, point, opts...)); // the message says why
         }
     }
 }
@@ -2303,9 +2457,9 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * This form takes a discrete plant, and the cost's weights are per prediction step. The plant and
  * the cost are positional, the cost an MPCCost that names no size: the design sizes it from the
  * plant, and bare braces do not compile. The rest trails as options, at most one of each kind, in
- * any order. A linearization as the plant does not compile yet (#336): design on its
- * to_state_space(), in deviations from its operating point. On either form the options pick what
- * the law runs as:
+ * any order. The plant is a StateSpace or a linearization, design::linearize's result, which
+ * carries the operating point it was taken about (an OperatingPoint option names one for a
+ * StateSpace). On either form the options pick what the law runs as:
  *
  * - with no filter, TrackedOutputs or MeasuredDisturbance: MPC on the measured state x, a
  *   regulator as an LQR is (no r: control(), step(x));
@@ -2339,6 +2493,16 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * posed about x = 0, u = 0, or under a MeasuredDisturbance about the steady state that holds every
  * output at 0; the runtime stores no map of r and takes control(), step(x), control(d), step(d, x).
  *
+ * About an operating point, a linearization as the plant or an OperatingPoint option, the model is
+ * the deviation from it and the QP works in those deviations: its rows are the limits less the
+ * point, and x − x_op, u_prev − u_op and r − y_op are formed inside the runtime. Everything the
+ * law takes or reports is absolute, as on the LQ laws: the state or the readings, r and a Preview,
+ * the command, the limits (InputLimits, OutputLimits and StateLimits, and limits() and
+ * set_limits() at run time), the target, the input target and back_calculate. A planned
+ * trajectory is a difference from the target with r, and absolute on a regulator. A regulator holds
+ * the point itself, and a disturbance model estimates what the model about the point leaves. A
+ * linearization that failed is refused with its own status.
+ *
  * Beyond NC − 1 moves the input is held. With a TerminalCost, each input's first move has to
  * reach a predicted output within NP steps, or the law would never use that input: a shorter
  * horizon, NP = 1 on a model with a one-sample delay for one, is refused (invalid_parameter). An
@@ -2358,7 +2522,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param sys The discrete plant (Ts > 0); C its outputs, D = 0 on those the QP weighs or bounds.
+ * @param sys The discrete plant (Ts > 0): a StateSpace, or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
  * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per prediction step (left out: Qy = I, RΔu = I, Ru = 0).
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MPCResult, with the condensed QP, the filter, the target and the limits the law starts with; deploy it with `MPC law{res}`.
@@ -2477,6 +2641,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   (design::kalman's for a noise) and the steady-state target on the same delays, the late
  *   readings' delay states the filter's alone; the QP's model and its weights are as without it.
  *   Without a filter it does not compile.
+ * - `OperatingPoint`: the point a StateSpace plant was linearized about, its fields left out filled
+ *   (x and u zero, y the model's C·x + D·u there). The QP's rows are the limits less it, each
+ *   input delay state at u_op, and the filter and the target carry it, so the law works in
+ *   absolute units. Beside a linearization, which carries its own point, it does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete; a continuous plant takes mpc(plant, Ts, …).
@@ -2492,7 +2660,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   an OutputLimits or StateLimits index past the plant's outputs or the model's states, or listed
  *   twice; QPIterations{0}; an InvariantSet margin outside (0, 1); with a TerminalCost, an input
  *   with no Ru whose first move reaches no output within NP steps; an ObserverPoles pole or an
- *   ObserverGain entry that is not finite.
+ *   ObserverGain entry that is not finite; an operating point with an entry that is not finite.
  * - `singular`: the QP's Hessian is not positive definite, which RΔu ≻ 0 or Ru ≻ 0 rules out, and
  *   as<U>() refuses one that does not factor in U; the target's steady state is not unique
  *   (NZ = NU), or none holds every r (NZ < NU); ObserverPoles on a plant whose C is
@@ -2579,10 +2747,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *      Morari, 2009), Automatica 45(9)
  * @see damp::MPC, damp::SteadyStateTarget, design::observer and design::kalman
  */
-template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
+template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Cost>)
-[[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& sys, const Cost& cost = Cost{}, const Opts&... opts) {
-    return detail::mpc_spec_of<detail::Domain::plant, NP, NC>(sys, T{0}, cost, opts...);
+[[nodiscard]] constexpr auto mpc(const P& sys, const Cost& cost = Cost{}, const Opts&... opts) {
+    return detail::mpc_spec_of<detail::Domain::plant, NP, NC>(sys, detail::plant_scalar_t<P>{0}, cost, opts...);
 }
 
 /**
@@ -2602,7 +2770,7 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param plant The continuous plant (Ts = 0); C its outputs, D = 0 on those the QP weighs or bounds.
+ * @param plant The continuous plant (Ts = 0): a StateSpace, or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
  * @param Ts The law's sample period, finite and positive [s].
  * @param cost The continuous cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per second.
  * @param opts The options, in any order, at most one of each kind.
@@ -2641,20 +2809,9 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  * @see "Computing Integrals Involving the Matrix Exponential" (Van Loan, 1978), IEEE TAC 23(3)
  * @see state_feedback(plant, Ts, …) for the same discretization of an LQ cost
  */
-template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
-[[nodiscard]] constexpr auto mpc(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Cost& cost = Cost{}, const Opts&... opts) {
+template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, typename... Opts>
+[[nodiscard]] constexpr auto mpc(const P& plant, damp::type_identity_t<detail::plant_scalar_t<P>> Ts, const Cost& cost = Cost{}, const Opts&... opts) {
     return detail::mpc_spec_of<detail::Domain::sampled, NP, NC>(plant, Ts, cost, opts...);
-}
-
-/** @brief Refuses design::mpc<NP, NC> on a linearization as the plant, either form: not taken yet (#336). Does not compile. */
-template<size_t NP, size_t NC, LinearizedModel P, typename... Args>
-constexpr auto mpc(const P& plant, const Args&... args) {
-    static_assert(
-        sizeof(P) == 0,
-        "design::mpc does not take a linearization as its plant yet (#336): its QP's bounds are absolute. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
-        "the law takes x - x_op and y - y_op, its command adds u_op, and its bounds and references are less the point."
-    );
-    return decltype(mpc<NP, NC>(plant.to_state_space(), args...)){}; // the message says why: nothing further
 }
 
 /**
@@ -2812,13 +2969,13 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 namespace detail {
 
-/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs and any kind of gain spec. */
-template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t ND>
+/** @brief Whether @p Design is a filter design of these sizes and scalar, with any noise inputs and any kind of gain spec, about a point exactly where @p Point. */
+template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t ND, bool Point>
 inline constexpr bool is_filter_design = false;
 
-/** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec>
-inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec>, NXK, NU, NY, T, ND> = true;
+/** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind, about a point where the filter runs about one. */
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, bool Point>
+inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP>, NXK, NU, NY, T, ND, Point> = (OP == Point);
 
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
@@ -2829,6 +2986,7 @@ struct mpc_estimator_traits {
     static constexpr size_t outputs = 0;                 ///< NY: the readings it takes
     static constexpr size_t disturbances = 0;            ///< ND: its disturbance states
     static constexpr bool   disturbance_limited = false; ///< Whether the law holds a box on d̂: none without a filter
+    static constexpr bool   point = false;               ///< Whether the filter runs about an operating point: none without one
 
     /** @brief The design results it is built from: none. */
     template<typename Design>
@@ -2844,10 +3002,11 @@ struct mpc_estimator_traits<FixedGainObserver<NXK, NU, NY, T, ND, Store>> {
     static constexpr size_t outputs = NY;                                     ///< NY: the readings it takes
     static constexpr size_t disturbances = ND;                                ///< ND: its disturbance states
     static constexpr bool   disturbance_limited = Store::disturbance_limited; ///< Whether the law holds a box on d̂: the runtime's, or a `constexpr` design's DisturbanceLimits
+    static constexpr bool   point = Store::point;                             ///< Whether the filter runs about an operating point
 
-    /** @brief The design results it is built from: design::observer's, of its sizes and scalar. */
+    /** @brief The design results it is built from: design::observer's, of its sizes and scalar, about a point where the filter runs about one. */
     template<typename Design>
-    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND>;
+    static constexpr bool built_from = is_filter_design<Design, NXK, NU, NY, T, ND, Store::point>;
 };
 
 /** @brief No measured state: the estimator holds the state. */
@@ -2924,13 +3083,22 @@ struct NoMeasuredState {};
  *                   the QP about the steady state under d (x = 0, u = 0 without one), with no
  *                   map of r stored
  * @tparam NDU       Inputs with move limits (the design's InputRateLimits: NU; 0: none, no Δu rows)
+ * @tparam OP        Whether the design runs about an operating point (false: none, and no storage)
+ *
+ * About an operating point the QP works in deviations from it, as design::mpc built it, and every
+ * boundary is absolute: the measured state, the filter's readings and estimate, r and a Preview,
+ * the target, the held input, back_calculate, track, the input target, the limits and the
+ * command. control_impl forms x − x_op and u_prev − u_op for the QP's bounds, and r − y_op less the
+ * target's output deviation for its gradient; the bounds are the limits less the point
+ * (mpc_limits_about). The held input starts at u_op, and on a measured state with an InputDelay
+ * the delay states too.
  *
  * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v).
  * @see design::mpc
  */
 template<
     size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, size_t ND, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0,
-    size_t NID = 0, size_t NH = 0, size_t NDU = 0>
+    size_t NID = 0, size_t NH = 0, size_t NDU = 0, bool OP = false>
     requires damp::is_floating_point_v<T>
 class MPCCore {
     using Traits = detail::mpc_estimator_traits<Estimator>;
@@ -2948,10 +3116,12 @@ public:
 
     static constexpr size_t NREF = NH;                     ///< References r: one per output the target holds (0: a regulator)
     static constexpr bool   kTarget = (NH + NDE + ND) > 0; ///< A steady-state target to store: of r, or under a disturbance
+    static constexpr bool   kPoint = OP;                   ///< The design runs about an operating point
     static_assert(NH <= NY, "The target holds at most every output: NH ≤ NY.");
+    static_assert(!estimated || Traits::point == OP, "The filter runs about the operating point exactly when the MPC does: let it deduce, MPC law{res}, or name Law<kRes, T>.");
 
     using Artifacts = design::MPCArtifacts<NXM, NU, NY, NP, NC, NDE + ND, T, NT_max, NXC, NYC, NDU>;           ///< The QP: its disturbance channels [d̂; d]
-    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T>;                          ///< The target per unit [d̂; d] and r
+    using TargetResult = design::SteadyStateTargetResult<NXE, NU, NDE + ND, NREF, T, OP>;                      ///< The target per unit [d̂; d] and r, its offset about a point
     static constexpr bool kDisturbanceLimit = (NDE > 0) && Traits::disturbance_limited;                        ///< d̂'s box is held: the runtime's, or a `constexpr` design's DisturbanceLimits
     using DisturbanceLim = detail::maybe<kDisturbanceLimit, Bounds<NDE, T>, detail::OffSlot::disturbance_lim>; ///< d̂'s box, where held
     using Limits = design::MPCLimits<NU, NXC, NYC, T, NDE, NDU>;                                               ///< What limits() returns and set_limits() takes
@@ -2960,7 +3130,7 @@ public:
     [[no_unique_address]] Estimator estimator{};
     /** @brief A design it is built from: the QP and the target, and @p Kalman, the estimator's design (NoEstimator without one). */
     template<typename Observer>
-    using ResultWith = design::MPCResult<Artifacts, Observer, TargetResult, NID, NH>;
+    using ResultWith = design::MPCResult<Artifacts, Observer, TargetResult, NID, NH, (OP ? NY : 0)>;
     static constexpr size_t NXA = Artifacts::NXA;
     static constexpr size_t NZ = Artifacts::NZ;
     static constexpr size_t NZ1 = Artifacts::NZ1;
@@ -2982,9 +3152,10 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr explicit MPCCore(const ResultWith<Observer>& result)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
+        : estimator(make_estimator(result.observer)), point_(point_of(result)), art(artifacts_of(result, point_)), move_(move_of(art)), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
+        start_memory();
         prepare_solver();
     }
 
@@ -2992,9 +3163,10 @@ public:
     template<typename Observer>
         requires(Traits::template built_from<Observer>)
     constexpr MPCCore(const ResultWith<Observer>& result, const Solver& solver)
-        : estimator(make_estimator(result.observer)), art(artifacts_of(result)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
+        : estimator(make_estimator(result.observer)), point_(point_of(result)), art(artifacts_of(result, point_)), move_(move_of(art)), qp_solver_(solver), target_(target_of(result.target)), y_r_(held_map(art, target_)), inv_scale_u_(reciprocals(art.scale_u)), inv_scale_y_(output_reciprocals(art)), F_r_held_(held_gradient(art)) {
         refuse_unusable(result);
         take_disturbance_limits(result.limits.disturbance);
+        start_memory();
         prepare_solver();
     }
 
@@ -3149,7 +3321,10 @@ public:
      *        target for `r`: feedforward, as the LQ laws' control(r, x_ref, u_ref).
      *
      * The QP is posed about (x_t + x_ref, u_t + u_ref), each delay state at u_ref (on a filter,
-     * the late readings' at 0, as the LQ laws pad them). The plan measures the state from that
+     * the late readings' at 0, as the LQ laws pad them). A regulator (NH = 0) takes the trajectory
+     * absolute, as the LQ laws do without r: about an operating point the QP is posed about
+     * (x_ref, u_ref) themselves, under a measured d with the steady state's move under it added
+     * (SteadyStateTarget::shift); without a point that is the same. The plan measures the state from that
      * point and carries it on the model over the horizon, so a trajectory the model follows (a ramp
      * in position at the speed x_ref names, under the input u_ref that holds it) is tracked without
      * lag; through a filter the anchor carries the point's motion into the next predict. Each step's
@@ -3181,7 +3356,7 @@ public:
             return record(control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), d_a, ColVec<NDE, T>{}, x_a, estimator.anchor_input(), x_dev));
         } else {
             const ColVec<NXM, T> x = law_state();
-            const auto           t = steady(first_of(r), d); // the steady state under the measured d
+            const auto           t = (NH > 0) ? steady(first_of(r), d) : steady_move(d); // with r the target under d, x_ref and u_ref a difference from it; without, the trajectory absolute and d's move added
             const auto           x_a = ColVec<NXM, T>(detail::leading<NXM>(t.x) + ref);
             return record(control_impl(ahead, x, d, ColVec<ND, T>{}, x_a, ColVec<NU, T>(t.u + u_ref), ColVec<NXM, T>(x - x_a)));
         }
@@ -3261,7 +3436,7 @@ public:
         applied_.record(u, ColVec<NU, T>{});
     }
 
-    /** @brief Reset the controller memory (the held input returns to zero); a state estimate is left in place. */
+    /** @brief Reset the controller memory (the held input returns to zero, to u_op about an operating point); a state estimate is left in place. */
     constexpr void reset() {
         applied_ = detail::AppliedRecord<NU, T>{};
         if constexpr (estimated && ND > 0) {
@@ -3272,6 +3447,7 @@ public:
         } else if constexpr (NID > 0) {
             x_ = MeasuredState{}; // no input on its way, as the held input
         }
+        start_memory(); // about a point: the held input, and the delay states, at u_op
         last_status_ = design::QPStatus::Success;
         last_iterations_ = 0;
         last_slack_ = T{0};
@@ -3308,11 +3484,72 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
-        if (!lim.disturbance.valid() || (NDE > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !take_limits(art, lim)) {
+        if (!lim.disturbance.valid() || (NDE > 0 && !kDisturbanceLimit && detail::bounds_anything(lim.disturbance)) || !take_limits(art, lim, point_)) {
             return false;
         }
         move_ = move_of(art);
         take_disturbance_limits(lim.disturbance);
+        return true;
+    }
+
+    /**
+     * @brief The operating point the law runs about, the plant's: x_op on its states, u_op and y_op
+     *        (a design that took one)
+     */
+    [[nodiscard]] constexpr design::OperatingPoint<NXP, NU, NY, T> operating_point() const
+        requires OP
+    {
+        return {detail::leading<NXP>(point_.x), point_.u, point_.y};
+    }
+
+    /**
+     * @brief Move the operating point to @p op (any scalar), the plant's, keeping the QP, the
+     *        filter's gain and the target's maps: the law then runs about @p op as design::mpc would
+     *        have posed it there on the same deviation model
+     *
+     * The QP's rows become the limits in force less the new point, so the limits stay absolute; a
+     * target's offset moves with it (target_offset), and a filter's point too, its estimate kept
+     * where it is (FixedGainObserver::set_operating_point). The held input, and on a measured state
+     * the delay states, are absolute and stay. .x left out is 0 and .u left out is 0; the MPC reads
+     * the point's y (its target, its references, its output limits), so .y is given.
+     *
+     * Refused (false, nothing changed) for an entry that is not finite, and on a design with a
+     * terminal invariant set, which was built about the design's point. Absent on a `constexpr`
+     * design's Law<kRes, T> with a filter, whose filter's point is a constant of the type, and on a
+     * law whose design took no point.
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    template<size_t GX, size_t GU, size_t GY, typename U>
+        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXE, NU + ND, NY, T>& p) { e.set_operating_point(p); }))
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && GY == NY, "The point is the plant's: .x one entry per state, .u one per input (either left out: 0), and .y one per output, which the MPC reads.");
+        design::OperatingPoint<NXP, NU, NY, T> p{};
+        if constexpr (GX > 0) {
+            p.x = op.x.template as<T>();
+        }
+        if constexpr (GU > 0) {
+            p.u = op.u.template as<T>();
+        }
+        if constexpr (GY == NY) {
+            p.y = op.y.template as<T>();
+        }
+        if (!detail::point_finite(p) || art.terminal == detail::MPCTerminal::invariant_set) {
+            return false;
+        }
+        if constexpr (estimated) {
+            if (!estimator.set_operating_point(detail::filter_point<NXE, NU + ND, NID>(p))) {
+                return false;
+            }
+        }
+        point_.x = detail::filter_point<NXM, NU, NID>(p).x;
+        point_.u = p.u;
+        point_.y = p.y;
+        if constexpr (kTarget && NREF > 0) {
+            target_.offset = detail::target_offset<NID>(target_.target_r, point_.map, p);
+        } else if constexpr (kTarget) {
+            target_.offset = detail::target_offset<NID>(Matrix<NXE + NU, 0, T>{}, Matrix<0, NY, T>{}, p); // a regulator's target under d: the point itself
+        }
+        detail::mpc_box_bounds(art, about_point(art.constraints.limits, art, point_));
         return true;
     }
 
@@ -3383,7 +3620,68 @@ public:
 
 private:
     using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::OffSlot::mpc_target_r>;
-    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR>, detail::OffSlot::mpc_target>;
+    using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR, OP>, detail::OffSlot::mpc_target>;
+
+    /** @brief The operating point as the law holds it: x_op on the law's model (u_op in each input delay state), u_op, y_op, and r's held outputs for the target's offset at a new point. */
+    struct HeldPoint {
+        using Map = detail::maybe<(kTarget && NREF > 0), Matrix<NREF, NY, T>, detail::OffSlot::mpc_point_map>;
+        ColVec<NXM, T>            x{};   ///< x_op on the law's model
+        ColVec<NU, T>             u{};   ///< u_op
+        ColVec<NY, T>             y{};   ///< y_op
+        [[no_unique_address]] Map map{}; ///< r's held outputs, as a map of y (a target with r)
+    };
+    using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mpc_point>; ///< The operating point, where the design took one
+
+    /** @brief A design's point as the law holds it (nothing without one). */
+    template<typename Observer>
+    [[nodiscard]] static constexpr Point point_of(const ResultWith<Observer>& result) {
+        if constexpr (OP) {
+            HeldPoint p{};
+            p.x = detail::filter_point<NXM, NU, NID>(result.operating_point).x;
+            p.u = result.operating_point.u;
+            p.y = result.operating_point.y;
+            if constexpr (kTarget && NREF > 0) {
+                p.map = result.reference_map;
+            }
+            return p;
+        } else {
+            static_cast<void>(result);
+            return Point{};
+        }
+    }
+
+    /** @brief The absolute limits @p lim as the QP @p a's rows read them about the point @p p: less the point (mpc_limits_about), themselves without one. */
+    template<size_t ND_>
+    [[nodiscard]] static constexpr design::MPCLimits<NU, NXC, NYC, T, ND_, NDU> about_point(const design::MPCLimits<NU, NXC, NYC, T, ND_, NDU>& lim, const Artifacts& a, const Point& p) {
+        if constexpr (OP) {
+            return detail::mpc_limits_about(lim, a.constraints.y_outputs, a.constraints.x_states, p.x, p.u, p.y);
+        } else {
+            static_cast<void>(a);
+            static_cast<void>(p);
+            return lim;
+        }
+    }
+
+    /** @brief About an operating point, the law's memory as it starts: the held input, the input target and on a measured state each input delay state at u_op (the deviation law's 0). */
+    constexpr void start_memory() {
+        if constexpr (OP) {
+            applied_.emit(point_.u);
+            u_target_ = held_target(point_.u);
+            if constexpr (!estimated) {
+                x_ = point_.x; // the plant at the point until the first update, the inputs on their way at u_op
+            }
+        }
+    }
+
+    /** @brief The steady state's move under the measured `d` from where it is at d = 0: a regulator's base for a trajectory given absolute (zero without a target). */
+    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> steady_move(const ColVec<ND, T>& d) const {
+        if constexpr (kTarget) {
+            return target_.shift(ColVec<NREF, T>{}, d);
+        } else {
+            static_cast<void>(d);
+            return TargetPoint<NXE, NU, T>{};
+        }
+    }
     using MeasuredState = damp::conditional_t<estimated, detail::NoMeasuredState, ColVec<NX, T>>;
     using HeldMap = detail::maybe<(NH > 0 && NH < NY), Matrix<NY, NREF, T>, detail::OffSlot::held_outputs>;
     using HeldMeasured = detail::maybe<(estimated && ND > 0), ColVec<ND, T>, detail::OffSlot::held_measured>;
@@ -3479,13 +3777,13 @@ private:
 
     /** @brief The QP of a design, refused with the design when its filter or target was: valid() is false and control holds its input. */
     template<typename Observer>
-    [[nodiscard]] static constexpr Artifacts artifacts_of(const ResultWith<Observer>& result) {
+    [[nodiscard]] static constexpr Artifacts artifacts_of(const ResultWith<Observer>& result, const Point& p) {
         Artifacts a = result.mpc;
         if (!result.success && a.success) {
             a.success = false;
             a.status = result.status;
         }
-        if (a.success && !take_limits(a, result.limits)) {
+        if (a.success && !take_limits(a, result.limits, p)) {
             a.success = false; // limits edited on the result into ones the law cannot take
             a.status = design::DesignStatus::invalid_parameter;
         }
@@ -3511,12 +3809,13 @@ private:
     }
 
     /**
-     * @brief @p lim's u, Δu, output and state limits into the QP of @p a (its bound rows and its
-     *        clamp), as set_limits takes them: false, nothing changed, for one that is not a box,
-     *        or that is not the design's on a design with an invariant set, which was built for them.
+     * @brief @p lim's u, Δu, output and state limits into the QP of @p a (its bound rows, less the
+     *        point @p p about one, and its clamp), as set_limits takes them: false, nothing changed,
+     *        for one that is not a box, or that is not the design's on a design with an invariant
+     *        set, which was built for them.
      */
     template<size_t ND_>
-    [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const design::MPCLimits<NU, NXC, NYC, T, ND_, NDU>& lim) {
+    [[nodiscard]] static constexpr bool take_limits(Artifacts& a, const design::MPCLimits<NU, NXC, NYC, T, ND_, NDU>& lim, const Point& p) {
         if (!lim.input.valid() || !lim.input_rate.valid() || !lim.output.valid() || !lim.state.valid()) {
             return false;
         }
@@ -3529,7 +3828,7 @@ private:
         if (a.terminal == detail::MPCTerminal::invariant_set) {
             return false; // the set's
         }
-        detail::mpc_box_bounds(a, lim);
+        detail::mpc_box_bounds(a, about_point(lim, a, p));
         c.input = lim.input;
         c.input_rate = lim.input_rate;
         c.output = lim.output;
@@ -3545,16 +3844,23 @@ private:
             if constexpr (NREF > 0) {
                 t.target_r = design.target_r;
             }
+            if constexpr (OP) {
+                t.offset = design.offset; // absolute about the point
+            }
         } else {
             static_cast<void>(design);
         }
         return t;
     }
 
-    /** @brief The steady state for @p r0 under the measured `d`: the target's, or x = 0, u = 0 for a regulator without a disturbance. */
+    /** @brief The steady state for @p r0 under the measured `d`: the target's (absolute about a point), or for a regulator without a disturbance x = 0, u = 0, the point about one. */
     [[nodiscard]] constexpr TargetPoint<NXE, NU, T> steady(const ColVec<NREF, T>& r0, const ColVec<ND, T>& d) const {
         if constexpr (kTarget) {
             return target_.equilibrium(r0, d);
+        } else if constexpr (OP) {
+            static_cast<void>(r0);
+            static_cast<void>(d);
+            return TargetPoint<NXE, NU, T>{detail::on_filter_model<NXE>(point_.x), point_.u}; // the late readings', which the law does not read, at 0
         } else {
             static_cast<void>(r0);
             static_cast<void>(d);
@@ -3684,8 +3990,17 @@ private:
             xa(NXM + NU + j) = dq(j);
             xa_dev(NXM + NU + j) = dq_dev(j);
         }
+        if constexpr (OP) {
+            //! About an operating point the QP's x̃0 is the deviation from it: x − x_op and u'_prev − u'_op.
+            for (size_t i = 0; i < NXM; ++i) {
+                xa(i) = x(i) - point_.x(i);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                xa(NXM + j) = (applied_.applied(j) - point_.u(j)) * inv_scale_u_(j);
+            }
+        }
 
-        ColVec<NY, T> y_t = art.C * x_t; // the target's output, with any estimated output bias
+        ColVec<NY, T> y_t = art.C * less_point_x(x_t); // the target's output (its deviation from y_op about a point), with any estimated output bias
         if constexpr (NDQ > 0) {
             y_t = y_t + (art.Cd * dq);
         }
@@ -3694,7 +4009,7 @@ private:
         for (size_t i = 0; i < NZ; ++i) {
             f(i) = f_z(i);
         }
-        const ColVec<NI1, T> b = bounds(xa, xa_dev, y_t, u_t);
+        const ColVec<NI1, T> b = bounds(xa, xa_dev, y_t, less_point_u(u_t)); // the terminal set's target about the point
 
         // The default WarmStartActiveSetSolver caches chol(H) across ticks and
         // seeds each solve with the previous active set; the artifacts' QP
@@ -3725,6 +4040,34 @@ private:
         return ColVec<NU, T>(art.constraints.limits.input.saturate(applied_.applied + du) - applied_.feedforward);
     }
 
+    /** @brief @p x on the law's model less the operating point's x_op: the QP's state about one, @p x itself (no copy) without. */
+    [[nodiscard]] constexpr decltype(auto) less_point_x(const ColVec<NXM, T>& x) const {
+        if constexpr (OP) {
+            return detail::minus_column(x, point_.x);
+        } else {
+            return (x);
+        }
+    }
+
+    /** @brief @p u less the operating point's u_op: the QP's input about one, @p u itself (no copy) without. */
+    [[nodiscard]] constexpr decltype(auto) less_point_u(const ColVec<NU, T>& u) const {
+        if constexpr (OP) {
+            return detail::minus_column(u, point_.u);
+        } else {
+            return (u);
+        }
+    }
+
+    /** @brief A reference @p v on output @p i less the operating point's y_op there: the QP's reference about one, @p v itself without. */
+    [[nodiscard]] constexpr T point_less_y(T v, size_t i) const {
+        if constexpr (OP) {
+            return v - point_.y(i);
+        } else {
+            static_cast<void>(i);
+            return v;
+        }
+    }
+
     /**
      * @brief The QP's gradient on the moves, f = F_x·x̃0_dev − F_r·r'_dev − F_ut·u'_t,dev, from the
      *        target's output @p y_t and input @p u_t
@@ -3749,7 +4092,7 @@ private:
         if constexpr (kHeld && NH > 0 && NH == NY) {
             ColVec<NY, T> r_dev{detail::unfilled};
             for (size_t i = 0; i < NY; ++i) {
-                r_dev(i) = (r(i) - y_t(i)) * inv_scale_y_(i);
+                r_dev(i) = (point_less_y(r(i), i) - y_t(i)) * inv_scale_y_(i);
             }
             f_z = f_z - (F_r_held_ * r_dev);
         } else if constexpr (!kHeld && NH > 0) {
@@ -3757,7 +4100,7 @@ private:
             for (size_t kb = 0; kb < NP; ++kb) {
                 if constexpr (NH == NY) {
                     for (size_t i = 0; i < NY; ++i) {
-                        r_dev((kb * NY) + i) = (r[kb](i) - y_t(i)) * inv_scale_y_(i);
+                        r_dev((kb * NY) + i) = (point_less_y(r[kb](i), i) - y_t(i)) * inv_scale_y_(i);
                     }
                 } else {
                     //! The target's output for r[kb]: y_t moved by C·Nₓ·(r[kb] − r[0]), the held outputs at r[kb], the others where it puts them
@@ -3806,7 +4149,8 @@ private:
      * A_con (but for the slack's column) and in B_map: the output and state rows' state term is
      * formed once for both, and the input rows' is ∓u'_prev, B_map's ±1 there, read directly. The
      * move rows and the slack's row have no state term. The terminal set's rows read @p xa_dev
-     * and the target's output @p y_t and input @p u_t; the others read @p xa.
+     * and the target's output @p y_t and input @p u_t; the others read @p xa. About an operating
+     * point every one is the deviation from it: the QP's rows are the limits less the point.
      */
     [[nodiscard]] constexpr ColVec<NI1, T> bounds(const ColVec<NXA, T>& xa, const ColVec<NXA, T>& xa_dev, const ColVec<NY, T>& y_t, const ColVec<NU, T>& u_t) const {
         using R = MpcRows<NU, NP, NC, NYC, NXC, NDU>;
@@ -3915,6 +4259,7 @@ private:
     }
 
     [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as an LQG's (NDE > 0; default unbounded)
+    [[no_unique_address]] Point          point_{};           ///< The operating point the QP's deviations are about (a design that took one): members, as the QP's data are
     Artifacts                            art{};
     [[no_unique_address]] InputMove      move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     Solver                               qp_solver_{};
@@ -3969,6 +4314,12 @@ private:
  * of r. A disturbance model holds the outputs it lists at r, every output when it lists none, so an
  * offset-free MPC always takes r.
  *
+ * A design about an operating point (the linearization as the plant, or an OperatingPoint option)
+ * runs in absolute units: the state or the readings, r, the command and the limits are the plant's
+ * own, the QP's deviations from the point formed inside, and operating_point() reads the point.
+ * set_operating_point(op) moves it, the limits kept absolute, where everything it moves is a
+ * member: on the measured state, and with a filter on ::Tunable and ::Dense.
+ *
  * What a design does not have is not there to call: the d forms need a measured disturbance,
  * state_estimate() a filter and disturbance_estimate() an estimated disturbance. estimator is a
  * member of every MPC, an empty NoEstimator with no storage on the measured state.
@@ -4014,13 +4365,14 @@ template<
     size_t NID = 0,
     size_t NH = NY,
     size_t NDU = 0,
-    typename Estimator = NoEstimator>
+    typename Estimator = NoEstimator,
+    bool OP = false>
 class MPC
-    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>,
+    : private detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP>,
       public detail::TickForms<
-          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>,
-          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>::TickShape> {
-    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU>;
+          MPC<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator, OP>,
+          typename detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP>::TickShape> {
+    using Core = detail::MPCCore<NX, NU, NY, NP, NC, ND, T, Solver, NT_max, Estimator, NXC, NYC, NID, NH, NDU, OP>;
     using Forms = detail::TickForms<MPC, typename Core::TickShape>; ///< The tick forms, shared with StateFeedback
 
 public:
@@ -4041,12 +4393,12 @@ public:
     /** @brief From design::mpc: on the measured state, or with its filter (any noise inputs). A failed design is a compile error when constant-evaluated. The result is in the runtime's scalar: `MPC law{res.as<float>()};`. */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
-    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result) : Core(result) {}
+    constexpr explicit MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (OP ? NY : 0)>& result) : Core(result) {}
 
     /** @brief From that design with a specific solver instance (for stateful solver policies). */
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
-    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
+    constexpr MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH, (OP ? NY : 0)>& result, const Solver& solver) : Core(result, solver) {}
 
     /** @brief The measurement update with `m`: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
@@ -4067,11 +4419,13 @@ public:
     using Core::last_slack;
     using Core::last_status;
     using Core::limits;
+    using Core::operating_point;
     using Core::predict;
     using Core::qp_solver;
     using Core::reset;
     using Core::set_input_target;
     using Core::set_limits;
+    using Core::set_operating_point;
     using Core::state_estimate;
     using Core::valid;
 
@@ -4130,8 +4484,8 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
  * The guide names the artifacts' sizes as its own parameters, where mpc_runtime reads them
  * (MPCArtifacts::nx, …).
  */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&) -> MPC<
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH, NYP>&) -> MPC<
     NXM,
     NU,
     NY,
@@ -4146,12 +4500,13 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
     NID,
     NH,
     NDU,
-    detail::runtime_estimator_t<Observer, T>>;
+    detail::runtime_estimator_t<Observer, T>,
+    (NYP > 0)>;
 
 /** @brief MPC law{res, solver}: as MPC law{res}, with that solver. */
-template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH, typename Solver>
-MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&, const Solver&)
-    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>>;
+template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP, typename Solver>
+MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH, NYP>&, const Solver&)
+    -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>, (NYP > 0)>;
 
 namespace detail {
 
@@ -4160,8 +4515,8 @@ template<typename R, typename T>
 struct mpc_runtime {};
 
 /** @brief design::mpc runs as MPC: on the measured state, or with its filter, on dense members or on the design's nonzeros (members, or constants of the type). */
-template<typename Art, typename Observer, typename Target, size_t NID, size_t NH, typename T>
-struct mpc_runtime<design::MPCResult<Art, Observer, Target, NID, NH>, T> {
+template<typename Art, typename Observer, typename Target, size_t NID, size_t NH, size_t NYP, typename T>
+struct mpc_runtime<design::MPCResult<Art, Observer, Target, NID, NH, NYP>, T> {
     /** @brief The design's MPC with the estimator @p Estimator. */
     template<typename Estimator>
     using with = MPC<
@@ -4179,7 +4534,8 @@ struct mpc_runtime<design::MPCResult<Art, Observer, Target, NID, NH>, T> {
         NID,
         NH,
         Art::ndu,
-        Estimator>;
+        Estimator,
+        (NYP > 0)>;
     using type = with<runtime_estimator_t<Observer, T>>;                      ///< MPC, its filter's matrices dense members
     static constexpr bool filtered = !damp::is_same_v<Observer, NoEstimator>; ///< Whether it has a filter, which can run on the design's nonzeros
     template<const auto& Res>

@@ -204,8 +204,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        Handover; Unset for none). A refused design ships none.
  * @return Refused with DesignStatus::invalid_parameter for a limit that is not a box (an end NaN
  *         or ±Inf, or a lower end above its upper one), a negative tracking time or a fade time
- *         that is not finite and positive; not_converged when back-calculation is asked for and
- *         the gain has no SVD; else @p law, a failed one as it is
+ *         that is not finite and positive; not_converged when the law has integrators and the
+ *         pseudo-inverse of its gain on them, which both anti-windups move ξ through, has no SVD;
+ *         else @p law, a failed one as it is
  */
 template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t NDU, typename Fade>
 [[nodiscard]] constexpr Result with_limits(Result law, const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits, T tracking_time, const Fade& handover) {
@@ -229,9 +230,9 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
     if constexpr (NI > 0) {
         law.tracking_time = tracking_time;
         if (const auto unwind = integrator_unwind<NI>(law.K)) {
-            law.integral.unwind = *unwind; // formed for any tracking time: the runtime's may be set later
-        } else if (tracking_time > T{0}) {
-            return refused<Result>(DesignStatus::not_converged); // back-calculation asked for, and no SVD of the gain
+            law.integral.unwind = *unwind; // conditional integration and back-calculation both take a clamp's excess through it
+        } else {
+            return refused<Result>(DesignStatus::not_converged); // no SVD of the gain
         }
     }
     return law;

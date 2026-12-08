@@ -131,7 +131,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `StateLimits` |  | ✓ |
 | `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ |
 | `QPIterations` |  | ✓ |
-| `OperatingPoint` | ✓ |  |
+| `OperatingPoint` | ✓ | ✓ |
 
 - ¹ At most one of `IntegralAction`, `TrackedOutputs` and a disturbance model per call.
 - ² At most one of `KalmanNoise`, `ObserverPoles` and `ObserverGain` per call.
@@ -149,6 +149,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | --- | --- | --- |
 | `TrackedOutputs` |  | ✓ |
 | `InputDelay` | ✓ | ✓ |
+| `OperatingPoint` | ✓ | ✓ |
 <!-- /option-matrix -->
 
 ### Estimators
@@ -169,7 +170,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `InitialEstimate` |  |  |  |  | ✓ | ✓ |  |  |  |  | ✓ |  |
 | `InnovationDeadband` |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  |  | ✓ |  |
-| `OperatingPoint` | ✓ | ✓ |  |  |  |  |  |  |  |  |  | ✓ |
+| `OperatingPoint` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->

@@ -351,8 +351,11 @@ template<typename Terms, typename... Opts>
  * them as it refuses the InputLimits.
  *
  * tracking_time picks how the integrators meet a clamp, as PIDGains::tracking_time does. At 0, the default, an
- * integrator holds where integrating its error would push a clamped input further (conditional
- * integration): it stops, and keeps what it had. Above 0 it integrates as ever and is pulled toward
+ * integrator takes only the part of its step that leaves the command at the clamp (conditional
+ * integration): where the last command was past a limit, the excess is taken off the step,
+ * through the same (∂u/∂ξ)⁺ as below, and what is left of the step, between none and all of it, is
+ * integrated. The integrator never moves against its error and never gives up what it had, and a
+ * command the error holds on its limit rests there, flat, while the plant moves. Above 0 it integrates as ever and is pulled toward
  * the value that would have asked for the input applied (back-calculation),
  * @f[
  *   \xi \leftarrow \xi + T_s\, e + \min\!\left(\tfrac{T_s}{T_t}, 1\right)
@@ -373,9 +376,9 @@ template<typename Terms, typename... Opts>
  * the integrators carry, which is why it is the default, as tracking_time = 0 is on a PID. It is a
  * member of the result, and the runtime reads it with `law.tracking_time()` and takes a new one with
  * the redesign set_gains(res) installs; one that is negative or not finite is refused, by the design
- * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed. A tracking time
- * above 0 on a gain whose (∂u/∂ξ)⁺ cannot be formed (its SVD does not converge) is refused with
- * DesignStatus::not_converged.
+ * with DesignStatus::invalid_parameter and by set_gains with false, nothing changed. A gain whose
+ * (∂u/∂ξ)⁺ cannot be formed (its SVD does not converge) is refused with
+ * DesignStatus::not_converged, whatever the tracking time.
  *
  * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: back-calculation and conditional
  *      integration

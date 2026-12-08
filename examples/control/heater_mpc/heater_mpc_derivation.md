@@ -86,7 +86,7 @@ flowchart LR
     F["fan: −5 W"] --> H
 ```
 
-Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)`.
+Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL, `law.step(setpoint, temperature)` in °C. The model is in degrees above ambient, and the design takes where it sits, `OperatingPoint{.x = {kAmbient}, .u = {0.0}, .y = {kAmbient}}` (`kAtAmbient`): the law takes the reading and the setpoint in °C and forms their distance above ambient itself, and its limits are the cartridge's 0 … 40 W.
 
 ---
 

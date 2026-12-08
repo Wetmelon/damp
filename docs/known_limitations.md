@@ -11,6 +11,7 @@
 | No C++ standard headers | The core builds without them; `damp/workbench.hpp` does not: [below](#no-c-standard-headers) |
 | Delay in a design | An option of the sampled designs, with the gaps [below](#delay-in-a-design) |
 | Limits and anti-windup | One contract, with the gaps [below](#limits-and-anti-windup) |
+| A large operating point in float | A law about a point works in deviations and costs no precision beyond the reading's own, but a float reading far from 0 against the resolution it needs has lost it already: [below](#a-large-operating-point-in-float) |
 | NaN and ±Inf | A parameter is refused; on a tick, a filter refuses a reading that is not finite and a law checks nothing else: [below](#nan-and-inf) |
 
 ## No C++ standard headers
@@ -88,6 +89,12 @@ Units:
 - A `StateSpace` whose `Ts` is NaN, ±Inf or negative is neither discrete nor continuous, and the designs refuse it (`invalid_sample_time`).
 - A filter refuses a reading that is not finite and holds its estimate (#187), so a law through a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state or input to a law without a filter gives a NaN command.
 - So the firmware should check its readings (`damp::isfinite`, which holds under `-ffast-math`) before it ticks a law.
+
+## A large operating point in float
+
+A law or a filter designed about an `OperatingPoint` takes absolute readings and returns an absolute command, and works in deviations inside: it subtracts the point from each reading once per tick, keeps its state as a deviation, and adds the point back on the way out. Neither step accumulates, and the subtraction is exact when a reading is within a factor of two of the point.
+
+The limit is the reading itself. A `float` near y_op resolves about half an ulp of y_op before Damp sees it: at y_op = 300 that is 1.5e-5, harmless; for a raw encoder count near 1e7 it is 0.5 count, and for a timestamp in seconds since boot it grows by the hour. No subtraction recovers that. Take the reading relative to a nearby reference before it becomes a `float` (an integer count difference, the encoder tracker's wrap), or deploy that law in `double`.
 
 ## Implementation notes
 

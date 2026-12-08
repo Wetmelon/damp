@@ -211,7 +211,7 @@ void write_plot(const Trace& a, const char* a_name, const Trace& b, const char* 
 } // namespace
 
 // The same design blind to the dead time: the same call without the InputDelay
-static constexpr auto naive_law = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss);
+static constexpr auto naive_law = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, kAtAmbient);
 
 int main() {
     fmt::print("===== Hotend, MPC with a disturbance model through a one-period dead time (host SIL) =====\n\n");

@@ -44,6 +44,7 @@ struct Response {
     double settle_time{0.0}; ///< [s] the last time |y − r| was 2 % of r or more
     double final_error{0.0}; ///< [m] |y − r| at the end
     double force_peak{0.0};  ///< [N] max |u| sent
+    int    landings{0};      ///< times the force came onto its limit from inside it
     bool   success{false};   ///< the simulation reached t_end
 };
 
@@ -60,9 +61,14 @@ template<typename Tick>
     FixedStepSolver solver(rk4, 0.001);
     const auto      sim = simulate_sampled(mass, read, tick, solver, Ts, ColVec{0.0, 0.0}, {0.0, t_end});
 
-    Response res{.success = sim.success};
+    Response     res{.success = sim.success};
+    const double on_limit = static_cast<double>(static_cast<float>(u_max)); // the float law's limit
+    bool         was_on = false;
     for (size_t i = 0; i < sim.x.size(); ++i) {
         const double e = sim.x[i](0) - target;
+        const bool   on = damp::abs(sim.u[i](0)) >= on_limit;
+        res.landings += (on && !was_on) ? 1 : 0;
+        was_on = on;
         res.overshoot = damp::max(res.overshoot, e);
         res.force_peak = damp::max(res.force_peak, damp::abs(sim.u[i](0)));
         if (damp::abs(e) >= 0.02 * target) {
@@ -88,7 +94,7 @@ int main() {
         return ColVec{static_cast<double>(damp::clamp(u, static_cast<float>(-u_max), static_cast<float>(u_max)))};
     });
 
-    fmt::print("InputLimits in the design: overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N\n", aware.overshoot, aware.settle_time, t_end, aware.final_error, aware.force_peak);
+    fmt::print("InputLimits in the design: overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N, onto it {}x\n", aware.overshoot, aware.settle_time, t_end, aware.final_error, aware.force_peak, aware.landings);
     fmt::print("Clamped outside the law:   overshoot {:.3f} m, 2 % settling {:.2f} s, |e| at {:.0f} s {:.1e} m, max |u| {:.3f} N\n", naive.overshoot, naive.settle_time, t_end, naive.final_error, naive.force_peak);
 
     bool       ok = true;
@@ -103,6 +109,10 @@ int main() {
     // settles within 2 % in 1.6 s, and the full 1.2 N alone needs 1.6 s to cover the metre.
     check(aware.success && naive.success, "both simulations reach the end");
     check(aware.force_peak <= u_max + 1e-6, "the law's force stays inside its InputLimits (u_max in float)");
+    // The integrator takes only the part of each step that keeps the force on its limit, so the
+    // force lands on 1.2 N once and leaves it once, flat in between: one that held its whole step
+    // and took the next whole dipped under the limit and came back every few ticks (#362).
+    check(aware.landings == 1, "the law's force rests on its limit for the whole rise: it lands on it once");
     // Its integrator held while the force is clamped, the law leaves the clamp with nothing to
     // unwind and finishes as the unsaturated design does: under 5 %, within about a second of it.
     check(aware.overshoot < 0.05 * target, "with the limit in its design, the LQI overshoots under 5 %");

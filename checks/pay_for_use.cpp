@@ -109,6 +109,14 @@ constexpr auto                         kLqgDistBare = lqr_of(kNoise, InputDistur
 constexpr auto                         kLqgDistDisturbance = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, DisturbanceLimits{.lower = {-0.5}, .upper = {0.5}});
 constexpr auto                         kLqgDistPoint = lqr_of(kNoise, InputDisturbance{.walk = 1.0}, OperatingPoint{.x = {0.5, 0.0}, .u = {1.0}, .y = {0.7}}); // the target's offset, the filter's anchor about the point
 
+// The model inverses, on a lag the stable inverse takes, held at x = 0.4 by u = 0.8.
+constexpr StateSpace<2, 1, 1> kLag{.A = {{0.0, 1.0}, {-2.0, -3.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+constexpr OperatingPoint      kHeld{.x = {0.4, 0.0}, .u = {0.8}, .y = {0.45}};
+constexpr auto                kFeedforwardBare = state_feedforward(kLag, 0.01);
+constexpr auto                kFeedforwardPoint = state_feedforward(kLag, 0.01, kHeld); // u* absolute: its offset added
+constexpr auto                kInverseBare = output_inverse<3>(kLag, 0.01);
+constexpr auto                kInversePoint = output_inverse<3>(kLag, 0.01, kHeld); // y*, x* and u* absolute: its offset added
+
 } // namespace
 
 // ---- the ticks ------------------------------------------------------------------------------
@@ -162,6 +170,10 @@ constexpr auto                         kLqgDistPoint = lqr_of(kNoise, InputDistu
         static constinit Law<res, float> law;                                           \
         return law.step(ColVec{r}, ColVec{y});                                                 \
     }
+
+#define PFU_FEEDFORWARD(option, res)                                                                                       extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__tunable(float x0, float x1, float n0, float n1) {            static constinit Law<res, float>::Tunable law;                                                                          return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                                 }                                                                                                                       extern "C" [[gnu::flatten]] float pfu__feedforward__##option##__law(float x0, float x1, float n0, float n1) {               static constinit Law<res, float> law;                                                                                   return law.control(ColVec{x0, x1}, ColVec{n0, n1});                                                                 }
+
+#define PFU_INVERSE(option, res)                                                                                extern "C" [[gnu::flatten]] float pfu__inverse__##option##__tunable(float y0, float y1, float y2) {            static constinit Law<res, float>::Tunable law;                                                             const auto p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});                                             return p.x(0) + p.x(1) + p.u(0);                                                                       }                                                                                                          extern "C" [[gnu::flatten]] float pfu__inverse__##option##__law(float y0, float y1, float y2) {                static constinit Law<res, float> law;                                                                      const auto p = law.step({ColVec{y0}, ColVec{y1}, ColVec{y2}});                                             return p.x(0) + p.x(1) + p.u(0);                                                                       }
 
 #define PFU_FILTERED(family, option, res)                                               \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y) {        \
@@ -227,3 +239,9 @@ PFU_FILTERED(lqg, point, kLqgPoint)
 PFU_OFFSET(lqg_dist, bare, kLqgDistBare)
 PFU_OFFSET(lqg_dist, disturbance, kLqgDistDisturbance)
 PFU_OFFSET(lqg_dist, point, kLqgDistPoint)
+
+PFU_FEEDFORWARD(bare, kFeedforwardBare)
+PFU_FEEDFORWARD(point, kFeedforwardPoint)
+
+PFU_INVERSE(bare, kInverseBare)
+PFU_INVERSE(point, kInversePoint)

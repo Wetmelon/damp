@@ -23,7 +23,8 @@ tree.
 | Public API table | [REFERENCE.md](REFERENCE.md) (regen: `make refs` or `python3 tools/gen_reference.py`) |
 | API shape: design calls, delays, ticks, limits, errors, the `Law` spellings | [docs/architecture.md](docs/architecture.md) |
 | Option matrices, one line per design | [docs/design_calls.md](docs/design_calls.md) |
-| Product front door | [README.md](README.md), [docs/guide.md](docs/guide.md) (task table + MATLAB® / firmware names), [CHANGELOG.md](CHANGELOG.md) |
+| User docs (the site, `make site`, published to [wetmelon.github.io/damp](https://wetmelon.github.io/damp/) by `make site-publish`) | docs/guide.md, examples/README.md, the migration notes, CHANGELOG.md, known limitations and issues, and a page per design and option from the headers |
+| Developer front door | [README.md](README.md) (a short blurb for users, then how Damp is built and checked), [docs/architecture.md](docs/architecture.md), [docs/design_calls.md](docs/design_calls.md) |
 
 ## Build and test
 

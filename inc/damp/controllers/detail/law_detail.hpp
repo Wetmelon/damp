@@ -95,6 +95,11 @@ enum class OffSlot : uint8_t {
     law_point_r,           ///< StateFeedbackCore's r at the point (a reference with no offset there)
     law_point_map,         ///< StateFeedbackCore's map of y for r at the point (none to move: a `constexpr` design's Law)
     target_offset,         ///< A steady-state target's [x_t; u_t] at the operating point (a target about no point)
+    inverse_offset,        ///< A model inverse's offset about an operating point (an inverse about no point): StateFeedforward's u*, OutputInverse's x*
+    inverse_input_offset,  ///< OutputInverse's u* at y* = 0 about an operating point (an inverse about no point)
+    mpc_point,             ///< MPCResult::operating_point and MPC's (a design about no point)
+    mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no r)
+    mhe_point,             ///< MHEResult::operating_point and MHE's (a design about no point)
 };
 
 /**

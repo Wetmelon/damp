@@ -464,8 +464,10 @@ TEST_SUITE("LQ limits") {
     }
 
     TEST_CASE("InputLimits is the LQ design and law LQRLimits gave, through the config too") {
-        //! Recorded with LQRLimits{.u_lim = {-kLimit, kLimit}} before InputLimits replaced it: the gains, and the
-        //! LQI's commands on a step that drives it onto the limit.
+        //! The gains recorded with LQRLimits{.u_lim = {-kLimit, kLimit}} before InputLimits replaced it,
+        //! and the LQI's commands on a step that drives it onto the limit, recorded again when its
+        //! integrator came to take the part of its step the clamp leaves (#362): at tick 50 it rests on
+        //! the limit, where the whole-step hold had it 0.6 % under it.
         const auto lqr = design::state_feedback(plant(), kTs, kFree, kBound);
         REQUIRE(lqr.success);
         CHECK(lqr.K(0, 0) == doctest::Approx(2.2848741073255541).epsilon(1e-12));
@@ -500,10 +502,10 @@ TEST_SUITE("LQ limits") {
         const auto got = run(lqi);
         CHECK(got[0] == 0.0);
         CHECK(got[1] == doctest::Approx(0.40694881271785843).epsilon(1e-9));
-        CHECK(got[2] == doctest::Approx(1.0433463780799417).epsilon(1e-9));
-        CHECK(got[3] == doctest::Approx(0.55416557619751838).epsilon(1e-9));
-        CHECK(got[4] == doctest::Approx(0.92109412242830047).epsilon(1e-9));
-        CHECK(got[5] == doctest::Approx(1.0220145809046597).epsilon(1e-9));
+        CHECK(got[2] == kLimit);
+        CHECK(got[3] == doctest::Approx(0.53595288655569195).epsilon(1e-9));
+        CHECK(got[4] == doctest::Approx(0.9280213901649752).epsilon(1e-9));
+        CHECK(got[5] == doctest::Approx(1.0222305234331388).epsilon(1e-9));
     }
 
     TEST_CASE("an LQR with an InputRateLimits is the same LQR followed by a slew clamp and back_calculate") {
@@ -718,7 +720,7 @@ TEST_SUITE("LQ limits") {
         LQI        law{res.template as<T>()};
         const auto tick = [&] {
             law.update(ColVec<2, T>{});
-            const T u = law.control(ColVec<1, T>{T{100}}); // far above what the input limits allow
+            const T u = law.control(ColVec<1, T>{T{1}}); // ξ asks for more than the input limits allow, by more than a step
             law.predict();
             return u;
         };
@@ -808,6 +810,90 @@ TEST_SUITE("LQ limits") {
         const double tracked = offset(kTs);
         CHECK(damp::abs(held) < 0.015);                    // about 0.006
         CHECK(damp::abs(tracked) > 4.0 * damp::abs(held)); // about 0.05
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0: the integrators take the part of their step the clamp's excess leaves, none against it and no more than it", T, float, double) {
+        const auto res = design::state_feedback(plant(), kTs, kFree, kBound, kIntegral);
+        REQUIRE(res.success);
+        LQI        law{res.template as<T>()};
+        const T    du_dxi = -law.getK()(0, 2);
+        const T    h = static_cast<T>(kTs);
+        const auto tick = [&](T xi, T r) {
+            law.integral.xi(0) = xi;
+            law.update(ColVec<2, T>{});
+            const T u = law.control(ColVec<1, T>{r});
+            const T excess_in_xi = (u - law.integral.asked(0)) / du_dxi;
+            const T step = h * law.integral.e(0);
+            law.predict();
+            return damp::array<T, 3>{law.integral.xi(0) - xi, step, excess_in_xi};
+        };
+        const T at_limit = static_cast<T>(kLimit) / du_dxi; // ξ that asks for the limit at rest, r = 0
+        //! Past the limit by half a step: the integrator takes the other half.
+        const T    r = T{1};
+        const T    half = T{0.5} * h * r;
+        const auto part = tick(at_limit + half, r);
+        CHECK(part[2] < T{0});
+        CHECK(damp::abs(part[0] - (part[1] + part[2])) <= T{16} * eps<T>() * (damp::abs(at_limit) + part[1]));
+        CHECK(part[0] > T{0});
+        CHECK(part[0] < part[1]);
+        //! Past it by more than the step: it holds, exactly.
+        CHECK(tick(T{2} * at_limit, r)[0] == T{0});
+        //! A step away from the clamp: the whole of it.
+        const auto away = tick(T{2} * at_limit, -r);
+        CHECK(damp::abs(away[0] - away[1]) <= T{4} * eps<T>() * at_limit); // the step, to the rounding of ξ + step − ξ
+        //! Inside the limit: the whole step, the excess an exact 0.
+        const auto inside = tick(T{0}, r);
+        CHECK(inside[2] == T{0});
+        CHECK(inside[0] == inside[1]);
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0: an LQI and an LQGI on their InputLimits rest on the limit over the rise, the command never hunting across it", T, float, double) {
+        //! The example's law (examples/control/lqi): a 1 m step asks 2.8 N of a 1.2 N actuator. An
+        //! integrator that held its whole step while the last command was clamped, and took the next
+        //! whole step after one that was not, put the command under the limit and back every few
+        //! ticks, 50 reversals over the rise and dips to 13% under the limit (#362).
+        constexpr double                kMax = 1.2;
+        constexpr design::InputLimits   kForce{.lower = {-kMax}, .upper = {kMax}};
+        constexpr design::LQRCost<2, 1> kFast{.Q = Q, .R = 0.1};
+        const auto                      model = sampled<T>();
+        const T                         lim = static_cast<T>(kMax);
+        const auto                      rise = [&](auto& law, auto feed) {
+            ColVec<2, T> x{};
+            T            prev{0};
+            T            last_move{0};
+            int          reversals = 0;
+            int          landings = 0;
+            int          on_limit = 0;
+            bool         was_on = false;
+            for (int k = 0; k < 300; ++k) {
+                feed(law, x);
+                const T u = law.control(ColVec<1, T>{T{1}});
+                law.predict();
+                const bool on = damp::abs(u) == lim;
+                landings += (on && !was_on) ? 1 : 0;
+                on_limit += on ? 1 : 0;
+                was_on = on;
+                const T move = u - prev;
+                if (k < 80) { // the rise: the issue's window, 0.8 s
+                    reversals += (move * last_move < T{0}) ? 1 : 0;
+                    last_move = (move != T{0}) ? move : last_move;
+                }
+                prev = u;
+                x = ColVec<2, T>((model.A * x) + (model.B * ColVec<1, T>{u}));
+            }
+            CHECK(reversals == 0);
+            CHECK(landings == 1);
+            CHECK(on_limit > 50); // about 70 ticks
+            CHECK(damp::abs((model.C * x)(0, 0) - T{1}) < static_cast<T>(0.02));
+        };
+        const auto lqi = design::state_feedback(plant(), kTs, kFast, kForce, kIntegral);
+        const auto lqgi = design::state_feedback(plant(), kTs, kFast, kForce, kNoise, kIntegral);
+        REQUIRE(lqi.success);
+        REQUIRE(lqgi.success);
+        LQI  measured{lqi.template as<T>()};
+        LQGI filtered{lqgi.template as<T>()};
+        rise(measured, [](auto& l, const ColVec<2, T>& x) { l.update(x); });
+        rise(filtered, [&model](auto& l, const ColVec<2, T>& x) { l.update(ColVec<1, T>(model.C * x)); });
     }
 
     TEST_CASE("tracking_time: refused when negative or not finite, carried by LQGI and by a constexpr design's Law") {

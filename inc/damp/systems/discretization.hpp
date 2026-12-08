@@ -999,7 +999,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 [[nodiscard]] constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
-    design::InputDelay<N, S>                 delay, // any scalar: InputDelay<N>{θ} is double, on a float plant too
+    design::InputDelay<N, S>                 delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
     DiscretizationMethod                     method = DiscretizationMethod::ZOH
 ) {
     return detail::discretize_with_delays<N, 0>(sys, sampling_time, delay.seconds, T{0}, method);
