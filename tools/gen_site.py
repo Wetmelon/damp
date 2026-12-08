@@ -860,7 +860,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         toc.append(("build", "Build the call"))
         body.append(builder_html(data))
 
-    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a><p>{brief(f, c)}</p>' for i, f in enumerate(fs))
+    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a>' for i, f in enumerate(fs))  # the forms only: each one's sentence is under Description
     section("syntax", "Syntax", f'<div class="syn">{syn}</div>', toc, body)
 
     desc = '<button class="reset" id="expand" type="button">Expand all</button>'
@@ -1014,11 +1014,9 @@ def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
     return f'<div class="scroll"><table class="stack {cls}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
 
 
-DOCS = [  # The Markdown docs written as pages, (title, source, page); the first six are the front page's links row.
+DOCS = [  # The user docs written as pages, (title, source, page); the first four are the front page's links row. The developer docs (architecture.md, design_calls.md, AGENTS.md) stay on GitHub.
     ("Guide", "docs/guide.md", "guide.html"),
     ("Examples", "examples/README.md", "examples.html"),
-    ("Design calls", "docs/design_calls.md", "design-calls.html"),
-    ("Architecture", "docs/architecture.md", "architecture.html"),
     ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
     ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
     ("Migrating to 0.4", "docs/migrating_0.4.md", "migrating-0.4.html"),
@@ -1026,7 +1024,7 @@ DOCS = [  # The Markdown docs written as pages, (title, source, page); the first
     ("Known issues", "docs/known_issues.md", "known-issues.html"),
 ]
 DOC_PAGES = {src: page for _, src, page in DOCS}
-LINKS_ROW = 6
+LINKS_ROW = 4
 
 
 def doc_href(target: str, base: str = "") -> str:

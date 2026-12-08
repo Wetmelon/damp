@@ -83,10 +83,19 @@
 
     // --- The theme: light, dark or the OS's; ?theme=dark forces one without saving it -------------
     const root = document.documentElement, tb = [...document.querySelectorAll(".theme button")];
+    // The theme rides along in every link to another page, ?theme=, which the page's head reads
+    // first: a browser that keeps no localStorage for file:// pages or a sandboxed frame keeps it too.
+    const carry = t => {
+        for (const a of document.querySelectorAll("a[href]")) {
+            const h = a.getAttribute("href"), m = /^([A-Za-z0-9._-]+\.html)(?:\?[^#]*)?(#.*)?$/.exec(h);
+            if (m) a.setAttribute("href", m[1] + "?theme=" + encodeURIComponent(t) + (m[2] || ""));
+        }
+    };
     const setTheme = (t, save) => {
         if (t) root.dataset.theme = t; else delete root.dataset.theme;
         for (const b of tb) b.setAttribute("aria-pressed", b.dataset.t === (t || ""));
         if (save) { try { localStorage.setItem("damp-theme", t); } catch (e) { } }
+        carry(t || "");
     };
     let saved = null;
     try { saved = localStorage.getItem("damp-theme"); } catch (e) { }
