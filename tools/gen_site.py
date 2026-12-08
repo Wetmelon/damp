@@ -610,6 +610,41 @@ def md_inline(s: str) -> str:
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, out)
 
 
+FONTS_URL = "https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"
+MATHJAX_URL = "https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"
+VENDOR_CSS, VENDOR_JS = FONTS_URL, MATHJAX_URL  # vendor() points them at the build's own copies
+
+
+def vendor() -> None:
+    """The fonts and MathJax copied into build/vendor/ once, and the pages pointed at them, so the site reads offline. Without a network the pages keep the CDN links."""
+    global VENDOR_CSS, VENDOR_JS
+    import urllib.request
+
+    out = BUILD / "vendor"
+    css, js = out / "fonts.css", out / "tex-svg.min.js"
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"}  # woff2, not ttf
+
+    def get(url: str) -> bytes:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=30) as r:
+            return r.read()
+
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        if not js.exists():
+            js.write_bytes(get(MATHJAX_URL))
+        if not css.exists():
+            sheet = get(FONTS_URL).decode()
+            for i, url in enumerate(dict.fromkeys(re.findall(r"url\((https://[^)]+)\)", sheet))):
+                name = f"font{i}.woff2"
+                (out / name).write_bytes(get(url))
+                sheet = sheet.replace(url, name)
+            css.write_text(sheet, encoding="utf-8")
+    except OSError as e:
+        WARNINGS.append(f"fonts and MathJax not fetched ({e}): the pages load them from the web")
+        return
+    VENDOR_CSS, VENDOR_JS = "vendor/fonts.css", "vendor/tex-svg.min.js"
+
+
 THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
 
 
@@ -624,7 +659,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title + " · Damp" if title else "Damp")}</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="{VENDOR_CSS}">
 <link rel="stylesheet" href="style.css">
 {THEME}
 </head>
@@ -645,7 +680,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 </div>
 <script src="site.js"></script>
 <script>window.MathJax={{tex:{{inlineMath:[["\\\\(","\\\\)"]]}},svg:{{fontCache:"global"}}}};</script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"></script>
+<script defer src="{VENDOR_JS}"></script>
 </body>
 </html>
 """
@@ -1137,6 +1172,7 @@ def main() -> int:
     designs = {d: Design(d, c) for d in PAGED}
 
     BUILD.mkdir(parents=True, exist_ok=True)
+    vendor()
     for stale in BUILD.glob("*.html"):  # a page renamed or removed since the last run
         stale.unlink()
     written = 0
