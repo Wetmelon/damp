@@ -526,6 +526,74 @@ Check the readings, not the command. Under `-ffast-math` a clamp turns a NaN com
 
 ## Add the library
 
-Headers only: `-I path/to/inc` and `#include "damp/control.hpp"`. CMake: link `wetmelon::damp` (FetchContent or `find_package`). Host analysis: `damp/workbench.hpp`.
+Headers only: point the compiler at `inc/` and include `damp/control.hpp`. Nothing to link for the core.
 
-Flags: `-O3 -ffast-math -fno-associative-math` keeps everything `-ffast-math` gives a Damp tick. The PID, PI and LQG ticks compile to the same instruction count with or without the last flag on Cortex-M4F and M7, with g++ and Clang. What helps is `-ffinite-math-only` and `-fno-signed-zeros`, which let a clamp become `vminnm`/`vmaxnm`, and contraction into fused multiply-adds. Reciprocal math stays on, so a division by a constant still becomes a multiply. Reassociation lets g++ carry two copies of a value through an inlined loop, each summed in its own order. Damp fences its filters' estimates against that ([#183](https://github.com/Wetmelon/damp/issues/183)), but nothing fences your own loops.
+```bash
+g++ -std=c++20 -I path/to/inc your_firmware.cpp
+```
+
+```cpp
+#include "damp/control.hpp"      // MCU path
+// #include "damp/workbench.hpp" // host only (Bode, ODE, simulate, matlab::)
+```
+
+`damp/control.hpp` is the embeddable core, heap-free; `damp/workbench.hpp` adds host analysis and simulation and stays out of firmware. Motor FOC (`damp/motor/`) and poses (`damp/kinematics/`) are outside `control.hpp`: include them by name.
+
+**CMake,** FetchContent or `find_package`, the same target:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(damp
+    GIT_REPOSITORY https://github.com/Wetmelon/damp.git
+    GIT_TAG v0.4.1     # 0.x: pin a commit or tag; the API can move
+    GIT_SUBMODULES ""  # libs/ is only for this repo's own tests and examples
+)
+FetchContent_MakeAvailable(damp)
+target_link_libraries(your_fw PRIVATE wetmelon::damp)
+```
+
+**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@^0.4.1` puts `inc/` on the include path. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 11, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.120301.0` (GCC 12.3).
+
+**Compilers:** GCC 11.3+ (tested with 14) and Clang 19+. MSVC is not supported. On Windows, Clang needs `--target=x86_64-w64-mingw32` and a MinGW GCC installed for its libstdc++. [Known issues](known_issues.md) lists the compiler bugs that change results, among them GCC 15's `pow(0, y)` under `-ffast-math`.
+
+**Flags:** `-O3 -ffast-math -fno-associative-math` keeps everything `-ffast-math` gives a Damp tick. The PID, PI and LQG ticks compile to the same instruction count with or without the last flag on Cortex-M4F and M7, with g++ and Clang. What helps is `-ffinite-math-only` and `-fno-signed-zeros`, which let a clamp become `vminnm`/`vmaxnm`, and contraction into fused multiply-adds. Reciprocal math stays on, so a division by a constant still becomes a multiply. Reassociation lets g++ carry two copies of a value through an inlined loop, each summed in its own order. Damp fences its filters' estimates against that ([#183](https://github.com/Wetmelon/damp/issues/183)), but nothing fences your own loops.
+
+### ETL instead of the standard library
+
+Damp includes ETL as `<etl/...>`, so ETL can live anywhere. Put ETL's `include/` folder on the include path, and add a `damp_profile.hpp` to a folder on the include path too:
+
+```cpp
+#pragma once
+#define DAMP_BACKEND_ETL
+#define DAMP_MATH_BACKEND_FREESTANDING // constexpr series math at run time; no libm
+```
+
+```bash
+g++ -std=c++20 -I. -Ipath/to/damp/inc -isystem path/to/etl/include main.cpp
+```
+
+With CMake, `add_subdirectory` both trees and `target_link_libraries(your_fw PRIVATE wetmelon::damp etl::etl)`.
+
+If the toolchain has no C++ standard headers, add an `etl_profile.h` to the same folder:
+
+```cpp
+#pragma once
+#define ETL_NO_STL
+#define ETL_NO_CPP_NAN_SUPPORT // quiet_NaN() from the NAN macro, never libm's nanf()
+```
+
+ETL reads this file itself, so these apply even if a file includes `<etl/...>` before Damp. In `damp_profile.hpp` they can arrive too late, and ETL then silently uses the standard library. On Clang 19 and 20, include Damp before ETL: with no C++ headers, `etl/tuple.h` needs two declarations that Damp provides.
+
+Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must agree on the backend, and Damp warns when it sees a backend macro but no profile. Without a C++ header on the toolchain, `DAMP_MATH_BACKEND_DAMP` and the default math backend are out, because they need `<cmath>`: use `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER`. The host-only `damp/workbench.hpp` still needs the standard library. [Known limitations](known_limitations.md) has what is tested.
+
+### Habits that pay off
+
+| Habit | What it does |
+| ----- | ------------ |
+| `constexpr` on design | Plants, gains, and `design::…` results evaluate at compile time (or init). A runtime built from a `constexpr` result refuses a failed one, so a failed design is a build failure, not a silent wrong gain. At init, check `result.success`. |
+| `Law<result, float>` or `.as<float>()` | Design stays in `double` for numerics; deploy is `float` for the MCU. Convert once at the boundary instead of mixing precisions on every tick. |
+| `constinit` on the runtime object | Controllers and estimators in static storage with constant initialization: state lands in the load image, not via a dynamic constructor during start-up. No heap and no first-use setup in the interrupt. |
+| `StateSpace` / `TransferFunction` / `ZPK` | Shared LTI types for plants and interconnections (series `*`, parallel `+`, `feedback`, `discretize`, …), not ad-hoc `A`/`B` arrays local to one module. |
+| `damp::` math, not `std::` on target | `damp::sin` / `sqrt` / `exp` / … go through `MathBackend<T>` (constexpr at design time, swappable on target). Same for `damp::array`, `optional`, `clamp` and the other backed aliases: raw `std::` skips that path and freestanding builds. |
+
+Also: keep `design::…` out of the PWM ISR; prefer `mat::solve` over forming inverses; runtime types default to `float`, design to `double`.
