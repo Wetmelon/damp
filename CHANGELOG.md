@@ -35,6 +35,10 @@ and [known limitations](docs/known_limitations.md)).
 - `StateFeedback` and `MPC` share one set of tick forms, `control`, `step` and `track` with or without r, d and a planned trajectory, so the two can't drift apart ([#270](https://github.com/Wetmelon/damp/issues/270)).
 - Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
 
+### Fixed
+
+- An LQI or LQGI with the default anti-windup rests on its input limit while the error holds it there: each integrator takes the part of its step the clamp leaves, where it held the whole step and the command dipped under the limit and back every few ticks ([#362](https://github.com/Wetmelon/damp/issues/362)).
+
 ## [0.4.1] — 2026-12-04
 
 0.4.0 finished: `Law` ticks within a few instructions of careful hand-written C, the examples in the 0.4 shape, docs that agree with 0.4, and the API changes 0.4.0 missed: `KalmanNoise{.Q, .R}`, both required, and the disturbance's random walk on its model. Each break is marked, and [docs/migrating_0.4.md](docs/migrating_0.4.md) lists them.

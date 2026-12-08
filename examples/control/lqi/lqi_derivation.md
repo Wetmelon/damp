@@ -29,7 +29,7 @@ The continuous plant and `Ts = 0.01` (100 Hz): the design discretizes the dynami
 
 ## Why the limit belongs in the design
 
-With `InputLimits` the law clamps its command, and its integrator sees the clamp: it holds while the force is against the limit (conditional integration). The law leaves the clamp near the target with nothing to unwind and finishes as the unsaturated design does.
+With `InputLimits` the law clamps its command, and its integrator sees the clamp: while the force is against the limit it takes only the part of each step that keeps the command there, and holds when the command is past the limit by more (conditional integration). The force rests on 1.2 N, flat, for the whole rise, and the law leaves the clamp near the target with nothing to unwind and finishes as the unsaturated design does.
 
 Clamped outside the law, the integrator never hears of the clamp. It charges on the force the law asked for, about $`\int (r - y)\,dt`$ over the whole rise, and only an error of the other sign past $`r`$ discharges it: windup. A clamp that has to sit after the law (a driver's own limit) is reported with `law.back_calculate(u_sat)` before the next tick, to the same effect.
 
@@ -41,10 +41,10 @@ LQR with `TrackedOutputs` would hold $`r`$ only if the model and the plant match
 
 | | Overshoot | 2 % settling |
 | - | --------- | ------------ |
-| `InputLimits` in the design | 0.4 % | 2.1 s |
+| `InputLimits` in the design | 0.5 % | 2.1 s |
 | Clamped outside the law | 24 % | 5.0 s |
 
-It fails `make` when the law's force leaves its limit, when the law overshoots 5 % or takes 3 s to settle (the full 1.2 N alone needs 1.6 s to cover the metre), when the clamped-outside one stops showing windup (15 % overshoot, 2 s later), or when either misses $`r`$ by 1 mm at 12 s.
+It fails `make` when the law's force leaves its limit or comes back onto it after leaving it (a command that hunts across the limit), when the law overshoots 5 % or takes 3 s to settle (the full 1.2 N alone needs 1.6 s to cover the metre), when the clamped-outside one stops showing windup (15 % overshoot, 2 s later), or when either misses $`r`$ by 1 mm at 12 s.
 
 ## Tick
 

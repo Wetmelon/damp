@@ -400,7 +400,7 @@ TEST_SUITE("back_calculate: the applied input through the law's own last command
     const design::KalmanNoise<2, 1> kNoiseSpring{.Q = kQn, .R = kRn};
 
     TEST_CASE("LQGI with a clamp; without back_calculate the step predicts with the last command") {
-        constexpr double clamped[] = {33.210771066535429, 21.698602436461023, 0.30528446320147395, -24.341242954954595, -4.0558405401675799, 67.446982029701559, 40.217762773741939};
+        constexpr double clamped[] = {35.087944686802075, 30.618034134039732, 21.026471466543541, -42.312315656483776, -15.2055205481076, 80.032550642265903, 46.349801903305604}; // since #362: the integrators take the part of a step the clamp leaves
         constexpr double unclamped[] = {65.106839026183209, 6.5445551085095417, 2.4076864909603728, -15.855437674242751, -1.7288642913350714, -58.284596307229833, 1.4312379783334563};
         const auto       res = design::state_feedback(kPlantD, design::LQRCost{.Q = kQ, .R = kR}, kNoiseSpring, design::IntegralAction{.Q = kQint});
         for (const bool clamp : {true, false}) {
