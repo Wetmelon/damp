@@ -804,16 +804,16 @@ using F3 = ColVec<3, float>;
 
 } // namespace
 
-static_assert(single_input_on_contract<kLqrSpring, F3>);                                                                                                                       // LQR: m the state
-static_assert(single_input_on_contract<kLqiSpring, float, F3>);                                                                                                                // LQI: r a number too
-static_assert(single_input_on_contract<kLqgSpring, float>);                                                                                                                    // LQG: m the reading
-static_assert(single_input_on_contract<kLqgiSpring, float, float>);                                                                                                            // LQGI
+static_assert(single_input_on_contract<kLqrSpring, F3>);                                                                                                                         // LQR: m the state
+static_assert(single_input_on_contract<kLqiSpring, float, F3>);                                                                                                                  // LQI: r a number too
+static_assert(single_input_on_contract<kLqgSpring, float>);                                                                                                                      // LQG: m the reading
+static_assert(single_input_on_contract<kLqgiSpring, float, float>);                                                                                                              // LQGI
 static_assert(single_input_on_contract<kLqgDistSpring, float, float>);                                                                                                           // LQG with a disturbance model
 static_assert(single_input_on_contract<kMpcDistSpring, float, float>);                                                                                                           // MPC with a disturbance model
-static_assert(single_input_on_contract<kMpcSpring, F2>);                                                                                                                       // MPC on the measured state
+static_assert(single_input_on_contract<kMpcSpring, F2>);                                                                                                                         // MPC on the measured state
 static_assert(KeepsApplied<Law<kLqiSpring, float>> && KeepsApplied<Law<kLqgSpring, float>> && KeepsApplied<Law<kMpcDistSpring, float>> && KeepsApplied<Law<kMpcSpring, float>>); // applied() is checked where it is
-static_assert(damp::is_same_v<step_t<Law<kPolesSpring, float>, F2>, float> && damp::is_same_v<step_t<Law<kGainSpring, float>, F2>, float>);                                    // Poles and Gain
-static_assert(damp::is_same_v<step_t<Law<kLqrAxes, float>, ColVec<4, float>>, ColVec<2, float>>);                                                                              // two inputs: a ColVec
+static_assert(damp::is_same_v<step_t<Law<kPolesSpring, float>, F2>, float> && damp::is_same_v<step_t<Law<kGainSpring, float>, F2>, float>);                                      // Poles and Gain
+static_assert(damp::is_same_v<step_t<Law<kLqrAxes, float>, ColVec<4, float>>, ColVec<2, float>>);                                                                                // two inputs: a ColVec
 // Every form returns the same command: control, and the trajectory's forms with u_ref a number.
 static_assert(damp::is_same_v<decltype(damp::declval<Law<kLqiSpring, float>&>().control(1.0f, F3{}, 0.5f)), float>);
 static_assert(damp::is_same_v<decltype(damp::declval<Law<kMpcDistSpring, float>&>().step(1.0f, F3{}, 0.5f, 1.0f)), float>);
