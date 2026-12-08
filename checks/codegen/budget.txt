@@ -103,9 +103,9 @@ lqi          gcc-O2-m7          85     150     0      0  -
 lqi          gcc-O3-m33         86     157     0      0  -
 lqi          gcc-O3-m4f        103     166     0      0  -
 lqi          gcc-O3-m7          85     150     0      0  -
-lqi          gcc-Os-m33         95     182     0      0  -
-lqi          gcc-Os-m4f        118     205     0      0  -
-lqi          gcc-Os-m7          95     182     0      0  -
+lqi          gcc-Os-m33        106     203     0      0  -
+lqi          gcc-Os-m4f        118     215     0      0  -
+lqi          gcc-Os-m7         106     203     0      0  -
 mpc          clang-O2-m33     6405   11702    30      4  __aeabi_memclr4,__aeabi_memcpy4
 mpc          clang-O2-m4f     6516   11850    30      4  __aeabi_memclr4,__aeabi_memcpy4
 mpc          clang-O2-m7      5601   11502    30      4  __aeabi_memclr4,__aeabi_memcpy4
