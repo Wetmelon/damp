@@ -860,14 +860,11 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         toc.append(("build", "Build the call"))
         body.append(builder_html(data))
 
-    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a>' for i, f in enumerate(fs))  # the forms only: each one's sentence is under Description
-    section("syntax", "Syntax", f'<div class="syn">{syn}</div>', toc, body)
-
     desc = '<button class="reset" id="expand" type="button">Expand all</button>'
     for i, f in enumerate(fs):
         bs = d.parts[i][0][1:] if i == 0 and lede != brief(fs[0], c) else d.parts[i][0]
         inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, q))}</code></pre>' + blocks(bs, c)
-        desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>— {brief(f, c)}</span>", inner, open_=(i == 0), id_=d.anchor(i))
+        desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>— {brief(f, c)}</span>", inner, id_=d.anchor(i))
     section("description", "Description", desc, toc, body)
 
     # Input arguments: the template arguments a caller spells, then every @param once by the name its
