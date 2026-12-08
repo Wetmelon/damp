@@ -4,7 +4,8 @@
 MrDocs (Clang) reads inc/damp into XML, tools/option_table.py gives each design's option list,
 and this script writes static HTML into docs/site/build/, ready for GitHub Pages:
 
-    docs/site/build/index.html             the front page: README.md's own words, the designs by category
+    docs/site/build/index.html             the front page: README.md's own words, then a line per category
+    docs/site/build/designs.html           every design call, by category
     docs/site/build/options.html           every option type, by category
     docs/site/build/design.<name>.html     one per design call: option_table's designs and FAMILIES
     docs/site/build/option.<Type>.html     one per option type those designs take
@@ -97,7 +98,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     ],
 }
 SECTION_TITLES = {"design": "Designs", "option": "Options"}
-SECTION_HOME = {"design": "index.html#designs", "option": "options.html"}
+SECTION_HOME = {"design": "designs.html", "option": "options.html"}
 
 
 def slug(text: str) -> str:
@@ -595,7 +596,7 @@ THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme")
 def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
     """A page: the top bar (tab: home, design or option), the category tree, the body and the page's contents."""
     toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
-    tabs = [("home", "index.html", "Home"), ("design", "index.html#designs", "Designs"), ("option", "options.html", "Options")]
+    tabs = [("home", "index.html", "Home"), ("design", "designs.html", "Designs"), ("option", "options.html", "Options")]
     tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if k == tab else ""}>{t}</a>' for k, h, t in tabs)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -972,7 +973,7 @@ def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]
     sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From <a href="{GITHUB}/blob/main/README.md">README.md</a>.</p>'
     section("sample", r["title"], sample, toc, body)
     ds = "".join(
-        f'<h3 id="{slug(cat)}">{esc(cat)}</h3>' + table(["Design", "What it designs"], [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names], "cat")
+        f'<p class="optcat"><a href="designs.html#{slug(cat)}"><b>{esc(cat)}</b></a> ' + " ".join(f'<a href="design.{n}.html"><code>{esc(n)}</code></a>' for n in names) + "</p>"
         for cat, names in CATEGORIES["design"]
     )
     section("designs", "Designs", ds, toc, body)
@@ -982,6 +983,15 @@ def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]
         for cat, names in CATEGORIES["option"]
     )
     section("options", "Options", os_, toc, body)
+    return "\n".join(body), toc
+
+
+def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]]]:
+    body = ['<h1 class="title">Designs</h1>', '<p class="lede">The design calls, by category. Each takes a plant or a model and its spec, and returns a result that a law deploys from.</p>']
+    toc: list[tuple[str, str]] = []
+    for cat, names in CATEGORIES["design"]:
+        rows = [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names]
+        section(slug(cat), cat, table(["Design", "What it designs"], rows, "cat"), toc, body)
     return "\n".join(body), toc
 
 
@@ -1037,6 +1047,7 @@ def main() -> int:
         file = page_file("option", r.findtext("name") or "")
         write(file, r.findtext("name") or "", crumb_html("option", where[file]), option_page(r, k, c, lists, list(designs.values()), where[file]), "option")
     write("index.html", "", "", landing(designs, option_recs, c), "home")
+    write("designs.html", "Designs", "", designs_index(designs), "design")
     write("options.html", "Options", "", options_index(option_recs, c, lists), "option")
     for f in ("style.css", "site.js"):
         shutil.copyfile(SITE / f, BUILD / f)
