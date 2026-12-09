@@ -667,6 +667,23 @@ def one_page(pages: list[tuple[str, str, str]]) -> tuple[str, list[tuple[str, st
     return "\n".join(out), toc
 
 
+def check_links() -> None:
+    """Every link from a page to another page of the site, and every anchor, resolves: a warning for each that does not."""
+    pages = {p.name: p.read_text(encoding="utf-8") for p in BUILD.glob("*.html")}
+    ids = {n: set(re.findall(r'\bid="?([^"\s>]+)', s)) for n, s in pages.items()}
+    for name, text in pages.items():
+        for href in re.findall(r'href="([^"]+)"', text):
+            href = html.unescape(href)
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js")):
+                continue
+            path, _, frag = href.partition("#")
+            target = path.split("?")[0] or name
+            if target not in pages:
+                warn(f"{name} links to {href}, which is no page of the site")
+            elif frag and frag not in ids[target]:
+                warn(f"{name} links to {href}, an anchor {target} does not have")
+
+
 def package(pages: list[tuple[str, str, str]]) -> None:
     """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script and the vendored fonts and MathJax."""
     import zipfile
@@ -1460,6 +1477,7 @@ def main() -> int:
     for f in ("style.css", "site.js"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)
+    check_links()
     for w in WARNINGS:
         print(f"gen_site: warning: {w}", file=sys.stderr)
     print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix()}/")
