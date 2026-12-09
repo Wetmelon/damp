@@ -674,7 +674,7 @@ def check_links() -> None:
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js", ".svg")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -690,7 +690,7 @@ def package(pages: list[tuple[str, str, str]]) -> None:
 
     with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(BUILD.rglob("*")):
-            if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2"):
+            if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2"):
                 z.write(f, "damp-docs/" + f.relative_to(BUILD).as_posix())
 
 
@@ -740,6 +740,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <title>{esc(title + " · Damp" if title else "Damp")}</title>
 <link rel="stylesheet" href="{VENDOR_CSS}">
 <link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 {THEME}
 </head>
 <body>
@@ -1476,7 +1477,7 @@ def main() -> int:
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "Every page", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
-    for f in ("style.css", "site.js"):
+    for f in ("style.css", "site.js", "icon.svg"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)
     check_links()
