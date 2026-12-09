@@ -1211,6 +1211,9 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *   singular R alone is taken: a reading, or a combination of readings, with no noise of its own.
  * - `not_converged`: the DARE does not converge.
  * - `invalid_parameter`: an operating point with an entry that is not finite.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the filter would predict no motion at x_op under u_op, where the
+ *   model moves.
  *
  * @par Algorithm
  * The filter is designed for the discrete model

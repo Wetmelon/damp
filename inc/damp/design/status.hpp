@@ -41,6 +41,7 @@ enum class DesignStatus : uint8_t {
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth; a limit that is not a box
+    not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
 };
 
 } // namespace design
@@ -153,6 +154,18 @@ inline void invalid_parameter() noexcept {
     refuse_failed_design();
 }
 
+/**
+ * @brief Refused: the plant is a linearization at a point that is not an equilibrium of its model.
+ *
+ * ẋ = f(x_op, u_op) is not 0 there (LinearizationResult::drift), and a law or a filter about the
+ * point would treat it as a rest point. Find one with design::trim and linearize there, or give
+ * the Jacobians as a StateSpace with an OperatingPoint option, which states that the model is the
+ * deviation's about that point.
+ */
+inline void not_at_rest() noexcept {
+    refuse_failed_design();
+}
+
 } // namespace design_refused
 
 /**
@@ -186,6 +199,9 @@ constexpr void refuse_failed_design(design::DesignStatus status) noexcept {
             return;
         case design::DesignStatus::invalid_parameter:
             design_refused::invalid_parameter();
+            return;
+        case design::DesignStatus::not_at_rest:
+            design_refused::not_at_rest();
             return;
         case design::DesignStatus::ok:
         default:

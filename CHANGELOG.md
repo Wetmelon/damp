@@ -18,6 +18,10 @@ and [known limitations](docs/known_limitations.md)).
 - `design::mpc`, `design::mhe`, `design::state_feedforward` and `design::output_inverse` take the linearization as the plant or an `OperatingPoint` option too: the MPC and the MHE run in absolute units with their limits absolute, the QP in deviations inside, and the inverses' x*, u* and y* are absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law or a filter runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
 - About an operating point everything a runtime takes or reports is absolute: an estimator's `state()`, `step()` and `set_state(x)`, a `DemandLimit`'s ends, and `set_operating_point(op)`, which takes the plant's point on `FixedGainObserver` and `KalmanFilter` as on a law, on a model with delay states too. The deviation a runtime works in is internal, read in place as `at_command()`.
+- An MPC, an MHE and the model inverses about an operating point far from zero give what the same design on deviations by hand gives, to the rounding of what they return, in float and under `-ffast-math`: nothing inside is rounded at the point's size.
+- `set_operating_point(op)` on an MPC and an MHE takes the plant's point as an LQ law's does: `.x` and `.u` left out are 0, and `.y` is asked for only where the runtime reads it (always on an MHE).
+- `LinearizationResult::drift` keeps the model's ẋ at the point and `at_rest()` says whether it is 0 to the rounding of its terms: `design::linearize` still succeeds at any point, for analysis.
+- A design that builds a law or a filter on a linearization refuses one whose point is not an equilibrium, with the new `DesignStatus::not_at_rest`, where it would have held a point the plant leaves; `design::trim` finds a point at rest, and a `StateSpace` with an `OperatingPoint` option is taken as the caller states it.
 
 ### Changed
 

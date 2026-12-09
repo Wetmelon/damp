@@ -20,6 +20,7 @@
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/linearization.hpp"
+#include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
@@ -116,6 +117,12 @@ using Filter = detail::ObserverMatrices<kLqg, float>;
 TEST_SUITE("Linearize into a design") {
     TEST_CASE("constant-evaluated, the Jacobians are the analytic ones within central differences' error") {
         static_assert(kUpright.success && kTilted.success);
+
+        // Upright the model rests. Tilted, the pole is held but the stage accelerates, v̇ = a: the
+        // linearization succeeds and keeps that as its drift, and a design about the point refuses it
+        static_assert(kUpright.at_rest() && !kTilted.at_rest());
+        static_assert(kTilted.drift(0) == 0.0 && kTilted.drift(1) == kG * damp::tan(kTilt) && kTilted.drift(2) == 0.0);
+        static_assert(design::state_feedback(kTilted, kTs, design::LQRCost{.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0}).status == design::DesignStatus::not_at_rest);
 
         // Upright: θ̈ = (g/ℓ)·θ − a/ℓ − c·ω
         static_assert(near(kUpright.A(0, 1), 1.0) && near(kUpright.A(2, 3), 1.0));
