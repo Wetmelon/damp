@@ -91,7 +91,7 @@ What the gain does not depend on is an option, not part of the cost.
   - With none, it is the DARE terminal cost, which `DareCost` spells.
   - The unconstrained loop is certified Schur stable whichever it is.
 - An MPC's QP budget is a `QPIterations`.
-- An operating point is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
+- An MPC's input target is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
 - An option carries its own numbers, so the cost is the same with or without it:
   - `IntegralAction{.Q, .limits, .tracking_time, .outputs}` carries the integrators' cost and limits.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', a variance with no Ts scaling (`damp::reading_variance` from a noise density). The two are different kinds of number on a continuous plant: [Noise](#noise) gives the reasons. Both are required: no value stands for one left out.
@@ -231,7 +231,7 @@ No design can check the kind of a number given to it.
 ## Ticks
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
-- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate it holds, by const reference, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does).
+- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
 - A fixed-gain observer (`FixedGainObserver`, and so an LQG's or an MPC's filter) keeps the last innovation its update took, for `innovation()`, on every `Law` spelling.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
@@ -335,6 +335,80 @@ A law's limits struct starts with `input`, and a design result holds the same st
 - State and output limits are `design::mpc`'s (`OutputLimits`, `StateLimits`).
 - `design::mhe` takes a `StateLimits`, soft or hard as the MPC's.
 - An `ActionGovernor` puts them around any law.
+
+## Operating point
+
+A design about an operating point takes a linearization as the plant, or a `design::OperatingPoint{.x, .u, .y}` option. Its gain, its filter and its target's maps are the deviation model's. Its runtime works in deviations inside, and the user sees none of them.
+
+- Everything a user passes in or reads out is absolute. A deviation is internal, under an internal name.
+- A law takes x or y, r and a planned trajectory in absolute units and returns u, within the limits its design was given.
+- An estimator takes the absolute reading and input, and `state()`, `step()` and every estimate are the estimate itself: at rest at x_op, `state()` is x_op.
+- A limit is absolute in the design's options, in `limits()` and in `set_limits(lim)`.
+- `set_operating_point(op)` takes the plant's point on every runtime, the type the design took.
+- A design without a point is the type it was, with no storage and no work for one.
+
+### The frames
+
+| What | The user sees | The runtime stores |
+| --- | --- | --- |
+| A measured state x | absolute | x as given; the law reads x − x_op entry by entry in K's product |
+| A filter's estimate | `state()`, `step()`, `state_estimate()`: absolute, x_op added on the call | δx̂ = x̂ − x_op, less the anchor too with a disturbance model, read in place as `at_command()` |
+| A reading y, an input u | absolute | y − y_op and u − u_op, formed once per tick |
+| A reference r | in y's units | r − r_op, formed once, where a target or the integrators read an offset |
+| A planned trajectory (x*, u*) | absolute | less the point, where the state is a filter's deviation |
+| The command, `applied()` | absolute | absolute: u_op + δu is formed once, as the command |
+| `InputLimits`, an MPC's `OutputLimits` and `StateLimits`, a `DemandLimit` | absolute | the box as given, and where the tick or the QP reads a deviation the box less the point, formed where the limit or the point is set |
+| A disturbance estimate d̂, a move limit, x_ref and u_ref beside r | a difference, with no point in it | the same |
+| The operating point | the plant's x, u and y | on the runtime's model: u_op in each input delay state, y_op in each late reading's |
+
+- The stored deviation has one internal name, `at_command()`. A law reads it in place: an LQ law's K multiplies it, and an MPC's QP starts from it.
+- No tick takes an estimate to absolute units and back. x_op + δx̂ rounds δx̂ at x_op's resolution, and K multiplies what is left.
+- `step()` and `state()` return by value where the stored state is a deviation (a point, or a disturbance model's anchor), and by const reference otherwise.
+- With a disturbance model, `state()` is [x̂; d̂]: `state_estimate()`, then `disturbance_estimate()`, the anchor and the point added. It does not move when the anchor does. `MHE::state()` is the same vector.
+- A limit the tick reads as a deviation is shifted once, where the limit or the point is set: the design's constants, the constructor, `set_limits`, `set_operating_point` and `set_gains(res)`. `detail::bounds_less` shifts an MPC's and an MHE's boxes, and `detail::demand_box_about` an LQ law's `DemandLimit`.
+- A `DemandLimit`'s ends are values of the state it limits, and the law holds them less x_op on that state. A reference that moves that state's own target moves the box with it, as without a point.
+- A `constexpr` design's `Law` holds the point, a target's offset and a shifted box as constants of the type, and an entry at 0 is no code.
+
+### Why each difference is formed once
+
+A filter's innovation about a point is
+
+```math
+e = (y - y_{op}) - C\,\delta\hat{x} .
+```
+
+y and y_op are large and close, so their difference is exact or nearly so. Under `-ffast-math` the compiler may regroup the sum as
+
+```math
+e = y - (y_{op} + C\,\delta\hat{x}),
+```
+
+and the sum in brackets rounds C δx̂ at y_op's resolution. In float at y_op = 4096 that is 2.4e-4 on every tick, where C δx̂ carried 1e-8, and the gain feeds it back into the estimate. g++ did this at `-O3 -ffast-math` on an LQG with a disturbance model, which was 0.5 off on a command near 2, and with `-march=x86-64-v3` on the recursive Kalman filter, 6.8e-4 off on an estimate of order 1.
+
+- Each difference from the point goes through `detail::formed` (`estimation/detail/estimate.hpp`): an empty `asm` that takes the value in a register, with no instruction, which the compiler cannot regroup across.
+- That covers y − y_op, u − u_op, r − r_op, a trajectory less the point, an anchor less the point, and y − C·x_op for a reading with a C of its own.
+- A sum with the point is not a cancellation: an estimate read out, the command. It needs no fence.
+- The point costs no precision beyond the reading's own: a float reading near y_op already carries half an ulp of y_op.
+- A point that is large against the resolution the loop needs has lost it before the law sees the reading. Hand the law a reading taken relative to a nearby reference before it becomes a float, or deploy that law in double.
+
+### The test
+
+Every law and estimator about a point is checked against the hand-offset design: the same design without the point, ticked on the deviations, its command plus u_op.
+
+- The far-point tests run in float at x_op = 4096 and compare to a few ulps.
+- Every reading, input and reference goes through `handed_over()`, a volatile, as a sensor's would.
+- A test that forms y_op + δy where the compiler sees it gives fast-math the δy back for free. It then shows a precision no firmware gets and hides the regrouping, or it regroups the hand design's arithmetic and invents a difference.
+- The runner builds at `-O3 -ffast-math`. A change to a difference from the point is also checked at `-O2` and at `-O3 -ffast-math -march=x86-64-v3`, where multiply-adds fuse.
+
+### Moving the point
+
+- `set_operating_point(op)` takes the plant's `design::OperatingPoint`, any scalar, on every runtime that holds its point in members (`::Dense` and `::Tunable`).
+- `.x` and `.u` left out are 0. `.y` left out does not compile on a runtime that reads it: a filter's readings, r in y's units, output limits.
+- A runtime whose model holds more than the plant places the point on it: u_op in each input delay state, y_op in each late reading's state, 0 for a measured disturbance's input (`detail::filter_point`).
+- The estimate, the limits and the memory stay where they are. A target's offset moves with the point.
+- A point with an entry that is not finite is refused: false, nothing changed.
+- A `constexpr` design's `Law` has no `set_operating_point`: its point is a constant of the type.
+- A filter's type holds its model's sizes only. Its design result carries the plant's sizes as data (`ObserverResult::point_plant`), and `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the point as the model holds it: the plant's own point where the model adds no delay state and no measured input.
 
 ## Errors
 
