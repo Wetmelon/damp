@@ -7,7 +7,7 @@
 
 /**
  * @file state_feedback_types.hpp
- * @brief The types of an LQ design: what it is given (LQRWeights, Gain, IntegralAction;
+ * @brief The types of an LQ design: what it is given (LQRCost, Gain, IntegralAction;
  *        InputLimits and InputRateLimits in design/input_limits.hpp, Poles in design/poles.hpp, ObserverPoles and ObserverGain in estimation/observer.hpp)
  *        and what it hands its runtime
  *        (StateFeedbackResult, NoEstimator; the limits it takes at run time, StateFeedbackLimits, in
@@ -22,6 +22,7 @@
 #include "damp/controllers/law.hpp"
 #include "damp/design/detail/config.hpp"
 #include "damp/design/input_limits.hpp" // IWYU pragma: export
+#include "damp/design/lqr_cost.hpp"     // IWYU pragma: export
 #include "damp/design/options.hpp"
 #include "damp/design/poles.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -228,97 +229,13 @@ struct Integrators {
 } // namespace detail
 
 /**
- * @struct LQRWeights
- * @brief The cost of an LQ design (design::state_feedback): what to penalize and how much
- *
- * The weights Q, R and N, in the plant's own time domain: a cost integral on a continuous plant
- * (with a Ts argument it is discretized exactly), per step on a discrete one. Braces size it from
- * the call: `{.Q = Q, .R = R}`, a 1 × 1 weight there a bare scalar or braced (`.R = 0.5` or
- * `.R = {0.5}` for one input). Named, it takes its sizes from its fields, as inline:
- * `LQRWeights{.Q = diag(1.0, 0.1), .R = 0.5}` is LQRWeights<2, 1>, a scalar one input's weight
- * (or one state's, `.Q = 1.0`), and NU is 1 unless a field says otherwise. Q gives the scalar,
- * double for an integer. Integral action brings its own cost:
- * IntegralAction{.Q, …} among the options. The limits the law runs within are not the cost's:
- * InputLimits among the options.
- *
- * | Field | Penalizes | Size |
- * | --- | --- | --- |
- * | Q | the plant states x | NX × NX, positive semidefinite |
- * | R | the inputs u | NU × NU, positive definite |
- * | N | the cross term 2xᵀNu (default zero) | NX × NU |
- *
- * An R that is not positive definite is refused with DesignStatus::bad_weights.
- */
-template<size_t NX, size_t NU = 1, typename T = double>
-struct LQRWeights {
-    using option_kind = kind::Weights; ///< Its kind of design option
-    Matrix<NX, NX, T> Q{};             ///< On the plant states x (positive semidefinite)
-    Matrix<NU, NU, T> R{};             ///< On the inputs u (positive definite)
-    Matrix<NX, NU, T> N{};             ///< Cross term between x and u (default zero)
-};
-
-// Sizes from the fields, as KalmanNoise's: a Matrix gives its size, a scalar is 1 × 1, and a field
-// in braces gives none (`.R = {0.5}` and `.R = {{0.5}}` are one input, the struct's NU = 1). Q gives
-// the scalar, double for an integer, and R and N take it (type_identity_t). A guide reads the
-// fields in order, not by name, so the guides on two matrices tell R from N by their shapes: a
-// square one is R, one with Q's rows N (R left out), one with R's columns N (Q left out).
-
-/** @brief LQRWeights{.Q = Q}: NX from Q, one input. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.N = N} alone, N not square: NX and NU from N. */
-template<size_t NX, size_t NU, typename T>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NU, T>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = R}: NX from Q, NU from R. */
-template<size_t NX, typename T, size_t NU = 1>
-LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = r}: one input's weight, a scalar. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.Q = q, .R = R}: one state's weight, a scalar. */
-template<typename Q, size_t NU = 1>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = q, .R = r}: one state, one input. */
-template<typename Q>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, detail::literal_scalar_t<Q>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = Q, .N = N}, R left out: N has Q's rows and is not square. */
-template<size_t NX, typename T, size_t NU>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NX, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .N = {{…}}}, R left out: N's rows are Q's, its columns NU. */
-template<size_t NX, typename T, size_t NU>
-    requires(NX != NU)
-LQRWeights(Matrix<NX, NX, T>, const damp::type_identity_t<T> (&)[NX][NU]) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.R = R, .N = N}, Q left out: N has R's columns and is not square. */
-template<size_t NX, size_t NU, typename T>
-    requires(NX != NU)
-LQRWeights(Matrix<NU, NU, T>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = R, .N = N}. */
-template<size_t NX, typename T, size_t NU = 1>
-LQRWeights(Matrix<NX, NX, T>, Matrix<NU, NU, damp::type_identity_t<T>>, Matrix<NX, NU, damp::type_identity_t<T>>) -> LQRWeights<NX, NU, T>;
-/** @brief LQRWeights{.Q = Q, .R = r, .N = N}: one input's weight, a scalar. */
-template<size_t NX, typename T>
-LQRWeights(Matrix<NX, NX, T>, damp::type_identity_t<T>, damp::type_identity_t<Matrix<NX, 1, T>>) -> LQRWeights<NX, 1, T>;
-/** @brief LQRWeights{.Q = q, .R = R, .N = N}: one state's weight, a scalar. */
-template<typename Q, size_t NU = 1>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, Matrix<NU, NU, detail::literal_scalar_t<Q>>, Matrix<1, NU, detail::literal_scalar_t<Q>>) -> LQRWeights<1, NU, detail::literal_scalar_t<Q>>;
-/** @brief LQRWeights{.Q = q, .R = r, .N = n}: one state, one input, scalars. */
-template<typename Q>
-    requires damp::is_arithmetic_v<Q>
-LQRWeights(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, detail::literal_scalar_t<Q>>>) -> LQRWeights<1, 1, detail::literal_scalar_t<Q>>;
-
-/**
  * @struct Gain
- * @brief The law's gain K, given: design::state_feedback's weights' slot, in place of LQRWeights
- *        or Poles
+ * @brief The law's gain K, given: design::state_feedback's spec, in place of LQRCost or
+ *        Poles
  *
  * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
  * u = −K·[x; v; ξ] about the target, and builds everything else from the plant and the options as
- * the LQ weights would: the target, the filter, the integrators and their anti-windup map (from
+ * the LQ cost would: the target, the filter, the integrators and their anti-windup map (from
  * K), the limits, the delays and a disturbance model. The result and its runtime are the LQ
  * design's types, S zero.
  *
@@ -346,7 +263,7 @@ LQRWeights(Q, detail::literal_scalar_t<Q>, damp::type_identity_t<Matrix<1, 1, de
  */
 template<size_t NU, size_t NK, typename T = double>
 struct Gain {
-    using option_kind = kind::Weights;   ///< Its kind of design option
+    using option_kind = kind::GainSpec;  ///< Its kind of design option
     static constexpr size_t inputs = NU; ///< The rows of K: the inputs
     static constexpr size_t states = NK; ///< The columns of K: the states of the law's model
     static_assert(damp::is_floating_point_v<T>, "A Gain's K is a Matrix of floating-point entries, or one floating-point number.");
@@ -362,9 +279,21 @@ template<typename T>
     requires damp::is_floating_point_v<T>
 Gain(T) -> Gain<1, 1, T>;
 
-/** @brief The spec of a law's gain: LQRWeights for the LQ gain, Poles for a placed one, a Gain for one given. The weights are an argument, never an option. */
+namespace detail {
+
+/** @brief Whether @p S is an LQRCost. */
+template<typename S>
+inline constexpr bool is_lq_cost = false;
+
+/** @brief An LQRCost is. */
+template<size_t NX, size_t NU, typename T>
+inline constexpr bool is_lq_cost<LQRCost<NX, NU, T>> = true;
+
+} // namespace detail
+
+/** @brief The spec of a law's gain: LQRCost for the LQ gain, Poles for a placed one, a Gain for one given. The spec is an argument, never an option. */
 template<typename W>
-concept GainSpec = OptionOf<W, kind::Weights>;
+concept GainSpec = OptionOf<W, kind::GainSpec>;
 
 /** @brief The spec of a law's filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, an ObserverGain for one given. */
 template<typename F>
@@ -372,7 +301,7 @@ concept FilterSpec = OptionOf<F, kind::KalmanNoise> || OptionOf<F, kind::Observe
 
 namespace detail {
 
-/** @brief The gain of a design is the LQ one, from its weights. */
+/** @brief The gain of a design is the LQ one, from its cost. */
 struct LQGain {};
 
 /** @brief The demand limit among @p opts on the gain's terms (@p Terms, a DemandTerms), or off without one. */
@@ -391,8 +320,8 @@ template<typename Terms, typename... Opts>
  * @brief Integral action: integrators on r − y, with the cost and the limits that go with them.
  *        Among a design's trailing options it makes the law an LQI (an LQGI with a filter).
  *
- * The cost on the integrators is the action's own, so the design's LQRWeights are the same with
- * or without it: `state_feedback(plant, Ts, {.Q = Q, .R = {1.0}}, IntegralAction{.Q = 80.0})`.
+ * The cost on the integrators is the action's own, so the design's LQRCost is the same with
+ * or without it: `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`.
  * `.Q`'s type is its value's: a floating-point scalar for one integrator, an NI × NI Matrix for
  * NI; the fields it sizes take braces.
  *
@@ -417,7 +346,7 @@ template<typename Terms, typename... Opts>
  * | outputs | the integrated outputs y = C·x + D·u, in that order (r follows it), last | NL = NI | every output (needs NI = NY) |
  *
  * Q is the cost on the Euler-integrated error ξ ≈ ∫e dt, not a block of a generic augmented Q.
- * LQRWeights' Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
+ * LQRCost's Q, R and N are the plant cost (Van Loan on a continuous plant); Q keeps that meaning
  * on both the continuous and discrete routes. The stacked DARE cost is block-diagonal in the two:
  * x–ξ cross terms are not a public weight. The closed loop still couples x and ξ, so raising Q
  * speeds the integral and moves the regulator poles too. A Q that is not positive definite is

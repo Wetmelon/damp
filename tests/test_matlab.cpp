@@ -796,7 +796,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         const Matrix R_kf{{0.1, 0.0}, {0.0, 0.1}};
         const Matrix pick_position{{1.0, 0.0}};
 
-        const auto direct = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = R}, design::IntegralAction{.Q = 10.0, .outputs = {0}});
+        const auto direct = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = R}, design::IntegralAction{.Q = 10.0, .outputs = {0}});
         const auto by_index = matlab::lqi(sys, Q_aug, R, {0});
         const auto by_selector = matlab::lqi(sys, Q_aug, R, pick_position);
         const auto track_index = matlab::lqgtrack(sys, Q_aug, R, Q_kf, R_kf, {0});
@@ -827,12 +827,12 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
     TEST_CASE("the LQ aliases call design::state_feedback: lqi and lqgtrack through an IntegralAction, the noise read on a plant with no G or H") {
         //! lqr and dlqr called the Riccati gains, lqi and lqgtrack the internal design with integrators
         //! of their own and the noise as the plant named it, which did not compile on a plant with no G or H.
-        const StateSpace               bare{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
-        const Matrix                   Q_aug{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 10.0}};
-        const Matrix                   R{{0.1}};
-        const Matrix                   Q_kf{{0.01, 0.0}, {0.0, 0.01}}; // NX x NX: noise on every state, as design::state_feedback reads it
-        const Matrix                   R_kf{{0.1}};
-        const design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = R};
+        const StateSpace            bare{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+        const Matrix                Q_aug{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 10.0}};
+        const Matrix                R{{0.1}};
+        const Matrix                Q_kf{{0.01, 0.0}, {0.0, 0.01}}; // NX x NX: noise on every state, as design::state_feedback reads it
+        const Matrix                R_kf{{0.1}};
+        const design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = R};
 
         const auto lqi = matlab::lqi(bare, Q_aug, R);
         const auto lqi_direct = design::state_feedback(bare, w, design::IntegralAction{.Q = 10.0});
@@ -884,7 +884,7 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
         // The regulator on the same discrete plant
         Matrix<2, 2> Q_lqr = Matrix<2, 2>::identity();
         Matrix       R_lqr{{0.1}};
-        auto         lqr_result = design::state_feedback(sys, {.Q = Q_lqr, .R = R_lqr});
+        auto         lqr_result = design::state_feedback(sys, design::LQRCost{.Q = Q_lqr, .R = R_lqr});
 
         auto lqg_result = matlab::lqgreg(kf_result, lqr_result);
         CHECK(lqg_result.success);
@@ -915,9 +915,9 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
             .H = Matrix<1, 1>::identity(),
             .Ts = 0.1,
         };
-        constexpr design::KalmanNoise      noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
-        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-        constexpr design::InputLimits      bound{.lower = {-2.0}, .upper = {2.0}};
+        constexpr design::KalmanNoise   noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
+        constexpr design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        constexpr design::InputLimits   bound{.lower = {-2.0}, .upper = {2.0}};
 
         constexpr auto one = design::state_feedback(sys, w, bound, noise);
         constexpr auto halves = matlab::lqgreg(design::kalman(sys, noise), design::state_feedback(sys, w, bound));
@@ -953,8 +953,8 @@ TEST_SUITE("MATLAB®-Style Control Design API") {
             .H = Matrix<1, 1>::identity(),
             .Ts = 0.1,
         };
-        constexpr design::KalmanNoise      noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
-        constexpr design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+        constexpr design::KalmanNoise   noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.01}}, .R = 0.1};
+        constexpr design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 0.1};
 
         constexpr auto one = design::state_feedback(sys, w, noise);
         constexpr auto kest = design::kalman(sys, noise);

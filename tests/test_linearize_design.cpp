@@ -59,7 +59,7 @@ inline constexpr auto kTilted = design::linearize(stage_pole, encoders, Operatin
 inline constexpr auto kLqg = design::state_feedback(
     kUpright.to_state_space(),
     kTs,
-    {.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0},
+    design::LQRCost{.Q = diag(10.0, 1.0, 50.0, 1.0), .R = 1.0},
     design::KalmanNoise{.Q = diag(0.0, 1e-3, 0.0, 1e-2), .R = diag(1e-8, 1e-6)},
     design::TrackedOutputs{0},
     design::InputLimits{.lower = {-5.0}, .upper = {5.0}}

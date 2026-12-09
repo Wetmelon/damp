@@ -84,10 +84,10 @@ constexpr auto kSmithBare = smith_of(1.0);   // whole samples: no gain on the co
 constexpr auto kSmithStale = smith_of(1.05); // half a sample more: the stale gain is a term
 
 constexpr StateSpace<2, 1, 1> kCart{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-constexpr LQRWeights<2, 1>    kWeights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+constexpr LQRCost<2, 1>    kCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 
 constexpr auto lqr_of(const auto&... opts) {
-    return state_feedback(kCart, 0.01, kWeights, opts...);
+    return state_feedback(kCart, 0.01, kCost, opts...);
 }
 constexpr auto kLqrBare = lqr_of();
 constexpr auto kLqrInput = lqr_of(InputLimits{.lower = {-1.0}, .upper = {1.0}});

@@ -51,7 +51,7 @@ template<typename Result, size_t NK, size_t NU, typename T>
  *        and no integrators gets the continuous law (CARE).
  */
 template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
-[[nodiscard]] constexpr Result law_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const LQRWeights<NX, NU, T>& w, const Integrators<NI, NY, T>& integ) {
+[[nodiscard]] constexpr Result law_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const LQRCost<NX, NU, T>& w, const Integrators<NI, NY, T>& integ) {
     const auto& Ci = integ.Ci;
     if (!mat::cholesky(w.R).has_value()) {
         return refused<Result>(DesignStatus::bad_weights); // R not positive definite, on every route
@@ -109,7 +109,7 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
     const InputDelay<N, S>&                  delay,
-    const LQRWeights<NX, NU, T>&             w,
+    const LQRCost<NX, NU, T>&                w,
     const Integrators<NI, NY, T>&            integ
 ) {
     const auto& Ci = integ.Ci;
@@ -151,7 +151,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 [[nodiscard]] constexpr Result gain_design(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        Ts,
-    const LQRWeights<NX, NU, T>&             w,
+    const LQRCost<NX, NU, T>&                w,
     const Integrators<NI, NY, T>&            integ,
     const Delay&                             delay,
     const LawGain&                           gain
@@ -262,7 +262,7 @@ template<
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
-    const LQRWeights<NX, NU, T>&                      w,
+    const LQRCost<NX, NU, T>&                         w,
     const Integrators<NI, NY, T>&                     integ,
     const StateFeedbackLimits<NX, NU, T, NI, 0, NDU>& limits,
     const Filter&                                     filter,

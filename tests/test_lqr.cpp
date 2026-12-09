@@ -64,7 +64,7 @@ TEST_CASE("discrete_lqr scalar gain matches hand solution") {
 TEST_CASE("LQR runtime regulation and tracking laws") {
     const auto res = design::state_feedback(
         StateSpace{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.0}, {0.1}}, .C = Matrix<2, 2>::identity(), .Ts = 0.1},
-        {.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0}}}
+        design::LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0}}}
     );
     REQUIRE(res.success);
     //! The bare gain of the same weights: the law's K, so its commands are the ones an LQR of an LQRResult gave.
@@ -95,7 +95,7 @@ TEST_CASE("LQR runtime regulation and tracking laws") {
 namespace {
 constexpr auto ctad_res = design::state_feedback(
     StateSpace{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.0}, {0.1}}, .C = Matrix<2, 2>::identity(), .Ts = 0.1},
-    {.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0}}}
+    design::LQRCost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{1.0}}}
 );
 constinit auto ctad_law = LQR{ctad_res.as<float>()}; // sizes and scalar deduced from the result
 
@@ -132,7 +132,7 @@ constexpr StateSpace<2, 1, 2, double> spring_plant() {
 } // namespace
 
 TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output at r") {
-    static constexpr auto res = design::state_feedback(spring_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{0}});
+    static constexpr auto res = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{0}});
     static_assert(res.success);
     static constinit LQR law{res.as<float>()};
     static_assert(std::is_same_v<decltype(law), LQR<2, 1, float, 2, 1>>);
@@ -144,7 +144,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output a
 
     auto         sys = spring_plant();
     LQR          tracking{res};
-    LQR          regulator{design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1})};
+    LQR          regulator{design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1})};
     ColVec<2>    xt{};
     ColVec<2>    xr{};
     const ColVec r{0.3};
@@ -162,11 +162,11 @@ TEST_CASE("design::state_feedback with TrackedOutputs holds the tracked output a
 
 TEST_CASE("design::state_feedback with TrackedOutputs refuses an output it cannot hold") {
     // The velocity of a spring at rest is zero: no steady state holds it at r ≠ 0.
-    const auto res = design::state_feedback(spring_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{1}});
+    const auto res = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{1}});
     CHECK_FALSE(res.success);
     CHECK(res.status == design::DesignStatus::singular);
     // An output out of range.
-    const auto bad = design::state_feedback(spring_plant(), {.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{2}});
+    const auto bad = design::state_feedback(spring_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1}, design::TrackedOutputs{{2}});
     CHECK(bad.status == design::DesignStatus::bad_weights);
 }
 
@@ -179,7 +179,7 @@ TEST_CASE("design::state_feedback with TrackedOutputs refuses an output no stead
         .C = Matrix<2, 2>::identity(),
         .Ts = 0.1,
     };
-    const auto weights = design::LQRWeights<2, 2>{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()};
+    const auto weights = design::LQRCost<2, 2>{.Q = Matrix<2, 2>::identity(), .R = Matrix<2, 2>::identity()};
     const auto res = design::state_feedback(sys, weights, design::TrackedOutputs{{1}});
     CHECK_FALSE(res.success);
     CHECK(res.status == design::DesignStatus::singular);
@@ -203,7 +203,7 @@ TEST_CASE("LQRResult::to_ss closed around the plant has the design's poles") {
         .C = Matrix<2, 2>::identity(),
         .Ts = 0.1,
     };
-    const auto res = design::state_feedback(sys, {.Q = Matrix<2, 2>::identity(), .R = 0.1});
+    const auto res = design::state_feedback(sys, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 0.1});
     REQUIRE(res.success);
 
     const auto ss = res.to_ss();
@@ -269,9 +269,9 @@ TEST_CASE_TEMPLATE("discretize_lqr_cost and lqr(sys, Ts, w) keep a fast stable m
     const double tol = std::is_same_v<T, float> ? 1e-4 : 1e-9;
     for (const Case& c : cases) {
         CAPTURE(c.a);
-        const StateSpace                  sys{.A = Matrix<2, 2, T>{{T{-1}, T{1}}, {T{0}, static_cast<T>(c.a)}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
-        const design::LQRWeights<2, 1, T> w{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
-        const auto                        cost = design::discretize_lqr_cost(sys.A, sys.B, w.Q, w.R, T{1});
+        const StateSpace               sys{.A = Matrix<2, 2, T>{{T{-1}, T{1}}, {T{0}, static_cast<T>(c.a)}}, .B = Matrix<2, 1, T>{{T{0}}, {T{1}}}, .C = Matrix<1, 2, T>{{T{1}, T{0}}}};
+        const design::LQRCost<2, 1, T> w{.Q = Matrix<2, 2, T>::identity(), .R = Matrix<1, 1, T>{{T{1}}}};
+        const auto                     cost = design::discretize_lqr_cost(sys.A, sys.B, w.Q, w.R, T{1});
         REQUIRE(cost.has_value());
         CHECK(static_cast<double>(cost->R(0, 0)) == doctest::Approx(c.Rd).epsilon(tol));
         CHECK(static_cast<double>(cost->N(0, 0)) == doctest::Approx(c.Nd0).epsilon(tol));
@@ -290,7 +290,7 @@ TEST_CASE("design::state_feedback on a continuous plant with Ts discretizes the 
     const Matrix R{{1.0}};
     const double Ts = 0.2;
 
-    const auto proper = design::state_feedback(StateSpace{.A = A, .B = B, .C = Matrix{{1.0, 0.0}}}, Ts, {.Q = Q, .R = R});
+    const auto proper = design::state_feedback(StateSpace{.A = A, .B = B, .C = Matrix{{1.0, 0.0}}}, Ts, design::LQRCost{.Q = Q, .R = R});
     REQUIRE(proper.success);
     CHECK(proper.Ts == Ts);
     CHECK(proper.is_stable());
@@ -378,7 +378,7 @@ TEST_CASE("matlab::dlqr and matlab::lqrd forward to the core names") {
     const double Ts = 0.2;
 
     StateSpace sys{.A = Ac, .B = Bc, .C = Matrix<2, 2>::identity()};
-    const auto from_cont = design::state_feedback(sys, Ts, {.Q = Qc, .R = Rc});
+    const auto from_cont = design::state_feedback(sys, Ts, design::LQRCost{.Q = Qc, .R = Rc});
     const auto via_lqrd = matlab::lqrd(Ac, Bc, Qc, Rc, Ts);
     REQUIRE(from_cont.success);
     REQUIRE(via_lqrd.success);
@@ -462,7 +462,7 @@ TEST_CASE("design::state_feedback sampled-data design converges with expected ga
     constexpr Matrix R{{1.0}};
     constexpr double Ts = 0.1;
 
-    constexpr auto result = design::state_feedback(StateSpace{.A = A_c, .B = B_c, .C = Matrix{{1.0, 0.0}}}, Ts, {.Q = Q, .R = R});
+    constexpr auto result = design::state_feedback(StateSpace{.A = A_c, .B = B_c, .C = Matrix{{1.0, 0.0}}}, Ts, design::LQRCost{.Q = Q, .R = R});
     static_assert(result.success);
     CHECK(doctest::Approx(result.K(0, 0)).epsilon(1e-3) == 0.414);
     CHECK(doctest::Approx(result.K(0, 1)).epsilon(1e-3) == 0.231);
@@ -481,10 +481,10 @@ constexpr Matrix     kDiC{{1.0, 0.0}};
 constexpr StateSpace kDiPlant{.A = kDiA, .B = kDiB, .C = kDiC};
 constexpr auto       kDiDiscrete = *discretize(kDiPlant, 0.1);
 
-constexpr design::LQRWeights<2, 1> kDiW{.Q = Matrix<2, 2>::identity(), .R = 1.0};
+constexpr design::LQRCost<2, 1> kDiW{.Q = Matrix<2, 2>::identity(), .R = 1.0};
 
 // Row 2 at compile time: continuous plant + Ts is the sampled-data design, and the law deploys from it.
-constexpr auto kSampled = design::state_feedback(kDiPlant, 0.2, {.Q = kDiW.Q, .R = kDiW.R});
+constexpr auto kSampled = design::state_feedback(kDiPlant, 0.2, design::LQRCost{.Q = kDiW.Q, .R = kDiW.R});
 static_assert(kSampled.success && kSampled.status == design::DesignStatus::ok && kSampled.Ts == 0.2);
 constinit auto kSampledLaw = LQR{kSampled.as<float>()};
 static_assert(std::is_same_v<decltype(kSampledLaw), LQR<2, 1, float>>);
@@ -586,8 +586,8 @@ TEST_SUITE("design::state_feedback dispatch table") {
 
     TEST_CASE("Q not PSD says bad_weights, CARE and DARE") {
         const Matrix Q{{1.0, 0.0}, {0.0, -1.0}};
-        CHECK(design::state_feedback(kDiPlant, {.Q = Q, .R = kDiW.R}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(kDiDiscrete, {.Q = Q, .R = kDiW.R}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(kDiPlant, design::LQRCost{.Q = Q, .R = kDiW.R}).status == design::DesignStatus::bad_weights);
+        CHECK(design::state_feedback(kDiDiscrete, design::LQRCost{.Q = Q, .R = kDiW.R}).status == design::DesignStatus::bad_weights);
     }
 
     TEST_CASE("success and status agree, and survive .as<float>()") {
@@ -602,8 +602,8 @@ TEST_SUITE("design::state_feedback dispatch table") {
     }
 
     TEST_CASE("design::state_feedback fails on a non-positive sample time") {
-        const StateSpace               plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
-        const design::LQRWeights<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
+        const StateSpace            plant{.A = {{0.0, 1.0}, {0.0, 0.0}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
+        const design::LQRCost<2, 1> w{.Q = Matrix<2, 2>::identity(), .R = 1.0};
         CHECK_FALSE(design::state_feedback(plant, 0.0, w).success);
         CHECK(design::state_feedback(plant, 0.01, w).success);
     }

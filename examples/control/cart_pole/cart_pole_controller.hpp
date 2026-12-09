@@ -91,7 +91,7 @@ inline constexpr auto encoder_noise = diag(cart_lsb * cart_lsb / 12.0, pole_lsb*
 inline constexpr auto lqg = design::state_feedback(
     upright,
     Ts,
-    {.Q = Q, .R = R},
+    design::LQRCost{.Q = Q, .R = R},
     design::KalmanNoise{.Q = process_noise, .R = encoder_noise},
     design::TrackedOutputs{.outputs = {0}},
     design::InputLimits{.lower = {-force_max}, .upper = {force_max}}

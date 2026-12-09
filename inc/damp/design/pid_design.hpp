@@ -320,7 +320,7 @@ template<typename T, typename... Opts>
  */
 template<bool kGains, typename... Opts>
 consteval void check_pid_options() {
-    constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::Weights>) || ...);
+    constexpr bool kRule = ((OptionOf<Opts, kind::Rule> || OptionOf<Opts, kind::GainSpec>) || ...);
     if constexpr (!kRule) {
         check_siso_options<pid_options, Opts...>(); // the rest, once a rule is refused with its own message
     }
@@ -360,14 +360,6 @@ inline constexpr bool is_pole_placement = false;
 /** @brief PolePlacement is. */
 template<typename U>
 inline constexpr bool is_pole_placement<PolePlacement<U>> = true;
-
-/** @brief Whether @p R is Poles. */
-template<typename R>
-inline constexpr bool is_poles = false;
-
-/** @brief Poles is. */
-template<size_t N, typename U>
-inline constexpr bool is_poles<Poles<N, U>> = true;
 
 /** @brief What a model is, as a rule reads it: none of design::pid's. */
 template<typename M>
@@ -430,7 +422,7 @@ consteval bool pid_rule_fits() {
         return ok;
     } else if constexpr (is_poles<Rule>) {
         constexpr bool ok = M::plant && M::all_pole && (M::order == 1);
-        constexpr bool count = (listed_by<kind::Weights, Rule> == 2) || (listed_by<kind::Weights, Rule> == 3);
+        constexpr bool count = (listed_by<kind::GainSpec, Rule> == 2) || (listed_by<kind::GainSpec, Rule> == 3);
         static_assert(ok, "Poles places a first-order plant sampled at Ts: a StateSpace of one state, or TransferFunction{.num = {b0}, .den = {a1, a0}}.");
         static_assert(!ok || count, "Poles on a first-order plant: two for a PI, three for a PID.");
         return ok && count;

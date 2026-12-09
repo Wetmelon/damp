@@ -60,7 +60,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{0.3, 0.4});
         REQUIRE(result.success);
 
         // Error dynamics matrix A - L*C must have eigenvalues at {0.3, 0.4}.
@@ -86,7 +86,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const auto result = design::observer(observer_plant<2, 1>(A, C), {damp::complex{0.5, 0.2}, damp::complex{0.5, -0.2}});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{damp::complex{0.5, 0.2}, damp::complex{0.5, -0.2}});
         REQUIRE(result.success);
 
         // Gain must be real (conjugate pairs cancel imaginary parts).
@@ -108,7 +108,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.1, 0.0}, {0.0, 1.0, 0.1}, {0.0, 0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
 
-        const auto result = design::observer(observer_plant<3, 2>(A, C), {0.2, 0.3, 0.4});
+        const auto result = design::observer(observer_plant<3, 2>(A, C), design::ObserverPoles{0.2, 0.3, 0.4});
         REQUIRE(result.success);
 
         const Matrix<3, 3> A_err = A - result.L * C;
@@ -143,7 +143,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix          A{{0.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, 2.0}, {0.0, 1.0, 0.0, 3.0}, {0.0, 0.0, 1.0, 4.0}};
         constexpr Matrix          C{{0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 1.0}};
         const StateSpace<4, 1, 2> sys{.A = A, .C = C, .Ts = 1.0}; // z-plane, the placement's spectrum anywhere
-        const auto                result = design::observer(sys, {damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-1.0, 1.0}, damp::complex<double>{-1.0, -1.0}});
+        const auto                result = design::observer(sys, design::ObserverPoles{damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-2.0, 0.0}, damp::complex<double>{-1.0, 1.0}, damp::complex<double>{-1.0, -1.0}});
         REQUIRE(result.success);
         const auto ev = compute_eigenvalues<4, double>(A - (result.L * C)).values;
         int        at_minus_two = 0;
@@ -159,7 +159,7 @@ TEST_SUITE("FixedGainObserver") {
         // The dual of a single-input cluster: the gain is unique, so the cluster at 0.5 is placed.
         constexpr Matrix A{{1.0, 0.1, 0.0}, {0.0, 1.0, 0.1}, {0.0, 0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0, 0.0}};
-        const auto       result = design::observer(observer_plant<3, 1>(A, C), {0.5, 0.5 * (1.0 + 1e-9), 0.5 * (1.0 + 2e-9)});
+        const auto       result = design::observer(observer_plant<3, 1>(A, C), design::ObserverPoles{0.5, 0.5 * (1.0 + 1e-9), 0.5 * (1.0 + 2e-9)});
         REQUIRE(result.success);
         const Matrix<3, 3> A_err = A - (result.L * C);
         CHECK(A_err.trace() == doctest::Approx(1.5).epsilon(1e-8)); // (z − 0.5)³
@@ -171,7 +171,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix A{{1.0, 0.0}, {0.0, 1.0}};
         constexpr Matrix C{{1.0, 0.0}};
 
-        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{0.3, 0.4});
         CHECK_FALSE(result.success);
         CHECK(result.status == design::DesignStatus::not_placeable);
     }
@@ -183,7 +183,7 @@ TEST_SUITE("FixedGainObserver") {
             .C = Matrix{{1.0, 0.0}},
             .Ts = 0.1,
         };
-        constexpr auto result = design::observer(sys, {0.3, 0.4});
+        constexpr auto result = design::observer(sys, design::ObserverPoles{0.3, 0.4});
         static_assert(result.success);
         static_assert(result.sys.Ts == 0.1);
 
@@ -207,22 +207,22 @@ TEST_SUITE("FixedGainObserver") {
             .C = Matrix{{1.0, 0.0}},
         };
         constexpr double Ts = 0.01;
-        const auto       sampled = design::observer(plant, Ts, {-20.0, -30.0});
+        const auto       sampled = design::observer(plant, Ts, design::ObserverPoles{-20.0, -30.0});
         REQUIRE(sampled.success);
         CHECK(sampled.sys.Ts == doctest::Approx(Ts));
 
         const auto plant_d = *discretize(plant, Ts, DiscretizationMethod::ZOH);
-        const auto direct = design::observer(plant_d, {std::exp(-20.0 * Ts), std::exp(-30.0 * Ts)});
+        const auto direct = design::observer(plant_d, design::ObserverPoles{std::exp(-20.0 * Ts), std::exp(-30.0 * Ts)});
         REQUIRE(direct.success);
         CHECK(sampled.L(0, 0) == doctest::Approx(direct.L(0, 0)).epsilon(1e-9));
         CHECK(sampled.L(1, 0) == doctest::Approx(direct.L(1, 0)).epsilon(1e-9));
         CHECK(sampled.M(1, 0) == doctest::Approx(direct.M(1, 0)).epsilon(1e-9));
 
         // A continuous plant has no current form: the discrete form refuses it.
-        CHECK(design::observer(plant, {-20.0, -30.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::observer(plant, design::ObserverPoles{-20.0, -30.0}).status == design::DesignStatus::invalid_sample_time);
 
         // A discrete plant is already sampled: a Ts is refused, not applied twice.
-        const auto twice = design::observer(plant_d, Ts, {-20.0, -30.0});
+        const auto twice = design::observer(plant_d, Ts, design::ObserverPoles{-20.0, -30.0});
         CHECK_FALSE(twice.success);
         CHECK(twice.status == design::DesignStatus::invalid_sample_time);
     }
@@ -239,7 +239,7 @@ TEST_SUITE("FixedGainObserver") {
             .Ts = 0.1
         };
 
-        const auto result = design::observer(sys, {0.2, 0.3});
+        const auto result = design::observer(sys, design::ObserverPoles{0.2, 0.3});
         REQUIRE(result.success);
 
         FixedGainObserver<2, 1, 1, double> observer(result);
@@ -266,7 +266,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         const StateSpace sys{.A = A, .B = B, .C = C, .Ts = 0.1};
 
-        const auto result = design::observer(sys, {0.0, 0.3});
+        const auto result = design::observer(sys, design::ObserverPoles{0.0, 0.3});
         REQUIRE(result.success);
         CHECK((A * result.M - result.L).norm() < 1e-12); // L = A M
         CHECK(real_pair_is(result.e, 0.0, 0.3));
@@ -286,7 +286,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK((observer.state() - x).norm() < 1e-12);
 
         // The delay state's mode is unobservable through C A: a pole anywhere else is not placeable.
-        const auto pinned = design::observer(sys, {0.2, 0.3});
+        const auto pinned = design::observer(sys, design::ObserverPoles{0.2, 0.3});
         CHECK_FALSE(pinned.success);
         CHECK(pinned.status == design::DesignStatus::not_placeable);
         CHECK(pinned.M.norm() == 0.0);
@@ -298,7 +298,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         CHECK(design::detail::solvable_for_innovation_gain(A));
 
-        const auto result = design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+        const auto result = design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{0.3, 0.4});
         REQUIRE(result.success);
         const double kappa = one_norm(A) * one_norm(*solve(A, Matrix<2, 2>::identity()));
         const double tol = 256.0 * 2.0 * kappa * damp::eps<double>();
@@ -321,7 +321,7 @@ TEST_SUITE("FixedGainObserver") {
         CHECK_FALSE(design::detail::solvable_for_innovation_gain(A));
 
         //! a pole near 0 for the fast mode: M bounded, e at the request
-        const auto fast = design::observer(sys, {0.5, 0.0});
+        const auto fast = design::observer(sys, design::ObserverPoles{0.5, 0.0});
         REQUIRE(fast.success);
         // L = A M: the direct placement forms L as this product, which a build with fused multiply-adds
         // may round differently here, so to n·ε·‖A‖‖M‖.
@@ -358,7 +358,7 @@ TEST_SUITE("FixedGainObserver") {
         //! double, so the request is honoured with a gain of order 1/λ.
         constexpr Matrix A{{0.9, 0.0}, {0.0, 1e-10}};
         CHECK_FALSE(design::detail::solvable_for_innovation_gain(A));
-        const auto slow = design::observer(observer_plant<2, 1>(A, C), {0.5, 0.4});
+        const auto slow = design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{0.5, 0.4});
         REQUIRE(slow.success);
         CHECK(slow.M.norm() > 0.1 / 1e-10);
         const double kappa = one_norm(A) * one_norm(*solve(A, Matrix<2, 2>::identity()));
@@ -371,12 +371,12 @@ TEST_SUITE("FixedGainObserver") {
         //! λ = e^{−62}, below ε against the slow mode: the fast mode is numerically unobservable
         //! through C A, so the placement refuses. A pole near 0 for it is placed with M bounded.
         const Matrix<2, 2> A62{{0.9, 0.0}, {0.0, damp::exp(-62.0)}};
-        const auto         refused = design::observer(observer_plant<2, 1>(A62, C), {0.5, 0.4});
+        const auto         refused = design::observer(observer_plant<2, 1>(A62, C), design::ObserverPoles{0.5, 0.4});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::not_placeable);
         CHECK(refused.M.norm() == 0.0);
         CHECK(refused.L.norm() == 0.0);
-        const auto placed = design::observer(observer_plant<2, 1>(A62, C), {0.5, 0.0});
+        const auto placed = design::observer(observer_plant<2, 1>(A62, C), design::ObserverPoles{0.5, 0.0});
         REQUIRE(placed.success);
         CHECK(placed.M.norm() < 2.0 / C.norm());
         CHECK(real_pair_is(placed.e, 0.5, 0.0));
@@ -414,7 +414,7 @@ TEST_SUITE("FixedGainObserver") {
             .C = Matrix{{1.0, 0.0}},
             .Ts = 0.1,
         };
-        constexpr auto result = design::observer(sys, {0.3, 0.4});
+        constexpr auto result = design::observer(sys, design::ObserverPoles{0.3, 0.4});
         static_assert(result.success);
 
         //! the matrices: the same observer as the design's
@@ -441,7 +441,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr auto result = [] {
             constexpr Matrix A{{1.0, 0.1}, {0.0, 1.0}};
             constexpr Matrix C{{1.0, 0.0}};
-            return design::observer(observer_plant<2, 1>(A, C), {0.3, 0.4});
+            return design::observer(observer_plant<2, 1>(A, C), design::ObserverPoles{0.3, 0.4});
         }();
         static_assert(result.success, "observer design must evaluate at compile time");
 
@@ -456,7 +456,7 @@ TEST_SUITE("FixedGainObserver") {
         constexpr Matrix C{{1.0, 0.0}};
         constexpr Matrix D{{0.0}};
         const StateSpace sys{.A = A, .B = B, .C = C, .D = D, .Ts = 0.1};
-        const auto       result = design::observer(sys, {0.3, 0.4});
+        const auto       result = design::observer(sys, design::ObserverPoles{0.3, 0.4});
         REQUIRE(result.success);
 
         FixedGainObserver<2, 1, 1, double> obs(result);

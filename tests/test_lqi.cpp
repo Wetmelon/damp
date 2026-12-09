@@ -44,13 +44,13 @@ constexpr StateSpace<2, 1, 1, double, 1, 1> make_plant() {
 }
 
 constexpr auto design_lqi() {
-    return design::state_feedback(make_plant(), {.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0}, design::IntegralAction{.Q = 500.0});
+    return design::state_feedback(make_plant(), design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0}, design::IntegralAction{.Q = 500.0});
 }
 } // namespace
 
 TEST_SUITE("LQI") {
     TEST_CASE("LQIResult::as<U>() conversion") {
-        constexpr auto lqi_d = design::state_feedback(StateSpace<1, 1, 1, double, 1, 1>{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 1.0}, {.Q = 1.0, .R = 1.0}, design::IntegralAction{.Q = 1.0});
+        constexpr auto lqi_d = design::state_feedback(StateSpace<1, 1, 1, double, 1, 1>{.A = Matrix{{1.0}}, .B = Matrix{{1.0}}, .C = Matrix{{1.0}}, .Ts = 1.0}, design::LQRCost{.Q = 1.0, .R = 1.0}, design::IntegralAction{.Q = 1.0});
 
         constexpr auto lqi_f = lqi_d.as<float>();
 
@@ -159,9 +159,9 @@ TEST_SUITE("LQI") {
             .C = Matrix<2, 2>::identity(),
             .Ts = 0.1
         };
-        constexpr design::LQRWeights w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {1.0}}; // design_lqi's
-        constexpr auto               picked = design::state_feedback(sys2, w, design::IntegralAction{.Q = 500.0, .outputs = {0}});
-        constexpr auto               by_hand = design_lqi(); // C = [1 0]
+        constexpr design::LQRCost w{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = {1.0}}; // design_lqi's
+        constexpr auto            picked = design::state_feedback(sys2, w, design::IntegralAction{.Q = 500.0, .outputs = {0}});
+        constexpr auto            by_hand = design_lqi(); // C = [1 0]
         static_assert(picked.success);
         for (size_t j = 0; j < 3; ++j) {
             CHECK(picked.K(0, j) == doctest::Approx(by_hand.K(0, j)).epsilon(1e-12));
@@ -185,10 +185,10 @@ TEST_SUITE("LQI") {
         static_assert(!bad.success && bad.status == design::DesignStatus::bad_weights);
         // A zero Q on the integrators: they are modes at z = 1 the cost does not see (the DARE
         // would give Kᵢ = 0 and closed-loop poles on the unit circle).
-        constexpr auto unweighted = design::state_feedback(sys2, {.Q = w.Q, .R = w.R}, design::IntegralAction{.Q = Matrix<2, 2>{}});
+        constexpr auto unweighted = design::state_feedback(sys2, design::LQRCost{.Q = w.Q, .R = w.R}, design::IntegralAction{.Q = Matrix<2, 2>{}});
         static_assert(!unweighted.success && unweighted.status == design::DesignStatus::bad_weights);
         // Integrating both outputs of a single-input plant cannot be held apart: not stabilizable.
-        const auto both = design::state_feedback(sys2, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = Matrix<2, 2>::identity(), .outputs = {0, 1}});
+        const auto both = design::state_feedback(sys2, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = Matrix<2, 2>::identity(), .outputs = {0, 1}});
         CHECK_FALSE(both.success);
         auto idle = LQI{both};
         idle.update(ColVec<2>{});
@@ -308,18 +308,18 @@ TEST_CASE("LQI weights: the cross term N reaches the augmented DARE") {
     B_aug.block<2, 1>(0, 0) = sys.B;
 
     const auto by_hand = design::detail::discrete_lqr(A_aug, B_aug, Q, R, N_aug);
-    const auto got = design::state_feedback(sys, {.Q = Qx, .R = R, .N = N}, design::IntegralAction{.Q = Qi});
+    const auto got = design::state_feedback(sys, design::LQRCost{.Q = Qx, .R = R, .N = N}, design::IntegralAction{.Q = Qi});
     REQUIRE(by_hand.success);
     REQUIRE(got.success);
-    CHECK(within_ulps(got.K, by_hand.K, 64.0));                                                                      // two instantiations of one design: to rounding
-    CHECK((got.K - design::state_feedback(sys, {.Q = Qx, .R = R}, design::IntegralAction{.Q = Qi}).K).norm() > 0.0); // N is not dropped
+    CHECK(within_ulps(got.K, by_hand.K, 64.0));                                                                                     // two instantiations of one design: to rounding
+    CHECK((got.K - design::state_feedback(sys, design::LQRCost{.Q = Qx, .R = R}, design::IntegralAction{.Q = Qi}).K).norm() > 0.0); // N is not dropped
 }
 
 TEST_SUITE("LQI status") {
     TEST_CASE("a continuous plant is refused; Ts and status ride on the result") {
         auto continuous = make_plant();
         continuous.Ts = 0.0;
-        const auto refused = design::state_feedback(continuous, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0});
+        const auto refused = design::state_feedback(continuous, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0});
         CHECK_FALSE(refused.success);
         CHECK(refused.status == design::DesignStatus::invalid_sample_time);
 
@@ -328,7 +328,7 @@ TEST_SUITE("LQI status") {
         CHECK(ok.as<float>().status == design::DesignStatus::ok);
         CHECK(ok.as<float>().Ts == 0.1f);
 
-        constexpr auto bad_index = design::state_feedback(make_plant(), {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
+        constexpr auto bad_index = design::state_feedback(make_plant(), design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
         static_assert(!bad_index.success && bad_index.status == design::DesignStatus::bad_weights);
     }
 }
@@ -344,7 +344,7 @@ constexpr StateSpace<2, 1, 1> make_continuous_plant() {
 }
 
 // Continuous cost on [position; velocity] and u.
-constexpr design::LQRWeights<2, 1> continuous_weights() {
+constexpr design::LQRCost<2, 1> continuous_weights() {
     return {.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = 1.0};
 }
 
@@ -463,7 +463,7 @@ TEST_SUITE("LQI sampled-data (continuous plant, Ts)") {
         constexpr auto every = design::state_feedback(plant, 1e-3, continuous_weights(), continuous_integral()); // Ci = I on the one output
         static_assert(by_index.success && every.success && by_index.K == every.K);
         static_assert(design::state_feedback(plant, 1e-3, continuous_weights(), design::IntegralAction{.Q = continuous_integral().Q, .outputs = {1}}).status == design::DesignStatus::bad_weights);
-        CHECK(design::state_feedback(plant.as<float>(), 1e-3f, {.Q = continuous_weights().Q.as<float>(), .R = 1.0f}, design::IntegralAction{.Q = static_cast<float>(continuous_integral().Q)}).success);
+        CHECK(design::state_feedback(plant.as<float>(), 1e-3f, design::LQRCost{.Q = continuous_weights().Q.as<float>(), .R = 1.0f}, design::IntegralAction{.Q = static_cast<float>(continuous_integral().Q)}).success);
 
         //! The discrete-plant form integrates with forward Euler at the plant's Ts, as MATLAB®'s lqi does.
         CHECK(design_lqi().integral.step == make_plant().Ts);
@@ -492,7 +492,7 @@ TEST_SUITE("LQI on a plant with feedthrough") {
     TEST_CASE("the design and the runtime integrate the same output: the deployed loop has the design's poles and y holds r") {
         for (const double D : {0.5, -2.0}) {
             const auto                   plant = feedthrough_plant(D, 0.1);
-            const auto                   w = design::LQRWeights<1, 1>{.Q = 1.0, .R = 1.0};
+            const auto                   w = design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0};
             const design::IntegralAction ia{.Q = 10.0};
             for (const bool sampled : {false, true}) {
                 const auto res = sampled ? design::state_feedback(feedthrough_plant(D, 0.0), 0.1, w, ia) : design::state_feedback(plant, w, ia);
@@ -528,14 +528,14 @@ TEST_SUITE("LQI on a plant with feedthrough") {
     TEST_CASE("a failed design is not reported stable") {
         // C = I on a double integrator, integrating the velocity: no stabilizing gain holds it.
         const StateSpace plant{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix<2, 2>::identity(), .Ts = 0.1};
-        const auto       res = design::state_feedback(plant, {.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
+        const auto       res = design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::IntegralAction{.Q = 1.0, .outputs = {1}});
         CHECK_FALSE(res.success);
         CHECK_FALSE(res.is_stable());
     }
 }
 
 namespace {
-//! #258: named, the weights take a scalar for a 1 × 1 weight as the same braces do inline, and an
+//! #258: a cost takes a scalar for a 1 × 1 weight, named or inline, and an
 //! index list one pair of braces as Poles{…} does ({{…}} still deduces). At namespace scope, in a
 //! function template and in a generic lambda: inside a template clang deduces nothing from a
 //! designated field without a guide (llvm/llvm-project#114870), and these have guides.
@@ -543,35 +543,44 @@ constexpr auto   kQ2 = diag(10.0, 1.0);
 constexpr double kQ1 = 1.0;
 constexpr double kR1 = 0.1;
 
-constexpr design::LQRWeights kScalarR{.Q = kQ2, .R = 0.5};
-static_assert(damp::is_same_v<decltype(kScalarR), const design::LQRWeights<2, 1>> && kScalarR.R(0, 0) == 0.5);
-constexpr design::LQRWeights kScalarRf{.Q = diag(10.0f, 1.0f), .R = 0.5f};
-static_assert(damp::is_same_v<decltype(kScalarRf), const design::LQRWeights<2, 1, float>> && kScalarRf.R(0, 0) == 0.5f);
-constexpr design::LQRWeights kScalars{.Q = kQ1, .R = kR1};
-static_assert(damp::is_same_v<decltype(kScalars), const design::LQRWeights<1, 1>> && kScalars.Q(0, 0) == 1.0 && kScalars.R(0, 0) == 0.1);
-constexpr design::LQRWeights kScalarsN{.Q = 1.0f, .R = 0.5f, .N = 0.25f};
-static_assert(damp::is_same_v<decltype(kScalarsN), const design::LQRWeights<1, 1, float>> && kScalarsN.N(0, 0) == 0.25f);
-constexpr design::LQRWeights kIntegers{.Q = 1, .R = 2}; // Q gives the scalar, an integer's double, as a Matrix literal's
-static_assert(damp::is_same_v<decltype(kIntegers), const design::LQRWeights<1, 1>> && kIntegers.R(0, 0) == 2.0);
-constexpr design::LQRWeights kScalarQ{.Q = 1.0, .R = diag(1.0, 2.0), .N = Matrix{{0.1, 0.2}}};
-static_assert(damp::is_same_v<decltype(kScalarQ), const design::LQRWeights<1, 2>> && kScalarQ.N(0, 1) == 0.2);
-constexpr design::LQRWeights kScalarRN{.Q = kQ2, .R = 0.5, .N = {{0.1}, {0.2}}};
-static_assert(damp::is_same_v<decltype(kScalarRN), const design::LQRWeights<2, 1>> && kScalarRN.N(1, 0) == 0.2);
+constexpr design::LQRCost kScalarR{.Q = kQ2, .R = 0.5};
+static_assert(damp::is_same_v<decltype(kScalarR), const design::LQRCost<2, 1>> && kScalarR.R(0, 0) == 0.5);
+constexpr design::LQRCost kScalarRf{.Q = diag(10.0f, 1.0f), .R = 0.5f};
+static_assert(damp::is_same_v<decltype(kScalarRf), const design::LQRCost<2, 1, float>> && kScalarRf.R(0, 0) == 0.5f);
+constexpr design::LQRCost kScalars{.Q = kQ1, .R = kR1};
+static_assert(damp::is_same_v<decltype(kScalars), const design::LQRCost<1, 1>> && kScalars.Q(0, 0) == 1.0 && kScalars.R(0, 0) == 0.1);
+constexpr design::LQRCost kScalarsN{.Q = 1.0f, .R = 0.5f, .N = 0.25f};
+static_assert(damp::is_same_v<decltype(kScalarsN), const design::LQRCost<1, 1, float>> && kScalarsN.N(0, 0) == 0.25f);
+constexpr design::LQRCost kIntegers{.Q = 1, .R = 2}; // Q gives the scalar, an integer's double, as a Matrix literal's
+static_assert(damp::is_same_v<decltype(kIntegers), const design::LQRCost<1, 1>> && kIntegers.R(0, 0) == 2.0);
+constexpr design::LQRCost kScalarQ{.Q = 1.0, .R = diag(1.0, 2.0), .N = Matrix{{0.1, 0.2}}};
+static_assert(damp::is_same_v<decltype(kScalarQ), const design::LQRCost<1, 2>> && kScalarQ.N(0, 1) == 0.2);
+constexpr design::LQRCost kScalarRN{.Q = kQ2, .R = 0.5, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kScalarRN), const design::LQRCost<2, 1>> && kScalarRN.N(1, 0) == 0.2);
 
 //! 0.4.0's spellings, which went through the aggregate's own deduction, deduce as they did: a
 //! guide reads the fields in order, so R is told from N by its shape.
-constexpr design::LQRWeights kRowR{.Q = kQ2, .R = {{0.5}}};
-static_assert(damp::is_same_v<decltype(kRowR), const design::LQRWeights<2, 1>> && kRowR.R(0, 0) == 0.5);
-constexpr design::LQRWeights kNoR{.Q = kQ2, .N = Matrix{{0.1}, {0.2}}};
-static_assert(damp::is_same_v<decltype(kNoR), const design::LQRWeights<2, 1>> && kNoR.R(0, 0) == 0.0 && kNoR.N(1, 0) == 0.2);
-constexpr design::LQRWeights kNoRBraced{.Q = kQ2, .N = {{0.1}, {0.2}}};
-static_assert(damp::is_same_v<decltype(kNoRBraced), const design::LQRWeights<2, 1>> && kNoRBraced.N(1, 0) == 0.2);
-constexpr design::LQRWeights kNoQ{.R = diag(1.0, 2.0), .N = Matrix<3, 2>{}};
-static_assert(damp::is_same_v<decltype(kNoQ), const design::LQRWeights<3, 2>> && kNoQ.Q(0, 0) == 0.0 && kNoQ.R(1, 1) == 2.0);
-constexpr design::LQRWeights kSquareNoR{.Q = kQ2, .N = kQ2};
-static_assert(damp::is_same_v<decltype(kSquareNoR), const design::LQRWeights<2, 2>> && kSquareNoR.R(0, 0) == 0.0 && kSquareNoR.N(0, 0) == 10.0);
-constexpr design::LQRWeights kAllBraced{.Q = kQ2, .R = {{0.5}}, .N = {{0.1}, {0.2}}};
-static_assert(damp::is_same_v<decltype(kAllBraced), const design::LQRWeights<2, 1>>);
+constexpr design::LQRCost kRowR{.Q = kQ2, .R = {{0.5}}};
+static_assert(damp::is_same_v<decltype(kRowR), const design::LQRCost<2, 1>> && kRowR.R(0, 0) == 0.5);
+constexpr design::LQRCost kNoR{.Q = kQ2, .N = Matrix{{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kNoR), const design::LQRCost<2, 1>> && kNoR.R(0, 0) == 0.0 && kNoR.N(1, 0) == 0.2);
+constexpr design::LQRCost kNoRBraced{.Q = kQ2, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kNoRBraced), const design::LQRCost<2, 1>> && kNoRBraced.N(1, 0) == 0.2);
+constexpr design::LQRCost kNoQ{.R = diag(1.0, 2.0), .N = Matrix<3, 2>{}};
+static_assert(damp::is_same_v<decltype(kNoQ), const design::LQRCost<3, 2>> && kNoQ.Q(0, 0) == 0.0 && kNoQ.R(1, 1) == 2.0);
+constexpr design::LQRCost kSquareNoR{.Q = kQ2, .N = kQ2};
+static_assert(damp::is_same_v<decltype(kSquareNoR), const design::LQRCost<2, 2>> && kSquareNoR.R(0, 0) == 0.0 && kSquareNoR.N(0, 0) == 10.0);
+constexpr design::LQRCost kAllBraced{.Q = kQ2, .R = {{0.5}}, .N = {{0.1}, {0.2}}};
+static_assert(damp::is_same_v<decltype(kAllBraced), const design::LQRCost<2, 1>>);
+
+//! A lone weight, Q or R, is square either way, and a guide cannot tell which: it sizes both
+//! (NX = NU), and the field named takes it.
+constexpr design::LQRCost kLoneR{.R = diag(1.0, 2.0)};
+static_assert(damp::is_same_v<decltype(kLoneR), const design::LQRCost<2, 2>> && kLoneR.R(1, 1) == 2.0 && kLoneR.Q == Matrix<2, 2>{});
+constexpr design::LQRCost kLoneQ{.Q = kQ2};
+static_assert(damp::is_same_v<decltype(kLoneQ), const design::LQRCost<2, 2>> && kLoneQ.Q(0, 0) == 10.0 && kLoneQ.R == Matrix<2, 2>{});
+constexpr design::LQRCost kLoneScalar{.R = 0.5f};
+static_assert(damp::is_same_v<decltype(kLoneScalar), const design::LQRCost<1, 1, float>> && kLoneScalar.R(0, 0) == 0.5f && kLoneScalar.Q(0, 0) == 0.0f);
 
 //! The index lists, one pair of braces or two: the count from the list, a single index one output.
 static_assert(damp::is_same_v<decltype(design::TrackedOutputs{0, 2}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>>);
@@ -587,37 +596,38 @@ static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design
 
 template<typename T>
 constexpr bool weights_and_lists_deduce_in_a_template() {
-    constexpr design::LQRWeights       outside{.Q = kQ2, .R = 0.5};     // a constant declared outside the template
-    constexpr design::LQRWeights       literal{.Q = kQ1, .R = kR1};     // scalars declared outside
-    constexpr design::LQRWeights       scalars{.Q = T{1}, .R = T{0.5}}; // the template's own scalar
-    constexpr design::LQRWeights       matrix{.Q = diag(T{10}, T{1}), .R = T{0.5}, .N = {{T{0}}, {T{0}}}};
+    constexpr design::LQRCost          outside{.Q = kQ2, .R = 0.5};     // a constant declared outside the template
+    constexpr design::LQRCost          literal{.Q = kQ1, .R = kR1};     // scalars declared outside
+    constexpr design::LQRCost          scalars{.Q = T{1}, .R = T{0.5}}; // the template's own scalar
+    constexpr design::LQRCost          matrix{.Q = diag(T{10}, T{1}), .R = T{0.5}, .N = {{T{0}}, {T{0}}}};
     constexpr design::TrackedOutputs   tracked{0, 2};
     constexpr design::TrackedOutputs   braced{{0, 2}};
     constexpr design::InputDisturbance held{1};
-    return damp::is_same_v<decltype(outside), const design::LQRWeights<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRWeights<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRWeights<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRWeights<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && tracked.outputs[1] == 2;
+    constexpr design::LQRCost          lone{.R = kQ2}; // a lone weight sizes both
+    return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(literal), const design::LQRCost<1, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(matrix), const design::LQRCost<2, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(braced), const design::TrackedOutputs<2>> && damp::is_same_v<decltype(held), const design::InputDisturbance<1>> && damp::is_same_v<decltype(lone), const design::LQRCost<2, 2>> && tracked.outputs[1] == 2;
 }
 static_assert(weights_and_lists_deduce_in_a_template<float>() && weights_and_lists_deduce_in_a_template<double>());
 
 constexpr auto kDeducesInALambda = [](auto zero) {
     using T = decltype(zero);
-    constexpr design::LQRWeights     outside{.Q = kQ2, .R = 0.5};
-    constexpr design::LQRWeights     scalars{.Q = T{1}, .R = T{0.5}};
+    constexpr design::LQRCost        outside{.Q = kQ2, .R = 0.5};
+    constexpr design::LQRCost        scalars{.Q = T{1}, .R = T{0.5}};
     constexpr design::TrackedOutputs tracked{0, 2};
-    return damp::is_same_v<decltype(outside), const design::LQRWeights<2, 1>> && damp::is_same_v<decltype(scalars), const design::LQRWeights<1, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>>;
+    return damp::is_same_v<decltype(outside), const design::LQRCost<2, 1>> && damp::is_same_v<decltype(scalars), const design::LQRCost<1, 1, T>> && damp::is_same_v<decltype(tracked), const design::TrackedOutputs<2>>;
 };
 static_assert(kDeducesInALambda(0.0f) && kDeducesInALambda(0.0));
 } // namespace
 
-TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
+TEST_CASE("LQRCost, InputLimits, DemandLimit, TrackedOutputs, the disturbance models and IntegralAction take their sizes from the fields they set") {
     using design::IntegralAction;
-    using design::LQRWeights;
-    //! One input unless a field says otherwise; a single weight is a scalar, or braced.
-    constexpr LQRWeights lq{.Q = diag(1.0, 0.1), .R = {0.5}};
-    static_assert(damp::is_same_v<decltype(lq), const LQRWeights<2, 1>>);
-    constexpr LQRWeights lq_mimo{.Q = diag(1.0, 0.1, 2.0), .R = diag(0.5, 0.5)};
-    static_assert(damp::is_same_v<decltype(lq_mimo), const LQRWeights<3, 2>>);
-    constexpr LQRWeights lq_float{.Q = diag(1.0f, 0.1f), .R = {0.5f}};
-    static_assert(damp::is_same_v<decltype(lq_float), const LQRWeights<2, 1, float>>);
+    using design::LQRCost;
+    //! The sizes from Q and R; one input's R a scalar, or braced.
+    constexpr LQRCost lq{.Q = diag(1.0, 0.1), .R = {0.5}};
+    static_assert(damp::is_same_v<decltype(lq), const LQRCost<2, 1>>);
+    constexpr LQRCost lq_mimo{.Q = diag(1.0, 0.1, 2.0), .R = diag(0.5, 0.5)};
+    static_assert(damp::is_same_v<decltype(lq_mimo), const LQRCost<3, 2>>);
+    constexpr LQRCost lq_float{.Q = diag(1.0f, 0.1f), .R = {0.5f}};
+    static_assert(damp::is_same_v<decltype(lq_float), const LQRCost<2, 1, float>>);
 
     //! The limits: the braces give an InputLimits its inputs, and a DemandLimit and TrackedOutputs their lengths, from their lists.
     constexpr design::InputLimits clamped{.lower = {-12.0}, .upper = {12.0}};
@@ -633,29 +643,42 @@ TEST_CASE("LQRWeights, InputLimits, DemandLimit, TrackedOutputs, the disturbance
     static_assert(damp::is_same_v<decltype(load), const design::CustomDisturbance<2, 1, 1, 1>> && load.outputs[0] == 0);
     static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .Cd = Matrix{{0.0}}}), design::CustomDisturbance<2, 1, 1>>);
     static_assert(damp::is_same_v<decltype(design::CustomDisturbance{.Bd = Matrix{{0.0}, {1.0}}, .outputs = {0}}), design::CustomDisturbance<2, 0, 1, 1>>); // C_d left out
-    constexpr LQRWeights positional{diag(1.0, 0.1), Matrix<1, 1>{0.5}};
-    static_assert(damp::is_same_v<decltype(positional), const LQRWeights<2, 1>>);
+    constexpr LQRCost positional{diag(1.0, 0.1), Matrix<1, 1>{0.5}};
+    static_assert(damp::is_same_v<decltype(positional), const LQRCost<2, 1>>);
 
     //! The integrators are Q's: one for a scalar, NI for an NI × NI Matrix; the fields it sizes are braced.
-    constexpr LQRWeights     lqi{.Q = diag(10.0, 1.0), .R = {1.0}};
+    constexpr LQRCost        lqi{.Q = diag(10.0, 1.0), .R = {1.0}};
     constexpr IntegralAction ia{.Q = 80.0, .tracking_time = 0.5};
     static_assert(damp::is_same_v<decltype(ia), const IntegralAction<double>> && ia.NI == 1 && ia.Q == 80.0);
     static_assert(damp::is_same_v<decltype(ia.limits), Bounds<1>> && ia.listed == 0); // no list: every output
     constexpr IntegralAction picked{.Q = 80.0, .outputs = {1}};
     static_assert(damp::is_same_v<decltype(picked), const IntegralAction<double, double, 1>> && picked.outputs[0] == 1); // the list's length from its braces
-    constexpr LQRWeights     lqi_two{.Q = diag(10.0, 1.0), .R = diag(1.0, 1.0)};
+    constexpr LQRCost        lqi_two{.Q = diag(10.0, 1.0), .R = diag(1.0, 1.0)};
     constexpr IntegralAction ia_two{.Q = diag(80.0, 80.0), .limits = {.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}}};
-    static_assert(damp::is_same_v<decltype(lqi_two), const LQRWeights<2, 2>> && damp::is_same_v<decltype(ia_two), const IntegralAction<Matrix<2, 2>>> && ia_two.NI == 2);
+    static_assert(damp::is_same_v<decltype(lqi_two), const LQRCost<2, 2>> && damp::is_same_v<decltype(ia_two), const IntegralAction<Matrix<2, 2>>> && ia_two.NI == 2);
     static_assert(damp::is_same_v<decltype(ia_two.limits), Bounds<2>>);
 
     //! The deduced config and action design as the spelled ones.
     constexpr StateSpace plant{.A = {{0.0, 1.0}, {-1.0, -0.5}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
     constexpr auto       by_deduced = design::state_feedback(plant, 0.01, lqi, ia);
-    constexpr auto       by_spelled = design::state_feedback(plant, 0.01, LQRWeights<2, 1>{.Q = diag(10.0, 1.0), .R = 1.0}, IntegralAction<double>{.Q = 80.0, .tracking_time = 0.5});
+    constexpr auto       by_spelled = design::state_feedback(plant, 0.01, LQRCost<2, 1>{.Q = diag(10.0, 1.0), .R = 1.0}, IntegralAction<double>{.Q = 80.0, .tracking_time = 0.5});
     static_assert(by_deduced.success && by_deduced.K == by_spelled.K);
 
-    //! Named with a scalar R, the weights design as the same braces inline (#258).
+    //! Named with a scalar R, the cost designs as the same cost inline (#258).
     constexpr auto named_scalar = design::state_feedback(plant, 0.01, kScalarR);
-    constexpr auto inline_scalar = design::state_feedback(plant, 0.01, {.Q = kQ2, .R = 0.5});
+    constexpr auto inline_scalar = design::state_feedback(plant, 0.01, design::LQRCost{.Q = kQ2, .R = 0.5});
     static_assert(named_scalar.success && named_scalar.K == inline_scalar.K);
+}
+
+TEST_CASE("a lone R sizes Q too: the cost of a plant with as many states as inputs, Q zero") {
+    //! Nothing weighs the states of a stable plant, so the gain is zero: the cheapest input is none.
+    const StateSpace plant{.A = Matrix{{0.8, 0.0}, {0.0, 0.5}}, .B = Matrix<2, 2>::identity(), .C = Matrix{{1.0, 1.0}}, .Ts = 0.1};
+    const auto       lone = design::state_feedback(plant, design::LQRCost{.R = diag(1.0, 2.0)});
+    const auto       spelled = design::state_feedback(plant, design::LQRCost<2, 2>{.R = diag(1.0, 2.0)});
+    static_assert(std::is_same_v<decltype(lone), decltype(spelled)>);
+    REQUIRE(lone.success);
+    CHECK(lone.K.norm() <= 1e-12);
+    CHECK(spelled.K.norm() <= 1e-12);
+    //! Q alone leaves R zero, which no design takes.
+    CHECK(design::state_feedback(plant, design::LQRCost{.Q = Matrix<2, 2>::identity()}).status == design::DesignStatus::bad_weights);
 }

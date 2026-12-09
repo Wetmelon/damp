@@ -49,8 +49,8 @@ ColVec<2> lags_step(const ColVec<2>& x, double u, double w = 0.0) {
 }
 
 /// Both outputs weighed, the second the more; Ru damps the input.
-design::MPCWeights<1, 2> both_weighed() {
-    design::MPCWeights<1, 2> w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5};
+auto both_weighed() {
+    design::MPCCost w{.Qy = diag(1.0, 10.0), .Rdu = 0.1, .Ru = 0.5};
     return w;
 }
 
@@ -141,10 +141,10 @@ TEST_SUITE("MPC feedforward") {
         constexpr StateSpace<2, 1, 2> di{.A = {{1.0, kTs}, {0.0, 1.0}}, .B = {{0.5 * kTs * kTs}, {kTs}}, .C = Matrix<2, 2>::identity(), .Ts = kTs};
         const Matrix<2, 2>            Q = diag(1.0, 0.1);
         const Matrix                  R{{0.5}};
-        const auto                    lq = design::state_feedback(di, {.Q = Q, .R = R}, design::TrackedOutputs{{0}});
+        const auto                    lq = design::state_feedback(di, design::LQRCost{.Q = Q, .R = R}, design::TrackedOutputs{{0}});
         REQUIRE(lq.success);
-        const design::MPCWeights<1, 2> w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
-        const auto                     art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalWeight{.Qy = design::detail::discrete_lqr(di.A, di.B, Q, R).S});
+        const design::MPCCost w{.Qy = Q, .Rdu = Matrix<1, 1>{}, .Ru = R};
+        const auto            art = design::mpc<8, 8>(di, w, design::TrackedOutputs{{0}}, design::TerminalCost{.Qy = design::detail::discrete_lqr(di.A, di.B, Q, R).S});
         REQUIRE(art.success);
 
         LQR    lqr{lq};
@@ -173,9 +173,9 @@ TEST_SUITE("MPC feedforward") {
         constexpr StateSpace<2, 1, 1> cart{.A = {{0.0, 1.0}, {0.0, -c}}, .B = {{0.0}, {b}}, .C = {{1.0, 0.0}}};
         const auto                    truth = discretize(cart, kTs).value();
         const design::KalmanNoise     noise{.Q = diag(1e-4, 1e-2), .R = Matrix{{1e-6}}};
-        design::MPCWeights<1, 1>      w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
+        design::MPCCost               w{.Qy = 100.0, .Rdu = 0.01, .Ru = 0.1};
         const auto                    ofmpc = design::mpc<20, 5>(cart, kTs, w, noise, design::InputDisturbance{.walk = 1e-1});
-        const auto                    oflqg = design::state_feedback(cart, kTs, {.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
+        const auto                    oflqg = design::state_feedback(cart, kTs, design::LQRCost{.Q = diag(100.0, 1.0), .R = 0.1}, noise, design::InputDisturbance{.walk = 1e-1});
         REQUIRE(ofmpc.success);
         REQUIRE(oflqg.success);
 

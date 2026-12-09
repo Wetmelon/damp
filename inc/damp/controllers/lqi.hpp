@@ -9,7 +9,7 @@
  * @file lqi.hpp
  * @brief The linear-quadratic regulator with integral action: LQI, the StateFeedback of design::state_feedback with an IntegralAction, and LQIResult
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQIResult → LQI; an IntegralAction that lists no outputs integrates every one.
  * The integrators are on the plant's outputs y = C·x + D·u, as MATLAB®'s lqi: every one, so the
  * plant's C names what r holds, or the ones IntegralAction lists, in that order.

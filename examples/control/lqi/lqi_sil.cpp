@@ -29,9 +29,9 @@ using namespace damp::sim;
 // The same law as the sketch: the design's LQI in float, its force clamped inside it
 static constinit Law<lqi, float> law;
 
-// The counterexample: the same plant, weights and integrator, no InputLimits. Its force is clamped
+// The counterexample: the same plant, cost and integrator, no InputLimits. Its force is clamped
 // after the law, which never hears of it, so its integrator charges on the force it asked for.
-static constexpr auto                  unlimited = design::state_feedback(plant, Ts, weights, design::IntegralAction{.Q = 80.0});
+static constexpr auto                  unlimited = design::state_feedback(plant, Ts, cost, design::IntegralAction{.Q = 80.0});
 static constinit Law<unlimited, float> windup;
 
 namespace {

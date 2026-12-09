@@ -22,19 +22,25 @@ This page holds what no single header does: the shape every `design::` call shar
 Every law goes through three steps, with the same objects at design time and on the target:
 
 ```cpp
-constexpr auto kRes = design::fn(plant, kTs, weights_or_rule, opts...); // the result: gains, success, status, .as<U>()
-static constinit Law<kRes, float> law;                                // the runtime, built from the result
-u = law.step(r, y);                                                   // the tick
+static constexpr auto kRes = design::fn(plant, kTs, spec, opts...); // the result: gains, success, status, .as<U>()
+static constinit Law<kRes, float> law;                         // the runtime, built from the result
+u = law.step(r, y);                                            // the tick
 ```
 
 ### Positional arguments
 
-- What every call needs is positional: the plant or model, `Ts` for a continuous one, and the weights or the rule.
-- The weights are `LQRWeights`, `MPCWeights`, `Poles{…}` or `Gain{.K}`, a rule is a PID's `SIMC`, `AMIGO`, `LoopShape` or `PolePlacement`, and a filter's gain spec is a noise, error poles or an `ObserverGain`.
-- Braces in the weights' or the gain spec's place are sized from the plant and the options, so they name no size.
+- What every call needs is positional: the plant or model, `Ts` for a continuous one, and the spec: a cost, a gain spec or a rule.
+- The spec after a plant (and `Ts`) names its type, from the kinds its slot takes, with no default:
+  - `state_feedback`: `LQRCost{.Q, .R}`, `Poles{…}` or `Gain{.K}`.
+  - `observer`: `KalmanNoise{.Q, .R}`, `ObserverPoles{…}` or `ObserverGain{.M}`; `kalman` and `mhe`: `KalmanNoise`.
+  - `mpc`: `MPCCost{.Qy, .Rdu, …}`, `MPCCost{}` for its defaults.
+  - `pid`: a rule, `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`; `classical_dob`: `ClassicalDobSpec`; `pll`, after `f_nom` and `Ts`: `PLLSpec`.
+- Bare braces there name no type and do not compile, and the refusal names the kinds the slot takes ([#343](https://github.com/Wetmelon/damp/issues/343)).
+- A spec takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's, as it converts an option's.
+- A design with no plant whose spec comes first, before `Ts`, takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`, and so `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive` and the other `fn(spec, kTs, opts...)` rows below.
 - `Ts` stays positional ([#149](https://github.com/Wetmelon/damp/issues/149)).
 - A design on a plant has two overloads: `fn(plant, kTs, …, opts...)` samples a continuous plant at `Ts`, and `fn(sys_d, …, opts...)` takes a discrete one.
-- The weights and the rule are never options. Among `state_feedback`'s options they are a kind given twice and do not compile; `pid` says the same of a rule, and the other calls refuse them as a type they do not take.
+- The spec is never an option. Among `state_feedback`'s options it is a spec given twice and does not compile; `pid` says the same of a rule, and the other calls refuse it with a message that names the call that takes it.
 - A filter's gain spec is never an option either: among the options of `observer`, `kalman` or `mhe` it does not compile, with a message of its own.
 
 ### Trailing options
@@ -121,7 +127,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `Handover` | ✓ | ✓ |  |
 | `OutputLimits` |  | ✓ | ✓ |
 | `StateLimits` |  | ✓ | ✓ |
-| `DareCost`, `InvariantSet` or `TerminalWeight` |  | ✓ | ✓ |
+| `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ | ✓ |
 | `QPIterations` |  | ✓ | ✓ |
 | `InnovationRecord` | ✓ | ✓ | ✓ |
 | `OperatingPoint` | ✓ | ✓ |  |
@@ -204,9 +210,9 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc<NX>(gains, kTs, opts...)` | `ADRCController` | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
 | [`design::esc`, `esc_mppt`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `esc(spec, kTs, opts...)` | `ExtremumSeekingController` | [controllers/esc.hpp](../inc/damp/controllers/esc.hpp) |
 | [`design::smith_predictor`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smith_predictor(model, kTs, InputDelay<N>{θ}, primary, opts...)` | `SmithPredictor` | [controllers/smith_predictor.hpp](../inc/damp/controllers/smith_predictor.hpp) |
-| [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, weights, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`, `OFLQG`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
+| [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`, `OFLQG`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
 | [`design::steady_state_target`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `steady_state_target(plant, kTs, opts...)` | `SteadyStateTarget`, held by the laws that track through a target | [design/steady_state_target.hpp](../inc/damp/design/steady_state_target.hpp) |
-| [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, weights, opts...)` | `MPC` (`OFMPC`) | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
+| [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` (`OFMPC`) | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::state_feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedforward(plant, kTs, opts...)` | `StateFeedforward` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::output_inverse`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `output_inverse<NP>(plant, kTs, opts...)` | `OutputInverse` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |

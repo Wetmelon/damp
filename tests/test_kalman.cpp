@@ -997,7 +997,7 @@ ColVec<2> filtered_regulator_run() {
     constexpr double                Ts = 0.1;
     const InputDelay<2>             delay{0.14};
     const design::KalmanNoise<2, 1> noise{.Q = Matrix{{0.01, 0.0}, {0.0, 0.1}}, .R = Matrix{{1e-4}}};
-    const design::LQRWeights<2, 1>  weights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
+    const design::LQRCost<2, 1>     weights{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1}}};
     const auto                      model = discretize(unstable_plant(), Ts, delay).value();
     const auto                      filter = design::kalman(unstable_plant(), Ts, noise, delay);
     const auto                      lqr = design::state_feedback(unstable_plant(), Ts, weights, delay);

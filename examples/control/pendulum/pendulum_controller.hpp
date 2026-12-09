@@ -85,7 +85,7 @@ inline constexpr double R = 1.0;
  * (pendulum_sketch.cpp).
  */
 [[nodiscard]] constexpr auto lqr_at(const Point& op) {
-    return design::state_feedback(linearized_at(op), kTs, {.Q = Q, .R = R}, design::InputLimits{.lower = {-torque_max}, .upper = {torque_max}});
+    return design::state_feedback(linearized_at(op), kTs, design::LQRCost{.Q = Q, .R = R}, design::InputLimits{.lower = {-torque_max}, .upper = {torque_max}});
 }
 
 /** @brief Upright, designed by the compiler: the law the firmware starts with */

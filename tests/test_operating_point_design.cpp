@@ -42,11 +42,11 @@ namespace {
 constexpr double kTs = 0.01;
 
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5.
-constexpr StateSpace         kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-constexpr OperatingPoint     kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}}; // y off C·x: a sensor with its own offset
-constexpr double             kLow = -1.0;
-constexpr double             kHigh = 3.0;
-constexpr design::LQRWeights kWeights{.Q = Matrix{{4.0, 0.0}, {0.0, 0.5}}, .R = 0.2};
+constexpr StateSpace      kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr OperatingPoint  kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}}; // y off C·x: a sensor with its own offset
+constexpr double          kLow = -1.0;
+constexpr double          kHigh = 3.0;
+constexpr design::LQRCost kWeights{.Q = Matrix{{4.0, 0.0}, {0.0, 0.5}}, .R = 0.2};
 
 constexpr auto kLqr = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow}, .upper = {kHigh}}, kPoint);
 constexpr auto kLqrHand = design::state_feedback(kCart, kTs, kWeights, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
@@ -321,7 +321,7 @@ TEST_SUITE("Operating point designs") {
         const double         nan = runtime_nan();
         const OperatingPoint bad{.x = {nan, 0.0}, .u = {2.0}};
         CHECK(design::state_feedback(kCart, kTs, kWeights, bad).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::observer(kCart, kTs, {-20.0, -25.0}, bad).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0}, bad).status == design::DesignStatus::invalid_parameter);
         CHECK(design::steady_state_target(kCart, kTs, design::TrackedOutputs{{0}}, bad).status == design::DesignStatus::invalid_parameter);
 
         Law<kLqr, float>::Dense law{kLqr.as<float>()};
@@ -350,14 +350,14 @@ TEST_SUITE("Operating point designs") {
         const auto refused = design::state_feedback(failed, kTs, kWeights);
         CHECK_FALSE(refused.success);
         CHECK(refused.status == failed.status);
-        CHECK(design::kalman(failed, kTs, {.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}}).status == failed.status);
+        CHECK(design::kalman(failed, kTs, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}}).status == failed.status);
         StateFeedback dense{refused};
         CHECK_FALSE(dense.valid());
     }
 
     TEST_CASE("An observer about a point takes absolute readings and inputs, and its estimate is absolute") {
-        static constexpr auto kAbout = design::observer(kCart, kTs, {-20.0, -25.0}, kPoint);
-        static constexpr auto kPlain = design::observer(kCart, kTs, {-20.0, -25.0});
+        static constexpr auto kAbout = design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0}, kPoint);
+        static constexpr auto kPlain = design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0});
         Law<kAbout, float>    about;
         Law<kPlain, float>    plain;
         const Point<float>    p{};
@@ -587,8 +587,8 @@ TEST_SUITE("Operating point designs") {
 
     TEST_CASE("An observer whose output reads the input holds the point's u before its first predict, and after reset") {
         static constexpr StateSpace kCartD{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.5}}};
-        static constexpr auto       kAbout = design::observer(kCartD, kTs, {-20.0, -25.0}, kPoint);
-        static constexpr auto       kPlain = design::observer(kCartD, kTs, {-20.0, -25.0});
+        static constexpr auto       kAbout = design::observer(kCartD, kTs, design::ObserverPoles{-20.0, -25.0}, kPoint);
+        static constexpr auto       kPlain = design::observer(kCartD, kTs, design::ObserverPoles{-20.0, -25.0});
         {
             Law<kAbout, float> about;
             Law<kPlain, float> plain;

@@ -81,7 +81,7 @@ The integrator supplies the difference.
 
 ## Design (what the controller header does)
 
-`kLqgi = design::state_feedback(origin, kTs, {.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's):
+`kLqgi = design::state_feedback(origin, kTs, design::LQRCost{.Q, .R}, KalmanNoise{…}, IntegralAction{…}, InputLimits{…})`, the linearization itself as the plant (its point, the origin, the law's):
 the continuous plant plus `kTs` discretizes the dynamics (ZOH), the cost and the process noise
 (Van Loan), then solves the regulator's DARE (with the integrator) and the filter's, at compile time.
 

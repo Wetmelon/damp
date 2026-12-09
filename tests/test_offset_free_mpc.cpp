@@ -60,14 +60,13 @@ constexpr ColVec<2> plant_step(const ColVec<2>& x, double u_effective) {
 }
 
 /// An offset-free design on the double integrator: an input disturbance of unit walk, the position held, and any further options @p opts.
-template<size_t NP, size_t NC, typename... Opts>
-constexpr auto offset_free(const design::MPCWeights<1, 1>& w, const design::InputLimits<1>& c = {}, const design::KalmanNoise<2, 1>& noise = kUnitNoise, const Opts&... opts) {
+template<size_t NP, size_t NC, typename Cost, typename... Opts>
+constexpr auto offset_free(const Cost& w, const design::InputLimits<1>& c = {}, const design::KalmanNoise<2, 1>& noise = kUnitNoise, const Opts&... opts) {
     return design::mpc<NP, NC>(double_integrator, w, c, noise, design::InputDisturbance{.walk = 1.0}, opts...);
 }
 
-design::MPCWeights<1, 1> move_weight(double rdu) {
-    design::MPCWeights<1, 1> w{};
-    w.Rdu = rdu;
+auto move_weight(double rdu) {
+    design::MPCCost w{.Rdu = rdu};
     return w;
 }
 
@@ -137,7 +136,7 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
     //! Three readings (two positions and the first axis's speed), the positions held offset-free:
     //! InputDisturbance{{0, 2}} holds readings 0 and 2 at r, and the QP weighs and bounds every
     //! reading, so OutputLimits' index 2 is reading 2. Before the weights covered every output they
-    //! and the limits were on the two listed ones (MPCWeights<2, 2>, the bound at index 1); a zero
+    //! and the limits were on the two listed ones (a 2 × 2 Qy, the bound at index 1); a zero
     //! weight on the speed reproduces that design, and the numbers below were recorded with it.
     constexpr double              big = damp::numeric_limits<double>::max();
     constexpr StateSpace<4, 2, 3> two_axes{
@@ -146,16 +145,15 @@ TEST_CASE("OutputLimits index the plant's outputs; a disturbance model's list is
         .C = {{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 0.0}},
         .Ts = Ts,
     };
-    design::MPCWeights<2, 3> w{.Qy = diag(1.0, 0.0, 1.0)}; // the speed unweighted, as when the weights were on the listed outputs alone
-    w.Rdu = Matrix<2, 2>::identity() * 0.1;
+    const design::MPCCost        w{.Qy = diag(1.0, 0.0, 1.0), .Rdu = Matrix<2, 2>::identity() * 0.1}; // the speed unweighted, as when the weights were on the listed outputs alone
     const design::InputLimits<2> limits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}};
     const design::KalmanNoise    noise{.Q = Matrix<4, 4>::identity() * 0.01, .R = Matrix<3, 3>::identity() * 0.001};
     const Matrix<2, 2>           walk = Matrix<2, 2>::identity() * 0.01;
     const design::OutputLimits   second{.outputs = {2}, .upper = {0.4}};
     const design::OutputLimits   both{.outputs = {0, 2}, .lower = {-big, -big}, .upper = {big, 0.4}};
 
-    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, second, design::TerminalWeight{}); // the plain cost y_lim's commands were recorded on
-    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::TerminalWeight{});
+    const auto a = design::mpc<12, 4>(two_axes, w, limits, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, second, design::TerminalCost{}); // the plain cost y_lim's commands were recorded on
+    const auto b = design::mpc<12, 4>(two_axes, w, limits, both, noise, design::InputDisturbance{.outputs = {0, 2}, .walk = walk}, design::TerminalCost{});
     REQUIRE(a.success);
     REQUIRE(b.success);
     static_assert(std::remove_cvref_t<decltype(a.mpc)>::NI == (2 * 8) + (2 * 12) && std::remove_cvref_t<decltype(b.mpc)>::NI == (2 * 8) + (2 * 12 * 2));
@@ -325,13 +323,13 @@ TEST_CASE("ofmpc rejects undetectable disturbance models") {
     plant.C = Matrix{{1.0}};
     plant.Ts = 0.1;
 
-    const auto art = design::mpc<5, 5>(plant, {}, design::KalmanNoise<1, 1>{.Q = 1.0, .R = 1.0}, design::InputDisturbance{.walk = 1.0});
+    const auto art = design::mpc<5, 5>(plant, design::MPCCost{}, design::KalmanNoise<1, 1>{.Q = 1.0, .R = 1.0}, design::InputDisturbance{.walk = 1.0});
     CHECK_FALSE(art.success);
     CHECK(art.status == design::DesignStatus::not_detectable);
 }
 
 TEST_CASE("offset-free mpc is constexpr") {
-    constexpr auto art = offset_free<3, 3>({});
+    constexpr auto art = offset_free<3, 3>(design::MPCCost{});
     static_assert(art.success);
     static_assert(art.status == design::DesignStatus::ok);
     static_assert(art.observer.sys.Ts == Ts); // the plant's, not an invented sample time
@@ -340,16 +338,16 @@ TEST_CASE("offset-free mpc is constexpr") {
 TEST_CASE("a continuous plant is refused by the discrete form; continuous plant + Ts designs at Ts") {
     auto continuous = double_integrator;
     continuous.Ts = 0.0;
-    const auto refused = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::InputDisturbance{.walk = 1.0});
+    const auto refused = design::mpc<15, 5>(continuous, design::MPCCost{}, kUnitNoise, design::InputDisturbance{.walk = 1.0});
     CHECK_FALSE(refused.success);
     CHECK(refused.status == design::DesignStatus::invalid_sample_time);
-    const auto refused_model = design::mpc<15, 5>(continuous, {}, kUnitNoise, design::CustomDisturbance{.Bd = continuous.B, .walk = 1.0});
+    const auto refused_model = design::mpc<15, 5>(continuous, design::MPCCost{}, kUnitNoise, design::CustomDisturbance{.Bd = continuous.B, .walk = 1.0});
     CHECK_FALSE(refused_model.success);
     CHECK(refused_model.status == design::DesignStatus::invalid_sample_time);
 
     //! The sample-time form takes the continuous plant only: a discrete one would be discretized twice.
     constexpr StateSpace<2, 1, 1, double, 2, 1> di{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-    const auto                                  sampled = design::mpc<10, 4>(di, 0.1, {}, kUnitNoise, design::InputDisturbance{.walk = 1.0});
+    const auto                                  sampled = design::mpc<10, 4>(di, 0.1, design::MPCCost{}, kUnitNoise, design::InputDisturbance{.walk = 1.0});
     CHECK(sampled.success);
     CHECK(sampled.status == design::DesignStatus::ok);
     CHECK(sampled.observer.sys.Ts == 0.1);
@@ -358,8 +356,8 @@ TEST_CASE("a continuous plant is refused by the discrete form; continuous plant 
     discrete.B = discretize(di, 0.1)->B;
     discrete.C = di.C;
     discrete.Ts = 0.1;
-    CHECK(design::mpc<10, 4>(discrete, 0.1, {}, kUnitNoise, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
-    CHECK(design::mpc<10, 4>(di, 0.0, {}, kUnitNoise, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mpc<10, 4>(discrete, 0.1, design::MPCCost{}, kUnitNoise, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
+    CHECK(design::mpc<10, 4>(di, 0.0, design::MPCCost{}, kUnitNoise, design::InputDisturbance{.walk = 1.0}).status == design::DesignStatus::invalid_sample_time);
 }
 
 TEST_CASE("offset-free MPC deploys in float") {
@@ -483,10 +481,8 @@ struct CompliantDrive {
 };
 
 /// The load position (row 2) weighed alone: the design the weights on the listed output gave.
-design::MPCWeights<1, 3> load_weights() {
-    design::MPCWeights<1, 3> w{};
-    w.Qy = diag(0.0, 0.0, 1.0e6);
-    w.Rdu = 1.0;
+auto load_weights() {
+    design::MPCCost w{.Qy = diag(0.0, 0.0, 1.0e6), .Rdu = 1.0};
     return w;
 }
 
@@ -649,9 +645,7 @@ constexpr auto kHeater = heater_model();
 /// The heater's offset-free design: the power in [0, @p u_max], an input disturbance.
 template<size_t NC>
 auto heater_design(double u_max, bool terminal_weight = true) {
-    design::MPCWeights<1, 1> w{};
-    w.Qy = 1.0;
-    w.Rdu = 10.0;
+    design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
     if (terminal_weight) {
     }
     design::InputLimits<1> c{.lower = {0.0}, .upper = {u_max}};
@@ -721,10 +715,9 @@ TEST_SUITE("offset-free MPC error-state estimator") {
     template<typename T>
     struct AbsoluteReplica {
         static constexpr auto law_design(double u_max) {
-            const StateSpace         plant{.A = kHeater.A, .B = kHeater.B, .C = kHeater.C, .Ts = kHeater.Ts};
-            design::MPCWeights<1, 1> w{};
-            w.Rdu = 10.0;
-            design::InputLimits<1> c{.lower = {0.0}, .upper = {u_max}};
+            const StateSpace                plant{.A = kHeater.A, .B = kHeater.B, .C = kHeater.C, .Ts = kHeater.Ts};
+            design::MPCCost<double, double> w{.Qy = 1.0, .Rdu = 10.0}; // named: clang deduces nothing here (llvm/llvm-project#114870)
+            design::InputLimits<1>          c{.lower = {0.0}, .upper = {u_max}};
             return design::mpc<30, 4>(plant, w, c, design::MeasuredDisturbance{kHeater.B}, design::TrackedOutputs{});
         }
         using Law = decltype(MPC{law_design(1.0).template as<T>()});
@@ -796,12 +789,12 @@ TEST_SUITE("offset-free MPC error-state estimator") {
 
 TEST_SUITE("offset-free MPC terminal") {
     TEST_CASE("default design: the DARE terminal cost, no terminal rows") {
-        const auto art = offset_free<8, 4>({});
+        const auto art = offset_free<8, 4>(design::MPCCost{});
         REQUIRE(art.success);
         CHECK(art.mpc.n_terminal == 0);
         CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
         CHECK(mat::cholesky(art.mpc.P).has_value());
-        const auto plain = offset_free<8, 4>({}, {}, kUnitNoise, design::TerminalWeight{});
+        const auto plain = offset_free<8, 4>(design::MPCCost{}, {}, kUnitNoise, design::TerminalCost{});
         REQUIRE(plain.success);
         CHECK(plain.mpc.terminal == design::detail::MPCTerminal::weight);
         CHECK(plain.mpc.P(0, 0) == 0.0);
@@ -810,7 +803,7 @@ TEST_SUITE("offset-free MPC terminal") {
     }
 
     TEST_CASE("DareCost fills a PD terminal Hessian") {
-        const auto art = offset_free<8, 4>({}, {}, kUnitNoise, design::DareCost{});
+        const auto art = offset_free<8, 4>(design::MPCCost{}, {}, kUnitNoise, design::DareCost{});
         REQUIRE(art.success);
         CHECK(art.mpc.n_terminal == 0);
         CHECK(art.mpc.terminal == design::detail::MPCTerminal::dare_cost);
@@ -876,8 +869,7 @@ TEST_CASE("more outputs than inputs: the listed one held, an equilibrium, so d̂
         .H = Matrix<2, 2>::identity(),
         .Ts = 0.1,
     };
-    design::MPCWeights<1, 2> w{};
-    w.Rdu = 0.1;
+    design::MPCCost                 w{.Rdu = 0.1};
     const design::KalmanNoise<2, 2> noise{.Q = Matrix<2, 2>::identity() * 1e-4, .R = Matrix<2, 2>::identity() * 1e-4};
     const auto                      art = design::mpc<20, 5>(plant, w, noise, design::InputDisturbance{.outputs = {0}, .walk = 1e-4});
     REQUIRE(art.success);

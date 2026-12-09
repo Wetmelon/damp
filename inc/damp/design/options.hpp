@@ -20,8 +20,15 @@
  * `one_of<kind::A, kind::B>`, with the pair's message. tests/test_option_table.cpp pins the lists,
  * and tools/option_table.py prints them as the option matrices of docs/design_calls.md, a group's
  * rows marked. A kind a design refuses with a message of its own
- * (its weights or its rule given among the options) is not listed: the design refuses it first
+ * (its spec or its rule given among the options) is not listed: the design refuses it first
  * and checks the rest only without it, one error per misuse.
+ *
+ * The spec before the options (state_feedback's LQRCost, Poles or Gain, observer's KalmanNoise,
+ * ObserverPoles or ObserverGain, mpc's MPCCost) is recognized by its kind too: each design lists
+ * the kinds its spec's slot takes, `using fn_spec = spec_set<Kinds...>;`, and
+ * spec_set<Kinds...>::check<Spec>() refuses an argument of no listed kind there with a message
+ * naming them. Bare braces name no type, so they reach the slot as Unspelled, the slot's
+ * default, and are refused the same way.
  *
  * option<Kind>(fallback, opts...) returns the option of that kind, or the fallback, with its own
  * type, so the sizes it carries (a count of listed outputs) are template arguments the design
@@ -64,10 +71,13 @@ struct ObserverGain {};         ///< ObserverGain: a filter's gain, given
 struct InputDelay {};           ///< InputDelay: the input arrives late
 struct OutputDelay {};          ///< OutputDelay: the reading arrives late
 struct Handover {};             ///< Handover: an LQ law's fade after track()
-struct Weights {};              ///< LQRWeights, Poles or Gain: the weights, which are an argument, never an option
+struct GainSpec {};             ///< LQRCost, Poles or Gain: design::state_feedback's spec, the argument after the plant (and Ts), never an option
+struct MPCCost {};              ///< MPCCost: design::mpc's cost, the argument after the plant (and Ts), never an option
+struct ClassicalDobSpec {};     ///< ClassicalDobSpec: design::classical_dob's Q filter, the argument after the plant (and Ts), never an option
+struct PLLSpec {};              ///< PLLSpec: design::pll's phase loop, the argument after f_nom and Ts, never an option
 struct OutputLimits {};         ///< OutputLimits: an MPC's bounded outputs
 struct StateLimits {};          ///< StateLimits: an MPC's or an MHE's bounded states
-struct Terminal {};             ///< DareCost, InvariantSet or TerminalWeight: an MPC's terminal ingredient (none: the DARE cost)
+struct Terminal {};             ///< DareCost, InvariantSet or TerminalCost: an MPC's terminal ingredient (none: the DARE cost)
 struct QPIterations {};         ///< QPIterations: a QP's iteration budget
 struct Rule {};                 ///< SIMC, AMIGO, LoopShape or PolePlacement: a PID's tuning rule, which is an argument, never an option
 struct DerivativeFilter {};     ///< DerivativeFilter: a PID's derivative filter
@@ -245,7 +255,7 @@ consteval void at_most_one() {
     } else if constexpr (damp::is_same_v<Kind, kind::StateLimits>) {
         static_assert(N <= 1, "One StateLimits lists every bounded state: StateLimits{.states = {i, ...}, .lower = {...}, .upper = {...}}.");
     } else if constexpr (damp::is_same_v<Kind, kind::Terminal>) {
-        static_assert(N <= 1, "One terminal option: none or DareCost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or TerminalWeight{.Qy = ...} for the plain cost.");
+        static_assert(N <= 1, "One terminal option: none or DareCost{} for the DARE cost, InvariantSet<N>{.target_margin = ...} for that cost and its set, or TerminalCost{.Qy = ...} for the plain cost.");
     } else if constexpr (damp::is_same_v<Kind, kind::QPIterations>) {
         static_assert(N <= 1, "One QP budget: QPIterations{n}.");
     } else if constexpr (damp::is_same_v<Kind, kind::IntegralAction>) {
@@ -495,7 +505,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::OutputDelay>) {
         static_assert(option_of_kinds<Given, Kinds...>, "OutputDelay is carried by a filter: an option of design::observer, kalman, mhe and steady_state_target, and of design::state_feedback and mpc with a filter, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OutputLimits> || damp::is_same_v<K, kind::Terminal>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "OutputLimits and a terminal option (DareCost, InvariantSet, TerminalWeight) are options of design::mpc, not of this design; an LQ law bounds its states with an ActionGovernor (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "OutputLimits and a terminal option (DareCost, InvariantSet, TerminalCost) are options of design::mpc, not of this design; an LQ law bounds its states with an ActionGovernor (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::StateLimits> || damp::is_same_v<K, kind::QPIterations>) {
         static_assert(option_of_kinds<Given, Kinds...>, "StateLimits and QPIterations are options of design::mpc and mhe, the designs that solve a QP, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::DerivativeFilter> || damp::is_same_v<K, kind::SetpointWeights>) {
@@ -524,8 +534,12 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "FixedStates, FixedInputs and StateDerivative are options of design::trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::LimitCycle> || damp::is_same_v<K, kind::Timeout>) {
         static_assert(option_of_kinds<Given, Kinds...>, "LimitCycle and Timeout are options of design::relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
-    } else if constexpr (damp::is_same_v<K, kind::Weights>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "LQRWeights, Poles and Gain are a design's weights, the argument after the plant (or model) and its Ts, never an option: design::state_feedback(plant, kTs, weights, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::GainSpec>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "LQRCost, Poles and Gain are design::state_feedback's spec, the argument after the plant and its Ts, never an option: design::state_feedback(plant, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::MPCCost>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "MPCCost is design::mpc's cost, the argument after the plant and its Ts, never an option: design::mpc<NP, NC>(plant, kTs, MPCCost{...}, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
+    } else if constexpr (damp::is_same_v<K, kind::ClassicalDobSpec> || damp::is_same_v<K, kind::PLLSpec>) {
+        static_assert(option_of_kinds<Given, Kinds...>, "ClassicalDobSpec and PLLSpec are a design's spec, the argument after the plant (or f_nom) and its Ts, never an option: design::classical_dob(plant, kTs, spec, opts...), design::pll(f_nom, kTs, spec, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, kind::Rule>) {
         static_assert(option_of_kinds<Given, Kinds...>, "SIMC, AMIGO, LoopShape and PolePlacement are a PID's rule, the argument after the model and its Ts, never an option: design::pid(model, kTs, rule, opts...) (option_of_kinds<the option given, kind::...> names the kinds this design takes).");
     } else if constexpr (damp::is_same_v<K, void>) {
@@ -560,7 +574,7 @@ consteval void refuse_option() {
         static_assert(
             option_of_kinds<Given, Kinds...>,
             "An option of a type this design does not take: the options are recognized by type, and option_of_kinds<the option given, kind::...> names the kinds it takes. "
-            "kind::Disturbance is InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, kind::Terminal DareCost, InvariantSet or TerminalWeight, "
+            "kind::Disturbance is InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, kind::Terminal DareCost, InvariantSet or TerminalCost, "
             "kind::ArrivalCost RecursiveArrival; every other kind is its option's name."
         );
     } else {
@@ -644,6 +658,123 @@ struct option_set {
             refuse_option<unlisted_t<option_set, Opts...>, Kinds...>();
         }
         (set_entry<Kinds>::template check<Opts...>(), ...);
+    }
+};
+
+/**
+ * @brief A field of Unspelled: takes any value, a list or a matrix literal in braces, so that
+ *        braces naming any spec's fields, nested to any depth a value is written in, reach the
+ *        refusal
+ */
+struct AnyField {
+    constexpr AnyField() = default;
+
+    /** @brief From any value (`.R = 0.5`, `.K = K`), or a list of them in braces (`.R = {0.5}`, `.Q = {1.0, 2.0}`). */
+    template<typename... V>
+        requires(sizeof...(V) > 0)
+    constexpr AnyField(const V&... values) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(values), ...);
+    }
+
+    /** @brief From a matrix literal's rows in braces: `.Q = {{1.0, 0.0}, {0.0, 1.0}}`, `.R = {{0.1}}`. */
+    template<typename V, size_t... N>
+    constexpr AnyField(const V (&... rows)[N]) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(rows), ...);
+    }
+
+    /** @brief From matrix literals in one more pair of braces: `.Q = {{{1.0, 0.0}, {0.0, 1.0}}}`. */
+    template<typename V, size_t... R, size_t... C>
+    constexpr AnyField(const V (&... blocks)[R][C]) { // NOLINT(google-explicit-constructor): the braces' conversion
+        (static_cast<void>(blocks), ...);
+    }
+};
+
+/**
+ * @brief What a spec's slot holds when the call gives it bare braces: a type of no kind, the
+ *        slot's default, which spec_set refuses with the slot's message
+ *
+ * Its fields take any value under the names the specs' fields have, in their order (LQRCost's Q,
+ * R, N, Gain's K, ObserverGain's M, MPCCost's Qy, Rdu, Ru and ecr_weight, ClassicalDobSpec's
+ * q_bandwidth, PLLSpec's bandwidth and damping), each a value, a list or a matrix literal in
+ * braces (AnyField), so designated braces of any spec, and plain braces of up to 12 entries (a list
+ * of poles, in one pair of braces or two), reach that refusal rather than "no matching function".
+ * It is never designed with.
+ */
+struct Unspelled {
+    AnyField Q{};           ///< LQRCost's and KalmanNoise's
+    AnyField R{};           ///< LQRCost's and KalmanNoise's
+    AnyField N{};           ///< LQRCost's
+    AnyField K{};           ///< Gain's
+    AnyField M{};           ///< ObserverGain's
+    AnyField Qy{};          ///< MPCCost's
+    AnyField Rdu{};         ///< MPCCost's
+    AnyField Ru{};          ///< MPCCost's
+    AnyField ecr_weight{};  ///< MPCCost's
+    AnyField q_bandwidth{}; ///< ClassicalDobSpec's
+    AnyField bandwidth{};   ///< PLLSpec's
+    AnyField damping{};     ///< PLLSpec's
+};
+
+/**
+ * @brief The kinds a design takes in its spec's slot, the argument after the plant (and Ts), each
+ *        design's list in one place (`using fn_spec = spec_set<…>;`): check<Spec>() refuses, at
+ *        compile time, an argument of no listed kind there, bare braces (Unspelled) included
+ *
+ * The requirement that fails is option_of_kinds<Spec, Kinds...>, so the error prints the type
+ * given, Unspelled for bare braces, and the kinds the slot takes; the message is the slot's, and
+ * names their types and how to spell them. A spec spelled out carries its kind, so a slot of
+ * several kinds needs no default, and a reader of the call sees which it is.
+ */
+template<typename... Kinds>
+struct spec_set {
+    /** @brief @p Spec is of a kind the slot takes. */
+    template<typename Spec>
+    static constexpr bool takes = option_of_kinds<Spec, Kinds...>;
+
+    /** @brief The compile-time check of the argument in the slot. @return It is of a listed kind */
+    template<typename Spec>
+    static consteval bool check() {
+        if constexpr (damp::is_same_v<spec_set, spec_set<kind::GainSpec>>) {
+            static_assert(
+                takes<Spec>,
+                "design::state_feedback's spec, after the plant (and Ts), names its type: LQRCost{.Q = ..., .R = ...} for the LQ gain, "
+                "Poles{p, ...} for a gain placed there, or Gain{.K = ...} for a gain given; a filter's KalmanNoise, ObserverPoles or ObserverGain goes among the options after it. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::GainSpec>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>>) {
+            static_assert(
+                takes<Spec>,
+                "design::observer's spec, after the plant (and Ts), names its type: KalmanNoise{.Q = ..., .R = ...} for the steady-state Kalman gain, "
+                "ObserverPoles{p, ...} for a gain placed there, or ObserverGain{.M = ...} for a gain given. Bare braces name none (option_of_kinds<the argument given, kind::...>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::KalmanNoise>>) {
+            static_assert(
+                takes<Spec>,
+                "The noise, after the plant (and Ts), names its type: design::kalman(plant, kTs, KalmanNoise{.Q = ..., .R = ...}, opts...), "
+                "design::mhe<NH>(plant, kTs, KalmanNoise{...}, opts...). Bare braces name none (option_of_kinds<the argument given, kind::KalmanNoise>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::MPCCost>>) {
+            static_assert(
+                takes<Spec>,
+                "design::mpc's cost, after the plant (and Ts), names its type: MPCCost{.Qy = ..., .Rdu = ...}, or MPCCost{} for its defaults. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::MPCCost>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::ClassicalDobSpec>>) {
+            static_assert(
+                takes<Spec>,
+                "design::classical_dob's Q filter, after the plant (and Ts), names its type: ClassicalDobSpec{.q_bandwidth = ...}. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::ClassicalDobSpec>)."
+            );
+        } else if constexpr (damp::is_same_v<spec_set, spec_set<kind::PLLSpec>>) {
+            static_assert(
+                takes<Spec>,
+                "design::pll's phase loop, after f_nom and Ts, names its type: PLLSpec{.bandwidth = ..., .damping = ...}. "
+                "Bare braces name none (option_of_kinds<the argument given, kind::PLLSpec>)."
+            );
+        } else {
+            static_assert(takes<Spec>, "The spec after the plant (and Ts) names its type, one of the kinds its slot takes: option_of_kinds<the argument given, kind::...>.");
+        }
+        return takes<Spec>;
     }
 };
 

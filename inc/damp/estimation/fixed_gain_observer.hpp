@@ -42,12 +42,12 @@
  * };
  *
  * // Place the error poles inside the unit circle (faster than the plant).
- * constexpr auto result = design::observer(sys, {0.3, 0.4});
+ * constexpr auto result = design::observer(sys, design::ObserverPoles{0.3, 0.4});
  * static constinit FixedGainObserver observer{result.as<float>()};  // deploy in float; a failed design does not compile
  * // In the loop: auto xhat = observer.step(y, u);  // or observer.predict(u); observer.update(y);
  *
  * // The steady-state Kalman gain instead (a plant with noise inputs G, H):
- * // static constinit FixedGainObserver kf{design::observer(noisy_sys, {.Q = Qn, .R = Rn}).as<float>()};
+ * // static constinit FixedGainObserver kf{design::observer(noisy_sys, design::KalmanNoise{.Q = Qn, .R = Rn}).as<float>()};
  * @endcode
  *
  * @see "An Introduction to Observers" (Luenberger, 1971), IEEE TAC
@@ -937,7 +937,7 @@ struct NoRecursiveFilter {
     static_assert(
         sizeof(design_t<Res>) == 0,
         "Law<kRes, T>::Recursive is the recursive KalmanFilter, which propagates the noise (Q, R). This design's gain was placed or given, so it has no noise: "
-        "design the filter with a KalmanNoise, design::observer(plant, Ts, {.Q = ..., .R = ...}, ...) or its alias design::kalman(...), to run it recursively."
+        "design the filter with a KalmanNoise, design::observer(plant, Ts, design::KalmanNoise{.Q = ..., .R = ...}, ...) or its alias design::kalman(...), to run it recursively."
     );
 };
 

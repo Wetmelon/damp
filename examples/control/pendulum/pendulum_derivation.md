@@ -133,7 +133,7 @@ P(s)
 
 ## Control design (what the controller header does)
 
-1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
+1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, design::LQRCost{.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
 2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |

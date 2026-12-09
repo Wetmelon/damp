@@ -9,7 +9,7 @@
  * @file lqgi.hpp
  * @brief The linear-quadratic Gaussian law with integral action: LQGI, the StateFeedback of design::state_feedback with a filter (a KalmanNoise, ObserverPoles or an ObserverGain) and an IntegralAction, and LQGIResult
  *
- * design::state_feedback(plant, [Ts,] {.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
+ * design::state_feedback(plant, [Ts,] LQRCost{.Q, .R, .N}, KalmanNoise{.Q, .R}, IntegralAction{.Q[, .outputs = {i, …}]}[, InputDelay<N>{θ}])
  * (state_feedback.hpp) → LQGIResult → LQGI. With an InputDelay the filter carries the inputs still on their way. step(r, y) is predict, update(y), control(r). The low-latency tick is
  * update(y), control(r), back_calculate, predict. With feedforward from a
  * planned trajectory: control(r, x_ref, u_ref), step(r, x_ref, u_ref, y). While another source

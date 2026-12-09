@@ -20,6 +20,7 @@
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/pole_placement.hpp"
+#include "damp/design/poles.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp"
 #include "damp/estimation/observer.hpp"
@@ -70,15 +71,15 @@ inline constexpr bool is_given_gain<Gain<NU, NK, T>> = true;
 /**
  * @brief Whether the gain spec @p Spec fits the law on this plant with the options @p Opts and
  *        @p NI integrators: Poles list the plant's and the integrators' poles, a Gain's K is one
- *        row per input and one column per state of the law's model. The LQ weights (LQGain) are
- *        sized by their braces.
+ *        row per input and one column per state of the law's model. The LQ gain (LQGain) is the
+ *        cost's, whose size state_feedback_spec_of has checked.
  */
 template<typename Spec, size_t NX, size_t NU, size_t NI, typename... Opts>
 inline constexpr bool gain_spec_sized = [] {
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (is_given_gain<S>) {
         return S::inputs == NU && S::states == NX + (input_delay_states<delays_t<Opts...>> * NU) + NI;
-    } else if constexpr (OptionOf<S, kind::Weights>) {
+    } else if constexpr (is_poles<S>) {
         return S::listed == NX + NI;
     } else {
         return true;
@@ -91,7 +92,7 @@ consteval bool check_gain_spec_size() {
     using S = damp::remove_cvref_t<Spec>;
     if constexpr (is_given_gain<S>) {
         return controller_gain_size<NU, NX + (input_delay_states<delays_t<Opts...>> * NU) + NI, S::inputs, S::states>();
-    } else if constexpr (OptionOf<S, kind::Weights>) {
+    } else if constexpr (is_poles<S>) {
         return controller_pole_count<NX + NI, S::listed>();
     } else {
         return true;
@@ -117,7 +118,7 @@ consteval bool check_gain_spec_size() {
  * the integrators' included), checked by design::detail::given_gain_on: every entry finite, and
  * eig(A − B·K) inside the unit circle (the left half plane for the continuous gain).
  *
- * @return The design's @p Result as law_design fills it for the LQ weights, S zero (no Riccati
+ * @return The design's @p Result as law_design fills it for the LQ cost, S zero (no Riccati
  *         equation); status sampled_model's for the plant, then for a placement invalid_parameter
  *         for a pole that is not finite and the placement kernel's (not_placeable, singular), for a given
  *         gain given_gain_on's (invalid_parameter, not_stabilizable, not_converged)

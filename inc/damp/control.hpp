@@ -32,7 +32,7 @@
  * #include "damp/control.hpp"          // MCU / embeddable path
  * using namespace damp;
  *
- * constexpr auto res = design::state_feedback(sys_d, {.Q = Q, .R = R});
+ * constexpr auto res = design::state_feedback(sys_d, design::LQRCost{.Q = Q, .R = R});
  * constinit LQR controller{res.as<float>()}; // a failed design does not compile
  * // ISR: auto u = controller.step(x);
  * @endcode
@@ -65,6 +65,7 @@
 #include "damp/design/input_limits.hpp"        // IWYU pragma: export
 #include "damp/design/invariant_set.hpp"       // IWYU pragma: export
 #include "damp/design/linearization.hpp"       // IWYU pragma: export
+#include "damp/design/lqr_cost.hpp"            // IWYU pragma: export
 #include "damp/design/lyapunov.hpp"            // IWYU pragma: export
 #include "damp/design/minreal.hpp"             // IWYU pragma: export
 #include "damp/design/model_inverse.hpp"       // IWYU pragma: export

@@ -8,7 +8,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
   - [Design calls](#design-calls)
     - [Positional arguments](#positional-arguments)
     - [The trailing pack](#the-trailing-pack)
-    - [Options, not weights](#options-not-weights)
+    - [Options, not costs](#options-not-costs)
     - [The reference and the target](#the-reference-and-the-target)
     - [Which law the options pick](#which-law-the-options-pick)
     - [The PID's call](#the-pids-call)
@@ -48,14 +48,18 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 
 ### Positional arguments
 
-- What every call needs is positional: the plant, `Ts` for a continuous one, and the weights.
-- `state_feedback`'s weights are `LQRWeights`, `Poles{…}` for the gain placed there, or `Gain{.K}` for one given.
-- A filter design's weights are its gain spec, `observer(plant, kTs, spec)`:
-  - Designated braces, `{.Q, .R}`, are a noise, and give the Kalman gain.
+- What every call needs is positional: the plant, `Ts` for a continuous one, and the spec.
+- The spec after a plant (and `Ts`) names its type, one of the kinds its slot takes, with no default; bare braces do not compile, and the refusal names the kinds.
+  - Each design lists its slot's kinds once, `using fn_spec = spec_set<kind::…>;`, beside its `option_set`, and bare braces reach the slot as `detail::Unspelled`, its default, which the check refuses.
+  - A design with no plant whose spec comes first, before `Ts` (`dob`, `adrc`, `pr`, `lead_lag`, `smc`, `esc`, `repetitive`, …), takes its one spec type in bare braces, its scalar from `Ts`: `design::dob({.bandwidth = 50.0}, kTs)`.
+- `state_feedback`'s spec is `LQRCost{.Q, .R, .N}`, the cost of the LQ gain, `Poles{…}` for the gain placed there, or `Gain{.K}` for one given.
+- A filter design's spec is its gain's, `observer(plant, kTs, spec)`:
+  - `KalmanNoise{.Q, .R}` is a noise, and gives the Kalman gain.
   - `kalman(plant, kTs, noise)` is the same call, and `mhe` takes the noise too.
-  - Plain braces, `{p, …}`, are the error poles.
+  - `ObserverPoles{p, …}` are the error poles.
   - `ObserverGain{.M}` is a gain given.
-- Braces in that place are sized from the plant.
+- `mpc`'s spec is its cost, `MPCCost{.Qy, .Rdu, .Ru}`, each weight left out its default.
+- A spec takes its sizes and scalar from its fields, and the design converts the scalar to the plant's, as it converts an option's.
 - A filter's result is one template, `ObserverResult<…, Spec>`, with the spec's kind in its type.
   - `KalmanResult` is the Kalman kind.
   - It is the only kind with Q, R and P, and with a `Law<kRes, T>::Recursive`.
@@ -64,7 +68,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalWeight`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, `InnovationRecord`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, `InnovationRecord`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (an `IntegralAction` beside a `TrackedOutputs`, two filter specs).
@@ -72,21 +76,21 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
   - `tests/test_option_table.cpp` pins it.
   - `make` checks the matrices of [design_calls.md](design_calls.md) against it, and `make option-table` rewrites them.
 
-### Options, not weights
+### Options, not costs
 
-What the gain does not depend on is an option, not a weight.
+What the gain does not depend on is an option, not part of the cost.
 
 - The limits on u and on its rate (per second) are `InputLimits{.lower, .upper}` and `InputRateLimits{.lower, .upper}` in both families.
   - An LQ law clamps its command and its move.
   - An MPC's QP carries rows for each, and the Δu rows only with an `InputRateLimits`.
 - An LQ design bounds what its outer terms ask of a state with a `DemandLimit{.state, .outer, .lower, .upper}`.
 - An MPC's output and state limits are `OutputLimits{.outputs, .lower, .upper}` and `StateLimits{.states, .lower, .upper}`.
-- An MPC's terminal ingredient is an `InvariantSet` or a `TerminalWeight{.Qy}`.
+- An MPC's terminal ingredient is an `InvariantSet` or a `TerminalCost{.Qy}`.
   - With none, it is the DARE terminal cost, which `DareCost` spells.
   - The unconstrained loop is certified Schur stable whichever it is.
 - An MPC's QP budget is a `QPIterations`.
 - An operating point is the runtime's, `set_input_target`; otherwise Ru is measured from the target's input.
-- An option carries its own numbers, so the weights are the same with or without it:
+- An option carries its own numbers, so the cost is the same with or without it:
   - `IntegralAction{.Q, .limits, .tracking_time, .outputs}` carries the integrators' cost and limits.
   - `KalmanNoise{.Q, .R}` carries the noise, Kalman's letters for the covariances: `.Q` the process noise's, a density on a continuous plant (`design::discretize_process_noise` integrates one over a period), and `.R` each sample's readings', with no Ts scaling (`damp::reading_variance` from a noise density). Both are required: no value stands for one left out.
   - A disturbance model carries d's random walk, `.walk`, which a Kalman filter reads, so the same noise passes to a design with a disturbance model or without one.
@@ -114,7 +118,7 @@ What the gain does not depend on is an option, not a weight.
 | `LQGI` | A filter and an `IntegralAction` |
 | `OFLQG` | A filter and a disturbance model |
 
-- Each takes `LQRWeights`, `Poles` or `Gain` as its weights, with the same result and runtime.
+- Each takes `LQRCost`, `Poles` or `Gain` as its spec, with the same result and runtime.
 - `mpc` runs as one runtime, `MPC`, on the measured state or through a filter (a `KalmanNoise`, `ObserverPoles` or `ObserverGain`).
 - `OFMPC` names the offset-free MPC, with a noise and a disturbance model.
   - It is an alias: `OFMPC law{res}` refuses a design without a disturbance.
@@ -127,7 +131,7 @@ What the gain does not depend on is an option, not a weight.
 
 - `pid(model, Ts, rule, opts...)` is the PID's one call, and its runtime is `PIDController`.
 - The model is an `FOPDT`, a relay test's `Ultimate`, or a continuous `StateSpace` or `TransferFunction`.
-- The rule sits in the weights' slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`.
+- The rule sits in the spec's slot: `SIMC`, `AMIGO`, `LoopShape`, `PolePlacement` or `Poles`.
 - A rule on a model it cannot use is refused at compile time.
 - Gains you have, `Parallel` or `Standard`, take the place of both the model and the rule.
 - Its options are `InputLimits` (one input), `DerivativeFilter{.Tf}`, `SetpointWeights{.b, .c}` and `AntiWindup{.tracking_time, .limits}`.
@@ -146,7 +150,7 @@ What the gain does not depend on is an option, not a weight.
   - The type with none listed (NZ = 0) is a specialization without the array.
 - `InputLimits`' and `InputRateLimits`' ends are C arrays too, one entry per input.
   - An end left out starts at the other end's unbounded value (`detail::end_left_out`).
-- A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the weights.
+- A design call in a Doxygen example or a doc passes the sample time as a named constant, `kTs`, never a bare literal between the plant and the spec.
 
 ### Why a pack
 

@@ -35,11 +35,11 @@ The whole design and runtime:
 
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
-inline constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kWeights, kLimits, kNoise, design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime});
+inline constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kCost, kLimits, kNoise, design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime});
 static constinit Law<kLaw, float> law;  // the design's OFMPC: sizes, estimator and delay state from the design, the filter on its nonzeros; a failed design does not compile
 ```
 
-The design takes the continuous plant and the period, then the weights, then the options, in any order: the limits (`InputLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which makes it offset-free, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, weights, limits, noise, disturbance, delay)`, run as `OFMPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
+The design takes the continuous plant and the period, then the cost, then the options, in any order: the limits (`InputLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which makes it offset-free, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, cost, limits, noise, disturbance, delay)`, run as `OFMPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
 
 The dead time is one control period, $`\theta = T_s`$, so the power decided now reaches the block only over the next period. The design's model carries the previous command as one delay state, with no approximation: with $`a = e^{-T_s/\tau}`$,
 

@@ -46,8 +46,8 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> make_plant() {
 }
 
 // The cost: position, velocity and the input; the integral action's on the integral of the tracking error ∫e, weighted to pull the steady-state error to 0.
-constexpr design::LQRWeights<2, 1> kW{.Q = Matrix<2, 2>::identity(), .R = 0.1};
-constexpr design::IntegralAction   kIntegral{.Q = 1000.0};
+constexpr design::LQRCost<2, 1>  kW{.Q = Matrix<2, 2>::identity(), .R = 0.1};
+constexpr design::IntegralAction kIntegral{.Q = 1000.0};
 } // namespace
 
 TEST_SUITE("LQGI") {
@@ -57,7 +57,7 @@ TEST_SUITE("LQGI") {
         constexpr Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         constexpr Matrix R_kf{{0.1}};
 
-        constexpr auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
+        constexpr auto result = design::state_feedback(sys, design::LQRCost{.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         static_assert(result.success);
         static_assert(result.observer.success);
 
@@ -72,7 +72,7 @@ TEST_SUITE("LQGI") {
         const Matrix Q_kf{{0.01, 0.0}, {0.0, 0.01}};
         const Matrix R_kf{{0.1}};
 
-        const auto result = design::state_feedback(sys, {.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
+        const auto result = design::state_feedback(sys, design::LQRCost{.Q = kW.Q, .R = R}, design::KalmanNoise{.Q = Q_kf, .R = R_kf}, kIntegral);
         REQUIRE(result.success);
 
         auto controller = LQGI{result}; // exercises kf(result.observer)
@@ -273,7 +273,7 @@ constexpr StateSpace<2, 1, 1, double, 1, 1> make_continuous_plant() {
         .H = Matrix{{1.0}},
     };
 }
-constexpr design::LQRWeights<2, 1>  kContinuousWeights{.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = 1.0};
+constexpr design::LQRCost<2, 1>     kContinuousWeights{.Q = Matrix<2, 2>::diagonal({10.0, 1.0}), .R = 1.0};
 constexpr design::IntegralAction    kContinuousIntegral{.Q = 100.0};
 constexpr design::KalmanNoise<1, 1> kNoise{.Q = 0.5, .R = 1e-4}; // density; per-reading variance
 constexpr double                    kTs = 1e-3;
@@ -289,7 +289,7 @@ TEST_SUITE("LQGI sampled-data (continuous plant, Ts)") {
         static_assert(res.observer.R == kNoise.R);
 
         //! Braced aggregates deduce at the call, and the index form matches.
-        const auto braced = design::state_feedback(make_continuous_plant(), kTs, {.Q = kContinuousWeights.Q, .R = kContinuousWeights.R}, design::KalmanNoise{.Q = kNoise.Q, .R = kNoise.R}, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {0}});
+        const auto braced = design::state_feedback(make_continuous_plant(), kTs, design::LQRCost{.Q = kContinuousWeights.Q, .R = kContinuousWeights.R}, design::KalmanNoise{.Q = kNoise.Q, .R = kNoise.R}, design::IntegralAction{.Q = kContinuousIntegral.Q, .outputs = {0}});
         REQUIRE(braced.success);
         for (size_t j = 0; j < 3; ++j) {
             CHECK(braced.K(0, j) == doctest::Approx(res.K(0, j)).epsilon(1e-9)); // run time vs constant-evaluated
@@ -362,7 +362,7 @@ TEST_SUITE("LQGI on a plant with feedthrough") {
             pc.A = Matrix{{-1.0}};
             pc.B = Matrix{{1.0}};
             pc.Ts = 0.0;
-            const auto                   w = design::LQRWeights<1, 1>{.Q = 1.0, .R = 1.0};
+            const auto                   w = design::LQRCost<1, 1>{.Q = 1.0, .R = 1.0};
             const design::IntegralAction ia{.Q = 10.0};
             const auto                   n = design::KalmanNoise<1, 1, double>{.Q = 1.0, .R = 0.01};
             for (const bool sampled : {false, true}) {

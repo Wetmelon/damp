@@ -9,7 +9,7 @@
  * @file state_feedback_runtime.hpp
  * @brief StateFeedback: the runtime of every LQ design, and the Law that names it
  *
- * design::state_feedback(plant, [Ts,] weights, opts...) (state_feedback.hpp) → StateFeedbackResult
+ * design::state_feedback(plant, [Ts,] spec, opts...) (state_feedback.hpp) → StateFeedbackResult
  * → StateFeedback, whichever options the design took. LQR, LQI, LQG, LQGI and OFLQG (lqr.hpp,
  * lqi.hpp, lqg.hpp, lqgi.hpp, oflqg.hpp) name what the options produce: each is an alias of
  * StateFeedback that takes only its own kind of design.
@@ -29,7 +29,7 @@ namespace damp {
  * @ingroup discrete_controllers
  * @brief The runtime of every LQ design, u = u* − K·(x̂ − x*) on the measured state or a filter's estimate: LQR, LQI, LQG, LQGI and OFLQG name its kinds
  *
- * Runs design::state_feedback, whichever options it took, with LQRWeights, Poles or a Gain, and a gain K of
+ * Runs design::state_feedback, whichever options it took, with LQRCost, Poles or a Gain, and a gain K of
  * its own: `StateFeedback law{res.as<float>()}` deduces the law from the result, and
  * `Law<kRes, float>` names it for a struct member. The options pick the kind, and each kind's name
  * is an alias of this type that takes only that kind's design, so `LQG law{res}` refuses an LQI's:

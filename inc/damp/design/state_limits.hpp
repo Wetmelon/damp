@@ -40,7 +40,7 @@ namespace damp::design {
  * where both ends are finite, else 1) and @f$ V_i @f$ the row's ECR coefficient: lower_ecr(i) for
  * the lower(i) rows and upper_ecr(i) for the upper(i) rows. A coefficient of 0 makes that side
  * hard, and a larger one relaxes it more readily relative to the others. @f$ \rho_\varepsilon @f$
- * is MPCWeights::ecr_weight in the MPC, and 10⁵ in the MHE, that weight's default, against a
+ * is MPCCost::ecr_weight in the MPC, and 10⁵ in the MHE, that weight's default, against a
  * window cost whose residuals are counted in standard deviations of their noise.
  *
  * A listed state left unbounded has its rows all the same, for set_limits to move at run time

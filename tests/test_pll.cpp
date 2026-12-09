@@ -334,7 +334,7 @@ TEST_SUITE("DSOGI-PLL") {
 TEST_SUITE("design::pll") {
     TEST_CASE_TEMPLATE("the phase loop's ω_n and ζ give Kp = 2ζω_n/2π, Ki = ω_n²/2π, tracking time Kp/Ki, ±f/2 on the offset", T, float, double) {
         const T    f_nom = T{60};
-        const auto res = design::pll(f_nom, static_cast<T>(1e-4), {.bandwidth = T{100}, .damping = static_cast<T>(0.707)});
+        const auto res = design::pll(f_nom, static_cast<T>(1e-4), design::PLLSpec{.bandwidth = T{100}, .damping = static_cast<T>(0.707)});
         REQUIRE(res.success);
         const T two_pi = T{2} * std::numbers::pi_v<T>;
         CHECK(damp::test::within_ulps(res.loop_filter.gains.Kp, T{2} * static_cast<T>(0.707) * T{100} / two_pi));
@@ -382,10 +382,10 @@ TEST_SUITE("design::pll") {
     TEST_CASE("design::pll refuses what does not run, and a PLL of a failed design is inert") {
         CHECK(design::pll(50.0, 0.0, kLoop<double>).status == design::DesignStatus::invalid_sample_time);
         CHECK(design::pll(0.0, 1e-4, kLoop<double>).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pll(50.0, 1e-4, {.bandwidth = -1.0}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::pll(50.0, 1e-4, {.bandwidth = 25.0, .damping = 0.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = -1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = 25.0, .damping = 0.0}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::pll(50.0, 1e-4, kLoop<double>, design::InputLimits{.lower = {1.0}, .upper = {-1.0}}).status == design::DesignStatus::invalid_parameter);
-        ThreePhasePLL<double> bad{design::pll(50.0, 1e-4, {.bandwidth = -1.0})};
+        ThreePhasePLL<double> bad{design::pll(50.0, 1e-4, design::PLLSpec{.bandwidth = -1.0})};
         CHECK_FALSE(bad.valid());
         bad.step({1.0, -0.5, -0.5}, 1e-4);
         CHECK(bad.phase() == 0.0);

@@ -10,7 +10,7 @@ Take the horizon away from the MPC and what is left is an offset-free LQG: an LQ
 
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
-inline constexpr auto kLaw = design::state_feedback(kPlant, kTs, {.Q = 1.0, .R = 0.2},
+inline constexpr auto kLaw = design::state_feedback(kPlant, kTs, design::LQRCost{.Q = 1.0, .R = 0.2},
                                                     design::KalmanNoise{.Q = 0.01, .R = 0.01},
                                                     design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime},
                                                     design::InputLimits{.lower = {0.0}, .upper = {kPmax}});
