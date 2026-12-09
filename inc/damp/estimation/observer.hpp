@@ -50,7 +50,7 @@ namespace design {
 
 /**
  * @struct ObserverPoles
- * @brief The error poles of a filter whose gain is placed, in place of a KalmanNoise's Kalman gain.
+ * @brief Places a filter's error poles, in place of a KalmanNoise's Kalman gain.
  *
  * design::observer takes it as its spec, spelled:
  * `design::observer(plant, kTs, ObserverPoles{-30.0, -35.0, -40.0}, InputDisturbance{})` places a
@@ -93,7 +93,7 @@ ObserverPoles(P, Rest...) -> ObserverPoles<1 + sizeof...(Rest), typename detail:
 
 /**
  * @struct ObserverGain
- * @brief A filter's innovation gain M, given in place of a noise or poles.
+ * @brief Gives a filter's innovation gain M directly, in place of a noise or poles.
  *
  * design::observer takes it as its spec, and design::state_feedback and design::mpc among their
  * trailing options in place of a KalmanNoise.
@@ -320,8 +320,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The filter on a discrete plant, its gain the steady-state Kalman gain of a noise, placed
- *        at error poles in the z-plane, or given.
+ * @brief Designs the filter on a discrete plant, its gain the steady-state Kalman gain of a noise,
+ *        placed at z-plane error poles, or given.
  *
  * The filter design call: the FixedGainObserver on the model the options build, its gain the
  * steady-state Kalman gain of a noise, placed at error poles, or given. One call for every filter
@@ -409,8 +409,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief The filter for a continuous plant sampled at Ts, on the model design::kalman(plant, Ts, …)
- *        is on, its gain the Kalman gain of a noise density, placed at s-plane poles, or given.
+ * @brief Designs the filter for a continuous plant sampled at Ts, on design::kalman's model, its
+ *        gain the Kalman gain of a noise density, placed at s-plane poles, or given.
  *
  * The plant is discretized by ZOH at @p Ts, with its delays when the options hold them, and the
  * filter designed on that model as observer(sys, spec, opts…) designs it: the steady-state Kalman

@@ -48,8 +48,8 @@ namespace damp {
 namespace design {
 
 /**
- * @brief The outputs a law without integrators or a disturbance model holds at r through its
- *        steady-state target.
+ * @brief Lists the outputs a law holds at r through its steady-state target, when it has no
+ *        integrators or disturbance model.
  *
  * `TrackedOutputs{0}` lists them, in that order (the references r follow it). Left out, the law is
  * a regulator and takes no r. A law takes it with or without a filter.

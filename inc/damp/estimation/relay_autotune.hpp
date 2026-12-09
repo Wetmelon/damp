@@ -100,7 +100,7 @@ namespace design {
 
 /**
  * @struct RelayTestSpec
- * @brief The relay of a relay-feedback test: design::relay_test's input
+ * @brief Sets the relay of a relay-feedback test.
  *
  * Symmetric (default): u = u_bias ± amplitude. Asymmetric / biased: the positive half uses
  * @ref amplitude and the negative half @ref amplitude_neg (> 0), a nonzero mean command from which
@@ -132,8 +132,8 @@ struct RelayTestSpec {
 
 /**
  * @struct LimitCycle
- * @brief The limit cycle a relay test measures: the half-periods it discards and averages, and
- *        the spread at which it counts as settled.
+ * @brief Sets the half-periods a relay test discards and averages, and the spread at which it calls
+ *        the cycle settled.
  *
  * The test discards the first half-periods as transient, then averages the half-periods it
  * measures for Tᵤ, rounded up to an even count so that an asymmetric relay's unequal halves pair.
@@ -151,7 +151,7 @@ struct LimitCycle {
 
 /**
  * @struct Timeout
- * @brief How long an experiment may run before it fails.
+ * @brief Sets how long an experiment may run before it fails.
  *
  * Past it the experiment fails (RelayAutotuneStatus::Failed). Left out, 30 s. The design refuses
  * one that is not finite and positive with DesignStatus::invalid_parameter.
@@ -264,8 +264,8 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A relay-feedback test: the relay, its operating point, the limit cycle it measures and
- *        the command's box, checked.
+ * @brief Sets up a relay-feedback test, checking its relay, its operating point, the limit cycle it
+ *        measures and the command's box.
  *
  * Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point. A
  * hysteresis relay drives the plant into a sustained limit cycle, and the test estimates the

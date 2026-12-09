@@ -62,7 +62,7 @@ struct STSMCGains {
 
 /**
  * @struct STSMCSpec
- * @brief A super-twisting design from the bound L on the matched disturbance's rate, |ḋ| ≤ L
+ * @brief Designs a super-twisting law from the bound L on the matched disturbance's rate, |ḋ| ≤ L.
  *
  * design::stsmc's input when the gains come from Levant's and Moreno and Osorio's sufficient
  * choice, k₁ = 1.5√L, k₂ = 1.1L, both scaled by the margin:
@@ -146,7 +146,8 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A super-twisting law from a bound on the matched disturbance's rate, deployed at Ts.
+ * @brief Designs a super-twisting law from a bound on the matched disturbance's rate, deployed at
+ *        Ts.
  *
  * The super-twisting algorithm, a second-order sliding mode for a sliding variable of relative
  * degree 1, ṡ = u + d. It rejects a Lipschitz matched disturbance, |ḋ| ≤ L, with finite-time
@@ -221,7 +222,7 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief A super-twisting law from the gains k₁ and k₂ you pick, deployed at Ts.
+ * @brief Designs a super-twisting law from the gains k₁ and k₂ you pick, deployed at Ts.
  *
  * Bypasses the disturbance-bound formula for users who tune k₁ and k₂ themselves:
  * `design::stsmc({.k1 = 2.0, .k2 = 2.2, .lambda = 5.0}, kTs)`. The options are the spec form's and

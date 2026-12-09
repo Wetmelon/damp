@@ -33,8 +33,8 @@ namespace design {
 
 /**
  * @struct EncoderTrackerSpec
- * @brief An encoder tracker's loop: design::encoder_tracker's input, the result's gains, and what
- *        EncoderTracker::gains and set_gains read and take
+ * @brief Sets an encoder tracker's loop; design::encoder_tracker takes it, and
+ *        EncoderTracker::gains and set_gains read and write it.
  *
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
@@ -51,8 +51,8 @@ struct EncoderTrackerSpec {
 
 /**
  * @struct InterpolatePosition
- * @brief An encoder tracker's position() as the loop's sub-count estimate, rather than the last
- *        reading extrapolated by the speed.
+ * @brief Makes an encoder tracker's position() the loop's sub-count estimate, not the last reading
+ *        extrapolated by the speed.
  *
  * The estimate moves smoothly within a count rather than in one-count steps, and lags by a/kᵢ
  * while the shaft accelerates at a: for a position loop whose gain on a one-count step is too much
@@ -120,7 +120,8 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
 } // namespace detail
 
 /**
- * @brief The encoder PLL's gains from its bandwidth, certified at the period between readings.
+ * @brief Designs an encoder PLL's gains from its bandwidth and certifies them at the period between
+ *        readings.
  *
  * An encoder tracker: position, exact, and speed, smoothed, from absolute counts. Speed comes from
  * a second-order tracking loop on the reading, the encoder PLL, critically damped at its

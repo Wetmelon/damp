@@ -84,8 +84,8 @@ namespace design {
 
 /**
  * @struct PRSpec
- * @brief The linear law design::pr takes: the proportional gain, the resonant gain, the resonance
- *        and its bandwidth
+ * @brief Sets a proportional-resonant law's proportional gain, resonant gain, resonance and
+ *        bandwidth.
  *
  * The caller names every number: `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, Ts)`.
  * With design::Harmonics among the options they describe the fundamental: each harmonic h gets
@@ -175,7 +175,7 @@ struct PRGains {
 
 /**
  * @struct Harmonics
- * @brief The harmonics of ω₀ a PR law resonates at, one resonator per order: `Harmonics{1, 5, 7}`.
+ * @brief Adds a resonator at each listed harmonic of ω₀, as in `Harmonics{1, 5, 7}`.
  *
  * One resonant term per order h listed, of gain Kᵢ/h at h·ω₀; the law's proportional term is
  * applied once. Left out, the law has one resonance, at ω₀. The orders are a set, listed in
@@ -356,7 +356,7 @@ template<size_t NH, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A proportional-resonant law from its gains and resonance, deployed at Ts.
+ * @brief Designs a proportional-resonant law from its gains and resonance, deployed at Ts.
  *
  * The proportional-resonant law: a proportional term, and a resonant term with infinite gain at
  * ω₀, for zero steady-state error on a sinusoidal reference or disturbance at that frequency. It is

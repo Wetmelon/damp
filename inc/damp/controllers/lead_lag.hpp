@@ -105,14 +105,14 @@ struct LeadLagGains {
     }
 };
 
-/** @brief design::lead's spec: the phase to add and where. */
+/** @brief Sets a lead by the phase it adds and where it adds it. */
 template<typename T = double>
 struct LeadSpec {
     T phase_max{}; ///< The maximum phase boost φmax [rad], in (0, π/2)
     T wc{};        ///< The crossover frequency ωc where the boost is [rad/s], > 0
 };
 
-/** @brief design::lag's spec: the DC gain to add, and how far below the crossover. */
+/** @brief Sets a lag by the DC gain it adds and how far below the crossover it sits. */
 template<typename T = double>
 struct LagSpec {
     T dc_gain_boost{};      ///< The DC gain's increase factor, > 1: 10 for +20 dB
@@ -120,7 +120,7 @@ struct LagSpec {
     T margin_factor{T{10}}; ///< How far below ωc the section's zero sits, > 0, default 10; a larger one lags less at ωc
 };
 
-/** @brief design::lead_lag's spec: a lead's and a lag's, at the same crossover. */
+/** @brief Sets a lead and a lag at the same crossover. */
 template<typename T = double>
 struct LeadLagSpec {
     T phase_max{};          ///< The lead section's maximum phase boost φmax [rad], in (0, π/2)
@@ -261,7 +261,7 @@ template<typename T, size_t NS, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A lead section from its phase boost at a crossover, deployed at Ts.
+ * @brief Designs a lead section that adds phase at a crossover, deployed at Ts.
  *
  * A lead compensator, one first-order section K(s + z)/(s + p) with z < p: it adds phase at the
  * crossover, to raise the phase margin and improve the transient response. It deploys as
@@ -299,7 +299,7 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A lag section from its DC gain boost below a crossover, deployed at Ts.
+ * @brief Designs a lag section that raises the DC gain below a crossover, deployed at Ts.
  *
  * A lag compensator, one first-order section K(s + z)/(s + p) with z > p: it adds gain at low
  * frequency without disturbing the crossover, to reduce the steady-state error. It deploys as
@@ -335,7 +335,7 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A lead and a lag in series at one crossover, deployed at Ts.
+ * @brief Designs a lead and a lag in series at one crossover, deployed at Ts.
  *
  * A lead-lag compensator for classical loop shaping, first-order sections in series,
  * C(s) = Π K_i(s + z_i)/(s + p_i). A lead section (z < p) adds phase at the crossover, to raise
@@ -395,7 +395,7 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A section from the zero, pole and gain you already have, deployed at Ts.
+ * @brief Builds a section from the zero, pole and gain you already have, deployed at Ts.
  *
  * One first-order section K(s + z)/(s + p) as given: a lead for z < p, a lag for z > p. It deploys
  * as `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are

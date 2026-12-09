@@ -20,7 +20,7 @@ namespace damp::design {
 
 /**
  * @struct StateLimits
- * @brief Limits on the states it lists, soft by default.
+ * @brief Bounds the listed states, soft by default.
  *
  * lower and upper bound the NXC states of the design's model listed in states (a delayed model's
  * delay states come after the plant's states).

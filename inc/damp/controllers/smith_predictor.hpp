@@ -219,8 +219,8 @@ template<size_t N, typename T>
 } // namespace detail
 
 /**
- * @brief A Smith predictor for a first-order plant whose input arrives late, its primary a PID on
- *        the delay-free model from a rule or from the gains you have.
+ * @brief Designs a Smith predictor for a first-order plant whose input arrives late, its primary a
+ *        PID on the delay-free model from a rule or from gains you have.
  *
  * The Smith predictor, a dead-time compensator for a single loop whose delay spans many samples. A
  * primary law designed for the delay-free plant model is wrapped with a parallel model path, so
@@ -331,8 +331,8 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
 }
 
 /**
- * @brief A Smith predictor for a first-order plant whose input arrives late, its primary SIMC's PI
- *        on the delay-free model with τc = τ.
+ * @brief Designs a Smith predictor for a first-order plant whose input arrives late, its primary a
+ *        SIMC PI on the delay-free model with τc = τ.
  *
  * smith_predictor(model, Ts, delay, design::SIMC{.tau_c = model.tau}). It takes no options: with
  * them, the primary comes first, smith_predictor(model, Ts, delay, primary, opts...). It is

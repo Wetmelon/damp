@@ -37,8 +37,7 @@ namespace damp::design {
 
 /**
  * @struct FixedStates
- * @brief The states a trim holds at the point's values, among design::trim's options:
- *        `FixedStates{0, 2}` (or `FixedStates{{0, 2}}`, @ref states in its braces)
+ * @brief Holds the listed states at the point's values during a trim, as in `FixedStates{0, 2}`.
  *
  * The others are free, and the trim moves them from the point's values, its guess. Left out (or
  * `FixedStates{}`), none is fixed. An index past the states or listed twice is refused with
@@ -70,8 +69,7 @@ FixedStates(size_t (&&)[N]) -> FixedStates<N>;
 
 /**
  * @struct FixedInputs
- * @brief The inputs a trim holds at the point's values, among design::trim's options:
- *        `FixedInputs{0}` (or `FixedInputs{{0}}`, @ref inputs in its braces)
+ * @brief Holds the listed inputs at the point's values during a trim, as in `FixedInputs{0}`.
  *
  * The others are free, and the trim moves them from the point's values, its guess. Left out (or
  * `FixedInputs{}`), none is fixed. An index past the inputs or listed twice is refused with
@@ -103,8 +101,8 @@ FixedInputs(size_t (&&)[N]) -> FixedInputs<N>;
 
 /**
  * @struct StateDerivative
- * @brief The ẋ a trim solves for, among design::trim's options: a steady climb or a constant
- *        drift in place of rest
+ * @brief Gives the ẋ a trim solves for, such as a steady climb or a constant drift, in place of
+ *        rest.
  *
  * `StateDerivative{0.0, 1.5}`, one entry per state, the count from the list and the scalar from
  * its first entry (double for an integer), or `StateDerivative{{0.0, 1.5}}`. Left out, ẋ = 0.
@@ -559,8 +557,8 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Find an operating point of a nonlinear model: x and u where ẋ = f(x, u) is 0, with the
- *        states and inputs given held and the outputs given at their targets
+ * @brief Finds an operating point of a nonlinear model, the x and u where ẋ = f(x, u) is 0, holding
+ *        the given states and inputs and the given outputs at their targets.
  *
  * @code
  * // The pendulum held still at 0.5 rad: θ fixed, θ̇ and τ found (τ = −m g ℓ sin θ)
@@ -634,8 +632,8 @@ template<typename F, typename H, typename... Opts>
 }
 
 /**
- * @brief Find an operating point of nonlinear dynamics with no outputs held: x and u where
- *        ẋ = f(x, u) is 0
+ * @brief Finds an operating point of nonlinear dynamics, the x and u where ẋ = f(x, u) is 0, with
+ *        no outputs held.
  *
  * The options are those of trim(dynamics, output, opts...) but TrackedOutputs and a .y, which
  * need the measurement. The result's point has no y.

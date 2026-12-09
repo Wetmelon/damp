@@ -228,8 +228,8 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
 } // namespace detail
 
 /**
- * @brief A linear ADRC law from its controller and observer bandwidths and the plant's gain,
- *        deployed at Ts.
+ * @brief Designs a linear ADRC law from its controller and observer bandwidths and the plant's
+ *        gain, deployed at Ts.
  *
  * Linear active disturbance rejection control of a first- or second-order plant y⁽ⁿ⁾ = f + b₀u,
  * the order NX given as the template argument. An extended-state observer (ESO) estimates the

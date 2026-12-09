@@ -542,7 +542,7 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief A delay of θ seconds between a command and the plant receiving it, held in up to N delay
+ * @brief Models a delay of θ seconds between a command and the plant receiving it, in up to N delay
  *        states (0 ≤ θ ≤ N·Ts).
  *
  * Each delay state holds the inputs already sent, v(k−1) … v(k−N).
@@ -582,8 +582,8 @@ template<typename S>
 InputDelay(S) -> InputDelay<1, S>;
 
 /**
- * @brief A measurement delay of θ seconds, held in up to N delay states (0 ≤ θ ≤ N·Ts): the reading
- *        that arrives at sample k is y(t_k − θ).
+ * @brief Models a measurement delay of θ seconds in up to N delay states (0 ≤ θ ≤ N·Ts), so the
+ *        reading at sample k is y(t_k − θ).
  *
  * `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns that model; design on it like any other.
  * `OutputDelay{θ}` is N = 1.

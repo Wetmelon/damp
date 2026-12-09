@@ -19,8 +19,7 @@ namespace damp::design {
 
 /**
  * @struct LQRCost
- * @brief The quadratic cost of an LQ design, design::state_feedback's spec: what to penalize and
- *        how much, ∫ xᵀQx + uᵀRu + 2xᵀNu.
+ * @brief Weighs what an LQ design penalizes and by how much, ∫ xᵀQx + uᵀRu + 2xᵀNu.
  *
  * Q, R and N weigh the states, the inputs and their cross term in the plant's own time domain: a
  * cost integral on a continuous plant (with a Ts argument it is discretized exactly), per step on

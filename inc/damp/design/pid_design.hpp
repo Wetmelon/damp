@@ -223,7 +223,7 @@ struct PolePlacement {
 
 /**
  * @struct DerivativeFilter
- * @brief The first-order filter on a PID's derivative term, K_d s/(1 + T_f s).
+ * @brief Filters a PID's derivative term with a first-order lag, K_d s/(1 + T_f s).
  *
  * With it the law's derivative term is K_d s/(1 + T_f s), the filter's time constant T_f given
  * here; T_f = 0 leaves the derivative unfiltered. Which rules take it is the design's. A T_f below
@@ -241,7 +241,8 @@ struct DerivativeFilter {
 
 /**
  * @struct SetpointWeights
- * @brief The setpoint weights b and c of a 2-DOF PID, u = Kp(b·r − y) + I + K_d d/dt(c·r − y).
+ * @brief Weighs the setpoint in a 2-DOF PID's proportional and derivative terms, u = Kp(b·r − y) +
+ *        I + K_d d/dt(c·r − y).
  *
  * The weights shape the response to r and leave the loop as it is: b = 0 is an I-P (no
  * proportional kick), c = 0 a PI-D (no derivative kick). Given, both are the law's. A weight that
@@ -598,7 +599,7 @@ template<typename T, typename Model, typename Rule, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A PID tuned by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts.
+ * @brief Tunes a PID by SIMC or AMIGO on a first-order-plus-dead-time model, deployed at Ts.
  *
  * A PID law from what you know of the plant, or from gains you already have, deployed at Ts. The
  * model is a first-order-plus-dead-time fit (FOPDT), a relay test's ultimate point (Ultimate), or
@@ -679,8 +680,8 @@ template<typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief A PID from a relay test's ultimate point, by LoopShape's phase-margin design or AMIGO,
- *        deployed at Ts.
+ * @brief Tunes a PID from a relay test's ultimate point, by LoopShape's phase-margin design or
+ *        AMIGO, deployed at Ts.
  *
  * LoopShape moves the measured point @f$P(j\omega_u) = -1/K_u@f$ onto the unit circle at
  * −180° + PM, the crossover at the ultimate frequency (.wc stays 0), with a PD or a PID. The loop is not certified:
@@ -722,7 +723,7 @@ template<typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief A PID tuned by LoopShape, PolePlacement or Poles on a continuous state-space plant,
+ * @brief Tunes a PID by LoopShape, PolePlacement or Poles on a continuous state-space plant,
  *        deployed at Ts.
  *
  * LoopShape fits the plant's frequency response and certifies the closed loop. PolePlacement and
@@ -788,7 +789,7 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
 }
 
 /**
- * @brief A PID tuned by LoopShape, PolePlacement or Poles on a continuous transfer function,
+ * @brief Tunes a PID by LoopShape, PolePlacement or Poles on a continuous transfer function,
  *        deployed at Ts.
  *
  * As the state-space form: LoopShape on any proper transfer function with a pole (its
@@ -818,8 +819,8 @@ template<size_t NN, size_t ND, typename T, typename Rule, typename... Opts>
 }
 
 /**
- * @brief A PID from gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, deployed at
- *        Ts.
+ * @brief Builds a PID from gains you already have, in the parallel form Kp + Kᵢ/s + K_d s, deployed
+ *        at Ts.
  *
  * The gains are the law's as given, and the options add the derivative's filter, the setpoint
  * weights, the anti-windup and the limits. It is refused, as every form is, for a gain that is not
@@ -850,8 +851,8 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief A PID from gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d s),
- *        deployed at Ts.
+ * @brief Builds a PID from gains you already have, in the standard (ISA) form Kp(1 + 1/(Tᵢ s) + T_d
+ *        s), deployed at Ts.
  *
  * Kᵢ = Kp/Tᵢ (none at Tᵢ = 0) and K_d = Kp·T_d, then as the parallel form.
  *

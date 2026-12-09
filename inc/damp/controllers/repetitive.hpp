@@ -68,8 +68,8 @@ namespace damp {
 namespace design {
 
 /**
- * @brief What design::repetitive takes: the fundamental of the periodic signal, the learning gain,
- *        the robustness filter's DC gain and the phase lead; Ts is passed beside it
+ * @brief Sets a repetitive controller's fundamental, learning gain, robustness filter DC gain and
+ *        phase lead; Ts is passed beside it.
  *
  * `design::repetitive({.w0 = 2.0 * pi * 50.0, .gain = 1.0, .q = 0.98, .lead = 1e-3}, kTs)`: a
  * 50 Hz period at 1 kHz, N = 20 samples, the correction one sample early.
@@ -209,7 +209,8 @@ using repetitive_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief A plug-in repetitive controller with a scalar robustness filter Q = q, deployed at Ts.
+ * @brief Designs a plug-in repetitive controller with a scalar robustness filter Q = q, deployed at
+ *        Ts.
  *
  * Repetitive control rejects a periodic reference or disturbance and all its harmonics with one
  * delay loop: the internal model of the periodic signal, a positive-feedback delay line of one
@@ -291,7 +292,7 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
 }
 
 /**
- * @brief A plug-in repetitive controller with a binomial zero-phase FIR robustness filter,
+ * @brief Designs a plug-in repetitive controller with a binomial zero-phase FIR robustness filter,
  *        deployed at Ts.
  *
  * Builds the unity-DC-gain binomial robustness filter of half-width M, scaled by the spec's q:

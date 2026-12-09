@@ -323,8 +323,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
 } // namespace detail
 
 /**
- * @brief The state-feedback law in the plant's own time domain: the LQ gain of a cost (the DARE
- *        gain on a discrete plant, the CARE gain on a continuous one, for analysis), placed at
+ * @brief Designs the state-feedback law in the plant's own time domain, its gain from a cost (the
+ *        DARE gain on a discrete plant, the CARE gain on a continuous one, for analysis), placed at
  *        poles, or given.
  *
  * The linear-quadratic state-feedback law, run as the kind its options pick: an LQR on the
@@ -486,8 +486,8 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief The sampled-data state-feedback law: the continuous plant, cost and noise densities, and
- *        the law at Ts (ZOH, Van Loan).
+ * @brief Designs the sampled-data state-feedback law at Ts from a continuous plant, cost and noise
+ *        densities (ZOH, Van Loan).
  *
  * The plant is discretized with a zero-order hold, and the cost and the noise densities with Van
  * Loan's method, so the LQ gain is the exact sampled-data LQ gain at Ts. An LQRCost is continuous:

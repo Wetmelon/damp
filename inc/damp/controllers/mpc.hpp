@@ -240,8 +240,8 @@ using ::damp::detail::MPCTerminal;
 
 /**
  * @struct MPCCost
- * @brief The cost of an MPC, design::mpc's spec: the weights on the output error, on each move and
- *        on the input's deviation from its target, and the penalty on the soft limits' slack.
+ * @brief Weighs an MPC's output error, each move and the input's distance from its target, and
+ *        prices the soft limits' slack.
  *
  * Each weight's type is its value's: a Matrix, a floating-point scalar for one output or input, or
  * left out, so the cost names no size and the design sizes it from the plant: Qy NY × NY on every
@@ -350,7 +350,7 @@ template<size_t NU, size_t NY, typename T, typename TQy, typename TRdu, typename
 
 /**
  * @struct OutputLimits
- * @brief Limits on the outputs it lists, over the whole prediction horizon, soft by default.
+ * @brief Bounds the listed outputs over the whole prediction horizon, soft by default.
  *
  * lower and upper bound the NYC outputs listed in outputs over the whole prediction horizon, and
  * the QP carries rows for those alone. The indices are the plant's outputs, the rows of C the QP
@@ -390,7 +390,8 @@ struct OutputLimits {
 
 /**
  * @struct DareCost
- * @brief The default terminal cost: the cost-to-go of the MPC's own Δu stage cost, from a DARE.
+ * @brief Ends the MPC's horizon with the cost-to-go of its own Δu stage cost, from a DARE (the
+ *        default).
  *
  * Leaving the terminal option out gives this cost, and `DareCost{}` spells it. A design takes at
  * most one terminal option: DareCost, InvariantSet or TerminalCost.
@@ -415,8 +416,8 @@ struct DareCost {
 
 /**
  * @struct TerminalCost
- * @brief The plain finite-horizon cost in place of the DARE terminal cost: the last step's output
- *        weighed by Qy, nothing past the horizon.
+ * @brief Ends the MPC's horizon with the plain finite-horizon cost, the last step's output weighed
+ *        by Qy and nothing past it.
  *
  * It opts out of the terminal cost: the last predicted output (a discrete plant) or the last
  * period's output integral (a continuous one) is weighed by Qy. Qy is a scalar on a plant with one
@@ -452,8 +453,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
 
 /**
  * @struct InvariantSet
- * @brief The DARE terminal cost and the maximal positively invariant set of its terminal law, as
- *        hard rows, in room for NT_max of them.
+ * @brief Ends the MPC's horizon with the DARE terminal cost and its terminal law's maximal
+ *        invariant set as hard rows, in room for NT_max of them.
  *
  * DareCost's cost, and the set of its terminal law Δu′ = −K·z, augmented with the constant target
  * (MPC for tracking), as hard rows on the last state's z: one set valid for every target that
@@ -2444,8 +2445,8 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
 } // namespace detail
 
 /**
- * @brief A constrained linear MPC on a discrete plant: the condensed Δu QP, its weights a cost per
- *        prediction step.
+ * @brief Designs a constrained linear MPC on a discrete plant, its QP the condensed Δu QP and its
+ *        weights per prediction step.
  *
  * The constrained linear model-predictive law, run as the kind its options pick: an MPC on the
  * measured state, an MPC through a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and an
@@ -2723,8 +2724,8 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
 }
 
 /**
- * @brief A constrained linear MPC from a continuous plant and a continuous cost: the QP on its ZOH
- *        model at Ts, its weights per second.
+ * @brief Designs a constrained linear MPC from a continuous plant and a continuous cost, its QP on
+ *        the ZOH model at Ts and its weights per second.
  *
  * The QP is that of design::mpc(discretize(plant, Ts), …), with the cost in continuous time: the
  * weights are per second, like those of the sampled-data LQ designs (state_feedback(plant, Ts, …)).

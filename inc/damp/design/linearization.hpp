@@ -50,8 +50,8 @@ namespace design {
 
 /**
  * @struct JacobianStep
- * @brief The relative step of a central-difference Jacobian, among design::linearize's and
- *        design::trim's options: coordinate i moves by hᵢ = ε·max(|pᵢ|, 1)
+ * @brief Sets the relative step of the central-difference Jacobians of a linearization or a trim,
+ *        hᵢ = ε·max(|pᵢ|, 1).
  *
  * `JacobianStep{1e-6}`. Left out, ∛eps of the design's scalar, which balances the O(h²)
  * truncation error of a central difference against round-off. A Jacobian the model supplies
@@ -393,7 +393,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Linearize a Dynamics / Measurement model about an operating point
+ * @brief Linearizes a Dynamics and Measurement model about an operating point.
  *
  * @code
  * constexpr auto upright = design::linearize(cart_pole, encoders);                          // at the origin
@@ -454,7 +454,7 @@ template<typename F, typename H, typename... Opts>
 }
 
 /**
- * @brief Linearize nonlinear dynamics with identity output y = x
+ * @brief Linearizes nonlinear dynamics, with the identity output y = x.
  *
  * Convenience overload for state-feedback workflows: C = I and D = 0. The options are those of
  * linearize(dynamics, output, opts...): `design::linearize(pendulum)` at the origin,

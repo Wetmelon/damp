@@ -102,7 +102,7 @@ struct Timeout {};              ///< Timeout: how long an experiment may run bef
 
 /**
  * @struct InitialEstimate
- * @brief The estimate a recursive estimator starts from, one entry per state or parameter.
+ * @brief Starts a recursive estimator from the estimate given, one entry per state or parameter.
  *
  * `InitialEstimate{1.25, -0.5}`, the count from the list and the scalar from its first entry, an
  * integer's double (or `InitialEstimate{{1.25, -0.5}}`, @ref values in its braces, the scalar

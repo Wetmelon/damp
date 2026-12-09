@@ -19,7 +19,8 @@ namespace damp::design {
 
 /**
  * @struct AntiWindup
- * @brief How a law's memory meets a clamp: the tracking time, and the memory's own limits.
+ * @brief Sets how fast a PID's or PR's internal states unwind after the command is clamped, and
+ *        limits those states.
  *
  * The memory is the law's integrating term, a PID's integral term I or a PR's resonant terms. It
  * enters the command with unit gain, so it is in u's units. Without an AntiWindup, as with a
