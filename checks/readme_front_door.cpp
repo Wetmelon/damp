@@ -12,9 +12,9 @@ constexpr auto sys = StateSpace{
     .B = Matrix{{0.0}, {1.0 / (m * L * L)}},
     .C = Matrix{{1.0, 0.0}},
 };
-constexpr auto result = design::state_feedback(sys, kTs, {.Q = diag(10.0, 10.0), .R = 1.0});
+static constexpr auto result = design::state_feedback(sys, kTs, {.Q = diag(10.0, 10.0), .R = 1.0});
 
-constinit Law<result, float> pendulum; // the design's LQR, in float
+static constinit Law<result, float> pendulum; // the design's LQR, in float, in the file that ticks it
 
 int main() {
     // ISR: measurement x at this sample, command u
