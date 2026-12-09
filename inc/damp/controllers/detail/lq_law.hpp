@@ -50,8 +50,12 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::lq_runtime<detail:
 
 namespace detail {
 
-/** @brief A design's demand limit as constants of the type: what a Law<kRes, T> holds, in no storage. */
-template<const auto& D>
+/**
+ * @brief A design's demand limit @p D as constants of the type: what a Law<kRes, T> holds, in no
+ *        storage. @p Box is the box the tick clamps into: D's own, or about an operating point D's
+ *        less x_op on its state (detail::demand_box_about).
+ */
+template<const auto& D, const auto& Box>
 struct ConstDemand {
     static constexpr bool   constant = true; ///< A constant of the type: set_limits takes only it
     static constexpr size_t state = D.state; ///< The state asked for (none: off)
@@ -61,9 +65,9 @@ struct ConstDemand {
         return D.outer(j);
     }
 
-    static constexpr auto lim = D.lim; ///< The most they may ask
+    static constexpr auto lim = Box; ///< The most they may ask, as the tick clamps into it: a deviation from the operating point about one
 
-    /** @brief The limit as a runtime that holds its matrices holds it: what limits() reports. */
+    /** @brief The limit as a runtime that holds its matrices holds it, absolute: what limits() reports. */
     [[nodiscard]] static constexpr auto terms() {
         return D;
     }
@@ -125,7 +129,14 @@ struct LqMatrices {
     }(); ///< The target's offset about the operating point (target_offset): what makes it absolute
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
-    static constexpr bool kInputLimited = bounds_anything(design.limits.input);  ///< The design bounds u: an InputLimits that bounds something
+    static constexpr auto kDemandBox = [] {
+        if constexpr (Design::kPoint) {
+            return demand_box_about(kDemand, design.operating_point.x);
+        } else {
+            return kDemand.lim;
+        }
+    }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
+    static constexpr bool kInputLimited = bounds_anything(design.limits.input); ///< The design bounds u: an InputLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
         if constexpr (Design::kIntegral) {
             return bounds_anything(design.limits.integral);
@@ -218,7 +229,7 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using TargetOffset = ColVec<N, U>; ///< The target's offset about the point: a member, which set_operating_point moves
     template<size_t N, typename U>
-    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
+    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
     template<size_t N, typename U>
     using PointX = ColVec<N, U>; ///< The operating point's x: a member, which set_operating_point moves
     template<size_t N, typename U>
@@ -261,7 +272,7 @@ struct ConstantGains : LqMatrices<Res, T> {
     template<size_t, typename>
     using TargetOffset = ConstantMasked<Matrices::kTargetOffset>; ///< The target's offset about the point: constants of the type, an entry at 0 no code
     template<size_t, typename>
-    using Demand = ConstDemand<Matrices::kDemand>; ///< The limit on what the outer terms ask of a state
+    using Demand = ConstDemand<Matrices::kDemand, Matrices::kDemandBox>; ///< The limit on what the outer terms ask of a state
     template<size_t, typename>
     using PointX = ConstantMasked<Matrices::kPointX>; ///< The operating point's x: constants of the type, an entry at 0 no code
     template<size_t, typename>

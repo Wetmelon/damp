@@ -17,6 +17,7 @@ and [known limitations](docs/known_limitations.md)).
 - `design::state_feedback`, `design::observer` and `design::kalman` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `design::mpc`, `design::mhe`, `design::state_feedforward` and `design::output_inverse` take the linearization as the plant or an `OperatingPoint` option too: the MPC and the MHE run in absolute units with their limits absolute, the QP in deviations inside, and the inverses' x*, u* and y* are absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law or a filter runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
+- About an operating point everything a runtime takes or reports is absolute: an estimator's `state()`, `step()` and `set_state(x)`, a `DemandLimit`'s ends, and `set_operating_point(op)`, which takes the plant's point on `FixedGainObserver` and `KalmanFilter` as on a law, on a model with delay states too. The deviation a runtime works in is internal, read in place as `at_command()`.
 
 ### Changed
 
@@ -39,6 +40,8 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: `design::NoDisturbance` is gone: a design without a disturbance model leaves the option out.
 - Breaking: every runtime spells only the contract's names: an LQ law's `getK()` is `gains()`, `FixedGainObserver`'s `gain()` and `set_gain(M)` are `gains()` and `set_gains(M)`, and `MHE::set_initial_state(x0[, P0])` is `reset(x0[, P0])`, which now forgets the window too, as every estimator's `reset(x0)` restarts ([#259](https://github.com/Wetmelon/damp/issues/259)).
 - Breaking: `motor::FOController`'s tick is `step(…)`, not `current_controller(…)`, and its model and PIs are private: `d_axis()` and `q_axis()` read the PIs, `set_limits(d, q)` moves their limits, `set_model(Ldq, R, lambda)` takes a re-identified model and `set_plant_inversion(on)` replaces `plant_inversion_ff` ([#259](https://github.com/Wetmelon/damp/issues/259)).
+- Breaking: on a design with a disturbance model, `FixedGainObserver::state()` and `step()` return the estimate [x̂; d̂], by value, and `set_state(x)` takes it, where 0.4 read and wrote the stored deviation from the anchor; `at_command()` reads that deviation, by const reference.
+- `StateEstimator` takes an estimator whose `step` returns its estimate by value, as one that stores a deviation does.
 - `StateFeedback` and `MPC` share one set of tick forms, `control`, `step` and `track` with or without r, d and a planned trajectory, so the two can't drift apart ([#270](https://github.com/Wetmelon/damp/issues/270)).
 - Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
 

@@ -91,7 +91,7 @@
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
- * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
+ * // or, low latency: estimator.update(y); u = law.step(estimator.state()); write(u); estimator.predict(u); // state() is the estimate, absolute about an operating point, as a law on the measured state takes it
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
  * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
@@ -937,7 +937,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * constexpr auto res = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, level, design::QPIterations{20});
  * static constinit MHE estimator{res.as<float>()}; // a failed design does not compile
  * // each tick: x_hat = estimator.step(y, u_previous);
- * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
+ * // or, low latency: estimator.update(y); u = law.step(estimator.state()); write(u); estimator.predict(u); // state() is the estimate, absolute about an operating point, as a law on the measured state takes it
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)

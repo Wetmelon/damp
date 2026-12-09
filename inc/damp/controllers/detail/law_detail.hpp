@@ -100,6 +100,8 @@ enum class OffSlot : uint8_t {
     mpc_point,             ///< MPCResult::operating_point and MPC's (a design about no point)
     mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no r)
     mhe_point,             ///< MHEResult::operating_point and MHE's (a design about no point)
+    filter_point_plant,    ///< ObserverResult::point_plant (a design about no point)
+    demand_box,            ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
 };
 
 /**
@@ -302,31 +304,60 @@ template<size_t NID, size_t NX, size_t NU, typename T>
 }
 
 /**
+ * @brief The plant behind a filter's model, as a filter about an operating point keeps it: what
+ *        places the plant's point on the model (filter_point). A filter's type holds its model's
+ *        sizes only, so its design result carries these as data and its runtime holds them.
+ */
+struct PointPlant {
+    size_t states{0};       ///< The plant's states
+    size_t inputs{0};       ///< The plant's inputs, before a measured disturbance's
+    size_t input_delays{0}; ///< Input delay states per input
+};
+
+/**
  * @brief A plant's operating point @p op on a filter's model of @p NXE states before its
- *        disturbance and @p NUK inputs: x, then the point's u in each of the @p NID delay states per
- *        input, then its y in each delay state of a late reading, which holds a reading already
- *        taken; the inputs u, then 0 for a measured disturbance's after them. design::observer's
- *        and design::state_feedback's, and set_operating_point's at run time.
+ *        disturbance and @p NUK inputs, the plant @p plant: x, then the point's u in each of its
+ *        delay states per input, then its y in each delay state of a late reading, which holds a
+ *        reading already taken; the inputs u, then 0 for a measured disturbance's after them. An
+ *        @p op without .x or without .u (@p GX or @p GU of 0) reads 0 there.
+ */
+template<size_t NXE, size_t NUK, size_t GX, size_t GU, size_t NY, typename T>
+[[nodiscard]] constexpr design::OperatingPoint<NXE, NUK, NY, T> filter_point(const design::OperatingPoint<GX, GU, NY, T>& op, const PointPlant& plant) {
+    const size_t                            nxl = plant.states + (plant.input_delays * plant.inputs);
+    design::OperatingPoint<NXE, NUK, NY, T> out{};
+    for (size_t i = 0; i < NXE; ++i) {
+        if (i < plant.states) {
+            if constexpr (GX > 0) {
+                out.x(i) = (i < GX) ? op.x(i) : T{0};
+            }
+        } else if (i < nxl) {
+            if constexpr (GU > 0) {
+                out.x(i) = op.u((i - plant.states) % GU);
+            }
+        } else if constexpr (NY > 0) {
+            out.x(i) = op.y((i - nxl) % NY);
+        }
+    }
+    if constexpr (GU > 0) {
+        for (size_t j = 0; j < GU && j < NUK; ++j) {
+            out.u(j) = op.u(j);
+        }
+    }
+    out.y = op.y;
+    return out;
+}
+
+/**
+ * @brief A plant's operating point @p op on a filter's model of @p NXE states before its
+ *        disturbance and @p NUK inputs, @p NID delay states per input (filter_point on the
+ *        PointPlant of these sizes). design::observer's and design::state_feedback's, and
+ *        set_operating_point's at run time.
  */
 template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, typename T>
 [[nodiscard]] constexpr design::OperatingPoint<NXE, NUK, NY, T> filter_point(const design::OperatingPoint<NX, NU, NY, T>& op) {
     constexpr size_t NXL = NX + (NID * NU);
     static_assert(NXE >= NXL && NUK >= NU && (NXE - NXL) % (NY > 0 ? NY : 1) == 0, "The filter's model holds the plant's, its input delay states, then its late readings'.");
-    design::OperatingPoint<NXE, NUK, NY, T> out{};
-    for (size_t i = 0; i < NXE; ++i) {
-        if (i < NX) {
-            out.x(i) = op.x(i);
-        } else if (i < NXL) {
-            out.x(i) = op.u((i - NX) % NU);
-        } else {
-            out.x(i) = op.y((i - NXL) % NY);
-        }
-    }
-    for (size_t j = 0; j < NU; ++j) {
-        out.u(j) = op.u(j);
-    }
-    out.y = op.y;
-    return out;
+    return filter_point<NXE, NUK>(op, PointPlant{.states = NX, .inputs = NU, .input_delays = NID});
 }
 
 /**
@@ -375,6 +406,7 @@ namespace detail {
 using ::damp::detail::filter_point;
 using ::damp::detail::maybe;
 using ::damp::detail::OffSlot;
+using ::damp::detail::PointPlant;
 using ::damp::detail::stacked;
 using ::damp::detail::target_offset;
 

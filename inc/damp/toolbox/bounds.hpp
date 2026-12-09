@@ -242,6 +242,15 @@ namespace design {
  * twice, the state among its own outer terms, or a box Bounds::valid refuses (an end NaN or ±Inf,
  * or the lower above the upper) is refused with DesignStatus::invalid_parameter.
  *
+ * The ends are values of x_s, in the units the law takes x in. On a design about an operating
+ * point they are absolute, as every other limit of the law is: on a speed whose point is 0.3,
+ * `.lower = 0.1, .upper = 0.5` lets the outer terms ask for a speed from 0.1 to 0.5. The law holds
+ * the box less x_op on s, formed where the limit or the point is set (the design, `set_limits()`,
+ * `set_operating_point()`, `set_gains(res)`) and never on the tick, and `limits()` reports the ends
+ * as they were given. The box is about the reference that holds x_s at the point's value, 0
+ * without a point: a reference that moves x_s's own target (a TrackedOutputs target or an x_ref
+ * on s) moves the box by as much.
+ *
  * A runtime that holds its matrices holds it with its other limits, read with `limits()` and set at
  * run time with `set_limits()`
  * (`auto l = law.limits(); l.demand = design::DemandLimit{…}; law.set_limits(l);`, and
@@ -268,8 +277,8 @@ struct DemandLimit {
     size_t state{static_cast<size_t>(-1)}; ///< s: the state asked for, an index of the plant state x (required)
     // An array, so that bare braces give M.
     size_t outer[M]{};                             ///< The terms that ask, by index: plant states 0 … NX − 1, then the integrators; M is the list's length
-    T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest they may ask of x_s, as a deviation from the reference point, the target with one [units of x_s]; default unbounded
-    T      upper{damp::numeric_limits<T>::max()};  ///< The highest they may ask of x_s, as that deviation [units of x_s]; default unbounded
+    T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest value they may ask of x_s, absolute about an operating point; it moves with a reference that moves x_s's own target [units of x_s]; default unbounded
+    T      upper{damp::numeric_limits<T>::max()};  ///< The highest value they may ask of x_s, as the lowest [units of x_s]; default unbounded
 };
 
 } // namespace design
@@ -367,7 +376,9 @@ struct MoveLimit {
  * @brief A DemandLimit as a law holds it: one flag per term of the gain, the plant states then the
  *        integrators
  *
- * Made from a DemandLimit, whose list it reads; default-constructed it is off. An index past the N
+ * Made from a DemandLimit, whose list it reads; default-constructed it is off. Its box is the
+ * limit's as given, absolute about an operating point: what limits() reports and set_limits()
+ * takes. The tick clamps into that box less the point (demand_box_about). An index past the N
  * terms, one listed twice, a state that is none of them or a box that is not one (an end NaN or
  * ±Inf, or the lower above the upper) leaves it unusable: valid() refuses it at design and in
  * set_limits, and the law reads it as off.
@@ -379,7 +390,7 @@ public:
     static constexpr bool   constant = false;               ///< A member, which set_limits moves
 
     size_t       state{none}; ///< s: the state asked for (none: off)
-    Bounds<1, T> lim{};       ///< The most the outer terms may ask of x_s
+    Bounds<1, T> lim{};       ///< The most the outer terms may ask of x_s: values of x_s, absolute about an operating point
 
     /** @brief Off. */
     constexpr DemandTerms() = default;
@@ -452,6 +463,23 @@ private:
     damp::array<bool, N> outer_{};      ///< One flag per term
     bool                 usable_{true}; ///< The list was read whole
 };
+
+/**
+ * @brief The box of the demand limit @p demand about an operating point whose state is @p x_op:
+ *        its ends, absolute values of x_s, less x_op on s (bounds_less), the deviation an LQ law's
+ *        tick clamps the outer terms' demand into; the box as it is for a limit that is off
+ *
+ * Formed where the limit or the point is set (a `constexpr` design's constants, the runtime's
+ * constructor, set_limits, set_operating_point and set_gains(res)), never on the tick, as an
+ * MPC's StateLimits come to its QP less the point.
+ */
+template<size_t N, typename T, size_t NX>
+[[nodiscard]] constexpr Bounds<1, T> demand_box_about(const DemandTerms<N, T>& demand, const ColVec<NX, T>& x_op) {
+    if (demand.state >= NX) {
+        return demand.lim; // off
+    }
+    return bounds_less(demand.lim, ColVec<1, T>{x_op(demand.state)});
+}
 
 } // namespace detail
 

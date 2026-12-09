@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "damp/backend.hpp"
+#include "damp/design/disturbance.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/placed_filter.hpp" // IWYU pragma: keep (design::detail::solvable_for_innovation_gain)
 #include "damp/estimation/fixed_gain_observer.hpp"
@@ -468,5 +469,30 @@ TEST_SUITE("FixedGainObserver") {
 
         obs.set_state(1, 0.0); // clamp the velocity component
         CHECK(obs.state()(1, 0) == doctest::Approx(0.0));
+    }
+
+    TEST_CASE_TEMPLATE("with a disturbance model state() and step() are the estimate [x; d], the anchor added: an anchor that moves does not move them, and set_state takes the same vector", T, float, double) {
+        const StateSpace sys{.A = Matrix{{1.0, 0.1}, {0.0, 1.0}}, .B = Matrix{{0.005}, {0.1}}, .C = Matrix{{1.0, 0.0}}, .Ts = 0.1};
+        const auto       res = design::observer(sys, design::KalmanNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = 1e-3}, design::InputDisturbance{.walk = 1e-2});
+        REQUIRE(res.success);
+        FixedGainObserver obs{res.template as<T>()};
+        static_assert(std::is_same_v<decltype(obs.step(ColVec<1, T>{}, ColVec<1, T>{})), ColVec<3, T>>); // the stored state is a deviation from the anchor: the estimate is formed on the call
+        static_assert(std::is_same_v<decltype(obs.state()), ColVec<3, T>>);
+        static_assert(std::is_same_v<decltype(obs.at_command()), const ColVec<3, T>&>); // the stored deviation, in place: the laws' name for it
+        for (int k = 0; k < 40; ++k) {
+            const ColVec<3, T> x = obs.step(ColVec<1, T>{static_cast<T>(0.5)}, ColVec<1, T>{static_cast<T>(0.2)});
+            CHECK(within_ulps(x, obs.state(), T{8}, T{1}));
+            CHECK(within_ulps(damp::detail::leading<2>(x), obs.state_estimate(), T{8}, T{1}));
+            CHECK(within_ulps(x(2), obs.disturbance_estimate()(0), T{8}, T{1}));
+            obs.anchor(ColVec<2, T>{static_cast<T>(0.4), T{0}}, ColVec<1, T>{static_cast<T>(0.1) * static_cast<T>(k % 3)}); // where a law's target puts it
+            CHECK(within_ulps(obs.state(), x, T{64}, T{1}));                                                                // the anchor moved, the estimate did not
+            CHECK(obs.at_command()(2) == T{0});                                                                             // the anchor took d: its stored deviation is 0, written and read back
+        }
+        obs.set_state(ColVec<3, T>{static_cast<T>(0.6), static_cast<T>(-0.1), static_cast<T>(0.3)});
+        CHECK(within_ulps(obs.state_estimate(), ColVec<2, T>{static_cast<T>(0.6), static_cast<T>(-0.1)}, T{64}, T{1}));
+        CHECK(within_ulps(obs.disturbance_estimate(), ColVec<1, T>{static_cast<T>(0.3)}, T{64}, T{1}));
+        obs.set_state(1, T{0}); // one entry, in the same units
+        obs.set_state(7, T{5}); // past the state: nothing changes
+        CHECK(within_ulps(obs.state(), ColVec<3, T>{static_cast<T>(0.6), T{0}, static_cast<T>(0.3)}, T{64}, T{1}));
     }
 }

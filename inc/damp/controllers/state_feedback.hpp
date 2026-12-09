@@ -391,7 +391,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   applied last tick (back_calculate's u_sat − u_ff, else the last command). The law's memory
  *   holds against that clamp as against the InputLimits'.
  * - `DemandLimit`: a limit on what the outer terms, listed by index (the plant states, then the
- *   integrators), ask of one state. The gain is the same without it.
+ *   integrators), ask of one state, its ends values of that state: absolute about an operating
+ *   point, as the InputLimits are. The gain is the same without it.
  * - `IntegralAction`: integrators on the listed outputs y = C·x + D·u, in that order (r follows
  *   it), every output when it lists none, with their cost .Q (NI × NI, a scalar for one), their
  *   limits and tracking time. The law runs as LQI, or LQGI with a filter: ξ += Ts·(r − Ci·y). The

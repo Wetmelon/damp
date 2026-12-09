@@ -37,6 +37,20 @@ Every estimator's `predict` and `update` return nothing, and `last_status()` say
 | `bool drifted = m.update(r);` | `m.update(r); bool drifted = m.drift_detected();` |
 | `ParameterDriftMonitor<T> m;`, a monitor on the default weights | not `valid()`, and refuses every update, until it is assigned a design: `m = ParameterDriftMonitor{design::parameter_drift_monitor(spec, kTs)}` |
 
+## An estimator's state is the estimate
+
+Everything a runtime takes or reports is in absolute units, and a deviation it works in is internal ([architecture.md](architecture.md#operating-point)). One 0.4 accessor returned a deviation: the state of a `FixedGainObserver` with a disturbance model, which it stores as a deviation from its anchor. The operating point is new in 0.5, so the rows about one have no 0.4 spelling.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `obs.state()`, `obs.step(y, u)` on a filter with a disturbance model (an LQG's or an MPC's `law.estimator`): the stored deviation from the anchor, by const reference | the estimate [x̂; d̂], by value: `state_estimate()`, then `disturbance_estimate()`, the anchor added. Without a disturbance model and without a point it is the estimate by const reference, as it was |
+| `obs.set_state(x)`, `obs.set_state(i, v)` on that filter: the stored deviation | the estimate, as `state()` reports it |
+| `obs.at_command()`, the stored state by value | the same, by const reference: the one name of the stored deviation, for a law that reads it in place |
+| `const ColVec<NX, T>& x = est.step(y, u);` in code generic over `StateEstimator` | `const auto& x = est.step(y, u);` or `ColVec<NX, T> x = …;`: an estimator that stores a deviation returns the estimate by value |
+| (new in 0.5) `obs.state()`, `kf.state()`, `step()` and `set_state(x)` about an operating point | absolute, as `state_estimate()`: at rest at the point, `state()` is x_op |
+| (new in 0.5) `obs.set_operating_point(op)`, `kf.set_operating_point(op)` | `op` is the plant's point, as a law's takes it: `.x` and `.u` left out are 0, `.y` is required, and the filter places it on a model with delay states itself |
+| (new in 0.5) `design::DemandLimit{.state, .outer, .lower, .upper}` on a design about a point | `.lower` and `.upper` are values of the state, absolute as the law's other limits: on a speed whose point is 0.3, `.lower = 0.1, .upper = 0.5`. `limits()` and `set_limits` read and take the same ends |
+
 ## Every filter keeps its innovation
 
 `design::InnovationRecord` is gone: a filter's `Law<kRes, T>` and `::Tunable` keep their last innovation, as `::Dense` did, and `innovation()` compiles on every store ([#295](https://github.com/Wetmelon/damp/issues/295)).

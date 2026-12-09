@@ -234,12 +234,17 @@ concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVe
  * @brief State estimator: x̂ = step(y, u) — the fused per-tick form.
  *
  * step() runs the complete filter tick (time update with the applied input
- * u, measurement update with y) and returns the estimate it holds, by const reference; state()
- * reads it back without advancing.
+ * u, measurement update with y) and returns the estimate, x̂ in the units the readings and inputs
+ * are in; state() reads it back without advancing. About an operating point y, u and x̂ are
+ * absolute: the deviations an estimator works in are inside it.
+ *
+ * The estimate is a ColVec, by const reference where the estimator holds it as it reports it, and
+ * by value where it stores a deviation (about an operating point, or from a disturbance anchor)
+ * and forms the estimate on the call.
  */
 template<typename E, size_t NX, size_t NU, size_t NY, typename T>
 concept StateEstimator = requires(E e, const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
-    requires damp::is_same_v<decltype(e.step(y, u)), const ColVec<NX, T>&>;
+    requires damp::is_same_v<decltype(e.step(y, u)), const ColVec<NX, T>&> || damp::is_same_v<decltype(e.step(y, u)), ColVec<NX, T>>;
     { e.state() } -> damp::convertible_to<ColVec<NX, T>>;
     e.reset();
 };

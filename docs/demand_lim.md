@@ -26,7 +26,7 @@ This is an identity, not an approximation: the same law, written as an inner loo
 
 ## The clamp
 
-A `DemandLimit` clamps that setpoint into an interval $`[\ell_-, \ell_+]`$, a deviation of s from its reference:
+A `DemandLimit` clamps that setpoint into an interval $`[\ell_-, \ell_+]`$ of $`z_s`$, the deviation of s from its reference:
 
 ```math
 u_i' = -K_{is}\,\bigl(z_s - \operatorname{sat}(z_{c,i})\bigr) \;-\; \sum_{j \in R} K_{ij}\, z_j
@@ -42,6 +42,17 @@ u = u^* - K_{\text{in}}\, z + k_s \circ \operatorname{sat}\!\left(\frac{-K_{\tex
 ```
 
 entry by entry over the inputs.
+
+## The ends are values of the state
+
+The clamp acts on $`z_{c,i}`$, a deviation. The `DemandLimit` a user writes is in the units of the state itself: `.lower` and `.upper` are values of $`x_s`$.
+
+- Without an operating point the model's own origin is the reference of a regulator, so the two are the same number: a lean of ±0.26 rad about upright.
+- About an operating point the ends are absolute, as the law's other limits are. On a drive whose point has a speed of 0.3, `.lower = 0.1, .upper = 0.5` lets the position ask for a speed from 0.1 to 0.5.
+- The law holds the interval less the point, $`[\ell_- - x_{op,s},\ \ell_+ - x_{op,s}]`$, here ±0.2. It forms it where the limit or the point is set: the design, `set_limits`, `set_operating_point` and `set_gains(res)`. The tick subtracts nothing.
+- `limits()` reports the ends as they were given, and `set_limits` takes them the same way.
+- A `constexpr` design's `Law<kRes, T>` holds the shifted interval as a constant of the type.
+- The interval is about the reference that holds $`x_s`$ at the point's value. A reference that moves the target of $`x_s`$ itself, a `TrackedOutputs` target or an `x_ref` on s, moves the interval by as much.
 
 ## Example: a balancing robot
 

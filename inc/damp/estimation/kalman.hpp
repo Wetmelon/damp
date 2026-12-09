@@ -346,8 +346,10 @@ using ::damp::detail::plant_noise;
  * A design on a model linearized about a point (the linearization as the plant, or an
  * OperatingPoint option) carries it as operating_point, on the filter's model before the
  * disturbance: the plant's x, each input delay state at the point's u, each late reading's at its
- * y, and the inputs u then 0 for a MeasuredDisturbance's. Its runtime takes absolute readings and
- * inputs and reports an absolute estimate (FixedGainObserver).
+ * y, and the inputs u then 0 for a MeasuredDisturbance's. point_plant holds the plant's sizes, which
+ * place a plant's point there (the result's type holds the model's sizes only), so the runtime's
+ * set_operating_point takes the plant's point. Its runtime takes absolute readings and inputs and
+ * reports an absolute estimate (FixedGainObserver).
  *
  * @tparam ND   Disturbance states, last in the filter's state (0: none)
  * @tparam Spec The kind of the gain spec: kind::KalmanNoise, kind::ObserverPoles or kind::ObserverGain
@@ -367,6 +369,7 @@ struct [[nodiscard]] ObserverResult {
     using ReadingNoise = detail::maybe<kKalman, Matrix<NV, NV, T>, detail::OffSlot::filter_reading_noise>; ///< R, or none
     using Covariance = detail::maybe<kKalman, Matrix<NX, NX, T>, detail::OffSlot::filter_covariance>;      ///< P, or none
     using Point = detail::maybe<OP, OperatingPoint<NX - ND, NU, NY, T>, detail::OffSlot::filter_point>;    ///< The operating point, or none
+    using PointPlant = detail::maybe<OP, detail::PointPlant, detail::OffSlot::filter_point_plant>;         ///< The plant the point is of, or none
     static constexpr bool kPoint = OP;                                                                     ///< The design runs about an operating point
 
     /** @brief The design in another scalar: as<U>()'s type. */
@@ -383,6 +386,7 @@ struct [[nodiscard]] ObserverResult {
     bool                               success{false};                      ///< status == DesignStatus::ok
     DesignStatus                       status{DesignStatus::not_converged}; ///< ok, or why the design failed
     [[no_unique_address]] Point        operating_point{};                   ///< The point the model was linearized about, on the filter's model before the disturbance (OP)
+    [[no_unique_address]] PointPlant   point_plant{};                       ///< The plant operating_point is of: its states, its inputs and its input delay states per input, which place a plant's point on the filter's model (OP)
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -418,6 +422,7 @@ struct [[nodiscard]] ObserverResult {
         }
         if constexpr (OP) {
             out.operating_point = operating_point.template as<U>();
+            out.point_plant = point_plant;
         }
         return out;
     }
@@ -801,6 +806,7 @@ template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
         .success = result.success,
         .status = result.status,
         .operating_point = filter_point<NX - ND, NU, NID>(point),
+        .point_plant = {.states = NXP, .inputs = NUP, .input_delays = NID},
     };
     if constexpr (ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec>::kKalman) {
         out.Q = result.Q;
@@ -1334,6 +1340,88 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
 
 namespace detail {
 
+/** @brief A design's PointPlant as a constant of the type: what a `constexpr` design's filter holds it as, in no storage. */
+template<PointPlant Plant>
+struct ConstPointPlant {
+    constexpr ConstPointPlant() = default;
+
+    /** @brief From the plant a point is installed with: the type's own, so nothing is taken. */
+    constexpr explicit ConstPointPlant(const PointPlant& /*plant*/) {}
+};
+
+/** @brief The plant a filter's point is of: the member. */
+[[nodiscard]] constexpr PointPlant point_plant_of(const PointPlant& plant) {
+    return plant;
+}
+
+/** @brief The plant a filter's point is of: the constant of the type. */
+template<PointPlant Plant>
+[[nodiscard]] constexpr PointPlant point_plant_of(const ConstPointPlant<Plant>& /*plant*/) {
+    return Plant;
+}
+
+/** @brief The PointPlant of a filter design @p filter about a point, none (zeros) without one: what the stores of a `constexpr` design's filter hold as a constant. */
+template<typename Filter>
+[[nodiscard]] constexpr PointPlant design_point_plant(const Filter& filter) {
+    if constexpr (Filter::kPoint) {
+        return filter.point_plant;
+    } else {
+        static_cast<void>(filter);
+        return PointPlant{};
+    }
+}
+
+/**
+ * @brief A filter's operating point as its store holds it: the columns on its model before the
+ *        disturbance and the plant they are of, each a member, or a constant of the type whose
+ *        zeros are no code (a `constexpr` design's). FixedGainObserver's and KalmanFilter's.
+ */
+template<typename Store, size_t NXE, size_t NU, size_t NY, typename T>
+struct HeldFilterPoint {
+    [[no_unique_address]] typename Store::template PointX<NXE> x{};     ///< x_op on the model before d
+    [[no_unique_address]] typename Store::PointU               u{};     ///< u_op, then 0 for a measured disturbance's
+    [[no_unique_address]] typename Store::PointY               y{};     ///< y_op
+    [[no_unique_address]] typename Store::PointPlant           plant{}; ///< The plant the point is of, which places a plant's point on the model (filter_point)
+
+    constexpr HeldFilterPoint() = default;
+
+    /** @brief From a point on the model and the plant it is of, into members. */
+    constexpr HeldFilterPoint(const design::OperatingPoint<NXE, NU, NY, T>& p, const PointPlant& of)
+        requires(!Store::constant)
+        : x(p.x), u(p.u), y(p.y), plant(of) {}
+
+    /** @brief The point on the model, dense. */
+    [[nodiscard]] constexpr design::OperatingPoint<NXE, NU, NY, T> on_model() const { return {dense_of(x), dense_of(u), dense_of(y)}; }
+};
+
+/**
+ * @brief The point @p op a caller gives a filter about one, on the filter's model in its scalar
+ *        (@p out): the plant's through filter_point (@p plant's sizes; .x or .u left out is 0), or
+ *        one already on the model, whose sizes it has (what a law that holds the filter passes,
+ *        and the plant's own where the model adds no delay state and no measured input).
+ *
+ * @return false, @p out untouched, for sizes that are neither or an entry that is not finite
+ */
+template<size_t NXE, size_t NU, size_t NY, typename T, size_t GX, size_t GU, typename U>
+[[nodiscard]] constexpr bool point_on_model(design::OperatingPoint<NXE, NU, NY, T>& out, const design::OperatingPoint<GX, GU, NY, U>& op, const PointPlant& plant) {
+    static_assert(GX <= NXE && GU <= NU, "The point is the plant's: .x one entry per state and .u one per input (either left out: 0), and .y one per output.");
+    design::OperatingPoint<NXE, NU, NY, T> p{};
+    if constexpr (GX == NXE && GU == NU) {
+        static_cast<void>(plant);
+        p = op.template as<T>();
+    } else {
+        if ((GX != 0 && GX != plant.states) || (GU != 0 && GU != plant.inputs)) {
+            return false;
+        }
+        p = filter_point<NXE, NU>(op.template as<T>(), plant);
+    }
+    if (!point_finite(p)) {
+        return false;
+    }
+    out = p;
+    return true;
+}
+
 /**
  * @brief Where a KalmanFilter keeps its model and noise: in the object, any value at run time, and
  *        with @p Point the operating point it runs about, members
@@ -1346,6 +1434,7 @@ struct HeldKalman {
     using PointX = ColVec<NXE, T>;                                             ///< The point's x, on the model before d
     using PointU = ColVec<NU, T>;                                              ///< The point's u
     using PointY = ColVec<NY, T>;                                              ///< The point's y
+    using PointPlant = detail::PointPlant;                                     ///< The plant the point is of: a member, the design's
     using Model = StateSpace<NX, NU, NY, T, NW, NV>;                           ///< A, B, C, D, G, H and Ts
     using ProcessNoise = Matrix<NW, NW, T>;                                    ///< Q
     using ReadingNoise = Matrix<NV, NV, T>;                                    ///< R of the model's own reading
@@ -1397,9 +1486,11 @@ struct ConstantKalman {
     static constexpr Matrix<PointType::inputs, 1, T>  kPointU = kPoint.u; ///< u_op
     static constexpr Matrix<PointType::outputs, 1, T> kPointY = kPoint.y; ///< y_op
     template<size_t>
-    using PointX = ConstantMasked<kPointX>; ///< The point's x on the model before d: constants of the type, its zeros no code
-    using PointU = ConstantMasked<kPointU>; ///< The point's u
-    using PointY = ConstantMasked<kPointY>; ///< The point's y
+    using PointX = ConstantMasked<kPointX>;                                       ///< The point's x on the model before d: constants of the type, its zeros no code
+    using PointU = ConstantMasked<kPointU>;                                       ///< The point's u
+    using PointY = ConstantMasked<kPointY>;                                       ///< The point's y
+    static constexpr detail::PointPlant kPointPlant = design_point_plant(design); ///< The plant the point is of
+    using PointPlant = ConstPointPlant<kPointPlant>;                              ///< The same, a constant of the type
 
     /** @brief A, B, C and D, by the names the filter reads them under. */
     struct Model {
@@ -1487,12 +1578,16 @@ struct ConstantKalman {
  *
  * On a design about an operating point (design::kalman on a linearization, or with an
  * OperatingPoint option) the model is the deviation's, and the filter works in absolute units as
- * FixedGainObserver does: predict(u) and update(y) take the absolute input and reading and form
- * u − u_op and y − y_op, a reading of another C reads the absolute state, and state_estimate(),
- * reset(x0, P0) and set_operating_point(op) are absolute; state(), step()'s return and set_state()
- * are the stored deviation from the point. The input held for the feedthrough starts at u_op. A
- * `constexpr` design's point is constants of the type, its zeros no code, and a design without
- * one has none.
+ * FixedGainObserver does. Everything it takes and reports is absolute: predict(u) and update(y)
+ * take the absolute input and reading, a reading of another C reads the absolute state, and
+ * state(), step()'s return, state_estimate(), set_state(x), reset(x0, P0) and
+ * set_operating_point(op), which takes the plant's point, are absolute. Inside, the filter stores
+ * the deviation from the point, which at_command() reads in place: u − u_op, y − y_op and, for a
+ * reading of another C, y − C·x_op are each formed once (detail::formed), before fast-math can
+ * regroup them with C·x̂, and the point is added back only where an estimate is read out. So
+ * state() and step() return by value about a point, and by const reference without one. The
+ * input held for the feedthrough starts at u_op. A `constexpr` design's point is constants of the
+ * type, its zeros no code, and a design without one has none.
  *
  * @tparam NX Filter states: the model's, then ND disturbance states
  * @tparam NW Process-noise inputs of the filter's model (columns of G)
@@ -1530,7 +1625,7 @@ struct KalmanFilter {
           model_valid_(usable(result.success, result.status, result.sys, result.Q, result.R)) {
         static_assert(OP == Store::point, "This filter runs about a point exactly when its design took one: let it deduce, KalmanFilter kf{res}, or name Law<kRes, T>::Recursive.");
         if constexpr (OP && Store::point) {
-            point_ = HeldPoint(result.operating_point.template as<T>());
+            point_ = HeldPoint(result.operating_point.template as<T>(), result.point_plant);
             u_prev_ = start_input(); // the input held before any predict: the point's
         }
         start_covariance(result.success ? result.P : Matrix<NX, NX, U>::identity());
@@ -1600,11 +1695,11 @@ struct KalmanFilter {
           model_valid_(other.model_valid_),
           covariance_valid_(other.covariance_valid_) {
         if constexpr (Store::point) {
-            point_ = HeldPoint(other.operating_point().template as<T>());
+            point_ = HeldPoint(other.operating_point().template as<T>(), detail::point_plant_of(other.point_.plant));
         }
     }
 
-    /** @brief Time update with the input applied now: x̂ ← A x̂ + B u, P ← A P Aᵀ + G Q Gᵀ on its factor. The updates' feedthrough takes u until the next predict. An invalid filter changes nothing. */
+    /** @brief Time update with the input applied now (absolute units): x̂ ← A x̂ + B u, P ← A P Aᵀ + G Q Gᵀ on its factor. The updates' feedthrough takes u until the next predict. An invalid filter changes nothing. */
     constexpr void predict(const ColVec<NU, T>& u) {
         if (!valid()) {
             return;
@@ -1644,7 +1739,7 @@ struct KalmanFilter {
      */
     template<size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const Matrix<NY2, NX, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
+        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
     }
 
     /**
@@ -1665,7 +1760,7 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
+        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
     }
 
     /**
@@ -1680,7 +1775,7 @@ struct KalmanFilter {
      */
     template<const auto& Pattern, size_t NY2>
     constexpr void update(const ColVec<NY2, T>& y, const PatternMatrix<Pattern, T>& C, const damp::type_identity_t<Matrix<NY2, NY2, T>>& R) {
-        correct([this, &C, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - (C * absolute(xhat))); }, C, R);
+        correct([&C, dy = reading_of(y, C)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - (C * xhat)); }, C, R);
     }
 
     /** @brief Measurement update with a linear reading y = C x + D u + v, C on its pattern: update(y, C, R) with the held input's feedthrough. */
@@ -1691,29 +1786,40 @@ struct KalmanFilter {
         const Matrix<NY2, NU, T>&                         D,
         const damp::type_identity_t<Matrix<NY2, NY2, T>>& R
     ) {
-        correct([this, &C, &D, y](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(y - ((C * absolute(xhat)) + (D * u_prev_))); }, C, R);
+        correct([this, &C, &D, dy = reading_of(y, C, D)](const ColVec<NX, T>& xhat) { return ColVec<NY2, T>(dy - ((C * xhat) + (D * deviation(u_prev_)))); }, C, R);
     }
+
+    using Estimate = damp::conditional_t<Store::point, ColVec<NX, T>, const ColVec<NX, T>&>; ///< What step() and state() return: the estimate the filter holds, by const reference, or about an operating point its absolute value, formed on the call
 
     /**
      * @brief Fused tick: predict with @p u, correct with @p y from the model's own C, D and R,
-     *        return the state.
+     *        return the estimate.
      *
      * One call is one complete filter tick (StateEstimator). A reading update(y) refuses skips
      * the correction and the prediction stands; last_status() says so. A filter that is not
      * valid() returns the estimate as it was.
      *
-     * @param y Measurement taken now
-     * @param u Input applied over the previous interval
-     * @return The updated state (the stored deviation about an operating point)
+     * @param y Measurement taken now (absolute units)
+     * @param u Input applied over the previous interval (absolute units)
+     * @return The updated estimate, state(): absolute about an operating point
      */
-    constexpr const ColVec<NX, T>& step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
+    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
         predict(u);
         update(y);
-        return x;
+        return state();
     }
 
-    /** @brief The state estimate x̂ as stored: a deviation from the operating point about one. */
-    [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x; }
+    /** @brief The state estimate x̂, the ND disturbance states last: absolute about an operating point, where it is the stored deviation plus the point, formed on the call. */
+    [[nodiscard]] constexpr Estimate state() const { return absolute(x); }
+
+    /**
+     * @brief The estimate as the filter stores it, read in place: a deviation from the operating
+     *        point about one, x̂ itself otherwise
+     *
+     * The one name the stored deviation is read under, as FixedGainObserver::at_command(): for a
+     * law that runs on the deviation. User code reads state() and state_estimate(), absolute.
+     */
+    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x; }
 
     /** @brief The estimate of the model's x: the state before the ND disturbance states (all of it when ND = 0), absolute about an operating point. */
     [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
@@ -1724,36 +1830,49 @@ struct KalmanFilter {
         }
     }
 
-    /** @brief The operating point the filter runs about, on its model before the disturbance, dense. */
+    /**
+     * @brief The operating point the filter runs about, as its model holds it, dense: the plant's
+     *        x, then u_op in each input delay state and y_op in each late reading's; u_op, then 0
+     *        for a measured disturbance's input; y_op
+     *
+     * It is the plant's own point where the model adds none of those, and set_operating_point
+     * takes it back as it is.
+     */
     [[nodiscard]] constexpr design::OperatingPoint<NXE, NU, NY, T> operating_point() const
         requires Store::point
     {
-        return {detail::dense_of(point_.x), detail::dense_of(point_.u), detail::dense_of(point_.y)};
+        return point_.on_model();
     }
 
     /**
-     * @brief Move the operating point to @p op (any scalar), on the filter's model before the
-     *        disturbance: the readings and inputs it takes from then on are about it, and the
-     *        estimate and its covariance stay where they are (the stored deviation moves by the
-     *        point's change)
+     * @brief Move the operating point to @p op, the plant's (any scalar): the readings and inputs
+     *        the filter takes from then on are about it, and the estimate and its covariance stay
+     *        where they are (the stored deviation moves by the point's change)
      *
-     * Refused (false, nothing changed) for an entry that is not finite. Absent on a `constexpr`
-     * design's Law<kRes, T>::Recursive, whose point is a constant of the type, and on a design
-     * without a point.
+     * @p op is the point the design took, the plant's x, u and y, as design::linearize and
+     * design::trim hold it: the filter places it on its own model (u_op in each input delay state,
+     * y_op in each late reading's, detail::filter_point). .x or .u left out is 0; the filter reads
+     * the point's y, its readings' offset, so one without .y does not compile. A point already on
+     * the filter's model, as operating_point() returns it, is taken as it is.
+     *
+     * Refused (false, nothing changed) for an entry that is not finite, or a point whose .x or .u
+     * is not the plant's size. Absent on a `constexpr` design's Law<kRes, T>::Recursive, whose
+     * point is a constant of the type, and on a design without a point.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<typename U>
-    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NXE, NU, NY, U>& op)
+    template<size_t GX, size_t GU, size_t GY, typename U>
         requires(Store::point && !Store::constant)
-    {
-        const design::OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
-        if (!detail::point_finite(p)) {
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        static_assert(GY == NY, "A filter reads the point's y, its readings' offset: give .y, one entry per output, as linearize's point holds it.");
+        const detail::PointPlant               plant = detail::point_plant_of(point_.plant);
+        design::OperatingPoint<NXE, NU, NY, T> p{};
+        if (!detail::point_on_model(p, op, plant)) {
             return false;
         }
         for (size_t i = 0; i < NXE; ++i) {
             x(i) += point_.x(i) - p.x(i); // the absolute estimate stays
         }
-        point_ = HeldPoint(p);
+        point_ = HeldPoint(p, plant);
         return true;
     }
 
@@ -1809,8 +1928,8 @@ struct KalmanFilter {
         }
     }
 
-    /** @brief Overwrite the estimate as stored (a deviation from the operating point about one) between updates (a clamp to a physical bound, an angle wrap); P and the held input are kept. */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x = x_new; }
+    /** @brief Overwrite the estimate with @p x_new, as state() reports it (absolute about an operating point), between updates (a clamp to a physical bound, an angle wrap); P and the held input are kept. */
+    constexpr void set_state(const ColVec<NX, T>& x_new) { x = stored(x_new); }
 
     /** @brief Forget the applied input (the point's u about one, as before any predict) and the last status; the estimate and its covariance are left in place. */
     constexpr void reset() {
@@ -1828,14 +1947,7 @@ struct KalmanFilter {
      * identity and valid() is false until a reset with one that factors.
      */
     constexpr void reset(const ColVec<NX, T>& x0, const Matrix<NX, NX, T>& P0) {
-        if constexpr (Store::point) {
-            x = x0;
-            for (size_t i = 0; i < NXE; ++i) {
-                x(i) -= point_.x(i, 0);
-            }
-        } else {
-            x = x0;
-        }
+        x = stored(x0);
         start_covariance(P0);
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
@@ -1847,40 +1959,66 @@ private:
 
     static constexpr bool kTriangularNoise = detail::noise_factor_is_triangular<NX, NW>; ///< Whether Γ is lower triangular (NW ≥ NX) or the dense G Q½
 
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
-    struct HeldPoint {
-        [[no_unique_address]] typename Store::template PointX<NXE> x{}; ///< x_op on the model before d
-        [[no_unique_address]] typename Store::PointU               u{}; ///< u_op, then 0 for a measured disturbance's
-        [[no_unique_address]] typename Store::PointY               y{}; ///< y_op
-
-        constexpr HeldPoint() = default;
-
-        /** @brief From a point, into members. */
-        constexpr explicit HeldPoint(const design::OperatingPoint<NXE, NU, NY, T>& p)
-            requires(!Store::constant)
-            : x(p.x), u(p.u), y(p.y) {}
-    };
+    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                    ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
     using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::kalman_point>; ///< The operating point, where the design took one
 
-    /** @brief An input in the model's units: less the operating point's u about one. */
+    /**
+     * @brief An input in the model's units: less the operating point's u about one, formed before
+     *        anything reads it (detail::formed), so fast-math cannot regroup u − u_op with the
+     *        estimate's deviation
+     */
     [[nodiscard]] constexpr decltype(auto) deviation(const ColVec<NU, T>& u) const {
         if constexpr (Store::point) {
-            return detail::minus_column(u, point_.u);
+            return detail::formed(detail::minus_column(u, point_.u));
         } else {
             return (u);
         }
     }
 
-    /** @brief The model's own reading in its units: less the operating point's y about one. */
+    /**
+     * @brief The model's own reading in its units: less the operating point's y about one, formed
+     *        first (detail::formed): `(y − y_op) − C·x̂` regrouped as `y − (y_op + C·x̂)` rounds C·x̂
+     *        at y_op's resolution
+     */
     [[nodiscard]] constexpr decltype(auto) reading(const ColVec<NY, T>& y) const {
         if constexpr (Store::point) {
-            return detail::minus_column(y, point_.y);
+            return detail::formed(detail::minus_column(y, point_.y));
         } else {
             return (y);
         }
     }
 
-    /** @brief The stored state @p xhat in absolute units: the point's x added on the model before d, for a reading of another C. */
+    /**
+     * @brief A reading @p y of another C, y = C·x + v on the absolute state, in the model's
+     *        units: less C·x_op about an operating point, formed first as reading()'s, and @p y
+     *        itself without one
+     *
+     * C·x_op is formed in the filter's scalar, so the reading's value at the point carries the
+     * rounding of that product: half an ulp of the reading or so, the same on every tick.
+     */
+    template<size_t NY2, typename CMatrix>
+    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C) const {
+        if constexpr (Store::point) {
+            return detail::formed(ColVec<NY2, T>(y - (C * absolute(ColVec<NX, T>{}))));
+        } else {
+            static_cast<void>(C);
+            return y;
+        }
+    }
+
+    /** @brief A reading @p y of another C and D, y = C·x + D·u + v in absolute units, in the model's units: less C·x_op + D·u_op about an operating point, as reading_of(y, C). */
+    template<size_t NY2, typename CMatrix>
+    [[nodiscard]] constexpr ColVec<NY2, T> reading_of(const ColVec<NY2, T>& y, const CMatrix& C, const Matrix<NY2, NU, T>& D) const {
+        if constexpr (Store::point) {
+            return detail::formed(ColVec<NY2, T>(y - ((C * absolute(ColVec<NX, T>{})) + (D * start_input()))));
+        } else {
+            static_cast<void>(C);
+            static_cast<void>(D);
+            return y;
+        }
+    }
+
+    /** @brief The stored state @p xhat in absolute units: the point's x added on the model before d, itself (in place) without a point. */
     [[nodiscard]] constexpr decltype(auto) absolute(const ColVec<NX, T>& xhat) const {
         if constexpr (Store::point) {
             ColVec<NX, T> out = xhat;
@@ -1891,6 +2029,17 @@ private:
         } else {
             return (xhat);
         }
+    }
+
+    /** @brief An absolute state @p x_abs as the filter stores it: less the point's x on the model before d, itself without a point. */
+    [[nodiscard]] constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
+        ColVec<NX, T> out = x_abs;
+        if constexpr (Store::point) {
+            for (size_t i = 0; i < NXE; ++i) {
+                out(i) -= point_.x(i, 0);
+            }
+        }
+        return out;
     }
 
     /** @brief The input held before any predict: the operating point's u about one, so its deviation is 0. */
@@ -1992,7 +2141,7 @@ private:
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     [[no_unique_address]] typename Store::Model         sys{};                          ///< The filter's model
-    ColVec<NX, T>                                       x{};                            ///< Estimate (a deviation from the operating point about one)
+    ColVec<NX, T>                                       x{};                            ///< Estimate as stored: a deviation from the operating point about one
     ColVec<NU, T>                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
     Matrix<NX, NX, T>                                   S_{initial_factor()};           ///< Lower-triangular factor of the error covariance, P = S Sᵀ
     [[no_unique_address]] typename Store::ProcessNoise  Q_{};                           ///< Process noise covariance

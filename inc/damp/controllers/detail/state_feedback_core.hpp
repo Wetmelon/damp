@@ -166,22 +166,24 @@ struct LawPoint {
  * and reports is in absolute units; the offsets from the point live inside it. On a measured state
  * the deviation is x − x_op, each delay state's v − u_op, and the delay states start at u_op (the
  * inputs sent before, as the deviation law's 0); a filter takes the absolute reading and input and
- * forms y − y_op and u − u_op itself (FixedGainObserver), its estimate absolute. The command is
+ * forms y − y_op and u − u_op itself (FixedGainObserver), its estimate absolute where it is read
+ * out, and the law reads the deviation it stores in place (at_command()). The command is
  * u_op + δu, and the input applied, the move's base and the command the integrators compare it
- * with start at u_op. r is in y's units. The target is absolute, its offset added
+ * with start at u_op. r is in y's units. The target read out is absolute, its offset added
  * (SteadyStateTarget::equilibrium, the same as design::detail::steady_state_target's on the same
- * plant and point), and the law runs on the absolute state about it; with a disturbance model the filter is
- * anchored on it in absolute units too. Integrators on the measured state take the reference's
+ * plant and point), and the law runs on its move from the point with r − r_op; with a disturbance
+ * model the filter is anchored on it in absolute units. Integrators on the measured state take the reference's
  * value at the point off r (point_reference) and integrate r − y with y the model's output there;
  * through a filter they read the reading itself, r − y, which needs no offset. In a form with r,
  * x_ref and u_ref add to the target's steady state (to the point on a law with integrators and no
  * target): a difference, in x's and u's units, with no point in it. In a form without r they are
  * the planned trajectory itself, absolute (the Trajectory forms), and without them the law
- * regulates to the point. The limits on u and the integrators' anti-windup are the absolute
- * command's, unchanged; a DemandLimit bounds what the outer terms ask, a deviation, as it does
- * about a reference; d̂ is a difference and has no point. A `constexpr` design's Law holds the
- * point and the target's offset as constants of the type, an entry at 0 no code, and a law
- * without one has none: no storage and no work.
+ * regulates to the point. The limits are absolute too: those on u and the integrators'
+ * anti-windup are the absolute command's, unchanged, and a DemandLimit's ends are values of x_s,
+ * which the law holds less x_op on that state, formed where the limit or the point is set
+ * (detail::demand_box_about); d̂ is a difference and has no point. A `constexpr` design's Law
+ * holds the point, the target's offset and that box as constants of the type, an entry at 0 no
+ * code, and a law without a point has none: no storage and no work.
  *
  * One tick is @ref step(): @ref predict (the time update with the input @ref back_calculate
  * recorded, else the last command), then @ref update with the measurement at sample k (the
@@ -338,6 +340,7 @@ struct StateFeedbackCore {
     using HeldCommand = detail::maybe<(NDU > 0 && !kRecord), ColVec<NU, T>, detail::OffSlot::held_command>;              ///< The base of the move limit where no record keeps it
     using Demand = Store::template Demand<NX + NI, T>;                                                                   ///< The demand limit as the store holds it: a member, or constants of the type
     using HeldDemandGains = detail::maybe<!Demand::constant, detail::DemandGains<NU, T>, detail::OffSlot::demand_gains>; ///< What a demand limit held as a member takes of K (detail::DemandGains), formed where K or the limit is set
+    using DemandBox = detail::maybe<(NYP > 0 && !Demand::constant), Bounds<1, T>, detail::OffSlot::demand_box>;          ///< A demand limit held as a member, less the operating point's x on its state: what the tick clamps into about a point, formed where the limit or the point is set
     using Fade = detail::maybe<HO, HandoverFade<NU, T, !Store::constant>, detail::OffSlot::handover>;
     using Limits = design::StateFeedbackLimits<NX, NU, T, NI, ND, NDU>;                  ///< What limits() returns and set_limits() takes
     static constexpr bool kPoint = NYP > 0;                                              ///< The law runs about an operating point
@@ -797,10 +800,12 @@ public:
      *
      * For a law scheduled at start-up (a point trimmed and linearized there) or a point that moves
      * while the gain holds: the law takes x, y and r in absolute units and returns u, about the new
-     * point. A field left out is 0 (x and u); a law that reads the point's y (one with a filter, a
+     * point. @p op is the plant's point, as every runtime's set_operating_point takes it. A field
+     * left out is 0 (x and u); a law that reads the point's y (one with a filter, a
      * target, or integrators on the measured state) does not compile without it. A filter's
      * estimate stays where it is, and a target's offset moves with the point, so its steady state
-     * is the one about the new point (target_offset). set_gains(res) of a redesign that carries its
+     * is the one about the new point (target_offset). The limits stay absolute: a DemandLimit's
+     * box is formed again less the new point. set_gains(res) of a redesign that carries its
      * point installs it the same way, its target's offset the design's.
      *
      * Refused (false, nothing changed) for an entry that is not finite. Absent on a `constexpr`
@@ -829,7 +834,7 @@ public:
             return false;
         }
         if constexpr (kEstimated) {
-            if (!estimator.set_operating_point(detail::filter_point<NXE, NU + NMD, NID>(p))) {
+            if (!estimator.set_operating_point(p)) { // the plant's point: the filter places it on its own model
                 return false;
             }
         }
@@ -894,6 +899,7 @@ private:
     [[no_unique_address]] DisturbanceLim           disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units (ND > 0; default unbounded)
     [[no_unique_address]] Demand                   demand_lim_{};      ///< A limit on what the outer terms ask of a state (default off; a constant of a `constexpr` design's Law)
     [[no_unique_address]] HeldDemandGains          demand_gains_{};    ///< What a limit held as a member takes of K: k_s and 1/k_s per input (refresh_demand(); none where the limit is a constant of the type)
+    [[no_unique_address]] DemandBox                demand_box_{};      ///< A limit held as a member less x_op on its state, the deviation the tick clamps into (refresh_demand(); none without a point, where it is the limit's own box)
     [[no_unique_address]] Record                   applied_{};         ///< The last command and the input back_calculate recorded
     [[no_unique_address]] HeldX                    x_{};               ///< The measured state from the last update (no estimator)
     [[no_unique_address]] HeldMeasured             measured_{};        ///< The measured disturbance the last control took, for the filter's next predict (NMD > 0)
@@ -920,6 +926,7 @@ private:
         } else if constexpr (kPointShift) {
             point_.r = detail::point_reference<NID>(map, p, Matrix<0, NXL, T>{}, Matrix<0, NU, T>{}); // a target's: map·y_op
         }
+        refresh_demand_box(); // the limit stays absolute: its box less the new point
     }
 
     /** @brief The target's offset at the point @p p (target_offset): its maps kept, the target absolute about @p p. */
@@ -1239,12 +1246,13 @@ private:
 
     /**
      * @brief The law's state where it is kept, not copied: the measured state with the law's delay
-     *        states, or the filter's estimate (absolute without a disturbance model), whose first NXL
-     *        entries are the law's model
+     *        states (absolute), or the state the filter stores (at_command(): a deviation from the
+     *        operating point about one, and from the anchor with a disturbance model), whose first
+     *        NXL entries are the law's model
      */
     [[nodiscard]] constexpr const auto& law_x() const {
         if constexpr (kEstimated) {
-            return estimator.state();
+            return estimator.at_command();
         } else {
             return x_;
         }
@@ -1302,7 +1310,7 @@ private:
         if constexpr (ND > 0) {
             static_cast<void>(x);
             target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]: absolute about a point
-            return command<false>(estimator.anchor_input(), estimator.state());                                           // u = u_a − K·(the deviation the command meets), read in place
+            return command<false>(estimator.anchor_input(), estimator.at_command());                                      // u = u_a − K·(the deviation the command meets), read in place
         } else {
             const auto          p = target.shift(target_reference(reference_at(r)), d); // each delay state at u_t: the input's reference; the target's move from the point (no r: under d alone)
             const ColVec<NX, T> x_a = x_ref + detail::leading<NX>(p.x);
@@ -1339,10 +1347,37 @@ private:
         }
     }
 
-    /** @brief A demand limit held as a member: what it takes of K, formed again where K or the limit moved (detail::demand_gains). */
+    /** @brief A demand limit held as a member: what it takes of K, formed again where K or the limit moved (detail::demand_gains), and its box about the operating point. */
     constexpr void refresh_demand() {
         if constexpr (!Demand::constant) {
             demand_gains_ = detail::demand_gains<NXL>(detail::dense_of(K), held_demand());
+        }
+        refresh_demand_box();
+    }
+
+    /**
+     * @brief A demand limit held as a member, about an operating point: its ends, absolute values
+     *        of x_s, less x_op on that state (detail::demand_box_about), formed again where the
+     *        limit or the point moved. Nothing without a point, and nothing on the tick.
+     */
+    constexpr void refresh_demand_box() {
+        if constexpr (kPoint && !Demand::constant) {
+            if constexpr (kEstimated) {
+                demand_box_ = detail::demand_box_about(demand_lim_, detail::leading<NX>(estimator.operating_point().x)); // the filter holds x_op
+            } else {
+                demand_box_ = detail::demand_box_about(demand_lim_, ColVec<NX, T>(detail::dense_of(point_.x)));
+            }
+        }
+    }
+
+    /** @brief The box the tick clamps a demand into, for a limit held as a member: the limit's own, or about an operating point the one less x_op (demand_box_). */
+    [[nodiscard]] constexpr const Bounds<1, T>& demand_box() const
+        requires(!Demand::constant)
+    {
+        if constexpr (kPoint) {
+            return demand_box_;
+        } else {
+            return demand_lim_.lim;
         }
     }
 
@@ -1484,7 +1519,7 @@ private:
             const T outer = detail::store_row_times<I, kTermColumns>(K, OuterTerms<Z>{&z, &demand_lim_});
             asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z);
             const T demand = -outer * demand_gains_.inv_k_s(I);
-            u(I) = asked(I) + (demand_gains_.k_s(I) * (demand_lim_.lim.saturate(demand) - demand));
+            u(I) = asked(I) + (demand_gains_.k_s(I) * (demand_box().saturate(demand) - demand));
         } else if constexpr (Store::kDemandGains.inv_k_s(I) == T{0}) {
             asked(I) = u_a - detail::store_row_times<I, detail::every_column<NK>>(K, z); // no limit, or this input does not act on its state
             u(I) = asked(I);
@@ -1652,7 +1687,7 @@ private:
         requires(ND > 0)
     {
         target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref);
-        return command<false>(estimator.anchor_input(), estimator.state());
+        return command<false>(estimator.anchor_input(), estimator.at_command());
     }
 
     /**
