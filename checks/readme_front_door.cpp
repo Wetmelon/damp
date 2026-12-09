@@ -19,6 +19,6 @@ static constinit Law<result, float> pendulum; // the design's LQR, in float, in 
 int main() {
     // ISR: measurement x at this sample, command u
     ColVec x{0.1f, 0.0f};
-    ColVec u = pendulum.step(x);
+    float  u = pendulum.step(x); // one input: the command is a number
     (void)u;
 }

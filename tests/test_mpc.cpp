@@ -234,10 +234,10 @@ TEST_CASE("unconstrained MPC with a DARE terminal weight reproduces the LQR law"
         for (size_t k = 0; k < 30; ++k) {
             const auto   u_mpc = controller.step(x);
             const double u_lqr = -((lqr.K(0, 0) * x(0)) + (lqr.K(0, 1) * x(1)));
-            CHECK(u_mpc(0) == doctest::Approx(u_lqr).epsilon(1e-6));
+            CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
             CHECK(controller.last_status() == design::QPStatus::Success);
             CHECK(controller.last_slack() == doctest::Approx(0.0));
-            x = plant_step(x, u_mpc(0));
+            x = plant_step(x, u_mpc);
         }
     };
     matches_lqr(by_hand);
@@ -266,14 +266,14 @@ TEST_CASE("constrained MPC tracks a step within u and du limits") {
         CHECK(controller.last_iterations() <= art.mpc.max_qp_iterations);
 
         // Hard limits hold at every tick.
-        CHECK(u(0) <= 0.5 + 1e-9);
-        CHECK(u(0) >= -0.5 - 1e-9);
-        CHECK(u(0) - u_last <= 0.2 + 1e-9);
-        CHECK(u(0) - u_last >= -0.2 - 1e-9);
+        CHECK(u <= 0.5 + 1e-9);
+        CHECK(u >= -0.5 - 1e-9);
+        CHECK(u - u_last <= 0.2 + 1e-9);
+        CHECK(u - u_last >= -0.2 - 1e-9);
 
-        u_peak = (damp::abs(u(0)) > u_peak) ? damp::abs(u(0)) : u_peak;
-        u_last = u(0);
-        x = plant_step(x, u(0));
+        u_peak = (damp::abs(u) > u_peak) ? damp::abs(u) : u_peak;
+        u_last = u;
+        x = plant_step(x, u);
     }
 
     // The step was aggressive enough that the input limit actually bound...
@@ -317,9 +317,9 @@ TEST_CASE("InputLimits and InputRateLimits are the QP and the commands MPCConstr
         for (int k = 0; k < 40; ++k) {
             const auto u = law.step(ColVec{1.0}, x);
             if (k == 0 || k == 1 || k == 2 || k == 5 || k == 10 || k == 20 || k == 39) {
-                out[next++] = u(0);
+                out[next++] = u;
             }
-            x = plant_step(x, u(0));
+            x = plant_step(x, u);
         }
         out[next++] = x(0);
         out[next] = x(1);
@@ -401,21 +401,21 @@ TEST_CASE("an MPC with a disturbance model on the sampled form with InputLimits 
     for (int k = 0; k < 120; ++k) {
         const auto u = law.step(ColVec{1.0}, ColVec<1>{z(0)});
         if (k == 0) {
-            CHECK(u(0) == doctest::Approx(0.1).epsilon(1e-12));
+            CHECK(u == doctest::Approx(0.1).epsilon(1e-12));
         }
         if (k == 1) {
-            CHECK(u(0) == doctest::Approx(0.2).epsilon(1e-12));
+            CHECK(u == doctest::Approx(0.2).epsilon(1e-12));
         }
         if (k == 5) {
-            CHECK(u(0) == doctest::Approx(0.6).epsilon(1e-12));
+            CHECK(u == doctest::Approx(0.6).epsilon(1e-12));
         }
         if (k == 20) {
-            CHECK(u(0) == doctest::Approx(1.0430532763888376).epsilon(1e-8));
+            CHECK(u == doctest::Approx(1.0430532763888376).epsilon(1e-8));
         }
         if (k == 119) {
-            CHECK(u(0) == doctest::Approx(0.39438686032214743).epsilon(1e-8));
+            CHECK(u == doctest::Approx(0.39438686032214743).epsilon(1e-8));
         }
-        z = (d.A * z) + (d.B * (u + ColVec{0.3}));
+        z = (d.A * z) + (d.B * (u + 0.3));
     }
     CHECK(z(0) == doctest::Approx(1.0915662238798631).epsilon(1e-8));
 }
@@ -440,9 +440,9 @@ TEST_CASE("set_limits changes the input limit at run time; a bad limit is refuse
     for (size_t k = 0; k < 400; ++k) {
         const auto u = controller.step(r, x);
         REQUIRE(controller.last_status() == design::QPStatus::Success);
-        CHECK(u(0) <= 0.2 + 1e-9); // the new limit, not the design's 0.5
-        u_peak = (u(0) > u_peak) ? u(0) : u_peak;
-        x = plant_step(x, u(0));
+        CHECK(u <= 0.2 + 1e-9); // the new limit, not the design's 0.5
+        u_peak = (u > u_peak) ? u : u_peak;
+        x = plant_step(x, u);
     }
     CHECK(u_peak == doctest::Approx(0.2));
     CHECK(x(0) == doctest::Approx(1.0).epsilon(0.02));
@@ -481,9 +481,9 @@ TEST_CASE("MPCResult::limits: the limits the law starts with, as every result ho
     for (size_t k = 0; k < 100; ++k) {
         const auto ua = from_result.step(ColVec{1.0}, xa);
         const auto ub = set.step(ColVec{1.0}, xb);
-        CHECK(std::abs(ua(0) - ub(0)) <= 1e-12); // the same QP, the same data: the same command, to a few ulps
-        xa = plant_step(xa, ua(0));
-        xb = plant_step(xb, ub(0));
+        CHECK(std::abs(ua - ub) <= 1e-12); // the same QP, the same data: the same command, to a few ulps
+        xa = plant_step(xa, ua);
+        xb = plant_step(xb, ub);
     }
 
     //! Limits that are not a box leave the law invalid, as a failed design does.
@@ -514,7 +514,7 @@ TEST_CASE("hard output constraint caps the predicted response") {
 
     for (size_t k = 0; k < 300; ++k) {
         const auto u = controller.step(r, x);
-        x = plant_step(x, u(0));
+        x = plant_step(x, u);
         CHECK(x(0) <= 1.02 + 1e-6); // plant == model, so the predicted cap holds exactly
     }
     CHECK(x(0) == doctest::Approx(1.0).epsilon(0.02));
@@ -538,7 +538,7 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
         for (size_t k = 0; k < 300; ++k) {
             const auto u = law.step(ColVec<1, T>{T{1}}, x.template as<T>());
             CHECK(law.last_status() == design::QPStatus::Success);
-            x = plant_step(x, static_cast<double>(u(0)));
+            x = plant_step(x, static_cast<double>(u));
             peak = std::fmax(peak, x(1));
         }
         return x;
@@ -569,7 +569,7 @@ TEST_CASE_TEMPLATE("StateLimits bound a state the MPC does not track, hard or so
     for (size_t k = 0; k < 100; ++k) {
         const auto u = recovering.step(ColVec<1, T>{T{0}}, xs.template as<T>());
         CHECK(recovering.last_status() == design::QPStatus::Success);
-        xs = plant_step(xs, static_cast<double>(u(0)));
+        xs = plant_step(xs, static_cast<double>(u));
     }
     CHECK(std::fabs(xs(1)) <= 0.3);
 }
@@ -693,7 +693,7 @@ TEST_CASE("QPIterations sets the QP's budget; left out, the default 10·(NZ + 1 
     auto u = capped.step(1.0, ColVec<2>{});
     CHECK(capped.last_iterations() <= 1);
     CHECK(capped.last_status() == design::QPStatus::MaxIterations);
-    CHECK(u(0) <= 0.1);
+    CHECK(u <= 0.1);
 }
 
 TEST_CASE("soft output constraint recovers from an infeasible start") {
@@ -717,7 +717,7 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
         MPC        controller{art};
         const auto u = controller.step(r, x0);
         CHECK(controller.last_status() == design::QPStatus::Infeasible);
-        CHECK(u(0) == doctest::Approx(0.0)); // Δu falls back to zero
+        CHECK(u == doctest::Approx(0.0)); // Δu falls back to zero
     }
 
     // Soft variant (default ECR = 1): solvable from the violated start, slack
@@ -731,12 +731,12 @@ TEST_CASE("soft output constraint recovers from an infeasible start") {
         const auto u0 = controller.step(r, x);
         CHECK(controller.last_status() == design::QPStatus::Success);
         CHECK(controller.last_slack() > 0.0);
-        x = plant_step(x, u0(0));
+        x = plant_step(x, u0);
 
         for (size_t k = 0; k < 400; ++k) {
             const auto u = controller.step(r, x);
             CHECK(controller.last_status() == design::QPStatus::Success);
-            x = plant_step(x, u(0));
+            x = plant_step(x, u);
         }
         CHECK(x(0) == doctest::Approx(0.5).epsilon(0.02));
         CHECK(controller.last_slack() == doctest::Approx(0.0).epsilon(1e-6));
@@ -753,18 +753,18 @@ TEST_CASE("an infeasible tick holds the last applied input inside the u box") {
     double       prev = 0.0;
     for (size_t k = 0; k < 20; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(u(0) >= -1.0);
-        CHECK(u(0) <= 1.0);
+        CHECK(u >= -1.0);
+        CHECK(u <= 1.0);
         REQUIRE(controller.last_status() == design::QPStatus::Success);
-        prev = u(0);
-        x = plant_step(x, u(0));
+        prev = u;
+        x = plant_step(x, u);
     }
     x = ColVec{2.0, 0.0};
     const auto held = controller.step(r, x);
     CHECK(controller.last_status() == design::QPStatus::Infeasible);
-    CHECK(held(0) == doctest::Approx(prev));
-    CHECK(held(0) >= -1.0);
-    CHECK(held(0) <= 1.0);
+    CHECK(held == doctest::Approx(prev));
+    CHECK(held >= -1.0);
+    CHECK(held <= 1.0);
 }
 
 TEST_CASE("MaxIterations with hard output rows holds unless the iterate is primal feasible") {
@@ -776,19 +776,19 @@ TEST_CASE("MaxIterations with hard output rows holds unless the iterate is prima
     ColVec<2>    x{};
     const ColVec r{1.0};
     const auto   u0 = controller.step(r, x);
-    CHECK(u0(0) >= -1.0);
-    CHECK(u0(0) <= 1.0);
+    CHECK(u0 >= -1.0);
+    CHECK(u0 <= 1.0);
     const auto st0 = controller.last_status();
     if (st0 == design::QPStatus::MaxIterations || st0 == design::QPStatus::Degenerate) {
-        CHECK(u0(0) == doctest::Approx(0.0)); // no previous move
+        CHECK(u0 == doctest::Approx(0.0)); // no previous move
     }
-    x = plant_step(x, u0(0));
+    x = plant_step(x, u0);
     const auto u1 = controller.step(r, x);
-    CHECK(u1(0) >= -1.0);
-    CHECK(u1(0) <= 1.0);
+    CHECK(u1 >= -1.0);
+    CHECK(u1 <= 1.0);
     const auto st1 = controller.last_status();
     if (st1 != design::QPStatus::Success) {
-        CHECK(u1(0) == doctest::Approx(u0(0)));
+        CHECK(u1 == doctest::Approx(u0));
     }
 }
 
@@ -801,9 +801,9 @@ TEST_CASE("hard output rows with ill-scaled u and y boxes stay inside both") {
     const ColVec r{1.0};
     for (size_t k = 0; k < 80; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(u(0) >= -1.0e6);
-        CHECK(u(0) <= 1.0e6);
-        x = plant_step(x, u(0));
+        CHECK(u >= -1.0e6);
+        CHECK(u <= 1.0e6);
+        x = plant_step(x, u);
         CHECK(x(0) <= 1.02 + 1e-6);
     }
 }
@@ -829,7 +829,7 @@ TEST_CASE("measured-disturbance feedforward cancels a known load") {
     double    u_md = 0.0;
     for (size_t k = 0; k < 400; ++k) {
         const auto u = md_controller.step(r, ColVec<1>{d_load}, x_md);
-        u_md = u(0);
+        u_md = u;
         x_md = plant_step(x_md, u_md + d_load);
     }
 
@@ -840,7 +840,7 @@ TEST_CASE("measured-disturbance feedforward cancels a known load") {
     ColVec<2> x_base{};
     for (size_t k = 0; k < 400; ++k) {
         const auto u = base_controller.step(r, x_base);
-        x_base = plant_step(x_base, u(0) + d_load);
+        x_base = plant_step(x_base, u + d_load);
     }
 
     // MD version: exact tracking, input settles at -d (net force zero).
@@ -866,7 +866,7 @@ TEST_CASE("input target pulls the input when tracking is indifferent") {
     MPC             controller{art};
     ColVec<1>       x{};
     const ColVec<1> r{};
-    CHECK(controller.input_target()(0) == 0.0); // the operating point is the runtime's, zero until set
+    CHECK(controller.input_target() == 0.0); // the operating point is the runtime's, zero until set
     controller.set_input_target(0.3);
 
     ColVec<1> u{};
@@ -911,9 +911,9 @@ TEST_CASE("automatic scaling is consistent with the unscaled problem") {
     for (size_t k = 0; k < 100; ++k) {
         const auto us = scaled.step(r, xs);
         const auto uu = unit.step(r, xu);
-        CHECK(us(0) == doctest::Approx(uu(0)).epsilon(1e-8));
-        xs = plant_step(xs, us(0));
-        xu = plant_step(xu, uu(0));
+        CHECK(us == doctest::Approx(uu).epsilon(1e-8));
+        xs = plant_step(xs, us);
+        xu = plant_step(xu, uu);
     }
 }
 
@@ -939,9 +939,9 @@ TEST_CASE("scaling handles badly-conditioned mixed units") {
     for (size_t k = 0; k < 200; ++k) {
         const auto u = controller.step(r, x);
         CHECK(controller.last_status() == design::QPStatus::Success);
-        CHECK(u(0) <= 1.0e-3 + 1e-12);
-        CHECK(u(0) >= -1.0e-3 - 1e-12);
-        x = ColVec<1>{0.9 * x(0) + 1000.0 * u(0)};
+        CHECK(u <= 1.0e-3 + 1e-12);
+        CHECK(u >= -1.0e-3 - 1e-12);
+        x = ColVec<1>{0.9 * x(0) + 1000.0 * u};
     }
     CHECK(100.0 * x(0) == doctest::Approx(500.0).epsilon(0.02));
 }
@@ -1001,7 +1001,7 @@ TEST_CASE("Law names an MPC member's type by its design") {
     MPC          plain{art};
     const ColVec r{1.0};
     const ColVec x{0.0, 0.0};
-    CHECK(within_ulps(loop.mpc.step(r, x)(0), plain.step(r, x)(0), 8.0, 1.0));                   // two laws, one formula: to rounding
+    CHECK(within_ulps(loop.mpc.step(r, x), plain.step(r, x), 8.0, 1.0));                         // two laws, one formula: to rounding
     static_assert(!estimates_state<decltype(plain)> && !estimates_disturbance<decltype(plain)>); // no filter: the state is measured
     static_assert(std::is_same_v<decltype(plain.estimator), NoEstimator> && std::is_empty_v<NoEstimator>);
 
@@ -1011,12 +1011,12 @@ TEST_CASE("Law names an MPC member's type by its design") {
     Law<capped, double>::Tunable          capped_law{};
     MPC                                   capped_plain{capped};
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(capped_law.limits().output)>, Bounds<1>> && decltype(capped_plain)::NI1 == (2 * 3) + (2 * 3) + 1);
-    CHECK(within_ulps(capped_law.step(r, x)(0), capped_plain.step(r, x)(0), 8.0, 1.0));
+    CHECK(within_ulps(capped_law.step(r, x), capped_plain.step(r, x), 8.0, 1.0));
     static constexpr StateSpace<2, 1, 1, double, 2, 1> measured{.A = double_integrator.A, .B = double_integrator.B, .C = double_integrator.C, .Ts = Ts};
     static constexpr auto                              of = design::mpc<3, 3>(measured, design::MPCCost{}, design::KalmanNoise<2, 1>{.Q = Matrix<2, 2>::identity(), .R = 1.0}, design::InputDisturbance{.walk = 1.0}, cap);
     Law<of, double>::Tunable                           of_law{};
     MPC                                                of_plain{of};
-    CHECK(of_law.step(r, ColVec{0.0})(0) == doctest::Approx(of_plain.step(r, ColVec{0.0})(0)).epsilon(1e-12));
+    CHECK(of_law.step(r, ColVec{0.0}) == doctest::Approx(of_plain.step(r, ColVec{0.0})).epsilon(1e-12));
 }
 
 TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs, and Law runs it on constants") {
@@ -1040,7 +1040,7 @@ TEST_CASE("MPC through a filter without a disturbance: update(y) on the outputs,
     for (int k = 0; k < 300; ++k) {
         const ColVec<1> y{x(0)};
         const ColVec<1> u = law.step(ColVec{1.0}, y);
-        worst = std::fmax(worst, std::fabs(u(0) - fixed.step(ColVec{1.0}, y)(0)));
+        worst = std::fmax(worst, std::fabs(u(0) - fixed.step(ColVec{1.0}, y)));
         x = plant_step(x, u(0));
     }
     CHECK(x(0) == doctest::Approx(1.0).epsilon(1e-6));
@@ -1068,7 +1068,7 @@ TEST_CASE("MPC through a filter with neither a TrackedOutputs nor a disturbance 
     for (int k = 0; k < 300; ++k) {
         const V1 y{x(0)};
         const V1 u = law.step(y);
-        worst = std::fmax(worst, std::fabs(u(0) - fixed.step(y)(0)));
+        worst = std::fmax(worst, std::fabs(u(0) - fixed.step(y)));
         x = plant_step(x, u(0));
     }
     CHECK(x.norm() < 1e-6);
@@ -1085,7 +1085,7 @@ TEST_CASE("Law of a failed MPC design: a constexpr one does not compile, one mad
     REQUIRE(kStartUp.status == design::DesignStatus::bad_weights);
     Law<kStartUp, double>::Dense law{kStartUp};
     CHECK_FALSE(law.valid());
-    CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0})(0) == 0.0);
+    CHECK(law.step(ColVec{1.0}, ColVec{0.5, 0.0}) == 0.0);
     CHECK(law.last_status() == design::QPStatus::Refused); // no solve, never a Success it did not have
 }
 
@@ -1108,15 +1108,15 @@ TEST_CASE("Law<kRes, T>::Tunable of an MPC with a disturbance model on the desig
     for (size_t k = 0; k < 50; ++k) {
         const auto u = law.step(ColVec{0.6}, ColVec<1>{x(0)});
         REQUIRE(law.last_status() == design::QPStatus::Success);
-        CHECK(plain.step(ColVec{0.6}, ColVec<1>{x(0)})(0) == doctest::Approx(u(0)).epsilon(1e-12));
-        CHECK(std::fabs(u(0)) <= 0.4 + 1e-12);
+        CHECK(plain.step(ColVec{0.6}, ColVec<1>{x(0)}) == doctest::Approx(u).epsilon(1e-12));
+        CHECK(std::fabs(u) <= 0.4 + 1e-12);
         if (k == 5) {
-            CHECK(u(0) == doctest::Approx(0.4).epsilon(1e-12)); // on the new limit, the design's being unbounded
+            CHECK(u == doctest::Approx(0.4).epsilon(1e-12)); // on the new limit, the design's being unbounded
         }
         if (k == 20) {
-            CHECK(u(0) == doctest::Approx(-0.4).epsilon(1e-12));
+            CHECK(u == doctest::Approx(-0.4).epsilon(1e-12));
         }
-        x = plant_step(x, u(0));
+        x = plant_step(x, u);
     }
     CHECK(law.limits().output.upper(0) == 0.5);
 }
@@ -1183,8 +1183,8 @@ TEST_CASE("InputRateLimits: the QP has its 2·NC·NU rows on Δu only with one, 
             const auto ua = la.step(ColVec{1.0}, measure(x));
             const auto ub = lb.step(ColVec{1.0}, measure(x));
             CHECK(la.last_status() == lb.last_status());
-            worst = damp::max(worst, damp::abs(ua(0) - ub(0)));
-            x = plant_step(x, ua(0) + 0.05); // a load at the input
+            worst = damp::max(worst, damp::abs(ua - ub));
+            x = plant_step(x, ua + 0.05); // a load at the input
         }
         CHECK(worst <= 1e-12);
     };
@@ -1218,7 +1218,7 @@ TEST_CASE("an MPC's move limit is in its limits() only with an InputRateLimits, 
     ColVec<2> x{};
     double    prev = 0.0;
     for (int k = 0; k < 40; ++k) {
-        const double u = rated.step(ColVec{1.0}, x)(0);
+        const double u = rated.step(ColVec{1.0}, x);
         REQUIRE(rated.last_status() == design::QPStatus::Success);
         CHECK(damp::abs(u - prev) <= 0.05 + 1e-12); // the new move limit times Ts, not the design's 0.2
         prev = u;
@@ -1256,9 +1256,9 @@ TEST_CASE("Law<kRes, float>::Tunable of a constexpr MPC with an InputRateLimits 
     for (int k = 0; k < 40; ++k) {
         const auto u = law.step(ColVec{1.0f}, x);
         CHECK(within_ulps(u, held.step(ColVec{1.0f}, x), 64.0f, 1.0f)); // two laws, one formula: to rounding, carried over the run
-        CHECK(damp::abs(u(0) - prev) <= 0.1f + 1e-6f);
-        prev = u(0);
-        x = ColVec<2, float>{plant_step(x.as<double>(), static_cast<double>(u(0))).as<float>()};
+        CHECK(damp::abs(u - prev) <= 0.1f + 1e-6f);
+        prev = u;
+        x = ColVec<2, float>{plant_step(x.as<double>(), static_cast<double>(u)).as<float>()};
     }
 }
 
@@ -1288,11 +1288,11 @@ TEST_CASE("MPC runtime runs in float") {
 
     for (size_t k = 0; k < 150; ++k) {
         const auto u = controller.step(r, x);
-        CHECK(u(0) <= 0.5F + 1e-6F);
-        CHECK(u(0) >= -0.5F - 1e-6F);
+        CHECK(u <= 0.5F + 1e-6F);
+        CHECK(u >= -0.5F - 1e-6F);
         x = ColVec<2, float>{
-            x(0) + (0.1F * x(1)) + (0.005F * u(0)),
-            x(1) + (0.1F * u(0)),
+            x(0) + (0.1F * x(1)) + (0.005F * u),
+            x(1) + (0.1F * u),
         };
     }
     CHECK(x(0) == doctest::Approx(1.0).epsilon(0.05));
@@ -1336,9 +1336,9 @@ TEST_CASE("MPC accepts a custom QP solver policy") {
     for (size_t k = 0; k < 20; ++k) {
         const auto ur = reference.step(r, xr);
         const auto uc = custom.step(r, xc);
-        CHECK(uc(0) == doctest::Approx(ur(0)).epsilon(1e-12));
-        xr = plant_step(xr, ur(0));
-        xc = plant_step(xc, uc(0));
+        CHECK(uc == doctest::Approx(ur).epsilon(1e-12));
+        xr = plant_step(xr, ur);
+        xc = plant_step(xc, uc);
     }
     CHECK(custom.qp_solver().calls == 20);
 }
@@ -1410,10 +1410,10 @@ TEST_CASE("MPC reset and bumpless seeding") {
     MPC controller{art};
     controller.back_calculate(ColVec{0.3}); // the input another controller applied
     controller.predict();
-    CHECK(controller.applied()(0) == doctest::Approx(0.3));
+    CHECK(controller.applied() == doctest::Approx(0.3));
 
     controller.reset();
-    CHECK(controller.applied()(0) == doctest::Approx(0.0));
+    CHECK(controller.applied() == doctest::Approx(0.0));
     CHECK(controller.last_iterations() == 0);
     CHECK(controller.last_slack() == doctest::Approx(0.0));
 }
@@ -1432,14 +1432,14 @@ TEST_CASE("MPC step is predict, update, then control; the no-input step holds th
     const ColVec r{0.5};
     for (int k = 0; k < 40; ++k) {
         fused.back_calculate(u_applied);
-        CHECK(fused.applied()(0) == u_applied(0)); // what the step's predict takes
+        CHECK(fused.applied() == u_applied(0)); // what the step's predict takes
         const ColVec<1> u_fused = fused.step(r, x);
         split.back_calculate(u_applied);
         split.predict();
         split.update(x);
         const ColVec<1> u_split = split.control(r);
         CHECK(u_fused(0) == doctest::Approx(u_split(0)).epsilon(1e-12));
-        CHECK(fused.applied()(0) == u_fused(0)); // then the command, until a back_calculate reports another
+        CHECK(fused.applied() == u_fused(0)); // then the command, until a back_calculate reports another
         u_applied = ColVec<1>{damp::clamp(u_fused(0), -0.3, 0.3)};
         x = plant_step(x, u_applied(0));
     }
@@ -1659,7 +1659,7 @@ TEST_CASE("one hard output side by designated initializer leaves the other side 
     MPC        controller{art};
     const auto u = controller.step(ColVec{0.5}, ColVec<2>{}); // y = 0 starts below the soft lower bound
     CHECK(controller.last_status() == design::QPStatus::Success);
-    CHECK(u(0) > 0.0);
+    CHECK(u > 0.0);
     constexpr size_t r_y_hi = 4 * 3;             // after the Δu and u rows of NC = 3 moves
     constexpr size_t r_y_lo = r_y_hi + (10 * 1); // after the NP = 10 upper output rows
     CHECK(art.mpc.A_con(r_y_hi, 3) == 0.0);      // the slack column: the upper side hard
@@ -1703,13 +1703,13 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
     const auto sees = design::mpc<10, 2>(delayed, move_weight(0.05), design::TrackedOutputs{}, design::TerminalCost{});
     REQUIRE(sees.success);
     MPC law{sees};
-    CHECK(law.step(ColVec{1.0}, ColVec<3>{})(0) > 0.0);
+    CHECK(law.step(ColVec{1.0}, ColVec<3>{}) > 0.0);
 
     SUBCASE("a terminal cost weights the delay state, so it sees past the horizon") {
         const auto res = design::mpc<1, 1>(delayed, move_weight(0.05), design::DareCost{}, design::TrackedOutputs{});
         REQUIRE(res.success);
         MPC with_terminal{res};
-        CHECK(with_terminal.step(ColVec{1.0}, ColVec<3>{})(0) > 0.0);
+        CHECK(with_terminal.step(ColVec{1.0}, ColVec<3>{}) > 0.0);
     }
 
     SUBCASE("the plant's relative degree, with no delay at all") {
@@ -1834,10 +1834,10 @@ TEST_CASE_TEMPLATE("MPC with soft output bounds, started outside them, solves ev
         unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
         const auto u_ref = reference.step(ColVec{0.0}, ColVec<2>{x_read.template as<double>()});
         reference_unsolved += (reference.last_status() != design::QPStatus::Success) ? 1U : 0U;
-        worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u(0)) - u_ref(0)));
-        reference.back_calculate(ColVec<1>{static_cast<double>(u(0))});
+        worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
+        reference.back_calculate(ColVec<1>{static_cast<double>(u)});
         worst.take_worst(kkt_residuals(controller.qp_solver()));
-        x = plant_step(x, static_cast<double>(u(0)));
+        x = plant_step(x, static_cast<double>(u));
     }
     const double e = static_cast<double>(eps<T>());
     CHECK(unsolved == 0);
@@ -1873,7 +1873,7 @@ TEST_CASE("float MPC solves with a slack weight 10 times the default") {
         for (size_t k = 0; k < 300; ++k) {
             const auto u = controller.step(ColVec{0.0F}, x.as<float>());
             unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
-            x = plant_step(x, static_cast<double>(u(0)));
+            x = plant_step(x, static_cast<double>(u));
         }
         CHECK(unsolved == 0);
     }
@@ -1899,13 +1899,13 @@ TEST_CASE_TEMPLATE("MPC rests on a soft output bound the reference lies beyond",
         const auto         u = controller.step(ColVec<1, T>{T{1}}, x_read);
         unsolved += (controller.last_status() != design::QPStatus::Success) ? 1U : 0U;
         const auto u_ref = reference.step(ColVec{1.0}, ColVec<2>{x_read.template as<double>()});
-        worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u(0)) - u_ref(0)));
-        reference.back_calculate(ColVec<1>{static_cast<double>(u(0))});
-        x = plant_step(x, static_cast<double>(u(0)));
+        worst_move = damp::max(worst_move, damp::abs(static_cast<double>(u) - u_ref));
+        reference.back_calculate(ColVec<1>{static_cast<double>(u)});
+        x = plant_step(x, static_cast<double>(u));
         if (k >= 300) {
             y_low = damp::min(y_low, x(0));
             y_high = damp::max(y_high, x(0));
-            u_tail = damp::max(u_tail, damp::abs(static_cast<double>(u(0))));
+            u_tail = damp::max(u_tail, damp::abs(static_cast<double>(u)));
         }
     }
     CHECK(unsolved == 0);
@@ -1950,7 +1950,7 @@ TEST_CASE_TEMPLATE("MPC under a hard output ceiling below the reference: a solve
                 }
                 on_ceiling += active ? 1U : 0U;
             }
-            x = plant_step(x, static_cast<double>(u(0)));
+            x = plant_step(x, static_cast<double>(u));
             peak = damp::max(peak, x(0));
         }
         const double e = static_cast<double>(eps<T>());
@@ -1981,7 +1981,7 @@ TEST_CASE("back_calculate with a feedforward: the command is the law's share, an
     double total = 0.0;
     for (size_t k = 0; k < 400; ++k) {
         const auto command = law.step(ColVec{1.0}, ColVec<1>{x});
-        total = command(0) + 0.2;
+        total = command + 0.2;
         law.back_calculate(ColVec<1>{total}, ColVec{0.2});
         x = (0.9 * x) + (0.1 * total);
     }
@@ -2071,8 +2071,8 @@ TEST_CASE("an MPC takes its reference and input target braced, one value per cha
     }
 
     //! One held output: the reference as its scalar, or the ColVec it is.
-    const double u_vector = by_vector.step(ColVec{0.3}, x)(0);
-    CHECK(by_scalar.step(0.3, x)(0) == doctest::Approx(u_vector).epsilon(1e-12));
+    const double u_vector = by_vector.step(ColVec{0.3}, x);
+    CHECK(by_scalar.step(0.3, x) == doctest::Approx(u_vector).epsilon(1e-12));
 
     //! Two inputs, both outputs held: the target and the reference braced, one value per channel.
     const StateSpace two{.A = {{0.9, 0.1}, {0.0, 0.0}}, .B = {{0.1, 0.0}, {0.0, 1.0}}, .C = {{1.0, 0.0}, {0.0, 1.0}}, .Ts = Ts};

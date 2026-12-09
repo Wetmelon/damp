@@ -59,7 +59,7 @@ int main() {
     const ColVec r{1.0f};       // where the mass should be
 
     // One tick: the force, clamped into the InputLimits, the integrator held while the clamp is against it
-    write_force(law.step(r, x)(0));
+    write_force(law.step(r, x));
 }
 ```
 
@@ -108,7 +108,7 @@ Keep a design and its law in the `.cpp` that ticks them, both `static`, and have
 static constexpr auto kRes = design::state_feedback(plant, kTs, cost, design::IntegralAction{.Q = 80.0});
 static constinit Law<kRes, float> law;
 
-ColVec<1, float> axis_tick(const ColVec<1, float>& r, const ColVec<2, float>& x) { return law.step(r, x); }
+float axis_tick(float r, const ColVec<2, float>& x) { return law.step(r, x); } // one input: the command is a number
 ```
 
 When several files must name the same design, as an example's sketch and SIL do, the design goes in a header as `inline constexpr`, and one file defines the law:

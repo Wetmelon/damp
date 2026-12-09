@@ -74,7 +74,7 @@ int main() {
     // 2. The nonlinear plant from rest at the origin, sent to r = 0.5, the sketch's tick each 1 ms
     const auto read = [](const ColVec<2, double>& x) { return plant_output(x, ColVec{0.0}); };
     const auto tick = [](double /*t*/, const ColVec<1, double>& y) -> ColVec<1, double> {
-        return law.step(ColVec{static_cast<float>(reference)}, y.as<float>()).as<double>();
+        return static_cast<double>(law.step(static_cast<float>(reference), y.as<float>()));
     };
     RK4<2>          rk4;
     FixedStepSolver solver(rk4, kTs);

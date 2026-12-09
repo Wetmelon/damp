@@ -83,7 +83,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         REQUIRE(res.success);
 
         LQG runtime{res.as<float>()};
-        CHECK(runtime.step(ColVec{1.0f})(0, 0) != doctest::Approx(0.0f));
+        CHECK(runtime.step(ColVec{1.0f}) != doctest::Approx(0.0f));
 
         // Separation: the loop's poles are those of A − BK and of the estimator error A(I − LC).
         const auto loop = series(res.to_ss(), sys); // y → u → y
@@ -133,7 +133,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         auto         runtime = LQI{res.as<float>()};
         const ColVec x{1.0f, 0.0f};
         const ColVec r{0.0f};
-        CHECK(runtime.step(r, x)(0, 0) != doctest::Approx(0.0f));
+        CHECK(runtime.step(r, x) != doctest::Approx(0.0f));
     }
 
     TEST_CASE("lqgi: the runtime from the result ticks, and to_ss closed around the plant has the servo and estimator poles") {
@@ -148,8 +148,8 @@ TEST_SUITE("Workflow: design, result, runtime") {
         // u[k] = -K·[x̂[k]; xi[k]] uses the *current* integral state (the DARE augmentation
         // convention), so the first tick from a zero estimate and zero xi commands nothing;
         // xi picks up the error and the second tick drives the plant.
-        CHECK(runtime.step(r, y)(0, 0) == doctest::Approx(0.0f));
-        CHECK(runtime.step(r, y)(0, 0) != doctest::Approx(0.0f));
+        CHECK(runtime.step(r, y) == doctest::Approx(0.0f));
+        CHECK(runtime.step(r, y) != doctest::Approx(0.0f));
 
         // The plant reports [0; y] so the law's inputs [r; y] close by unity positive feedback.
         const StateSpace plant_out{
@@ -263,7 +263,7 @@ TEST_SUITE("Workflow: design, result, runtime") {
         ColVec<2> xp{};
         for (int k = 0; k < 600; ++k) {
             const auto u = lqgi.step(ColVec{1.0F}, (sys.C * xp).as<float>());
-            xp = sys.A * xp + sys.B * u.as<double>();
+            xp = sys.A * xp + sys.B * static_cast<double>(u);
         }
         CHECK(xp(0) == doctest::Approx(1.0).epsilon(0.02));
 

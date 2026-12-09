@@ -95,9 +95,9 @@ double continuous_cost(L& law, const design::LQRCost<2, 1>& w, double q_integral
     for (int k = 0; k < periods; ++k) {
         law.update(ColVec<2>{s(0), s(1)});
         if constexpr (NI > 0) {
-            sent.push_back(law.control(ColVec{0.0})(0));
+            sent.push_back(law.control(ColVec{0.0}));
         } else {
-            sent.push_back(law.control()(0));
+            sent.push_back(law.control());
         }
         law.back_calculate(ColVec<1>{sent.back()});
         law.predict();
@@ -182,7 +182,7 @@ TEST_SUITE("Delayed laws") {
         }
         law.update(x);
         const double xi = law.integral.xi(0);
-        const double u = law.control(ColVec{0.0})(0);
+        const double u = law.control(ColVec{0.0});
         const double expected = -((K(0, 0) * 0.1) + (K(0, 2) * held[2]) + (K(0, 3) * held[1]) + (K(0, 4) * held[0]) + (K(0, 5) * xi));
         CHECK(u == doctest::Approx(expected).epsilon(1e-12));
 
@@ -198,7 +198,7 @@ TEST_SUITE("Delayed laws") {
         }
         fresh.integral.xi(0) = 0.0;
         fresh.update(x_ref);
-        CHECK(fresh.control(ColVec{0.2}, x_ref, u_ref)(0) == doctest::Approx(0.7).epsilon(1e-12));
+        CHECK(fresh.control(ColVec{0.2}, x_ref, u_ref) == doctest::Approx(0.7).epsilon(1e-12));
     }
 
     TEST_CASE("a constexpr design with an InputDelay deploys in float on constants") {
@@ -210,8 +210,8 @@ TEST_SUITE("Delayed laws") {
             const double p = 0.1 * std::cos(0.3 * k);
             fast.update(ColVec<2, float>{static_cast<float>(p), 0.0f});
             ref.update(ColVec<2>{p, 0.0});
-            const float  uf = fast.control(ColVec{0.0f})(0);
-            const double ud = ref.control(ColVec{0.0})(0);
+            const float  uf = fast.control(ColVec{0.0f});
+            const double ud = ref.control(ColVec{0.0});
             CHECK(static_cast<double>(uf) == doctest::Approx(ud).epsilon(1e-4));
             fast.back_calculate(ColVec<1, float>{uf});
             ref.back_calculate(ColVec<1>{ud});
@@ -422,7 +422,7 @@ TEST_SUITE("Delayed laws with a filter") {
         double     scale = 0.0;
         for (int k = 0; k < 200; ++k) {
             law.update(model.C * z);
-            const double u = law.control()(0);
+            const double u = law.control();
             law.back_calculate(ColVec<1>{u});
             law.predict();
             const ColVec<1> yc(model.C * zc);
@@ -452,7 +452,7 @@ TEST_SUITE("Delayed laws with a filter") {
         double     scale = 0.0;
         for (int k = 0; k < 200; ++k) {
             law.update(model.C * z);
-            const double u = law.control(ColVec<1>{})(0);
+            const double u = law.control(ColVec<1>{});
             law.predict();
             const ColVec<1> yc(model.C * zc);
             const double    uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
@@ -474,7 +474,7 @@ TEST_SUITE("Delayed laws with a filter") {
         worst = 0.0;
         for (int k = 0; k < 100; ++k) {
             late_law.update(later.C * w);
-            const double u = late_law.control(ColVec<1>{})(0);
+            const double u = late_law.control(ColVec<1>{});
             late_law.predict();
             const ColVec<1> yc(later.C * wc);
             const double    uc = ((ctrl.C * xc) + (ctrl.D * yc))(0, 0);
@@ -499,7 +499,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto plant_late = discretize(noisy(), kTs, late).value();
         const auto cl = closed_on<0>(c, plant_late);
         LQG        lqg_law{lqg};
-        const auto lqg_gap = side_by_side(cl, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return lqg_law.step(y)(0); });
+        const auto lqg_gap = side_by_side(cl, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return lqg_law.step(y); });
         MESSAGE("LQG, in ulps of the peak: y ", lqg_gap.y.ulps(), ", u ", lqg_gap.u.ulps());
         CHECK(lqg_gap.y.within(16.0));
         CHECK(lqg_gap.u.within(16.0));
@@ -512,7 +512,7 @@ TEST_SUITE("Delayed laws with a filter") {
         const auto both_late = discretize(noisy(), kTs, InputDelay<2>{kTheta}, late).value();
         const auto cli = closed_on<1>(ci, both_late);
         LQGI       lqgi_law{lqgi};
-        const auto lqgi_gap = side_by_side(cli, both_late, ColVec<6>{}, step_and_load, [&](double r, const ColVec<1>& y) { return lqgi_law.step(ColVec{r}, y)(0); });
+        const auto lqgi_gap = side_by_side(cli, both_late, ColVec<6>{}, step_and_load, [&](double r, const ColVec<1>& y) { return lqgi_law.step(ColVec{r}, y); });
         MESSAGE("LQGI, in ulps of the peak: y ", lqgi_gap.y.ulps(), ", u ", lqgi_gap.u.ulps());
         //! The integrator sums each tick's rounding over the run, so u's gap grows past the LQG's:
         //! 30 to 50 ulps of its peak, with and without fused multiply-adds.
@@ -531,7 +531,7 @@ TEST_SUITE("Delayed laws with a filter") {
         static_assert(damp::remove_cvref_t<decltype(co.A)>::rows() == 5); // [x̂; the two readings; d̂]
         const auto clo = closed_on<0>(co, plant_late);
         LQG        of_law{of};
-        const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y)(0); });
+        const auto of_gap = side_by_side(clo, plant_late, ColVec{0.1, 0.0, 0.0, 0.0}, step_and_load, [&](double, const ColVec<1>& y) { return of_law.step(ColVec<1>{}, y); });
         MESSAGE("LQG with a disturbance model, in ulps of the peak: y ", of_gap.y.ulps(), ", u ", of_gap.u.ulps());
         CHECK(of_gap.y.within(16.0));
         CHECK(of_gap.u.within(16.0));
@@ -626,8 +626,8 @@ TEST_SUITE("Delayed laws with a filter") {
             const double y = 0.1 * std::cos(0.3 * k);
             fast.update(ColVec<1, float>{static_cast<float>(y)});
             ref.update(ColVec<1>{y});
-            const float  uf = fast.control()(0);
-            const double ud = ref.control()(0);
+            const float  uf = fast.control();
+            const double ud = ref.control();
             CHECK(static_cast<double>(uf) == doctest::Approx(ud).epsilon(1e-4));
             fast.back_calculate(ColVec<1, float>{uf});
             ref.back_calculate(ColVec<1>{ud});

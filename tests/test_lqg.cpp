@@ -118,7 +118,7 @@ TEST_SUITE("LQG") {
         CHECK(x[0] == doctest::Approx(0.0).epsilon(0.02));
         CHECK(x[1] == doctest::Approx(0.0).epsilon(0.02));
         // The tick recorded its command as the input applied; the next step predicts with it.
-        CHECK(controller.applied()[0] == last_u[0]);
+        CHECK(controller.applied() == last_u[0]);
     }
 
     TEST_CASE("step with the applied input: saturation bookkeeping uses what the plant received") {
@@ -138,9 +138,9 @@ TEST_SUITE("LQG") {
         for (int k = 0; k < 50; ++k) {
             const ColVec<1> y{x[0]};
             controller.back_calculate(u_applied);
-            CHECK(controller.applied()[0] == u_applied[0]); // the next predict takes last tick's clamped input
+            CHECK(controller.applied() == u_applied[0]); // the next predict takes last tick's clamped input
             ColVec<1> u = controller.step(y);
-            CHECK(controller.applied()[0] == u[0]); // then the command, until a back_calculate reports another
+            CHECK(controller.applied() == u[0]); // then the command, until a back_calculate reports another
             if (u[0] > u_max) {
                 u[0] = u_max;
             }
@@ -193,7 +193,7 @@ TEST_SUITE("LQG") {
             explicit_u.back_calculate(explicit_u.applied());
             const ColVec<1> ue = explicit_u.step(ColVec<1>{xe[0]});
             CHECK(ui[0] == doctest::Approx(ue[0]).epsilon(1e-12));
-            CHECK(implicit.applied()[0] == ui[0]);
+            CHECK(implicit.applied() == ui[0]);
             xi = sys.A * xi + sys.B * ui;
             xe = sys.A * xe + sys.B * ue;
         }

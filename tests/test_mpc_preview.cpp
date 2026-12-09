@@ -68,8 +68,8 @@ TEST_SUITE("MPC reference preview") {
         double                          xb = 0.0;
         for (int k = 0; k < 120; ++k) {
             const double r = setpoint_at(k);
-            const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa})[0];
-            const double ub = b.step(held_preview(r), ColVec<1>{xb})[0];
+            const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa});
+            const double ub = b.step(held_preview(r), ColVec<1>{xb});
             CHECK(within_ulps(ua, ub, 64.0, r)); // two paths to one tick: to the rounding of its terms, which the loop carries
             xa = kModel->A(0, 0) * xa + kModel->B(0, 0) * ua;
             xb = kModel->A(0, 0) * xb + kModel->B(0, 0) * ub;
@@ -91,8 +91,8 @@ TEST_SUITE("MPC reference preview") {
             for (std::size_t j = 0; j < NP; ++j) {
                 ahead[j] = ColVec<1>{setpoint_at(k + 1 + static_cast<int>(j))}; // the next NP setpoints
             }
-            const double u_a = with.step(ahead, ColVec<1>{x_with})[0];
-            const double u_b = without.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{x_without})[0];
+            const double u_a = with.step(ahead, ColVec<1>{x_with});
+            const double u_b = without.step(ColVec<1>{setpoint_at(k)}, ColVec<1>{x_without});
             if (k == kStep - 2) {
                 u_with_before = u_a;
                 u_without_before = u_b;
@@ -137,7 +137,7 @@ TEST_SUITE("MPC reference preview") {
                 for (std::size_t j = 0; j < NP; ++j) {
                     ahead[j] = ColVec<1>{ref(k + 1 + static_cast<int>(j) - shift)};
                 }
-                const double u = law.step(ahead, ColVec<1>{z(0)})[0];
+                const double u = law.step(ahead, ColVec<1>{z(0)});
                 z = (truth.A * z) + (truth.B * ColVec<1>{u});
                 if (k >= kStep - static_cast<int>(NP)) {
                     err += std::abs(z(0) - ref(k + 1));
@@ -167,14 +167,14 @@ TEST_SUITE("MPC reference preview") {
         }
         same.set_input_target(flat);
         ramp.set_input_target(rising);
-        CHECK(same.input_target()(0) == 10.0);
+        CHECK(same.input_target() == 10.0);
         const ColVec x{50.0};
         one.update(x);
         same.update(x);
         ramp.update(x);
-        const double u_one = one.control(ColVec{60.0})[0];
-        const double u_same = same.control(ColVec{60.0})[0];
-        const double u_ramp = ramp.control(ColVec{60.0})[0];
+        const double u_one = one.control(ColVec{60.0});
+        const double u_same = same.control(ColVec{60.0});
+        const double u_ramp = ramp.control(ColVec{60.0});
         CHECK(within_ulps(u_one, u_same, 64.0, 60.0)); // two paths to one target: to the rounding of the terms
         CHECK(u_ramp != u_one);                        // the later targets reach the first move through the shared Δu
         // The map itself: move i's column collects 2·Ru from every move j ≥ i.
@@ -199,8 +199,8 @@ TEST_SUITE("MPC reference preview") {
         for (int k = 0; k < 120; ++k) {
             const double r = setpoint_at(k);
             const double w_in = (k >= 90) ? 1.0 : 0.0;
-            const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa})[0];
-            const double ub = b.step(held_preview(r), ColVec<1>{xb})[0];
+            const double ua = a.step(ColVec<1>{r}, ColVec<1>{xa});
+            const double ub = b.step(held_preview(r), ColVec<1>{xb});
             // The same tick on the same numbers, compiled twice: the held reference is built inside
             // the call, the preview read from memory, and FMA contraction may round the two apart.
             // The estimator and the QP amplify that by their conditioning (measured up to ~1200

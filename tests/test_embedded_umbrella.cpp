@@ -36,6 +36,6 @@ TEST_SUITE("Embedded Umbrella") {
         const ColVec x{1.0f, 0.0f};
         const ColVec r{0.0f};
         const auto   u = runtime.step(r, x);
-        CHECK(u(0, 0) != doctest::Approx(0.0f));
+        CHECK(u != doctest::Approx(0.0f));
     }
 }

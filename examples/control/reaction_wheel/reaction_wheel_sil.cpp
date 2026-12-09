@@ -153,11 +153,11 @@ int main() {
     const Response r_adrc = run([](const ColVec<2, float>& y) { return adrc_law.step(0.0f, y(0)); }, 0.0, true);
     const Response r_smc = run([](const ColVec<2, float>& y) { return smc_law.step(0.0f, y(0)); }, 0.0, true);
     const Response r_stsmc = run([](const ColVec<2, float>& y) { return stsmc_law.step(0.0f, y(0)); }, 0.0, true);
-    const Response r_placed = run([](const ColVec<2, float>& y) { return placed_law.step(y)(0); }, 0.0, true);
-    const Response r_lqr = run([](const ColVec<2, float>& y) { return lqr_law.step(y)(0); }, 0.0, true);
-    const Response r_lqi = run([](const ColVec<2, float>& y) { return lqi_law.step(ColVec{0.0f}, y)(0); }, 0.0, true);
-    const Response r_lqgi = run([](const ColVec<2, float>& y) { return lqgi_law.step(ColVec{0.0f}, ColVec{y(0)})(0); }, 0.0, true);
-    const Response r_mpc = run([](const ColVec<2, float>& y) { return mpc_law.step(0.0f, y(0))(0); }, 0.0, true);
+    const Response r_placed = run([](const ColVec<2, float>& y) { return placed_law.step(y); }, 0.0, true);
+    const Response r_lqr = run([](const ColVec<2, float>& y) { return lqr_law.step(y); }, 0.0, true);
+    const Response r_lqi = run([](const ColVec<2, float>& y) { return lqi_law.step(0.0f, y); }, 0.0, true);
+    const Response r_lqgi = run([](const ColVec<2, float>& y) { return lqgi_law.step(0.0f, y(0)); }, 0.0, true);
+    const Response r_mpc = run([](const ColVec<2, float>& y) { return mpc_law.step(0.0f, y(0)); }, 0.0, true);
 
     fmt::print("law      peak tilt     peak torque   before payload   last second\n");
     check_balance("cascade", r_cascade);

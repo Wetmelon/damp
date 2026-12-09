@@ -34,7 +34,7 @@ static constinit Law<lqr, float>::Dense law{lqr.as<float>()};
 static auto run(const ColVec<2, double>& x0) {
     const auto read = [](const ColVec<2, double>& x) { return x; };
     const auto tick = [](double /*t*/, const ColVec<2, double>& x) -> ColVec<1, double> {
-        return ColVec{static_cast<double>(law.step(x.as<float>())(0))};
+        return static_cast<double>(law.step(x.as<float>()));
     };
     RK4<2>          rk4;
     FixedStepSolver solver(rk4, 0.001);

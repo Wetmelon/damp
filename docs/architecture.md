@@ -17,6 +17,7 @@ How Damp's public API is shaped: the design calls, the ticks, the limits, the er
   - [Delays](#delays)
   - [Noise](#noise)
   - [Ticks](#ticks)
+    - [The forms of an LQ law's and an MPC's tick](#the-forms-of-an-lq-laws-and-an-mpcs-tick)
     - [Handing over](#handing-over)
   - [Limits](#limits)
     - [Reading and setting them](#reading-and-setting-them)
@@ -230,6 +231,27 @@ No design can check the kind of a number given to it.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
 - A low-latency ISR runs update, control, write, `back_calculate`, then predict.
 - `back_calculate(u_sat, u_ff = {})` records the input applied.
+
+### The forms of an LQ law's and an MPC's tick
+
+`StateFeedback` and `MPC` share one set of forms, spelled once (`detail::TickForms`):
+
+| Takes | control | step | track |
+| --- | --- | --- | --- |
+| Nothing: the regulator | `control()` | `step(m)` | `track(u, m)` |
+| A reference | `control(r)` | `step(r, m)` | `track(u, r, m)` |
+| A measured disturbance | `control(d)` | `step(d, m)` | `track(u, d, m)` |
+| Both | `control(r, d)` | `step(r, d, m)` | `track(u, r, d, m)` |
+
+- A law takes r when it holds outputs at a reference, and d when its design has a `MeasuredDisturbance`.
+- Each form also takes a planned trajectory after r, `control(r, x_ref, u_ref)` and so on.
+  - Without r it is absolute: x* and u* themselves.
+  - Beside r it adds to the target's steady state.
+- The forms of one law differ in their number of arguments, so a call names one.
+- A law with one input returns its command as a number, as a SISO law does: `float u = law.step(r, x);`.
+  - `applied()` reads a number too, and u, u_ref and `back_calculate` take one.
+  - A one-entry r, d or m takes a number, as a `ColVec<1>` does.
+  - With more inputs the command is a `ColVec<NU, T>`.
 
 ### Handing over
 

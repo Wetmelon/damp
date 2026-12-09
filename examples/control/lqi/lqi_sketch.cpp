@@ -40,6 +40,6 @@ static void write_force(float /*newtons*/) {}
 void setup() {}
 
 void loop() {
-    write_force(law.step(ColVec{position_target}, read_state())(0));
+    write_force(law.step(position_target, read_state()));
     delay(static_cast<int>(Ts * 1000.0));
 }

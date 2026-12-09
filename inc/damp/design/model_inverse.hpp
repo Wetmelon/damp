@@ -35,6 +35,7 @@
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/law_detail.hpp"
 #include "damp/controllers/detail/masked_gains.hpp"
+#include "damp/controllers/detail/tick_forms.hpp"
 #include "damp/controllers/law.hpp" // IWYU pragma: export
 #include "damp/design/disturbance.hpp"
 #include "damp/design/options.hpp"
@@ -1105,9 +1106,15 @@ struct StateFeedforward {
      * @brief The input that moves the model from @p x_ref to @p x_ref_next in one sample (least squares)
      * @param x_ref      State reference now, x*ₖ
      * @param x_ref_next State reference one sample ahead, x*ₖ₊₁
+     * @return u*, a number on a plant with one input (a law's u_ref takes it), else a ColVec
      */
-    [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
-        return ColVec<NU, T>((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+    [[nodiscard]] constexpr detail::command_t<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
+        const ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+        if constexpr (NU == 1) {
+            return u(0);
+        } else {
+            return u;
+        }
     }
 
 private:

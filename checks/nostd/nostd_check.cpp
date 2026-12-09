@@ -56,12 +56,12 @@ static constinit Law<kLqg, float>::Tunable  lqg_on_nonzeros;  // the same law, i
 } // namespace
 
 int main() {
-    const float u = lqr.step(ColVec<2, float>{0.1F, 0.0F})(0, 0);
-    const float uc = lqr_on_constants.step(ColVec<2, float>{0.1F, 0.0F})(0, 0);
+    const float u = lqr.step(ColVec<2, float>{0.1F, 0.0F});
+    const float uc = lqr_on_constants.step(ColVec<2, float>{0.1F, 0.0F});
     (void)eso.step(0.1F, u);
     const float v = pid.step(1.0F, 0.0F);
-    const float w = lqg.step(ColVec<1, float>{0.1F})(0, 0);
-    const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F})(0, 0);
+    const float w = lqg.step(ColVec<1, float>{0.1F});
+    const float wn = lqg_on_nonzeros.step(ColVec<1, float>{0.1F});
     const bool  ok = damp::isfinite(u) && (u < 0.0F) && damp::isfinite(eso.disturbance()) && damp::isfinite(v) && (v > 0.0F) && damp::isfinite(w) && (damp::abs(uc - u) <= 1e-5F * (1.0F + damp::abs(u)))
                  && (damp::abs(wn - w) <= 1e-5F * (1.0F + damp::abs(w)));
     return ok ? 0 : 1;

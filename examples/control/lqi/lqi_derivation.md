@@ -52,5 +52,5 @@ The same object on the board and in the SIL:
 
 ```cpp
 static constinit Law<lqi, float> law;
-write_force(law.step(ColVec{r}, read_state())(0));
+write_force(law.step(r, read_state()));
 ```

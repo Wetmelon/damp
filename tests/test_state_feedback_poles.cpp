@@ -208,7 +208,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! The law holds r: at the target the command is the target's input.
         LQR law{placed};
         law.update(ColVec{0.5, 0.0});
-        CHECK(law.control(ColVec{0.5})[0] == doctest::Approx(0.0).epsilon(1e-12));
+        CHECK(law.control(ColVec{0.5}) == doctest::Approx(0.0).epsilon(1e-12));
     }
 
     TEST_CASE("with an IntegralAction the poles cover the integrators: eig of the integral model at them") {
@@ -230,7 +230,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         ColVec<2>  x{};
         for (int k = 0; k < 2000; ++k) {
             const auto u = law.step(ColVec{1.0}, x);
-            x = (plant.A * x) + (plant.B * (u + ColVec{0.3})); // a load the integrator takes up
+            x = (plant.A * x) + (plant.B * (u + 0.3)); // a load the integrator takes up
         }
         CHECK(x[0] == doctest::Approx(1.0).epsilon(1e-9));
     }
@@ -395,8 +395,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
                 const double y = x;
                 const double r = (k < 1500) ? 1.0 : -0.5;
                 const double u_adrc = adrc.step(r, y);
-                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y})[0];
-                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y})[0];
+                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y});
+                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y});
                 worst = std::max(worst, std::abs(u_law - u_adrc) / (1.0 + std::abs(u_adrc)));
                 apart = std::max(apart, std::abs(u_zoh - u_adrc) / (1.0 + std::abs(u_adrc)));
                 x += b0 * Ts * (u_adrc + ((k > 800) ? 0.4 : 0.0)); // the plant, a load on its input
@@ -437,8 +437,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
                 const double y = x[0];
                 const double r = (k < 1500) ? 1.0 : -0.5;
                 const double u_adrc = adrc.step(r, y);
-                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y})[0];
-                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y})[0];
+                const double u_law = law.step(ColVec<1>{r}, ColVec<1>{y});
+                const double u_zoh = zoh.step(ColVec<1>{r}, ColVec<1>{y});
                 worst = std::max(worst, std::abs(u_law - u_adrc) / (1.0 + std::abs(u_adrc)));
                 apart = std::max(apart, std::abs(u_zoh - u_adrc) / (1.0 + std::abs(u_adrc)));
                 x = (chain_d.A * x) + (chain_d.B * ColVec<1>{u_adrc + ((k > 800) ? 0.4 : 0.0)});
@@ -452,14 +452,14 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         static constinit Law<kPlacedDiscrete, float>::Tunable law;
         LQR<2, 1, float>                                      held{kPlacedDiscrete.as<float>()};
         const ColVec                                          x{0.3f, -0.1f};
-        CHECK(law.step(x)[0] == doctest::Approx(held.step(x)[0]).epsilon(1e-6));
+        CHECK(law.step(x) == doctest::Approx(held.step(x)).epsilon(1e-6));
         static_assert(std::is_same_v<Law<kPlacedDiscrete, float>::Dense, LQR<2, 1, float>>);
 
         static constinit Law<kPlacedObserver, float>::Tunable of;
         Law<kPlacedObserver, float>::Dense                    of_held{kPlacedObserver.as<float>()};
         const ColVec                                          r{1.0f};
         const ColVec                                          y{0.2f};
-        CHECK(of.step(r, y)[0] == doctest::Approx(of_held.step(r, y)[0]).epsilon(1e-5));
+        CHECK(of.step(r, y) == doctest::Approx(of_held.step(r, y)).epsilon(1e-5));
 
         //! The same types as the LQ designs of the same shape, so the same runtimes and sizes.
         constexpr auto lq = design::state_feedback(kCartD, kWeights);
@@ -496,7 +496,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         ColVec           x{0.0, 0.0};
         constexpr double load = 0.5;
         for (size_t k = 0; k < 3000; ++k) { // 30 s: the move weight makes the loop slow
-            const double u = law.step(ColVec{1.0}, ColVec{x(0)})(0);
+            const double u = law.step(ColVec{1.0}, ColVec{x(0)});
             x = (kCartD.A * x) + (kCartD.B * ColVec{u + load});
         }
         CHECK(x(0) == doctest::Approx(1.0).epsilon(1e-6));

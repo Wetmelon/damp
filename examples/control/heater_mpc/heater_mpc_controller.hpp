@@ -67,7 +67,7 @@ inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimit
 template<typename Mpc>
 [[nodiscard]] inline float heater_period(Mpc& mpc, float setpoint_c, float temperature_c) {
     const auto ambient = static_cast<float>(kAmbient);
-    return mpc.step(setpoint_c - ambient, temperature_c - ambient)(0);
+    return mpc.step(setpoint_c - ambient, temperature_c - ambient);
 }
 
 /// The setpoint over the next kHorizon periods (°C), when the print job knows it ahead: entry k
@@ -83,7 +83,7 @@ template<typename Mpc>
     for (std::size_t k = 0; k < kHorizon; ++k) {
         r[k] = setpoint_c[k] - ambient;
     }
-    return mpc.step(r, temperature_c - ambient)(0);
+    return mpc.step(r, temperature_c - ambient);
 }
 
 } // namespace damp::examples_heater_mpc

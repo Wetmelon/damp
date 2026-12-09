@@ -49,6 +49,6 @@ static void write_force(float /*newtons*/) {
 void setup() {}
 
 void loop() {
-    write_force(law.step(ColVec{cart_target}, ColVec{read_cart_position(), read_pole_angle()})(0));
+    write_force(law.step(cart_target, ColVec{read_cart_position(), read_pole_angle()}));
     delay(static_cast<int>(Ts * 1000.0));
 }

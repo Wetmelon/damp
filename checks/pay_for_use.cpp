@@ -136,41 +136,41 @@ constexpr auto                         kLqgDistPoint = lqr_of(kNoise, InputDistu
 #define PFU_STATE(family, option, res)                                                           \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float x0, float x1) {      \
         static constinit Law<res, float>::Tunable law;                                                     \
-        return law.step(ColVec{x0, x1})(0);                                                       \
+        return law.step(ColVec{x0, x1});                                                       \
     }                                                                                             \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float x0, float x1) { \
         static constinit Law<res, float> law;                                           \
-        return law.step(ColVec{x0, x1})(0);                                                       \
+        return law.step(ColVec{x0, x1});                                                       \
     }
 
 #define PFU_TRACKING(family, option, res)                                                                 \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float x0, float x1) {      \
         static constinit Law<res, float>::Tunable law;                                                              \
-        return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
+        return law.step(ColVec{r}, ColVec{x0, x1});                                                     \
     }                                                                                                      \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float x0, float x1) { \
         static constinit Law<res, float> law;                                                    \
-        return law.step(ColVec{r}, ColVec{x0, x1})(0);                                                     \
+        return law.step(ColVec{r}, ColVec{x0, x1});                                                     \
     }
 
 #define PFU_OFFSET(family, option, res)                                                          \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float r, float y) {        \
         static constinit Law<res, float>::Tunable law;                                                     \
-        return law.step(ColVec{r}, ColVec{y})(0);                                                 \
+        return law.step(ColVec{r}, ColVec{y});                                                 \
     }                                                                                             \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float r, float y) {   \
         static constinit Law<res, float> law;                                           \
-        return law.step(ColVec{r}, ColVec{y})(0);                                                 \
+        return law.step(ColVec{r}, ColVec{y});                                                 \
     }
 
 #define PFU_FILTERED(family, option, res)                                               \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__tunable(float y) {        \
         static constinit Law<res, float>::Tunable law;                                            \
-        return law.step(ColVec{y})(0);                                                   \
+        return law.step(ColVec{y});                                                   \
     }                                                                                    \
     extern "C" [[gnu::flatten]] float pfu__##family##__##option##__law(float y) {   \
         static constinit Law<res, float> law;                                  \
-        return law.step(ColVec{y})(0);                                                   \
+        return law.step(ColVec{y});                                                   \
     }
 
 PFU_SISO(pid, bare, kPidBare)

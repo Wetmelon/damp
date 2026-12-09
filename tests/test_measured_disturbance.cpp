@@ -136,15 +136,15 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2>    xb{};
         const double w = 0.4;
         for (size_t k = 0; k < 400; ++k) {
-            x = lags_step(x, law.step(0.7, ColVec<1>{w}, x)(0), w);
-            xb = lags_step(xb, blind.step(0.7, xb)(0), w);
+            x = lags_step(x, law.step(0.7, ColVec<1>{w}, x), w);
+            xb = lags_step(xb, blind.step(0.7, xb), w);
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         const double u_t = (md.target.target_r(2, 0) * 0.7) + (md.target.target_d(2, 0) * w);
         // step's reading isn't kept: control() reads update()'s
         law.update(x);
-        CHECK(law.control(0.7, ColVec<1>{w})(0) == doctest::Approx(u_t).epsilon(1e-9)); // the steady input is the target's
-        CHECK(std::abs(xb(1) - 0.7) > 0.1);                                             // without it: the load's offset
+        CHECK(law.control(0.7, ColVec<1>{w}) == doctest::Approx(u_t).epsilon(1e-9)); // the steady input is the target's
+        CHECK(std::abs(xb(1) - 0.7) > 0.1);                                          // without it: the load's offset
     }
 
     TEST_CASE("the regulator holds every output at 0 under d: control(d) and step(d, x), and its feedforward form") {
@@ -157,8 +157,8 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2> x{};
         ColVec<2> xb{};
         for (size_t k = 0; k < 400; ++k) {
-            x = lags_step(x, law.step(ColVec{0.4}, x)(0), 0.4);
-            xb = lags_step(xb, blind.step(xb)(0), 0.4);
+            x = lags_step(x, law.step(ColVec{0.4}, x), 0.4);
+            xb = lags_step(xb, blind.step(xb), 0.4);
         }
         CHECK(std::abs(x(1)) < 1e-9);
         CHECK(std::abs(xb(1)) > 0.05);
@@ -170,7 +170,7 @@ TEST_SUITE("MeasuredDisturbance") {
         law.update(x);
         const ColVec<3> t = md.target.target_d * d;
         const ColVec<2> dev{x(0) - x_ref(0) - t(0), x(1) - x_ref(1) - t(1)};
-        CHECK(law.control(x_ref, u_ref, d)(0) == doctest::Approx(u_ref(0) + t(2) - (md.K * dev)(0)).epsilon(1e-12));
+        CHECK(law.control(x_ref, u_ref, d) == doctest::Approx(u_ref(0) + t(2) - (md.K * dev)(0)).epsilon(1e-12));
     }
 
     TEST_CASE("a regulator with more outputs than inputs lists the one it holds under d: TrackedOutputs with r = 0") {
@@ -212,8 +212,8 @@ TEST_SUITE("MeasuredDisturbance") {
             if (k == 300) {
                 xi_before = law.integral.xi(0);
             }
-            x = lags_step(x, law.step(r, ColVec<1>{w}, x)(0), w);
-            xb = lags_step(xb, blind.step(r, xb)(0), w);
+            x = lags_step(x, law.step(r, ColVec<1>{w}, x), w);
+            xb = lags_step(xb, blind.step(r, xb), w);
             if (k >= 300) {
                 peak = std::max(peak, std::abs(x(1) - r));
                 peak_blind = std::max(peak_blind, std::abs(xb(1) - r));
@@ -241,8 +241,8 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2>    xb{};
         const double w = 0.4;
         for (size_t k = 0; k < 600; ++k) {
-            x = lags_step(x, law.step(0.7, ColVec<1>{w}, x)(0), w);
-            xb = lags_step(xb, blind.step(0.7, xb)(0), w);
+            x = lags_step(x, law.step(0.7, ColVec<1>{w}, x), w);
+            xb = lags_step(xb, blind.step(0.7, xb), w);
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(Matrix<2, 1>(law.state_estimate() - x).norm() < 1e-9);
@@ -271,13 +271,13 @@ TEST_SUITE("MeasuredDisturbance") {
         const double w_unmeasured = 0.15;
         for (size_t k = 0; k < 800; ++k) {
             const double w = w_measured + w_unmeasured;
-            x = lags_step(x, law.step(0.7, ColVec<1>{w_measured}, x)(0), w);
-            xb = lags_step(xb, blind.step(0.7, xb)(0), w);
+            x = lags_step(x, law.step(0.7, ColVec<1>{w_measured}, x), w);
+            xb = lags_step(xb, blind.step(0.7, xb), w);
         }
         CHECK(x(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(law.disturbance_estimate()(0) == doctest::Approx(w_unmeasured).epsilon(1e-7));
         CHECK(blind.disturbance_estimate()(0) == doctest::Approx(w_measured + w_unmeasured).epsilon(1e-7));
-        CHECK(law.applied()(0) == doctest::Approx(blind.applied()(0)).epsilon(1e-7)); // the same steady input
+        CHECK(law.applied() == doctest::Approx(blind.applied()).epsilon(1e-7)); // the same steady input
     }
 
     TEST_CASE("an MPC with a KalmanNoise and a measured d, refused before, settles where the measured-state MPC does") {
@@ -297,19 +297,19 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2> xm{};
         for (size_t k = 0; k < 400; ++k) {
             const double w = (k < 100) ? 0.0 : 0.4;
-            xf = lags_step(xf, filtered.step(0.7, ColVec<1>{w}, xf)(0), w);
-            xm = lags_step(xm, measured.step(0.7, ColVec<1>{w}, xm)(0), w);
+            xf = lags_step(xf, filtered.step(0.7, ColVec<1>{w}, xf), w);
+            xm = lags_step(xm, measured.step(0.7, ColVec<1>{w}, xm), w);
         }
         CHECK(xf(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(Matrix<2, 1>(xf - xm).norm() < 1e-9);
-        CHECK(filtered.applied()(0) == doctest::Approx(measured.applied()(0)).epsilon(1e-9));
+        CHECK(filtered.applied() == doctest::Approx(measured.applied()).epsilon(1e-9));
         CHECK(std::abs(filtered.disturbance_estimate()(0)) < 1e-9); // every load measured: nothing left to estimate
 
         //! With a part it does not measure, d̂ takes that part.
         MPC       partial{of};
         ColVec<2> xp{};
         for (size_t k = 0; k < 600; ++k) {
-            xp = lags_step(xp, partial.step(0.7, ColVec{0.4}, xp)(0), 0.55);
+            xp = lags_step(xp, partial.step(0.7, ColVec{0.4}, xp), 0.55);
         }
         CHECK(xp(1) == doctest::Approx(0.7).epsilon(1e-9));
         CHECK(partial.disturbance_estimate()(0) == doctest::Approx(0.15).epsilon(1e-7));
@@ -336,8 +336,8 @@ TEST_SUITE("MeasuredDisturbance") {
             const ColVec<2> x_ref{0.05 * std::sin(0.2 * static_cast<double>(k)), 0.0};
             const ColVec    u_ref{0.02};
             lqr.update(x);
-            const double u_lqr = lqr.control(r, x_ref, u_ref, d)(0);
-            const double u_mpc = mpc.step(r, x_ref, u_ref, d, x)(0);
+            const double u_lqr = lqr.control(r, x_ref, u_ref, d);
+            const double u_mpc = mpc.step(r, x_ref, u_ref, d, x);
             CHECK(u_mpc == doctest::Approx(u_lqr).epsilon(1e-6));
             x = (di.A * x) + (di.B * ColVec<1>{u_mpc + d(0)});
         }
@@ -355,10 +355,10 @@ TEST_SUITE("MeasuredDisturbance") {
         for (size_t k = 0; k < 30; ++k) {
             const double    r = (k < 10) ? 0.0 : 0.5;
             const ColVec<1> d{0.3 * std::sin(0.3 * static_cast<double>(k))};
-            const double    u = law.step(r, d, x)(0);
+            const double    u = law.step(r, d, x);
             split.predict();
             split.update(x);
-            CHECK(split.control(r, d)(0) == doctest::Approx(u).epsilon(1e-12));
+            CHECK(split.control(r, d) == doctest::Approx(u).epsilon(1e-12));
             //! By hand: predict with the input and the d the plant held, update, then the law about the target under d.
             obs.predict(ColVec<2>{u_prev, d_prev});
             obs.update(x);
@@ -385,14 +385,14 @@ TEST_SUITE("MeasuredDisturbance") {
             const ColVec<1> d{0.2 + (0.01 * static_cast<double>(k))};
             const ColVec<2> x_ref{0.0, 0.01 * static_cast<double>(k)};
             const ColVec    u_ref{0.01};
-            const double    u = a.step(0.6, x_ref, u_ref, d, z)(0);
+            const double    u = a.step(0.6, x_ref, u_ref, d, z);
             b.predict();
             b.update(z);
-            CHECK(b.control(0.6, x_ref, u_ref, d)(0) == doctest::Approx(u).epsilon(1e-12));
-            const double v = c.step(0.6, d, z)(0);
+            CHECK(b.control(0.6, x_ref, u_ref, d) == doctest::Approx(u).epsilon(1e-12));
+            const double v = c.step(0.6, d, z);
             e.predict();
             e.update(z);
-            CHECK(e.control(0.6, d)(0) == doctest::Approx(v).epsilon(1e-12));
+            CHECK(e.control(0.6, d) == doctest::Approx(v).epsilon(1e-12));
             z = lags_step(z, u, d(0) + 0.05);
         }
     }
@@ -439,7 +439,7 @@ TEST_SUITE("MeasuredDisturbance") {
         LQR        law{lqr};
         ColVec<4>  s{};
         for (size_t k = 0; k < 600; ++k) {
-            const double u = law.step(0.7, ColVec{0.3}, ColVec<2>{s(0), s(1)})(0);
+            const double u = law.step(0.7, ColVec{0.3}, ColVec<2>{s(0), s(1)});
             ColVec<4>    load{};
             load(0) = d.B(0, 0) * 0.3;
             load(1) = d.B(1, 0) * 0.3;
@@ -496,10 +496,10 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2, float>              x{};
         for (size_t k = 0; k < 50; ++k) {
             const ColVec d{0.3f};
-            const float  u = a.step(0.5f, d, x)(0);
-            CHECK(static_cast<double>(u) == doctest::Approx(static_cast<double>(b.step(0.5f, d, x)(0))).epsilon(1e-5));
-            CHECK(static_cast<double>(c.step(d, x)(0)) == doctest::Approx(static_cast<double>(e.step(d, x)(0))).epsilon(1e-5));
-            CHECK(static_cast<double>(f.step(0.5f, d, x)(0)) == doctest::Approx(static_cast<double>(g.step(0.5f, d, x)(0))).epsilon(1e-4));
+            const float  u = a.step(0.5f, d, x);
+            CHECK(static_cast<double>(u) == doctest::Approx(static_cast<double>(b.step(0.5f, d, x))).epsilon(1e-5));
+            CHECK(static_cast<double>(c.step(d, x)) == doctest::Approx(static_cast<double>(e.step(d, x))).epsilon(1e-5));
+            CHECK(static_cast<double>(f.step(0.5f, d, x)) == doctest::Approx(static_cast<double>(g.step(0.5f, d, x))).epsilon(1e-4));
             const ColVec<2> next = lags_step(ColVec<2>{static_cast<double>(x(0)), static_cast<double>(x(1))}, static_cast<double>(u), 0.4);
             x = ColVec<2, float>{static_cast<float>(next(0)), static_cast<float>(next(1))};
         }
@@ -576,15 +576,15 @@ TEST_SUITE("MeasuredDisturbance") {
         ColVec<2>               x{};
         ColVec<2>               xm{};
         for (size_t k = 0; k < 400; ++k) {
-            x = lags_step(x, law.step(r, ColVec<1>{w}, x)(0), w);
-            xm = lags_step(xm, ctl.step(r, ColVec<1>{w}, xm)(0), w);
+            x = lags_step(x, law.step(r, ColVec<1>{w}, x), w);
+            xm = lags_step(xm, ctl.step(r, ColVec<1>{w}, xm), w);
         }
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
         CHECK(Matrix<2, 1>(xm - p.x).norm() < 1e-9);
         // step's reading isn't kept: control() reads update()'s
         law.update(x);
-        CHECK(law.control(r, ColVec<1>{w})(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
-        CHECK(ctl.applied()(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(law.control(r, ColVec<1>{w}) == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(ctl.applied() == doctest::Approx(p.u(0)).epsilon(1e-9));
     }
 
     TEST_CASE("with a disturbance model, steady_state_target is under [d̂; d], the target of the LQG and the MPC") {
@@ -609,11 +609,11 @@ TEST_SUITE("MeasuredDisturbance") {
         LQG                     law{of};
         ColVec<2>               x{};
         for (size_t k = 0; k < 800; ++k) {
-            x = lags_step(x, law.step(0.7, ColVec{0.4}, x)(0), 0.55);
+            x = lags_step(x, law.step(0.7, ColVec{0.4}, x), 0.55);
         }
         const auto p = target.equilibrium(ColVec{0.7}, ColVec<2>{law.disturbance_estimate()(0), 0.4});
         CHECK(Matrix<2, 1>(x - p.x).norm() < 1e-9);
-        CHECK(law.applied()(0) == doctest::Approx(p.u(0)).epsilon(1e-9));
+        CHECK(law.applied() == doctest::Approx(p.u(0)).epsilon(1e-9));
     }
 
     TEST_CASE("steady_state_target with an InputDelay: the laws' target on the delayed model, d on the plant, not the delay states") {

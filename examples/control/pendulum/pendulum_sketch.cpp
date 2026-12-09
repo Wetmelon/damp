@@ -57,6 +57,6 @@ void setup() {
 }
 
 void loop() {
-    write_torque(law.step(read_state())(0));
+    write_torque(law.step(read_state()));
     delay(static_cast<int>(kTs * 1000.0));
 }

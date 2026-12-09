@@ -25,7 +25,7 @@ Everything is per second, as the plant is, and the design integrates it exactly 
 
 **The limit.** `InputLimits` is an option of the design, so the law clamps its power to $`0 \le P \le P_{\max}`$ and its filter runs on the clamped power; without that the filter would believe in heat that never went in and the estimate of $`w`$ would wind up during the heat-up. There is no clamp or `back_calculate` around the tick.
 
-Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)(0)`.
+Tick in code: `heater_period(law, setpoint, temperature)`, the same function in the sketch and the SIL. It is the °C boundary: the law works in degrees above the assumed ambient, so it returns `law.step(setpoint - kAmbient, temperature - kAmbient)`.
 
 The control period is the dead time, 5 s, so one delay state holds it. A longer dead time means more delay states, `InputDelay<N>{θ}`, or sampling slower, which a 30 s thermal plant tolerates (six samples per time constant) and which keeps the model small; a dead time of many samples on a single loop is a job for `SmithPredictor`. θ can be any value up to `N * kTs`, a value fitted at commissioning, say; the law's type is the same for all of them.
 
