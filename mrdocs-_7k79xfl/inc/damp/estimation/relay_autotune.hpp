@@ -1,0 +1,695 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file relay_autotune.hpp
+ * @brief Åström-Hägglund relay-feedback autotuner.
+ *
+ * Drives a plant with a hysteresis-relay element to induce a sustained limit
+ * cycle, then estimates the ultimate gain Kᵤ and ultimate period Tᵤ from the
+ * limit-cycle amplitude and period. The (Kᵤ, Tᵤ) pair is a design::Ultimate, the model
+ * design::pid tunes with LoopShape (the phase-margin design at that point) or, with the
+ * static gain Kₛ, with AMIGO.
+ *
+ * Relay law (with hysteresis ε around the setpoint r):
+ *
+ *     u[k]= u_bias + d   if (y[k]− r) < −ε
+ *     u[k]= u_bias − d   if (y[k]− r) > +ε
+ *     u[k]= u[k−1]      otherwise   (hysteresis hold)
+ *
+ * Once the limit cycle settles (full-period durations — consecutive half-period
+ * pairs, so an asymmetric relay's unequal halves still converge — within
+ * LimitCycle::period_tolerance of one another):
+ *
+ *     Tᵤ = 2 · mean(half_period)
+ *     Kᵤ = 4d / (π · √(a² − ε²))             (Åström-Hägglund, 1984)
+ *
+ * where `a` is half the peak-to-peak excursion of y about the setpoint. With
+ * ε = 0 the expression reduces to Kᵤ = 4d / (π · a).
+ *
+ * Example: a relay test on a plant, then the phase-margin PID at the point it found.
+ * @code
+ * #include "damp/backend.hpp"
+ * #include "damp/estimation/relay_autotune.hpp"
+ * #include "damp/design/pid_design.hpp"
+ *
+ * using namespace damp;
+ *
+ * constexpr float Ts = 0.02f;
+ *
+ * constexpr auto test = design::relay_test({.amplitude = 1.0f, .hysteresis = 0.05f}, Ts,
+ *                                          design::LimitCycle<float>{.warmup = 2, .measure = 6, .period_tolerance = 0.05f},
+ *                                          design::Timeout<float>{.seconds = 30.0f});
+ * static constinit RelayAutotuner<float> tuner{test}; // a failed design does not compile
+ *
+ * // In the control loop, replace the controller with the tuner:
+ * RelayAutotuneOutput<float> out = tuner.step(y);
+ * float u = out.u;
+ *
+ * if (out.status == RelayAutotuneStatus::Done) {
+ *     // The ultimate point moved onto the unit circle at −180° + 45°: a PID, Ti = 4 Td.
+ *     const auto res = design::pid(design::Ultimate{.Ku = out.Ku, .Tu = out.Tu}, Ts, design::LoopShape{.phase_margin = 45.0f});
+ *     if (res && pid.set_gains(res.gains)) { } // pid: the loop's PIDController<float>, which resumes normal control
+ *     // With a biased relay's static gain: design::Ultimate{.Ku = out.Ku, .Tu = out.Tu, .K = out.Ks}, design::AMIGO{}
+ * }
+ * @endcode
+ *
+ * The relay test produces a single Nyquist point at the ultimate frequency, so
+ * any tuning rule downstream is operating on limited information. Kᵤ from a
+ * symmetric-relay limit cycle relies on the relay's first-harmonic describing
+ * function `N(a) = 4d/(πa)` and is typically accurate to ~15–25% on low-order
+ * plants (higher harmonics not fully filtered); Tᵤ is accurate to a few percent
+ * (just a zero-crossing measurement). Set RelayTestSpec::amplitude_neg
+ * different from @c amplitude (positive) for an asymmetric/biased relay that
+ * also estimates static gain Kₛ, which design::AMIGO needs: `Ultimate{.Ku, .Tu, .K = out.Ks}`.
+ *
+ * @see "Automatic tuning of simple regulators with specifications on phase and
+ *      amplitude margins" (Åström & Hägglund, 1984), Automatica 20(5).
+ *      https://doi.org/10.1016/0005-1098(84)90014-1
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), Chapter 8.
+ * @see "Tuning PI Controllers for Integrator/Dead Time Processes"
+ *      (Tyreus & Luyben, 1992), Ind. Eng. Chem. Res. 31(11).
+ *      https://doi.org/10.1021/ie00011a019
+ * @see pid_design.hpp: design::pid on a design::Ultimate (Kᵤ, Tᵤ, and Kₛ for AMIGO).
+ *
+ * @note The relay autotuner is a closed-loop *experiment driver*, not a
+ *       tracking controller, and intentionally does not satisfy
+ *       SISOController. Its `step(T y)` returns a struct
+ *       `{u, status, Ku, Tu}` and runs a lifecycle state machine, so it
+ *       cannot drop into `Cascade<Outer, Inner>` -- it temporarily
+ *       *replaces* the controller for the duration of the experiment.
+ */
+
+
+#include "damp/backend.hpp"
+#include "damp/design/detail/siso_input_limits.hpp"
+#include "damp/design/options.hpp"
+#include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix_traits.hpp"
+#include "damp/systems/operating_point.hpp" // IWYU pragma: export
+#include "damp/toolbox/bounds.hpp"
+
+namespace damp {
+
+namespace design {
+
+/**
+ * @struct RelayTestSpec
+ * @brief The relay of a relay-feedback test: design::relay_test's input
+ *
+ * Symmetric (default): u = u_bias ± amplitude. Asymmetric / biased: the positive half uses
+ * @ref amplitude and the negative half @ref amplitude_neg (> 0), a nonzero mean command from which
+ * the static gain Kₛ ≈ ȳ / ū (deviations about the operating point) is estimated for AMIGO.
+ * Hysteresis ε around the setpoint rejects measurement noise: the relay flips only when
+ * |y − setpoint| exceeds ε.
+ *
+ * @tparam T Scalar type (deduced from amplitude when the type is named)
+ */
+template<typename T = double>
+struct RelayTestSpec {
+    T                        amplitude{};         ///< The relay's positive half-amplitude d⁺ [units of u], finite and > 0
+    damp::type_identity_t<T> hysteresis{T{0}};    ///< The hysteresis ε around the setpoint [units of y], finite and ≥ 0; default 0
+    damp::type_identity_t<T> amplitude_neg{T{0}}; ///< The negative half-amplitude d⁻ [units of u], finite and ≥ 0; 0, the default, is d⁺: a symmetric relay
+
+    /** @brief d⁺. */
+    [[nodiscard]] constexpr T d_pos() const { return amplitude; }
+    /** @brief d⁻: amplitude_neg, or amplitude for a symmetric relay. */
+    [[nodiscard]] constexpr T d_neg() const { return (amplitude_neg > T{0}) ? amplitude_neg : amplitude; }
+    /** @brief The two halves differ: the test estimates a static gain. */
+    [[nodiscard]] constexpr bool asymmetric() const { return amplitude_neg > T{0} && amplitude_neg != amplitude; }
+
+    /** @brief The same spec in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr RelayTestSpec<U> as() const {
+        return RelayTestSpec<U>{static_cast<U>(amplitude), static_cast<U>(hysteresis), static_cast<U>(amplitude_neg)};
+    }
+};
+
+/**
+ * @struct LimitCycle
+ * @brief The limit cycle a relay test measures: the half-periods it discards and averages, and
+ *        the spread at which it counts as settled.
+ *
+ * The test discards the first half-periods as transient, then averages the half-periods it
+ * measures for Tᵤ, rounded up to an even count so that an asymmetric relay's unequal halves pair.
+ * The cycle counts as settled when the spread of the full periods, (max − min)/mean, is at most the
+ * tolerance. Left out: 2, 6 and 0.05. The design refuses fewer than two measured half-periods, or
+ * a tolerance that is not finite and positive, with DesignStatus::invalid_parameter.
+ */
+template<typename T = double>
+struct LimitCycle {
+    using option_kind = kind::LimitCycle;          ///< Its kind of design option
+    size_t warmup{2};                              ///< The half-periods discarded as transient; default 2
+    size_t measure{6};                             ///< The half-periods averaged for Tᵤ, ≥ 2, rounded up to an even count; default 6
+    T      period_tolerance{static_cast<T>(0.05)}; ///< The full periods' spread (max − min)/mean at which the cycle counts as settled, > 0; default 0.05
+};
+
+/**
+ * @struct Timeout
+ * @brief How long an experiment may run before it fails.
+ *
+ * Past it the experiment fails (RelayAutotuneStatus::Failed). Left out, 30 s. The design refuses
+ * one that is not finite and positive with DesignStatus::invalid_parameter.
+ */
+template<typename T = double>
+struct Timeout {
+    using option_kind = kind::Timeout; ///< Its kind of design option
+    T seconds{T{30}};                  ///< The time the experiment may run before it fails [s]; default 30
+};
+
+/**
+ * @brief The limits a relay test takes at run time: the box its command is clamped into
+ *
+ * `auto l = tuner.limits(); l.input = …; tuner.set_limits(l);`. A design's result holds the box its
+ * runtime starts with in the same struct (RelayTestResult::limits).
+ */
+template<typename T = double>
+struct RelayLimits {
+    Bounds<1, T> input{}; ///< The command's box (InputLimits; unbounded by default), which holds both relay levels
+
+    /** @brief The limits in another scalar (an unbounded end stays one). */
+    template<typename U>
+    [[nodiscard]] constexpr RelayLimits<U> as() const {
+        return {input.template as<U>()};
+    }
+};
+
+/**
+ * @brief A relay test's design: the relay, the experiment around it, and whether and why it failed
+ */
+template<typename T = double>
+struct [[nodiscard]] RelayTestResult {
+    RelayTestSpec<T>           relay{};                                 ///< The relay: d⁺, ε and d⁻
+    OperatingPoint<0, 1, 1, T> operating_point{};                       ///< The point: the bias u_bias in .u and the setpoint r in .y
+    LimitCycle<T>              cycle{};                                 ///< The half-periods discarded and measured, and the spread
+    T                          timeout{T{30}};                          ///< The time the experiment may run before it fails [s]
+    RelayLimits<T>             limits{};                                ///< The command's box (InputLimits; unbounded without one)
+    T                          Ts{0};                                   ///< The period the experiment ticks at [s]
+    bool                       success{false};                          ///< status == DesignStatus::ok
+    DesignStatus               status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr RelayTestResult<U> as() const {
+        return RelayTestResult<U>{
+            relay.template as<U>(),
+            operating_point.template as<U>(),
+            LimitCycle<U>{cycle.warmup, cycle.measure, static_cast<U>(cycle.period_tolerance)},
+            static_cast<U>(timeout),
+            limits.template as<U>(),
+            static_cast<U>(Ts),
+            success,
+            status,
+        };
+    }
+};
+
+} // namespace design
+
+namespace detail {
+
+/** @brief Whether both relay levels u_bias + d⁺ and u_bias − d⁻ lie in `box`: a clipped level is not the d that Kᵤ = 4d/(πa) uses. */
+template<typename T>
+[[nodiscard]] constexpr bool relay_levels_fit(const design::RelayTestSpec<T>& relay, T bias, const Bounds<1, T>& box) {
+    return box.valid() && box.lower(0) <= bias - relay.d_neg() && bias + relay.d_pos() <= box.upper(0);
+}
+
+} // namespace detail
+
+namespace design {
+
+/** @brief The relay's levels under the designs' own detail: design::relay_test checks them against its box as the autotuner's set_limits does. */
+namespace detail {
+
+using ::damp::detail::relay_levels_fit;
+
+/** @brief The options design::relay_test takes: the command's box, the operating point, the limit cycle it measures and the timeout. */
+using relay_test_options = option_set<kind::InputLimits, kind::OperatingPoint, kind::LimitCycle, kind::Timeout>;
+
+/**
+ * @brief A relay test's point in its scalar @p T, from its options: the bias in .u and the setpoint in .y, each 0 when left out
+ *
+ * A point with an .x, or with more than one entry in .u or .y, does not compile: the loop a relay
+ * test drives has one input and one output, and no state the test knows.
+ */
+template<typename T, typename... Opts>
+[[nodiscard]] constexpr OperatingPoint<0, 1, 1, T> relay_point_of(const Opts&... opts) {
+    using Point = option_t<kind::OperatingPoint, OperatingPoint<>, Opts...>;
+    constexpr bool kLoop = Point::states == 0 && Point::inputs <= 1 && Point::outputs <= 1;
+    static_assert(
+        kLoop,
+        "A relay test's point is its loop's: the bias in .u and the setpoint in .y, one entry each, OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}, the state not given."
+    );
+    OperatingPoint<0, 1, 1, T> out{};
+    if constexpr (kLoop) {
+        const Point point = option<kind::OperatingPoint>(OperatingPoint<>{}, opts...);
+        if constexpr (Point::inputs == 1) {
+            out.u[0] = static_cast<T>(point.u[0]);
+        }
+        if constexpr (Point::outputs == 1) {
+            out.y[0] = static_cast<T>(point.y[0]);
+        }
+    }
+    return out;
+}
+
+} // namespace detail
+
+/**
+ * @brief A relay-feedback test: the relay, its operating point, the limit cycle it measures and
+ *        the command's box, checked.
+ *
+ * Åström and Hägglund's relay-feedback experiment, which finds a plant's ultimate point. A
+ * hysteresis relay drives the plant into a sustained limit cycle, and the test estimates the
+ * ultimate gain Kᵤ and period Tᵤ from its amplitude and period. The (Kᵤ, Tᵤ) pair is a
+ * design::Ultimate, the model design::pid tunes with LoopShape (the phase-margin design at that
+ * point) or, with the static gain Kₛ, with AMIGO. The design checks the experiment, and a
+ * RelayAutotuner built from the result runs it in place of the loop's controller. An option of
+ * another kind does not compile.
+ *
+ * The relay is symmetric by default, u = u_bias ± d. An asymmetric or biased one, d⁻ other than
+ * d⁺, has a nonzero mean command, from which the test also estimates the static gain Kₛ that AMIGO
+ * needs. The hysteresis ε around the setpoint rejects measurement noise: the relay flips only when
+ * |y − r| exceeds it.
+ *
+ * @code
+ * constexpr double kTs = 0.02;
+ * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+ * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
+ * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
+ * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
+ * @endcode
+ *
+ * @param spec The relay: its levels d⁺ and d⁻ and its hysteresis ε.
+ * @param Ts The period the experiment ticks at [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref RelayTestResult with the relay, the operating point, the limit cycle,
+ *         the timeout, the command's box and Ts.
+ *
+ * @par Options
+ * - `InputLimits`: the relay's command is clamped into them, and both relay levels, u_bias + d⁺
+ *   and u_bias − d⁻, must lie inside: a clipped level is not the d that Kᵤ = 4d/(πa) uses. The
+ *   autotuner's set_limits moves them at run time (RelayLimits::input).
+ * - `OperatingPoint`: the loop's point, the bias u_bias the two relay levels sit about in .u and
+ *   the setpoint r the relay switches about in .y, each 0 when left out, and no state, `.x = {}`.
+ *   The relay switches to u_bias + d⁺ below the setpoint and to u_bias − d⁻ above it. A point with
+ *   an .x, or with more than one entry in .u or .y, does not compile.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a relay, operating point, limit cycle or timeout out of its domain, or
+ *   an InputLimits that is not a box or clips a relay level.
+ *
+ * @par Algorithm
+ * The relay law, with hysteresis ε around the setpoint r, is u = u_bias + d⁺ while y − r < −ε,
+ * u_bias − d⁻ while y − r > ε, and the last level in between. Once the limit cycle settles,
+ * Tᵤ = 2·mean(half-period) and Kᵤ = 4d/(π·√(a² − ε²)), a being half the peak-to-peak excursion of
+ * y about the setpoint: 4d/(πa) at ε = 0. Kᵤ relies on the relay's first-harmonic describing
+ * function N(a) = 4d/(πa) and is typically accurate to 15–25% on low-order plants, whose higher
+ * harmonics are not fully filtered. Tᵤ, a zero-crossing measurement, is accurate to a few percent.
+ * The relay test gives a single Nyquist point, so any tuning rule downstream works on limited
+ * information.
+ *
+ * @see "Automatic tuning of simple regulators with specifications on phase and
+ *      amplitude margins" (Åström & Hägglund, 1984), Automatica 20(5).
+ *      https://doi.org/10.1016/0005-1098(84)90014-1
+ * @see "Advanced PID Control" (Åström & Hägglund, 2006), Chapter 8.
+ * @see "Tuning PI Controllers for Integrator/Dead Time Processes"
+ *      (Tyreus & Luyben, 1992), Ind. Eng. Chem. Res. 31(11).
+ *      https://doi.org/10.1021/ie00011a019
+ */
+template<typename T, typename... Opts>
+    requires damp::floating_point<T>
+[[nodiscard]] constexpr RelayTestResult<T> relay_test(const RelayTestSpec<T>& spec, T Ts, const Opts&... opts) {
+    detail::check_siso_options<detail::relay_test_options, Opts...>();
+    using Result = RelayTestResult<T>;
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    const auto         cycle = detail::option<kind::LimitCycle>(LimitCycle<T>{}, opts...);
+    const T            timeout = static_cast<T>(detail::option<kind::Timeout>(Timeout<T>{}, opts...).seconds);
+    const Bounds<1, T> box = detail::siso_input_limits_of<T>(opts...);
+    Result             out{
+        .relay = spec,
+        .operating_point = detail::relay_point_of<T>(opts...),
+        .cycle = {cycle.warmup, cycle.measure, static_cast<T>(cycle.period_tolerance)},
+        .timeout = timeout,
+        .limits = {box},
+        .Ts = Ts,
+    };
+    const bool relay_ok = damp::finite_positive(spec.amplitude) && damp::finite_non_negative(spec.amplitude_neg) && damp::finite_non_negative(spec.hysteresis);
+    const bool point_ok = damp::isfinite(out.operating_point.y[0]) && damp::isfinite(out.operating_point.u[0]);
+    const bool cycle_ok = out.cycle.measure >= size_t{2} && damp::finite_positive(out.cycle.period_tolerance) && damp::finite_positive(timeout);
+    if (!relay_ok || !point_ok || !cycle_ok || !detail::relay_levels_fit(spec, out.operating_point.u[0], box)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+} // namespace design
+
+/**
+ * @brief Lifecycle state of a RelayAutotuner.
+ */
+enum class RelayAutotuneStatus : uint8_t {
+    Idle,      ///< Constructed, no samples processed yet
+    Warmup,    ///< Discarding initial half-periods (transient)
+    Measuring, ///< Collecting half-periods, checking convergence
+    Done,      ///< Limit cycle settled; Kᵤ and Tᵤ are valid
+    Failed,    ///< Invalid config, timeout, or amplitude ≤ hysteresis
+};
+
+/**
+ * @brief Per-tick output of RelayAutotuner::step.
+ *
+ * `u` is the relay command for the current sample; apply it to the plant
+ * exactly as you would a controller output. `Ku` / `Tu` are populated only
+ * once `status == Done`.
+ */
+template<typename T = float>
+struct RelayAutotuneOutput {
+    T                   u{T{0}};                           ///< Relay command
+    RelayAutotuneStatus status{RelayAutotuneStatus::Idle}; ///< Lifecycle state
+    T                   Ku{T{0}};                          ///< Ultimate gain (Done only)
+    T                   Tu{T{0}};                          ///< Ultimate period in seconds (Done only)
+    T                   Ks{T{0}};                          ///< Static gain (Done; meaningful if asymmetric)
+};
+
+/**
+ * @brief Runtime relay-feedback autotuner.
+ *
+ * Replaces the closed-loop controller for the duration of the experiment.
+ * Each `step(y)` applies the hysteresis-relay law, tracks limit-cycle period
+ * and amplitude, and reports `(Ku, Tu)` when the period stabilizes.
+ *
+ * Allocation-free; suitable for ISR / RTOS use. Pair with the tuning rules in
+ * @ref pid_design.hpp once `status == Done`.
+ */
+template<typename T = float>
+class RelayAutotuner {
+public:
+    constexpr RelayAutotuner() = default;
+
+    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr RelayAutotuner(const design::RelayTestResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : RelayAutotuner(result.template as<T>()) {}
+
+    /**
+     * @brief Construct from a validated design payload, which carries the sample time.
+     *
+     * @param design design::relay_test's result.
+     */
+    constexpr RelayAutotuner(const design::RelayTestResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : relay_(design.relay),
+          setpoint_(design.operating_point.y[0]),
+          bias_(design.operating_point.u[0]),
+          cycle_(design.cycle),
+          timeout_(design.timeout),
+          limits_(design.limits),
+          Ts_(design.Ts),
+          valid_design_(design.success && damp::finite_positive(design.Ts)),
+          status_(valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed) {
+        if (!design.success && damp::is_constant_evaluated()) {
+            detail::refuse_failed_design(design.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
+        }
+    }
+
+    /**
+     * @brief Reset to the Idle state, discarding all collected data.
+     */
+    constexpr void reset() {
+        status_ = valid_design_ ? RelayAutotuneStatus::Idle : RelayAutotuneStatus::Failed;
+        elapsed_ = T{0};
+        time_since_last_crossing_ = T{0};
+        relay_sign_ = T{1};
+        warmup_count_ = 0;
+        measure_count_ = 0;
+        period_sum_ = T{0};
+        period_min_ = damp::numeric_limits<T>::max();
+        period_max_ = T{0};
+        previous_half_ = T{0};
+        peak_pos_ = -damp::numeric_limits<T>::max();
+        peak_neg_ = damp::numeric_limits<T>::max();
+        cycle_peak_pos_ = -damp::numeric_limits<T>::max();
+        cycle_peak_neg_ = damp::numeric_limits<T>::max();
+        sum_u_ = T{0};
+        sum_y_ = T{0};
+        n_avg_ = 0;
+        Ku_ = T{0};
+        Tu_ = T{0};
+        Ks_ = T{0};
+    }
+
+    /**
+     * @brief Advance the experiment by one sample.
+     *
+     * @param y Plant output for this sample.
+     * @return Relay command and current status; Kᵤ/Tᵤ valid when Done.
+     */
+    [[nodiscard]] constexpr RelayAutotuneOutput<T> step(T y) {
+        if (status_ == RelayAutotuneStatus::Failed) {
+            return RelayAutotuneOutput<T>{saturate(bias_), status_, Ku_, Tu_};
+        }
+
+        const T err = y - setpoint_;
+
+        if (status_ == RelayAutotuneStatus::Idle) {
+            status_ = (cycle_.warmup > 0) ? RelayAutotuneStatus::Warmup
+                                          : RelayAutotuneStatus::Measuring;
+            // Kick the plant toward the setpoint on the first sample.
+            relay_sign_ = (err >= T{0}) ? T{-1} : T{1};
+            cycle_peak_pos_ = y;
+            cycle_peak_neg_ = y;
+        }
+
+        if (y > cycle_peak_pos_) {
+            cycle_peak_pos_ = y;
+        }
+        if (y < cycle_peak_neg_) {
+            cycle_peak_neg_ = y;
+        }
+
+        // Hysteresis-relay decision: flip only when |err| exceeds ε.
+        T desired_sign = relay_sign_;
+        if (err > relay_.hysteresis) {
+            desired_sign = T{-1};
+        } else if (err < -relay_.hysteresis) {
+            desired_sign = T{1};
+        }
+
+        const bool switched = (desired_sign != relay_sign_);
+        relay_sign_ = desired_sign;
+
+        if (switched && status_ != RelayAutotuneStatus::Done) {
+            on_half_period_complete(time_since_last_crossing_, y);
+            time_since_last_crossing_ = T{0};
+        }
+
+        time_since_last_crossing_ += Ts_;
+        elapsed_ += Ts_;
+
+        if (status_ != RelayAutotuneStatus::Done && elapsed_ > timeout_) {
+            status_ = RelayAutotuneStatus::Failed;
+        }
+
+        const T u = saturate(bias_ + relay_half_amplitude());
+        if (status_ == RelayAutotuneStatus::Measuring) {
+            sum_u_ += (u - bias_);
+            sum_y_ += (y - setpoint_);
+            ++n_avg_;
+        }
+
+        return RelayAutotuneOutput<T>{
+            u,
+            status_,
+            Ku_,
+            Tu_,
+            Ks_,
+        };
+    }
+
+    /** @brief The command's box. */
+    [[nodiscard]] constexpr design::RelayLimits<T> limits() const { return limits_; }
+
+    /**
+     * @brief Move the command's box, from the next step
+     * @return false, nothing changed, for a box that is not one or that clips a relay level (the
+     *         level is the d that Kᵤ = 4d/(πa) uses)
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::RelayLimits<T>& lim) {
+        if (!detail::relay_levels_fit(relay_, bias_, lim.input)) {
+            return false;
+        }
+        limits_ = lim;
+        return true;
+    }
+
+    [[nodiscard]] constexpr RelayAutotuneStatus status() const { return status_; }
+    [[nodiscard]] constexpr T                   Ku() const { return Ku_; }
+    [[nodiscard]] constexpr T                   Tu() const { return Tu_; }
+    [[nodiscard]] constexpr T                   Ks() const { return Ks_; }
+
+private:
+    constexpr T saturate(T u) const { return limits_.input.saturate(u); }
+
+    /** @brief Signed half-amplitude for the current relay_sign_ (+ → d⁺, − → −d⁻). */
+    [[nodiscard]] constexpr T relay_half_amplitude() const {
+        if (relay_sign_ >= T{0}) {
+            return relay_.d_pos();
+        }
+        return -relay_.d_neg();
+    }
+
+    /** @brief Effective d for describing-function Ku (geometric mean of half-amplitudes). */
+    [[nodiscard]] constexpr T effective_d() const {
+        return damp::sqrt(relay_.d_pos() * relay_.d_neg());
+    }
+
+    constexpr void on_half_period_complete(T half_period, T y) {
+        if (status_ == RelayAutotuneStatus::Warmup) {
+            ++warmup_count_;
+            if (warmup_count_ >= cycle_.warmup) {
+                begin_measuring(y);
+            } else {
+                // Continue warmup; reset per-half-period peaks for the next swing.
+                cycle_peak_pos_ = y;
+                cycle_peak_neg_ = y;
+            }
+            return;
+        }
+
+        if (status_ == RelayAutotuneStatus::Measuring) {
+            if (cycle_peak_pos_ > peak_pos_) {
+                peak_pos_ = cycle_peak_pos_;
+            }
+            if (cycle_peak_neg_ < peak_neg_) {
+                peak_neg_ = cycle_peak_neg_;
+            }
+
+            period_sum_ += half_period;
+            ++measure_count_;
+            // Spread is judged on full periods (half-period pairs): an asymmetric
+            // relay's positive and negative halves differ by design.
+            if (measure_count_ % 2 == 0) {
+                const T full_period = previous_half_ + half_period;
+                if (full_period < period_min_) {
+                    period_min_ = full_period;
+                }
+                if (full_period > period_max_) {
+                    period_max_ = full_period;
+                }
+            }
+            previous_half_ = half_period;
+
+            cycle_peak_pos_ = y;
+            cycle_peak_neg_ = y;
+
+            if (measure_count_ >= cycle_.measure && measure_count_ % 2 == 0) {
+                const T mean_half = period_sum_ / static_cast<T>(measure_count_);
+                const T spread = (period_max_ - period_min_) / (T{2} * mean_half);
+                if (spread <= cycle_.period_tolerance) {
+                    finalize(mean_half);
+                } else {
+                    // Window did not settle; restart accumulation. The
+                    // max_duration safety net catches stuck experiments.
+                    begin_measuring(y);
+                }
+            }
+        }
+    }
+
+    constexpr void begin_measuring(T y) {
+        status_ = RelayAutotuneStatus::Measuring;
+        measure_count_ = 0;
+        period_sum_ = T{0};
+        period_min_ = damp::numeric_limits<T>::max();
+        period_max_ = T{0};
+        previous_half_ = T{0};
+        peak_pos_ = -damp::numeric_limits<T>::max();
+        peak_neg_ = damp::numeric_limits<T>::max();
+        cycle_peak_pos_ = y;
+        cycle_peak_neg_ = y;
+        sum_u_ = T{0};
+        sum_y_ = T{0};
+        n_avg_ = 0;
+    }
+
+    constexpr void finalize(T half_period_mean) {
+        Tu_ = T{2} * half_period_mean;
+        const T a = (peak_pos_ - peak_neg_) / T{2};
+        const T hyst = relay_.hysteresis;
+        // Use (a − ε)(a + ε) rather than a² − ε² so the cancellation-prone
+        // subtraction never sits under the square root directly.
+        const T arg = (a - hyst) * (a + hyst);
+        if (arg <= T{0}) {
+            status_ = RelayAutotuneStatus::Failed;
+            return;
+        }
+        Ku_ = (T{4} * effective_d()) / (damp::numbers::pi_v<T> * damp::sqrt(arg));
+        // Static gain from mean deviations over the measure window (asymmetric).
+        if (n_avg_ > 0) {
+            const T y_bar = sum_y_ / static_cast<T>(n_avg_);
+            const T u_bar = sum_u_ / static_cast<T>(n_avg_);
+            // Process static gain y/u from the biased cycle (needs ū ≠ 0, i.e.
+            // an asymmetric relay; relative to the relay amplitude).
+            if (damp::abs(u_bar) > eps<T>() * effective_d()) {
+                Ks_ = y_bar / u_bar;
+            } else {
+                Ks_ = T{0};
+            }
+        }
+        status_ = RelayAutotuneStatus::Done;
+    }
+
+    design::RelayTestSpec<T> relay_{};             ///< d⁺, ε and d⁻
+    T                        setpoint_{T{0}};      ///< r
+    T                        bias_{T{0}};          ///< u_bias
+    design::LimitCycle<T>    cycle_{};             ///< Half-periods discarded and measured, and the spread
+    T                        timeout_{T{30}};      ///< [s]The experiment fails past this
+    design::RelayLimits<T>   limits_{};            ///< The command's box
+    T                        Ts_{T{0}};            ///< [s]The tick's period
+    bool                     valid_design_{false}; ///< Built from a successful design
+
+    RelayAutotuneStatus status_{RelayAutotuneStatus::Idle};
+    T                   elapsed_{T{0}};
+    T                   time_since_last_crossing_{T{0}};
+    T                   relay_sign_{T{1}};
+
+    size_t warmup_count_{0};
+    size_t measure_count_{0};
+
+    T period_sum_{T{0}};
+    T period_min_{damp::numeric_limits<T>::max()};
+    T period_max_{T{0}};
+    T previous_half_{T{0}};
+
+    T peak_pos_{-damp::numeric_limits<T>::max()};
+    T peak_neg_{damp::numeric_limits<T>::max()};
+    T cycle_peak_pos_{-damp::numeric_limits<T>::max()};
+    T cycle_peak_neg_{damp::numeric_limits<T>::max()};
+
+    T      sum_u_{T{0}};
+    T      sum_y_{T{0}};
+    size_t n_avg_{0};
+
+    T Ku_{T{0}};
+    T Tu_{T{0}};
+    T Ks_{T{0}};
+};
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+RelayAutotuner(const design::RelayTestResult<T>&) -> RelayAutotuner<T>;
+
+} // namespace damp

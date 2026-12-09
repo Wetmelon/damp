@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Known limitations · Damp</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v0.5.0 · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site"><a href="index.html">Home</a><a href="designs.html">Designs</a><a href="options.html">Options</a><a href="specs.html">Specs</a><a href="https://github.com/Wetmelon/damp">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="damp-docs.zip" download>All pages, as a .zip</a><a href="damp-docs.html">Every page on one page, to read or print</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference"><input id="q" type="search" placeholder="Filter designs, options and specs" aria-label="Filter designs, options and specs"><div class="navsec"><a class="navh" href="designs.html">Designs</a><details class="cat"><summary>State feedback and MPC</summary><a href="design.state_feedback.html">state_feedback</a><a href="design.mpc.html">mpc</a><a href="design.state_feedforward.html">state_feedforward</a><a href="design.output_inverse.html">output_inverse</a></details><details class="cat"><summary>State estimation</summary><a href="design.kalman.html">kalman</a><a href="design.observer.html">observer</a><a href="design.mhe.html">mhe</a><a href="design.eso.html">eso</a><a href="design.dob.html">dob</a><a href="design.classical_dob.html">classical_dob</a></details><details class="cat"><summary>Single-loop control</summary><a href="design.pid.html">pid</a><a href="design.pr.html">pr</a><a href="design.lead_lag.html">lead_lag</a><a href="design.lead.html">lead</a><a href="design.lag.html">lag</a><a href="design.lead_lag_direct.html">lead_lag_direct</a><a href="design.smc.html">smc</a><a href="design.stsmc.html">stsmc</a><a href="design.adrc.html">adrc</a><a href="design.smith_predictor.html">smith_predictor</a><a href="design.repetitive.html">repetitive</a><a href="design.repetitive_binomial.html">repetitive_binomial</a><a href="design.esc.html">esc</a><a href="design.esc_mppt.html">esc_mppt</a></details><details class="cat"><summary>Identification and tuning</summary><a href="design.rls.html">rls</a><a href="design.first_order_plant_estimator.html">first_order_plant_estimator</a><a href="design.parameter_drift_monitor.html">parameter_drift_monitor</a><a href="design.relay_test.html">relay_test</a></details><details class="cat"><summary>Linearization and trim</summary><a href="design.linearize.html">linearize</a><a href="design.trim.html">trim</a></details><details class="cat"><summary>Signals and sensors</summary><a href="design.pll.html">pll</a><a href="design.encoder_tracker.html">encoder_tracker</a></details></div><div class="navsec"><a class="navh" href="options.html">Options</a><details class="cat"><summary>Limits</summary><a href="option.InputLimits.html">InputLimits</a><a href="option.InputRateLimits.html">InputRateLimits</a><a href="option.OutputLimits.html">OutputLimits</a><a href="option.StateLimits.html">StateLimits</a><a href="option.DisturbanceLimits.html">DisturbanceLimits</a><a href="option.OperatingPointLimits.html">OperatingPointLimits</a><a href="option.ParameterLimits.html">ParameterLimits</a><a href="option.DemandLimit.html">DemandLimit</a></details><details class="cat"><summary>Reference and handover</summary><a href="option.IntegralAction.html">IntegralAction</a><a href="option.TrackedOutputs.html">TrackedOutputs</a><a href="option.SetpointWeights.html">SetpointWeights</a><a href="option.Handover.html">Handover</a></details><details class="cat"><summary>Disturbances</summary><a href="option.InputDisturbance.html">InputDisturbance</a><a href="option.OutputDisturbance.html">OutputDisturbance</a><a href="option.PlantDisturbance.html">PlantDisturbance</a><a href="option.CustomDisturbance.html">CustomDisturbance</a><a href="option.MeasuredDisturbance.html">MeasuredDisturbance</a></details><details class="cat"><summary>Filters</summary><a href="option.KalmanNoise.html">KalmanNoise</a><a href="option.ObserverPoles.html">ObserverPoles</a><a href="option.ObserverGain.html">ObserverGain</a><a href="option.InitialEstimate.html">InitialEstimate</a><a href="option.InnovationDeadband.html">InnovationDeadband</a><a href="option.RecursiveArrival.html">RecursiveArrival</a></details><details class="cat"><summary>Delays</summary><a href="option.InputDelay.html">InputDelay</a><a href="option.OutputDelay.html">OutputDelay</a></details><details class="cat"><summary>MPC</summary><a href="option.DareCost.html">DareCost</a><a href="option.InvariantSet.html">InvariantSet</a><a href="option.TerminalCost.html">TerminalCost</a><a href="option.QPIterations.html">QPIterations</a></details><details class="cat"><summary>PID and PR</summary><a href="option.DerivativeFilter.html">DerivativeFilter</a><a href="option.AntiWindup.html">AntiWindup</a><a href="option.Harmonics.html">Harmonics</a></details><details class="cat"><summary>Operating point and trim</summary><a href="option.OperatingPoint.html">OperatingPoint</a><a href="option.JacobianStep.html">JacobianStep</a><a href="option.FixedStates.html">FixedStates</a><a href="option.FixedInputs.html">FixedInputs</a><a href="option.StateDerivative.html">StateDerivative</a></details><details class="cat"><summary>Experiments</summary><a href="option.LimitCycle.html">LimitCycle</a><a href="option.Timeout.html">Timeout</a></details><details class="cat"><summary>Encoders</summary><a href="option.InterpolatePosition.html">InterpolatePosition</a></details></div><div class="navsec"><a class="navh" href="specs.html">Specs</a><details class="cat"><summary>LQ and MPC specs</summary><a href="spec.LQRCost.html">LQRCost</a><a href="spec.Poles.html">Poles</a><a href="spec.Gain.html">Gain</a><a href="spec.MPCCost.html">MPCCost</a></details><details class="cat"><summary>PID rules, gains and models</summary><a href="spec.SIMC.html">SIMC</a><a href="spec.AMIGO.html">AMIGO</a><a href="spec.LoopShape.html">LoopShape</a><a href="spec.PolePlacement.html">PolePlacement</a><a href="spec.Parallel.html">Parallel</a><a href="spec.Standard.html">Standard</a><a href="spec.FOPDT.html">FOPDT</a><a href="spec.Ultimate.html">Ultimate</a></details><details class="cat"><summary>Single-loop specs</summary><a href="spec.PRSpec.html">PRSpec</a><a href="spec.LeadLagSpec.html">LeadLagSpec</a><a href="spec.LeadSpec.html">LeadSpec</a><a href="spec.LagSpec.html">LagSpec</a><a href="spec.LeadLagGains.html">LeadLagGains</a><a href="spec.SMCGains.html">SMCGains</a><a href="spec.STSMCSpec.html">STSMCSpec</a><a href="spec.STSMCGains.html">STSMCGains</a><a href="spec.ADRCGains.html">ADRCGains</a><a href="spec.RepetitiveSpec.html">RepetitiveSpec</a><a href="spec.ESCSpec.html">ESCSpec</a></details><details class="cat"><summary>Estimator specs</summary><a href="spec.ESOGains.html">ESOGains</a><a href="spec.DOBSpec.html">DOBSpec</a><a href="spec.ClassicalDobSpec.html">ClassicalDobSpec</a></details><details class="cat"><summary>Identification specs</summary><a href="spec.RlsGains.html">RlsGains</a><a href="spec.FirstOrderPlantEstimatorConfig.html">FirstOrderPlantEstimatorConfig</a><a href="spec.ParameterDriftMonitorSpec.html">ParameterDriftMonitorSpec</a><a href="spec.RelayTestSpec.html">RelayTestSpec</a></details><details class="cat"><summary>Signal and sensor specs</summary><a href="spec.PLLSpec.html">PLLSpec</a><a href="spec.EncoderTrackerSpec.html">EncoderTrackerSpec</a></details></div><p class="none" id="qnone" hidden>Nothing matches.</p></nav>
+<main>
+<div class="crumb"><a href="index.html">Home</a></div>
+<h1 class="title">Known limitations</h1><p>0.x: breaking renames are allowed (no deprecation cycle). See <a href="https://github.com/Wetmelon/damp/blob/main/AGENTS.md">AGENTS.md</a>. Compiler bugs that change results are in <a href="known-issues.html">known_issues.md</a>.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Topic</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API stability</td>
+<td>0.x — breaking renames allowed</td>
+</tr>
+<tr>
+<td>Example coverage</td>
+<td>Teaching demos for the main paths; not one example per REFERENCE row</td>
+</tr>
+<tr>
+<td>H∞ synthesis / mixsyn, μ</td>
+<td>Not implemented; <code>norm_hinf</code> and SISO / loop-at-a-time disk margins ship</td>
+</tr>
+<tr>
+<td>Motor / power / motion packs</td>
+<td>Not in this public tree; the FOC slice (<code>foc.hpp</code>, <code>modulation.hpp</code>, <code>spm.hpp</code>) is the exception</td>
+</tr>
+<tr>
+<td>No C++ standard headers</td>
+<td>The core builds without them; <code>damp/workbench.hpp</code> does not: <a href="#no-c-standard-headers">below</a></td>
+</tr>
+<tr>
+<td>Delay in a design</td>
+<td>An option of the sampled designs, with the gaps <a href="#delay-in-a-design">below</a></td>
+</tr>
+<tr>
+<td>Limits and anti-windup</td>
+<td>One contract, with the gaps <a href="#limits-and-anti-windup">below</a></td>
+</tr>
+<tr>
+<td>A large operating point in float</td>
+<td>A float reading far from 0 against the resolution the loop needs has lost it before the law sees it: <a href="#a-large-operating-point-in-float">below</a></td>
+</tr>
+<tr>
+<td>NaN and ±Inf</td>
+<td>A parameter is refused; on a tick, a filter refuses a reading that is not finite and a law checks nothing else: <a href="#nan-and-inf">below</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="no-c-standard-headers">No C++ standard headers</h2>
+<ul>
+<li>The core builds on ETL with <code>ETL_NO_STL</code>, math <code>FREESTANDING</code> or <code>HEADER</code> (<a href="guide.html#etl-instead-of-the-standard-library">guide</a>).</li>
+<li><code>make nostd-check</code> emulates this with <code>-nostdinc++</code> on GCC.</li>
+<li>It is also checked by hand on Clang 19 and 23 and arm-none-eabi.</li>
+<li>It is not tried on a toolchain that truly ships none, such as avr-gcc.</li>
+<li><code>damp/workbench.hpp</code> still needs the standard library.</li>
+</ul>
+<h2 id="delay-in-a-design">Delay in a design</h2>
+<p>On the input, in the design:</p>
+<ul>
+<li>The sampled designs (<code>state_feedback</code>, <code>kalman</code>, <code>observer</code>, <code>mhe</code>, <code>mpc</code>) take the continuous plant and the <code>InputDelay</code>: <code>design::state_feedback(sys, Ts, cost, noise, design::InputDelay&lt;N&gt;{θ})</code>.</li>
+<li>The model has N·NU delay states after the plant's, one delay per channel or one for all.</li>
+</ul>
+<p>On the measurement, in the filter's design:</p>
+<ul>
+<li><code>kalman</code>, <code>observer</code> and <code>mhe</code>, and <code>state_feedback</code> and <code>mpc</code> with a filter (a <code>KalmanNoise</code>, <code>ObserverPoles</code> or an <code>ObserverGain</code>), take the <code>OutputDelay</code>.</li>
+<li>Its M·NY delay states are the filter's alone.</li>
+<li>The model, <code>discretize(sys, Ts, design::InputDelay&lt;N&gt;{θ}, design::OutputDelay&lt;M&gt;{θ})</code>, has NX + N·NU + M·NY states.</li>
+<li>An LQGI's integrators integrate the late reading: they agree with the gain's model at a steady state, not in a transient.</li>
+</ul>
+<p>Disturbances:</p>
+<ul>
+<li>Every disturbance reaches a late reading exactly, as it was when the reading was taken.</li>
+<li>An estimated d reaches it as a state of the plant held over the period, through its B_d and C_d (an <code>InputDisturbance</code>'s through u).</li>
+<li>A <code>MeasuredDisturbance</code>'s reaches it as the plant moved under it.</li>
+<li>An <code>InputDisturbance</code> on a delayed plant reaches the plant through the delay states, and its walk moves x only through them.</li>
+<li>That is exact for a delay of a sample or more. After a shorter delay's switch, it leaves out the part of the last period.</li>
+</ul>
+<p>The MHE:</p>
+<ul>
+<li>An <code>MHE</code>'s window reads the input's delay states as inputs, and estimates the late readings'.</li>
+<li>For a delay of a whole sample or more, the late readings' shift holds no noise of its own. The window weights it by 1/δ, δ = √ε of the window's noise.</li>
+<li>Its Hessian's condition then grows to about 1/√ε, so such a design in double does not deploy in float: <code>as&lt;float&gt;()</code> refuses it.</li>
+<li>A delay of a fraction of one sample does deploy in float.</li>
+<li>With an <code>InputDisturbance</code>, the input's delay states hold u + d, so the window estimates them, their shift weighted by 1/δ the same way.</li>
+<li>Such a design does not deploy in float either. <code>CustomDisturbance{.Bd = B}</code>, a load on the plant, keeps the delay states held.</li>
+</ul>
+<p>Cost:</p>
+<ul>
+<li>A <code>constexpr</code> design's <code>Law</code> pays only for the delay states' nonzero terms.</li>
+<li>A runtime holding its matrices pays a dense square of the state per tick for a filter.</li>
+<li>Every channel gets the longest delay's delay states.</li>
+</ul>
+<p>Other gaps:</p>
+<ul>
+<li>On a discrete model with the delay built in, a fraction of a sample on the measurement is exact for the noise held over each period (discretize's convention for G), not for white noise of a density. The design option's filter takes the density exactly.</li>
+<li>Many samples of dead time: sample slower, or use a <code>SmithPredictor</code>.</li>
+<li>A delay that changes from tick to tick is not modelled.</li>
+<li>An LQ design, and an MPC its Ru and RΔu, books the input cost on the command. That is exact for each input's own weight, not for an R that couples inputs of different delays.</li>
+<li>A cross term N on a delayed input is refused (<code>bad_weights</code>).</li>
+</ul>
+<h2 id="limits-and-anti-windup">Limits and anti-windup</h2>
+<p>One contract (<a href="guide.html#limits-and-anti-windup">guide</a>), with these gaps:</p>
+<ul>
+<li><code>SwitchedController</code> starts a law without <code>track(u, r, y)</code> (a <code>SisoController</code> that is not a <code>SisoLaw</code>) from its reset state.</li>
+<li>Of the disturbance estimates, an LQG's or an MPC's with a disturbance model and the DOBs' have a limit (<code>disturbance</code>, through <code>set_limits()</code>; a DOB's also a <code>DisturbanceLimits</code> among its design's options). <code>ESO</code>'s and <code>ADRCController</code>'s do not.</li>
+<li><code>STSMCController</code>'s integral state holds against its <code>InputLimits</code> and <code>InputRateLimits</code>, but has no limit of its own.</li>
+<li>A <code>DemandLimit</code> is a heuristic on the gain, with no stability certificate while it binds.</li>
+</ul>
+<p>Units:</p>
+<ul>
+<li>An integrator limit is the I term in output units on a PID (<code>PIDLimits::integral</code>), and ξ ≈ ∫e·dt on the LQ laws (<code>IntegralAction::limits</code>).</li>
+<li>An <code>InputRateLimits</code> is a rate per second, as <code>SlewLimiter</code>'s rates are, on an MPC, an LQ law and every SISO law but the ESC (a move limit would clip its dither).</li>
+<li>It is applied times T_s a tick, or times the measured dt on <code>PIDController::step(r, y, dt)</code>.</li>
+</ul>
+<h2 id="nan-and-inf">NaN and ±Inf</h2>
+<ul>
+<li>A parameter (a gain, cutoff, time constant, sample time, limit or config field) that is NaN or ±Inf is refused, as each documents, under <code>-ffast-math</code> too.</li>
+<li>+Inf is refused wherever the value must be finite, and unbounded is <code>numeric_limits::max()</code>.</li>
+<li>A <code>StateSpace</code> whose <code>Ts</code> is NaN, ±Inf or negative is neither discrete nor continuous, and the designs refuse it (<code>invalid_sample_time</code>).</li>
+<li>A filter refuses a reading that is not finite and holds its estimate (#187), so a law through a filter keeps a finite command. Nothing else on a tick is checked: a NaN reference, measured state or input to a law without a filter gives a NaN command.</li>
+<li>So the firmware should check its readings (<code>damp::isfinite</code>, which holds under <code>-ffast-math</code>) before it ticks a law.</li>
+</ul>
+<h2 id="a-large-operating-point-in-float">A large operating point in float</h2>
+<p>A law or a filter designed about an operating point costs no precision beyond the reading's own: <a href="option.OperatingPoint.html"><code>OperatingPoint</code></a> says how.</p>
+<p>The limit is the reading itself. A <code>float</code> near y_op resolves about half an ulp of y_op before Damp sees it: at y_op = 300 that is 1.5e-5, harmless; for a raw encoder count near 1e7 it is 0.5 count, and for a timestamp in seconds since boot it grows by the hour. No subtraction recovers that. Take the reading relative to a nearby reference before it becomes a <code>float</code> (an integer count difference, the encoder tracker's wrap), or deploy that law in <code>double</code>.</p>
+<h2 id="implementation-notes">Implementation notes</h2>
+<ul>
+<li>
+<p>Compile-time budget: a <code>constexpr</code> design counts against the compiler's constant-evaluation budget.</p>
+<ul>
+<li>g++ 14's <code>-fconstexpr-ops-limit</code> defaults to 2^25 (33,554,432) operations, and clang's <code>-fconstexpr-steps</code> to 2^20 (1,048,576) steps.</li>
+<li>Clang counts about 7.5 times fewer steps than g++ counts operations for the same design.</li>
+<li>Every example sketch fits both defaults. The largest, cart_pole's LQG, needs 3.9 M operations on g++, and <code>make</code> checks each sketch against clang's default, and <code>tests/test_linearize_design.cpp</code> too, an LQG of that shape on a compile-time <code>design::linearize</code>.</li>
+<li>A design past a default needs the flag raised to the next power of two above its count.</li>
+<li>Damp's own build sets <code>-fconstexpr-ops-limit=67108864</code> (2^26) on g++, and <code>-fconstexpr-steps=100000000</code> for its tests on clang.</li>
+<li>Measured with g++ 14.2 and clang 23 (#107):</li>
+</ul>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Design</th>
+<th>g++ operations</th>
+<th>clang steps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PID by SIMC on an FOPDT</td>
+<td>&lt; 0.26 M</td>
+<td>&lt; 0.26 M</td>
+</tr>
+<tr>
+<td>LQR, 2 states</td>
+<td>0.92 M</td>
+<td>&lt; 0.26 M</td>
+</tr>
+<tr>
+<td>MHE, 4 states, a window of 10</td>
+<td>5.2 M</td>
+<td>0.72 M</td>
+</tr>
+<tr>
+<td>LQG, 4 states, 2 readings</td>
+<td>7.9 M</td>
+<td>1.0 M</td>
+</tr>
+<tr>
+<td>LQG with an <code>InputDisturbance</code> and <code>InputDelay&lt;3&gt;</code>: 8 filter states</td>
+<td>31 M</td>
+<td>3.9 M</td>
+</tr>
+<tr>
+<td><code>mpc&lt;10, 5&gt;</code> with a disturbance model, 4 states, 2 disturbance states, <code>InputDelay&lt;3&gt;</code>, <code>DareCost</code>: 9 filter states</td>
+<td>55 M</td>
+<td>7.3 M</td>
+</tr>
+<tr>
+<td><code>mpc&lt;8, 8&gt;</code> with <code>InvariantSet&lt;128&gt;</code>, 2 states</td>
+<td>185 M</td>
+<td>25 M</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>The cost grows with the size of the model a design works on, the plant with its delay and disturbance states.</li>
+<li>The Van Loan exponentials that discretize a continuous cost or noise work on a matrix twice that size, and so does the DARE's Schur form.</li>
+<li>In the MPC with a disturbance model the filter's design is still running at 17 M operations and done by 34 M; the MPC's period cost and terminal DARE take the rest.</li>
+<li>An <code>InvariantSet</code> dominates its design: it solves a QP per candidate row.</li>
+</ul>
+</li>
+<li>
+<p>GCC 11: <code>Mat2 A = {{…}}</code> does not deduce its scalar type; write <code>Mat2&lt;double&gt;</code>. GCC 11.2 and older cannot assign a <code>std::optional</code> at compile time, which some designs do.</p>
+</li>
+<li>
+<p>Clang 18 to 23, inside a template: a function template, a member of a class template, or a generic lambda.</p>
+<ul>
+<li>There, a type deduced from its fields without a deduction guide deduces nothing from a designated field set to a literal, or to a constant declared outside the template (<a href="https://github.com/llvm/llvm-project/issues/114870">llvm/llvm-project#114870</a>).</li>
+<li><code>design::IntegralAction{.Q = 80.0}</code> there is <code>IntegralAction&lt;&gt;</code>, and the design does not compile.</li>
+<li><code>MPCCost</code> and <code>Bounds</code> fail alike: name the weights' types there, <code>MPCCost&lt;double, double&gt;{.Qy = 1.0, .Rdu = 0.1}</code>. An <code>MPCCost</code> that does not deduce there is refused with a message that says so. It has no deduction guide: a guide reads the fields in order, not by name, and it could not tell <code>.Rdu = 0.1</code> from <code>.Qy = 0.1</code>.</li>
+<li>So do <code>OutputLimits</code> and <code>StateLimits</code> with an end set to such a constant (a <code>ColVec</code> declared outside).</li>
+<li>A <code>DemandLimit</code> whose ends are <code>float</code> literals stays <code>DemandLimit&lt;M, double&gt;</code>.</li>
+<li>A field computed in the template (<code>diag(1.0, 2.0)</code>, <code>Matrix{{…}}</code>, <code>2.0 * q</code>, a <code>ColVec</code> local) or an index list in braces deduces. On clang, a field set to a <code>ColVec{…}</code> literal itself does not.</li>
+<li>The types with deduction guides deduce: <code>KalmanNoise</code>, <code>LQRCost</code>, <code>Poles</code>, <code>ObserverPoles</code>, <code>ObserverGain</code>, <code>Gain</code>, <code>TerminalCost</code>, <code>ClassicalDobSpec</code>, <code>PLLSpec</code>, <code>MeasuredDisturbance</code>, <code>StateSpace</code>, <code>InputDelay</code>, <code>OutputDelay</code>, the disturbance models with their <code>.walk</code> (<code>CustomDisturbance</code> too), and the lists <code>TrackedOutputs{0, 2}</code>, the disturbance models', <code>Harmonics</code> and <code>InitialEstimate</code>, in one pair of braces or two.</li>
+<li>A <code>CustomDisturbance</code>'s guides read its fields in order, B_d, C_d, the outputs, the walk, not by name. With two or more disturbances, a square ND × ND matrix right after B_d is the walk and any other shape is C_d, so <code>{.Bd = Bd, .walk = q}</code> deduces. With one, a 1 × 1 matrix there is C_d (a SISO plant's D), and the walk is a scalar. A square C_d of two or more rows with neither a walk nor outputs (only a design without a Kalman filter takes one) names the type. A scalar walk deduces in every form.</li>
+<li>An <code>LQRCost</code>'s guides read Q, R and N in order too, and tell them apart by their shapes. A lone <code>.Q</code> or <code>.R</code> is square either way, so it sizes both, NX = NU: on a plant with as many states as inputs, <code>LQRCost{.R = R}</code> is that cost, Q zero; on any other, give both or name the type, <code>LQRCost&lt;3, 2&gt;{.R = R}</code>.</li>
+<li><code>InputLimits</code> and <code>InputRateLimits</code> deduce everywhere, on both compilers: their ends are C arrays, so the braces give the count and the scalar, <code>InputLimits{.upper = {kUpper, kUpper}}</code> included.</li>
+<li>In a template, name the type of the others: <code>IntegralAction&lt;double&gt;{.Q = 80.0}</code>, with a list its length too, <code>IntegralAction&lt;double, double, 1&gt;{.Q = 80.0, .outputs = {1}}</code>, and <code>DemandLimit&lt;2, float&gt;{…}</code>.</li>
+<li>GCC deduces all of them.</li>
+</ul>
+</li>
+<li>
+<p>Placed designs (<code>state_feedback</code> with <code>Poles</code> or <code>ObserverPoles</code>, <code>design::observer</code> with poles, <code>mpc</code> with <code>ObserverPoles</code>):</p>
+<ul>
+<li>Placement assigns a pole at most once per input (per reading, for a filter), as the placement kernel (<code>matlab::place</code>) does, and a deadbeat delay line is a defective block.</li>
+<li>So a gain with an <code>InputDelay</code> of two or more delay states per input, on a plant with several inputs, is refused (<code>not_placeable</code>).</li>
+<li>So is a filter with an <code>OutputDelay</code> of two or more per reading and several readings.</li>
+<li>One input (one reading) takes any delay, and a filter's <code>InputDelay</code> any, since its delay states are not corrected.</li>
+</ul>
+</li>
+<li>
+<p>Clang 23 with <code>-ffast-math</code> on x86: float <code>asin</code> and <code>acos</code> reach 1.4e-6 near |x| = 1. Clang 19 and non-fast-math builds hold the documented 3.1e-7 and 4.8e-7.</p>
+</li>
+<li>
+<p>Recursive filters, covariance in float:</p>
+<ul>
+<li><code>KalmanFilter</code>, <code>ExtendedKalmanFilter</code> and <code>UnscentedKalmanFilter</code> carry the triangular factor S of their covariance (P = S Sᵀ, <code>estimation/sqrt_covariance.hpp</code>), which holds a prior 10¹² times a reading's variance in float.</li>
+<li>The others still store P itself, the form that lost it in <code>KalmanFilter</code> once cond(P) passed about 1/eps. In float, that was a prior about 10⁵ times a reading's variance on a state plus a sensor bias: P indefinite within a few ticks, and nearly every later update refused.</li>
+<li>Those are <code>ErrorStateKalmanFilter</code> (Joseph form) and the INS filters built on it (<code>sensor_fusion.hpp</code>, <code>ins_eskf.hpp</code>).</li>
+<li>The ESKF stays in that form by choice. What fails is a reading of a state plus its own sensor's bias (C = [1 1]), and the ESKF's IMU biases enter through the propagation while its aiding readings carry none.</li>
+<li>The shipped INS and MARG filters tracked the double filter in float from priors up to 100 km.</li>
+<li>A square-root draft cost 1.8 to 5.7 times the cycles on a Cortex-M4F. F mixes the bias rows into the dynamic ones, and the triangularization of [F S, Q½] is dense where F P Fᵀ runs on F's pattern.</li>
+<li>MHE's arrival weight is the inverse of P∞, formed from P. With a <code>RecursiveArrival</code> it carries the factor S of the arrival covariance, propagated as <code>KalmanFilter</code>'s is, and forms the weight from S.</li>
+</ul>
+</li>
+<li>
+<p>Recursive filters, readings:</p>
+<ul>
+<li>On the factor, a perfect measurement (R = 0, or a zero-variance row of R) leaves eps times its prior variance in what it reads, not zero.</li>
+<li>One repeated with no process noise in between is refused once that is down to the rounding of the factor.</li>
+<li><code>KalmanFilter::step</code> returns the state, and a refusal of its update is in <code>last_status()</code>.</li>
+<li>A filter that is not <code>valid()</code> (a failed design, a model with no sample time, a noise or P₀ that does not factor) returns the state unchanged.</li>
+<li>A reading that is not finite is refused, the estimate and the covariance unchanged, as the fixed-gain filters refuse one (#187). A NaN in C or R is refused too.</li>
+<li>The recursive filters expose no innovation. A fixed-gain filter keeps its last one for <code>innovation()</code>, on every store.</li>
+<li>No filter computes its NIS.</li>
+</ul>
+</li>
+<li>
+<p>Arduino: Damp's headers go before or after <code>Arduino.h</code>. After it, code outside Damp still reads <code>PIDMode::PI</code> as Arduino's <code>PI</code> macro (name the controller <code>PIController</code>), and a sketch's <code>abs()</code> is the standard library's, since Damp undefines Arduino's macro.</p>
+</li>
+<li>
+<p>ESKF: thin-H Joseph path. Kalman/ESKF: some large-Δt Φ assumptions (documented in headers).</p>
+</li>
+<li>
+<p>Host analysis: some FRF helpers continuous-only unless routed via discrete <code>StateSpace</code>.</p>
+</li>
+<li>
+<p>Model inverse (<code>design::output_inverse</code>): square only, with a vector relative degree. A zero within √ε of the unit circle is refused (the −1 sampling zero of a ZOH-sampled double integrator).</p>
+</li>
+<li>
+<p>MPC, state and output limits:</p>
+<ul>
+<li>A <code>StateLimits</code> with an <code>InvariantSet</code> does not compile, since the set's rows do not cover the states.</li>
+<li>On an estimated state (an MPC through a filter), the bound holds on the estimate's prediction: a load the filter has not caught yet carries the plant past it.</li>
+<li><code>set_limits</code> moves only the outputs and states the design's <code>OutputLimits</code> and <code>StateLimits</code> list. To move one at run time, list it; its <code>lim</code> may start unbounded.</li>
+<li>A runtime spelled out by hand with either names their counts and needs its solver sized for the extra rows; <code>MPC law{res}</code> and <code>Law&lt;kRes, T&gt;</code> size it.</li>
+</ul>
+</li>
+<li>
+<p>MPC, outputs with feedthrough:</p>
+<ul>
+<li>The QP weighs and predicts every output of the plant as y = C·x, so an output it weighs or bounds must have D = 0 (<code>bad_weights</code>).</li>
+<li>A reading with feedthrough is measured but left out of the cost: a zero row and column of Qy (and of a <code>TerminalCost</code>'s), and no <code>OutputLimits</code> row.</li>
+<li><code>to_ss()</code> is the law while no limit is active, r held. A preview, an input target set at run time and the filter (its x and d are x̂ and d̂) are outside it.</li>
+</ul>
+</li>
+<li>
+<p>Measured disturbance (<code>MeasuredDisturbance</code>):</p>
+<ul>
+<li>d is held over each period, as the input is, and on an MPC over its horizon too.</li>
+<li>A d known ahead has no preview, and the law is the steady state under the d it reads now.</li>
+<li>A law whose r is not its target's holds every output at 0 under d (a regulator) or its integrated outputs (an LQI).</li>
+<li>So a regulator whose outputs no steady state can hold under d is refused (<code>singular</code>), and one with more outputs than inputs does not compile: list the ones to hold with <code>TrackedOutputs</code>, r = 0.</li>
+</ul>
+</li>
+<li>
+<p>Steady-state target (every law that holds r through one): at most one held output per input.</p>
+<ul>
+<li>A design whose target would hold more does not compile: a <code>TrackedOutputs</code> or a disturbance model's <code>.outputs</code> longer than the inputs, or one that lists none on a plant with more outputs than inputs.</li>
+<li>MATLAB® takes the weighted least-squares compromise, which holds none of them.</li>
+<li>A regulator (no <code>TrackedOutputs</code>, no spec: an LQR, an MPC) holds nothing at r and needs no list, until a <code>MeasuredDisturbance</code> has it hold every output at 0.</li>
+<li>An MPC holding every output takes r in the plant's order: a full list in another order is refused (<code>bad_weights</code>).</li>
+<li>An MPC or an LQG with a disturbance model always takes r (the model's outputs) and has no regulator form.</li>
+</ul>
+</li>
+<li>
+<p>MPC, the feedforward <code>x_ref</code>, <code>u_ref</code>:</p>
+<ul>
+<li>It is one point, not a preview: the plan carries it on the model over the horizon.</li>
+<li>So a planned trajectory that leaves the model's path (a stop the plan has not reached yet) is seen as it comes, tick by tick.</li>
+<li>The output and state limits stay absolute. One that should ride the reference is moved with <code>set_limits()</code> each tick, which recomputes the QP's bound vector.</li>
+</ul>
+</li>
+<li>
+<p>MPC, stability:</p>
+<ul>
+<li>The design certifies the loop with no limit active (<code>not_stabilizable</code> otherwise).</li>
+<li>A limit that becomes active leaves that region, and on an unstable plant only an <code>InvariantSet</code> keeps the constrained loop stable and its QP feasible.</li>
+<li>The DARE terminal cost, the default, needs RΔu + Ru positive definite and every mode on the unit circle weighed.</li>
+<li>An input combination that moves no weighed output at steady state while Ru = 0 (a plant with more inputs than weighed outputs) is refused (<code>bad_weights</code>), where the plain cost left it to drift.</li>
+<li>A <code>TerminalCost</code> design is refused the same way.</li>
+</ul>
+</li>
+<li>
+<p>MPC, an iterate that does not finish:</p>
+<ul>
+<li>With a hard output row or a terminal set, a MaxIterations or Degenerate iterate that fails the primal row check is held (last applied input).</li>
+<li>That hold does not restore output or terminal-set feasibility.</li>
+<li>Soft-output ticks still apply the exhausted iterate, then the u box: <code>last_status()</code> is the only sign of it.</li>
+</ul>
+</li>
+<li>
+<p>MPC in float:</p>
+<ul>
+<li>The active set has a margin of about 100 in the slack weight <code>ecr_weight</code> over its default of 1e5; past it, some ticks end Degenerate.</li>
+<li>A hard output limit the plan rides at full input can read Infeasible on a tick in a hundred, the rounded state lying past what the input can still reach.</li>
+<li><code>as&lt;float&gt;()</code> refuses a design whose Hessian does not factor in float: a condition number of about 1e6 or more, from a long horizon on an integrating or unstable plant, or a small move weight.</li>
+</ul>
+</li>
+</ul>
+<h2 id="stack">Stack</h2>
+<ul>
+<li>Matrices are passed and returned by value, so a routine's peak stack is a multiple of the matrices it works on.</li>
+<li>A <code>constexpr</code> design costs the target nothing.</li>
+<li>A design run at start-up on the target needs the stack below, and so does a recursive filter's tick.</li>
+<li>The table gives the worst-case call chain in float on Cortex-M4F (arm-none-eabi-g++ 14.2, <code>-O2</code>), one input and one output, C library frames not counted:</li>
+</ul>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Call</th>
+<th>2 states</th>
+<th>4 states</th>
+<th>8 states</th>
+<th>12 states</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>discretize(sys, Ts)</code></td>
+<td>1.7 KB</td>
+<td>4.2 KB</td>
+<td>12.2 KB</td>
+<td>24.9 KB</td>
+</tr>
+<tr>
+<td><code>design::state_feedback(sys, Ts, config)</code></td>
+<td>5.6 KB</td>
+<td>15.1 KB</td>
+<td>47.2 KB</td>
+<td>97.7 KB</td>
+</tr>
+<tr>
+<td><code>design::kalman(sys, Ts, noise)</code></td>
+<td>2.8 KB</td>
+<td>9.6 KB</td>
+<td>37.7 KB</td>
+<td>83.7 KB</td>
+</tr>
+<tr>
+<td><code>mat::expm(A)</code></td>
+<td>0.6 KB</td>
+<td>2.4 KB</td>
+<td>8.1 KB</td>
+<td>17.8 KB</td>
+</tr>
+<tr>
+<td><code>mat::solve(A, b)</code></td>
+<td>0.3 KB</td>
+<td>0.8 KB</td>
+<td>2.1 KB</td>
+<td>4.5 KB</td>
+</tr>
+<tr>
+<td><code>KalmanFilter::update(y)</code></td>
+<td>0.2 KB</td>
+<td>0.8 KB</td>
+<td>1.8 KB</td>
+<td>3.7 KB</td>
+</tr>
+<tr>
+<td><code>KalmanFilter::predict(u)</code></td>
+<td>under 0.1 KB</td>
+<td>0.3 KB</td>
+<td>0.8 KB</td>
+<td>1.8 KB</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>The sampled designs take most of theirs in the matrix exponential of the Van Loan block, 2·(NX + NU) rows for <code>state_feedback</code> and 2·NX for <code>kalman</code>.</li>
+<li><code>KalmanFilter::update</code> holds about six NX×NX temporaries.</li>
+<li>A fixed-gain law or observer (<code>LQR</code>, <code>LQG</code>, <code>FixedGainObserver</code>) holds vectors only.</li>
+</ul>
+
+<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><a href="#no-c-standard-headers">No C++ standard headers</a><a href="#delay-in-a-design">Delay in a design</a><a href="#limits-and-anti-windup">Limits and anti-windup</a><a href="#nan-and-inf">NaN and ±Inf</a><a href="#a-large-operating-point-in-float">A large operating point in float</a><a href="#implementation-notes">Implementation notes</a><a href="#stack">Stack</a></nav>
+</div>
+<script src="site.js"></script>
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]]},svg:{fontCache:"global"}};</script>
+<script defer src="vendor/tex-svg.min.js"></script>
+</body>
+</html>

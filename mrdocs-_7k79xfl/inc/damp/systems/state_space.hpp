@@ -1,0 +1,954 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file state_space.hpp
+ * @brief State-space representation for linear time-invariant systems
+ *
+ * Shared LTI type: continuous (@c Ts == 0) or discrete (@c Ts > 0), with
+ * optional process/measurement noise channels @c G/@c H preserved through
+ * interconnections.
+ *
+ * Interconnection operators (MATLAB®-compatible):
+ * | damp | MATLAB® | Signal path |
+ * | --- | ------- | ----------- |
+ * | @c series(sys1, sys2) | @c series(sys1,sys2) | @f$ u \to \mathrm{sys1} \to \mathrm{sys2} \to y @f$ |
+ * | @c sys2 * sys1 | @c sys2*sys1 | same as @c series(sys1,sys2) |
+ * | @c parallel / @c + | @c parallel / @c + | shared @f$u@f$, sum outputs |
+ * | @c subtract / @c - | @c - | shared @f$u@f$, @f$ y = y_1 - y_2 @f$ |
+ * | @c feedback | @c feedback | negative feedback @f$ y = \mathrm{sys1}(r - \mathrm{sys2}(y)) @f$ |
+ * | @c lft(P,K) | @c lft(P,K) | K closes P's last outputs to its last inputs (u = K y); w → z open |
+ * | @c select(sys,iy,iu) | @c sys(iy+1,iu+1) | SISO slice |
+ * | @c mix | — | @f$ v = g u + \sum k_i y_i @f$ on one input column |
+ * | @c ss_gain | — | D-only gain |
+ *
+ * Mismatched sample times or a singular algebraic loop return
+ * @c damp::nullopt (MATLAB® errors in those cases).
+ *
+ * The operators `*`, `+` and `-` also take that optional, on either side, so a chain composes
+ * and is checked once: an empty operand gives @c nullopt, and `P * C * F` is
+ * `series(series(F, C), P)`.
+ *
+ * There is no `/`: MATLAB®'s is right division (`a/b` is a·inv(b)), so feedback is spelled
+ * @c feedback only.
+ *
+ * @code
+ * const auto L = P * C * F; // damp::optional<StateSpace<…>>
+ * if (L) {
+ *     // *L is the series path
+ * }
+ * @endcode
+ *
+ * @code
+ * using namespace damp;
+ * constexpr StateSpace<2, 1, 1> sys{
+ *     .A = Matrix{{0.0, 1.0}, {0.0, -0.1}},
+ *     .B = Matrix{{0.0}, {1.0}},
+ *     .C = Matrix{{1.0, 0.0}},
+ *     .Ts = 0.0, // continuous
+ * };
+ * static_assert(sys.is_continuous());
+ * @endcode
+ *
+ * @see discretize() in systems/discretization.hpp
+ * @see TransferFunction::to_state_space()
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini)
+ * @note Compare with MATLAB®'s ss, series, parallel, feedback, lft, and the *, + and - operators.
+ */
+
+
+#include "damp/backend.hpp"
+#include "damp/math/complex.hpp"
+#include "damp/math/math.hpp"
+#include "damp/matrix/matrix.hpp"
+#include "damp/matrix/matrix_traits.hpp"
+#include "damp/matrix/solve.hpp"
+
+namespace damp {
+
+namespace detail {
+
+/**
+ * @brief Default noise matrices: identity when square, zero otherwise
+ *
+ * When @p NW==@p NX (resp. @p NV==@p NY), process (measurement) noise enters
+ * every state (output) channel one-to-one — the usual Kalman-shaped default.
+ * Non-square noise sizes start at zero and must be filled by the user.
+ */
+template<size_t R, size_t C, typename T>
+constexpr Matrix<R, C, T> default_noise_matrix() {
+    if constexpr (R == C && R > 0) {
+        return Matrix<R, C, T>::identity();
+    } else {
+        return Matrix<R, C, T>{};
+    }
+}
+
+/**
+ * @brief True if both systems are continuous or share the same sample period
+ *
+ * Matches MATLAB®: series/parallel/feedback require compatible time domains.
+ */
+template<typename T>
+[[nodiscard]] constexpr bool same_sample_time(T ts1, T ts2) {
+    if (!damp::isfinite(ts1) || !damp::isfinite(ts2)) {
+        return false; // first: under -ffast-math, x86 reads NaN == 0 as true
+    }
+    if (ts1 == T{0} && ts2 == T{0}) {
+        return true;
+    }
+    if (ts1 > T{0} && ts2 > T{0}) {
+        // Relative: an absolute floor would merge distinct sub-unit sample times.
+        return damp::abs(ts1 - ts2) <= T{64} * eps<T>() * damp::max(ts1, ts2);
+    }
+    return false;
+}
+
+/**
+ * @brief ‖ |A|·|B| ‖_F, entrywise magnitudes: the size of the terms that form A·B, so a product
+ *        with structural zeros (channels that do not interact) has no roundoff scale there.
+ */
+template<size_t R, size_t K, size_t C, typename T>
+[[nodiscard]] constexpr T abs_product_norm(const Matrix<R, K, T>& A, const Matrix<K, C, T>& B) {
+    const auto mag = [](T v) { return damp::abs(v); };
+    return (mat::transform(A, mag) * mat::transform(B, mag)).norm();
+}
+
+} // namespace detail
+
+/**
+ * @brief State-space representation for linear time-invariant systems (discrete or continuous)
+ *
+ * Fixed-size, stack-allocated LTI container. @c Ts == 0 is continuous; @c Ts > 0 is discrete.
+ * Process/measurement noise channels @c G (NX×NW) and @c H (NY×NV) are preserved through
+ * interconnections (* series, + parallel, − differencing, @ref feedback) when the composition
+ * succeeds.
+ *
+ * Discrete-time (@c Ts > 0):
+ * @f[
+ *   x_{k+1} = A x_k + B u_k + G w_k,\qquad
+ *   y_k = C x_k + D u_k + H v_k
+ * @f]
+ *
+ * Continuous-time (@c Ts = 0):
+ * @f[
+ *   \dot x = A x + B u + G w,\qquad
+ *   y = C x + D u + H v
+ * @f]
+ *
+ * @see discretize() in systems/discretization.hpp for continuous→discrete maps
+ * @see TransferFunction::to_state_space() for companion-form realization
+ *
+ * @tparam NX Number of states (rows/cols of A)
+ * @tparam NU Number of control inputs (cols of B and D)
+ * @tparam NY Number of outputs (rows of C and D)
+ * @tparam T  Scalar type (default double); requires floating-point
+ * @tparam NW Number of process noise inputs (cols of G); default 0: none declared, which a Kalman
+ *            design reads as noise on every state (G = I)
+ * @tparam NV Number of measurement noise inputs (cols of H); default 0: none declared, which a
+ *            Kalman design reads as noise on every reading (H = I)
+ */
+template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, size_t NV = 0>
+    requires damp::is_floating_point_v<T>
+struct StateSpace {
+    Matrix<NX, NX, T> A{}; ///< State dynamics matrix
+    Matrix<NX, NU, T> B{}; ///< Control input matrix
+    Matrix<NY, NX, T> C{}; ///< Output matrix
+    Matrix<NY, NU, T> D{}; ///< Direct feedthrough matrix
+
+    Matrix<NX, NW, T> G = detail::default_noise_matrix<NX, NW, T>(); ///< Process noise input matrix
+    Matrix<NY, NV, T> H = detail::default_noise_matrix<NY, NV, T>(); ///< Measurement noise input matrix
+
+    T Ts = T{0}; ///< Sampling period (0 for continuous, > 0 for discrete)
+
+    template<typename U>
+    [[nodiscard]] constexpr StateSpace<NX, NU, NY, U, NW, NV> as() const {
+        return StateSpace<NX, NU, NY, U, NW, NV>{
+            A.template as<U>(),
+            B.template as<U>(),
+            C.template as<U>(),
+            D.template as<U>(),
+            G.template as<U>(),
+            H.template as<U>(),
+            static_cast<U>(Ts)
+        };
+    }
+
+    /**
+     * @brief Ts finite and > 0. A NaN, ±Inf or negative Ts is neither discrete nor continuous: no
+     *        time domain, which every design and analysis that reads one refuses.
+     */
+    [[nodiscard]] constexpr bool is_discrete() const { return damp::finite_positive(Ts); }
+    /** @brief Ts exactly 0, tested finite first: under -ffast-math x86 reads NaN == 0 as true. */
+    [[nodiscard]] constexpr bool is_continuous() const { return damp::isfinite(Ts) && Ts == T{0}; }
+};
+
+/**
+ * @brief Sizes and scalar type from the braces: `StateSpace{.A = {{…}}, .B = {{…}}, .C = {{…}}}`,
+ *        optionally `.D` and `.Ts`, with no template arguments.
+ *
+ * A braced list deduces the bounds of a C array, not the size of a Matrix, so each guide
+ * takes A, B, C (and D) as `const S (&)[R][C]`. The guides match by position, so each list of
+ * members in use has its own. A alone gives the scalar, as a Matrix literal does (integer
+ * entries a double system), and B, C, D, G, H and Ts are converted to it: `.B = {{0}, {200}}`
+ * beside a double A, or `.Ts = 0.01f`, is a double system. As in a Matrix literal, the entries
+ * of one braced matrix are of one type. Noise inputs G and H take their sizes from named
+ * matrices, `.G = Matrix<NX, NX>::identity(), .H = Matrix<NY, NY>::identity()`; braced, they name
+ * their sizes (`StateSpace<NX, NU, NY, T, NW, NV>{…}`), and a G braced into the deduced NW = 0 is
+ * refused like any oversized Matrix initializer (a compile error when constant-evaluated).
+ */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
+
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU]) -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
+
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
+
+/** @copydoc StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX]) */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>>;
+
+/** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H. */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+
+/** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H. */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+
+/** @brief Sizes from the braces (A, B, C), the noise inputs from the named G and H, and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+
+/** @brief Sizes from the braces (A, B, C, D), the noise inputs from the named G and H, and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename SA, typename SB, typename SC, typename SD, size_t NW, size_t NV>
+StateSpace(const SA (&)[NX][NX], const SB (&)[NX][NU], const SC (&)[NY][NX], const SD (&)[NY][NU], Matrix<NX, NW, detail::literal_scalar_t<SA>>, Matrix<NY, NV, detail::literal_scalar_t<SA>>, detail::literal_scalar_t<SA>)
+    -> StateSpace<NX, NU, NY, detail::literal_scalar_t<SA>, NW, NV>;
+
+// From matrices already sized: `StateSpace{.A = A, .B = B, .C = C}`. A user-declared guide
+// switches off the implicit aggregate deduction, so these restate it for the member lists in use;
+// Ts takes the matrices' scalar (`.Ts = 0.01f` beside double matrices is a double system).
+
+/** @brief Sizes and scalar type from Matrix members (A, B, C). */
+template<size_t NX, size_t NU, size_t NY, typename T>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>) -> StateSpace<NX, NU, NY, T>;
+
+/** @brief Sizes and scalar type from Matrix members (A, B, C, D). */
+template<size_t NX, size_t NU, size_t NY, typename T>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>) -> StateSpace<NX, NU, NY, T>;
+
+/** @brief Sizes and scalar type from Matrix members (A, B, C) and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename T>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, damp::type_identity_t<T>) -> StateSpace<NX, NU, NY, T>;
+
+/** @brief Sizes and scalar type from Matrix members (A, B, C, D) and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename T>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, damp::type_identity_t<T>) -> StateSpace<NX, NU, NY, T>;
+
+/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H). */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>) -> StateSpace<NX, NU, NY, T, NW, NV>;
+
+/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, G, H) and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
+    -> StateSpace<NX, NU, NY, T, NW, NV>;
+
+/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H). */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>)
+    -> StateSpace<NX, NU, NY, T, NW, NV>;
+
+/** @brief Sizes, noise inputs and scalar type from Matrix members (A, B, C, D, G, H) and Ts. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+StateSpace(Matrix<NX, NX, T>, Matrix<NX, NU, T>, Matrix<NY, NX, T>, Matrix<NY, NU, T>, Matrix<NX, NW, T>, Matrix<NY, NV, T>, damp::type_identity_t<T>)
+    -> StateSpace<NX, NU, NY, T, NW, NV>;
+
+/**
+ * @brief Evaluate frequency response of a state-space system
+ *
+ * Continuous: @f$ G(s) = C(sI-A)^{-1}B + D @f$.
+ * Discrete: @f$ G(z) = C(zI-A)^{-1}B + D @f$.
+ *
+ * Uses mat::solve (no explicit inverse). Returns @c nullopt if
+ * @f$ sI-A @f$ (or @f$ zI-A @f$) is singular — e.g. evaluating exactly at a pole.
+ *
+ * @note Compare with MATLAB®'s evalfr / freqresp at a single complex point.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<Matrix<NY, NU, damp::complex<T>>>
+eval_frf(const StateSpace<NX, NU, NY, T, NW, NV>& sys, damp::complex<T> s) {
+    using Cplx = damp::complex<T>;
+    auto I = Matrix<NX, NX, Cplx>::identity();
+    auto sI_minus_A = s * I - sys.A.template as<Cplx>();
+    auto X_opt = mat::solve(sI_minus_A, sys.B.template as<Cplx>());
+    if (!X_opt) {
+        return damp::nullopt;
+    }
+    auto temp = sys.C.template as<Cplx>() * (*X_opt);
+    return temp + sys.D.template as<Cplx>();
+}
+
+/**
+ * @brief Series connection: @p sys2 follows @p sys1 (u → sys1 → sys2 → y)
+ *
+ * @f[
+ *   A = \begin{bmatrix} A_1 & 0 \\ B_2 C_1 & A_2 \end{bmatrix},\;
+ *   B = \begin{bmatrix} B_1 \\ B_2 D_1 \end{bmatrix},\;
+ *   C = \begin{bmatrix} D_2 C_1 & C_2 \end{bmatrix},\;
+ *   D = D_2 D_1
+ * @f]
+ *
+ * Noise: @f$ G = \mathrm{blkdiag}(G_1, G_2) @f$, @f$ H = [D_2 H_1 \;\; H_2]@f$.
+ * The path of sys1's measurement noise into sys2's states (@f$ B_2 H_1 v_1 @f$)
+ * is not representable in the (G, H) split, where only @f$ w @f$ drives states,
+ * and is dropped; model it as an extra process-noise input if it matters.
+ *
+ * @return Composed system, or @c nullopt if sample times differ
+ * @note Compare with MATLAB®'s series(sys1,sys2) (≡ @c sys2*sys1).
+ */
+template<
+    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
+    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
+    typename T>
+    requires(NY1 == NU2)
+[[nodiscard]] constexpr auto series(
+    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
+    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
+) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY2, T, NW1 + NW2, NV1 + NV2>> {
+    if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
+        return damp::nullopt;
+    }
+
+    constexpr size_t n1 = NX1;
+    constexpr size_t n2 = NX2;
+    constexpr size_t m = NU1;
+    constexpr size_t p = NY2;
+    constexpr size_t nw1 = NW1;
+    constexpr size_t nw2 = NW2;
+    constexpr size_t nv1 = NV1;
+    constexpr size_t nv2 = NV2;
+
+    Matrix<n1 + n2, n1 + n2, T>   A{};
+    Matrix<n1 + n2, m, T>         B{};
+    Matrix<p, n1 + n2, T>         C{};
+    Matrix<p, m, T>               D{};
+    Matrix<n1 + n2, nw1 + nw2, T> G{};
+    Matrix<p, nv1 + nv2, T>       H{};
+
+    A.template block<n1, n1>(0, 0) = sys1.A;
+    A.template block<n2, n1>(n1, 0) = sys2.B * sys1.C;
+    A.template block<n2, n2>(n1, n1) = sys2.A;
+
+    B.template block<n1, m>(0, 0) = sys1.B;
+    B.template block<n2, m>(n1, 0) = sys2.B * sys1.D;
+
+    C.template block<p, n1>(0, 0) = sys2.D * sys1.C;
+    C.template block<p, n2>(0, n1) = sys2.C;
+
+    D = sys2.D * sys1.D;
+
+    G.template block<n1, nw1>(0, 0) = sys1.G;
+    G.template block<n2, nw2>(n1, nw1) = sys2.G;
+
+    H.template block<p, nv1>(0, 0) = sys2.D * sys1.H;
+    H.template block<p, nv2>(0, nv1) = sys2.H;
+
+    return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
+}
+
+/**
+ * @brief Parallel connection (shared input, summed outputs)
+ *
+ * @return Composed system, or @c nullopt if sample times differ
+ * @note Compare with MATLAB®'s parallel(sys1,sys2) / @c sys1+sys2.
+ */
+template<
+    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
+    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
+    typename T>
+    requires(NU1 == NU2) && (NY1 == NY2)
+[[nodiscard]] constexpr auto parallel(
+    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
+    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
+) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
+    if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
+        return damp::nullopt;
+    }
+
+    constexpr size_t n1 = NX1;
+    constexpr size_t n2 = NX2;
+    constexpr size_t m = NU1;
+    constexpr size_t p = NY1;
+    constexpr size_t nw1 = NW1;
+    constexpr size_t nw2 = NW2;
+    constexpr size_t nv1 = NV1;
+    constexpr size_t nv2 = NV2;
+
+    Matrix<n1 + n2, n1 + n2, T>   A{};
+    Matrix<n1 + n2, m, T>         B{};
+    Matrix<p, n1 + n2, T>         C{};
+    Matrix<p, m, T>               D{};
+    Matrix<n1 + n2, nw1 + nw2, T> G{};
+    Matrix<p, nv1 + nv2, T>       H{};
+
+    A.template block<n1, n1>(0, 0) = sys1.A;
+    A.template block<n2, n2>(n1, n1) = sys2.A;
+
+    B.template block<n1, m>(0, 0) = sys1.B;
+    B.template block<n2, m>(n1, 0) = sys2.B;
+
+    C.template block<p, n1>(0, 0) = sys1.C;
+    C.template block<p, n2>(0, n1) = sys2.C;
+
+    D = sys1.D + sys2.D;
+
+    G.template block<n1, nw1>(0, 0) = sys1.G;
+    G.template block<n2, nw2>(n1, nw1) = sys2.G;
+
+    H.template block<p, nv1>(0, 0) = sys1.H;
+    H.template block<p, nv2>(0, nv1) = sys2.H;
+
+    return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
+}
+
+/**
+ * @brief Negative feedback: y = sys1(u − sys2(y))
+ *
+ * With @f$ V=(I+D_2 D_1)^{-1} @f$, @f$ W=(I+D_1 D_2)^{-1} @f$ (solved via LU, not explicit inverse).
+ * Returns @c nullopt if sample times differ or the algebraic loop is ill-posed: either matrix
+ * singular, or so close to it that @f$ \|V\|_F (\|I\|_F + \|\,|D_2|\,|D_1|\,\|_F) @f$ (likewise W,
+ * entrywise magnitudes), its condition relative to the terms that form it, reaches
+ * 1/(64·n·eps), as in lft. Channels that do not interact (D₂D₁ = 0 by structure) add nothing to
+ * those terms, whatever their gains.
+ *
+ * Noise: @f$ G = \mathrm{blkdiag}(G_1, G_2) @f$ and
+ * @f$ H = [W H_1 \;\; -W D_1 H_2]@f$ (the exact output map of @f$ v @f$). The
+ * paths of measurement noise into states around the loop (@f$ v_1 @f$ through
+ * @f$ B_2 @f$, @f$ v_2 @f$ through @f$ B_1 @f$) are not representable in the (G, H)
+ * split, where only @f$ w @f$ drives states, and are dropped.
+ *
+ * @note Compare with MATLAB®'s feedback(sys1,sys2) (negative feedback).
+ */
+template<
+    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
+    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
+    typename T>
+    requires(NY1 == NU2) && (NU1 == NY2)
+[[nodiscard]] constexpr auto feedback(
+    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
+    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
+) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
+    if (!detail::same_sample_time(sys1.Ts, sys2.Ts)) {
+        return damp::nullopt;
+    }
+
+    constexpr size_t n1 = NX1;
+    constexpr size_t n2 = NX2;
+    constexpr size_t m = NU1;
+    constexpr size_t p = NY1;
+    constexpr size_t nw1 = NW1;
+    constexpr size_t nw2 = NW2;
+    constexpr size_t nv1 = NV1;
+    constexpr size_t nv2 = NV2;
+
+    Matrix<n1 + n2, n1 + n2, T>   A{};
+    Matrix<n1 + n2, m, T>         B{};
+    Matrix<p, n1 + n2, T>         C{};
+    Matrix<p, m, T>               D{};
+    Matrix<n1 + n2, nw1 + nw2, T> G{};
+    Matrix<p, nv1 + nv2, T>       H{};
+
+    const Matrix<m, m, T> I_m = Matrix<m, m, T>::identity();
+    const Matrix<p, p, T> I_p = Matrix<p, p, T>::identity();
+
+    // V = (I_m + D2 D1)^{-1}, W = (I_p + D1 D2)^{-1} via multi-RHS LU solve
+    const auto V_opt = mat::lu_solve(I_m + sys2.D * sys1.D, I_m);
+    const auto W_opt = mat::lu_solve(I_p + sys1.D * sys2.D, I_p);
+    if (!V_opt || !W_opt) {
+        return damp::nullopt;
+    }
+    const Matrix<m, m, T> V = *V_opt;
+    const Matrix<p, p, T> W = *W_opt;
+    const T               cond_V = V.norm() * (I_m.norm() + detail::abs_product_norm(sys2.D, sys1.D)) * static_cast<T>(m) * T{64} * eps<T>();
+    const T               cond_W = W.norm() * (I_p.norm() + detail::abs_product_norm(sys1.D, sys2.D)) * static_cast<T>(p) * T{64} * eps<T>();
+    if (!damp::isfinite(cond_V) || !damp::isfinite(cond_W) || !(cond_V < T{1}) || !(cond_W < T{1})) {
+        return damp::nullopt; // lost to cancellation relative to the terms that form the loop
+    }
+
+    const Matrix B1_V = sys1.B * V;
+    const Matrix W_C1 = W * sys1.C;
+    const Matrix W_D1 = W * sys1.D;
+
+    A.template block<n1, n1>(0, 0) = sys1.A - B1_V * sys2.D * sys1.C;
+    if constexpr (n2 > 0) {
+        A.template block<n1, n2>(0, n1) = -B1_V * sys2.C;
+        A.template block<n2, n1>(n1, 0) = sys2.B * W_C1;
+        A.template block<n2, n2>(n1, n1) = sys2.A - sys2.B * W_D1 * sys2.C;
+    }
+
+    B.template block<n1, m>(0, 0) = B1_V;
+    if constexpr (n2 > 0) {
+        B.template block<n2, m>(n1, 0) = sys2.B * W_D1;
+    }
+
+    C.template block<p, n1>(0, 0) = W_C1;
+    if constexpr (n2 > 0) {
+        C.template block<p, n2>(0, n1) = -W_D1 * sys2.C;
+    }
+
+    D = W_D1;
+
+    G.template block<n1, nw1>(0, 0) = sys1.G;
+    if constexpr (n2 > 0) {
+        G.template block<n2, nw2>(n1, nw1) = sys2.G;
+    }
+
+    H.template block<p, nv1>(0, 0) = W * sys1.H;
+    if constexpr (nv2 > 0) {
+        H.template block<p, nv2>(0, nv1) = -W_D1 * sys2.H;
+    }
+
+    return StateSpace<n1 + n2, m, p, T, nw1 + nw2, nv1 + nv2>{A, B, C, D, G, H, sys1.Ts};
+}
+
+/**
+ * @brief Lower linear fractional transformation: K closes the loop from P's last outputs to its last inputs
+ *
+ * Closes the measured / controlled channels of a MIMO plant while the disturbance → performance
+ * channels stay open for analysis. @p P maps [w; u]→ [z; y]: its last NYK inputs are the controls
+ * u, its last NUK outputs the measurements y, the rest the exogenous inputs w and performance
+ * outputs z. @p K maps y → u, and the result maps w → z:
+ * @f[
+ *   F_l(P, K) = P_{11} + P_{12} K (I - P_{22} K)^{-1} P_{21}.
+ * @f]
+ * The loop is u = K y with no sign change, as MATLAB®'s lft: pass the controller negated for
+ * u = −K y. With @f$ W = (I - D_{22} D_K)^{-1} @f$ (solved via LU, not an explicit inverse) the
+ * measurement is @f$ y = W (C_2 x + D_{22} C_K x_K + D_{21} w) @f$ and the state is
+ * @f$ [x; x_K]@f$.
+ *
+ * Returns @c nullopt if sample times differ or the loop is ill-posed: @f$ I - D_{22} D_K @f$
+ * singular, or so close to it that @f$ \|W\|_F (\|I\|_F + \|\,|D_{22}|\,|D_K|\,\|_F) @f$
+ * (entrywise magnitudes), its condition relative to the terms that form it, reaches
+ * 1/(64·NUK·eps).
+ *
+ * Noise: @f$ G = \mathrm{blkdiag}(G_P, G_K) @f$; H is the exact map of P's and K's measurement
+ * noise to z. Their paths into the states around the loop are not representable in the (G, H)
+ * split, where only w drives states, and are dropped (as in feedback).
+ *
+ * @note Compare with MATLAB®'s lft(P, K) (K's sizes set the partition).
+ * @see "Robust and Optimal Control" (Zhou, Doyle & Glover, 1996), §10 (linear fractional transformations)
+ * @see "Multivariable Feedback Control" (Skogestad & Postlethwaite, 2005), Appendix A.7
+ *
+ * @param P Generalized plant, inputs [w; u], outputs [z; y]
+ * @param K Controller, NUK measurements in, NYK controls out
+ * @return The closed loop w → z (NXP + NXK states), or @c nullopt as above
+ */
+template<
+    size_t NXP, size_t NUP, size_t NYP, size_t NWP, size_t NVP,
+    size_t NXK, size_t NUK, size_t NYK, size_t NWK, size_t NVK,
+    typename T>
+    requires(NUK <= NYP) && (NYK <= NUP)
+[[nodiscard]] constexpr auto lft(
+    const StateSpace<NXP, NUP, NYP, T, NWP, NVP>& P,
+    const StateSpace<NXK, NUK, NYK, T, NWK, NVK>& K
+) -> damp::optional<StateSpace<NXP + NXK, NUP - NYK, NYP - NUK, T, NWP + NWK, NVP + NVK>> {
+    if (!detail::same_sample_time(P.Ts, K.Ts)) {
+        return damp::nullopt;
+    }
+
+    constexpr size_t nx = NXP;
+    constexpr size_t nk = NXK;
+    constexpr size_t nw = NUP - NYK; // exogenous inputs
+    constexpr size_t nu = NYK;       // controls
+    constexpr size_t nz = NYP - NUK; // performance outputs
+    constexpr size_t ny = NUK;       // measurements
+
+    const Matrix<nx, nu, T>  B2 = P.B.template block<nx, nu>(0, nw);
+    const Matrix<nz, nx, T>  C1 = P.C.template block<nz, nx>(0, 0);
+    const Matrix<ny, nx, T>  C2 = P.C.template block<ny, nx>(nz, 0);
+    const Matrix<nz, nw, T>  D11 = P.D.template block<nz, nw>(0, 0);
+    const Matrix<nz, nu, T>  D12 = P.D.template block<nz, nu>(0, nw);
+    const Matrix<ny, nw, T>  D21 = P.D.template block<ny, nw>(nz, 0);
+    const Matrix<ny, nu, T>  D22 = P.D.template block<ny, nu>(nz, nw);
+    const Matrix<nz, NVP, T> H1 = P.H.template block<nz, NVP>(0, 0);
+    const Matrix<ny, NVP, T> H2 = P.H.template block<ny, NVP>(nz, 0);
+
+    // W = (I − D22 DK)⁻¹, refused when singular relative to the terms that form it.
+    const Matrix<ny, ny, T> I_y = Matrix<ny, ny, T>::identity();
+    const auto              W_opt = mat::lu_solve(I_y - D22 * K.D, I_y);
+    if (!W_opt) {
+        return damp::nullopt;
+    }
+    const Matrix<ny, ny, T> W = *W_opt;
+    const T                 condition = W.norm() * (I_y.norm() + detail::abs_product_norm(D22, K.D));
+    if (!damp::isfinite(condition) || !(condition * static_cast<T>(ny) * T{64} * eps<T>() < T{1})) {
+        return damp::nullopt;
+    }
+
+    // y = W·(C2 x + D22 CK xK + D21 w + H2 vP + D22 HK vK), u = CK xK + DK y + HK vK.
+    const Matrix<ny, nx, T>  Y_x = W * C2;
+    const Matrix<ny, nk, T>  Y_k = W * D22 * K.C;
+    const Matrix<ny, nw, T>  Y_w = W * D21;
+    const Matrix<nu, nx, T>  U_x = K.D * Y_x;
+    const Matrix<nu, nk, T>  U_k = K.C + K.D * Y_k;
+    const Matrix<nu, nw, T>  U_w = K.D * Y_w;
+    const Matrix<nu, NVP, T> U_vP = K.D * W * H2;
+    const Matrix<nu, NVK, T> U_vK = K.H + K.D * W * D22 * K.H;
+
+    StateSpace<nx + nk, nw, nz, T, NWP + NWK, NVP + NVK> out{};
+    out.G = Matrix<nx + nk, NWP + NWK, T>{}; // blkdiag, not the square default identity
+    out.H = Matrix<nz, NVP + NVK, T>{};
+    out.A.template block<nx, nx>(0, 0) = P.A + B2 * U_x;
+    out.B.template block<nx, nw>(0, 0) = P.B.template block<nx, nw>(0, 0) + B2 * U_w;
+    out.C.template block<nz, nx>(0, 0) = C1 + D12 * U_x;
+    out.G.template block<nx, NWP>(0, 0) = P.G;
+    if constexpr (nk > 0) {
+        out.A.template block<nx, nk>(0, nx) = B2 * U_k;
+        out.A.template block<nk, nx>(nx, 0) = K.B * Y_x;
+        out.A.template block<nk, nk>(nx, nx) = K.A + K.B * Y_k;
+        out.B.template block<nk, nw>(nx, 0) = K.B * Y_w;
+        out.C.template block<nz, nk>(0, nx) = D12 * U_k;
+        out.G.template block<nk, NWK>(nx, NWP) = K.G;
+    }
+    out.D = D11 + D12 * U_w;
+    out.H.template block<nz, NVP>(0, 0) = H1 + D12 * U_vP;
+    if constexpr (NVK > 0) {
+        out.H.template block<nz, NVK>(0, NVP) = D12 * U_vK;
+    }
+    out.Ts = P.Ts;
+    return out;
+}
+
+/**
+ * @brief Differencing connection: outputs y = y₁ − y₂
+ *
+ * @return Composed system, or @c nullopt if sample times differ
+ */
+template<
+    size_t NX1, size_t NU1, size_t NY1, size_t NW1, size_t NV1,
+    size_t NX2, size_t NU2, size_t NY2, size_t NW2, size_t NV2,
+    typename T>
+    requires(NU1 == NU2) && (NY1 == NY2)
+[[nodiscard]] constexpr auto subtract(
+    const StateSpace<NX1, NU1, NY1, T, NW1, NV1>& sys1,
+    const StateSpace<NX2, NU2, NY2, T, NW2, NV2>& sys2
+) -> damp::optional<StateSpace<NX1 + NX2, NU1, NY1, T, NW1 + NW2, NV1 + NV2>> {
+    StateSpace<NX2, NU2, NY2, T, NW2, NV2> negated = sys2; // −y₂: C, D and H change sign
+    negated.C = -sys2.C;
+    negated.D = -sys2.D;
+    negated.H = -sys2.H;
+    return parallel(sys1, negated);
+}
+
+// --- Operators (MATLAB®-compatible; return optional like the free functions) ---
+
+namespace detail {
+
+/** @brief True for a StateSpace. */
+template<typename S>
+inline constexpr bool is_state_space_v = false;
+
+/** @brief True for a StateSpace. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+inline constexpr bool is_state_space_v<StateSpace<NX, NU, NY, T, NW, NV>> = true;
+
+/** @brief An operand of the StateSpace operators: a system, or the optional one an earlier operator returned. */
+template<typename S>
+concept state_space_operand = is_state_space_v<S> || (is_state_space_v<typename S::value_type> && damp::is_same_v<S, damp::optional<typename S::value_type>>);
+
+/** @brief Whether an operand holds a system: a StateSpace always, an optional when engaged. */
+template<state_space_operand S>
+[[nodiscard]] constexpr bool holds_system([[maybe_unused]] const S& operand) {
+    if constexpr (is_state_space_v<S>) {
+        return true;
+    } else {
+        return operand.has_value();
+    }
+}
+
+/** @brief The system an operand holds: itself, or the optional's value (when @ref holds_system). */
+template<state_space_operand S>
+[[nodiscard]] constexpr const auto& held_system(const S& operand) {
+    if constexpr (is_state_space_v<S>) {
+        return operand;
+    } else {
+        return *operand;
+    }
+}
+
+} // namespace detail
+
+/**
+ * @brief Parallel connection matching MATLAB®: @c sys1 + sys2 ≡ @c parallel(sys1, sys2)
+ *
+ * Either operand may be the optional an earlier operator returned, so a chain is checked once:
+ * an empty operand gives @c nullopt.
+ */
+template<detail::state_space_operand S1, detail::state_space_operand S2>
+[[nodiscard]] constexpr auto operator+(const S1& sys1, const S2& sys2) {
+    using Result = decltype(parallel(detail::held_system(sys1), detail::held_system(sys2)));
+    if (!detail::holds_system(sys1) || !detail::holds_system(sys2)) {
+        return Result{};
+    }
+    return parallel(detail::held_system(sys1), detail::held_system(sys2));
+}
+
+/**
+ * @brief Differencing connection: @c sys1 - sys2 ≡ @c subtract(sys1, sys2)
+ *
+ * Either operand may be the optional an earlier operator returned, so a chain is checked once:
+ * an empty operand gives @c nullopt.
+ */
+template<detail::state_space_operand S1, detail::state_space_operand S2>
+[[nodiscard]] constexpr auto operator-(const S1& sys1, const S2& sys2) {
+    using Result = decltype(subtract(detail::held_system(sys1), detail::held_system(sys2)));
+    if (!detail::holds_system(sys1) || !detail::holds_system(sys2)) {
+        return Result{};
+    }
+    return subtract(detail::held_system(sys1), detail::held_system(sys2));
+}
+
+/**
+ * @brief Series product matching MATLAB®: @c sys1 * sys2 ≡ @c series(sys2, sys1)
+ *
+ * Signal path: @f$ u \to \mathrm{sys2} \to \mathrm{sys1} \to y @f$
+ * (right factor acts first), so `a * b * c` is `series(series(c, b), a)`. Prefer @ref series
+ * when reading left-to-right. Either operand may be the optional an earlier operator returned,
+ * so a chain is checked once: an empty operand gives @c nullopt.
+ */
+template<detail::state_space_operand S1, detail::state_space_operand S2>
+[[nodiscard]] constexpr auto operator*(const S1& sys1, const S2& sys2) {
+    using Result = decltype(series(detail::held_system(sys2), detail::held_system(sys1)));
+    if (!detail::holds_system(sys1) || !detail::holds_system(sys2)) {
+        return Result{};
+    }
+    return series(detail::held_system(sys2), detail::held_system(sys1));
+}
+
+/**
+ * @brief One term of a linear output mix: k · y_iy
+ *
+ * Used by @ref mix (u-path feedforward of a plant output) and @ref mix_outputs.
+ */
+template<typename T = double>
+struct SsFeed {
+    size_t iy{};    ///< Output index (0-based)
+    T      k{T{1}}; ///< Weight on that output
+};
+
+/**
+ * @brief Static gain y = k u (no states)
+ *
+ * Use as the second argument of @ref feedback for unity (or weighted) loops.
+ */
+template<typename T = double>
+[[nodiscard]] constexpr StateSpace<0, 1, 1, T> ss_gain(T k) {
+    StateSpace<0, 1, 1, T> sys{};
+    sys.D(0, 0) = k;
+    return sys;
+}
+
+/**
+ * @brief SISO channel slice y_iy / u_iu
+ *
+ * @return Sliced system, or @c nullopt if @p iy / @p iu is out of range
+ * @note Compare with MATLAB®'s @c sys(iy+1, iu+1) (1-based).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> select(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    size_t                                   iy,
+    size_t                                   iu
+) {
+    if (iy >= NY || iu >= NU) {
+        return damp::nullopt;
+    }
+    StateSpace<NX, 1, 1, T, NW, NV> out{};
+    out.A = sys.A;
+    out.G = sys.G;
+    out.Ts = sys.Ts;
+    for (size_t i = 0; i < NX; ++i) {
+        out.B(i, 0) = sys.B(i, iu);
+    }
+    for (size_t j = 0; j < NX; ++j) {
+        out.C(0, j) = sys.C(iy, j);
+    }
+    out.D(0, 0) = sys.D(iy, iu);
+    if constexpr (NV > 0) {
+        for (size_t v = 0; v < NV; ++v) {
+            out.H(0, v) = sys.H(iy, v);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Fold plant outputs into one input: v = g u + Σ kᵢ yᵢ
+ *
+ * Example: a summer on a controlled-source command
+ * (@f$ v_{\mathrm{sw}} = u + V_{\mathrm{out}} @f$). Returns NU=1, same NY.
+ * An ill-posed algebraic loop (@f$ 1 - k^\top D_{\cdot,\mathrm{iu}} @f$ lost to
+ * cancellation, relative to the terms forming it) is @c nullopt.
+ *
+ * Noise: G is kept; H is the exact output map of v,
+ * @f$ H + D_{\cdot,\mathrm{iu}} (1 - k^\top D_{\cdot,\mathrm{iu}})^{-1} k^\top H @f$. The path of
+ * measurement noise into the states through B is not representable in the (G, H) split and is
+ * dropped (as in feedback).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NF>
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, NY, T, NW, NV>> mix(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    size_t                                   iu,
+    T                                        path_gain,
+    const damp::array<SsFeed<T>, NF>&        feeds
+) {
+    if (iu >= NU) {
+        return damp::nullopt;
+    }
+    damp::array<T, NY> kvec{};
+    for (size_t f = 0; f < NF; ++f) {
+        if (feeds[f].iy >= NY) {
+            return damp::nullopt;
+        }
+        kvec[feeds[f].iy] += feeds[f].k;
+    }
+    T den = T{1};
+    T den_scale = T{1};
+    for (size_t i = 0; i < NY; ++i) {
+        den -= kvec[i] * sys.D(i, iu);
+        den_scale += damp::abs(kvec[i] * sys.D(i, iu));
+    }
+    if (!(damp::abs(den) > static_cast<T>(NY + 1) * T{64} * eps<T>() * den_scale)) {
+        return damp::nullopt;
+    }
+    const T inv = T{1} / den;
+
+    damp::array<T, NX> Ck{};
+    damp::array<T, NV> Hk{};
+    for (size_t i = 0; i < NY; ++i) {
+        for (size_t j = 0; j < NX; ++j) {
+            Ck[j] += kvec[i] * sys.C(i, j);
+        }
+        for (size_t v = 0; v < NV; ++v) {
+            Hk[v] += kvec[i] * sys.H(i, v);
+        }
+    }
+
+    StateSpace<NX, 1, NY, T, NW, NV> out{};
+    out.A = sys.A;
+    out.G = sys.G;
+    out.Ts = sys.Ts;
+    for (size_t i = 0; i < NX; ++i) {
+        const T bi = sys.B(i, iu);
+        out.B(i, 0) = inv * path_gain * bi;
+        for (size_t j = 0; j < NX; ++j) {
+            out.A(i, j) += inv * bi * Ck[j];
+        }
+    }
+    for (size_t i = 0; i < NY; ++i) {
+        const T Di = sys.D(i, iu);
+        for (size_t j = 0; j < NX; ++j) {
+            out.C(i, j) = sys.C(i, j) + Di * inv * Ck[j];
+        }
+        for (size_t v = 0; v < NV; ++v) {
+            out.H(i, v) = sys.H(i, v) + Di * inv * Hk[v];
+        }
+        out.D(i, 0) = Di * inv * path_gain;
+    }
+    return out;
+}
+
+/** @brief mix() with no feedforward terms. */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr auto mix(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    size_t                                   iu,
+    T                                        path_gain = T{1}
+) {
+    return mix(sys, iu, path_gain, damp::array<SsFeed<T>, 0>{});
+}
+
+/**
+ * @brief Linear combination of outputs: y = Σ αⱼ yⱼ
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NT>
+    requires(NT > 0)
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, NU, 1, T, NW, NV>> mix_outputs(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    const damp::array<SsFeed<T>, NT>&        terms
+) {
+    for (size_t t = 0; t < NT; ++t) {
+        if (terms[t].iy >= NY) {
+            return damp::nullopt;
+        }
+    }
+    StateSpace<NX, NU, 1, T, NW, NV> out{};
+    out.A = sys.A;
+    out.B = sys.B;
+    out.G = sys.G;
+    out.H = Matrix<1, NV, T>{}; // not the 1×1 default identity: the sum starts from zero
+    out.Ts = sys.Ts;
+    for (size_t t = 0; t < NT; ++t) {
+        const T      k = terms[t].k;
+        const size_t iy = terms[t].iy;
+        for (size_t j = 0; j < NX; ++j) {
+            out.C(0, j) += k * sys.C(iy, j);
+        }
+        for (size_t j = 0; j < NU; ++j) {
+            out.D(0, j) += k * sys.D(iy, j);
+        }
+        for (size_t v = 0; v < NV; ++v) {
+            out.H(0, v) += k * sys.H(iy, v);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief Unity (or weighted) negative feedback around @p G_loop, read @p G_out
+ *
+ * @p G_loop and @p G_out must share A, B and Ts (same realization, different C/D) —
+ * typically @c series(C, P_i) and @c series(C, P_v) from one mixed plant. G is that of
+ * @p G_loop; H is the exact map of v to the read output,
+ * @f$ H_{out} - D_{out} k H_{loop} / (1 + k D_{loop}) @f$.
+ * Returns @c nullopt if A, B or Ts differ, or the loop is ill-posed (as feedback).
+ */
+template<size_t NX, typename T, size_t NW, size_t NV>
+[[nodiscard]] constexpr damp::optional<StateSpace<NX, 1, 1, T, NW, NV>> feedback_read(
+    const StateSpace<NX, 1, 1, T, NW, NV>& G_loop,
+    const StateSpace<NX, 1, 1, T, NW, NV>& G_out,
+    T                                      k = T{1}
+) {
+    if (!(G_loop.A == G_out.A) || !(G_loop.B == G_out.B) || !detail::same_sample_time(G_loop.Ts, G_out.Ts)) {
+        return damp::nullopt; // not one realization read through two outputs
+    }
+    const auto cl = feedback(G_loop, ss_gain(k)); // refuses an ill-posed 1 + k·D_loop
+    if (!cl) {
+        return damp::nullopt;
+    }
+    const T inv = T{1} / (T{1} + (k * G_loop.D(0, 0)));
+    const T Dout = G_out.D(0, 0);
+    auto    out = *cl;
+    for (size_t j = 0; j < NX; ++j) {
+        out.C(0, j) = G_out.C(0, j) - Dout * inv * k * G_loop.C(0, j);
+    }
+    out.D(0, 0) = Dout * inv;
+    out.H = G_out.H - (G_loop.H * (Dout * inv * k));
+    return out;
+}
+
+} // namespace damp

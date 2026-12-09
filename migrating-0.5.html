@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating to 0.5 · Damp</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v0.5.0 · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site"><a href="index.html">Home</a><a href="designs.html">Designs</a><a href="options.html">Options</a><a href="specs.html">Specs</a><a href="https://github.com/Wetmelon/damp">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="damp-docs.zip" download>All pages, as a .zip</a><a href="damp-docs.html">Every page on one page, to read or print</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference"><input id="q" type="search" placeholder="Filter designs, options and specs" aria-label="Filter designs, options and specs"><div class="navsec"><a class="navh" href="designs.html">Designs</a><details class="cat"><summary>State feedback and MPC</summary><a href="design.state_feedback.html">state_feedback</a><a href="design.mpc.html">mpc</a><a href="design.state_feedforward.html">state_feedforward</a><a href="design.output_inverse.html">output_inverse</a></details><details class="cat"><summary>State estimation</summary><a href="design.kalman.html">kalman</a><a href="design.observer.html">observer</a><a href="design.mhe.html">mhe</a><a href="design.eso.html">eso</a><a href="design.dob.html">dob</a><a href="design.classical_dob.html">classical_dob</a></details><details class="cat"><summary>Single-loop control</summary><a href="design.pid.html">pid</a><a href="design.pr.html">pr</a><a href="design.lead_lag.html">lead_lag</a><a href="design.lead.html">lead</a><a href="design.lag.html">lag</a><a href="design.lead_lag_direct.html">lead_lag_direct</a><a href="design.smc.html">smc</a><a href="design.stsmc.html">stsmc</a><a href="design.adrc.html">adrc</a><a href="design.smith_predictor.html">smith_predictor</a><a href="design.repetitive.html">repetitive</a><a href="design.repetitive_binomial.html">repetitive_binomial</a><a href="design.esc.html">esc</a><a href="design.esc_mppt.html">esc_mppt</a></details><details class="cat"><summary>Identification and tuning</summary><a href="design.rls.html">rls</a><a href="design.first_order_plant_estimator.html">first_order_plant_estimator</a><a href="design.parameter_drift_monitor.html">parameter_drift_monitor</a><a href="design.relay_test.html">relay_test</a></details><details class="cat"><summary>Linearization and trim</summary><a href="design.linearize.html">linearize</a><a href="design.trim.html">trim</a></details><details class="cat"><summary>Signals and sensors</summary><a href="design.pll.html">pll</a><a href="design.encoder_tracker.html">encoder_tracker</a></details></div><div class="navsec"><a class="navh" href="options.html">Options</a><details class="cat"><summary>Limits</summary><a href="option.InputLimits.html">InputLimits</a><a href="option.InputRateLimits.html">InputRateLimits</a><a href="option.OutputLimits.html">OutputLimits</a><a href="option.StateLimits.html">StateLimits</a><a href="option.DisturbanceLimits.html">DisturbanceLimits</a><a href="option.OperatingPointLimits.html">OperatingPointLimits</a><a href="option.ParameterLimits.html">ParameterLimits</a><a href="option.DemandLimit.html">DemandLimit</a></details><details class="cat"><summary>Reference and handover</summary><a href="option.IntegralAction.html">IntegralAction</a><a href="option.TrackedOutputs.html">TrackedOutputs</a><a href="option.SetpointWeights.html">SetpointWeights</a><a href="option.Handover.html">Handover</a></details><details class="cat"><summary>Disturbances</summary><a href="option.InputDisturbance.html">InputDisturbance</a><a href="option.OutputDisturbance.html">OutputDisturbance</a><a href="option.PlantDisturbance.html">PlantDisturbance</a><a href="option.CustomDisturbance.html">CustomDisturbance</a><a href="option.MeasuredDisturbance.html">MeasuredDisturbance</a></details><details class="cat"><summary>Filters</summary><a href="option.KalmanNoise.html">KalmanNoise</a><a href="option.ObserverPoles.html">ObserverPoles</a><a href="option.ObserverGain.html">ObserverGain</a><a href="option.InitialEstimate.html">InitialEstimate</a><a href="option.InnovationDeadband.html">InnovationDeadband</a><a href="option.RecursiveArrival.html">RecursiveArrival</a></details><details class="cat"><summary>Delays</summary><a href="option.InputDelay.html">InputDelay</a><a href="option.OutputDelay.html">OutputDelay</a></details><details class="cat"><summary>MPC</summary><a href="option.DareCost.html">DareCost</a><a href="option.InvariantSet.html">InvariantSet</a><a href="option.TerminalCost.html">TerminalCost</a><a href="option.QPIterations.html">QPIterations</a></details><details class="cat"><summary>PID and PR</summary><a href="option.DerivativeFilter.html">DerivativeFilter</a><a href="option.AntiWindup.html">AntiWindup</a><a href="option.Harmonics.html">Harmonics</a></details><details class="cat"><summary>Operating point and trim</summary><a href="option.OperatingPoint.html">OperatingPoint</a><a href="option.JacobianStep.html">JacobianStep</a><a href="option.FixedStates.html">FixedStates</a><a href="option.FixedInputs.html">FixedInputs</a><a href="option.StateDerivative.html">StateDerivative</a></details><details class="cat"><summary>Experiments</summary><a href="option.LimitCycle.html">LimitCycle</a><a href="option.Timeout.html">Timeout</a></details><details class="cat"><summary>Encoders</summary><a href="option.InterpolatePosition.html">InterpolatePosition</a></details></div><div class="navsec"><a class="navh" href="specs.html">Specs</a><details class="cat"><summary>LQ and MPC specs</summary><a href="spec.LQRCost.html">LQRCost</a><a href="spec.Poles.html">Poles</a><a href="spec.Gain.html">Gain</a><a href="spec.MPCCost.html">MPCCost</a></details><details class="cat"><summary>PID rules, gains and models</summary><a href="spec.SIMC.html">SIMC</a><a href="spec.AMIGO.html">AMIGO</a><a href="spec.LoopShape.html">LoopShape</a><a href="spec.PolePlacement.html">PolePlacement</a><a href="spec.Parallel.html">Parallel</a><a href="spec.Standard.html">Standard</a><a href="spec.FOPDT.html">FOPDT</a><a href="spec.Ultimate.html">Ultimate</a></details><details class="cat"><summary>Single-loop specs</summary><a href="spec.PRSpec.html">PRSpec</a><a href="spec.LeadLagSpec.html">LeadLagSpec</a><a href="spec.LeadSpec.html">LeadSpec</a><a href="spec.LagSpec.html">LagSpec</a><a href="spec.LeadLagGains.html">LeadLagGains</a><a href="spec.SMCGains.html">SMCGains</a><a href="spec.STSMCSpec.html">STSMCSpec</a><a href="spec.STSMCGains.html">STSMCGains</a><a href="spec.ADRCGains.html">ADRCGains</a><a href="spec.RepetitiveSpec.html">RepetitiveSpec</a><a href="spec.ESCSpec.html">ESCSpec</a></details><details class="cat"><summary>Estimator specs</summary><a href="spec.ESOGains.html">ESOGains</a><a href="spec.DOBSpec.html">DOBSpec</a><a href="spec.ClassicalDobSpec.html">ClassicalDobSpec</a></details><details class="cat"><summary>Identification specs</summary><a href="spec.RlsGains.html">RlsGains</a><a href="spec.FirstOrderPlantEstimatorConfig.html">FirstOrderPlantEstimatorConfig</a><a href="spec.ParameterDriftMonitorSpec.html">ParameterDriftMonitorSpec</a><a href="spec.RelayTestSpec.html">RelayTestSpec</a></details><details class="cat"><summary>Signal and sensor specs</summary><a href="spec.PLLSpec.html">PLLSpec</a><a href="spec.EncoderTrackerSpec.html">EncoderTrackerSpec</a></details></div><p class="none" id="qnone" hidden>Nothing matches.</p></nav>
+<main>
+<div class="crumb"><a href="index.html">Home</a></div>
+<h1 class="title">Migrating to 0.5</h1><p>Some of the 0.5 API breaks. This page lists the old spelling and the new one, by topic. The <a href="changelog.html">CHANGELOG</a> has every entry; <a href="https://github.com/Wetmelon/damp/blob/main/docs/design_calls.md">design_calls.md</a> has each design's options. From 0.3, start with <a href="migrating-0.4.html">migrating_0.4.md</a>.</p>
+<h2 id="the-spec-names-its-type">The spec names its type</h2>
+<p>A design's spec, the argument after the plant (or <code>pll</code>'s <code>f_nom</code>) and <code>Ts</code>, names its type, one of the kinds its slot takes, with no default (<a href="https://github.com/Wetmelon/damp/issues/343">#343</a>). Bare braces in its place don't compile, and the message names the kinds. The spec still takes its sizes and scalar from its fields, so it names no size, and the design converts the scalar to the plant's. The costs are named for what they are. A design that takes its spec first, before <code>Ts</code> (<code>design::dob({.bandwidth = 50.0}, kTs)</code>, <code>adrc</code>, <code>pr</code> and the like), keeps its bare braces.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::state_feedback(plant, kTs, {.Q = Q, .R = R}, opts...)</code></td>
+<td><code>design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>design::LQRWeights{.Q, .R, .N}</code>, <code>LQRWeights&lt;NX, NU, T&gt;</code></td>
+<td><code>design::LQRCost{.Q, .R, .N}</code>, <code>LQRCost&lt;NX, NU, T&gt;</code>: the same fields, and the type <code>design::discretize_lqr_cost</code> returns</td>
+</tr>
+<tr>
+<td><code>design::observer(plant, kTs, {.Q = Qc, .R = R}, opts...)</code></td>
+<td><code>design::observer(plant, kTs, design::KalmanNoise{.Q = Qc, .R = R}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>design::observer(plant, kTs, {p1, p2, ...}, opts...)</code></td>
+<td><code>design::observer(plant, kTs, design::ObserverPoles{p1, p2, ...}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>design::kalman(plant, kTs, {.Q, .R}, opts...)</code>, <code>design::mhe&lt;NH&gt;(plant, kTs, {.Q, .R}, opts...)</code></td>
+<td><code>design::kalman(plant, kTs, design::KalmanNoise{.Q, .R}, opts...)</code>, and the same for <code>mhe</code></td>
+</tr>
+<tr>
+<td>A <code>KalmanNoise</code> in another scalar than the plant's, refused</td>
+<td>converted to the plant's, its sizes still the plant's</td>
+</tr>
+<tr>
+<td><code>design::mpc&lt;NP, NC&gt;(plant, kTs, {.Qy = 1.0, .Rdu = 0.1}, opts...)</code>, <code>{}</code> for the defaults</td>
+<td><code>design::mpc&lt;NP, NC&gt;(plant, kTs, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, opts...)</code>, <code>design::MPCCost{}</code></td>
+</tr>
+<tr>
+<td><code>design::MPCWeights&lt;NU, NY, T&gt;{.Qy = {1.0}, .Rdu = {0.1}}</code></td>
+<td><code>design::MPCCost{.Qy = 1.0, .Rdu = 0.1}</code>: no sizes, each weight a <code>Matrix</code>, a scalar for one, or left out (<code>Qy</code> and <code>Rdu</code> the identity, <code>Ru</code> zero); a weight in braces doesn't compile</td>
+</tr>
+<tr>
+<td><code>design::TerminalWeight{.Qy = ...}</code></td>
+<td><code>design::TerminalCost{.Qy = ...}</code></td>
+</tr>
+<tr>
+<td><code>design::classical_dob&lt;NQ&gt;(plant, kTs, {.q_bandwidth = w}, opts...)</code></td>
+<td><code>design::classical_dob&lt;NQ&gt;(plant, kTs, design::ClassicalDobSpec{.q_bandwidth = w}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>design::pll(f_nom, kTs, {.bandwidth = w, .damping = z}, opts...)</code></td>
+<td><code>design::pll(f_nom, kTs, design::PLLSpec{.bandwidth = w, .damping = z}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>design::kind::Weights</code></td>
+<td><code>design::kind::GainSpec</code>, <code>state_feedback</code>'s slot; <code>MPCCost</code>, <code>ClassicalDobSpec</code> and <code>PLLSpec</code> have kinds of their own</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-operating-point">The operating point</h2>
+<p><code>design::linearize</code> and <code>design::relay_test</code> take their point as a <code>design::OperatingPoint{.x, .u, .y}</code>, the point every design about one takes (<a href="https://github.com/Wetmelon/damp/issues/336">#336</a>). A design given the linearization as its plant runs about the point, in absolute units.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::linearize(f, h, x_op, u_op)</code>, <code>design::linearize(f, h, x_op, u_op, epsilon)</code></td>
+<td><code>design::linearize(f, h, design::OperatingPoint{.x = x_op, .u = u_op})</code>, and <code>design::JacobianStep{epsilon}</code> among the options; with no point, at the origin</td>
+</tr>
+<tr>
+<td><code>lin.x_op</code>, <code>lin.u_op</code>, <code>lin.y_op</code></td>
+<td><code>lin.operating_point.x</code>, <code>.u</code>, <code>.y</code></td>
+</tr>
+<tr>
+<td><code>design::state_feedback(lin.to_state_space(), …)</code> with the law ticked on x − x_op and u_op added</td>
+<td><code>design::state_feedback(lin, …)</code>: the law takes x and returns u absolute. A point that is not at rest is refused, <code>DesignStatus::not_at_rest</code>; <code>lin.to_state_space()</code> with an <code>OperatingPoint</code> option states the point instead</td>
+</tr>
+<tr>
+<td><code>design::relay_test(spec, kTs, design::OperatingPoint{.setpoint = r, .bias = u_bias})</code>, <code>res.operating_point.setpoint</code>, <code>.bias</code></td>
+<td><code>design::relay_test(spec, kTs, design::OperatingPoint{.x = {}, .u = {u_bias}, .y = {r}})</code>, <code>res.operating_point.y(0)</code>, <code>.u(0)</code></td>
+</tr>
+<tr>
+<td>A non-finite point or guess to <code>linearize</code> or <code>trim</code>: <code>bad_weights</code></td>
+<td><code>invalid_parameter</code>, as every design refuses one</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="an-estimators-ticks">An estimator's ticks</h2>
+<p>Every estimator's <code>predict</code> and <code>update</code> return nothing, and <code>last_status()</code> says what the last update did (<a href="https://github.com/Wetmelon/damp/issues/294">#294</a>). Its <code>step</code> returns the estimate it holds.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>if (!kf.update(y)) { ... }</code>, and the same on <code>ExtendedKalmanFilter</code>, <code>UnscentedKalmanFilter</code>, <code>MHE</code>, <code>RLS</code>, <code>DOB</code>, <code>EncoderTracker</code> and <code>FirstOrderPlantEstimator</code></td>
+<td><code>kf.update(y); if (kf.last_status() != UpdateStatus::ok) { ... }</code>; on <code>MHE</code>, <code>last_status()</code> is its QP's <code>design::QPStatus</code></td>
+</tr>
+<tr>
+<td><code>(void)kf.update(y);</code></td>
+<td><code>kf.update(y);</code></td>
+</tr>
+<tr>
+<td><code>eskf.update_innovation(nu, H, R)</code>, <code>nav.update_position(p)</code> and the other aiding updates, each a <code>bool</code></td>
+<td>the same calls, returning nothing; <code>last_status()</code></td>
+</tr>
+<tr>
+<td><code>if (!ins_update_position(eskf, x, p, R)) { ... }</code>, and <code>ins_update_velocity</code>, <code>_zupt</code>, <code>_heading</code>, <code>_orientation</code>, <code>_pose</code>, <code>_pose_heading</code></td>
+<td><code>ins_update_position(eskf, x, p, R); if (eskf.last_status() != UpdateStatus::ok) { ... }</code>: the ESKF's status; a pose update stops at a refused position as before</td>
+</tr>
+<tr>
+<td><code>T rate = red.update(f);</code> (<code>RobustExactDifferentiator</code>)</td>
+<td><code>T rate = red.step(f);</code>, and <code>red.last_status()</code> says whether it took the sample: one that is not finite is refused, both estimates held</td>
+</tr>
+<tr>
+<td><code>SinglePhasePLL</code>, <code>ThreePhasePLL</code>, <code>DsogiPll</code> and <code>SogiFll</code> fed a NaN, which stayed in their state</td>
+<td>refused: <code>last_status()</code> is <code>UpdateStatus::refused</code>, the loop and the front end held; a PLL's phase runs on at its frequency</td>
+</tr>
+<tr>
+<td><code>rls.predict(phi)</code>, the model's output φᵀθ</td>
+<td><code>rls.output(phi)</code></td>
+</tr>
+<tr>
+<td><code>ComplementaryFilter</code>, <code>MadgwickFilter</code>, <code>MahonyFilter</code> and <code>ESKFOrientationFilter</code>'s <code>step(...)</code>, returning nothing</td>
+<td>the same, returning q̂ (<code>ComplementaryFilter&lt;T, T&gt;</code> its scalar estimate)</td>
+</tr>
+<tr>
+<td><code>SinglePhasePLL</code>, <code>ThreePhasePLL</code> and <code>DsogiPll</code>'s <code>step(...)</code>, <code>SogiFll::step(in)</code> and <code>StateVariableFilter::step(u)</code>, returning nothing</td>
+<td>the same, returning θ̂ [rad], ω̂ [rad/s] and the filtered signals</td>
+</tr>
+<tr>
+<td><code>ParameterDriftMonitor&lt;T&gt; m{fast_alpha, slow_alpha, threshold}</code>, weights per sample</td>
+<td><code>ParameterDriftMonitor m{design::parameter_drift_monitor({.fast_time = τ_f, .slow_time = τ_s, .threshold = 3.0}, kTs)}</code>, time constants in seconds; a weight α is the time constant −Ts / ln(1 − α)</td>
+</tr>
+<tr>
+<td><code>bool drifted = m.update(r);</code></td>
+<td><code>m.update(r); bool drifted = m.drift_detected();</code></td>
+</tr>
+<tr>
+<td><code>ParameterDriftMonitor&lt;T&gt; m;</code>, a monitor on the default weights</td>
+<td>not <code>valid()</code>, and refuses every update, until it is assigned a design: <code>m = ParameterDriftMonitor{design::parameter_drift_monitor(spec, kTs)}</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="an-estimators-state-is-the-estimate">An estimator's state is the estimate</h2>
+<p>Everything a runtime takes or reports is in absolute units, and a deviation it works in is internal (<a href="https://github.com/Wetmelon/damp/blob/main/docs/architecture.md#operating-point">architecture.md</a>). One 0.4 accessor returned a deviation: the state of a <code>FixedGainObserver</code> with a disturbance model, which it stores as a deviation from its anchor. The operating point is new in 0.5, so the rows about one have no 0.4 spelling.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>obs.state()</code>, <code>obs.step(y, u)</code> on a filter with a disturbance model (an LQG's or an MPC's <code>law.estimator</code>): the stored deviation from the anchor, by const reference</td>
+<td>the estimate [x̂; d̂], by value: <code>state_estimate()</code>, then <code>disturbance_estimate()</code>, the anchor added. Without a disturbance model and without a point it is the estimate by const reference, as it was</td>
+</tr>
+<tr>
+<td><code>obs.set_state(x)</code>, <code>obs.set_state(i, v)</code> on that filter: the stored deviation</td>
+<td>the estimate, as <code>state()</code> reports it</td>
+</tr>
+<tr>
+<td><code>obs.at_command()</code>, the stored state by value</td>
+<td>the same, by const reference: the one name of the stored deviation, for a law that reads it in place</td>
+</tr>
+<tr>
+<td><code>const ColVec&lt;NX, T&gt;&amp; x = est.step(y, u);</code> in code generic over <code>StateEstimator</code></td>
+<td><code>const auto&amp; x = est.step(y, u);</code> or <code>ColVec&lt;NX, T&gt; x = …;</code>: an estimator that stores a deviation returns the estimate by value</td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>obs.state()</code>, <code>kf.state()</code>, <code>step()</code> and <code>set_state(x)</code> about an operating point</td>
+<td>absolute, as <code>state_estimate()</code>: at rest at the point, <code>state()</code> is x_op</td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>obs.set_operating_point(op)</code>, <code>kf.set_operating_point(op)</code></td>
+<td><code>op</code> is the plant's point, as a law's takes it: <code>.x</code> and <code>.u</code> left out are 0, <code>.y</code> is required, and the filter places it on a model with delay states itself. <code>obs.operating_point()</code> and <code>kf.operating_point()</code> return the plant's point</td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>design::DemandLimit{.state, .outer, .lower, .upper}</code> on a design about a point</td>
+<td><code>.lower</code> and <code>.upper</code> are values of the state, absolute as the law's other limits: on a speed whose point is 0.3, <code>.lower = 0.1, .upper = 0.5</code>. <code>limits()</code> and <code>set_limits</code> read and take the same ends</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="a-filter-with-a-reading-of-its-own-keeps-its-innovation">A filter with a reading of its own keeps its innovation</h2>
+<p><code>design::InnovationRecord</code> is gone: a <code>FixedGainObserver</code> (a filter design's <code>Law&lt;kRes, T&gt;</code>, <code>::Tunable</code> and <code>::Dense</code>, and an LQG's or an MPC's <code>law.estimator</code>) keeps its last innovation, as <code>::Dense</code> did, and <code>innovation()</code> compiles on every store (<a href="https://github.com/Wetmelon/damp/issues/295">#295</a>). <code>KalmanFilter</code> (and <code>Law&lt;kRes, T&gt;::Recursive</code>) and <code>ESO</code> keep theirs too. The EKF, the UKF and the MHE have no <code>innovation()</code>: an EKF's or a UKF's readings each bring their own size, and the MHE fits a window, not one reading.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::kalman(plant, kTs, noise, design::InnovationRecord{})</code>, and on <code>observer</code>, <code>state_feedback</code> and <code>mpc</code></td>
+<td><code>design::kalman(plant, kTs, noise)</code>: drop the option</td>
+</tr>
+<tr>
+<td><code>ObserverResult::innovation_record</code>, <code>design::kind::InnovationRecord</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>kf.innovation()</code> on <code>KalmanFilter</code> and <code>Law&lt;kRes, T&gt;::Recursive</code></td>
+<td>the innovation of the last <code>update(y)</code> taken, the model's own reading; <code>update(y, C, R)</code> and a refused reading leave it</td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>eso.innovation()</code></td>
+<td>y − ŷ of the last reading taken</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="a-law-with-one-input-returns-a-number">A law with one input returns a number</h2>
+<p>A <code>StateFeedback</code> (LQR, LQI, LQG, LQGI, poles, a <code>Gain</code>) or an <code>MPC</code> with one input returns its command as a number, as a SISO law does (<a href="https://github.com/Wetmelon/damp/issues/376">#376</a>). With more inputs nothing changes. u, u_ref and <code>back_calculate</code> took a number already, as a <code>ColVec&lt;1&gt;</code> does.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>write_force(law.step(r, x)(0));</code></td>
+<td><code>write_force(law.step(r, x));</code></td>
+</tr>
+<tr>
+<td><code>ColVec&lt;1, float&gt; u = law.step(r, x);</code>, <code>auto u = …; u(0)</code></td>
+<td><code>float u = law.step(r, x);</code>, <code>auto u = …;</code> a <code>float</code> (a <code>ColVec&lt;1, float&gt;</code> still takes it)</td>
+</tr>
+<tr>
+<td><code>law.step(r, y).as&lt;double&gt;()</code> in a simulation</td>
+<td><code>static_cast&lt;double&gt;(law.step(r, y))</code></td>
+</tr>
+<tr>
+<td><code>law.applied()(0)</code>, an MPC's <code>law.input_target()(0)</code></td>
+<td><code>law.applied()</code>, <code>law.input_target()</code></td>
+</tr>
+<tr>
+<td><code>const ColVec&lt;1, T&gt;&amp; u = law.applied();</code>, a reference kept across ticks</td>
+<td><code>T u = law.applied();</code> each tick: with one input it is a value, and a reference to it is a copy that no longer follows the law</td>
+</tr>
+<tr>
+<td><code>ff.control(x_ref, x_ref_next)(0)</code> on a <code>StateFeedforward</code></td>
+<td><code>ff.control(x_ref, x_ref_next)</code></td>
+</tr>
+<tr>
+<td><code>gov(u)(0)</code> on a one-input <code>ActionGovernor</code></td>
+<td><code>gov(u)</code>, which also takes the law's number, <code>gov(law.step(r, x))</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="an-lqg-or-an-mpc-with-a-disturbance-model">An LQG or an MPC with a disturbance model</h2>
+<p><code>OFLQG</code> and <code>OFMPC</code> are gone (<a href="https://github.com/Wetmelon/damp/issues/271">#271</a>). They were aliases of <code>StateFeedback</code> and <code>MPC</code> whose only job was to refuse a design without a disturbance model. An LQG or an MPC with a disturbance model is the same runtime under its own name, and <code>Law&lt;kRes, T&gt;</code> still picks it.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OFLQG law{res}</code></td>
+<td><code>LQG law{res}</code>: <code>LQG</code> takes a filter with or without a disturbance model</td>
+</tr>
+<tr>
+<td><code>OFLQG&lt;NX, NU, NY, NZ, T, Est, Store, NID, NM, NDU, HO, NYP&gt;</code></td>
+<td><code>LQG&lt;NX, NU, NY, T, Est, NZ, Store, NID, NM, NDU, HO, NYP&gt;</code>: <code>NZ</code> after the filter</td>
+</tr>
+<tr>
+<td><code>#include &quot;damp/controllers/oflqg.hpp&quot;</code></td>
+<td><code>#include &quot;damp/controllers/lqg.hpp&quot;</code></td>
+</tr>
+<tr>
+<td><code>OFMPC law{res}</code></td>
+<td><code>MPC law{res}</code></td>
+</tr>
+<tr>
+<td><code>OFMPC&lt;NX, NU, NY, NP, NC, T, Solver, NT_max, Est, NXC, NYC, NID, NH, NDU&gt;</code></td>
+<td><code>MPC&lt;NX, NU, NY, NP, NC, ND, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Est&gt;</code>: <code>ND</code> the measured-disturbance inputs, the filter last</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-steady-state-target">The steady-state target</h2>
+<p><code>design::steady_state_target</code> is the designs' detail (<a href="https://github.com/Wetmelon/damp/issues/272">#272</a>). Every law that holds r through a target has it in its design's result, and <code>SteadyStateTarget</code> runs it, with <code>anchor</code> for a filter composed by hand.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::steady_state_target(plant, kTs, opts...)</code></td>
+<td><code>res.target</code> of <code>design::state_feedback(plant, kTs, spec, opts...)</code> or <code>design::mpc&lt;NP, NC&gt;(plant, kTs, cost, opts...)</code> with the same options</td>
+</tr>
+<tr>
+<td><code>SteadyStateTarget target{design::steady_state_target(plant, kTs, opts...)}</code></td>
+<td><code>SteadyStateTarget target{res.target}</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="an-imus-noise-density-is-one-sided">An IMU's noise density is one-sided</h2>
+<p><code>gyro_density</code> and <code>accel_density</code> (<code>design::AttitudeNoise</code>, <code>design::InsNoise</code>) are one-sided amplitude densities in units/√Hz, the number a datasheet gives and <code>damp::reading_variance</code> takes. The intensity of the white noise is half the square, where 0.4 took the square, so the same number gives half the process noise. The bias walks are unchanged.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.gyro_density = n</code>, read as an angle random walk in rad/√s</td>
+<td><code>.gyro_density = n * sqrt(2)</code> for the same filter; from a datasheet, its rate noise density as given</td>
+</tr>
+<tr>
+<td><code>.accel_density = n</code>, read as a velocity random walk</td>
+<td><code>.accel_density = n * sqrt(2)</code> for the same filter; from a datasheet, its noise density as given</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="every-option-is-design">Every option is <code>design::</code></h2>
+<p><code>InputDelay</code>, <code>OutputDelay</code> and <code>DemandLimit</code> were the three options in <code>damp::</code>; they are in <code>damp::design</code> with the others (<a href="https://github.com/Wetmelon/damp/issues/363">#363</a>), so every option of a call is <code>design::X</code>. A type keeps that one name where something else takes it: <code>discretize</code>, <code>set_limits</code>, <code>set_operating_point</code>. Code with <code>using namespace damp::design;</code> keeps its bare names.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputDelay&lt;N&gt;{θ}</code>, <code>damp::InputDelay</code></td>
+<td><code>design::InputDelay&lt;N&gt;{θ}</code>, in a design call and in <code>discretize(sys, kTs, design::InputDelay{θ})</code></td>
+</tr>
+<tr>
+<td><code>OutputDelay&lt;M&gt;{θ}</code>, <code>damp::OutputDelay</code></td>
+<td><code>design::OutputDelay&lt;M&gt;{θ}</code></td>
+</tr>
+<tr>
+<td><code>DemandLimit{.state, .outer, .lower, .upper}</code>, <code>l.demand = DemandLimit{…}</code></td>
+<td><code>design::DemandLimit{…}</code>, <code>l.demand = design::DemandLimit{…}</code></td>
+</tr>
+<tr>
+<td><code>OperatingPoint{.x, .u, .y}</code> (new in 0.5, first in <code>damp::</code>)</td>
+<td><code>design::OperatingPoint{.x, .u, .y}</code></td>
+</tr>
+<tr>
+<td><code>design::NoDisturbance{}</code> among the options</td>
+<td>leave it out: no disturbance model is the default</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-runtime-contracts-names">The runtime contract's names</h2>
+<p>The names from before 0.4's runtime contract are gone, with no aliases (<a href="https://github.com/Wetmelon/damp/issues/259">#259</a>): every runtime reads and sets its gains with <code>gains()</code> and <code>set_gains(…)</code>, its limits with <code>limits()</code> and <code>set_limits(…)</code>, restarts with <code>reset(…)</code> and ticks with <code>step(…)</code>.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4</th>
+<th>0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>law.getK()</code> (LQR, LQI, LQG, LQGI)</td>
+<td><code>law.gains()</code></td>
+</tr>
+<tr>
+<td><code>observer.gain()</code>, <code>observer.set_gain(M)</code> (<code>FixedGainObserver</code>, an LQG's <code>law.estimator</code>)</td>
+<td><code>observer.gains()</code>, <code>observer.set_gains(M)</code></td>
+</tr>
+<tr>
+<td><code>mhe.set_initial_state(x0)</code>, <code>mhe.set_initial_state(x0, P0)</code></td>
+<td><code>mhe.reset(x0)</code>, <code>mhe.reset(x0, P0)</code>: a restart at x0, the window forgotten as <code>reset()</code> forgets it. Before the first step it is the same call; mid-run, 0.4 kept the window</td>
+</tr>
+<tr>
+<td><code>foc.current_controller(Idq_ref, Idq, ω_e, Ts, Vmax)</code></td>
+<td><code>foc.step(Idq_ref, Idq, ω_e, Ts, Vmax)</code></td>
+</tr>
+<tr>
+<td><code>foc.dctrl</code>, <code>foc.qctrl</code> (read)</td>
+<td><code>foc.d_axis()</code>, <code>foc.q_axis()</code>, each a <code>const PIController&amp;</code></td>
+</tr>
+<tr>
+<td><code>foc.dctrl.set_limits(d); foc.qctrl.set_limits(q);</code></td>
+<td><code>foc.set_limits(d, q)</code>, both or neither</td>
+</tr>
+<tr>
+<td><code>foc.plant_inversion_ff = true;</code></td>
+<td><code>foc.set_plant_inversion(true);</code></td>
+</tr>
+<tr>
+<td><code>foc.Ldq = Ldq; foc.R = R; foc.lambda = lambda;</code></td>
+<td>given to the constructor, and <code>foc.set_model(Ldq, R, lambda)</code> for a re-identified model</td>
+</tr>
+<tr>
+<td><code>dob.gain()</code>, <code>DOBResult::gain</code> (the share of the innovation an update takes)</td>
+<td><code>dob.innovation_weight()</code>, <code>DOBResult::innovation_weight</code></td>
+</tr>
+<tr>
+<td><code>est.gain()</code> (<code>FirstOrderPlantEstimator</code>, the plant's K)</td>
+<td><code>est.steady_state_gain()</code></td>
+</tr>
+<tr>
+<td><code>gov.set_constraints(A, b)</code>, <code>gov.set_bounds(b)</code> (<code>ActionGovernor</code>)</td>
+<td><code>gov.set_limits({.A = A, .b = b})</code>, <code>gov.set_limits(b)</code>, each returning false, nothing changed, for an entry that is not finite</td>
+</tr>
+<tr>
+<td><code>gov.A()</code>, <code>gov.b()</code></td>
+<td><code>gov.limits().A</code>, <code>gov.limits().b</code></td>
+</tr>
+<tr>
+<td>(new in 0.5) <code>ParameterDriftMonitor</code> with no way to retune</td>
+<td><code>monitor.set_gains({.fast_time, .slow_time, .threshold})</code>, at the design's Ts, all or none</td>
+</tr>
+<tr>
+<td><code>delay.get_delay_samples()</code> (<code>Delay</code>)</td>
+<td><code>delay.delay_samples()</code></td>
+</tr>
+<tr>
+<td><code>level.update(volts)</code>, <code>steer.update(adc)</code>, <code>rail.update(v_a, v_b)</code>, <code>button.update(raw, dt)</code> (<code>io::AnalogInput</code>, <code>AxisInput</code>, <code>RedundantAnalogPair</code>, <code>Button</code>)</td>
+<td><code>level.step(volts)</code>, <code>steer.step(adc)</code>, <code>rail.step(v_a, v_b)</code>, <code>button.step(raw, dt)</code></td>
+</tr>
+<tr>
+<td><code>solver.get_step_size()</code>, <code>solver.get_options()</code> (the host ODE solvers)</td>
+<td><code>solver.step_size()</code>, <code>solver.options()</code></td>
+</tr>
+</tbody>
+</table></div>
+
+<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><a href="#the-spec-names-its-type">The spec names its type</a><a href="#the-operating-point">The operating point</a><a href="#an-estimators-ticks">An estimator&#x27;s ticks</a><a href="#an-estimators-state-is-the-estimate">An estimator&#x27;s state is the estimate</a><a href="#a-filter-with-a-reading-of-its-own-keeps-its-innovation">A filter with a reading of its own keeps its innovation</a><a href="#a-law-with-one-input-returns-a-number">A law with one input returns a number</a><a href="#an-lqg-or-an-mpc-with-a-disturbance-model">An LQG or an MPC with a disturbance model</a><a href="#the-steady-state-target">The steady-state target</a><a href="#an-imus-noise-density-is-one-sided">An IMU&#x27;s noise density is one-sided</a><a href="#every-option-is-design">Every option is design::</a><a href="#the-runtime-contracts-names">The runtime contract&#x27;s names</a></nav>
+</div>
+<script src="site.js"></script>
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]]},svg:{fontCache:"global"}};</script>
+<script defer src="vendor/tex-svg.min.js"></script>
+</body>
+</html>

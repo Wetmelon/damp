@@ -1,0 +1,12 @@
+source-root: C:/workspace/damp/docs/site/build/mrdocs-_7k79xfl
+input: [C:/workspace/damp/docs/site/build/mrdocs-_7k79xfl/inc/damp]
+recursive: true
+exclude: [C:/workspace/damp/docs/site/build/mrdocs-_7k79xfl/inc/damp/simulation]
+file-patterns: ["action_governor.hpp", "adrc.hpp", "anti_windup.hpp", "biquad.hpp", "bounds.hpp", "chirp.hpp", "conditioning.hpp", "discretization.hpp", "disk_margin.hpp", "disturbance.hpp", "dob.hpp", "eigen.hpp", "esc.hpp", "eskf.hpp", "eso.hpp", "fir.hpp", "frequency.hpp", "frequency_response.hpp", "generalized_eigen.hpp", "iir_design.hpp", "impulse.hpp", "input_limits.hpp", "ins_eskf.hpp", "invariant_set.hpp", "kalman.hpp", "law_detail.hpp", "lead_lag.hpp", "linearization.hpp", "lowpass.hpp", "lq_cost.hpp", "lqg.hpp", "lqgi.hpp", "lqi.hpp", "lqr_cost.hpp", "mhe.hpp", "minreal.hpp", "model_inverse.hpp", "model_reduction.hpp", "model_result.hpp", "mpc.hpp", "multi_sine.hpp", "norms.hpp", "observer.hpp", "operating_point.hpp", "options.hpp", "pade.hpp", "parameter_estimation.hpp", "pid.hpp", "pid_design.hpp", "placed_design.hpp", "placed_filter.hpp", "pll.hpp", "pole_placement.hpp", "poles.hpp", "pr.hpp", "prbs.hpp", "qp.hpp", "ramp.hpp", "realization.hpp", "relay_autotune.hpp", "repetitive.hpp", "riccati.hpp", "rls.hpp", "sensitivity.hpp", "sensor_fusion.hpp", "smc.hpp", "smith_predictor.hpp", "sogi.hpp", "state_feedback.hpp", "state_feedback_design.hpp", "state_feedback_types.hpp", "state_limits.hpp", "state_variable_filter.hpp", "status.hpp", "steady_state_target.hpp", "step.hpp", "step_train.hpp", "stepped_sine.hpp", "stsmc.hpp", "svd.hpp", "thermistor.hpp", "time_response.hpp", "tracker.hpp", "trim.hpp", "zeros.hpp", "zpk.hpp"]
+generator: xml
+multipage: false
+includes: [C:/workspace/damp/docs/site/build/mrdocs-_7k79xfl/inc]
+use-system-stdlib: false
+use-system-libc: false
+stdlib-includes: [C:/Tools/MrDocs-2026.11.10/share/mrdocs/headers/libcxx, C:/Tools/MrDocs-2026.11.10/share/mrdocs/headers/clang/include]
+libc-includes: [C:/Tools/MrDocs-2026.11.10/share/mrdocs/headers/libc-stubs]

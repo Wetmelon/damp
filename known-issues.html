@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Known issues · Damp</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v0.5.0 · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site"><a href="index.html">Home</a><a href="designs.html">Designs</a><a href="options.html">Options</a><a href="specs.html">Specs</a><a href="https://github.com/Wetmelon/damp">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="damp-docs.zip" download>All pages, as a .zip</a><a href="damp-docs.html">Every page on one page, to read or print</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference"><input id="q" type="search" placeholder="Filter designs, options and specs" aria-label="Filter designs, options and specs"><div class="navsec"><a class="navh" href="designs.html">Designs</a><details class="cat"><summary>State feedback and MPC</summary><a href="design.state_feedback.html">state_feedback</a><a href="design.mpc.html">mpc</a><a href="design.state_feedforward.html">state_feedforward</a><a href="design.output_inverse.html">output_inverse</a></details><details class="cat"><summary>State estimation</summary><a href="design.kalman.html">kalman</a><a href="design.observer.html">observer</a><a href="design.mhe.html">mhe</a><a href="design.eso.html">eso</a><a href="design.dob.html">dob</a><a href="design.classical_dob.html">classical_dob</a></details><details class="cat"><summary>Single-loop control</summary><a href="design.pid.html">pid</a><a href="design.pr.html">pr</a><a href="design.lead_lag.html">lead_lag</a><a href="design.lead.html">lead</a><a href="design.lag.html">lag</a><a href="design.lead_lag_direct.html">lead_lag_direct</a><a href="design.smc.html">smc</a><a href="design.stsmc.html">stsmc</a><a href="design.adrc.html">adrc</a><a href="design.smith_predictor.html">smith_predictor</a><a href="design.repetitive.html">repetitive</a><a href="design.repetitive_binomial.html">repetitive_binomial</a><a href="design.esc.html">esc</a><a href="design.esc_mppt.html">esc_mppt</a></details><details class="cat"><summary>Identification and tuning</summary><a href="design.rls.html">rls</a><a href="design.first_order_plant_estimator.html">first_order_plant_estimator</a><a href="design.parameter_drift_monitor.html">parameter_drift_monitor</a><a href="design.relay_test.html">relay_test</a></details><details class="cat"><summary>Linearization and trim</summary><a href="design.linearize.html">linearize</a><a href="design.trim.html">trim</a></details><details class="cat"><summary>Signals and sensors</summary><a href="design.pll.html">pll</a><a href="design.encoder_tracker.html">encoder_tracker</a></details></div><div class="navsec"><a class="navh" href="options.html">Options</a><details class="cat"><summary>Limits</summary><a href="option.InputLimits.html">InputLimits</a><a href="option.InputRateLimits.html">InputRateLimits</a><a href="option.OutputLimits.html">OutputLimits</a><a href="option.StateLimits.html">StateLimits</a><a href="option.DisturbanceLimits.html">DisturbanceLimits</a><a href="option.OperatingPointLimits.html">OperatingPointLimits</a><a href="option.ParameterLimits.html">ParameterLimits</a><a href="option.DemandLimit.html">DemandLimit</a></details><details class="cat"><summary>Reference and handover</summary><a href="option.IntegralAction.html">IntegralAction</a><a href="option.TrackedOutputs.html">TrackedOutputs</a><a href="option.SetpointWeights.html">SetpointWeights</a><a href="option.Handover.html">Handover</a></details><details class="cat"><summary>Disturbances</summary><a href="option.InputDisturbance.html">InputDisturbance</a><a href="option.OutputDisturbance.html">OutputDisturbance</a><a href="option.PlantDisturbance.html">PlantDisturbance</a><a href="option.CustomDisturbance.html">CustomDisturbance</a><a href="option.MeasuredDisturbance.html">MeasuredDisturbance</a></details><details class="cat"><summary>Filters</summary><a href="option.KalmanNoise.html">KalmanNoise</a><a href="option.ObserverPoles.html">ObserverPoles</a><a href="option.ObserverGain.html">ObserverGain</a><a href="option.InitialEstimate.html">InitialEstimate</a><a href="option.InnovationDeadband.html">InnovationDeadband</a><a href="option.RecursiveArrival.html">RecursiveArrival</a></details><details class="cat"><summary>Delays</summary><a href="option.InputDelay.html">InputDelay</a><a href="option.OutputDelay.html">OutputDelay</a></details><details class="cat"><summary>MPC</summary><a href="option.DareCost.html">DareCost</a><a href="option.InvariantSet.html">InvariantSet</a><a href="option.TerminalCost.html">TerminalCost</a><a href="option.QPIterations.html">QPIterations</a></details><details class="cat"><summary>PID and PR</summary><a href="option.DerivativeFilter.html">DerivativeFilter</a><a href="option.AntiWindup.html">AntiWindup</a><a href="option.Harmonics.html">Harmonics</a></details><details class="cat"><summary>Operating point and trim</summary><a href="option.OperatingPoint.html">OperatingPoint</a><a href="option.JacobianStep.html">JacobianStep</a><a href="option.FixedStates.html">FixedStates</a><a href="option.FixedInputs.html">FixedInputs</a><a href="option.StateDerivative.html">StateDerivative</a></details><details class="cat"><summary>Experiments</summary><a href="option.LimitCycle.html">LimitCycle</a><a href="option.Timeout.html">Timeout</a></details><details class="cat"><summary>Encoders</summary><a href="option.InterpolatePosition.html">InterpolatePosition</a></details></div><div class="navsec"><a class="navh" href="specs.html">Specs</a><details class="cat"><summary>LQ and MPC specs</summary><a href="spec.LQRCost.html">LQRCost</a><a href="spec.Poles.html">Poles</a><a href="spec.Gain.html">Gain</a><a href="spec.MPCCost.html">MPCCost</a></details><details class="cat"><summary>PID rules, gains and models</summary><a href="spec.SIMC.html">SIMC</a><a href="spec.AMIGO.html">AMIGO</a><a href="spec.LoopShape.html">LoopShape</a><a href="spec.PolePlacement.html">PolePlacement</a><a href="spec.Parallel.html">Parallel</a><a href="spec.Standard.html">Standard</a><a href="spec.FOPDT.html">FOPDT</a><a href="spec.Ultimate.html">Ultimate</a></details><details class="cat"><summary>Single-loop specs</summary><a href="spec.PRSpec.html">PRSpec</a><a href="spec.LeadLagSpec.html">LeadLagSpec</a><a href="spec.LeadSpec.html">LeadSpec</a><a href="spec.LagSpec.html">LagSpec</a><a href="spec.LeadLagGains.html">LeadLagGains</a><a href="spec.SMCGains.html">SMCGains</a><a href="spec.STSMCSpec.html">STSMCSpec</a><a href="spec.STSMCGains.html">STSMCGains</a><a href="spec.ADRCGains.html">ADRCGains</a><a href="spec.RepetitiveSpec.html">RepetitiveSpec</a><a href="spec.ESCSpec.html">ESCSpec</a></details><details class="cat"><summary>Estimator specs</summary><a href="spec.ESOGains.html">ESOGains</a><a href="spec.DOBSpec.html">DOBSpec</a><a href="spec.ClassicalDobSpec.html">ClassicalDobSpec</a></details><details class="cat"><summary>Identification specs</summary><a href="spec.RlsGains.html">RlsGains</a><a href="spec.FirstOrderPlantEstimatorConfig.html">FirstOrderPlantEstimatorConfig</a><a href="spec.ParameterDriftMonitorSpec.html">ParameterDriftMonitorSpec</a><a href="spec.RelayTestSpec.html">RelayTestSpec</a></details><details class="cat"><summary>Signal and sensor specs</summary><a href="spec.PLLSpec.html">PLLSpec</a><a href="spec.EncoderTrackerSpec.html">EncoderTrackerSpec</a></details></div><p class="none" id="qnone" hidden>Nothing matches.</p></nav>
+<main>
+<div class="crumb"><a href="index.html">Home</a></div>
+<h1 class="title">Known issues</h1><p>Compiler bugs, and compiler behavior, that change the results of code built with Damp. Each entry gives the compilers and flags, what goes wrong, what Damp does about it, and what your own code needs. Checked 2026-11-08. Scope limits of the library itself are in <a href="known-limitations.html">known_limitations.md</a>.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>Issue</th>
+<th>Compilers</th>
+<th>Damp</th>
+<th>Your code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pow(0, y)</code> folded to 0</td>
+<td>GCC 15.1 to 16.2 and trunk, <code>-ffast-math</code></td>
+<td>Not affected</td>
+<td>Affected</td>
+</tr>
+<tr>
+<td>AVX stack-alignment fault</td>
+<td>MinGW GCC 14 to 16, AVX enabled</td>
+<td>Exposed; this repo's build avoids it</td>
+<td>Affected with <code>-march=native</code></td>
+</tr>
+<tr>
+<td>Vectorizer wrong code</td>
+<td>GCC 15.1 and 15.2, <code>-O3 -ffast-math</code></td>
+<td>Worked around</td>
+<td>Possible</td>
+</tr>
+<tr>
+<td>Fused multiply-add and fast-math folds</td>
+<td>Any FMA target</td>
+<td>Written for it</td>
+<td>Exact comparisons break</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="pow0-y-folded-to-0"><code>pow(0, y)</code> folded to 0</h2>
+<p>When the base is a constant zero after inlining, GCC 15.1 and later replace <code>pow(0.0, y)</code> and <code>powf(0.0f, y)</code> by the constant 0, without calling <code>pow</code>, whatever <code>y</code> is. <code>pow(x, ±0)</code> is 1 for every x (C Annex F, F.10.4.4), so <code>pow(0, 0)</code> comes out 0.</p>
+<ul>
+<li>Compilers: GCC 15.1, 15.2, 15.3, 16.1, 16.2 and trunk 17.0.0 20261108. GCC 14 is correct. Seen on x86-64, x86_64-w64-mingw32, and arm-none-eabi 15.2 and 16.1 for Cortex-M4 with hard float.</li>
+<li>Trigger: <code>-funsafe-math-optimizations</code>, <code>-ffinite-math-only</code> and <code>-fno-math-errno</code> all on. <code>-ffast-math</code> turns on all three.</li>
+<li>Where it bites: a power basis evaluated at an end point. Examples are tᵏ at t = 0, (1 − t)ᵏ at t = 1 (Bernstein, Bézier), a polynomial's derivative at a knot, and Taylor terms at the expansion point. Every k = 0 term reads 0.</li>
+<li>Damp: not affected. <code>damp::pow(x, y)</code> returns 1 for y = 0 and handles a zero base itself, before it calls the math backend. <code>damp::pow(x, n)</code> with an integer <code>n</code> is a product.</li>
+<li>Your code: call <code>damp::pow</code>, or form integer powers as products. Otherwise add any one of <code>-fno-finite-math-only</code>, <code>-fsigned-zeros</code>, <code>-fmath-errno</code> or <code>-ftrapping-math</code>.</li>
+<li>Upstream: not reported yet.</li>
+</ul>
+<pre><code class=hl>#include &lt;cmath&gt;
+#include &lt;cstdio&gt;
+
+int main(int argc, char**) {
+    const double y = argc - 1; // 0, unknown to the compiler
+    std::printf(&quot;pow(0, %g) = %g\n&quot;, y, std::pow(0.0, y)); // 1; GCC 15+ with -ffast-math: 0
+}</code></pre><h2 id="avx-stack-alignment-fault">AVX stack-alignment fault</h2>
+<p>Windows x64 aligns the stack to 16 bytes. With AVX enabled, MinGW GCC copies some 32- and 64-byte aggregates passed by value into stack slots with aligned vector moves (<code>vmovdqa</code>, <code>vmovdqa64</code>). Examples are a struct holding a <code>double[8]</code> or a <code>char[32]</code>. The program faults (<code>0xC0000005</code>) on about half the runs, depending on where the stack lands. This is <a href="https://gcc.gnu.org/bugzilla/show_bug.cgi?id=54412">GCC PR 54412</a>.</p>
+<ul>
+<li>Compilers: x86_64-w64-mingw32 GCC 14.2, 15.2 and 16.2 were checked. Trunk is fixed by <a href="https://github.com/gcc-mirror/gcc/commit/8aaa5f6e62">8aaa5f6e62</a>, so GCC 17.1 is the first release with the fix unless it is backported. Only the Windows x64 target is affected: elsewhere GCC realigns the stack.</li>
+<li>Trigger: a 64-byte aggregate with AVX-512, for example <code>-march=native</code> on Zen 4 or an AVX-512 Intel host. A 32-byte one with <code>-mavx</code> on GCC 15 and 16. GCC 14 copies the 32-byte case as two 16-byte halves.</li>
+<li>Damp: its headers pass <code>Matrix</code> and option structs by value, so they are exposed like any code. This repo's build tunes for the host (<code>-mtune=native</code>) and never targets it (<code>-march=native</code>). See <code>Tuprules.lua</code>.</li>
+<li>Your code: with MinGW GCC 16 or older, leave out <code>-march=native</code>. If you need AVX, add <code>-Wa,-muse-unaligned-vector-move</code>: the assembler rewrites every aligned vector move as unaligned. <code>-mprefer-vector-width=128</code> also clears the 64-byte case.</li>
+</ul>
+<pre><code class=hl>struct A { double d[8]; }; // 64 bytes, alignment 8
+
+__attribute__((noinline)) double f(A a) { return a.d[0]; }
+
+int main() {
+    volatile double s = f(A{1, 2, 3, 4, 5, 6, 7, 8}); // g++ -O3 -march=native on an AVX-512 host
+    (void)s;
+}</code></pre><h2 id="vectorizer-wrong-code">Vectorizer wrong code</h2>
+<p>GCC 15.1 and 15.2 drop a whole product term from a hand-written complex multiply-accumulate <code>h += M · prev</code>, when each <code>h</code> feeds the next iteration. This happens at <code>-O3 -ffast-math</code> with the baseline x86-64 instruction set (SSE2). The error is O(1), not rounding.</p>
+<ul>
+<li>Compilers: GCC 15.1 and 15.2, on x86-64 and x86_64-w64-mingw32. Fixed in 15.3; 14.x and 16.x are correct. Other targets were not checked.</li>
+<li>Clean with GCC 15.2: <code>-O2</code>, <code>-fno-tree-loop-vectorize</code>, or <code>-march=x86-64-v3</code>.</li>
+<li>Damp: <code>design::detail::place_jordan</code> hit it while building eigenvector chains. They are <code>Matrix</code> products now, which compile correctly.</li>
+<li>Your code: use GCC 15.3 or later, or add <code>-fno-tree-loop-vectorize</code> on 15.1 and 15.2.</li>
+</ul>
+<h2 id="fused-multiply-add-and-fast-math-folds">Fused multiply-add and fast-math folds</h2>
+<p>On FMA hardware, GCC rounds a·b + c once instead of twice. This hardware includes Cortex-M4F, M7 and M33 with an FPU, and x86-64-v3, the default target of Ubuntu 26.04's GCC 15. In C++, GCC fuses by default (<code>-ffp-contract=fast</code>), whatever <code>-std</code> is, not only under <code>-ffast-math</code>. GCC 15 also folds more under <code>-ffast-math</code>. For example, <code>1 − exp(−x) &gt; 0</code> becomes <code>x &gt; 0</code>, so a guard against the difference rounding to 0 goes away.</p>
+<ul>
+<li>Two inlined copies of one formula can round differently, so they need not compare equal. Which copies fuse can change with <code>-mtune</code>.</li>
+<li>A difference that cancels exactly in real arithmetic, such as x·y − x·y, can keep the rounding error of one product.</li>
+<li>Damp: no decision waits for a cancellation to round to exactly 0, and the tests compare to a few ulps of the operands.</li>
+<li>Your code: compare to a tolerance scaled to the operands. Use <code>-ffp-contract=off</code> where you need bit-for-bit results across builds.</li>
+</ul>
+
+<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><a href="#pow0-y-folded-to-0">pow(0, y) folded to 0</a><a href="#avx-stack-alignment-fault">AVX stack-alignment fault</a><a href="#vectorizer-wrong-code">Vectorizer wrong code</a><a href="#fused-multiply-add-and-fast-math-folds">Fused multiply-add and fast-math folds</a></nav>
+</div>
+<script src="site.js"></script>
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]]},svg:{fontCache:"global"}};</script>
+<script defer src="vendor/tex-svg.min.js"></script>
+</body>
+</html>

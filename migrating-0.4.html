@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrating to 0.4 · Damp</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v0.5.0 · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site"><a href="index.html">Home</a><a href="designs.html">Designs</a><a href="options.html">Options</a><a href="specs.html">Specs</a><a href="https://github.com/Wetmelon/damp">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="damp-docs.zip" download>All pages, as a .zip</a><a href="damp-docs.html">Every page on one page, to read or print</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference"><input id="q" type="search" placeholder="Filter designs, options and specs" aria-label="Filter designs, options and specs"><div class="navsec"><a class="navh" href="designs.html">Designs</a><details class="cat"><summary>State feedback and MPC</summary><a href="design.state_feedback.html">state_feedback</a><a href="design.mpc.html">mpc</a><a href="design.state_feedforward.html">state_feedforward</a><a href="design.output_inverse.html">output_inverse</a></details><details class="cat"><summary>State estimation</summary><a href="design.kalman.html">kalman</a><a href="design.observer.html">observer</a><a href="design.mhe.html">mhe</a><a href="design.eso.html">eso</a><a href="design.dob.html">dob</a><a href="design.classical_dob.html">classical_dob</a></details><details class="cat"><summary>Single-loop control</summary><a href="design.pid.html">pid</a><a href="design.pr.html">pr</a><a href="design.lead_lag.html">lead_lag</a><a href="design.lead.html">lead</a><a href="design.lag.html">lag</a><a href="design.lead_lag_direct.html">lead_lag_direct</a><a href="design.smc.html">smc</a><a href="design.stsmc.html">stsmc</a><a href="design.adrc.html">adrc</a><a href="design.smith_predictor.html">smith_predictor</a><a href="design.repetitive.html">repetitive</a><a href="design.repetitive_binomial.html">repetitive_binomial</a><a href="design.esc.html">esc</a><a href="design.esc_mppt.html">esc_mppt</a></details><details class="cat"><summary>Identification and tuning</summary><a href="design.rls.html">rls</a><a href="design.first_order_plant_estimator.html">first_order_plant_estimator</a><a href="design.parameter_drift_monitor.html">parameter_drift_monitor</a><a href="design.relay_test.html">relay_test</a></details><details class="cat"><summary>Linearization and trim</summary><a href="design.linearize.html">linearize</a><a href="design.trim.html">trim</a></details><details class="cat"><summary>Signals and sensors</summary><a href="design.pll.html">pll</a><a href="design.encoder_tracker.html">encoder_tracker</a></details></div><div class="navsec"><a class="navh" href="options.html">Options</a><details class="cat"><summary>Limits</summary><a href="option.InputLimits.html">InputLimits</a><a href="option.InputRateLimits.html">InputRateLimits</a><a href="option.OutputLimits.html">OutputLimits</a><a href="option.StateLimits.html">StateLimits</a><a href="option.DisturbanceLimits.html">DisturbanceLimits</a><a href="option.OperatingPointLimits.html">OperatingPointLimits</a><a href="option.ParameterLimits.html">ParameterLimits</a><a href="option.DemandLimit.html">DemandLimit</a></details><details class="cat"><summary>Reference and handover</summary><a href="option.IntegralAction.html">IntegralAction</a><a href="option.TrackedOutputs.html">TrackedOutputs</a><a href="option.SetpointWeights.html">SetpointWeights</a><a href="option.Handover.html">Handover</a></details><details class="cat"><summary>Disturbances</summary><a href="option.InputDisturbance.html">InputDisturbance</a><a href="option.OutputDisturbance.html">OutputDisturbance</a><a href="option.PlantDisturbance.html">PlantDisturbance</a><a href="option.CustomDisturbance.html">CustomDisturbance</a><a href="option.MeasuredDisturbance.html">MeasuredDisturbance</a></details><details class="cat"><summary>Filters</summary><a href="option.KalmanNoise.html">KalmanNoise</a><a href="option.ObserverPoles.html">ObserverPoles</a><a href="option.ObserverGain.html">ObserverGain</a><a href="option.InitialEstimate.html">InitialEstimate</a><a href="option.InnovationDeadband.html">InnovationDeadband</a><a href="option.RecursiveArrival.html">RecursiveArrival</a></details><details class="cat"><summary>Delays</summary><a href="option.InputDelay.html">InputDelay</a><a href="option.OutputDelay.html">OutputDelay</a></details><details class="cat"><summary>MPC</summary><a href="option.DareCost.html">DareCost</a><a href="option.InvariantSet.html">InvariantSet</a><a href="option.TerminalCost.html">TerminalCost</a><a href="option.QPIterations.html">QPIterations</a></details><details class="cat"><summary>PID and PR</summary><a href="option.DerivativeFilter.html">DerivativeFilter</a><a href="option.AntiWindup.html">AntiWindup</a><a href="option.Harmonics.html">Harmonics</a></details><details class="cat"><summary>Operating point and trim</summary><a href="option.OperatingPoint.html">OperatingPoint</a><a href="option.JacobianStep.html">JacobianStep</a><a href="option.FixedStates.html">FixedStates</a><a href="option.FixedInputs.html">FixedInputs</a><a href="option.StateDerivative.html">StateDerivative</a></details><details class="cat"><summary>Experiments</summary><a href="option.LimitCycle.html">LimitCycle</a><a href="option.Timeout.html">Timeout</a></details><details class="cat"><summary>Encoders</summary><a href="option.InterpolatePosition.html">InterpolatePosition</a></details></div><div class="navsec"><a class="navh" href="specs.html">Specs</a><details class="cat"><summary>LQ and MPC specs</summary><a href="spec.LQRCost.html">LQRCost</a><a href="spec.Poles.html">Poles</a><a href="spec.Gain.html">Gain</a><a href="spec.MPCCost.html">MPCCost</a></details><details class="cat"><summary>PID rules, gains and models</summary><a href="spec.SIMC.html">SIMC</a><a href="spec.AMIGO.html">AMIGO</a><a href="spec.LoopShape.html">LoopShape</a><a href="spec.PolePlacement.html">PolePlacement</a><a href="spec.Parallel.html">Parallel</a><a href="spec.Standard.html">Standard</a><a href="spec.FOPDT.html">FOPDT</a><a href="spec.Ultimate.html">Ultimate</a></details><details class="cat"><summary>Single-loop specs</summary><a href="spec.PRSpec.html">PRSpec</a><a href="spec.LeadLagSpec.html">LeadLagSpec</a><a href="spec.LeadSpec.html">LeadSpec</a><a href="spec.LagSpec.html">LagSpec</a><a href="spec.LeadLagGains.html">LeadLagGains</a><a href="spec.SMCGains.html">SMCGains</a><a href="spec.STSMCSpec.html">STSMCSpec</a><a href="spec.STSMCGains.html">STSMCGains</a><a href="spec.ADRCGains.html">ADRCGains</a><a href="spec.RepetitiveSpec.html">RepetitiveSpec</a><a href="spec.ESCSpec.html">ESCSpec</a></details><details class="cat"><summary>Estimator specs</summary><a href="spec.ESOGains.html">ESOGains</a><a href="spec.DOBSpec.html">DOBSpec</a><a href="spec.ClassicalDobSpec.html">ClassicalDobSpec</a></details><details class="cat"><summary>Identification specs</summary><a href="spec.RlsGains.html">RlsGains</a><a href="spec.FirstOrderPlantEstimatorConfig.html">FirstOrderPlantEstimatorConfig</a><a href="spec.ParameterDriftMonitorSpec.html">ParameterDriftMonitorSpec</a><a href="spec.RelayTestSpec.html">RelayTestSpec</a></details><details class="cat"><summary>Signal and sensor specs</summary><a href="spec.PLLSpec.html">PLLSpec</a><a href="spec.EncoderTrackerSpec.html">EncoderTrackerSpec</a></details></div><p class="none" id="qnone" hidden>Nothing matches.</p></nav>
+<main>
+<div class="crumb"><a href="index.html">Home</a></div>
+<h1 class="title">Migrating to 0.4</h1><p>Most of the 0.4 API breaks, and the compiler doesn't say what replaced a name: <code>design::lqr(...)</code> is &quot;'lqr' is not a member of 'damp::design'&quot;. This page lists the old spelling and the new one, by topic: from 0.4.0 to 0.4.1 first, then from 0.3. The <a href="changelog.html#040--2026-12-01">CHANGELOG</a> has every entry; <a href="https://github.com/Wetmelon/damp/blob/main/docs/design_calls.md">design_calls.md</a> has each design's options.</p>
+<p>A 0.4 design call is one positional core, then options in any order: <code>design::fn(plant, Ts, weights, opts...)</code>. Most rows below follow from that.</p>
+<h2 id="from-040-to-041">From 0.4.0 to 0.4.1</h2>
+<p>The filters' noise takes Kalman's letters, and the disturbance's random walk moves to the disturbance model. The 0.3 rows further down use the 0.4.1 spelling.</p>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.4.0</th>
+<th>0.4.1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KalmanNoise{.process = Q, ...}</code>, <code>{.process = Qc}</code> for an EKF or UKF</td>
+<td><code>KalmanNoise{.Q = Q, ...}</code>, <code>{.Q = Qc}</code></td>
+</tr>
+<tr>
+<td><code>KalmanNoise{..., .measurement = R}</code></td>
+<td><code>KalmanNoise{..., .R = R}</code>; <code>damp::reading_variance(asd, B)</code> gives a reading's variance from a noise density</td>
+</tr>
+<tr>
+<td>A <code>KalmanNoise</code> field left out, read as the identity</td>
+<td>both fields given: one left out does not compile</td>
+</tr>
+<tr>
+<td><code>KalmanNoise{.process, .measurement, .disturbance = q}, design::InputDisturbance{}</code></td>
+<td><code>KalmanNoise{.Q, .R}, design::InputDisturbance{.walk = q}</code>, and the same on <code>OutputDisturbance</code>, <code>PlantDisturbance</code> and <code>CustomDisturbance</code>; a disturbance model without one does not compile where a Kalman filter reads it</td>
+</tr>
+<tr>
+<td><code>design::kalman(plant, Ts, {.process, .measurement}, design::InputDisturbance{})</code>, the walk the identity</td>
+<td><code>design::kalman(plant, Ts, {.Q, .R}, design::InputDisturbance{.walk = q})</code></td>
+</tr>
+<tr>
+<td><code>KalmanNoise&lt;NW, NV, T, ND&gt;</code></td>
+<td><code>KalmanNoise&lt;NW, NV, T&gt;</code>; the walk's size is the disturbance model's, <code>InputDisturbance&lt;NZ, ND, T&gt;</code></td>
+</tr>
+<tr>
+<td><code>design::DisturbanceSpec&lt;S&gt;</code></td>
+<td><code>design::DisturbanceModel&lt;S&gt;</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="lq-designs-and-laws">LQ designs and laws</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::lqr(sys, LQRConfig{.Q, .R, .u_lim})</code></td>
+<td><code>design::state_feedback(sys, {.Q, .R}, design::InputLimits{...})</code>, the weights <code>LQRWeights</code></td>
+</tr>
+<tr>
+<td><code>design::lqi(sys, {.Q, .R, .Q_integral = Qi})</code></td>
+<td><code>design::state_feedback(sys, {.Q, .R}, design::IntegralAction{.Q = Qi})</code></td>
+</tr>
+<tr>
+<td><code>design::lqg(sys, w, noise)</code></td>
+<td><code>design::state_feedback(sys, w, noise)</code>, the noise a <code>design::KalmanNoise</code></td>
+</tr>
+<tr>
+<td><code>design::lqgi(...)</code></td>
+<td><code>design::state_feedback(sys, w, design::KalmanNoise{...}, design::IntegralAction{...})</code></td>
+</tr>
+<tr>
+<td><code>design::oflqg(...)</code></td>
+<td><code>design::state_feedback(sys, w, design::KalmanNoise{...}, design::InputDisturbance{.walk = q})</code>, or another disturbance model</td>
+</tr>
+<tr>
+<td><code>design::lqg_from_parts(kest, reg)</code></td>
+<td>one <code>design::state_feedback</code> call; <code>matlab::lqgreg(kest, k)</code> still assembles the halves</td>
+</tr>
+<tr>
+<td><code>LQR law{K}</code>, <code>LQR law{place_result}</code></td>
+<td><code>design::state_feedback(plant, Ts, design::Poles{...})</code>, or <code>design::Gain{.K = K}</code></td>
+</tr>
+<tr>
+<td><code>design::discrete_lqr</code>, <code>continuous_lqr</code>, <code>place</code>, <code>lqr_gain</code></td>
+<td><code>matlab::dlqr</code>, <code>lqr</code>, <code>place</code>, <code>acker</code> for a bare gain; <code>design::dare</code> and <code>care</code> stay public</td>
+</tr>
+<tr>
+<td><code>design::OFLQGResult</code></td>
+<td><code>design::StateFeedbackResult</code>, as every LQ design returns</td>
+</tr>
+<tr>
+<td><code>DisturbanceModel{.Bd, .Cd, .outputs}</code></td>
+<td><code>design::CustomDisturbance{.Bd, .Cd, .outputs, .walk}</code>; since 0.4.1 <code>design::DisturbanceModel</code> is the concept every disturbance model meets (0.4.0's <code>DisturbanceSpec</code>)</td>
+</tr>
+<tr>
+<td><code>IntegralAction::outputs</code> as a member array</td>
+<td>a C array, last, its length from the braces: <code>.outputs = {0, 2}</code></td>
+</tr>
+<tr>
+<td><code>law.tracking_time</code> (member)</td>
+<td><code>law.tracking_time()</code>; a new one through <code>set_gains(res)</code></td>
+</tr>
+<tr>
+<td><code>law.getK()</code> by reference</td>
+<td><code>law.getK()</code> by value</td>
+</tr>
+<tr>
+<td><code>law.last_command()</code> on an LQ law or MPC</td>
+<td><code>law.applied()</code></td>
+</tr>
+<tr>
+<td>Template parameters <code>NRU</code>, <code>NRY</code></td>
+<td><code>NID</code>, <code>NOD</code> (<code>MHEResult::nid</code>, <code>nod</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="filters">Filters</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::kalman(plant, Ts, InputDelay{theta}, noise)</code></td>
+<td><code>design::kalman(plant, Ts, noise, InputDelay{theta})</code>: the noise right after <code>Ts</code>, so bare braces size it, <code>{.Q = Qc, .R = R}</code></td>
+</tr>
+<tr>
+<td><code>design::place_observer(plant, Ts, poles)</code></td>
+<td><code>design::observer(plant, Ts, {p1, p2, ...})</code></td>
+</tr>
+<tr>
+<td><code>design::reduced_order_observer</code></td>
+<td><code>design::observer</code>, full order</td>
+</tr>
+<tr>
+<td><code>res.kalman</code> on an LQ or MPC design</td>
+<td><code>res.observer</code></td>
+</tr>
+<tr>
+<td><code>KalmanFilterConfig</code></td>
+<td><code>KalmanFilter kf{sys, {.Q = Q, .R = R}, x0, P0}</code></td>
+</tr>
+<tr>
+<td>EKF / UKF config structs, a per-step Q</td>
+<td><code>ExtendedKalmanFilter ekf{f, kTs, {.Q = Qc}, x0, P0}</code>, Qc a density (an old per-step Q is about Q/Ts)</td>
+</tr>
+<tr>
+<td><code>UKF</code></td>
+<td><code>UnscentedKalmanFilter</code></td>
+</tr>
+<tr>
+<td><code>design::eskf_imu(..., Ts)</code>, <code>ins_eskf_design</code></td>
+<td><code>design::eskf_imu(...)</code> and <code>design::ins_eskf(...)</code> with no Ts, the noise a <code>design::AttitudeNoise</code> or <code>design::InsNoise</code></td>
+</tr>
+<tr>
+<td><code>Complementary</code>, <code>filters/complementary.hpp</code></td>
+<td><code>ComplementaryFilter&lt;T, T&gt;</code></td>
+</tr>
+<tr>
+<td><code>damp::estimation::dob</code>, <code>classical_dob</code>, <code>state_variable_filter</code></td>
+<td><code>design::dob({.bandwidth, .leak_time}, Ts, opts...)</code>, <code>design::classical_dob&lt;NQ&gt;(plant, Ts, {.q_bandwidth}, opts...)</code>; runtimes in <code>damp::</code></td>
+</tr>
+<tr>
+<td><code>Filtered</code></td>
+<td><code>FilteredSignal</code></td>
+</tr>
+<tr>
+<td><code>rls_vector(RlsConfig{...})</code> → <code>RlsVector</code></td>
+<td><code>design::rls&lt;NP&gt;({.memory = tau, .p0}, Ts, opts...)</code> → <code>RLS&lt;NP, T&gt;</code></td>
+</tr>
+<tr>
+<td><code>EncoderTrackerConfig</code>, <code>RelayAutotuneConfig</code></td>
+<td><code>design::encoder_tracker({.bandwidth}, Ts, opts...)</code>, <code>design::relay_test({.amplitude, .hysteresis}, Ts, opts...)</code></td>
+</tr>
+<tr>
+<td><code>innovation()</code> on any filter's Law</td>
+<td>needs <code>design::InnovationRecord{}</code> on a <code>constexpr</code> design's <code>Law</code> and <code>::Tunable</code>; <code>::Dense</code> always keeps it</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="pid-and-the-siso-laws">PID and the SISO laws</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pid.control(r, y)</code>, any SISO law's <code>control</code></td>
+<td><code>step(r, y)</code></td>
+</tr>
+<tr>
+<td><code>design::simc</code>, <code>amigo_kappa_tau</code>, <code>pidtune</code>, <code>pid_pole_placement</code></td>
+<td><code>design::pid(model, Ts, rule, opts...)</code>, the rule <code>SIMC</code>, <code>AMIGO</code>, <code>LoopShape</code>, <code>PolePlacement</code> or <code>Poles{...}</code></td>
+</tr>
+<tr>
+<td><code>ziegler_nichols</code>, <code>tyreus_luyben</code>, <code>cohen_coon</code>, <code>lambda_tuning</code></td>
+<td><code>SIMC</code>, <code>AMIGO</code> or <code>LoopShape</code></td>
+</tr>
+<tr>
+<td>PID gains you have</td>
+<td><code>design::pid(design::Parallel{.Kp, .Ki, .Kd}, Ts, opts...)</code>, or <code>Standard{...}</code></td>
+</tr>
+<tr>
+<td><code>Kbc</code></td>
+<td><code>design::AntiWindup{.tracking_time = Kbc / Ki}</code>; no tracking time is conditional integration</td>
+</tr>
+<tr>
+<td><code>pid.disable(u)</code>, <code>enable()</code>, <code>PIDRuntimeMode</code>, <code>track(u, y)</code></td>
+<td><code>pid.track(u, r, y)</code></td>
+</tr>
+<tr>
+<td><code>ContinuousPID</code></td>
+<td><code>PIDController::step(r, y, dt)</code></td>
+</tr>
+<tr>
+<td><code>design::pr({.Kp, .Ki, .w0, .wc, .Tt}, Ts)</code></td>
+<td><code>design::pr({.Kp, .Ki, .w0, .wc}, Ts, design::AntiWindup{.tracking_time = Tt})</code></td>
+</tr>
+<tr>
+<td><code>HarmonicSuppressor</code>, <code>pr_harmonics</code></td>
+<td><code>design::pr(spec, Ts, design::Harmonics{{1, 5, 7}})</code></td>
+</tr>
+<tr>
+<td><code>design::smc(spec)</code> with <code>Ts = 0</code></td>
+<td><code>design::smc({.lambda, .k, .b0, .phi}, Ts, opts...)</code>, Ts finite and positive</td>
+</tr>
+<tr>
+<td>STSMC <code>control_sliding(s)</code></td>
+<td><code>step_sliding(s)</code></td>
+</tr>
+<tr>
+<td><code>smith_predictor_from_fopdt</code>, <code>smith_predictor_from_pid</code></td>
+<td><code>design::smith_predictor(FOPDT{.K, .tau}, Ts, InputDelay&lt;N&gt;{theta}, primary, opts...)</code></td>
+</tr>
+<tr>
+<td><code>ESCSpec::dither_freq_hz</code>, <code>hp_cutoff_hz</code>, <code>lp_cutoff_hz</code></td>
+<td><code>dither_omega</code>, <code>hp_omega</code>, <code>lp_omega</code>, in rad/s</td>
+</tr>
+<tr>
+<td><code>SwitchedController::last_u()</code></td>
+<td><code>last_command()</code></td>
+</tr>
+<tr>
+<td>PLL loop gains</td>
+<td><code>design::pll(f_nom, Ts, {.bandwidth, .damping}, opts...)</code></td>
+</tr>
+<tr>
+<td><code>FOController::tune(w, b)</code>, <code>disable</code> / <code>enable</code></td>
+<td><code>motor::current_loop_pi(L, R, wc, Ts, opts...)</code> per axis, <code>set_gains(d, q)</code>, <code>track</code></td>
+</tr>
+<tr>
+<td><code>design::fir1</code>, <code>fir1_hz</code>, <code>fir_window</code></td>
+<td><code>design::fir&lt;MaxTaps&gt;(n_taps, fc_hz, Ts, ...)</code>; <code>matlab::fir1(n, Wn)</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="limits-and-gains">Limits and gains</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>law.u_lim = ...</code>, <code>LQRConfig::u_lim</code>, <code>MPCConstraints::u_lim</code></td>
+<td><code>design::InputLimits{.lower = {...}, .upper = {...}}</code> among the design's options; at run time <code>set_limits(lim)</code></td>
+</tr>
+<tr>
+<td><code>du_lim</code>, a move per tick</td>
+<td><code>design::InputRateLimits{.lower, .upper}</code>, a rate per second: divide the old value by Ts</td>
+</tr>
+<tr>
+<td><code>integral_lim</code>, <code>demand_lim</code>, <code>disturbance_lim</code> members</td>
+<td><code>IntegralAction{.limits}</code>, <code>DemandLimit{.state, .outer, .lower, .upper}</code>, <code>DisturbanceLimits{...}</code>; read and set with <code>limits()</code> / <code>set_limits()</code></td>
+</tr>
+<tr>
+<td>A PID's public gains</td>
+<td><code>gains()</code> / <code>set_gains(g)</code></td>
+</tr>
+<tr>
+<td><code>Bounds</code> members on a law</td>
+<td><code>limits()</code> returns them; <code>set_limits</code> refuses one that isn't a box</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="mpc">MPC</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design::ofmpc(...)</code></td>
+<td><code>design::mpc&lt;NP, NC&gt;(plant, w, design::KalmanNoise{...}, a disturbance model with its .walk)</code></td>
+</tr>
+<tr>
+<td><code>MPCConstraints</code> fields</td>
+<td><code>OutputLimits{.outputs, .lower, .upper}</code>, <code>StateLimits{.states, .lower, .upper}</code>, <code>InputLimits</code>, <code>InputRateLimits</code></td>
+</tr>
+<tr>
+<td><code>MPCWeights::Qy_terminal</code>, <code>terminal</code>, <code>MPCTerminal</code></td>
+<td><code>design::DareCost{}</code> (the default), <code>design::InvariantSet&lt;N&gt;{...}</code>, <code>design::TerminalWeight{.Qy}</code></td>
+</tr>
+<tr>
+<td><code>max_qp_iterations</code></td>
+<td><code>design::QPIterations{n}</code></td>
+</tr>
+<tr>
+<td><code>design::mpc&lt;NP, NC, NT&gt;</code></td>
+<td><code>design::mpc&lt;NP, NC&gt;</code>, NT in <code>InvariantSet&lt;NT&gt;</code></td>
+</tr>
+<tr>
+<td><code>MPCWeights::u_target</code></td>
+<td><code>law.set_input_target(u)</code>, <code>clear_input_target()</code></td>
+</tr>
+<tr>
+<td>An MPC tracking every output by default</td>
+<td><code>design::TrackedOutputs{}</code>; without it (and without a disturbance model) a regulator with no r</td>
+</tr>
+<tr>
+<td><code>MPCLimits&lt;NU, NYC, NXC, ...&gt;</code></td>
+<td><code>MPCLimits&lt;NU, NXC, NYC, T, ND, NDU&gt;</code></td>
+</tr>
+<tr>
+<td><code>res.mpc.to_ss()</code></td>
+<td><code>res.to_ss()</code></td>
+</tr>
+<tr>
+<td><code>MPC::state_estimate()</code> on a measured-state MPC</td>
+<td>none: the state is the reading</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="deploying">Deploying</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Law&lt;kRes, T&gt;</code>, gains in members</td>
+<td><code>Law&lt;kRes, T&gt;</code>, gains and limits constants of the type; <code>Law&lt;kRes, T&gt;::Tunable</code> to retune them within the design's structure</td>
+</tr>
+<tr>
+<td><code>Law&lt;kRes, T&gt;::Runtime</code></td>
+<td><code>Law&lt;kRes, T&gt;::Dense law{kRes.as&lt;T&gt;()}</code></td>
+</tr>
+<tr>
+<td><code>Law&lt;kRes, T&gt;</code> of a design made at start-up</td>
+<td>refused; deploy it as its runtime, <code>Law&lt;kRes, T&gt;::Dense law{kRes.as&lt;T&gt;()}</code> or <code>LQR law{res.as&lt;float&gt;()}</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="models-and-matrices">Models and matrices</h2>
+<div class="scroll"><table class="md">
+<thead>
+<tr>
+<th>0.3</th>
+<th>0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Matrix&lt;2, 2&gt;{{1.0}}</code>, a short literal zero-filled</td>
+<td>every entry given, <code>Matrix{{1.0, 0.0}, {0.0, 1.0}}</code>; a short one doesn't compile</td>
+</tr>
+<tr>
+<td><code>linearize&lt;NX, NU, NY&gt;(...)</code>, <code>simulate&lt;NX, NU, NY&gt;(...)</code></td>
+<td><code>linearize(...)</code>, <code>simulate(...)</code>, sizes deduced</td>
+</tr>
+<tr>
+<td><code>PlantDisturbance</code> on a plant without G and H</td>
+<td>name G and H on the plant</td>
+</tr>
+<tr>
+<td><code>ImpulseConfig::width_samples</code></td>
+<td><code>width_s</code>, in seconds, with <code>design::impulse(config, Ts)</code></td>
+</tr>
+</tbody>
+</table></div>
+
+<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><a href="#from-040-to-041">From 0.4.0 to 0.4.1</a><a href="#lq-designs-and-laws">LQ designs and laws</a><a href="#filters">Filters</a><a href="#pid-and-the-siso-laws">PID and the SISO laws</a><a href="#limits-and-gains">Limits and gains</a><a href="#mpc">MPC</a><a href="#deploying">Deploying</a><a href="#models-and-matrices">Models and matrices</a></nav>
+</div>
+<script src="site.js"></script>
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"]]},svg:{fontCache:"global"}};</script>
+<script defer src="vendor/tex-svg.min.js"></script>
+</body>
+</html>

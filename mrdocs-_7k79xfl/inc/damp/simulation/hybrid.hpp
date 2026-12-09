@@ -1,0 +1,374 @@
+// Copyright Paul Guénette and Damp contributors.
+// SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+/**
+ * @file hybrid.hpp
+ * @brief Event-driven piecewise-LTI simulation (Exact ZOH between events)
+ *
+ * Host-only — not embeddable (`std::vector` result storage). Pull via
+ * @c workbench.hpp on the workstation; never into target firmware.
+ *
+ * Piecewise-linear plants (switched converters, etc.): each mode is a continuous
+ * StateSpace with @c Ts == 0; between events the plant is advanced with
+ * Exact (matrix exponential, input held over the event interval — that
+ * interval is the effective ZOH period, independent of any discrete @c Ts on
+ * the mode tables). Nonlinear plants (drone, flexible mechanisms) stay on
+ * @ref simulate / simulate_sampled — do not force them into LTI modes.
+ *
+ * Log density:
+ * - LogPolicy::EventsOnly — sample at each event (PWM edges, control ticks)
+ * - LogPolicy::FixedStride — also sample every @c h_fine inside segments
+ *   (dense tank waveforms); prefer NPY export for large runs, not Plotly HTML
+ *
+ * @code
+ * PiecewiseLTI<2, 2, 1, 1> plant{.modes = {mode_on, mode_off}};
+ * auto schedule = [&](double t, std::size_t mode, auto const& x, auto const& u) {
+ *     return next_pwm_edge(t); // absolute time
+ * };
+ * auto on_event = [&](double t, std::size_t mode, auto const& x, auto const& y, auto const& u) {
+ *     return HybridEventAction<2, 1, 1>{.mode = 1 - mode, .u = u, .x = x};
+ * };
+ * auto tr = simulate_piecewise_lti(plant, 0, x0, u0, {0.0, 1e-3}, schedule, on_event);
+ * @endcode
+ *
+ * @see Exact
+ */
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "damp/backend.hpp"
+#include "damp/matrix/colvec.hpp"
+#include "damp/matrix/core.hpp"
+#include "damp/simulation/cached_zoh.hpp"
+#include "damp/simulation/integrator.hpp"
+#include "damp/simulation/solver.hpp" // detail::step_count / grid_time
+#include "damp/systems/state_space.hpp"
+
+namespace damp::sim {
+
+/**
+ * @brief How often to record samples along a hybrid trajectory
+ */
+enum class LogPolicy : std::uint8_t {
+    EventsOnly,  ///< At each event (and endpoints)
+    FixedStride, ///< Every h_fine inside segments, plus events
+};
+
+/**
+ * @brief Configuration for event-driven hybrid / multi-rate style runs
+ */
+template<typename T = double>
+struct EventSimConfig {
+    LogPolicy   log = LogPolicy::EventsOnly; ///< Sampling density
+    T           h_fine = T{0};               ///< Used when log == FixedStride; must be > 0
+    std::size_t max_events = 1'000'000;      ///< Stop (success false) after this many events
+};
+
+/**
+ * @brief Result of a piecewise-LTI hybrid simulation
+ *
+ * Same shape as @ref SimulationResult plus the active mode index at each sample.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T = double>
+struct [[nodiscard]] HybridSimulationResult {
+    std::vector<T>             t{};            ///< Sample times
+    std::vector<ColVec<NX, T>> x{};            ///< State at each sample
+    std::vector<ColVec<NY, T>> y{};            ///< Output at each sample
+    std::vector<ColVec<NU, T>> u{};            ///< Held input at each sample
+    std::vector<std::uint32_t> mode{};         ///< Active mode at each sample
+    bool                       success{true};  ///< false when the run stopped before tf: max_events, an invalid mode or span, a non-finite mode, a mode whose cached ZOH map fails, or a non-advancing schedule
+    std::size_t                event_count{0}; ///< Events applied
+};
+
+/**
+ * @brief Plant: NModes continuous LTI pieces (same state/input/output dimensions)
+ */
+template<size_t NModes, size_t NX, size_t NU, size_t NY, typename T = double>
+struct PiecewiseLTI {
+    damp::array<StateSpace<NX, NU, NY, T>, NModes> modes{}; ///< One continuous LTI model per mode
+};
+
+/**
+ * @brief Action applied when an event fires (after Exact advance to the event time)
+ *
+ * All three fields replace the current mode, input and state: a field left out is zero (mode 0,
+ * u = 0, x = 0). To keep one, copy the callback's argument, e.g. `.x = x`.
+ */
+template<size_t NX, size_t NU, typename T = double>
+struct HybridEventAction {
+    std::size_t   mode{}; ///< Mode for the next segment
+    ColVec<NU, T> u{};    ///< Input held over the next segment (ZOH)
+    ColVec<NX, T> x{};    ///< State for the next segment: the event's x, or its projection / reset
+};
+
+namespace detail {
+
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr ColVec<NY, T> output_of(
+    const StateSpace<NX, NU, NY, T>& sys,
+    const ColVec<NX, T>&             x,
+    const ColVec<NU, T>&             u
+) {
+    return sys.C * x + sys.D * u;
+}
+
+template<size_t NX, size_t NU, size_t NY, typename T>
+void push_sample(
+    HybridSimulationResult<NX, NU, NY, T>& tr,
+    T                                      t,
+    const ColVec<NX, T>&                   x,
+    const ColVec<NY, T>&                   y,
+    const ColVec<NU, T>&                   u,
+    std::uint32_t                          mode
+) {
+    tr.t.push_back(t);
+    tr.x.push_back(x);
+    tr.y.push_back(y);
+    tr.u.push_back(u);
+    tr.mode.push_back(mode);
+}
+
+template<size_t NX, size_t NU, typename T>
+[[nodiscard]] ColVec<NX, T> exact_step(
+    const Exact<NX, T>&      exact,
+    const Matrix<NX, NX, T>& A,
+    const Matrix<NX, NU, T>& B,
+    const ColVec<NX, T>&     x,
+    const ColVec<NU, T>&     u,
+    T                        h
+) {
+    if (!(h > T{0})) {
+        return x;
+    }
+    return exact.evolve(A, B, x, u, h).x; // finite modes (checked on entry): the exponential succeeds
+}
+
+} // namespace detail
+
+/**
+ * @brief Simulate a piecewise-LTI plant with Exact integration between events
+ *
+ * @tparam NModes  Number of LTI modes
+ * @tparam NX,NU,NY Dimensions
+ * @tparam T       Scalar
+ * @tparam Schedule  (T t, size_t mode, ColVec x, ColVec u) -> T t_next
+ *                   Absolute time of the next event; must satisfy t_next > t
+ *                   (or >= tf to finish). Clamped to tf. A non-advancing time
+ *                   stops the run at t with `success` false.
+ * @tparam OnEvent   (T t, size_t mode, ColVec x, ColVec y, ColVec u)
+ *                   -> HybridEventAction  applied at each event at time t
+ *                   (after the Exact advance onto t).
+ *
+ * @param plant     Mode table (continuous StateSpace, Ts == 0)
+ * @param mode0     Initial mode index in [0, NModes)
+ * @param x0        Initial state
+ * @param u0        Initial input (held until first OnEvent change)
+ * @param t_span    {t0, tf}
+ * @param schedule  Next event time
+ * @param on_event  Mode/input/state update at events
+ * @param config    Logging and limits
+ */
+template<
+    size_t NModes,
+    size_t NX,
+    size_t NU,
+    size_t NY,
+    typename T,
+    typename Schedule,
+    typename OnEvent>
+[[nodiscard]] HybridSimulationResult<NX, NU, NY, T> simulate_piecewise_lti(
+    const PiecewiseLTI<NModes, NX, NU, NY, T>& plant,
+    std::size_t                                mode0,
+    const ColVec<NX, T>&                       x0,
+    const ColVec<NU, T>&                       u0,
+    const damp::pair<T, T>&                    t_span,
+    Schedule&&                                 schedule,
+    OnEvent&&                                  on_event,
+    EventSimConfig<T>                          config = {}
+) {
+    HybridSimulationResult<NX, NU, NY, T> tr{};
+    const auto                            finite = [](T v) { return damp::isfinite(v); };
+    bool                                  finite_modes = true;
+    for (const auto& m : plant.modes) {
+        finite_modes = finite_modes && mat::all_of(m.A, finite) && mat::all_of(m.B, finite);
+    }
+    if (!damp::isfinite(t_span.first) || !damp::isfinite(t_span.second) || !(t_span.second > t_span.first) || mode0 >= NModes
+        || !finite_modes) {
+        tr.success = false; // a non-finite mode would fail its exponential
+        return tr;
+    }
+
+    const Exact<NX, T> exact{};
+    const T            t0 = t_span.first;
+    const T            tf = t_span.second;
+
+    std::size_t   mode = mode0;
+    ColVec<NX, T> x = x0;
+    ColVec<NU, T> u = u0;
+    T             t = t0;
+
+    const auto& sys0 = plant.modes[mode];
+    detail::push_sample(tr, t, x, detail::output_of(sys0, x, u), u, static_cast<std::uint32_t>(mode));
+
+    std::size_t events = 0;
+    while (t < tf) {
+        if (events >= config.max_events) {
+            tr.success = false;
+            break;
+        }
+
+        T t_next = schedule(t, mode, x, u);
+        if (t_next > tf) {
+            t_next = tf;
+        }
+        if (!damp::isfinite(t_next) || !(t_next > t)) {
+            // A non-advancing schedule cannot be honoured: report it instead of
+            // silently integrating the rest of the run open-loop in one mode.
+            tr.success = false;
+            break;
+        }
+
+        const auto& sys = plant.modes[mode];
+        const T     h_seg = t_next - t;
+
+        if (config.log == LogPolicy::FixedStride && damp::finite_positive(config.h_fine)) {
+            // Fine samples at t + k·h_fine (no running-sum drift). Full fine steps
+            // share one CachedZoh; a shorter final remainder uses Exact.
+            const auto zoh = CachedZoh<NX, NU, T>::from(sys.A, sys.B, config.h_fine);
+            if (!zoh.success) {
+                tr.success = false; // the exponential failed (e^{A h} past the range of T): the maps would hold the state
+                break;
+            }
+            const std::size_t n_fine = detail::step_count(t, t_next, config.h_fine);
+            T                 t_cursor = t;
+            for (std::size_t k = 1; k <= n_fine; ++k) {
+                const T t_k = detail::grid_time(t, t_next, config.h_fine, k, n_fine);
+                const T h = t_k - t_cursor;
+                x = (k < n_fine || h == config.h_fine) ? zoh.step(x, u)
+                                                       : detail::exact_step(exact, sys.A, sys.B, x, u, h);
+                t_cursor = t_k;
+                if (k < n_fine) {
+                    detail::push_sample(
+                        tr, t_cursor, x, detail::output_of(sys, x, u), u, static_cast<std::uint32_t>(mode)
+                    );
+                }
+            }
+            t = t_next;
+        } else {
+            x = detail::exact_step(exact, sys.A, sys.B, x, u, h_seg);
+            t = t_next;
+        }
+
+        const ColVec<NY, T> y = detail::output_of(plant.modes[mode], x, u);
+        detail::push_sample(tr, t, x, y, u, static_cast<std::uint32_t>(mode));
+
+        if (t >= tf) {
+            break;
+        }
+
+        // Event at t: update mode / u / x for the next segment
+        HybridEventAction<NX, NU, T> act = on_event(t, mode, x, y, u);
+        if (act.mode >= NModes) {
+            tr.success = false;
+            break;
+        }
+        mode = act.mode;
+        u = act.u;
+        x = act.x;
+        ++events;
+        tr.event_count = events;
+
+        // Re-log after projection / mode change (same t, new discrete state)
+        const ColVec<NY, T> y2 = detail::output_of(plant.modes[mode], x, u);
+        if (!tr.t.empty() && tr.t.back() == t) {
+            tr.x.back() = x;
+            tr.y.back() = y2;
+            tr.u.back() = u;
+            tr.mode.back() = static_cast<std::uint32_t>(mode);
+        } else {
+            detail::push_sample(tr, t, x, y2, u, static_cast<std::uint32_t>(mode));
+        }
+    }
+
+    return tr;
+}
+
+/**
+ * @brief Exact open-loop step of a single continuous LTI system
+ *
+ * Host helper for piecewise-Exact SILs (also used by unit tests).
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
+[[nodiscard]] ColVec<NX, T> exact_lti_step(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    const ColVec<NX, T>&                     x,
+    const ColVec<NU, T>&                     u,
+    T                                        h
+) {
+    Exact<NX, T> exact{};
+    return detail::exact_step(exact, sys.A, sys.B, x, u, h);
+}
+
+/**
+ * @brief Locate a state zero-crossing of g(x) on an Exact LTI segment
+ *
+ * Advances from @p x0 under constant @p u with the given continuous LTI system.
+ * Assumes g(x0) and g(x(t1)) have opposite signs (or a root in between). Returns
+ * the time in (t0, t1]where g crosses zero (bisection on Exact evaluations),
+ * or @p t1 if there is no sign change.
+ *
+ * @tparam G Callable (ColVec<NX,T> const&) -> T
+ * @param sys      Continuous LTI system advanced exactly over the segment
+ * @param x0       State at @p t0
+ * @param u        Input held constant over the segment
+ * @param t0       [s]Segment start
+ * @param t1       [s]Segment end
+ * @param g        Guard function g(x); the crossing is where it changes sign
+ * @param tol      [s]Bracket width to stop at; 0 (default) → 4·eps·max(|t0|, |t1|),
+ *                 i.e. resolved to a few ULPs of the segment's own time scale.
+ * @param max_iter Bisection cap.
+ */
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename G>
+[[nodiscard]] T locate_zero_crossing_exact(
+    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
+    const ColVec<NX, T>&                     x0,
+    const ColVec<NU, T>&                     u,
+    T                                        t0,
+    T                                        t1,
+    G&&                                      g,
+    T                                        tol = T{0},
+    int                                      max_iter = 200
+) {
+    // Sign tests, not products: ga·gb under/overflows for tiny or huge g.
+    const auto same_side = [](T a, T b) { return (a > T{0} && b > T{0}) || (a < T{0} && b < T{0}); };
+    const T    t_tol = (tol > T{0}) ? tol : T{4} * eps<T>() * damp::max(damp::abs(t0), damp::abs(t1));
+
+    Exact<NX, T> exact{};
+    T            ta = t0;
+    T            tb = t1;
+    const T      ga = g(x0);
+    if (same_side(ga, g(detail::exact_step(exact, sys.A, sys.B, x0, u, t1 - t0)))) {
+        return t1; // no sign change — return endpoint
+    }
+    for (int i = 0; i < max_iter && (tb - ta) > t_tol; ++i) {
+        const T tm = ta + ((tb - ta) / T{2});
+        if (!(tm > ta && tm < tb)) {
+            break;
+        }
+        const T gm = g(detail::exact_step(exact, sys.A, sys.B, x0, u, tm - t0));
+        if (same_side(ga, gm)) {
+            ta = tm;
+        } else {
+            tb = tm;
+        }
+    }
+    return ta + ((tb - ta) / T{2});
+}
+
+} // namespace damp::sim
