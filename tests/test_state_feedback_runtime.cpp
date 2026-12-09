@@ -352,7 +352,7 @@ static_assert(!feedback_takes<design::LQRResult<2, 1>> && !lqr_takes<design::LQR
 
 // Named with its arguments, an alias does not form without its filter, or without integrators.
 static_assert(forms_lqg<PlantFilter> && forms_lqg<DelayFilter> && forms_lqg<LoadFilter> && !forms_lqg<NoEstimator>);
-static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator>);
+static_assert(forms_lqgi<PlantFilter> && !forms_lqgi<NoEstimator> && !forms_lqgi<LoadFilter>); // a filter on [x; d] is an LQG's: no integrators beside it
 static_assert(forms_lqi<1> && !forms_lqi<0> && forms_lqgi_with<1> && !forms_lqgi_with<0>);
 
 // Law<kRes, T> runs the same type: its ::Dense is the deduced law, each kind's name.

@@ -433,11 +433,11 @@ namespace detail {
 /** @brief The options design::parameter_drift_monitor takes: none. */
 using parameter_drift_monitor_options = option_set<>;
 
-/** @brief ⌈n⌉ samples of a count @p n, capped below half the size_t range (no out-of-range float→int cast). */
+/** @brief ⌈n⌉ samples of a count @p n, capped below half the size_t range (no out-of-range float→int cast); the cap for a count that is not finite. */
 template<typename T>
 [[nodiscard]] constexpr size_t capped_samples(T n) {
     constexpr size_t cap = damp::numeric_limits<size_t>::max() / 2;
-    if (!(n < static_cast<T>(cap))) {
+    if (!damp::isfinite(n) || n >= static_cast<T>(cap)) { // the bits first: a comparison alone on a NaN or an Inf goes either way under fast-math
         return cap;
     }
     const auto whole = static_cast<size_t>(n);

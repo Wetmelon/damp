@@ -232,7 +232,7 @@ No design can check the kind of a number given to it.
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
 - An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate it holds, by const reference, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does).
-- Every filter keeps the last innovation its update took, for `innovation()`.
+- A fixed-gain observer (`FixedGainObserver`, and so an LQG's or an MPC's filter) keeps the last innovation its update took, for `innovation()`, on every `Law` spelling.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
 - A low-latency ISR runs update, control, write, `back_calculate`, then predict.

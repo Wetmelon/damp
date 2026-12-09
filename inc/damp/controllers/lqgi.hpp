@@ -65,15 +65,17 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * control here would return u (u clamped into its input limits): exactly with NI ≥ NU, the
  * least-squares ξ with fewer. A design::Handover fades what the preload leaves.
  *
- * The alias takes a filter (Est a FixedGainObserver) and integrators (NI > 0), so `LQGI law{res}`
- * refuses a design without either. StateFeedback lists the members and the tick.
+ * The alias takes a filter (Est a FixedGainObserver) that estimates no disturbance, and
+ * integrators (NI > 0), so `LQGI law{res}` refuses a design without either: integral action and a
+ * disturbance model are two offset-free choices, and a filter on [x; d] runs as LQG. StateFeedback
+ * lists the members and the tick.
  *
  * @tparam NX    Plant states
  * @tparam NU    Inputs
  * @tparam NY    Measured outputs
  * @tparam NI    Integrators (at least one)
  * @tparam T     Scalar
- * @tparam Est   The filter: a FixedGainObserver on the law's model
+ * @tparam Est   The filter: a FixedGainObserver on the law's model, with no disturbance states
  * @tparam Store Where the matrices live (detail::HeldGains: members)
  * @tparam NID   Input delay states per input of the filter's model (0: none)
  * @tparam NM    Measured-disturbance inputs (0: none)
@@ -82,7 +84,7 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
 template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
-    requires(NI > 0 && detail::runs_filter<Est>)
+    requires(NI > 0 && detail::runs_filter<Est> && detail::estimator_traits<Est>::ND == 0)
 using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO, NYP>;
 
 } // namespace damp

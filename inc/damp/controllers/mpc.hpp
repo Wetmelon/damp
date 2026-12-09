@@ -3447,7 +3447,12 @@ public:
         } else if constexpr (NID > 0) {
             x_ = MeasuredState{}; // no input on its way, as the held input
         }
-        start_memory(); // about a point: the held input, and the delay states, at u_op
+        if constexpr (OP) {
+            applied_.emit(point_.u); // the held input at u_op: the deviation law's 0
+            if constexpr (!estimated && NID > 0) {
+                x_ = point_.x; // the delay states at u_op, the plant at the point with them, as without a point they are 0
+            }
+        }
         last_status_ = design::QPStatus::Success;
         last_iterations_ = 0;
         last_slack_ = T{0};
@@ -3569,7 +3574,7 @@ public:
 
     /** @brief The input applied this period, which the next predict holds as the base of the next Δu: the last command, or back_calculate's after it; a number on a law with one input, as the command. */
     [[nodiscard]] constexpr decltype(auto) applied() const { return detail::held_command(applied_.applied); }
-    /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it); a number on a law with one input. */
+    /** @brief The input target of the first move (physical units): the one set_input_target set, else the target's input the last control used (zero before it, u_op about an operating point); a number on a law with one input. */
     [[nodiscard]] constexpr decltype(auto) input_target() const { return detail::held_command(u_target_[0]); }
     /** @brief The input target of every move over the control horizon, as input_target(). */
     [[nodiscard]] constexpr const InputPreview& input_target_preview() const { return u_target_; }
@@ -3928,10 +3933,10 @@ private:
         }
     }
 
-    /** @brief The law's state the command decided now acts on (absolute): the estimate, or the measurement. */
+    /** @brief The law's state the command decided now acts on (absolute): the estimate, the operating point's x added about one, or the measurement. */
     [[nodiscard]] constexpr ColVec<NXM, T> law_state() const {
         if constexpr (estimated) {
-            return detail::leading<NXM>(estimator.at_command());
+            return detail::leading<NXM>(estimator.state_estimate()); // no disturbance model on this path: no anchor, the stored state plus the point
         } else {
             return x_;
         }

@@ -173,7 +173,7 @@ public:
     /**
      * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
      *        another bandwidth: each PI takes its design's gains with set_gains, its integral and
-     *        limits kept
+     *        limits kept. The feedforward's own L, R and λ are set_model's.
      *
      * The gains are taken at each PI's own sample time. A failed design, or gains a PI refuses
      * (PIController::set_gains), changes neither axis and returns false.
@@ -222,6 +222,26 @@ public:
 
     /** @brief Add the plant inversion R·i + L·Δi/Ts to the decoupling feedforward, or stop (off by default; retune the PIs when it is on). */
     constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
+
+    /**
+     * @brief The R–L–λ the feedforward reads, re-identified: the decoupling terms and the plant
+     *        inversion take them from the next step (the PIs are retuned with set_gains)
+     *
+     * @param Ldq    [H] dq inductances
+     * @param R      [ohm] phase resistance
+     * @param lambda [Wb] FF flux
+     * @return false, nothing changed, when a value is not finite
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_model(DQ Ldq, T R, T lambda) noexcept {
+        if (!damp::isfinite(Ldq.d) || !damp::isfinite(Ldq.q) || !damp::isfinite(R) || !damp::isfinite(lambda)) {
+            return false;
+        }
+        Ldq_ = Ldq;
+        R_ = R;
+        lambda_ = lambda;
+        return true;
+    }
 
     /**
      * @brief In place of @ref step while another source drives the bridge

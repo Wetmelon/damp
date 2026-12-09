@@ -206,6 +206,17 @@ TEST_SUITE("FOC Controller") {
         CHECK(cmd.Vdq.d == doctest::Approx(-(omega * 350e-6f * 0.0f)));
     }
 
+    TEST_CASE("set_model moves the L, R and λ the feedforward reads, and refuses a value that is not finite") {
+        const float                   omega = 3000.0f;
+        auto                          foc = tuned_foc<float>({.d = 200e-6f, .q = 350e-6f}, 0.5f, 0.1f, 1000.0f, Ts);
+        damp::DirectQuadrature<float> Idq = {.d = 5.0f, .q = 0.0f};
+        REQUIRE(foc.set_model({.d = 250e-6f, .q = 350e-6f}, 0.6f, 0.12f)); // a re-identified motor
+        CHECK(foc.step(Idq, Idq, omega, Ts).Vdq.q == doctest::Approx((omega * 250e-6f * 5.0f) + (omega * 0.12f)));
+        CHECK_FALSE(foc.set_model({.d = damp::test::runtime_nan<float>(), .q = 350e-6f}, 0.6f, 0.12f));
+        CHECK_FALSE(foc.set_model({.d = 250e-6f, .q = 350e-6f}, 0.6f, damp::test::runtime_inf<float>()));
+        CHECK(foc.step(Idq, Idq, omega, Ts).Vdq.q == doctest::Approx((omega * 250e-6f * 5.0f) + (omega * 0.12f))); // nothing changed
+    }
+
     TEST_CASE("set_plant_inversion toggles the R*I + L*dI/dt term") {
         // Isolate the feedforward term: PIs from failed designs command 0, so only the
         // model-inversion FF contributes to the command.

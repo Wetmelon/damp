@@ -202,7 +202,7 @@ template<typename M, NoiseField F>
  * still a plausible filter. Check the noise against the sensor:
  * - At rest, the variance of a log of the readings is R's diagonal.
  * - Running, the innovations y − ŷ of a filter with the right noise are white, with the covariance
- *   S = CPCᵀ + HRHᵀ of its design (an InnovationRecord keeps the last one). A variance well above S
+ *   S = CPCᵀ + HRHᵀ of its design (innovation() reads the last one). A variance well above S
  *   says Q or R was given too small, and one well below S too large.
  *
  * design::kalman, design::observer and design::mhe take the noise as the argument after the plant

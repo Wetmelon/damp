@@ -174,10 +174,12 @@ struct LqMatrices {
     static constexpr auto kPointR = [] {
         if constexpr (Design::kPointReference && Design::kIntegral) {
             return Matrix<Design::NR, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, design.integral.Ci_x, design.integral.Ci_u));
+        } else if constexpr (Design::kPointReference && Design::ND == 0) {
+            return Matrix<Design::NR, 1, T>(point_reference<Design::kInputDelays>(design.reference_map, design.operating_point, Matrix<0, Design::NXL, T>{}, Matrix<0, Design::kInputs, T>{}));
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< The integrators' reference at the point (point_reference): what a law on the measured state takes off r
+    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose anchor is absolute)
 };
 
 /**

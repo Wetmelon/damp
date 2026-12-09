@@ -213,6 +213,9 @@ TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and
     ParameterDriftMonitor<float> deployed{slow};
     deployed.update(1.0f);
     CHECK_FALSE(deployed.drift_detected());
+    // A count that overflowed, or is no number, is the cap too: decided on the bits, not on a comparison alone.
+    CHECK(design::detail::capped_samples(damp::test::runtime_inf<float>()) == std::numeric_limits<size_t>::max() / 2);
+    CHECK(design::detail::capped_samples(damp::test::runtime_nan<float>()) == std::numeric_limits<size_t>::max() / 2);
 
     // Another scalar converts at construction.
     static constinit ParameterDriftMonitor<float> on_target{design::parameter_drift_monitor({.fast_time = 0.01, .slow_time = 0.1}, kTs)};

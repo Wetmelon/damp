@@ -489,7 +489,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::IntegralAction>) {
         static_assert(option_of_kinds<Given, Kinds...>, "IntegralAction makes an LQ law an LQI or LQGI: an option of design::state_feedback, not of this design. An MPC holds r without offset through a disturbance model and a filter: InputDisturbance{.walk = ...} and KalmanNoise{.Q = ..., .R = ...} (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::TrackedOutputs>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "TrackedOutputs lists the outputs held at r: an option of design::state_feedback, mpc and output_inverse, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "TrackedOutputs lists the outputs held at r: an option of design::state_feedback, mpc, output_inverse and trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::Disturbance>) {
         static_assert(option_of_kinds<Given, Kinds...>, "A disturbance model (InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance) is an option of design::state_feedback, mpc, observer, kalman and mhe, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::MeasuredDisturbance>) {
@@ -521,7 +521,7 @@ consteval bool refuse_known_option() {
     } else if constexpr (damp::is_same_v<K, kind::InterpolatePosition>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InterpolatePosition is an option of design::encoder_tracker, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::OperatingPoint>) {
-        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, observer and kalman, not of this design: here the model is in deviations from its point, and so is the law (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+        static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, mpc, observer, kalman, mhe, state_feedforward and output_inverse, not of this design: here the model is in deviations from its point, and so is the law (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {
         static_assert(option_of_kinds<Given, Kinds...>, "JacobianStep is an option of design::linearize and trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::FixedStates> || damp::is_same_v<K, kind::FixedInputs> || damp::is_same_v<K, kind::StateDerivative>) {
