@@ -24,7 +24,8 @@
  * The plant is a StateSpace or a linearization, which carries its operating point (an
  * OperatingPoint option names one for a StateSpace). About a point the maps are the deviation
  * model's and x*, u* and y* are absolute, so they feed a law about the same point as they come:
- * each result's offset, added at run time, is what holds them there.
+ * each result holds the point, and the runtime takes it off what it reads, runs the maps on the
+ * deviations, and adds it to what it returns.
  *
  * @code
  * inline constexpr double kTs = 0.01;
@@ -48,6 +49,7 @@
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp" // IWYU pragma: export
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/block.hpp"
@@ -76,23 +78,25 @@ namespace design {
  * those digits where @f$ x^\star_{k+1} - A x^\star_k @f$ would cancel them.
  *
  * About an operating point (a linearization as the plant, or an OperatingPoint option) the maps are
- * the deviation model's and x* and u* are absolute: @c offset is the input at x* = 0,
- * @f$ u_{op} + B^+ (A - I)\, x_{op} @f$, which the runtime adds, so
- * @f$ u^\star_k = B^+ (x^\star_{k+1} - x^\star_k) - B^+ (A - I)\, x^\star_k + 	ext{offset} @f$
- * is @f$ u_{op} @f$ plus the deviation's input.
+ * the deviation model's and x* and u* are absolute: @c operating_point holds the point on the
+ * model, and the runtime forms
+ * @f$ u^\star_k = u_{op} + B^+ (x^\star_{k+1} - x^\star_k) - B^+ (A - I)\, (x^\star_k - x_{op}) @f$,
+ * @f$ u_{op} @f$ plus the deviation's input. The reference less the point is formed before
+ * B⁺(A − I) multiplies it: B⁺(A − I)·x* and B⁺(A − I)·x_op taken apart each round at x_op's size,
+ * and their difference keeps that rounding.
  *
- * @tparam OP Whether the feedforward is about an operating point (offset; false: none)
+ * @tparam OP Whether the feedforward is about an operating point (operating_point; false: none)
  */
 template<size_t NX, size_t NU, typename T = double, bool OP = false>
 struct [[nodiscard]] StateFeedforwardResult {
     static constexpr bool kPoint = OP; ///< The feedforward runs about an operating point
-    using Offset = detail::maybe<OP, ColVec<NU, T>, detail::OffSlot::inverse_offset>;
+    using Point = detail::maybe<OP, OperatingPoint<NX, NU, 0, T>, detail::OffSlot::inverse_offset>;
 
-    Matrix<NU, NX, T>            B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ, NU × NX: the input u* per unit step of the state reference from one sample to the next
-    Matrix<NU, NX, T>            drift{};                             ///< B⁺(A − I), NU × NX: the input u* per unit state reference, which the model's own motion (A − I)·x* takes away
-    bool                         success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                 status{DesignStatus::not_converged}; ///< ok, or why the feedforward is refused
-    [[no_unique_address]] Offset offset{};                            ///< The input u* at x* = 0 about an operating point (OP): u_op + B⁺(A − I)·x_op, so x* and u* are absolute
+    Matrix<NU, NX, T>           B_pinv{};                            ///< B⁺ = (BᵀB)⁻¹Bᵀ, NU × NX: the input u* per unit step of the state reference from one sample to the next
+    Matrix<NU, NX, T>           drift{};                             ///< B⁺(A − I), NU × NX: the input u* per unit state reference, which the model's own motion (A − I)·x* takes away
+    bool                        success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
+    DesignStatus                status{DesignStatus::not_converged}; ///< ok, or why the feedforward is refused
+    [[no_unique_address]] Point operating_point{};                   ///< The operating point on the feedforward's model (OP): x_op, each delay state at u_op, and u_op (no y: it reads none), so x* and u* are absolute
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -102,7 +106,7 @@ struct [[nodiscard]] StateFeedforwardResult {
     [[nodiscard]] constexpr StateFeedforwardResult<NX, NU, U, OP> as() const {
         StateFeedforwardResult<NX, NU, U, OP> out{B_pinv.template as<U>(), drift.template as<U>(), success, status};
         if constexpr (OP) {
-            out.offset = offset.template as<U>();
+            out.operating_point = operating_point.template as<U>();
         }
         return out;
     }
@@ -170,9 +174,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 
 /**
  * @brief The feedforward @p res about the point @p plant carries or an OperatingPoint among @p opts
- *        gives (point_of): its offset u_op + B⁺(A − I)·x_op, x_op on its model (each delay state at
- *        u_op, filter_point), so x* and u* are absolute; refused with a failed linearization's
- *        status, and with invalid_parameter for a point that is not finite. Itself without a point.
+ *        gives (point_of): the point on its model (each delay state at u_op, filter_point), which
+ *        its runtime works about, so x* and u* are absolute; refused with a linearization's status
+ *        (model_status), and with invalid_parameter for a point that is not finite. Itself without
+ *        a point.
  */
 template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
 [[nodiscard]] constexpr auto feedforward_about(const P& plant, const StateFeedforwardResult<NX, NU, T>& res, const Opts&... opts) {
@@ -181,9 +186,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
     if constexpr (has_point<decltype(point)>) {
         using Out = StateFeedforwardResult<NX, NU, T, true>;
         Out out{res.B_pinv, res.drift, res.success, res.status};
-        if (res.success) {
-            out.offset = ColVec<NU, T>(point.u + (res.drift * filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x));
-        }
+        out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
+        out.operating_point.u = point.u;
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
             return refused<Out>(model);
         }
@@ -214,8 +218,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * state_feedforward(plant, Ts, InputDelay<N>{θ}), and does not compile on this form.
  *
  * The plant is a StateSpace or a linearization, which carries its operating point. About a point
- * the maps are the deviation model's, and x* and u* are absolute: the result's offset,
- * u_op + B⁺(A − I)·x_op, is added at run time, so a reference held at x_op takes u_op. A
+ * the maps are the deviation model's, and x* and u* are absolute: the runtime takes the result's
+ * point off x* and adds u_op to the input, so a reference held at x_op takes u_op. A
  * linearization that failed is refused with its own status.
  *
  * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
@@ -224,8 +228,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  *
  * @par Options
  * - `OperatingPoint`: the point a StateSpace model was linearized about, x and u left out zero;
- *   its y is not read. x* and u* are then absolute (StateFeedforwardResult::offset). Beside a
- *   linearization, which carries its own point, it does not compile.
+ *   its y is not read. x* and u* are then absolute (StateFeedforwardResult::operating_point).
+ *   Beside a linearization, which carries its own point, it does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: a continuous model (Ts = 0).
@@ -296,35 +300,36 @@ template<PlantModel P, typename... Opts>
  * At rest d = 0 and s = 0, so x* = X_h·y* is the steady state a law's target holds at r = y*.
  *
  * About an operating point (a linearization as the plant, or an OperatingPoint option) the maps are
- * the deviation model's and y*, x* and u* are absolute: @c offset is [x*; u*] at y* = 0 and at rest,
- * the point on the model less [X_h; U_h] times the controlled outputs' y_op, as a steady-state
- * target's offset is, and the runtime adds it.
+ * the deviation model's and y*, x* and u* are absolute: @c operating_point holds the point on the
+ * model, and the runtime runs the maps on @f$ y^\star_k - y_{op} @f$, formed first, and adds
+ * @f$ x_{op} @f$ and @f$ u_{op} @f$ to what they give. X_h·y* and X_h·y_op taken apart each round
+ * at the point's size, and their difference keeps that rounding.
  *
  * @tparam NX States of the model
  * @tparam NU Inputs, and as many controlled outputs
  * @tparam NP Preview samples: the reference now and NP − 1 samples ahead
- * @tparam OP Whether the inverse is about an operating point (offset; false: none)
+ * @tparam OP Whether the inverse is about an operating point (operating_point; false: none)
  */
 template<size_t NX, size_t NU, size_t NP, typename T = double, bool OP = false>
 struct [[nodiscard]] OutputInverseResult {
     static_assert(NP >= 2, "output_inverse: the preview holds the reference now and at least one sample ahead.");
     static constexpr size_t ND = NU * (NP - 1); ///< Preview steps, the reference l samples ahead less the reference now, l = 1 … NP − 1, stacked
     static constexpr bool   kPoint = OP;        ///< The inverse runs about an operating point
-    using Offset = detail::maybe<OP, ColVec<NX + NU, T>, detail::OffSlot::inverse_offset>;
+    using Point = detail::maybe<OP, OperatingPoint<NX, NU, NU, T>, detail::OffSlot::inverse_offset>;
 
-    Matrix<NX, NU, T>            x_hold{};                            ///< X_h: the state x* per unit reference now, the steady state that holds the outputs there
-    Matrix<NU, NU, T>            u_hold{};                            ///< U_h: the input u* per unit reference now, the input that holds it
-    Matrix<NX, ND, T>            x_preview{};                         ///< X_p: the state x* per unit preview step
-    Matrix<NU, ND, T>            u_preview{};                         ///< U_p: the input u* per unit preview step
-    Matrix<NX, NX, T>            zero_dynamics{};                     ///< S: the stable zero dynamics in the model's coordinates
-    Matrix<NX, ND, T>            zero_preview{};                      ///< S_p: the zero dynamics' input per unit preview step
-    Matrix<NU, NX, T>            u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes it as is)
-    damp::array<size_t, NU>      relative_degree{};                   ///< rᵢ: samples from an input to controlled output i
-    size_t                       unstable_zeros{0};                   ///< Zeros outside the unit circle, solved over the preview
-    T                            truncation{0};                       ///< Weight of the first sample past the preview relative to the first one in it, 1/|z|^(NP − max rᵢ) for the zero z nearest the unit circle from outside (0: none)
-    bool                         success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                 status{DesignStatus::not_converged}; ///< ok, or why the inverse is refused
-    [[no_unique_address]] Offset offset{};                            ///< [x*; u*] at y* = 0 and at rest about an operating point (OP): the point less [X_h; U_h]·y_op on the controlled outputs, so y*, x* and u* are absolute
+    Matrix<NX, NU, T>           x_hold{};                            ///< X_h: the state x* per unit reference now, the steady state that holds the outputs there
+    Matrix<NU, NU, T>           u_hold{};                            ///< U_h: the input u* per unit reference now, the input that holds it
+    Matrix<NX, ND, T>           x_preview{};                         ///< X_p: the state x* per unit preview step
+    Matrix<NU, ND, T>           u_preview{};                         ///< U_p: the input u* per unit preview step
+    Matrix<NX, NX, T>           zero_dynamics{};                     ///< S: the stable zero dynamics in the model's coordinates
+    Matrix<NX, ND, T>           zero_preview{};                      ///< S_p: the zero dynamics' input per unit preview step
+    Matrix<NU, NX, T>           u_zero{};                            ///< U_s: the input u* per unit zero-dynamics state (x* takes it as is)
+    damp::array<size_t, NU>     relative_degree{};                   ///< rᵢ: samples from an input to controlled output i
+    size_t                      unstable_zeros{0};                   ///< Zeros outside the unit circle, solved over the preview
+    T                           truncation{0};                       ///< Weight of the first sample past the preview relative to the first one in it, 1/|z|^(NP − max rᵢ) for the zero z nearest the unit circle from outside (0: none)
+    bool                        success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
+    DesignStatus                status{DesignStatus::not_converged}; ///< ok, or why the inverse is refused
+    [[no_unique_address]] Point operating_point{};                   ///< The operating point on the inverse's model (OP): x_op, each delay state at u_op, u_op, and y_op on the controlled outputs, so y*, x* and u* are absolute
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -347,7 +352,7 @@ struct [[nodiscard]] OutputInverseResult {
             status,
         };
         if constexpr (OP) {
-            out.offset = offset.template as<U>();
+            out.operating_point = operating_point.template as<U>();
         }
         return out;
     }
@@ -898,10 +903,10 @@ template<size_t NP, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_
 
 /**
  * @brief The inverse @p res about the point @p plant carries or an OperatingPoint among @p opts gives
- *        (point_of): its offset, the point on its model less [X_h; U_h] times the controlled
- *        outputs' y_op (target_offset), so y*, x* and u* are absolute; refused with a failed
- *        linearization's status, and with invalid_parameter for a point that is not finite. Itself
- *        without a point.
+ *        (point_of): the point on its model (filter_point) with y_op on the controlled outputs,
+ *        which its runtime works about, so y*, x* and u* are absolute; refused with a
+ *        linearization's status (model_status), and with invalid_parameter for a point that is
+ *        not finite. Itself without a point.
  */
 template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typename T>
 [[nodiscard]] constexpr auto inverse_about(const P& plant, const OutputInverseResult<NX, NU, NP, T>& res, const Opts&... opts) {
@@ -912,10 +917,9 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
         Out        out{res.x_hold, res.u_hold, res.x_preview, res.u_preview, res.zero_dynamics, res.zero_preview, res.u_zero, res.relative_degree, res.unstable_zeros, res.truncation, res.success, res.status};
         const auto held = held_selector<plant_outputs<P>, T>(option<kind::TrackedOutputs>(TrackedOutputs<0>{}, opts...)); // the controlled outputs, as a map of y
         if constexpr (damp::remove_cvref_t<decltype(held)>::rows() == NU) {
-            Matrix<NX + NU, NU, T> hold{};
-            hold.template block<NX, NU>(0, 0) = res.x_hold;
-            hold.template block<NU, NU>(NX, 0) = res.u_hold;
-            out.offset = target_offset<input_delay_states<decltype(delays_of(opts...))>>(hold, held, point);
+            out.operating_point.x = filter_point<NX, NU, input_delay_states<decltype(delays_of(opts...))>>(point).x;
+            out.operating_point.u = point.u;
+            out.operating_point.y = ColVec<NU, T>(held * point.y);
         }
         if (const DesignStatus model = model_status(plant); model != DesignStatus::ok) {
             return refused<Out>(model);
@@ -948,10 +952,10 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * it spends its digits on the motion, not on the absolute position.
  *
  * The plant is a StateSpace or a linearization, which carries its operating point. About a point
- * the maps are the deviation model's, and y*, x* and u* are absolute: the result's offset, the
- * point less [X_h; U_h] times the controlled outputs' y_op, as a steady-state target's offset is,
- * is added at run time, so a reference held at y_op returns the point. A linearization that failed
- * is refused with its own status.
+ * the maps are the deviation model's, and y*, x* and u* are absolute: the runtime takes the
+ * controlled outputs' y_op off the reference now and adds x_op and u_op to what the maps give, so
+ * a reference held at y_op returns the point. A linearization that failed is refused with its own
+ * status.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -974,8 +978,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   outputs as inputs. Any other count does not compile.
  * - `OperatingPoint`: the point a StateSpace model was linearized about, its fields left out filled
  *   (x and u zero, y the model's C·x + D·u there); y* is then in y's units and x* and u* absolute
- *   (OutputInverseResult::offset). Beside a linearization, which carries its own point, it does not
- *   compile.
+ *   (OutputInverseResult::operating_point). Beside a linearization, which carries its own point, it
+ *   does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: a continuous model.
@@ -1060,14 +1064,15 @@ template<size_t NP, PlantModel P, typename... Opts>
 
 namespace detail {
 
-/** @brief Where a StateFeedforward keeps its maps: in the object, any value at run time; with @p Point the offset about an operating point, a member. */
+/** @brief Where a StateFeedforward keeps its maps: in the object, any value at run time; with @p Point the operating point, members. */
 template<size_t NX, size_t NU, typename T, bool Point = false>
 struct HeldFeedforward {
     static constexpr bool constant = false; ///< The matrices are members
     static constexpr bool point = Point;    ///< The feedforward runs about an operating point
     using B_pinv = Matrix<NU, NX, T>;       ///< B⁺
     using drift = Matrix<NU, NX, T>;        ///< B⁺(A − I)
-    using Offset = ColVec<NU, T>;           ///< u* at x* = 0 about the point
+    using PointX = ColVec<NX, T>;           ///< x_op on the model
+    using PointU = ColVec<NU, T>;           ///< u_op
 };
 
 /** @brief A `constexpr` StateFeedforward design's maps in the runtime's scalar: what the stores of its Law and its ::Tunable take their structure from. */
@@ -1077,13 +1082,20 @@ struct FeedforwardMatrices {
     static constexpr bool kPoint = damp::remove_cvref_t<decltype(Res)>::kPoint; ///< The design runs about an operating point
     static constexpr auto kB_pinv = design.B_pinv;                              ///< B⁺
     static constexpr auto kDrift = design.drift;                                ///< B⁺(A − I)
-    static constexpr auto kOffset = [] {
+    static constexpr auto kPointX = [] {
         if constexpr (kPoint) {
-            return Matrix<decltype(kDrift)::rows(), 1, T>(design.offset);
+            return Matrix<decltype(kDrift)::cols(), 1, T>(design.operating_point.x);
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< u* at x* = 0 about the point (empty without one)
+    }(); ///< x_op on the model (empty without a point)
+    static constexpr auto kPointU = [] {
+        if constexpr (kPoint) {
+            return Matrix<decltype(kDrift)::rows(), 1, T>(design.operating_point.u);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< u_op (empty without a point)
 };
 
 /** @brief A StateFeedforward's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
@@ -1094,7 +1106,8 @@ struct MaskedFeedforward : FeedforwardMatrices<Res, T> {
     static constexpr bool point = Matrices::kPoint;     ///< The feedforward runs about an operating point
     using B_pinv = MaskedOf<Matrices::kB_pinv>;         ///< B⁺
     using drift = MaskedOf<Matrices::kDrift>;           ///< B⁺(A − I)
-    using Offset = ColVec<Matrices::kOffset.rows(), T>; ///< u* at x* = 0 about the point: a member, which set_gains moves
+    using PointX = ColVec<Matrices::kPointX.rows(), T>; ///< x_op on the model: a member, which set_gains moves
+    using PointU = ColVec<Matrices::kPointU.rows(), T>; ///< u_op: a member, which set_gains moves
 };
 
 /** @brief A StateFeedforward's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
@@ -1105,10 +1118,11 @@ struct ConstantFeedforward : FeedforwardMatrices<Res, T> {
     static constexpr bool point = Matrices::kPoint;   ///< The feedforward runs about an operating point
     using B_pinv = ConstantMasked<Matrices::kB_pinv>; ///< B⁺
     using drift = ConstantMasked<Matrices::kDrift>;   ///< B⁺(A − I)
-    using Offset = ConstantMasked<Matrices::kOffset>; ///< u* at x* = 0 about the point: constants of the type, its zeros no code
+    using PointX = ConstantMasked<Matrices::kPointX>; ///< x_op on the model: constants of the type, its zeros no code
+    using PointU = ConstantMasked<Matrices::kPointU>; ///< u_op: constants of the type, its zeros no code
 };
 
-/** @brief Where an OutputInverse keeps its maps: in the object, any value at run time; with @p Point the offset about an operating point, members. */
+/** @brief Where an OutputInverse keeps its maps: in the object, any value at run time; with @p Point the operating point, members. */
 template<size_t NX, size_t NU, size_t NP, typename T, bool Point = false>
 struct HeldOutputInverse {
     static constexpr bool   constant = false;   ///< The matrices are members
@@ -1121,8 +1135,9 @@ struct HeldOutputInverse {
     using zero_dynamics = Matrix<NX, NX, T>;    ///< The stable zero dynamics
     using zero_preview = Matrix<NX, ND, T>;     ///< Their input per unit preview step
     using u_zero = Matrix<NU, NX, T>;           ///< u* per unit zero-dynamics state
-    using OffsetX = ColVec<NX, T>;              ///< x* at y* = 0 about the point
-    using OffsetU = ColVec<NU, T>;              ///< u* at y* = 0 about the point
+    using PointX = ColVec<NX, T>;               ///< x_op on the model
+    using PointU = ColVec<NU, T>;               ///< u_op
+    using PointY = ColVec<NU, T>;               ///< y_op on the controlled outputs
 };
 
 /** @brief A `constexpr` OutputInverse design's maps in the runtime's scalar: what the stores of its Law and its ::Tunable take their structure from. */
@@ -1139,20 +1154,27 @@ struct OutputInverseMatrices {
     static constexpr auto   ku_zero = design.u_zero;                              ///< u* per unit zero-dynamics state
     static constexpr size_t NX = decltype(kx_hold)::rows();                       ///< States of the model
     static constexpr size_t NU = decltype(ku_hold)::rows();                       ///< Inputs
-    static constexpr auto   kOffsetX = [] {
+    static constexpr auto   kPointX = [] {
         if constexpr (kPoint) {
-            return Matrix<NX, 1, T>(design.offset.template segment<NX>(0));
+            return Matrix<NX, 1, T>(design.operating_point.x);
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< x* at y* = 0 about the point (empty without one)
-    static constexpr auto kOffsetU = [] {
+    }(); ///< x_op on the model (empty without a point)
+    static constexpr auto kPointU = [] {
         if constexpr (kPoint) {
-            return Matrix<NU, 1, T>(design.offset.template segment<NU>(NX));
+            return Matrix<NU, 1, T>(design.operating_point.u);
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< u* at y* = 0 about the point (empty without one)
+    }(); ///< u_op (empty without a point)
+    static constexpr auto kPointY = [] {
+        if constexpr (kPoint) {
+            return Matrix<NU, 1, T>(design.operating_point.y);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< y_op on the controlled outputs (empty without a point)
 };
 
 /** @brief An OutputInverse's maps on the design's nonzeros, as members: Law<kRes, T>::Tunable's store. */
@@ -1168,8 +1190,9 @@ struct MaskedOutputInverse : OutputInverseMatrices<Res, T> {
     using zero_dynamics = MaskedOf<M::kzero_dynamics>; ///< The stable zero dynamics
     using zero_preview = MaskedOf<M::kzero_preview>;   ///< Their input per unit preview step
     using u_zero = MaskedOf<M::ku_zero>;               ///< u* per unit zero-dynamics state
-    using OffsetX = ColVec<M::kOffsetX.rows(), T>;     ///< x* at y* = 0 about the point: a member, which set_gains moves
-    using OffsetU = ColVec<M::kOffsetU.rows(), T>;     ///< u* at y* = 0 about the point: a member, which set_gains moves
+    using PointX = ColVec<M::kPointX.rows(), T>;       ///< x_op on the model: a member, which set_gains moves
+    using PointU = ColVec<M::kPointU.rows(), T>;       ///< u_op: a member, which set_gains moves
+    using PointY = ColVec<M::kPointY.rows(), T>;       ///< y_op on the controlled outputs: a member, which set_gains moves
 };
 
 /** @brief An OutputInverse's maps on the design's nonzeros, as constants of the type: Law<kRes, T>'s store. */
@@ -1185,8 +1208,9 @@ struct ConstantOutputInverse : OutputInverseMatrices<Res, T> {
     using zero_dynamics = ConstantMasked<M::kzero_dynamics>; ///< The stable zero dynamics
     using zero_preview = ConstantMasked<M::kzero_preview>;   ///< Their input per unit preview step
     using u_zero = ConstantMasked<M::ku_zero>;               ///< u* per unit zero-dynamics state
-    using OffsetX = ConstantMasked<M::kOffsetX>;             ///< x* at y* = 0 about the point: constants of the type, its zeros no code
-    using OffsetU = ConstantMasked<M::kOffsetU>;             ///< u* at y* = 0 about the point: constants of the type, its zeros no code
+    using PointX = ConstantMasked<M::kPointX>;               ///< x_op on the model: constants of the type, its zeros no code
+    using PointU = ConstantMasked<M::kPointU>;               ///< u_op: constants of the type, its zeros no code
+    using PointY = ConstantMasked<M::kPointY>;               ///< y_op on the controlled outputs: constants of the type, its zeros no code
 };
 
 } // namespace detail
@@ -1196,17 +1220,24 @@ struct ConstantOutputInverse : OutputInverseMatrices<Res, T> {
  *        matrix–vector products
  *
  * Runs design::state_feedforward. It holds no state. About an operating point (a design on a
- * linearization, or with an OperatingPoint option) x* and u* are absolute: the design's offset,
- * u_op + B⁺(A − I)·x_op, is added to u*, a member on dense members and ::Tunable, and on a
- * `constexpr` design's Law constants of the type, its zeros no code. Without a point it has none.
+ * linearization, or with an OperatingPoint option) x* and u* are absolute and the maps run on
+ * deviations: x*ₖ less x_op, formed first (detail::formed), goes to B⁺(A − I), and u_op is added to
+ * the input they give, so no term is rounded at the point's size but the input returned. The
+ * point is a member on dense members and ::Tunable, and on a `constexpr` design's Law constants
+ * of the type, its zeros no code. Without a point it has none.
  */
 template<size_t NX, size_t NU, typename T = float, typename Store = detail::HeldFeedforward<NX, NU, T>>
 struct StateFeedforward {
-    using Offset = detail::maybe<Store::point, typename Store::Offset, detail::OffSlot::inverse_offset>; ///< u* at x* = 0, where the design took a point
+    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    struct HeldPoint {
+        [[no_unique_address]] typename Store::PointX x{}; ///< x_op on the model
+        [[no_unique_address]] typename Store::PointU u{}; ///< u_op
+    };
+    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
 
     [[no_unique_address]] typename Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
     [[no_unique_address]] typename Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
-    [[no_unique_address]] Offset                 offset{}; ///< u* at x* = 0 about the operating point: u_op + B⁺(A − I)·x_op (a design that took one)
+    [[no_unique_address]] Point                  point{};  ///< The operating point x* and u* are absolute about (a design that took one)
 
     constexpr StateFeedforward() = default;
 
@@ -1229,7 +1260,7 @@ struct StateFeedforward {
 
     /**
      * @brief Install a redesign of the same shape: B⁺ and B⁺(A − I) of @p result (any scalar), for a
-     *        plant re-identified at run time, and its offset about its operating point
+     *        plant re-identified at run time, and its operating point
      *
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
@@ -1243,7 +1274,7 @@ struct StateFeedforward {
             return false;
         }
         if constexpr (Store::point) {
-            if (!detail::store_admits<ColVec<NU, T>>(result.offset.template as<T>())) {
+            if (!detail::point_finite(result.operating_point.template as<T>())) {
                 return false;
             }
         }
@@ -1258,9 +1289,9 @@ struct StateFeedforward {
      * @return u*, a number on a plant with one input (a law's u_ref takes it), else a ColVec; absolute about an operating point
      */
     [[nodiscard]] constexpr detail::command_t<NU, T> control(const ColVec<NX, T>& x_ref, const ColVec<NX, T>& x_ref_next) const {
-        ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * x_ref));
+        ColVec<NU, T> u((B_pinv * ColVec<NX, T>(x_ref_next - x_ref)) - (drift * about_point(x_ref)));
         if constexpr (Store::point) {
-            u = detail::plus_column(u, offset); // u_op and the drift at x_op: u* absolute
+            u = detail::plus_column(detail::formed(u), point.u); // the deviation's input, then u_op: u* absolute, rounded once
         }
         if constexpr (NU == 1) {
             return u(0);
@@ -1270,6 +1301,15 @@ struct StateFeedforward {
     }
 
 private:
+    /** @brief @p x_ref about the operating point: less x_op, formed before B⁺(A − I) multiplies it (detail::formed); @p x_ref itself (no copy) without a point. */
+    [[nodiscard]] constexpr decltype(auto) about_point(const ColVec<NX, T>& x_ref) const {
+        if constexpr (Store::point) {
+            return detail::formed(detail::minus_column(x_ref, point.x));
+        } else {
+            return (x_ref);
+        }
+    }
+
     /** @brief @p result's maps into the stores. */
     template<typename U, bool OP>
     constexpr void install(const design::StateFeedforwardResult<NX, NU, U, OP>& result)
@@ -1278,7 +1318,8 @@ private:
         B_pinv = typename Store::B_pinv(result.B_pinv.template as<T>());
         drift = typename Store::drift(result.drift.template as<T>());
         if constexpr (Store::point) {
-            offset = result.offset.template as<T>();
+            point.x = result.operating_point.x.template as<T>();
+            point.u = result.operating_point.u.template as<T>();
         }
     }
 };
@@ -1302,18 +1343,26 @@ StateFeedforward(const design::StateFeedforwardResult<NX, NU, T, OP>&) -> StateF
  * is exact at a steady state and not in a transient, where the inputs on their way are not u*.
  *
  * About an operating point (a design on a linearization, or with an OperatingPoint option) y*, x*
- * and u* are absolute: the design's offset, [x*; u*] at y* = 0 and at rest, is added to them, a
- * member on dense members and ::Tunable, and on a `constexpr` design's Law constants of the type,
- * its zeros no code. Without a point it has none.
+ * and u* are absolute and the maps run on deviations: the reference now less the controlled
+ * outputs' y_op, formed first (detail::formed), and x_op and u_op added to what the maps give, so
+ * no term is rounded at the point's size but x* and u* as returned. The point is a member on
+ * dense members and ::Tunable, and on a `constexpr` design's Law constants of the type, its zeros
+ * no code. Without a point it has none.
  *
  * @tparam NX States of the model; NU Inputs and controlled outputs; NP Preview samples
  */
 template<size_t NX, size_t NU, size_t NP, typename T = float, typename Store = detail::HeldOutputInverse<NX, NU, NP, T>>
 struct OutputInverse {
-    static constexpr size_t ND = NU * (NP - 1);                                                                  ///< Preview steps, stacked
-    using Preview = damp::array<ColVec<NU, T>, NP>;                                                              ///< y*ₖ … y*ₖ₊NP₋₁: preview[0] is now
-    using OffsetX = detail::maybe<Store::point, typename Store::OffsetX, detail::OffSlot::inverse_offset>;       ///< x* at y* = 0, where the design took a point
-    using OffsetU = detail::maybe<Store::point, typename Store::OffsetU, detail::OffSlot::inverse_input_offset>; ///< u* at y* = 0, where the design took a point
+    static constexpr size_t ND = NU * (NP - 1);     ///< Preview steps, stacked
+    using Preview = damp::array<ColVec<NU, T>, NP>; ///< y*ₖ … y*ₖ₊NP₋₁: preview[0] is now
+
+    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
+    struct HeldPoint {
+        [[no_unique_address]] typename Store::PointX x{}; ///< x_op on the model
+        [[no_unique_address]] typename Store::PointU u{}; ///< u_op
+        [[no_unique_address]] typename Store::PointY y{}; ///< y_op on the controlled outputs
+    };
+    using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
 
     [[no_unique_address]] typename Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
     [[no_unique_address]] typename Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
@@ -1322,8 +1371,7 @@ struct OutputInverse {
     [[no_unique_address]] typename Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
     [[no_unique_address]] typename Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
     [[no_unique_address]] typename Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
-    [[no_unique_address]] OffsetX                       offset_x{};            ///< x* at y* = 0 and at rest about the operating point (a design that took one)
-    [[no_unique_address]] OffsetU                       offset_u{};            ///< u* at y* = 0 and at rest about the operating point (a design that took one)
+    [[no_unique_address]] Point                         point{};               ///< The operating point y*, x* and u* are absolute about (a design that took one)
     ColVec<NX, T>                                       zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
 
     constexpr OutputInverse() = default;
@@ -1347,8 +1395,7 @@ struct OutputInverse {
 
     /**
      * @brief Install a redesign of the same shape: every map of @p result (any scalar), for a plant
-     *        re-identified at run time, and its offset about its operating point. The zero
-     *        dynamics' state stays.
+     *        re-identified at run time, and its operating point. The zero dynamics' state stays.
      *
      * Refused (false, nothing changed) for a failed design, an entry that is not finite, and on a
      * `constexpr` design's Law<kRes, T> a nonzero where its design has an exact 0.
@@ -1363,7 +1410,7 @@ struct OutputInverse {
                  && detail::store_admits<typename Store::zero_dynamics>(result.zero_dynamics.template as<T>())
                  && detail::store_admits<typename Store::zero_preview>(result.zero_preview.template as<T>()) && detail::store_admits<typename Store::u_zero>(result.u_zero.template as<T>());
         if constexpr (Store::point) {
-            fits = fits && detail::store_admits<ColVec<NX + NU, T>>(result.offset.template as<T>());
+            fits = fits && detail::point_finite(result.operating_point.template as<T>());
         }
         if (!result.success || !fits) {
             return false;
@@ -1385,11 +1432,15 @@ struct OutputInverse {
             }
         }
         TargetPoint<NX, NU, T> p{};
-        p.x = ColVec<NX, T>((x_hold * y_ref[0]) + (x_preview * steps) + zero_dynamics_state);
-        p.u = ColVec<NU, T>((u_hold * y_ref[0]) + (u_preview * steps) + (u_zero * zero_dynamics_state));
         if constexpr (Store::point) {
-            p.x = detail::plus_column(p.x, offset_x); // the point less the hold at y_op: x* and u* absolute
-            p.u = detail::plus_column(p.u, offset_u);
+            const ColVec<NU, T> now = detail::formed(detail::minus_column(y_ref[0], point.y)); // the reference now less the controlled outputs' y_op, formed before the maps multiply it
+            p.x = ColVec<NX, T>((x_hold * now) + (x_preview * steps) + zero_dynamics_state);
+            p.u = ColVec<NU, T>((u_hold * now) + (u_preview * steps) + (u_zero * zero_dynamics_state));
+            p.x = detail::plus_column(detail::formed(p.x), point.x); // the deviation's trajectory, then the point: x* and u* absolute, rounded once
+            p.u = detail::plus_column(detail::formed(p.u), point.u);
+        } else {
+            p.x = ColVec<NX, T>((x_hold * y_ref[0]) + (x_preview * steps) + zero_dynamics_state);
+            p.u = ColVec<NU, T>((u_hold * y_ref[0]) + (u_preview * steps) + (u_zero * zero_dynamics_state));
         }
         zero_dynamics_state = ColVec<NX, T>((zero_dynamics * zero_dynamics_state) + (zero_preview * steps));
         return p;
@@ -1412,9 +1463,9 @@ private:
         zero_preview = typename Store::zero_preview(result.zero_preview.template as<T>());
         u_zero = typename Store::u_zero(result.u_zero.template as<T>());
         if constexpr (Store::point) {
-            const ColVec<NX + NU, T> offset = result.offset.template as<T>();
-            offset_x = offset.template segment<NX>(0);
-            offset_u = offset.template segment<NU>(NX);
+            point.x = result.operating_point.x.template as<T>();
+            point.u = result.operating_point.u.template as<T>();
+            point.y = result.operating_point.y.template as<T>();
         }
     }
 };

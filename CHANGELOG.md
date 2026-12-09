@@ -17,6 +17,8 @@ and [known limitations](docs/known_limitations.md)).
 - `design::state_feedback`, `design::observer` and `design::kalman` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `design::mpc`, `design::mhe`, `design::state_feedforward` and `design::output_inverse` take the linearization as the plant or an `OperatingPoint` option too: the MPC and the MHE run in absolute units with their limits absolute, the QP in deviations inside, and the inverses' x*, u* and y* are absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `set_operating_point(op)` on `::Tunable` and `::Dense` moves the point a law or a filter runs about, the gains and the limits kept; on a `constexpr` design's `Law` the point is constants of the type, and a law without one pays nothing.
+- An MPC, an MHE and the model inverses about an operating point far from zero give what the same design on deviations by hand gives, to the rounding of what they return, in float and under `-ffast-math`: nothing inside is rounded at the point's size.
+- `set_operating_point(op)` on an MPC and an MHE takes the plant's point as an LQ law's does: `.x` and `.u` left out are 0, and `.y` is asked for only where the runtime reads it (always on an MHE).
 
 ### Changed
 

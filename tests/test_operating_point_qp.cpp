@@ -38,10 +38,10 @@ constexpr double kTs = 0.05;
 
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5,
 // read by a sensor with its own offset (y off C·x). kMoved is another point of the same model: the
-// cart 0.3 further up, the same pull, the reading 0.3 more.
+// cart 0.3 further up where the slope pulls by 2.4, the reading 0.3 more.
 constexpr StateSpace             kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
 constexpr design::OperatingPoint kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
-constexpr design::OperatingPoint kMoved{.x = {0.8, 0.0}, .u = {2.0}, .y = {1.0}};
+constexpr design::OperatingPoint kMoved{.x = {0.8, 0.0}, .u = {2.4}, .y = {1.0}};
 constexpr double                 kLow = 0.5;
 constexpr double                 kHigh = 3.5;
 constexpr design::MPCCost        kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
@@ -85,10 +85,9 @@ constexpr design::StateLimits kFloor{.states = {0}, .lower = {0.3}, .lower_ecr =
 constexpr design::StateLimits kFloorHand{.states = {0}, .lower = {0.3 - 0.5}, .lower_ecr = {0.0}};
 constexpr auto                kMhe = design::mhe<6>(kCart, kTs, kNoise, kFloor, kPoint);
 constexpr auto                kMheHand = design::mhe<6>(kCart, kTs, kNoise, kFloorHand);
-constexpr auto                kMheMoved = design::mhe<6>(kCart, kTs, kNoise, kFloor, kMoved);
 constexpr auto                kMheLoad = design::mhe<6>(kCart, kTs, kNoise, kFloor, kLoad, kPoint);
 constexpr auto                kMheLoadHand = design::mhe<6>(kCart, kTs, kNoise, kFloorHand, kLoad);
-static_assert(kMhe.success && kMheHand.success && kMheMoved.success && kMheLoad.success && kMheLoadHand.success);
+static_assert(kMhe.success && kMheHand.success && kMheLoad.success && kMheLoadHand.success);
 
 // The inverses, on a lag that the stable inverse takes (the sampled double integrator's zero at −1
 // it refuses): 1/((s + 1)(s + 2)), held at x = 0.4 by u = 0.8.
@@ -102,6 +101,51 @@ constexpr auto                   kInverse = design::output_inverse<4>(kLag, kTs,
 constexpr auto                   kInverseHand = design::output_inverse<4>(kLag, kTs);
 constexpr auto                   kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
 static_assert(kForward.success && kForwardHand.success && kForwardMoved.success && kInverse.success && kInverseHand.success && kInverseMoved.success);
+
+// The MHE on the lag at those two points, which differ in x, u and y and are both steady states of
+// its model (u = 2x): the estimator moved from one to the other is the one designed there.
+constexpr auto kMheLag = design::mhe<6>(kLag, kTs, kNoise, kFloor, kHeld);
+constexpr auto kMheLagMoved = design::mhe<6>(kLag, kTs, kNoise, kFloor, kHeldMoved);
+constexpr auto kMheLagDelayed = design::mhe<6>(kLag, kTs, kNoise, kFloor, design::InputDelay<2>{0.08}, kHeld);
+constexpr auto kMheLagDelayedMoved = design::mhe<6>(kLag, kTs, kNoise, kFloor, design::InputDelay<2>{0.08}, kHeldMoved);
+static_assert(kMheLag.success && kMheLagMoved.success && kMheLagDelayed.success && kMheLagDelayedMoved.success);
+
+// A point far from 0 against the loop's resolution in float: x_op = 4096, where a float resolves
+// 4.9e-4. kGeared reads 0.3·x, so its target's map of r is not 1 and neither its y_op nor its
+// target for a reference on the float grid lies on x's grid.
+constexpr design::OperatingPoint      kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096.0}};
+constexpr StateSpace                  kGeared{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{0.3, 0.0}}};
+constexpr design::OperatingPoint      kFarGeared{.x = {4096.0, 0.0}, .u = {2.0}, .y = {0.3 * 4096.0}};
+constexpr design::MeasuredDisturbance kPush{.Bd = Matrix{{0.0}, {0.5}}};
+constexpr auto                        kFarMeasured = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, kFar);
+constexpr auto                        kFarMeasuredHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand);
+constexpr auto                        kFarFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInput, kFar);
+constexpr auto                        kFarRegulator = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInput, kFar);
+constexpr auto                        kFarFree = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kFar);
+constexpr auto                        kFarFreeHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInputHand);
+constexpr auto                        kFarDelayed = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInput, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                        kFarDelayedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInputHand, design::InputDelay<2>{0.08});
+constexpr auto                        kFarPushed = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInput, kFar);
+constexpr auto                        kFarPushedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kPush, kInputHand);
+constexpr auto                        kFarGearedFree = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInput, kFarGeared);
+constexpr auto                        kFarGearedFreeHand = design::mpc<12, 4>(kGeared, kTs, kCost, kNoise, kLoad, kInputHand);
+static_assert(kFarMeasured.success && kFarMeasuredHand.success && kFarFiltered.success && kFarRegulator.success && kFarFree.success && kFarFreeHand.success);
+static_assert(kFarDelayed.success && kFarDelayedHand.success && kFarPushed.success && kFarPushedHand.success && kFarGearedFree.success && kFarGearedFreeHand.success);
+
+// The MHE there, with an InputDelay: the delay states are the inputs applied. Its floor is 0.25
+// under the point, on the float grid at 4096: a limit is given absolute, and one off that grid is
+// another limit in float than its hand one less the point.
+constexpr design::StateLimits kFarFloor{.states = {0}, .lower = {4096.0 - 0.25}, .lower_ecr = {0.0}};
+constexpr design::StateLimits kFarFloorHand{.states = {0}, .lower = {-0.25}, .lower_ecr = {0.0}};
+constexpr auto                kMheFar = design::mhe<6>(kCart, kTs, kNoise, kFarFloor, design::InputDelay<2>{0.08}, kFar);
+constexpr auto                kMheFarHand = design::mhe<6>(kCart, kTs, kNoise, kFarFloorHand, design::InputDelay<2>{0.08});
+static_assert(kMheFar.success && kMheFarHand.success);
+
+// The inverses there: the lag as a mass on a spring anchored at 4096, held against a pull of 2.
+constexpr design::OperatingPoint kFarHeld{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096.0}};
+constexpr auto                   kFarForward = design::state_feedforward(kLag, kTs, kFarHeld);
+constexpr auto                   kFarInverse = design::output_inverse<4>(kLag, kTs, kFarHeld);
+static_assert(kFarForward.success && kFarInverse.success);
 
 // The model the loops run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
@@ -188,6 +232,67 @@ void check_mhe(About& about, Hand& hand) {
         CHECK(about.state()(0) >= static_cast<T>(0.3) - static_cast<T>(1e-5)); // the floor, absolute
     }
     CHECK(within_ulps(about.window_state(0), ColVec<2, T>(hand.window_state(0) + p.x), T{1024}, T{1}));
+}
+
+/** @brief @p v as a sensor or a setpoint hands it over: read back from memory the compiler cannot see through, so no arithmetic of the test's folds into the law's. */
+template<typename T>
+T handed_over(T v) {
+    volatile T held = v;
+    return held;
+}
+
+/**
+ * @brief An MPC about the far point @p point against the hand one, both given the same measurement
+ *        in @p T: @p tick ticks the law about the point on the absolute measurement (the state with
+ *        @p Measured, else the reading @p gear·x), @p hand_tick the hand law on its deviation, which
+ *        the subtraction gives exactly.
+ *
+ * Every state, reading and reference is handed over as a sensor's is: a test that forms y_op + δy
+ * where the compiler sees it gives fast-math the δy back for free, and shows a precision no
+ * firmware gets. The commands agree to 16 ε of the command and u_op, 48 ulps of a command near
+ * u_op: the QP's solve carries its gradient's last bits through the factor of H, 2 ulps as
+ * measured, where an estimate, a target or a trajectory rounded at x_op's resolution left 140 to
+ * 1100 in float (and an LQ law's gain 1e5).
+ */
+template<bool Measured, typename T, typename Law, typename Hand, typename Tick, typename HandTick, typename P>
+void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick, const P& point, T gear = T{1}) {
+    const Point<T> p{point};
+    ColVec<2, T>   dx{static_cast<T>(0.02), T{0}};
+    for (int k = 0; k < 200; ++k) {
+        T u{};
+        T u_hand{};
+        if constexpr (Measured) {
+            const ColVec<2, T> x{handed_over(dx(0) + p.x(0)), dx(1)};
+            u = tick(law, x, k);
+            u_hand = hand_tick(hand, ColVec<2, T>{handed_over(x(0) - p.x(0)), dx(1)}, k) + p.u(0);
+        } else {
+            const T y = handed_over((gear * dx(0)) + p.y(0)); // the reading, as the sensor rounds it
+            u = tick(law, ColVec<1, T>{y}, k);
+            u_hand = hand_tick(hand, ColVec<1, T>{handed_over(y - p.y(0))}, k) + p.u(0);
+        }
+        CHECK(within_ulps(u, u_hand, T{16}, p.u(0)));
+        dx = next(dx, u, p, static_cast<T>(0.05) * static_cast<T>((k / 50) % 2)); // a push that comes and goes
+    }
+}
+
+/** @brief check_far on each spelling of the `constexpr` design @p kRes against the hand design @p kHand: the Law, ::Tunable and ::Dense. */
+template<const auto& kRes, const auto& kHand, bool Measured, typename T, typename Tick, typename HandTick, typename P>
+void check_far_spellings(const Tick& tick, const HandTick& hand_tick, const P& point, T gear = T{1}) {
+    {
+        Law<kRes, T>  law;
+        Law<kHand, T> hand;
+        check_far<Measured, T>(law, hand, tick, hand_tick, point, gear);
+    }
+    {
+        typename Law<kRes, T>::Tunable  law;
+        typename Law<kHand, T>::Tunable hand;
+        check_far<Measured, T>(law, hand, tick, hand_tick, point, gear);
+    }
+    {
+        typename Law<kRes, T>::Dense  law{kRes.template as<T>()};
+        typename Law<kHand, T>::Dense hand{kHand.template as<T>()};
+        check_far<Measured, T>(law, hand, tick, hand_tick, point, gear);
+    }
 }
 
 /** @brief Whether @p L takes set_operating_point. */
@@ -324,7 +429,9 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         {
             Law<kMpc, double>::Dense moved{kMpc.as<double>()};
             REQUIRE(moved.set_operating_point(kMoved));
+            CHECK(moved.applied() == kPoint.u(0)); // the held input is absolute, and stays
             Law<kMpcMoved, double>::Dense there{kMpcMoved.as<double>()};
+            there.back_calculate(kPoint.u(0)); // the law designed there starts from its own u_op: both from the same input applied
             check_alike<double>(moved, there, p, state);
             CHECK(moved.limits().input.lower(0) == kLow);
         }
@@ -334,6 +441,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFreeMoved, double>::Tunable there;
             moved.estimator.reset(kMoved.x); // the filter's estimate stayed at the old point's: both from the same absolute state
             there.estimator.reset(kMoved.x);
+            there.back_calculate(kPoint.u(0));
             check_alike<double>(moved, there, p, reading);
         }
         {
@@ -342,7 +450,22 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFreeMoved, float>::Dense there{kOffsetFreeMoved.as<float>()};
             moved.estimator.reset(kMoved.x.as<float>());
             there.estimator.reset(kMoved.x.as<float>());
+            there.back_calculate(static_cast<float>(kPoint.u(0)));
             check_alike<float>(moved, there, Point<float>{kMoved}, [](const ColVec<2, float>& dx, const Point<float>& q) { return (kModel.C.as<float>() * dx) + q.y; });
+        }
+        {
+            // A field left out is 0, as on the LQ laws, and a regulator on the measured state with no OutputLimits reads no y.
+            Law<kRegulator, double> x_only;
+            Law<kRegulator, double> spelled;
+            REQUIRE(x_only.set_operating_point(design::OperatingPoint{.x = {0.8, 0.0}}));
+            REQUIRE(spelled.set_operating_point(design::OperatingPoint{.x = {0.8, 0.0}, .u = {0.0}, .y = {0.0}}));
+            CHECK(x_only.operating_point().u(0) == 0.0);
+            const ColVec<2> x{0.9, 0.1};
+            CHECK(x_only.step(x) == spelled.step(x));
+            Law<kRegulator, double> u_only;
+            REQUIRE(u_only.set_operating_point(design::OperatingPoint{.x = {}, .u = {2.4}}));
+            CHECK(u_only.operating_point().x(0) == 0.0);
+            CHECK(u_only.operating_point().u(0) == 2.4);
         }
         static_assert(moves_point<Law<kMpc, float>>);         // the measured state's Law: its QP and point are members
         static_assert(!moves_point<Law<kOffsetFree, float>>); // its filter's point is a constant of the type
@@ -396,29 +519,216 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     }
 
     TEST_CASE("set_operating_point moves an MHE's point and keeps its window absolute: the estimator designed at the new point") {
-        for (int at = 0; at < 30; at += 29) {
-            MHE                 moved{kMhe};
-            MHE                 there{kMheMoved};
-            const Point<double> p{kMoved};
-            ColVec<2>           dx{-0.1, -0.2};
-            moved.reset(ColVec{0.6, 0.0}); // the same prior, absolute
-            there.reset(ColVec{0.6, 0.0});
+        // Both points are steady states of the model, so the two estimators are one on the same absolute data, whatever
+        // the data: the readings, the inputs (the delay states with them), the arrival prior and the floor all move.
+        const auto check_moved = [](auto moved, auto there, const auto& x0, int at) {
+            moved.reset(x0); // the same prior, absolute
+            there.reset(x0);
             for (int k = 0; k < 60; ++k) {
                 if (k == at) {
-                    REQUIRE(moved.set_operating_point(kMoved));
+                    REQUIRE(moved.set_operating_point(kHeldMoved));
+                    CHECK(moved.operating_point().u(0) == kHeldMoved.u(0));
                 }
-                dx = next(dx, 2.2, p);
-                const ColVec<1> y = (kModel.C * dx) + p.y;
-                moved.step(y, ColVec{2.2});
-                there.step(y, ColVec{2.2});
-                if (k >= at) {
-                    CHECK(within_ulps(moved.state(), there.state(), 1024.0, 1.0));
-                }
+                const ColVec<1> u{1.0 + (0.3 * ((k / 7) % 2))};
+                const ColVec<1> y{0.5 + (0.02 * (k % 5)) - (0.004 * k)}; // down to the floor at 0.3
+                moved.step(y, u);
+                there.step(y, u);
+                CHECK(moved.last_status() == there.last_status());
+                CHECK(within_ulps(moved.state(), there.state(), 1024.0, 1.0));
             }
+        };
+        for (int at = 0; at < 30; at += 29) {
+            check_moved(MHE{kMheLag}, MHE{kMheLagMoved}, ColVec{0.6, 0.0}, at);
+            check_moved(MHE{kMheLagDelayed}, MHE{kMheLagDelayedMoved}, ColVec{0.6, 0.0, 1.1, 0.9}, at);
         }
         MHE about{kMhe};
         CHECK_FALSE(about.set_operating_point(design::OperatingPoint{.x = {0.5, 0.0}, .u = {runtime_nan()}, .y = {0.7}}));
         CHECK(about.operating_point().u(0) == 2.0);
+
+        // x and u left out are 0, as on the LQ laws and the MPC; the readings are about y_op, which is given.
+        MHE left_out{kMhe};
+        MHE spelled{kMhe};
+        REQUIRE(left_out.set_operating_point(design::OperatingPoint{.x = {}, .u = {}, .y = {1.0}}));
+        REQUIRE(spelled.set_operating_point(design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}, .y = {1.0}}));
+        CHECK(left_out.operating_point().x(0) == 0.0);
+        CHECK(left_out.operating_point().u(0) == 0.0);
+        CHECK(left_out.step(ColVec{1.1}, ColVec{0.2}) == spelled.step(ColVec{1.1}, ColVec{0.2}));
+    }
+
+    TEST_CASE_TEMPLATE("An MPC at a point far from 0 is the hand one to the rounding of its command: no state, target or reference rounded at the point's size", T, float, double) {
+        const T    y_op = static_cast<T>(kFar.y(0));
+        const T    r = handed_over(y_op + static_cast<T>(0.25));
+        const T    r_hand = handed_over(r - y_op);
+        const auto regulated = [](auto& l, const auto& m, int) { return l.step(m); };
+        const auto held = [&](auto& l, const auto& m, int) { return l.step(r, m); };
+        const auto held_hand = [&](auto& l, const auto& m, int) { return l.step(r_hand, m); };
+        const auto ramp = [&](int k, size_t j) { return handed_over(y_op + (static_cast<T>(0.01) * static_cast<T>((k + static_cast<int>(j)) % 40))); };
+        const auto previewed = [&](auto& l, const auto& m, int k) {
+            typename std::remove_cvref_t<decltype(l)>::Preview ahead{};
+            for (size_t j = 0; j < ahead.size(); ++j) {
+                ahead[j] = ColVec<1, T>{ramp(k, j)};
+            }
+            return l.step(ahead, m);
+        };
+        const auto previewed_hand = [&](auto& l, const auto& m, int k) {
+            typename std::remove_cvref_t<decltype(l)>::Preview ahead{};
+            for (size_t j = 0; j < ahead.size(); ++j) {
+                ahead[j] = ColVec<1, T>{handed_over(ramp(k, j) - y_op)};
+            }
+            return l.step(ahead, m);
+        };
+        // A planned trajectory beside r is a difference from the target, the same for both laws.
+        const auto fed = [&](auto& l, const auto& m, int k) {
+            return l.step(r, ColVec<2, T>{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec<1, T>{static_cast<T>(0.125)}, m);
+        };
+        const auto fed_hand = [&](auto& l, const auto& m, int k) {
+            return l.step(r_hand, ColVec<2, T>{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec<1, T>{static_cast<T>(0.125)}, m);
+        };
+        // A regulator's is absolute: the hand law's comes less the point.
+        const T    x_op = static_cast<T>(kFar.x(0));
+        const T    u_op = static_cast<T>(kFar.u(0));
+        const auto planned = [&](int k) { return handed_over(x_op + (static_cast<T>(0.25) * static_cast<T>(k % 3))); };
+        const auto followed = [&](auto& l, const auto& m, int k) { return l.step(ColVec<2, T>{planned(k), static_cast<T>(0.25)}, ColVec<1, T>{handed_over(u_op + static_cast<T>(0.125))}, m); };
+        const auto followed_hand = [&](auto& l, const auto& m, int k) {
+            return l.step(ColVec<2, T>{handed_over(planned(k) - x_op), static_cast<T>(0.25)}, ColVec<1, T>{handed_over(handed_over(u_op + static_cast<T>(0.125)) - u_op)}, m);
+        };
+        const auto steered = [&](auto& l, const auto& m, int k) {
+            if (k == 0) {
+                l.set_input_target(handed_over(u_op + static_cast<T>(0.3)));
+            }
+            return l.step(r, m);
+        };
+        const auto steered_hand = [&](auto& l, const auto& m, int k) {
+            if (k == 0) {
+                l.set_input_target(handed_over(handed_over(u_op + static_cast<T>(0.3)) - u_op));
+            }
+            return l.step(r_hand, m);
+        };
+        const auto pushed = [&](auto& l, const auto& m, int k) { return l.step(r, ColVec<1, T>{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
+        const auto pushed_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ColVec<1, T>{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
+
+        SUBCASE("on the measured state: a target, a Preview, a trajectory beside r, an input target") {
+            check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(held, held_hand, kFar);
+            check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(previewed, previewed_hand, kFar);
+            check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(fed, fed_hand, kFar);
+            check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(steered, steered_hand, kFar);
+        }
+        SUBCASE("through a filter: the estimate never goes to absolute units and back") {
+            check_far_spellings<kFarRegulator, kFilteredHand, false, T>(regulated, regulated, kFar);
+            check_far_spellings<kFarRegulator, kFilteredHand, false, T>(followed, followed_hand, kFar);
+            check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(held, held_hand, kFar);
+            check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(previewed, previewed_hand, kFar);
+            check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(fed, fed_hand, kFar);
+            check_far_spellings<kFarFiltered, kFilteredTrackedHand, false, T>(steered, steered_hand, kFar);
+            check_far_spellings<kFarDelayed, kFarDelayedHand, false, T>(held, held_hand, kFar);
+        }
+        SUBCASE("with a disturbance model: the target is its move from the point, and the filter's anchor rides with it") {
+            check_far_spellings<kFarFree, kFarFreeHand, false, T>(held, held_hand, kFar);
+            check_far_spellings<kFarFree, kFarFreeHand, false, T>(previewed, previewed_hand, kFar);
+            check_far_spellings<kFarFree, kFarFreeHand, false, T>(fed, fed_hand, kFar);
+            check_far_spellings<kFarPushed, kFarPushedHand, false, T>(pushed, pushed_hand, kFar);
+        }
+        SUBCASE("a reading geared 0.3 to the state: a target off the state's grid") {
+            const T    geared_op = static_cast<T>(kFarGeared.y(0));
+            const T    geared_r = handed_over(geared_op + static_cast<T>(0.075));
+            const T    geared_hand = handed_over(geared_r - geared_op);
+            const auto geared = [&](auto& l, const auto& m, int) { return l.step(geared_r, m); };
+            const auto geared_by_hand = [&](auto& l, const auto& m, int) { return l.step(geared_hand, m); };
+            check_far_spellings<kFarGearedFree, kFarGearedFreeHand, false, T>(geared, geared_by_hand, kFarGeared, static_cast<T>(0.3));
+        }
+    }
+
+    TEST_CASE_TEMPLATE("An MHE at a point far from 0 keeps its window in deviations: the estimate off the point is the hand one's", T, float, double) {
+        const Point<T> p{kFar};
+        for (int pass = 0; pass < 2; ++pass) {
+            Law<kMheFar, T>     about;
+            Law<kMheFarHand, T> hand;
+            if (pass == 1) {
+                ColVec<4, T> x0 = about.state(); // the point: reset(x0) takes the seed less it
+                ColVec<4, T> x0_hand = hand.state();
+                x0(0) = handed_over(p.x(0) + static_cast<T>(0.125));
+                x0_hand(0) = handed_over(x0(0) - p.x(0));
+                about.reset(x0);
+                hand.reset(x0_hand);
+            }
+            ColVec<2, T> dx{static_cast<T>(0.1), static_cast<T>(-0.4)}; // heading for the floor
+            for (int k = 0; k < 200; ++k) {
+                const T push = static_cast<T>(0.5) * static_cast<T>(((k / 10) % 2 == 0) ? 1 : -1);
+                const T u = handed_over(p.u(0) + push + (static_cast<T>(1e-3) * static_cast<T>(k % 7)));
+                dx = next(dx, u, p);
+                const T y = handed_over(dx(0) + p.y(0) + (static_cast<T>(0.01) * static_cast<T>((k * 7) % 5 - 2)));
+                about.step(ColVec<1, T>{y}, ColVec<1, T>{u});
+                hand.step(ColVec<1, T>{handed_over(y - p.y(0))}, ColVec<1, T>{handed_over(u - p.u(0))});
+                CHECK(about.last_status() == hand.last_status());
+                CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1})); // the position: the point added once, an ulp of x_op
+                // The velocity, whose point is 0, is what the window holds: to the rounding of the window's positions, where
+                // fast-math regrouping u − u_op with the window's terms left 140 ε.
+                CHECK(within_ulps(about.state()(1), hand.state()(1), T{16}, T{1} + damp::abs(hand.state()(0))));
+                CHECK(within_ulps(about.state()(2), hand.state()(2) + p.u(0), T{2})); // the delay states: the inputs applied
+                CHECK(about.state()(0) >= p.x(0) - static_cast<T>(0.25));             // the floor, absolute
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("The model inverses at a point far from 0: the maps run on the deviation, and the point is added once", T, float, double) {
+        const Point<T> p{kFarHeld};
+        const auto     forward = [&](auto& about, auto& hand) {
+            for (int k = 0; k < 100; ++k) {
+                const ColVec<2, T> x{handed_over(p.x(0) + static_cast<T>(0.05) + (static_cast<T>(0.01) * static_cast<T>(k))), static_cast<T>(0.2)};
+                const ColVec<2, T> x_next{handed_over(p.x(0) + static_cast<T>(0.06) + (static_cast<T>(0.01) * static_cast<T>(k))), static_cast<T>(0.2)};
+                const T            u = about.control(x, x_next);
+                const T            u_hand = hand.control(ColVec<2, T>{handed_over(x(0) - p.x(0)), x(1)}, ColVec<2, T>{handed_over(x_next(0) - p.x(0)), x_next(1)}) + p.u(0);
+                CHECK(within_ulps(u, u_hand, T{8}, p.u(0))); // 3000 ulps of u_op off where B⁺(A − I) multiplied x* and x_op apart
+            }
+        };
+        {
+            Law<kFarForward, T>  about;
+            Law<kForwardHand, T> hand;
+            forward(about, hand);
+        }
+        {
+            typename Law<kFarForward, T>::Tunable  about;
+            typename Law<kForwardHand, T>::Tunable hand;
+            forward(about, hand);
+        }
+        {
+            StateFeedforward about{kFarForward.template as<T>()};
+            StateFeedforward hand{kForwardHand.template as<T>()};
+            forward(about, hand);
+        }
+
+        const auto inverse = [&](auto& about, auto& hand) {
+            using Preview = typename std::remove_cvref_t<decltype(about)>::Preview;
+            for (int k = 0; k < 100; ++k) {
+                Preview ahead{};
+                Preview ahead_hand{};
+                for (size_t j = 0; j < ahead.size(); ++j) {
+                    const T y = handed_over(p.y(0) + static_cast<T>(0.05) + (static_cast<T>(0.01) * static_cast<T>(k + static_cast<int>(j))));
+                    ahead[j] = ColVec<1, T>{y};
+                    ahead_hand[j] = ColVec<1, T>{handed_over(y - p.y(0))};
+                }
+                const auto q = about.step(ahead);
+                const auto q_hand = hand.step(ahead_hand);
+                CHECK(within_ulps(q.x(0), q_hand.x(0) + p.x(0), T{1}));          // the point added once: an ulp of x_op
+                CHECK(within_ulps(q.x(1), q_hand.x(1), T{16}, T{1}));            // its point is 0
+                CHECK(within_ulps(q.u(0), q_hand.u(0) + p.u(0), T{16}, p.u(0))); // 3700 ulps of u_op off where U_h multiplied y* and y_op apart
+            }
+        };
+        {
+            Law<kFarInverse, T>  about;
+            Law<kInverseHand, T> hand;
+            inverse(about, hand);
+        }
+        {
+            typename Law<kFarInverse, T>::Tunable  about;
+            typename Law<kInverseHand, T>::Tunable hand;
+            inverse(about, hand);
+        }
+        {
+            OutputInverse about{kFarInverse.template as<T>()};
+            OutputInverse hand{kInverseHand.template as<T>()};
+            inverse(about, hand);
+        }
     }
 
     TEST_CASE("The model inverses about a point: x*, u* and y* absolute, the Law, ::Tunable and ::Dense, float and double") {
@@ -551,7 +861,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         static_assert(sizeof(Law<kMpcHand, float>) < sizeof(Law<kMpc, float>)); // the MPC holds its point as members, as its QP
         static_assert(sizeof(Law<kOffsetFreeHand, float>::Dense) < sizeof(Law<kOffsetFree, float>::Dense));
         static_assert(sizeof(Law<kMheHand, float>) < sizeof(Law<kMhe, float>));
-        static_assert(sizeof(Law<kForward, float>) == sizeof(Law<kForwardHand, float>)); // the inverses' offsets: constants of the type
+        static_assert(sizeof(Law<kForward, float>) == sizeof(Law<kForwardHand, float>)); // the inverses' points: constants of the type
         static_assert(sizeof(Law<kInverse, float>) == sizeof(Law<kInverseHand, float>));
         static_assert(sizeof(Law<kForwardHand, float>::Dense) < sizeof(Law<kForward, float>::Dense));
         static_assert(sizeof(Law<kInverseHand, float>::Dense) < sizeof(Law<kInverse, float>::Dense));

@@ -1185,6 +1185,12 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * window's data where they are, absolute. The point is a member, as the QP's data are; a design
  * without a point has none.
  *
+ * The window never holds an absolute value: each reading, input and seed comes to it less the
+ * point, the difference formed first (detail::formed), so a term of the window's own size is not
+ * rounded at the point's resolution, under -ffast-math either. The point is added once, to what
+ * the estimator reports. The limits less the point are formed where the limits or the point are
+ * set, not on a tick.
+ *
  * @tparam HoldsInputDelay The input delay states are held, not estimated (false: an InputDisturbance rides them)
  * @tparam Solver The QP solver (default: the warm-started active set of the design's QP)
  * @tparam OP     Whether the design runs about an operating point (false: none)
@@ -1226,6 +1232,7 @@ public:
         }
         if constexpr (OP) {
             point_ = model_point(result.operating_point);
+            point_.limits = detail::mhe_limits_about(art.limits, art.states, point_.x);
             x_hat_ = absolute(ColVec<NXE, T>{}); // the estimate starts at the point: the deviation window's 0
         }
         if (valid_) {
@@ -1438,8 +1445,8 @@ public:
         if (!lim.state.valid() || !lim.disturbance.valid()) {
             return false;
         }
-        detail::mhe_box_bounds(art, about_point(lim));
         art.limits = lim;
+        hold_limits();
         return true;
     }
 
@@ -1457,14 +1464,27 @@ public:
      *        point's change)
      *
      * The window's model is the deviation model the design linearized; a point far from the one it
-     * was designed at reads that model there. Refused (false, nothing changed) for an entry that is
-     * not finite. Absent on a design without a point.
+     * was designed at reads that model there. A field left out is 0 (x and u), as on the LQ laws
+     * and the MPC; the estimator reads the point's y in every reading, so .y is given, and a point
+     * without it does not compile. Refused (false, nothing changed) for an entry that is not
+     * finite. Absent on a design without a point.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<typename U>
+    template<size_t GX, size_t GU, size_t GY, typename U>
         requires OP
-    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NX, NU, NY, U>& op) {
-        const design::OperatingPoint<NX, NU, NY, T> p = op.template as<T>();
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        static_assert((GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
+        static_assert(GY == NY, "The estimator reads the point's y (its readings are absolute about it): give .y, as linearize's point holds it.");
+        design::OperatingPoint<NX, NU, NY, T> p{};
+        if constexpr (GX > 0) {
+            p.x = op.x.template as<T>();
+        }
+        if constexpr (GU > 0) {
+            p.u = op.u.template as<T>();
+        }
+        if constexpr (GY == NY) {
+            p.y = op.y.template as<T>();
+        }
         if (!detail::point_finite(p)) {
             return false;
         }
@@ -1493,7 +1513,7 @@ public:
         }
         u_held_ += du;
         point_ = next;
-        detail::mhe_box_bounds(art, about_point(art.limits));
+        hold_limits();
         return true;
     }
 
@@ -1532,10 +1552,11 @@ public:
 private:
     /** @brief The operating point on the design's model: x_op with u_op in each input delay state, y_op in each late reading's and 0 on d; u_op then 0 on a measured d; y_op; and the plant's own. */
     struct HeldPoint {
-        ColVec<NXE, T>                        x{};     ///< x_op on the model
-        ColVec<NUT, T>                        u{};     ///< [u_op; 0]
-        ColVec<NY, T>                         y{};     ///< y_op
-        design::OperatingPoint<NX, NU, NY, T> plant{}; ///< The plant's point, as the design or set_operating_point gave it
+        ColVec<NXE, T>                        x{};      ///< x_op on the model
+        ColVec<NUT, T>                        u{};      ///< [u_op; 0]
+        ColVec<NY, T>                         y{};      ///< y_op
+        design::OperatingPoint<NX, NU, NY, T> plant{};  ///< The plant's point, as the design or set_operating_point gave it
+        Limits                                limits{}; ///< The limits in force as the window reads them, less x_op: formed where the limits or the point are set (hold_limits)
     };
     using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mhe_point>; ///< The operating point, where the design took one
 
@@ -1561,40 +1582,56 @@ private:
         }
     }
 
-    /** @brief An absolute state @p x on the design's model as the window's deviation from the point. */
+    /**
+     * @brief An absolute state @p x on the design's model as the window's deviation from the point,
+     *        formed before the window's terms meet it (detail::formed): `(x − x_op) − ĉ` is free to
+     *        become `x − (x_op + ĉ)` under -fassociative-math, which rounds ĉ at x_op's resolution.
+     */
     [[nodiscard]] constexpr ColVec<NXE, T> deviation(const ColVec<NXE, T>& x) const {
         if constexpr (OP) {
-            return ColVec<NXE, T>(x - point_.x);
+            return detail::formed(ColVec<NXE, T>(x - point_.x));
         } else {
             return x;
         }
     }
 
-    /** @brief An absolute input [u; d] as the window's deviation: u − u_op, d as it is. */
+    /** @brief An absolute input [u; d] as the window's deviation: u − u_op, formed first as deviation()'s, d as it is. */
     [[nodiscard]] constexpr ColVec<NUT, T> input_deviation(const ColVec<NUT, T>& u) const {
         if constexpr (OP) {
-            return ColVec<NUT, T>(u - point_.u);
+            return detail::formed(ColVec<NUT, T>(u - point_.u));
         } else {
             return u;
         }
     }
 
-    /** @brief An absolute reading @p y as the window's deviation, y − y_op. */
+    /** @brief An absolute reading @p y as the window's deviation, y − y_op, formed first as deviation()'s. */
     [[nodiscard]] constexpr ColVec<NY, T> reading_deviation(const ColVec<NY, T>& y) const {
         if constexpr (OP) {
-            return ColVec<NY, T>(y - point_.y);
+            return detail::formed(ColVec<NY, T>(y - point_.y));
         } else {
             return y;
         }
     }
 
-    /** @brief The absolute limits @p lim as the window's rows read them: less x_op on the listed states about a point. */
-    [[nodiscard]] constexpr Limits about_point(const Limits& lim) const {
+    /** @brief The limits in force as the window reads them: less x_op on the listed states about a point (held: hold_limits), themselves without one. */
+    [[nodiscard]] constexpr Limits window_limits() const {
         if constexpr (OP) {
-            return detail::mhe_limits_about(lim, art.states, point_.x);
+            return point_.limits;
         } else {
-            return lim;
+            return art.limits;
         }
+    }
+
+    /**
+     * @brief The limits in force into the window: its rows, and about a point the limits less x_op
+     *        that the ticks clamp into, formed here, where the limits or the point are set
+     *        (mhe_limits_about leaves an unbounded end unbounded, which no tick should test).
+     */
+    constexpr void hold_limits() {
+        if constexpr (OP) {
+            point_.limits = detail::mhe_limits_about(art.limits, art.states, point_.x);
+        }
+        detail::mhe_box_bounds(art, window_limits());
     }
 
     /** @brief A window state's index on the design's model: the plant's, then past the input delay states. */
@@ -1646,7 +1683,7 @@ private:
     [[nodiscard]] constexpr ColVec<NXW, T> predicted(const ColVec<NUW, T>& uw) const {
         ColVec<NXW, T> c = (art.A * c_last_) + (art.Ap_u * uw);
         if constexpr (NXC > 0 || ND > 0) {
-            clamp_hard(c, about_point(art.limits));
+            clamp_hard(c, window_limits());
         }
         return c;
     }
@@ -1802,7 +1839,7 @@ private:
         return f;
     }
 
-    /** @brief Hold the listed states of a window state @p c to their hard ends (ECR 0), and d to its bounds, @p lim the limits as the window reads them (about_point). */
+    /** @brief Hold the listed states of a window state @p c to their hard ends (ECR 0), and d to its bounds, @p lim the limits as the window reads them (window_limits). */
     constexpr void clamp_hard(ColVec<NXW, T>& c, const Limits& lim) const {
         for (size_t j = 0; j < NXC; ++j) {
             T& x = c(art.states[j]);
@@ -1826,7 +1863,7 @@ private:
      *        iterations by more. A soft end holds for some ε, so the estimate is left as the QP gave it.
      */
     constexpr void hold_hard_limits() {
-        const Limits lim = about_point(art.limits);
+        const Limits lim = window_limits();
         for (size_t k = 0; k <= NH; ++k) {
             ColVec<NXW, T> c = window_part_of_z(k);
             clamp_hard(c, lim);
