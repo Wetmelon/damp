@@ -25,8 +25,8 @@ namespace damp {
 namespace design {
 
 /**
- * @brief A state x, an input u and an output y at one point of a model: the point a model is
- *        linearized or trimmed about, and the option of the designs that take one
+ * @brief Gives the state x, input u and output y a model is linearized or trimmed about, or that a
+ *        design's deviation model is about.
  *
  * @code
  * const auto lin = design::linearize(pendulum, design::OperatingPoint{.x = {0.5, 0.0}, .u = {-4.7}});

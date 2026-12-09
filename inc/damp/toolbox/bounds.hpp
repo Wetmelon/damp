@@ -191,8 +191,8 @@ template<size_t N, typename T>
 namespace design {
 
 /**
- * @brief A limit on what a state-feedback law's outer terms ask of one of its states: a cascade's
- *        outer limit, inside one gain
+ * @brief Caps what a state-feedback law's outer terms ask of one of its states, as an outer loop's
+ *        limit does in a cascade.
  *
  * Read the law u = u* − K·z, z = [x − x*; ξ], as a cascade on the state s: u = −K_s·(z_s − z_c) − (the
  * other terms), where the outer terms (the plant states and integrators listed in @ref outer) ask for

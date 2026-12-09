@@ -126,8 +126,8 @@ using first_order_plant_estimator_options = rls_options;
 } // namespace detail
 
 /**
- * @brief An online estimator of a first-order plant's gain K and time constant τ from (y, u)
- *        sampled every Ts.
+ * @brief Designs an online estimator of a first-order plant's gain K and time constant τ from y and
+ *        u sampled every Ts.
  *
  * Online grey-box identification of @f$ \tau \dot y + y = K u @f$: recursive least squares on the
  * exact ZOH-discrete form @f$ y_k = a\, y_{k-1} + b\, u_{k-1} @f$, then the algebraic extraction
@@ -382,8 +382,8 @@ namespace design {
 
 /**
  * @struct ParameterDriftMonitorSpec
- * @brief A residual drift monitor's tuning, in normal units: the time constants of its two averages
- *        and the score that flags drift
+ * @brief Tunes a residual drift monitor by the time constants of its two averages and the score at
+ *        which it flags drift.
  *
  * design::parameter_drift_monitor's input and the result's gains:
  * `design::parameter_drift_monitor({.fast_time = 0.2, .slow_time = 5.0, .threshold = 3.0}, Ts)`.
@@ -490,7 +490,7 @@ using parameter_drift_monitor_options = option_set<>;
 } // namespace detail
 
 /**
- * @brief A drift monitor on a model's residual, its two averages tuned by time constants in
+ * @brief Designs a drift monitor on a model's residual, its two averages tuned by time constants in
  *        seconds at the period Ts.
  *
  * Has the plant moved away from its model? The monitor tracks the magnitude of a residual (an

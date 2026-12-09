@@ -74,8 +74,7 @@ struct RlsGains {
 
 /**
  * @struct ParameterLimits
- * @brief The box a recursive least-squares estimator projects its estimate θ into after each
- *        update, per parameter.
+ * @brief Projects a recursive least-squares estimate θ into a box after each update, per parameter.
  *
  * A bound the physics gives (a mass that is positive, a pole inside the unit circle) that the data
  * may not respect while it is poor. Written as InputLimits are, flat, one entry per parameter:
@@ -267,7 +266,7 @@ template<size_t NP, typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A recursive least-squares estimator of NP parameters, updated every Ts.
+ * @brief Designs a recursive least-squares estimator of NP parameters, updated every Ts.
  *
  * Recursive least squares for a linear-in-parameters regression @f$ y = \phi^\top \theta + e @f$
  * with NP parameters, one update per sample; NP = 1 is the scalar case (a ColVec<1, T> regressor

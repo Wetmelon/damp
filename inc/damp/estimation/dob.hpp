@@ -43,8 +43,8 @@ namespace design {
 
 /**
  * @struct DOBSpec
- * @brief A first-order disturbance observer's tuning, in normal units: design::dob's input, the
- *        result's gains, and what DOB::gains and set_gains read and take
+ * @brief Tunes a first-order disturbance observer in physical units; design::dob takes it, and
+ *        DOB::gains and set_gains read and write it.
  *
  * `design::dob({.bandwidth = 50.0, .leak_time = 2.0}, Ts)`. Each update is
  * d̂ ← (1 − leak)·d̂ + innovation_weight·ν, the innovation ν = y − ŷ the caller forms. When the caller's
@@ -70,8 +70,7 @@ struct DOBSpec {
 
 /**
  * @struct InnovationDeadband
- * @brief A deadband on a disturbance observer's innovation: one whose magnitude is below the
- *        threshold is taken as 0.
+ * @brief Makes a disturbance observer ignore an innovation smaller than the threshold.
  *
  * Sensor noise and quantization then do not walk the estimate. Left out, there is no deadband.
  * The design refuses a threshold that is negative or not finite with invalid_parameter.
@@ -199,8 +198,8 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A first-order disturbance observer updated every Ts, tuned in normal units by a bandwidth
- *        and a leak time.
+ * @brief Designs a first-order disturbance observer updated every Ts, tuned in physical units by a
+ *        bandwidth and a leak time.
  *
  * The innovation-driven disturbance observer: each update moves the estimate d̂ by a share of the
  * innovation ν = y − ŷ the caller forms, and when the caller's prediction ŷ carries d̂, d̂ follows
@@ -269,8 +268,8 @@ template<typename T, typename... Opts>
 
 /**
  * @struct ClassicalDobSpec
- * @brief The Q filter of a classical disturbance observer: design::classical_dob's spec, after the
- *        plant (and Ts), spelled: `ClassicalDobSpec{.q_bandwidth = 200.0}`
+ * @brief Sets the Q filter of a classical disturbance observer, as in
+ *        `ClassicalDobSpec{.q_bandwidth = 200.0}`.
  *
  * Q is NQ first-order low-pass sections, each with its pole at e^{−ω_q·Ts} and unity DC gain,
  * Q(z) = ((1 − p)/(1 − p z⁻¹))^NQ, p = e^{−ω_q·Ts}; NQ is design::classical_dob's template
@@ -543,8 +542,8 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
 } // namespace detail
 
 /**
- * @brief The classical disturbance observer of a continuous nominal plant sampled at Ts, its Q
- *        filter NQ first-order sections.
+ * @brief Designs the classical disturbance observer of a continuous nominal plant sampled at Ts,
+ *        with a Q filter of NQ first-order sections.
  *
  * The classical Pₙ⁻¹·Q disturbance observer (Ohnishi's DOB) is a bolt-on for an existing
  * controller: it estimates the input-referred lumped disturbance from a nominal plant model and
@@ -608,8 +607,8 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Sp
 }
 
 /**
- * @brief The classical disturbance observer of a discrete nominal plant: its own Ts, and Q's poles
- *        at e^{−ω_q·Ts} as on the sampled form.
+ * @brief Designs the classical disturbance observer of a discrete nominal plant at its own Ts, with
+ *        Q's poles at e^(−ω_q·Ts) as on the sampled form.
  *
  * The plant's own model, at its own period, in place of the ZOH model at Ts; the rest is the
  * sampled form's. Refused as the sampled form is otherwise.

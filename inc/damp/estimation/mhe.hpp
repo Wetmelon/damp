@@ -128,8 +128,8 @@ namespace design {
 
 /**
  * @struct RecursiveArrival
- * @brief A moving-horizon estimator's arrival weight propagated each tick: a Kalman covariance
- *        step on the window's first state, in place of the steady-state P∞⁻¹.
+ * @brief Propagates a moving-horizon estimator's arrival weight each tick with a Kalman covariance
+ *        step, in place of the steady-state P∞⁻¹.
  *
  * Without it the arrival weight is P∞⁻¹, the steady-state Kalman covariance's inverse, and the QP's
  * Hessian and its factor are constant. With it the runtime carries the arrival covariance P as its
@@ -900,8 +900,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
 } // namespace detail
 
 /**
- * @brief The moving-horizon estimator on a discrete plant: a window QP over the last NH + 1
- *        states, with Q per step.
+ * @brief Designs the moving-horizon estimator on a discrete plant, a window QP over the last NH + 1
+ *        states with Q per step.
  *
  * Moving horizon estimation, the estimation counterpart of MPC: instead of the Kalman filter's
  * recursive update, each tick solves a weighted least-squares problem over the last NH + 1 window
@@ -1043,8 +1043,8 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
 }
 
 /**
- * @brief The moving-horizon estimator for a continuous plant sampled at Ts: the window on its ZOH
- *        model, with its delays.
+ * @brief Designs the moving-horizon estimator for a continuous plant sampled at Ts, its window on
+ *        the plant's ZOH model with its delays.
  *
  * design::mhe(discretize(plant, Ts), …)'s window, the options as there, with the noise read as
  * design::kalman(plant, Ts, …) reads it: the process noise is a power spectral density, the

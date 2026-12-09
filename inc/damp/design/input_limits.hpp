@@ -31,7 +31,7 @@ namespace damp::design {
 
 /**
  * @struct InputLimits
- * @brief The limits on a law's command u, per input.
+ * @brief Bounds the command u, per input.
  *
  * Left out, the inputs are unbounded. An end left out is unbounded too, as a Bounds' is. The
  * ends are written flat, one entry per input, and the braces give the count and the scalar:
@@ -64,7 +64,7 @@ struct InputLimits {
 
 /**
  * @struct InputRateLimits
- * @brief The limits on a law's rate u̇, per input, in the input's units per second.
+ * @brief Bounds how fast the command moves, per input, in the input's units per second.
  *
  * A rate, as the designs' weights and noise densities are continuous and a SlewLimiter's rates
  * are: `InputRateLimits{.lower = {-20.0}, .upper = {20.0}}` lets one input move at most 20 a second
@@ -111,7 +111,7 @@ struct InputRateLimits {
 
 /**
  * @struct DisturbanceLimits
- * @brief The limits on a disturbance estimate d̂, per disturbance state, in d's units.
+ * @brief Bounds the disturbance estimate d̂, per disturbance state, in d's units.
  *
  * Each update clamps d̂ into them, so a load past them (a wall the plant is held against, a sensor
  * fault, a bad model) does not wind d̂ up, nor the target or the compensation with it, the way an

@@ -180,7 +180,7 @@ struct [[nodiscard]] ActiveSetResult {
 
 /**
  * @struct QPIterations
- * @brief A QP's iteration budget per tick.
+ * @brief Caps the QP's iterations per tick.
  *
  * `QPIterations{40}` caps each tick's active-set solve at 40 iterations, which bounds the tick's
  * worst-case time. Left out, the budget is the design's default. A solve that runs out reports

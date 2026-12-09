@@ -144,9 +144,8 @@ template<typename M, NoiseField F>
 } // namespace detail
 
 /**
- * @brief The estimator's noise: Q, the covariance of the process noise w on the plant's noise inputs
- *        (through G), a density on a continuous plant, and R, the variance of each reading's noise v
- *        (through H), never a density and never scaled by Ts
+ * @brief Gives the estimator's process-noise covariance Q (a density on a continuous plant) and
+ *        each reading's noise variance R, never a density and never scaled by Ts.
  *
  * The letters are Kalman's and name the covariances the design reads, not the signals: the filter is
  * designed for ẋ = Ax + Bu + Gw, @f$x[k+1] = A x[k] + B u[k] + G w[k]@f$ on a discrete plant, read
@@ -1138,8 +1137,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
 } // namespace detail
 
 /**
- * @brief The steady-state Kalman filter on a discrete plant: the gain of the filter DARE for the
- *        process noise Q and the measurement noise R.
+ * @brief Designs the steady-state Kalman filter on a discrete plant, its gain from the filter DARE
+ *        for the process noise Q and the measurement noise R.
  *
  * The steady-state Kalman filter: the innovation gain M that minimizes the steady-state error
  * covariance of a filter on the plant, for process noise of covariance Q and measurement noise of
@@ -1248,9 +1247,9 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
 }
 
 /**
- * @brief The steady-state Kalman filter for a continuous plant sampled at Ts, the continuous-discrete
- *        design: its process noise a density discretized with the plant (ZOH, Van Loan), each
- *        reading's noise a variance.
+ * @brief Designs the steady-state Kalman filter for a continuous plant sampled at Ts, discretizing
+ *        the process-noise density with the plant (ZOH, Van Loan) and taking each reading's noise
+ *        as a variance.
  *
  * The continuous-discrete (sampled-data) Kalman design: the plant is discretized by ZOH at @p Ts and the process-noise
  * density by @ref discretize_process_noise (Van Loan), then the discrete filter is designed as

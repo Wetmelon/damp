@@ -123,7 +123,7 @@ struct [[nodiscard]] SMCResult {
 };
 
 /**
- * @brief A first-order sliding-mode law from the gains you pick, deployed at Ts.
+ * @brief Designs a first-order sliding-mode law from the gains you pick, deployed at Ts.
  *
  * A first-order sliding-mode law for a SISO plant ÿ = f + b₀u. It forces the tracking error onto
  * the sliding surface s = λe + ė and keeps it there under a bounded disturbance and model error,

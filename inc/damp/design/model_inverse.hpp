@@ -246,8 +246,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
 } // namespace detail
 
 /**
- * @brief The plant-inversion feedforward of a discrete model: the input that moves x⁺ = A·x + B·u
- *        along a state reference.
+ * @brief Designs the plant-inversion feedforward of a discrete model, the input that moves x⁺ = A·x
+ *        + B·u along a state reference.
  *
  * The feedforward of a model's inverse for a state reference: the input that moves the discrete
  * model x⁺ = A·x + B·u from the reference now to the reference one sample ahead, the
@@ -301,8 +301,8 @@ template<PlantModel P, typename... Opts>
 }
 
 /**
- * @brief The plant-inversion feedforward of a continuous plant sampled at Ts (ZOH), as
- *        state_feedforward(sys) on discretize(plant, Ts).
+ * @brief Designs the plant-inversion feedforward of a continuous plant sampled at Ts (ZOH), as
+ *        state_feedforward(sys) does on discretize(plant, Ts).
  *
  * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
  * form only. It is refused as state_feedforward(sys) is, and as below.
@@ -991,8 +991,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
 } // namespace detail
 
 /**
- * @brief The stable inverse of a discrete model: the state and input of its trajectory through a
- *        reference y* on the controlled outputs, over a preview of NP samples.
+ * @brief Designs the stable inverse of a discrete model, the state and input that follow a
+ *        reference y* on the controlled outputs over a preview of NP samples.
  *
  * The stable inverse of a model: from a reference y* on the controlled outputs, given now and over
  * a preview of NP − 1 samples ahead (NP the template argument of design::output_inverse<NP>), the
@@ -1086,8 +1086,8 @@ template<size_t NP, PlantModel P, typename... Opts>
 }
 
 /**
- * @brief The stable inverse of a continuous plant sampled at Ts (ZOH), as output_inverse<NP>(sys,
- *        opts…) on discretize(plant, Ts).
+ * @brief Designs the stable inverse of a continuous plant sampled at Ts (ZOH), as
+ *        output_inverse<NP>(sys, opts…) does on discretize(plant, Ts).
  *
  * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
  * this form only. It is refused as output_inverse<NP>(sys) is, and as below.

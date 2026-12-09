@@ -76,8 +76,8 @@ concept WalkLike = requires { walk_shape<W>::size; };
 } // namespace detail
 
 /**
- * @brief An input disturbance: an unmeasured load or actuator bias on each input, constant between
- *        kicks, estimated as a random-walk state that adds to u (B_d = B, C_d = D)
+ * @brief Models an unmeasured load or actuator bias on each input, a random-walk state that adds to
+ *        u (B_d = B, C_d = D).
  *
  * The usual offset-free model for a load or an actuator bias: one disturbance per input. A filter
  * estimates d on [x; d], and the target the law holds is the steady state under d̂, so a constant
@@ -141,8 +141,8 @@ template<size_t NZ, detail::WalkLike W>
 InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief An output disturbance: an unmeasured offset on each reading, constant between kicks,
- *        estimated as a random-walk state that adds to y (B_d = 0, C_d = I)
+ * @brief Models an unmeasured offset on each reading, a random-walk state that adds to y (B_d = 0,
+ *        C_d = I).
  *
  * One disturbance per output.
  *
@@ -195,8 +195,8 @@ template<size_t NZ, detail::WalkLike W>
 OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief The plant's own disturbance channel: an unmeasured force on the plant, constant between
- *        kicks, estimated as a random-walk state entering through B_d = G and C_d = H.
+ * @brief Models an unmeasured force through the plant's own disturbance channel, a random-walk
+ *        state entering through B_d = G and C_d = H.
  *
  * One disturbance per column of G (H needs as many columns), on a plant that names both
  * (NV = NW > 0; else it does not compile, as the noise convention G = I is not a channel).
@@ -251,9 +251,8 @@ template<size_t NZ, detail::WalkLike W>
 PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<W>::size, typename detail::walk_shape<W>::scalar>;
 
 /**
- * @brief A custom disturbance model: an unmeasured input or offset, constant between kicks,
- *        estimated as a random-walk state that enters the plant's state through the B_d and the
- *        readings through the C_d it gives
+ * @brief Models an unmeasured input or offset the way you give it, a random-walk state entering the
+ *        state through B_d and the readings through C_d.
  *
  * B_d is in the plant's time domain (continuous on a continuous plant, discretized with it by
  * ZOH; per step on a discrete one), one row per plant state. On readings that arrive late
@@ -351,9 +350,8 @@ template<size_t NX, size_t NY, size_t ND, size_t NZ, typename T, detail::WalkLik
 CustomDisturbance(Matrix<NX, ND, T>, Matrix<NY, ND, T>, size_t (&&)[NZ], W) -> CustomDisturbance<NX, NY, ND, NZ, T, detail::walk_shape<W>::size>;
 
 /**
- * @brief A measured disturbance: a known input the controller does not command, entering the
- *        plant's state through @c Bd (a load torque, a feed rate, the ambient temperature), read
- *        each tick.
+ * @brief Feeds forward an input you measure but don't command, such as a load torque, a feed rate
+ *        or the ambient temperature, read each tick.
  *
  * The law's target is the steady state under it, its design's res.target (target_d per unit
  * [d̂; d]): u = u_t(r, d) − K·(x − x_t(r, d)) on an LQ law and the QP posed

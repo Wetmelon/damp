@@ -45,7 +45,7 @@ template<typename T, size_t N, typename U>
 
 /**
  * @struct Poles
- * @brief The closed-loop poles of a placed design, given in place of its LQ cost or its rule.
+ * @brief Places the closed loop's poles, in place of an LQ cost or a tuning rule.
  *
  * The list is in the plant's own time domain, as matlab::place takes it: rad/s (s-plane) on the
  * sampled form, mapped to z = e^{s·Ts}; z-plane on a discrete plant. Complex poles come as

@@ -230,7 +230,7 @@ struct Integrators {
 
 /**
  * @struct Gain
- * @brief The law's gain K, given in place of an LQ cost or poles.
+ * @brief Gives the law's gain K directly, in place of an LQ cost or poles.
  *
  * `design::state_feedback(plant, Ts, Gain{.K = K}, opts…)` runs @c K as the law's gain,
  * u = −K·[x; v; ξ], about the target, and builds everything else from the plant and the options as
@@ -316,7 +316,7 @@ template<typename Terms, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Integral action: integrators on r − y, with the cost and the limits that go with them.
+ * @brief Adds integrators on r − y, with their own cost and limits.
  *
  * The cost on the integrators is the action's own, so the design's LQRCost is the same with
  * or without it: `state_feedback(plant, kTs, LQRCost{.Q = Q, .R = 1.0}, IntegralAction{.Q = 80.0})`.
@@ -415,8 +415,8 @@ struct IntegralAction<TQ, T, 0> {
 };
 
 /**
- * @brief Bumpless transfer after track(): the first command is the input tracked, and its
- *        mismatch with the law's own command fades with the time constant fade_time.
+ * @brief Makes the return from track() bumpless, starting the command at the input tracked and
+ *        fading it to the law's own with the time constant fade_time.
  *
  * While another source drives the plant (an operator, another law), the caller calls the law's
  * track(u, …) in place of step(…), u the input applied. An LQI or LQGI preloads its integrators so

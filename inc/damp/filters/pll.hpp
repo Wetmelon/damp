@@ -34,8 +34,8 @@ namespace design {
 
 /**
  * @struct PLLSpec
- * @brief A PLL's phase loop, in normal units: design::pll's spec, the result's gains, and what
- *        each PLL's gains and set_gains read and take
+ * @brief Sets a PLL's phase loop in physical units; design::pll takes it, and each PLL's gains and
+ *        set_gains read and write it.
  *
  * The loop filter is a PI from the per-unit phase error e = sin(θ − θ̂) ≈ θ − θ̂ to the frequency
  * offset Δf about nominal, in Hz, and the phase integrates 2π(f_nom + Δf). Linearized, the phase
@@ -137,8 +137,8 @@ using pll_spec = spec_set<kind::PLLSpec>;
 } // namespace detail
 
 /**
- * @brief A phase-locked loop at a nominal frequency: the loop filter's PI from the phase loop's
- *        natural frequency and damping.
+ * @brief Designs a phase-locked loop at a nominal frequency, its loop filter's PI from the phase
+ *        loop's natural frequency and damping.
  *
  * A phase-locked loop for grid and signal synchronization. Its loop filter is a PI from the
  * per-unit phase error sin(θ − θ̂) to the frequency offset Δf about nominal, in Hz, and its phase

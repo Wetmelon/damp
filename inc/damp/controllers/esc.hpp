@@ -59,7 +59,7 @@ enum class ExtremumType {
 namespace design {
 
 /**
- * @brief The extremum-seeking design input: dither, gain and filter corners; Ts is passed beside it
+ * @brief Sets an extremum-seeking law's dither, gain and filter corners; Ts is passed beside it.
  *
  * The design input of @ref esc and @ref esc_mppt, its frequencies in rad/s as every design's
  * are. The caller names every number:
@@ -113,7 +113,7 @@ struct ESCLimits {
 
 /**
  * @struct OperatingPointLimits
- * @brief The limits on an extremum-seeking law's operating point û.
+ * @brief Bounds an extremum-seeking law's operating point û.
  *
  * Each tick û is clamped into them, and into the InputLimits, so the search stays in the band
  * they give: the dither's amplitude inside the InputLimits on each side keeps the dither from
@@ -236,7 +236,7 @@ consteval void check_esc_options() {
 } // namespace detail
 
 /**
- * @brief An extremum-seeking law from its dither, gain and filter corners, deployed at Ts.
+ * @brief Designs an extremum-seeking law from its dither, gain and filter corners, deployed at Ts.
  *
  * Extremum-seeking control drives an input û toward the extremum of an unknown input-to-objective
  * map J(u), using only the measured J: no model, no derivative. It adds a small sinusoidal dither,
@@ -336,8 +336,8 @@ template<typename T, typename... Opts>
 }
 
 /**
- * @brief An extremum-seeking law that maximizes a power measurement by perturbing the operating
- *        point (a converter's duty or reference voltage), deployed at Ts.
+ * @brief Designs an extremum-seeking law that maximizes a measured power by perturbing the
+ *        operating point (a converter's duty or reference voltage), deployed at Ts.
  *
  * @ref esc with two MPPT defaults: it always maximizes (spec.type is ignored), and the gradient
  * low-pass sits at dither_omega/5 unless spec.lp_omega sets one. Set u_init in the spec and the
