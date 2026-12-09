@@ -124,6 +124,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DareCost`, `InvariantSet` or `TerminalWeight` |  | ✓ | ✓ |
 | `QPIterations` |  | ✓ | ✓ |
 | `InnovationRecord` | ✓ | ✓ | ✓ |
+| `OperatingPoint` | ✓ | ✓ |  |
 
 - ¹ At most one of `IntegralAction`, `TrackedOutputs` and a disturbance model per call.
 - ² At most one of `KalmanNoise`, `ObserverPoles` and `ObserverGain` per call.
@@ -164,7 +165,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `InnovationDeadband` |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `InnovationRecord` | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `InterpolatePosition` |  |  |  |  |  |  |  |  |  | ✓ |  |
-| `OperatingPoint` |  |  |  |  |  |  |  |  |  |  | ✓ |
+| `OperatingPoint` | ✓ | ✓ |  |  |  |  |  |  |  |  | ✓ |
 | `LimitCycle` |  |  |  |  |  |  |  |  |  |  | ✓ |
 | `Timeout` |  |  |  |  |  |  |  |  |  |  | ✓ |
 <!-- /option-matrix -->
@@ -219,7 +220,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::pll`](../REFERENCE.md#filters--signal-conditioning) | `pll(f_nom, kTs, spec, opts...)` | `SinglePhasePLL`, `ThreePhasePLL`, `DsogiPll` | [filters/pll.hpp](../inc/damp/filters/pll.hpp) |
 | [`design::encoder_tracker`](../REFERENCE.md#embedded-helpers-controls-adjacent-utilities) | `encoder_tracker(spec, kTs, opts...)` | `EncoderTracker` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) |
 | [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) |
-| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: `to_state_space()` is the plant of the designs above, in deviations from the point | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
+| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, `kalman` and `steady_state_target`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |

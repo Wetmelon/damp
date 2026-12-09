@@ -20,6 +20,7 @@
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
@@ -244,13 +245,20 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
  *        disturbance model @p offset_free, else on the outputs @p track lists (TrackedOutputs),
  *        under the measured disturbance @p measured (NM = 0: none); on the plant in its own domain
  *        (@p D plant) or sampled at @p Ts, with the delay states of @p delay, and the filter's d̂
- *        within @p disturbance_limits (a DisturbanceLimits; Unset for none). NoDisturbance is the
- *        absent disturbance model and track. The result's type is worked out first and filled once.
- * @return The result; status the first failure: the gain's, the limits', the filter's, the target's
+ *        within @p disturbance_limits (a DisturbanceLimits; Unset for none), about the operating
+ *        point @p point (point_of's: an OperatingPoint, or NoPoint). NoDisturbance is the absent
+ *        disturbance model and track. The result's type is worked out first and filled once.
+ *
+ * The point does not move the gain, the filter or the target's maps, which are the deviation
+ * model's: the result carries it, the filter's on its own model (with_operating_point), the
+ * target's offset that makes it absolute (target_at_point, as design::steady_state_target's), and
+ * r's map of y there (reference_map: the held outputs, or the integrated ones on a measured state).
+ * @return The result; status the first failure: the gain's, the limits', the filter's, the target's,
+ *         then invalid_parameter for a point with an entry that is not finite
  */
 template<
     Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, size_t NDU, typename Filter, typename OffsetFree, typename Track, size_t NM,
-    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox>
+    typename Delay, typename LawGain, typename Fade, typename DisturbanceBox, typename Point>
 [[nodiscard]] constexpr auto designed(
     const StateSpace<NX, NU, NY, T, NW, NV>&          sys,
     T                                                 Ts,
@@ -264,7 +272,8 @@ template<
     const Delay&                                      delay,
     const LawGain&                                    gain,
     const Fade&                                       handover,
-    const DisturbanceBox&                             disturbance_limits
+    const DisturbanceBox&                             disturbance_limits,
+    const Point&                                      point
 ) {
     constexpr bool kEstimated = !is_unset<Filter>;
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
@@ -273,7 +282,12 @@ template<
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
     const auto     estimator = [&] {
         if constexpr (kEstimated) {
-            return with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm); // d a known input after u
+            const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm); // d a known input after u
+            if constexpr (has_point<Point>) {
+                return with_operating_point<input_delay_states<Delay>>(f, point); // its readings and inputs absolute, about the point
+            } else {
+                return f;
+            }
         } else {
             static_cast<void>(filter);
             return NoEstimator{};
@@ -281,7 +295,7 @@ template<
     }();
     constexpr size_t NZ = kHeld ? target_outputs<damp::remove_cvref_t<decltype(spec)>, NY> : 0;
     constexpr size_t NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
-    using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>>;
+    using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>>;
 
     Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain), limits, integ.tracking_time, handover);
     DesignStatus status = out.status;
@@ -293,15 +307,40 @@ template<
     if constexpr (kEstimated) {
         status = (status == DesignStatus::ok) ? estimator.status : status;
     }
-    if constexpr (kTarget && NM == 0) {
-        out.target = target_design<D>(sys, Ts, spec, delay);
-    } else if constexpr (kTarget) {
-        out.target = measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
+    const auto held = [&] {
+        if constexpr (NZ > 0) {
+            return held_selector<NY, T>(spec); // the outputs r holds, as a map of y
+        } else {
+            return Matrix<0, NY, T>{};
+        }
+    }();
+    if constexpr (kTarget) {
+        const auto target = [&] {
+            if constexpr (NM == 0) {
+                return target_design<D>(sys, Ts, spec, delay);
+            } else {
+                return measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
+            }
+        }();
+        if constexpr (has_point<Point>) {
+            out.target = target_at_point<input_delay_states<Delay>>(target, held, point); // absolute about the point, as design::steady_state_target's
+        } else {
+            out.target = target;
+        }
+        status = (status == DesignStatus::ok) ? out.target.status : status;
     } else {
         static_cast<void>(Bm);
     }
-    if constexpr (kTarget) {
-        status = (status == DesignStatus::ok) ? out.target.status : status;
+    if constexpr (has_point<Point>) {
+        out.operating_point = point;
+        if constexpr (Result::kPointReference && NI > 0) {
+            out.reference_map = integ.Ci; // integrators on the measured state: r − y, y the model's there
+        } else if constexpr (Result::kPointReference) {
+            out.reference_map = held; // the target's held outputs
+        }
+        status = (status == DesignStatus::ok && !point_finite(point)) ? DesignStatus::invalid_parameter : status;
+    } else {
+        static_cast<void>(point);
     }
     return set_status(out, status);
 }

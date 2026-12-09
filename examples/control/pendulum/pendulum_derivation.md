@@ -133,8 +133,7 @@ P(s)
 
 ## Control design (what the controller header does)
 
-1. `lqr_at(op)`: the plant `linearized_at(op).to_state_space()`, continuous, and
-   `design::state_feedback(plant, kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost, then the DARE.
+1. `lqr_at(op)`: the plant is the linearization itself, `design::state_feedback(linearized_at(op), kTs, {.Q = Q, .R = R}, InputLimits{…})`: ZOH dynamics and the Van Loan cost on its continuous $`A`$ and $`B`$, then the DARE, and the law carries the point $`(x_{op}, \tau_{op})`$.
 2. Cost weights, the same at every angle:
 
 | State / input | Weight | Intent |
@@ -145,19 +144,17 @@ P(s)
 
    (`Q = diag(10.0, 10.0)`.) Upright $`K = [19.76,\ 6.84]`$; at 0.5 rad, where gravity's stiffness is 12 % lower, $`K = [17.48,\ 6.52]`$.
 
-3. `InputLimits`: the law's command is the torque beyond $`\tau_{op}`$, so its limits are
-   $`[-\tau_{max} - \tau_{op},\ \tau_{max} - \tau_{op}]`$ and the motor's torque stays within $`\pm\tau_{max}`$.
-4. Law: `torque_command(law, op, x)` $`= \tau_{op} + \text{law.step}(x - x_{op})`$, `op.u(0) + law.step(x - op.x)(0)`, the
-   LQR $`u = -K(x - x_{op})`$ clamped into its limits, the holding torque added back. Upright it is `law.step(x)`.
+3. `InputLimits`: the motor's own, $`\pm\tau_{max}`$. The law's command is the torque itself, holding included, so its limits are absolute at every angle.
+4. Law: `law.step(x)` $`= \mathrm{clamp}\bigl(\tau_{op} - K(x - x_{op})\bigr)`$, the LQR about the point it was designed at, formed inside the law: it takes the angle and rate as the encoder reads them and returns the torque to write.
 5. Deploy: `static constinit Law<lqr, float>::Dense law{lqr.as<float>()};` — the upright design, made
    by the compiler (`lqr = lqr_at(upright.operating_point)`, `upright = held_at(0.0)`), on dense members. In `setup()` the sketch reads the angle
    to hold, trims `held_at(angle)`, designs `lqr_at` its point on the MCU and, if both succeeded, assigns it
-   (`law = redesign.as<float>()`). A design made at start-up has no constants to fold, so it runs
+   (`law = redesign.as<float>()`), its point with it. `law.set_operating_point(op)` moves the point alone, the gain kept. A design made at start-up has no constants to fold, so it runs
    as `::Dense`, which takes any design of the same shape.
 
 ## SIL
 
-The SIL integrates `pendulum_f` with RK4 at 1 ms and ticks the sketch's law and `torque_command` at
+The SIL integrates `pendulum_f` with RK4 at 1 ms and ticks the sketch's law, `law.step(x)`, at
 $`T_s`$ through `sim::simulate_sampled`, for 5 s each:
 
 1. **Upright, from a 30° tip**, the compile-time design. The motor's 8 N·m beat gravity's 4.9 N·m

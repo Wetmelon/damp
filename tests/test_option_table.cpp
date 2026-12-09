@@ -148,7 +148,8 @@ static_assert(takes_exactly<
               kind::DisturbanceLimits,
               kind::DemandLimit,
               kind::Handover,
-              kind::InnovationRecord>);
+              kind::InnovationRecord,
+              kind::OperatingPoint>);
 static_assert(takes_exactly<
               detail::steady_state_target_options,
               kind::InputDelay,
@@ -169,7 +170,8 @@ static_assert(takes_exactly<
               kind::StateLimits,
               kind::Terminal,
               kind::QPIterations,
-              kind::InnovationRecord>);
+              kind::InnovationRecord,
+              kind::OperatingPoint>);                                                          // the point the model was linearized about: r in y's units
 static_assert(takes_all<detail::steady_state_target_options, detail::state_feedback_options>); // the target takes a law's kinds and refuses what the law refuses
 static_assert(takes_all<detail::steady_state_target_options, detail::mpc_options>);
 static_assert(groups_within<detail::state_feedback_options, detail::steady_state_target_options>); // and refuses nothing more: a law's pack fits its target
@@ -209,7 +211,7 @@ static_assert(takes_exactly<detail::output_inverse_options, kind::TrackedOutputs
 // Estimators
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord>);
+static_assert(takes_exactly<detail::observer_options, kind::InputDelay, kind::OutputDelay, kind::Disturbance, kind::MeasuredDisturbance, kind::InnovationRecord, kind::OperatingPoint>);
 static_assert(!detail::observer_options::excludes<kind::Disturbance, kind::MeasuredDisturbance>); // a group is a design's: the disturbance model alone here
 static_assert(std::is_same_v<detail::kalman_options, detail::observer_options>);                  // design::observer with a KalmanNoise
 static_assert(takes_exactly<

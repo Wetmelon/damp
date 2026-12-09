@@ -82,8 +82,9 @@ namespace damp {
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades the mismatch after a track (a Handover; false: none)
+ * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
-using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO>;
+template<size_t NX, size_t NU, typename T = float, size_t NY = NX, size_t NZ = 0, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
+using LQR = StateFeedback<NX, NU, T, 0, NY, NoEstimator, NZ, Store, NID, NM, NDU, HO, NYP>;
 
 } // namespace damp

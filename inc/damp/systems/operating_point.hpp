@@ -17,6 +17,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/design/options.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 
 namespace damp {
@@ -90,6 +91,13 @@ struct NotGiven {
         return ColVec<0, T>{};
     }
 };
+
+/** @brief Whether every entry of @p point is finite: a design refuses one that is not, and a law's set_operating_point. */
+template<size_t NX, size_t NU, size_t NY, typename T>
+[[nodiscard]] constexpr bool point_finite(const OperatingPoint<NX, NU, NY, T>& point) {
+    const auto finite = [](T v) { return damp::isfinite(v); };
+    return mat::all_of(point.x, finite) && mat::all_of(point.u, finite) && mat::all_of(point.y, finite);
+}
 
 } // namespace detail
 

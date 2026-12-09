@@ -80,9 +80,10 @@ using LQGIResult = StateFeedbackResult<NX, NU, T, NI, NY, KalmanResult<NX, NU, N
  * @tparam NM    Measured-disturbance inputs (0: none)
  * @tparam NDU   Inputs with a move limit (an InputRateLimits: NU; 0: none)
  * @tparam HO    Whether the law fades what the preload leaves after a track (a Handover; false: none)
+ * @tparam NYP   The operating point's outputs, for a design about one (0: none)
  */
-template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false>
+template<size_t NX, size_t NU, size_t NY, size_t NI, typename T, typename Est, typename Store = detail::HeldGains, size_t NID = 0, size_t NM = 0, size_t NDU = 0, bool HO = false, size_t NYP = 0>
     requires(NI > 0 && detail::runs_filter<Est> && !detail::estimates_disturbance<Est>)
-using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO>;
+using LQGI = StateFeedback<NX, NU, T, NI, NY, Est, 0, Store, NID, NM, NDU, HO, NYP>;
 
 } // namespace damp

@@ -107,6 +107,7 @@
 #include "damp/design/disturbance.hpp" // IWYU pragma: export
 #include "damp/design/input_limits.hpp"
 #include "damp/design/options.hpp"
+#include "damp/design/plant_model.hpp"
 #include "damp/design/qp.hpp"           // IWYU pragma: export
 #include "damp/design/state_limits.hpp" // IWYU pragma: export
 #include "damp/design/status.hpp"
@@ -1042,6 +1043,39 @@ constexpr auto mhe(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_id
     static_cast<void>(plant);
     static_cast<void>(Ts);
     return MHEResult<NX, NU, NY, NH, T>{};
+}
+
+/** @brief Refuses design::mhe<NH>(lin, noise, opts...) on a linearization as the plant: not taken yet (#336). Does not compile. */
+template<
+    size_t NH, LinearizedModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>,
+    size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
+constexpr auto mhe(const P& plant, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>& noise, const Opts&... opts) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::mhe does not take a linearization as its plant yet (#336): its QP bounds the estimated states. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
+        "it takes y - y_op and u - u_op, and its estimate and its StateLimits are less x_op."
+    );
+    static_cast<void>(plant);
+    static_cast<void>(noise);
+    (static_cast<void>(opts), ...);
+    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
+}
+
+/** @brief Refuses design::mhe<NH>(lin, Ts, noise, opts...) on a linearization as the plant: not taken yet (#336). Does not compile. */
+template<
+    size_t NH, LinearizedModel P, size_t NX = detail::plant_states<P>, size_t NU = detail::plant_inputs<P>, size_t NY = detail::plant_outputs<P>, typename T = detail::plant_scalar_t<P>,
+    size_t NW = detail::plant_shape<detail::plant_t<P>>::NW, size_t NV = detail::plant_shape<detail::plant_t<P>>::NV, typename... Opts>
+constexpr auto mhe(const P& plant, damp::type_identity_t<T> Ts, const damp::type_identity_t<detail::plant_noise<NX, NY, T, NW, NV>>& noise, const Opts&... opts) {
+    static_assert(
+        sizeof(P) == 0,
+        "design::mhe does not take a linearization as its plant yet (#336): its QP bounds the estimated states. Design it on lin.to_state_space(), in deviations from lin.operating_point: "
+        "it takes y - y_op and u - u_op, and its estimate and its StateLimits are less x_op."
+    );
+    static_cast<void>(plant);
+    static_cast<void>(Ts);
+    static_cast<void>(noise);
+    (static_cast<void>(opts), ...);
+    return MHEResult<NX, NU, NY, NH, T>{}; // the message says why: nothing further
 }
 
 } // namespace design
