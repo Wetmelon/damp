@@ -22,8 +22,9 @@ pre code{background:none;padding:0;overflow-wrap:normal}
 .tk-k{color:var(--tk-k)}.tk-c{color:var(--tk-c)}.tk-p{color:var(--tk-p)}.tk-t{color:var(--tk-t)}.tk-f{color:var(--tk-f)}.tk-v{color:var(--tk-v)}.tk-K{color:var(--tk-K)}.tk-s{color:var(--tk-s)}.tk-n{color:var(--tk-n)}.tk-m{color:var(--tk-m)}.tk-N{color:var(--tk-N)}.tk-o{color:var(--tk-o)}
 
 /* The top bar */
-.top{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;min-height:56px;padding:0 max(16px,2vw);background:var(--steel);border-bottom:1px solid var(--rule)}
-.logo{display:inline-flex;align-items:center;gap:8px;font:700 21px/1 "Inter Tight",sans-serif;letter-spacing:-.02em;text-decoration:none}
+.top{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;min-height:56px;padding:0 max(16px,2vw) 0 max(34px,2vw);background:var(--steel);border-bottom:1px solid var(--rule)}
+.logo{position:relative;font:700 21px/1 "Inter Tight",sans-serif;letter-spacing:-.02em;text-decoration:none}
+.logo img{position:absolute;right:calc(100% + 7px);top:50%;transform:translateY(-50%)}  /* in the bar's left padding: the wordmark stays where it was */
 .ver{font-size:13px;color:var(--mute);white-space:nowrap}
 .tabs{display:flex;gap:2px;margin-left:10px}
 .tabs a{font:500 14.5px/1 Inter,sans-serif;padding:10px 13px;border-radius:6px;text-decoration:none}
