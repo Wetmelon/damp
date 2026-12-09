@@ -391,7 +391,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   applied last tick (back_calculate's u_sat − u_ff, else the last command). The law's memory
  *   holds against that clamp as against the InputLimits'.
  * - `DemandLimit`: a limit on what the outer terms, listed by index (the plant states, then the
- *   integrators), ask of one state. The gain is the same without it.
+ *   integrators), ask of one state, its ends values of that state: absolute about an operating
+ *   point, as the InputLimits are. The gain is the same without it.
  * - `IntegralAction`: integrators on the listed outputs y = C·x + D·u, in that order (r follows
  *   it), every output when it lists none, with their cost .Q (NI × NI, a scalar for one), their
  *   limits and tracking time. The law runs as LQI, or LQGI with a filter: ξ += Ts·(r − Ci·y). The
@@ -483,6 +484,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   ObserverGain, that is not finite; a Handover fade_time that is not finite and positive; an
  *   operating point with an entry that is not finite.
  * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without Ts.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the law would hold x_op with u_op, where the model moves.
  *
  * @par Algorithm
  * The LQ gain solves the algebraic Riccati equation on the law's model: the plant, then an

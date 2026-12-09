@@ -110,6 +110,10 @@ FixedInputs(size_t (&&)[N]) -> FixedInputs<N>;
  * its first entry (double for an integer), or `StateDerivative{{0.0, 1.5}}`. Left out, ẋ = 0.
  * Another count than the model's states does not compile; an entry that is not finite is
  * refused with DesignStatus::bad_weights.
+ *
+ * The point found is then not at rest, on purpose: design::linearize there keeps that ẋ as its
+ * drift, and a design that builds a law or a filter about the point refuses the linearization
+ * (DesignStatus::not_at_rest). Its Jacobians are for analysis, or for a law about a trajectory.
  */
 template<size_t NX = 1, typename T = double>
 struct StateDerivative {
@@ -261,32 +265,17 @@ struct TrimSystem {
     }
 
     /**
-     * @brief The size of the terms that form each equation: Σ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) over all of v,
-     *        and the target's magnitude, in the equation's units
+     * @brief The size of the terms that form each equation: Σ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1) over all of v
+     *        (term_sizes), and the target's magnitude, in the equation's units
      */
     [[nodiscard]] constexpr ColVec<NE, T> scale(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) const {
-        ColVec<NE, T> s{};
+        ColVec<NE, T> s = term_sizes<NE, NX, NU, T>(J, x, u);
         for (size_t i = 0; i < NE; ++i) {
-            T sum = (i < NX) ? damp::abs(problem.xdot[i]) : damp::abs(problem.y[problem.tracked[i - NX]]);
-            for (size_t c = 0; c < NX + NU; ++c) {
-                sum += damp::abs(J(i, c)) * damp::max(damp::abs(entry(x, u, c)), T{1});
-            }
-            s[i] = sum;
+            s[i] += (i < NX) ? damp::abs(problem.xdot[i]) : damp::abs(problem.y[problem.tracked[i - NX]]);
         }
         return s;
     }
 };
-
-/** @brief Every |rᵢ| within k·ε·sᵢ: the residual at the rounding of the terms that form it. */
-template<size_t NE, typename T>
-[[nodiscard]] constexpr bool residual_within(const ColVec<NE, T>& r, const ColVec<NE, T>& s, T k) {
-    for (size_t i = 0; i < NE; ++i) {
-        if (!(damp::abs(r[i]) <= k * eps<T>() * s[i])) {
-            return false;
-        }
-    }
-    return true;
-}
 
 /** @brief Σ (wᵢ·rᵢ)²: the merit a Levenberg–Marquardt step decreases. */
 template<size_t NE, typename T>
@@ -424,7 +413,7 @@ template<size_t NX, size_t NU, size_t NY, size_t NZ, typename T, typename F, typ
     if constexpr (NY > 0) {
         out.operating_point.y = h(x, u);
     }
-    const bool certified = mat::all_of(x, finite) && mat::all_of(u, finite) && mat::all_of(s, finite) && residual_within(r, s, static_cast<T>(64 * (NX + NU)))
+    const bool certified = mat::all_of(x, finite) && mat::all_of(u, finite) && mat::all_of(s, finite) && residual_within(r, s, trim_certificate<NX, NU, T>)
                         && mat::all_of(out.operating_point.y, finite);
     return set_status(out, certified ? DesignStatus::ok : DesignStatus::not_converged);
 }
@@ -606,6 +595,14 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * (a pendulum hanging or upright) gives the one near the guess. It does not bound the entries.
  * The scale's floor of one unit per entry is linearize's: state small coordinates in units where
  * they are of order one.
+ *
+ * The point of a trim that converged with ẋ = 0 is at rest, to the certificate's bound, and
+ * design::linearize there gives a model a design takes (LinearizationResult::at_rest allows twice
+ * that bound). Two points are not at rest, and a design that builds a law or a filter about one
+ * refuses its linearization with DesignStatus::not_at_rest: the last iterate of a trim that is
+ * not_converged, whose residual is the model's ẋ there, and the point of a trim with a
+ * StateDerivative, which moves by it. The linearization reads the model again at the point it is
+ * given, so it does not carry the trim's status: test the trim's own `success`, which says why.
  *
  * @see "An Algorithm for Least-Squares Estimation of Nonlinear Parameters" (Marquardt, 1963),
  *      SIAM J. Appl. Math. 11(2): the damped step and the rule for λ

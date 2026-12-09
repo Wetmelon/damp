@@ -74,29 +74,34 @@ namespace detail {
 /**
  * @brief Where a FixedGainObserver keeps its model and gain: in the object, dense, any value at run
  *        time (Law<kRes, T>::Dense's), and with @p Point the operating point it runs about, members
+ *
+ * @tparam Point The point parameter: `false` for an observer about none, else the PointPlant the
+ *               point is of, as the design's type names it (design::ObserverResult)
  */
-template<size_t NX, size_t NU, size_t NY, typename T, bool Point = false>
+template<size_t NX, size_t NU, size_t NY, typename T, auto Point = false>
 struct HeldObserver {
-    static constexpr bool constant = false;           ///< The matrices are members
-    static constexpr bool point = Point;              ///< The observer runs about an operating point, held as members
-    static constexpr bool checked = false;            ///< The design is checked at run time: valid() reports it
-    static constexpr bool feedthrough = true;         ///< D is held, any value: the observer holds the input for it
-    static constexpr bool disturbance_limited = true; ///< A law on it holds a box on d̂, unbounded by default (set_limits)
-    using Model = StateSpace<NX, NU, NY, T>;          ///< A, B, C, D and Ts
-    using Gain = Matrix<NX, NY, T>;                   ///< M
+    static constexpr bool       constant = false;             ///< The matrices are members
+    static constexpr bool       point = about_point<Point>;   ///< The observer runs about an operating point, held as members
+    static constexpr auto       about = Point;                ///< The point parameter itself
+    static constexpr PointPlant plant = plant_about<Point>(); ///< The plant the point is of (zeros without one)
+    static constexpr bool       checked = false;              ///< The design is checked at run time: valid() reports it
+    static constexpr bool       feedthrough = true;           ///< D is held, any value: the observer holds the input for it
+    static constexpr bool       disturbance_limited = true;   ///< A law on it holds a box on d̂, unbounded by default (set_limits)
+    using Model = StateSpace<NX, NU, NY, T>;                  ///< A, B, C, D and Ts
+    using Gain = Matrix<NX, NY, T>;                           ///< M
     template<size_t NXE>
     using PointX = ColVec<NXE, T>; ///< The point's x, on the model before d
     using PointU = ColVec<NU, T>;  ///< The point's u
     using PointY = ColVec<NY, T>;  ///< The point's y
 };
 
-/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs, about a point where @p Point: none but an ObserverResult. */
-template<typename R, size_t NX, size_t NU, size_t NY, size_t ND, bool Point>
+/** @brief Whether @p R is a design whose model and gain a FixedGainObserver of these sizes runs, about the point parameter @p About (none, or a point of the same plant): none but an ObserverResult. */
+template<typename R, size_t NX, size_t NU, size_t NY, size_t ND, auto About>
 inline constexpr bool observer_result_for = false;
 
-/** @brief design::observer's of its sizes, any kind, about a point where the observer runs about one: its disturbance states, or any on an absolute observer (ND = 0). */
-template<size_t NX, size_t NU, size_t NY, size_t ND, bool Point, typename U, size_t NW, size_t NV, size_t NDR, typename Spec, bool OP>
-inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>, NX, NU, NY, ND, Point> = (ND == 0 || NDR == ND) && (OP == Point);
+/** @brief design::observer's of its sizes, any kind, about a point of the observer's plant where it runs about one: its disturbance states, or any on an absolute observer (ND = 0). */
+template<size_t NX, size_t NU, size_t NY, size_t ND, auto About, typename U, size_t NW, size_t NV, size_t NDR, typename Spec, auto OP>
+inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>, NX, NU, NY, ND, About> = (ND == 0 || NDR == ND) && same_about<OP, About>();
 
 } // namespace detail
 
@@ -146,12 +151,15 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  * not finite, and on a masked store for a nonzero where the design has an exact 0. The estimate and
  * the anchor stay.
  *
- * - ND = 0: the observer on the absolute state, and the input the plant holds (for the feedthrough).
+ * - ND = 0: the observer stores the state itself (its deviation from the operating point about
+ *   one), and the input the plant holds (for the feedthrough).
  * - ND > 0: the observer holds @f$ [\hat x - x_a;\; \hat d - d_a] @f$, deviations from an anchor
  *   @f$ (x_a, u_a, d_a) @f$: measurements enter as @f$ y - C x_a - C_d d_a - D u_a @f$ and inputs
  *   as @f$ u - u_a @f$, so the state it stores, and whatever a law forms from it, stay small
  *   however far the plant sits from zero. @ref anchor moves the anchor (SteadyStateTarget::anchor
- *   moves it to the target): it shifts the deviation by the anchor's change, exactly. Between
+ *   moves it to the target): it shifts the deviation by the anchor's change, exactly. state(),
+ *   step()'s return, state_estimate() and disturbance_estimate() add the anchor back: they are
+ *   the estimate, never the deviation, which at_command() reads for the laws. Between
  *   anchors the deviation carries the reference point's own motion over the period,
  *   @f$ A x^* + B u^* - x^* @f$, so a reference need not be a trajectory of the model; at a
  *   setpoint that term is zero and the deviation observer is the absolute one in exact arithmetic.
@@ -161,14 +169,17 @@ inline constexpr bool observer_result_for<design::ObserverResult<NX, NU, NY, U, 
  *   the d the plant held over the period, and an anchor's input is [u_a; d_a].
  *
  * On a design about an operating point (design::observer on a linearization, or with an
- * OperatingPoint option) the model is the deviation's: the observer takes the absolute reading
- * and input, forms y − y_op and u − u_op, and adds x_op back where it reports the estimate
- * (state_estimate(), reset(x0) and limit_disturbance read it absolute, and so do anchor(),
- * anchor_state() and anchor_input(), as a target about the same point gives it; state(),
- * at_command() and set_state() are the stored deviation). The input held for the feedthrough
- * starts at u_op. set_operating_point(op) moves the point and keeps the estimate where it is. A
- * `constexpr` design's Law holds the point as constants of the type, its zeros no code; without a
- * point the observer has none and runs as before.
+ * OperatingPoint option) the model is the deviation's, and everything the observer takes and
+ * reports is absolute: the reading and the input, state(), step()'s return, state_estimate(),
+ * set_state(x), reset(x0) and limit_disturbance, and anchor(), anchor_state() and anchor_input(),
+ * as a target about the same point gives them. Inside it stores the deviation from the point (and
+ * from the anchor), which at_command() reads in place for the laws: y − y_op and u − u_op are each
+ * formed once (detail::formed), before fast-math can regroup them with C·x̂, and x_op is added
+ * back only where the estimate is read out. So state() and step() return by value where the
+ * stored state is a deviation (a point, or ND > 0), and by const reference otherwise. The input
+ * held for the feedthrough starts at u_op. set_operating_point(op) takes the plant's point and
+ * keeps the estimate where it is. A `constexpr` design's Law holds the point as constants of the
+ * type, its zeros no code; without a point the observer has none and runs as before.
  *
  * The last innovation is kept for innovation() on every store: the update forms it anyway to
  * correct x̂, so keeping it is one store per reading and NY scalars of RAM, and it is the first
@@ -203,13 +214,13 @@ public:
      * [x; d]; ND > 0 is that design's anchor. A failed design does not compile when
      * constant-evaluated; at run time it installs M = 0 and valid() = false.
      */
-    template<typename U, size_t NW, size_t NV, size_t NDR, typename Spec, bool OP>
+    template<typename U, size_t NW, size_t NV, size_t NDR, typename Spec, auto OP>
     constexpr FixedGainObserver(const design::ObserverResult<NX, NU, NY, U, NW, NV, NDR, Spec, OP>& result) // NOLINT(google-explicit-constructor): assign-from-design
         : valid_(usable(result.success, result.status, result.sys.Ts)) {
         static_assert(ND == 0 || NDR == ND, "The anchor's disturbance states are the design's.");
-        static_assert(OP == Store::point, "This observer runs about a point exactly when its design took one: let it deduce, FixedGainObserver obs{res}, or name Law<kRes, T>.");
+        static_assert(detail::same_about<OP, Store::about>(), "This observer runs about a point exactly when its design took one, of the same plant: let it deduce, FixedGainObserver obs{res}, or name Law<kRes, T>.");
         take(result.sys, result.M);
-        if constexpr (OP && Store::point && !Store::constant) {
+        if constexpr (Store::point && !Store::constant) {
             point_ = HeldPoint(result.operating_point.template as<T>());
             u_prev_ = start_input(); // the input held before any predict: the point's
         }
@@ -231,7 +242,7 @@ public:
 
     /** @brief The same observer, with its state, in another scalar, or off a `constexpr` design's Law<kRes, T> or its ::Tunable onto dense members. */
     template<typename U, typename S>
-        requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::point>>)
+        requires(damp::is_same_v<Store, detail::HeldObserver<NX, NU, NY, T, S::about>>)
     constexpr FixedGainObserver(const FixedGainObserver<NX, NU, NY, U, ND, S>& other) // NOLINT(google-explicit-constructor): a scalar conversion
         : sys_(other.model().template as<T>()),
           M_(other.gains().template as<T>()),
@@ -241,7 +252,7 @@ public:
           last_status_(other.last_status_),
           valid_(other.valid_) {
         if constexpr (S::point) {
-            point_ = HeldPoint(other.operating_point().template as<T>());
+            point_ = HeldPoint(other.point_.on_model().template as<T>());
         }
         if constexpr (ND > 0) {
             anchor_.x = other.anchor_.x.template as<T>();
@@ -289,19 +300,22 @@ public:
         last_status_ = UpdateStatus::ok;
     }
 
+    static constexpr bool kDeviation = Store::point || ND > 0;                             ///< The stored state is a deviation: from the operating point, and from the anchor
+    using Estimate = damp::conditional_t<kDeviation, ColVec<NX, T>, const ColVec<NX, T>&>; ///< What step() and state() return: the estimate the observer holds, by const reference, or where it stores a deviation the absolute estimate, formed on the call
+
     /**
-     * @brief Fused tick: predict with @p u, correct with @p y, return the stored state.
+     * @brief Fused tick: predict with @p u, correct with @p y, return the estimate.
      *
      * One call is one complete observer tick (StateEstimator).
      *
-     * @param y Measurement taken now
-     * @param u Input applied over the previous interval
-     * @return The updated state (a deviation from the anchor when ND > 0)
+     * @param y Measurement taken now (absolute units)
+     * @param u Input applied over the previous interval (absolute units)
+     * @return The updated estimate, state(): [x̂; d̂] in absolute units
      */
-    constexpr const ColVec<NX, T>& step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
+    constexpr Estimate step(const ColVec<NY, T>& y, const ColVec<NU, T>& u) {
         predict(u);
         update(y, u);
-        return x_;
+        return state();
     }
 
     /**
@@ -310,9 +324,13 @@ public:
      *
      * The deviation shifts by the anchor's change, exactly, and the disturbance deviation returns
      * to zero. The reference point's motion A x* + B u* − x* is carried into the next predict.
-     * About an operating point @p x_t and @p u_t are absolute, as SteadyStateTarget::equilibrium
-     * gives them about the same point, and the observer holds them less the point; @p x_ref and
-     * @p u_ref are a difference from the target, no point in them.
+     * About an operating point @p x_t and @p u_t are absolute, and the observer holds them less the
+     * point; @p x_ref and @p u_ref are a difference from the target, no point in them.
+     *
+     * A state and an input given absolute carry the point's rounding: in float at x_op = 4096 the
+     * anchor is held to 2.4e-4, and a law's gain multiplies the deviation from it. A target about
+     * the same point hands its move from the point over as it is (SteadyStateTarget::anchor,
+     * through anchor_from_point), which rounds nothing.
      */
     constexpr void anchor(
         const ColVec<NXE, T>& x_t,
@@ -332,11 +350,57 @@ public:
         anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
     }
 
-    /** @brief The stored state [x; d] the command decided now acts on: a deviation from the anchor when ND > 0, the absolute state when ND = 0. */
-    [[nodiscard]] constexpr ColVec<NX, T> at_command() const { return x_; }
+    /**
+     * @brief anchor() with the anchor given as its move from the operating point, (@p x_move,
+     *        @p u_move) = (x_t − x_op, u_t − u_op): what a steady-state target about the same point
+     *        gives (SteadyStateTarget::shift), held as it is. Without a point it is anchor().
+     *
+     * The observer stores its anchor less the point, so a target's move from the point is the
+     * anchor itself, to the last bit: x_op is never added to it and taken off again. A target hands
+     * it over here (SteadyStateTarget::anchor), and anchor_state() and anchor_input() still report
+     * the anchor absolute.
+     */
+    constexpr void anchor_from_point(
+        const ColVec<NXE, T>& x_move,
+        const ColVec<NU, T>&  u_move,
+        const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
+        const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
+    )
+        requires(ND > 0)
+    {
+        move_anchor(x_move); // the deviation by the anchor's change, in one pass
+        anchor_.u = u_move;
+        anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
+    }
 
-    /** @brief The stored state: at_command(). A deviation from the anchor when ND > 0. */
-    [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
+    /**
+     * @brief The state as the observer stores it, [x; d], read in place: what the command decided
+     *        now acts on. A deviation from the operating point about one, and from the anchor when
+     *        ND > 0; the estimate itself with neither.
+     *
+     * The one name the stored deviation is read under: the laws read it here (an LQ law's K
+     * multiplies it, an MPC's QP starts from it), with no copy and no point added and taken off
+     * again. User code reads state(), state_estimate() and disturbance_estimate(), absolute.
+     */
+    [[nodiscard]] constexpr const ColVec<NX, T>& at_command() const { return x_; }
+
+    /**
+     * @brief The estimate [x̂; d̂] in absolute units: state_estimate(), then disturbance_estimate()
+     *
+     * Where the observer stores a deviation (about an operating point, or from the anchor when
+     * ND > 0) the point and the anchor are added on the call and the estimate returns by value;
+     * otherwise it is the stored state, by const reference.
+     * @note Compare with MATLAB®'s mpcstate, whose Plant states are in engineering units with the model's Nominal offsets added, and with MHE::state().
+     */
+    [[nodiscard]] constexpr Estimate state() const {
+        if constexpr (ND > 0) {
+            return detail::stacked(state_estimate(), disturbance_estimate());
+        } else if constexpr (Store::point) {
+            return state_estimate();
+        } else {
+            return x_;
+        }
+    }
 
     /** @brief The estimate of the law's model x (absolute: the anchor plus the deviation when ND > 0, and the operating point's x about one). */
     [[nodiscard]] constexpr ColVec<NXE, T> state_estimate() const {
@@ -350,17 +414,36 @@ public:
         return xe;
     }
 
-    /** @brief The operating point the observer runs about, on its model before the disturbance, dense. */
-    [[nodiscard]] constexpr design::OperatingPoint<NXE, NU, NY, T> operating_point() const
+    static constexpr size_t NXP = Store::plant.states; ///< The plant's states, of the plant the operating point is of (0 without a point)
+    static constexpr size_t NUP = Store::plant.inputs; ///< The plant's inputs, before a measured disturbance's
+
+    /**
+     * @brief The operating point the observer runs about, the plant's: x_op on the plant's states,
+     *        u_op on its inputs, and y_op
+     *
+     * The point the design took and set_operating_point takes, whatever the observer's model adds
+     * to the plant (input delay states, a late reading's, a measured disturbance's input): the
+     * observer holds it on its model, u_op in each input delay state, y_op in each late reading's
+     * and 0 for a measured disturbance's input.
+     */
+    [[nodiscard]] constexpr design::OperatingPoint<NXP, NUP, NY, T> operating_point() const
         requires Store::point
     {
-        return {detail::dense_of(point_.x), detail::dense_of(point_.u), detail::dense_of(point_.y)};
+        return detail::plant_point<NXP, NUP>(point_.on_model());
     }
 
     /**
-     * @brief Move the operating point to @p op (any scalar), on the observer's model before the
-     *        disturbance: the readings and inputs it takes from then on are about it, and the
-     *        estimate stays where it is (the stored deviation moves by the point's change)
+     * @brief Move the operating point to @p op, the plant's (any scalar): the readings and inputs
+     *        the observer takes from then on are about it, and the estimate stays where it is (the
+     *        stored deviation moves by the point's change)
+     *
+     * @p op is the point the design took, the plant's x, u and y, as design::linearize and
+     * design::trim hold it and operating_point() returns it: the observer places it on its own
+     * model (u_op in each input delay state, y_op in each late reading's, 0 for a measured
+     * disturbance's input: detail::filter_point). .x or .u left out is 0; the observer reads the
+     * point's y, its readings' offset, so one without .y does not compile, and neither does a .x
+     * or a .u of another size than the plant's. A law that holds the observer passes it the
+     * plant's point as it took it.
      *
      * With a disturbance model the anchor keeps its offset from the point, a steady state of the
      * deviation model about any point, so its absolute value moves with the point until the next
@@ -370,20 +453,14 @@ public:
      * design's Law, whose point is a constant of the type, and on a design without a point.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
-    template<typename U>
-    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NXE, NU, NY, U>& op)
+    template<size_t GX, size_t GU, size_t GY, typename U>
         requires(Store::point && !Store::constant)
-    {
-        const design::OperatingPoint<NXE, NU, NY, T> p = op.template as<T>();
-        const auto                                   finite = [](T v) { return damp::isfinite(v); };
-        if (!mat::all_of(p.x, finite) || !mat::all_of(p.u, finite) || !mat::all_of(p.y, finite)) {
-            return false;
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
+        if constexpr (!detail::plant_point_fits<design::OperatingPoint<GX, GU, GY, U>, Store::plant, NY>()) {
+            return false; // refused at compile time above
+        } else {
+            return take_point(detail::filter_point<NXE, NU>(op.template as<T>(), Store::plant));
         }
-        for (size_t i = 0; i < NXE; ++i) {
-            x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
-        }
-        point_ = HeldPoint(p);
-        return true;
     }
 
     /** @brief The estimated disturbance d̂ (absolute); no entries when ND = 0. */
@@ -439,7 +516,7 @@ public:
     /** @brief The innovation gain M (MATLAB®'s Mx), dense; the predictor gain is A M. */
     [[nodiscard]] constexpr Matrix<NX, NY, T> gains() const { return detail::dense_of(M_); }
 
-    /** @brief The last innovation y − C x̂ − D u (in deviations when ND > 0) the update took: as it was before a refused one, 0 before the first. */
+    /** @brief The last innovation y − C x̂ − D u the update took, the same in absolute units and in the deviations it is formed from: as it was before a refused one, 0 before the first. */
     [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
 
     /** @brief What the last measurement update did: taken, or refused (an observer that is not valid(), a reading or an input that is not finite), the estimate then as predict left it. */
@@ -449,16 +526,22 @@ public:
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
     /**
-     * @brief Overwrite the state estimate (constraint enforcement).
+     * @brief Overwrite the state estimate with @p x_new, [x̂; d̂] as state() reports it, in
+     *        absolute units (constraint enforcement).
      *
      * Use after a tick to clamp the estimate to a physically meaningful range, wrap an angle, or
      * zero a non-physical state before the next predict propagates from it. Unlike reset(x0),
-     * this is for per-tick constraint projection, not re-initialization.
+     * this is for per-tick constraint projection, not re-initialization: the innovation, the
+     * held input and the anchor stay.
      */
-    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = x_new; }
+    constexpr void set_state(const ColVec<NX, T>& x_new) { x_ = stored(x_new); }
 
-    /** @brief Overwrite one entry of the estimate. */
-    constexpr void set_state(size_t i, T value) { x_[i] = value; }
+    /** @brief Overwrite entry @p i of the estimate, as state() reports it (absolute units); an index past the state changes nothing. */
+    constexpr void set_state(size_t i, T value) {
+        if (i < NX) {
+            x_[i] = value - offset_of(i);
+        }
+    }
 
     /** @brief Clamp the disturbance estimate d̂ (absolute) into `lim`: its deviation moves, the anchor stays (the point has no d). */
     constexpr void limit_disturbance(const Bounds<ND, T>& lim)
@@ -493,11 +576,12 @@ public:
      * For a plant re-identified, or a noise retuned, at run time. The estimate, the anchor and the
      * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
      * that is not finite, and on a `constexpr` design's Law<kRes, T> a nonzero where its design has
-     * an exact 0. An observer that was not valid() is valid after one it takes.
+     * an exact 0. An observer that was not valid() is valid after one it takes, and about a point
+     * starts as the constructor starts it: the estimate at the point, the held input u_op.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
-        requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND, Store::point>)
+        requires(!Store::constant && detail::observer_result_for<R, NX, NU, NY, ND, Store::about>)
     [[nodiscard]] constexpr bool set_gains(const R& result) {
         if (!result.success || !damp::finite_positive(result.sys.Ts)) {
             return false;
@@ -508,8 +592,12 @@ public:
             return false;
         }
         if constexpr (Store::point) {
-            if (!set_operating_point(result.operating_point)) {
-                return false; // the rest is untouched yet
+            if (!take_point(result.operating_point.template as<T>())) { // the design's, on its model: the same plant's (observer_result_for)
+                return false;                                           // the rest is untouched yet
+            }
+            if (!valid_) {
+                x_ = ColVec<NX, T>{}; // an observer with no design before starts as the constructor starts it: at the point
+                u_prev_ = start_input();
             }
         }
         sys_ = model_store(model);
@@ -530,17 +618,7 @@ public:
      *        innovation and the held input. The model, M and the anchor stay.
      */
     constexpr void reset(const ColVec<NXE, T>& x0, const ColVec<ND, T>& d0 = {}) {
-        ColVec<NXE, T> from = x0;
-        if constexpr (Store::point) {
-            from = detail::minus_column(from, point_.x);
-        }
-        if constexpr (ND > 0) {
-            x_.template segment<NXE>(0) = ColVec<NXE, T>(from - anchor_.x);
-            x_.template segment<ND>(NXE) = ColVec<ND, T>(d0 - anchor_.d);
-        } else {
-            static_cast<void>(d0);
-            x_ = from;
-        }
+        x_ = stored(detail::stacked(x0, d0));
         innov_ = ColVec<NY, T>{};
         u_prev_ = start_input();
         last_status_ = UpdateStatus::ok;
@@ -552,20 +630,60 @@ private:
 
     using HeldInput = detail::maybe<Store::feedthrough, ColVec<NU, T>, detail::OffSlot::observer_input>; ///< The input the plant holds, where D reads it
 
-    /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
-    struct HeldPoint {
-        [[no_unique_address]] typename Store::template PointX<NXE> x{}; ///< x_op on the model before d
-        [[no_unique_address]] typename Store::PointU               u{}; ///< u_op, then 0 for a measured disturbance's
-        [[no_unique_address]] typename Store::PointY               y{}; ///< y_op
-
-        constexpr HeldPoint() = default;
-
-        /** @brief From a point, into members. */
-        constexpr explicit HeldPoint(const design::OperatingPoint<NXE, NU, NY, T>& p)
-            requires(!Store::constant)
-            : x(p.x), u(p.u), y(p.y) {}
-    };
+    using HeldPoint = detail::HeldFilterPoint<Store, NXE, NU, NY, T>;                      ///< The operating point as the store holds it: members, or constants of the type whose zeros are no code
     using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::observer_point>; ///< The operating point, where the design took one
+
+    /**
+     * @brief The point @p p, on the observer's model, installed with the estimate kept where it is:
+     *        the stored deviation moves by the point's change. False, nothing changed, for an entry
+     *        that is not finite.
+     */
+    [[nodiscard]] constexpr bool take_point(const design::OperatingPoint<NXE, NU, NY, T>& p)
+        requires(Store::point && !Store::constant)
+    {
+        if (!detail::point_finite(p)) {
+            return false;
+        }
+        for (size_t i = 0; i < NXE; ++i) {
+            x_(i) += point_.x(i) - p.x(i); // the absolute estimate stays
+        }
+        point_ = HeldPoint(p);
+        return true;
+    }
+
+    /** @brief What the stored entry @p i is a deviation from: the anchor's and the operating point's on the model before d, the anchor's d after (0 with neither). */
+    [[nodiscard]] constexpr T offset_of(size_t i) const {
+        T offset{0};
+        if constexpr (ND > 0) {
+            offset = (i < NXE) ? anchor_.x(i) : anchor_.d(i - NXE);
+        }
+        if constexpr (Store::point) {
+            if (i < NXE) {
+                offset += detail::dense_of(point_.x)(i, 0);
+            }
+        }
+        return offset;
+    }
+
+    /** @brief An absolute state @p x_abs, [x; d], as the observer stores it: less the operating point's x about one, then less the anchor when ND > 0; itself with neither. */
+    [[nodiscard]] constexpr ColVec<NX, T> stored(const ColVec<NX, T>& x_abs) const {
+        if constexpr (!kDeviation) {
+            return x_abs;
+        } else {
+            ColVec<NXE, T> from = detail::leading<NXE>(x_abs);
+            if constexpr (Store::point) {
+                from = detail::minus_column(from, point_.x);
+            }
+            ColVec<NX, T> out = x_abs;
+            if constexpr (ND > 0) {
+                out.template segment<NXE>(0) = ColVec<NXE, T>(from - anchor_.x);
+                out.template segment<ND>(NXE) = ColVec<ND, T>(x_abs.template segment<ND>(NXE) - anchor_.d);
+            } else {
+                out = from;
+            }
+            return out;
+        }
+    }
 
     /**
      * @brief The input the plant holds before any predict: the operating point's u about one, so
@@ -660,7 +778,7 @@ private:
 
     [[no_unique_address]] typename Store::Model                           sys_{};                         ///< The observer's model, [x; d]
     [[no_unique_address]] typename Store::Gain                            M_{};                           ///< The innovation gain (zero when !valid_)
-    ColVec<NX, T>                                                         x_{};                           ///< Estimate (a deviation from the anchor when ND > 0)
+    ColVec<NX, T>                                                         x_{};                           ///< Estimate as stored: a deviation from the operating point about one, and from the anchor when ND > 0
     ColVec<NY, T>                                                         innov_{};                       ///< The last innovation y − C x̂ − D u the update took
     [[no_unique_address]] HeldInput                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough: none where the design's D is 0
     [[no_unique_address]] damp::conditional_t<(ND > 0), Anchor, NoAnchor> anchor_{};                      ///< The anchor of the deviations (ND > 0)
@@ -804,11 +922,13 @@ struct ObserverMatrices {
             return false;
         }
     }(); ///< A law on it holds a box on d̂: its design gave a DisturbanceLimits that bounds something
-    static constexpr bool   point = damp::remove_cvref_t<decltype(filter)>::kPoint; ///< The design runs about an operating point
-    static constexpr size_t NX = decltype(kA)::rows();                              ///< States
-    static constexpr size_t NU = decltype(kB)::cols();                              ///< Inputs
-    static constexpr size_t NY = decltype(kC)::rows();                              ///< Outputs
-    using Plant = StateSpace<NX, NU, NY, T>;                                        ///< The model as model() reports it
+    static constexpr bool       point = damp::remove_cvref_t<decltype(filter)>::kPoint; ///< The design runs about an operating point
+    static constexpr auto       about = damp::remove_cvref_t<decltype(filter)>::kAbout; ///< The design's point parameter: false, or the plant the point is of
+    static constexpr PointPlant plant = damp::remove_cvref_t<decltype(filter)>::kPlant; ///< The plant the point is of (zeros without one)
+    static constexpr size_t     NX = decltype(kA)::rows();                              ///< States
+    static constexpr size_t     NU = decltype(kB)::cols();                              ///< Inputs
+    static constexpr size_t     NY = decltype(kC)::rows();                              ///< Outputs
+    using Plant = StateSpace<NX, NU, NY, T>;                                            ///< The model as model() reports it
 
     /** @brief The operating point's columns: x on the model before d, u and y (empty without a point). */
     static constexpr auto kPoint = [] {
@@ -896,7 +1016,7 @@ template<const auto& Res, typename T, typename R = detail::design_t<Res>>
 struct observer_runtime {};
 
 /** @brief design::observer, any kind: the observer and its disturbance, on dense members or on the design's nonzeros. */
-template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, bool OP>
+template<const auto& Res, typename T, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
 struct observer_runtime<Res, T, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>> {
     using type = FixedGainObserver<NX, NU, NY, T, ND, HeldObserver<NX, NU, NY, T, OP>>;           ///< On dense members
     using masked = FixedGainObserver<NX, NU, NY, T, ND, MaskedObserver<Res, T, NX - ND>>;         ///< On the design's nonzeros, as members
@@ -926,7 +1046,7 @@ struct recursive_filter_of {};
  *        missing. A test of whether a design has the recursive filter reads its kind
  *        (ObserverResult::kKalman), since the name is there for every kind.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, bool OP>
+template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
 struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, NY, U, NW, NV, ND, Spec, OP>> {
     /** @brief Refused where it is used: a gain placed or given has no noise to propagate. */
     using Recursive = NoRecursiveFilter<Res>;
@@ -941,7 +1061,7 @@ struct recursive_filter_of<Res, T, OnConstants, design::ObserverResult<NX, NU, N
  * Law<kRes, T> and Law<kRes, T>::Tunable alike, the model's products masked by the design's
  * zeros; its covariance is dense.
  */
-template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, bool OP>
+template<const auto& Res, typename T, bool OnConstants, size_t NX, size_t NU, size_t NY, typename U, size_t NW, size_t NV, size_t ND, auto OP>
 struct recursive_filter_of<Res, T, OnConstants, design::KalmanResult<NX, NU, NY, U, NW, NV, ND, OP>> {
     /** @brief The recursive filter of the same design, about its operating point where it took one: P propagates every tick, from the design's steady state on constants. */
     using Recursive = damp::conditional_t<OnConstants, KalmanFilter<NX, NU, NY, T, NW, NV, ND, ConstantKalman<Res, T>>, KalmanFilter<NX, NU, NY, T, NW, NV, ND, HeldKalman<NX, NU, NY, T, NW, NV, OP>>>;
@@ -1007,7 +1127,7 @@ struct Law<Res, T> : detail::ConstantObserverLaw<Res, T> {
 };
 
 /** @brief Deduce the runtime from its design, any kind, keeping the result's scalar and disturbance states: FixedGainObserver obs{design::observer(sys, spec)}; */
-template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, bool OP>
+template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP>
 FixedGainObserver(const design::ObserverResult<NX, NU, NY, T, NW, NV, ND, Spec, OP>&) -> FixedGainObserver<NX, NU, NY, T, ND, detail::HeldObserver<NX, NU, NY, T, OP>>;
 
 /** @brief From the model and an innovation gain: FixedGainObserver obs{sys, M}; */

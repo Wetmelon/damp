@@ -27,6 +27,10 @@
  * UnscentedKalmanFilter and the plant of the continuous sim::simulate* functions; design::trim
  * (trim.hpp) finds the point.
  *
+ * The Jacobians are valid at any point, and the result keeps what they leave out: its drift,
+ * ẋ = f(x_op, u_op), which is 0 at an equilibrium. A design that builds a law or a filter about the
+ * point reads it, and refuses a point that is not at rest (DesignStatus::not_at_rest).
+ *
  * Primary API: @c damp::design::linearize (same pattern as @c design::pid, @c design::state_feedback).
  */
 
@@ -34,6 +38,7 @@
 #include "damp/concepts.hpp"
 #include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
+#include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/dynamics.hpp"
 #include "damp/systems/operating_point.hpp" // IWYU pragma: export
@@ -159,10 +164,58 @@ template<typename T, typename... Opts>
     return static_cast<T>(option<kind::JacobianStep>(JacobianStep<T>{}, opts...).epsilon);
 }
 
+/**
+ * @brief The size of the terms that form each equation of a model at the point v = [x; u]:
+ *        sᵢ = Σⱼ |∂rᵢ/∂vⱼ|·max(|vⱼ|, 1), from the Jacobian @p J of its residual over all of v
+ *
+ * What a residual rᵢ(x, u) is judged against: a root found in floating point leaves each |rᵢ| at
+ * the rounding of these terms, a few ε·sᵢ, whatever the model's units. The floor of one unit per
+ * entry is the central difference's (JacobianStep), so an entry at 0 still counts its column.
+ * design::trim certifies its answer against it, and a linearization says whether its point is at
+ * rest (LinearizationResult::at_rest).
+ */
+template<size_t NE, size_t NX, size_t NU, typename T>
+[[nodiscard]] constexpr ColVec<NE, T> term_sizes(const Matrix<NE, NX + NU, T>& J, const ColVec<NX, T>& x, const ColVec<NU, T>& u) {
+    ColVec<NE, T> s{};
+    for (size_t i = 0; i < NE; ++i) {
+        T sum{0};
+        for (size_t c = 0; c < NX + NU; ++c) {
+            sum += damp::abs(J(i, c)) * damp::max(damp::abs(c < NX ? x[c] : u[c - NX]), T{1});
+        }
+        s[i] = sum;
+    }
+    return s;
+}
+
+/** @brief Every |rᵢ| within k·ε·sᵢ: the residual at the rounding of the terms that form it (@p r and @p s finite, which the caller tests). */
+template<size_t NE, typename T>
+[[nodiscard]] constexpr bool residual_within(const ColVec<NE, T>& r, const ColVec<NE, T>& s, T k) {
+    for (size_t i = 0; i < NE; ++i) {
+        if (!(damp::abs(r[i]) <= k * eps<T>() * s[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @brief The bound of design::trim's certificate, in ε of each equation's terms (term_sizes): 64·(NX + NU). */
+template<size_t NX, size_t NU, typename T>
+inline constexpr T trim_certificate = static_cast<T>(64 * (NX + NU));
+
 } // namespace detail
 
 /**
  * @brief Result of nonlinear operating-point linearization
+ *
+ * The Jacobians, the point, and what the linear model leaves out there: @ref drift, the model's
+ * ẋ = f(x_op, u_op). Near the point the model is
+ * @f$ \dot x \approx \text{drift} + A\,(x - x_{op}) + B\,(u - u_{op}) @f$, and a design on the
+ * linearization takes the drift for 0: its law holds x_op with u_op, and its filter predicts no
+ * motion there. So a design that builds a law or a filter about the point (design::state_feedback,
+ * observer, kalman, mpc, mhe, state_feedforward, output_inverse) refuses a linearization that is
+ * not at_rest(), with DesignStatus::not_at_rest. The linearization itself succeeds at any point:
+ * the Jacobians are valid there, and an analysis of them (poles, a frequency response, a gain
+ * schedule's local model) reads them through to_state_space().
  */
 template<size_t NX, size_t NU, size_t NY, typename T = double>
 struct [[nodiscard]] LinearizationResult {
@@ -172,6 +225,8 @@ struct [[nodiscard]] LinearizationResult {
     Matrix<NY, NU, T> D{}; ///< Feedthrough Jacobian D = ∂h/∂u
 
     OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x and u, and y = h(x, u) there
+
+    ColVec<NX, T> drift{}; ///< ẋ = f(x, u) at the point, in x's units per second: 0 at an equilibrium, and what the linear model leaves out anywhere else
 
     T epsilon{}; ///< Relative central-difference step (hᵢ = ε·max(|pᵢ|, 1)); unused for Jacobians the model supplies
 
@@ -190,10 +245,43 @@ struct [[nodiscard]] LinearizationResult {
             C.template as<U>(),
             D.template as<U>(),
             operating_point.template as<U>(),
+            drift.template as<U>(),
             static_cast<U>(epsilon),
             success,
             status
         };
+    }
+
+    /**
+     * @brief Whether the point is an equilibrium of the model: each |driftᵢ| within the rounding of
+     *        the terms that form ẋᵢ there
+     *
+     * The test is relative to the data, as design::trim's certificate is: |driftᵢ| ≤ 128·(NX + NU)·ε·sᵢ,
+     * with sᵢ = Σⱼ |Aᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Bᵢⱼ|·max(|uⱼ|, 1) the size of the terms of ẋᵢ at the
+     * point, in its units, and ε the scalar's. That is twice the bound a trim certifies its answer
+     * to, so the point a converged design::trim found is at rest, in float as in double, and so is
+     * one typed in exactly (the origin of a model with f(0, 0) = 0). A point off an equilibrium by
+     * a part in a thousand of its coordinates is not: the model moves there, by drift.
+     *
+     * It is a residual scaled by the point's coordinates through the Jacobians, not an estimate of
+     * the rounding f made when it was evaluated. The two agree when the terms that cancel at the
+     * point depend on x or u, as gravity against a torque or a flow against a level do. Terms that
+     * cancel and depend on neither (two constants, or a function saturated there) are not in sᵢ:
+     * their rounding can exceed the bound, and a true equilibrium of such a model is refused. A
+     * design then takes `lin.to_state_space()` with the point as an OperatingPoint option, which
+     * states the rest point instead of testing it. In float the bound is about 1e-4 of the terms'
+     * size, the scalar's own resolution of them.
+     *
+     * @return true at rest; false for a drift past that bound, one that is not finite, or a
+     *         linearization that did not succeed
+     */
+    [[nodiscard]] constexpr bool at_rest() const {
+        if (!success) {
+            return false; // a refused linearization, or none: its zeros say nothing about the model
+        }
+        const auto          finite = [](T v) { return damp::isfinite(v); };
+        const ColVec<NX, T> s = detail::term_sizes<NX, NX, NU, T>(hcat(A, B), operating_point.x, operating_point.u);
+        return mat::all_of(drift, finite) && mat::all_of(s, finite) && detail::residual_within(drift, s, T{2} * detail::trim_certificate<NX, NU, T>);
     }
 
     /**
@@ -231,10 +319,11 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename F, typename H>
         .C = hj.C,
         .D = hj.D,
         .operating_point = {x, u, output(x, u)},
+        .drift = dynamics(x, u), // kept, not tested here: the Jacobians hold at any point, and the designs about the point read it (at_rest)
         .epsilon = epsilon,
     };
     const bool finite_result = mat::all_of(out.A, finite) && mat::all_of(out.B, finite) && mat::all_of(out.C, finite)
-                            && mat::all_of(out.D, finite) && mat::all_of(out.operating_point.y, finite);
+                            && mat::all_of(out.D, finite) && mat::all_of(out.operating_point.y, finite) && mat::all_of(out.drift, finite);
     return set_status(out, finite_result ? DesignStatus::ok : DesignStatus::bad_weights);
 }
 
@@ -330,15 +419,28 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * in float, where ∛eps ≈ 4.9e-3. State such coordinates in units where they are of order one,
  * or give the model an analytic jacobian(x, u), which no step affects.
  *
+ * The point need not be an equilibrium: the linearization succeeds anywhere the model is finite,
+ * and the result keeps the model's ẋ there as its drift (LinearizationResult::drift), which the
+ * linear model leaves out. An analysis reads the Jacobians as they are. A design that builds a law
+ * or a filter about the point treats it as a rest point, so it refuses a linearization whose
+ * drift is not 0 to the rounding of its terms (LinearizationResult::at_rest), with
+ * DesignStatus::not_at_rest: a pendulum linearized at 0.5 rad with no torque would otherwise get an
+ * LQR that commands 0 there, and falls. design::trim finds the point where the model rests, and a
+ * trim that did not converge, or one solved for a StateDerivative, gives a point that is not.
+ *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
  * @param output   Measurement y = h(x, u) (Measurement)
  * @param opts     OperatingPoint (where; the origin without one) and JacobianStep (ε; ∛eps without
  *                 one), each at most once (another kind does not compile)
- * @return LinearizationResult with A, B, C, D Jacobians and the point; refused with
+ * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
  *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive and
- *         DesignStatus::bad_weights when the operating point, the output there or a Jacobian entry
- *         is not finite
- * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod).
+ *         DesignStatus::bad_weights when the operating point, the model's ẋ or its output there, or
+ *         a Jacobian entry is not finite
+ * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod), and with python-control's
+ *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
+ *       Linearize, which refuses a point that is not an equilibrium unless told otherwise
+ *       (equilibrium_check_tolerance, an absolute bound on ẋ). Here the linearization keeps ẋ and
+ *       the designs about the point refuse it, against a bound relative to ẋ's terms.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

@@ -51,9 +51,9 @@ static_assert(kHeld.success);
 static_assert(std::is_same_v<std::remove_cvref_t<decltype(kHeld)>, design::TrimResult<2, 1, 0, double>>);
 static_assert(kHeld.operating_point.x(0) == 0.5); // held: never moved
 
-// The point trim found is the one linearize takes
+// The point trim found is the one linearize takes, and the model rests there
 constexpr auto kLinearized = design::linearize(pendulum<double>, kHeld.operating_point);
-static_assert(kLinearized.success);
+static_assert(kLinearized.success && kLinearized.at_rest());
 
 // A thermal model, ẋ = −(x − ambient)/τ + k u, read y = x: the heater's power at a temperature
 constexpr ColVec<1, double> heater(const ColVec<1, double>& x, const ColVec<1, double>& u) {
@@ -139,6 +139,47 @@ TEST_SUITE("Trim") {
         const auto pendulum_f = pendulum<double>;
         const auto far = design::trim(pendulum_f, design::OperatingPoint{.x = {0.5, 0.0}, .u = {100.0}}, design::FixedInputs{0});
         CHECK_FALSE(far.success); // |τ| past m g ℓ: no angle holds it
+    }
+
+    TEST_CASE_TEMPLATE("the point a converged trim found is at rest: the linearization there is one a design takes", T, float, double) {
+        for (const double angle : {0.0, 0.3, 0.5, -1.2, 2.5}) {
+            const T    theta = static_cast<T>(angle);
+            const auto held = design::trim(pendulum<T>, design::OperatingPoint{.x = {theta, T{0}}}, design::FixedStates{0});
+            CAPTURE(angle);
+            REQUIRE(held.success);
+            const auto lin = design::linearize(pendulum<T>, held.operating_point);
+            REQUIRE(lin.success);
+            CHECK(lin.at_rest()); // twice the bound the trim certified its residual to
+            // The same point with the torque a part in a thousand of m g ℓ off is not
+            auto off = held.operating_point;
+            off.u(0) += static_cast<T>(1e-3 * kM * kG * kL);
+            CHECK_FALSE(design::linearize(pendulum<T>, off).at_rest());
+        }
+        // An output held at its target, in another model's units
+        const auto hot = design::trim(heater, sensor, design::OperatingPoint{.x = {}, .u = {}, .y = {60.0}});
+        REQUIRE(hot.success);
+        CHECK(design::linearize(heater, sensor, hot.operating_point).at_rest());
+    }
+
+    TEST_CASE("a trim with a StateDerivative, or one that did not converge, gives a point that is not at rest") {
+        // The cart cruising at 3: the trim converged on ẋ = [3, 0], which the linearization there keeps as its drift
+        const auto cruise = design::trim(AnalyticCart{}, design::FixedStates{0}, design::StateDerivative{3.0, 0.0});
+        REQUIRE(cruise.success);
+        const auto moving = design::linearize(AnalyticCart{}, cruise.operating_point);
+        REQUIRE(moving.success);
+        CHECK(moving.drift(0) == doctest::Approx(3.0).epsilon(1e-12));
+        CHECK(damp::abs(moving.drift(1)) <= 1e-9);
+        CHECK_FALSE(moving.at_rest());
+
+        // No equilibrium where asked: the trim says not_converged, and its last iterate is not at rest either.
+        // The linearization reads the model again there and succeeds: the trim's status is the trim's to test.
+        const auto f = [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{(x(0) * x(0)) + 1.0 + (0.0 * u(0))}; };
+        const auto none = design::trim(f, design::OperatingPoint{.x = {2.0}}, design::FixedInputs{0});
+        REQUIRE(none.status == DesignStatus::not_converged);
+        const auto at_last = design::linearize(f, none.operating_point);
+        CHECK(at_last.success);
+        CHECK(at_last.drift(0) >= 1.0); // x² + 1
+        CHECK_FALSE(at_last.at_rest());
     }
 
     TEST_CASE("an index past its field or listed twice is refused with bad_weights") {

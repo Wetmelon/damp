@@ -6,6 +6,7 @@
 #include <cmath>
 #include <type_traits>
 
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matlab.hpp"
@@ -154,6 +155,13 @@ static_assert(kExplicit.B(1, 0) == kAtOrigin.B(1, 0) && kExplicit.C(0, 0) == kAt
 // An integer point is a double one, as in a Matrix literal
 static_assert(design::linearize(damped_pendulum, design::OperatingPoint{.x = {0, 0}, .u = {0}}).success);
 
+// The origin is an equilibrium of the pendulum: no drift, and at rest
+static_assert(kAtOrigin.drift(0) == 0.0 && kAtOrigin.drift(1) == 0.0 && kAtOrigin.at_rest());
+
+// With a torque and no angle to balance it, it is not: the linearization succeeds, and keeps ẋ there
+constexpr auto kTorqued = design::linearize(damped_pendulum, angle, design::OperatingPoint{.x = {0.0, 0.0}, .u = {1.5}});
+static_assert(kTorqued.success && kTorqued.drift(0) == 0.0 && kTorqued.drift(1) == 1.5 && !kTorqued.at_rest());
+
 } // namespace
 
 TEST_SUITE("Linearization at an OperatingPoint") {
@@ -219,5 +227,106 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         CHECK(lin.operating_point.x(1) == 0.25f);
         CHECK(lin.operating_point.u(0) == -1.0f);
         CHECK(lin.operating_point.y(0) == 0.5f);
+        CHECK(lin.drift(0) == 0.25f); // θ̇ = ω: the drift converts with the rest
+        CHECK_FALSE(lin.at_rest());
+    }
+
+    TEST_CASE_TEMPLATE("the result keeps the model's ẋ at the point, its drift: 0 at an equilibrium, f(x, u) anywhere else", T, float, double) {
+        const T    g = static_cast<T>(9.81);
+        const auto f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
+        const T    theta = static_cast<T>(0.5);
+        const T    hold = -g * damp::sin(theta); // the torque that balances gravity at θ
+
+        // Held still at θ: at rest, to the rounding of the terms that form θ̈
+        const auto held = design::linearize(f, design::OperatingPoint{.x = {theta, T{0}}, .u = {hold}});
+        REQUIRE(held.success);
+        CHECK(held.drift(0) == T{0});
+        CHECK(damp::abs(held.drift(1)) <= T{4} * damp::eps<T>() * g);
+        CHECK(held.at_rest());
+
+        // The double's torque, rounded to T as a design in another scalar hands it over: still at rest
+        const auto rounded = design::linearize(f, design::OperatingPoint{.x = {theta, T{0}}, .u = {static_cast<T>(-9.81 * std::sin(0.5))}});
+        CHECK(rounded.at_rest());
+
+        // With no torque it falls. The Jacobians are valid there and the linearization succeeds; the drift says it moves
+        const auto falling = design::linearize(f, design::OperatingPoint{.x = {theta, T{0}}});
+        REQUIRE(falling.success);
+        CHECK(damp::test::within_ulps(falling.drift(1), g * damp::sin(theta), T{4}));
+        CHECK_FALSE(falling.at_rest());
+        CHECK(falling.A(1, 0) == doctest::Approx(static_cast<double>(held.A(1, 0))).epsilon(static_cast<double>(damp::cbrt(damp::eps<T>()))));
+
+        // A part in a thousand off the angle that torque holds is not at rest, in float either
+        for (const T off : {static_cast<T>(1e-3), static_cast<T>(-1e-3)}) {
+            const auto near = design::linearize(f, design::OperatingPoint{.x = {theta + off, T{0}}, .u = {hold}});
+            REQUIRE(near.success);
+            CHECK_FALSE(near.at_rest());
+        }
+
+        // Nor is a point the model passes through at a speed, its acceleration 0
+        const T    speed = static_cast<T>(0.25);
+        const auto passing = design::linearize(f, design::OperatingPoint{.x = {theta, speed}, .u = {hold + (static_cast<T>(0.1) * speed)}});
+        REQUIRE(passing.success);
+        CHECK(passing.drift(0) == speed);
+        CHECK_FALSE(passing.at_rest());
+    }
+
+    TEST_CASE_TEMPLATE("a point far from 0 is judged against its own terms: at rest to their rounding, whatever the units", T, float, double) {
+        // ẋ = −k·(x − u): a first-order lag at x = u = 4096·k', where each term of ẋ is 1e6 and their difference rounds at 1e6·ε
+        const T    k = static_cast<T>(250.0);
+        const auto lag = [k](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec{(k * u(0)) - (k * x(0))}; };
+        const T    level = static_cast<T>(4096.0);
+        CHECK(design::linearize(lag, design::OperatingPoint{.x = {level}, .u = {level}}).at_rest());
+        // One step of the scalar away: the terms' rounding, still at rest
+        const T    next = level * (T{1} + damp::eps<T>());
+        const auto ulp_off = design::linearize(lag, design::OperatingPoint{.x = {next}, .u = {level}});
+        CHECK(ulp_off.drift(0) != T{0});
+        CHECK(ulp_off.at_rest());
+        // A part in a thousand away is not
+        CHECK_FALSE(design::linearize(lag, design::OperatingPoint{.x = {level * static_cast<T>(1.001)}, .u = {level}}).at_rest());
+    }
+
+    TEST_CASE("a linearization that did not succeed, or none, is not at rest") {
+        //! A default result holds zeros: a zero drift within a zero bound, which says nothing about a model.
+        CHECK_FALSE(design::LinearizationResult<2, 1, 1>{}.at_rest());
+        CHECK_FALSE(design::LinearizationResult<2, 1, 1, float>{}.at_rest());
+        const auto refused = design::linearize(
+            [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{u(0) - x(0)}; }, design::OperatingPoint{.x = {runtime_nan()}, .u = {0.0}}
+        );
+        CHECK_FALSE(refused.success);
+        CHECK_FALSE(refused.at_rest());
+    }
+
+    TEST_CASE("terms that cancel at the point and depend on neither x nor u are not in the bound: a true equilibrium is refused, and stated instead") {
+        //! ẋ = (c + p) − c − x with c = 1e8 and p = 0.3: in exact arithmetic x = 0.3 is at rest, but
+        //! the model's evaluation rounds c + p at c's resolution (1.5e-8 in double), and the Jacobians
+        //! see only the −x term. The volatiles keep the model's own order of evaluation, which
+        //! fast-math would otherwise regroup (to p − x, or to (c + p) − (c + x)).
+        const double c = 1e8;
+        const double p = 0.3;
+        const auto   f = [c, p](const ColVec<1, double>& x, const ColVec<1, double>& u) {
+            volatile double sum = c + p; // the model's own large intermediate
+            volatile double net = sum - c;
+            return ColVec{net - x(0) + (0.0 * u(0))};
+        };
+        const auto lin = design::linearize(f, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        REQUIRE(lin.success);
+        CHECK(lin.drift(0) != 0.0); // the constants' rounding
+        CHECK(damp::abs(lin.drift(0)) <= 1e-8);
+        CHECK_FALSE(lin.at_rest()); // the bound is 6e-14 of the −x term
+        //! The caller who knows the point is a rest point says so: the StateSpace with the point as an option, unchecked.
+        const auto law = design::state_feedback(lin.to_state_space(), 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        CHECK(law.success);
+        CHECK(design::state_feedback(lin, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}).status == design::DesignStatus::not_at_rest);
+    }
+
+    TEST_CASE("an ẋ that is not finite at the point is refused, where the model's own Jacobian is") {
+        struct Broken {
+            ColVec<1, double>              operator()(const ColVec<1, double>& x, const ColVec<1, double>& u) const { return ColVec{(x(0) * runtime_nan()) + u(0)}; }
+            DynamicsJacobian<1, 1, double> jacobian(const ColVec<1, double>& /*x*/, const ColVec<1, double>& /*u*/) const { return {.A = Matrix{{-1.0}}, .B = Matrix{{1.0}}}; }
+        };
+        const auto lin = design::linearize(Broken{}, design::OperatingPoint{.x = {1.0}, .u = {1.0}});
+        CHECK_FALSE(lin.success);
+        CHECK(lin.status == design::DesignStatus::bad_weights);
+        CHECK_FALSE(lin.at_rest());
     }
 }

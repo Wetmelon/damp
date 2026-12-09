@@ -12,9 +12,15 @@
  *
  * A design on a model has two forms, fn(sys, …, opts...) and fn(plant, Ts, …, opts...), and the
  * plant in either is a PlantModel: a StateSpace, or a model that carries its own operating point
- * (LinearizationResult, and anything else with to_state_space(), operating_point, success and
- * status). Each design reads it through design::detail::plant_of and point_of, so the forms stay
- * two and the branching is here.
+ * (LinearizationResult, and anything else with to_state_space(), operating_point, at_rest(),
+ * success and status). Each design reads it through design::detail::plant_of, point_of and
+ * model_status, so the forms stay two and the branching is here.
+ *
+ * A law or a filter about a point treats it as a rest point: it holds x_op with u_op and predicts
+ * no motion there. A linearization knows whether that is so (its drift, the model's ẋ at the
+ * point), and model_status refuses one that is not at rest, for every design that takes a
+ * PlantModel. A StateSpace with an OperatingPoint option has no model to ask: the caller states
+ * that the StateSpace is the deviation's about that point.
  */
 
 #include "damp/backend.hpp"
@@ -36,13 +42,14 @@ using ::damp::detail::point_finite;     // a point's: every entry finite, a desi
 
 /**
  * @brief A model linearized about a point: its StateSpace from to_state_space(), the point as
- *        operating_point (an OperatingPoint{.x, .u, .y}), and success and status, as
- *        design::linearize's LinearizationResult has them
+ *        operating_point (an OperatingPoint{.x, .u, .y}), whether the model rests there as
+ *        at_rest(), and success and status, as design::linearize's LinearizationResult has them
  */
 template<typename P>
 concept LinearizedModel = requires(const P& p) {
     p.to_state_space();
     p.operating_point;
+    { p.at_rest() } -> damp::convertible_to<bool>;
     p.success;
     p.status;
 } && detail::is_state_space_v<damp::remove_cvref_t<decltype(damp::declval<const P&>().to_state_space())>>;
@@ -114,14 +121,25 @@ inline constexpr size_t plant_outputs = plant_shape<plant_t<P>>::NY;
 template<PlantModel P>
 using plant_scalar_t = typename plant_shape<plant_t<P>>::T;
 
-/** @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace, a failed linearization's status for one that failed. */
+/**
+ * @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace; for
+ *        a linearization its own status where it failed, and not_at_rest where its point is not
+ *        an equilibrium of its model (at_rest(): the model's ẋ there against the rounding of its
+ *        terms)
+ *
+ * Every design that takes a PlantModel calls it, so each refuses a point that is not at rest: its
+ * law or filter would hold x_op with u_op, where the model moves. A StateSpace has no model to
+ * ask, with or without an OperatingPoint option.
+ */
 template<PlantModel P>
 [[nodiscard]] constexpr DesignStatus model_status(const P& plant) {
     if constexpr (detail::is_state_space_v<P>) {
         static_cast<void>(plant);
         return DesignStatus::ok;
+    } else if (!plant.success) {
+        return plant.status;
     } else {
-        return plant.success ? DesignStatus::ok : plant.status;
+        return plant.at_rest() ? DesignStatus::ok : DesignStatus::not_at_rest;
     }
 }
 

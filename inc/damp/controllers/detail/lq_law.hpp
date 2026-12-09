@@ -50,8 +50,12 @@ struct Law<Res, T> : detail::StartUpLaw<Res, typename detail::lq_runtime<detail:
 
 namespace detail {
 
-/** @brief A design's demand limit as constants of the type: what a Law<kRes, T> holds, in no storage. */
-template<const auto& D>
+/**
+ * @brief A design's demand limit @p D as constants of the type: what a Law<kRes, T> holds, in no
+ *        storage. @p Box is the box the tick clamps into: D's own, or about an operating point D's
+ *        less x_op on its state (detail::demand_box_about).
+ */
+template<const auto& D, const auto& Box>
 struct ConstDemand {
     static constexpr bool   constant = true; ///< A constant of the type: set_limits takes only it
     static constexpr size_t state = D.state; ///< The state asked for (none: off)
@@ -61,9 +65,9 @@ struct ConstDemand {
         return D.outer(j);
     }
 
-    static constexpr auto lim = D.lim; ///< The most they may ask
+    static constexpr auto lim = Box; ///< The most they may ask, as the tick clamps into it: a deviation from the operating point about one
 
-    /** @brief The limit as a runtime that holds its matrices holds it: what limits() reports. */
+    /** @brief The limit as a runtime that holds its matrices holds it, absolute: what limits() reports. */
     [[nodiscard]] static constexpr auto terms() {
         return D;
     }
@@ -123,9 +127,23 @@ struct LqMatrices {
             return Matrix<0, 1, T>{};
         }
     }(); ///< The target's offset about the operating point (target_offset): what makes it absolute
+    static constexpr auto kTargetReference = [] {
+        if constexpr (requires { design.target.reference(0); }) {
+            return Matrix<decltype(kTargetR)::cols(), 1, T>(design.target.reference);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< r at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
-    static constexpr bool kInputLimited = bounds_anything(design.limits.input);  ///< The design bounds u: an InputLimits that bounds something
+    static constexpr auto kDemandBox = [] {
+        if constexpr (Design::kPoint) {
+            return demand_box_about(kDemand, design.operating_point.x);
+        } else {
+            return kDemand.lim;
+        }
+    }(); ///< The demand limit's box as the tick clamps into it: its ends, absolute, less the operating point's x on its state about one
+    static constexpr bool kInputLimited = bounds_anything(design.limits.input); ///< The design bounds u: an InputLimits that bounds something
     static constexpr bool kIntegralLimited = [] {
         if constexpr (Design::kIntegral) {
             return bounds_anything(design.limits.integral);
@@ -179,7 +197,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose anchor is absolute)
+    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose target holds it for its anchor: kTargetReference)
 };
 
 /**
@@ -218,13 +236,13 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using TargetOffset = ColVec<N, U>; ///< The target's offset about the point: a member, which set_operating_point moves
     template<size_t N, typename U>
-    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
+    using Demand = damp::conditional_t<Matrices::kDemand.state == detail::DemandTerms<N, U>::none, ConstDemand<Matrices::kDemand, Matrices::kDemandBox>, detail::DemandTerms<N, U>>; ///< The limit on what the outer terms ask of a state: a member where the design gives one, else off as a constant
     template<size_t N, typename U>
     using PointX = ColVec<N, U>; ///< The operating point's x: a member, which set_operating_point moves
     template<size_t N, typename U>
     using PointU = ColVec<N, U>; ///< The operating point's u
     template<size_t N, typename U>
-    using PointR = ColVec<N, U>; ///< The integrators' reference at the point
+    using PointR = ColVec<N, U>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
     template<size_t R, size_t C, typename U>
     using PointMap = Matrix<R, C, U>; ///< The reference's map of y
 };
@@ -258,16 +276,21 @@ struct ConstantGains : LqMatrices<Res, T> {
     using TargetD = ConstantMasked<Matrices::kTargetD>; ///< The target per unit d̂
     template<size_t, size_t, typename>
     using TargetR = ConstantMasked<Matrices::kTargetR>; ///< The target per unit r
+    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, r at the point, constants of the type, an entry at 0 no code. */
+    struct TargetPoint {
+        using Offset = ConstantMasked<Matrices::kTargetOffset>;       ///< The target's offset about the point
+        using Reference = ConstantMasked<Matrices::kTargetReference>; ///< The target's r at the point
+    };
     template<size_t, typename>
-    using TargetOffset = ConstantMasked<Matrices::kTargetOffset>; ///< The target's offset about the point: constants of the type, an entry at 0 no code
+    using TargetOffset = TargetPoint; ///< The target's offset about the point and its r there: constants of the type
     template<size_t, typename>
-    using Demand = ConstDemand<Matrices::kDemand>; ///< The limit on what the outer terms ask of a state
+    using Demand = ConstDemand<Matrices::kDemand, Matrices::kDemandBox>; ///< The limit on what the outer terms ask of a state
     template<size_t, typename>
     using PointX = ConstantMasked<Matrices::kPointX>; ///< The operating point's x: constants of the type, an entry at 0 no code
     template<size_t, typename>
     using PointU = ConstantMasked<Matrices::kPointU>; ///< The operating point's u
     template<size_t, typename>
-    using PointR = ConstantMasked<Matrices::kPointR>; ///< The integrators' reference at the point
+    using PointR = ConstantMasked<Matrices::kPointR>; ///< The reference at the point (point_reference): constants of the type
     template<size_t R, size_t C, typename U>
     using PointMap = Matrix<R, C, U>; ///< Unused: nothing moves the point of a Law<kRes, T>
 };
@@ -280,7 +303,7 @@ struct law_estimators {
 };
 
 /** @brief A design with a filter, any kind, runs its FixedGainObserver on the design's nonzeros: NUK inputs, u and then a measured disturbance's. */
-template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
+template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
 struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::ObserverResult<NXK, NUK, NY, U, NW, NV, ND, Spec, OP>, NZ, NID, NM, NDU, HO, NYP>> {
     using masked = FixedGainObserver<NXK, NUK, NY, T, ND, MaskedObserver<Res, T, NXK - ND>>;     ///< Law<kRes, T>::Tunable's: the nonzeros as members
     using constant = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< Law<kRes, T>'s: the nonzeros as constants of the type

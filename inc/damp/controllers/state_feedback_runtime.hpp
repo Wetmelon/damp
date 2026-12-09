@@ -331,7 +331,7 @@ concept lq_design_not_of = state_feedback_result<R> && (lq_design_of<R>::kind !=
 
 /** @brief The filter of a refused design's law of the shape of LQG or LQGI: a filter on the law's model (LQR and LQI have none). */
 template<typename R, typename D = lq_design_of<R>>
-using refused_lq_filter = FixedGainObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, 0, HeldObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, (D::NYP > 0)>>;
+using refused_lq_filter = FixedGainObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, 0, HeldObserver<D::NXL, D::NU + D::NM, D::NY, typename D::Scalar, about_plant<(D::NYP > 0), D::NX, D::NU, D::NID>>>;
 
 /** @brief The integrators of a refused design's law of the shape of LQI or LQGI: the design's, at least one. */
 template<typename R>

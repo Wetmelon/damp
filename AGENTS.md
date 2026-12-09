@@ -90,6 +90,7 @@ the `LQR` alias of `StateFeedback`. Flags live in `Tuprules.lua`. Format runs vi
 - **Noise:** on a continuous plant `KalmanNoise{.Q, .R}` is a density and a variance, the continuous-discrete Kalman filter: the design integrates `.Q` over the period, and `.R` is each reading's variance, which no design scales by `Ts`.
 - **Ticks:** estimators `predict` / `update`, controllers `control`, and `step` is predict, update, control; a SISO law's `step(r, y)` is its whole tick. An estimator's `predict` and `update` return nothing (`last_status()` says what the update did), and its `step` returns the estimate. `back_calculate(u_sat, u_ff = {})` records the input applied, and `track(u, …)` replaces `step` while another source drives the plant.
 - **Limits:** a law's limits are `Bounds` from its design's options, read with `limits()` and set with `set_limits(lim)`, and the tick returns a command inside them.
+- **Operating point:** a design about a point (a linearization as the plant, or a `design::OperatingPoint` option) gives a runtime whose every argument and accessor is absolute, its limits and `set_operating_point(op)` on the plant's point included; a deviation is internal, under an internal name (`at_command()`), and each difference from the point is formed once, fenced (`detail::formed`).
 - **Errors:** no exceptions and no run-time faults: a refusal is a compile error only under constant evaluation, and at run time a `DesignStatus` or `valid()`, for the application to decide.
 - **Deploy:** a `constexpr` design deploys as `Law<kRes, T>` (constants of the type), `::Tunable` (members) or `::Dense`, and a design made at start-up as `::Dense`.
 
@@ -116,6 +117,34 @@ The narrative behind each line, and the vocabulary types: [docs/architecture.md]
 - A move limit is multiplied by the period where the limit or the period is set, never on a fixed-rate tick.
 - An option a design leaves out costs its `Law` no code and no RAM: `checks/pay_for_use.cpp` fails `make` where it costs code, and the tests, comparing sizes as relations and never byte counts, where it costs RAM (#274).
 - Every product with a matrix of a `constexpr` design's `Law` goes through `detail::sparse_mul`. A new runtime with a matrix gets the three stores through it: dense members, `detail::MaskedOf<kM>`, `detail::ConstantMasked<kM>`.
+
+### Operating points
+
+A runtime about a point works in deviations inside, and the user sees none of them. [docs/architecture.md](docs/architecture.md#operating-point) gives the frames and the reasons; `tests/test_operating_point_design.cpp` (the LQ laws and the filters) and `tests/test_operating_point_qp.cpp` (the MPC, the MHE and the model inverses) check each rule against the hand-offset design, the same design without the point ticked on the deviations.
+
+- A law or an estimator about a point is absolute at every boundary:
+  - in: readings, inputs, references, a planned trajectory, `reset(x0)` and `set_state(x)`;
+  - out: the command, `applied()`, `state()`, `step()`'s return and every estimate;
+  - limits: in the design's options, `limits()` and `set_limits(lim)` alike. One the tick reads as a deviation is shifted where the limit or the point is set (`detail::bounds_less`, `detail::demand_box_about`), never on the tick.
+- `set_operating_point(op)` takes the plant's point, the `design::OperatingPoint` the design took, on every runtime:
+  - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, r in y's units, output limits);
+  - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (`detail::PointPlant`, the last parameter of `design::ObserverResult`), so a point of another size does not compile;
+  - the estimate and the limits stay where they are, and a point with an entry that is not finite is refused (false, nothing changed);
+  - the model inverses have none: `set_gains(res)` installs a redesign's point.
+- The stored deviation has one internal name, `at_command()`, which a law reads in place. No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
+- A difference from the point (y − y_op, u − u_op, r − r_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
+- Nothing is formed absolute and then taken back to a deviation, with or without fast-math:
+  - a target is its move from the point, `SteadyStateTarget::shift` with r − r_op, never `target_r·r + offset` less the point;
+  - a disturbance model's anchor is that move, which the filter holds as it is (`SteadyStateTarget::anchor`, `FixedGainObserver::anchor_from_point`);
+  - a map that would multiply a value of the point's size runs on the difference: a model inverse's B⁺(A − I) on x* − x_op, its X_h and U_h on y* − y_op.
+- A law or a filter about a point holds it as a rest point, so a design on a linearization refuses a point that is not one (`DesignStatus::not_at_rest`):
+  - `design::linearize` succeeds at any point and keeps the model's ẋ there, `LinearizationResult::drift`;
+  - `model_status` (`design/plant_model.hpp`) checks it for every design on a `PlantModel`, against a tolerance relative to ẋ's terms (`LinearizationResult::at_rest`, twice `design::trim`'s certificate);
+  - a `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that it is the deviation's model about that point.
+- A design without a point pays nothing: the type it had, no storage, the same tick.
+- A new law or estimator that takes a point gets a float test at a far point (`kFar`, x_op = 4096) against the hand-offset design, to a few ulps:
+  - every reading, input and reference goes through `handed_over()` (a volatile), as a sensor's would. A test that forms y_op + δy where the compiler sees it lets fast-math cancel the point for free, and hides the bug or invents one in the hand design;
+  - the runner builds it at `-O3 -ffast-math`. Check it at `-O2` and at `-O3 -ffast-math -march=x86-64-v3` too.
 
 ### Naming
 
