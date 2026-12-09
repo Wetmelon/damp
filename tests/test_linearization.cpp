@@ -6,6 +6,7 @@
 #include <cmath>
 #include <type_traits>
 
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/matlab.hpp"
@@ -232,7 +233,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
 
     TEST_CASE_TEMPLATE("the result keeps the model's ẋ at the point, its drift: 0 at an equilibrium, f(x, u) anywhere else", T, float, double) {
         const T    g = static_cast<T>(9.81);
-        const auto f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec<2, T>{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
+        const auto f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
         const T    theta = static_cast<T>(0.5);
         const T    hold = -g * damp::sin(theta); // the torque that balances gravity at θ
 
@@ -272,7 +273,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
     TEST_CASE_TEMPLATE("a point far from 0 is judged against its own terms: at rest to their rounding, whatever the units", T, float, double) {
         // ẋ = −k·(x − u): a first-order lag at x = u = 4096·k', where each term of ẋ is 1e6 and their difference rounds at 1e6·ε
         const T    k = static_cast<T>(250.0);
-        const auto lag = [k](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec<1, T>{(k * u(0)) - (k * x(0))}; };
+        const auto lag = [k](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec{(k * u(0)) - (k * x(0))}; };
         const T    level = static_cast<T>(4096.0);
         CHECK(design::linearize(lag, design::OperatingPoint{.x = {level}, .u = {level}}).at_rest());
         // One step of the scalar away: the terms' rounding, still at rest
@@ -282,6 +283,40 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         CHECK(ulp_off.at_rest());
         // A part in a thousand away is not
         CHECK_FALSE(design::linearize(lag, design::OperatingPoint{.x = {level * static_cast<T>(1.001)}, .u = {level}}).at_rest());
+    }
+
+    TEST_CASE("a linearization that did not succeed, or none, is not at rest") {
+        //! A default result holds zeros: a zero drift within a zero bound, which says nothing about a model.
+        CHECK_FALSE(design::LinearizationResult<2, 1, 1>{}.at_rest());
+        CHECK_FALSE(design::LinearizationResult<2, 1, 1, float>{}.at_rest());
+        const auto refused = design::linearize(
+            [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{u(0) - x(0)}; }, design::OperatingPoint{.x = {runtime_nan()}, .u = {0.0}}
+        );
+        CHECK_FALSE(refused.success);
+        CHECK_FALSE(refused.at_rest());
+    }
+
+    TEST_CASE("terms that cancel at the point and depend on neither x nor u are not in the bound: a true equilibrium is refused, and stated instead") {
+        //! ẋ = (c + p) − c − x with c = 1e8 and p = 0.3: in exact arithmetic x = 0.3 is at rest, but
+        //! the model's evaluation rounds c + p at c's resolution (1.5e-8 in double), and the Jacobians
+        //! see only the −x term. The volatiles keep the model's own order of evaluation, which
+        //! fast-math would otherwise regroup (to p − x, or to (c + p) − (c + x)).
+        const double c = 1e8;
+        const double p = 0.3;
+        const auto   f = [c, p](const ColVec<1, double>& x, const ColVec<1, double>& u) {
+            volatile double sum = c + p; // the model's own large intermediate
+            volatile double net = sum - c;
+            return ColVec{net - x(0) + (0.0 * u(0))};
+        };
+        const auto lin = design::linearize(f, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        REQUIRE(lin.success);
+        CHECK(lin.drift(0) != 0.0); // the constants' rounding
+        CHECK(damp::abs(lin.drift(0)) <= 1e-8);
+        CHECK_FALSE(lin.at_rest()); // the bound is 6e-14 of the −x term
+        //! The caller who knows the point is a rest point says so: the StateSpace with the point as an option, unchecked.
+        const auto law = design::state_feedback(lin.to_state_space(), 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        CHECK(law.success);
+        CHECK(design::state_feedback(lin, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}).status == design::DesignStatus::not_at_rest);
     }
 
     TEST_CASE("an ẋ that is not finite at the point is refused, where the model's own Jacobian is") {

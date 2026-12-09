@@ -793,7 +793,7 @@ struct SteadyStateTarget {
     using OffsetColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
     using ReferenceColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of r at the point
     using Offset = detail::maybe<OP, OffsetColumn, detail::OffSlot::target_offset>;
-    static constexpr bool kReference = OP && NZ > 0 && ND > 0; ///< The target holds r at the point: about one, with a reference and a disturbance to anchor a filter under
+    static constexpr bool kReference = OP && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, detail::Off<detail::OffSlot::target_reference>>; ///< The target holds r at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
     using Reference = detail::maybe<kReference, ReferenceColumn, detail::OffSlot::target_reference>;
 
     [[no_unique_address]] TargetD   target_d{};  ///< [x_t; u_t] per unit d̂
@@ -920,7 +920,7 @@ struct SteadyStateTarget {
      */
     template<typename Estimator>
         requires(ND > 0)
-    constexpr TargetPoint<NX, NU, T> anchor_shift(
+    [[nodiscard]] constexpr TargetPoint<NX, NU, T> anchor_shift(
         Estimator&           estimator,
         const ColVec<NZ, T>& r_move,
         const ColVec<NX, T>& x_ref = ColVec<NX, T>{},
@@ -936,7 +936,7 @@ struct SteadyStateTarget {
     /** @brief anchor_shift(estimator, r_move, x_ref, u_ref) under the measured disturbance @p d too, as anchor()'s form with d: the estimator's anchor input is [u_a − u_op; d]. */
     template<typename Estimator, size_t NM>
         requires(NM > 0 && NM < ND)
-    constexpr TargetPoint<NX, NU, T> anchor_shift(Estimator& estimator, const ColVec<NZ, T>& r_move, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
+    [[nodiscard]] constexpr TargetPoint<NX, NU, T> anchor_shift(Estimator& estimator, const ColVec<NZ, T>& r_move, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
         TargetPoint<NX, NU, T> p = shift(r_move, detail::stacked(estimator.disturbance_estimate(), d));
         p.x += x_ref;
         p.u += u_ref;

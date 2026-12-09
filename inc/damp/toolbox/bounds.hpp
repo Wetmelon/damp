@@ -478,7 +478,7 @@ template<size_t N, typename T, size_t NX>
     if (demand.state >= NX) {
         return demand.lim; // off
     }
-    return bounds_less(demand.lim, ColVec<1, T>{x_op(demand.state)});
+    return bounds_less(demand.lim, ColVec{x_op(demand.state)});
 }
 
 } // namespace detail
