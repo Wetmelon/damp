@@ -220,35 +220,38 @@
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
-        const group = (title, hint, buttons, cls, link = "") =>
-            `<div class="g"><h3>${esc(title)}${hint ? ` <i>${esc(hint)}</i>` : ""}${link}</h3><div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div></div>`;
+        // A row: its name and hint in the first column, its choices in the second, so every row's buttons start in one column.
+        const row = (title, hint, body) => `<div class="lab">${esc(title)}${hint ? `<i>${esc(hint)}</i>` : ""}</div><div class="opts">${body}</div>`;
+        const set = (title, cls, buttons) => `<div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div>`;
 
         const render = () => {
             const f = D.forms[st.form], off = !f.pack;
+            const typeRow = k => !off && chosen(k) && D.kinds[k].types.length > 1
+                ? row(`${D.kinds[k].label} type`, "pick one", set(D.kinds[k].label, "seg", D.kinds[k].types.map((t, i) => btn({ act: "type", k, v: i }, t.name, t.title, (st.type[k] || 0) === i, false))))
+                : "";
             let h = "";
             if (D.forms.length > 1) {
-                h += group("Form", "pick one", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false)), "seg");
+                h += row("Form", "pick one", set("Form", "seg", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false))));
             }
-            if (D.spec) { // the picked spec's page, its fields and what they mean, linked in the spec's heading
+            if (D.spec) { // the picked spec's page, its fields and what they mean, linked after its buttons
                 const t = D.spec.types[st.spec];
-                const link = t.href ? ` <a class="speclink" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
+                const link = t.href ? `<a class="speclink" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
                 if (D.spec.types.length > 1) {
-                    h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg", link);
+                    h += row(D.spec.name, "pick one", set(D.spec.name, "seg", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false))) + link);
                 } else if (link) {
-                    h += `<p class="spec">${link}</p>`;
+                    h += row(D.spec.name, "", link);
                 }
             }
-            D.groups.forEach((g, gi) => {
-                const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
-                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));
-                h += group("At most one of", "", bs, "seg");
-            });
-            if (D.chips.length) {
-                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k))), "chips");
-            }
-            for (const k of D.order) {
-                if (!off && chosen(k) && D.kinds[k].types.length > 1) {
-                    h += group(D.kinds[k].label, "which type", D.kinds[k].types.map((t, i) => btn({ act: "type", k, v: i }, t.name, t.title, (st.type[k] || 0) === i, false)), "seg");
+            for (const r of D.rows) { // a group that excludes its kinds in its first kind's row, then the row's other options
+                D.groups.forEach((g, gi) => {
+                    if (!g.length || D.kinds[g[0]].row !== r) return;
+                    const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
+                    for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));
+                    h += row(r, "one of", set(r, "seg", bs)) + g.map(typeRow).join("");
+                });
+                const cs = D.chips.filter(k => D.kinds[k].row === r);
+                if (cs.length) {
+                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k))))) + cs.map(typeRow).join("");
                 }
             }
             ctl.innerHTML = h;

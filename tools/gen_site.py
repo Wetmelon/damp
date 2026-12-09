@@ -68,6 +68,18 @@ FAMILIES = {
 }
 PAGED = sorted(DESIGNS + list(FAMILIES))
 
+# The call builder's rows, in order: each kind of option in one, a group of kinds that exclude each other in its
+# first kind's. A kind not listed goes in More.
+BUILDER_ROWS: dict[str, list[str]] = {
+    "Tracking": ["IntegralAction", "TrackedOutputs"],
+    "Disturbance": ["Disturbance", "MeasuredDisturbance"],
+    "Filter": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
+    "Limits": ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
+    "Plant": ["InputDelay", "OutputDelay", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative"],
+    "More": [],
+}
+BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}
+
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
 SKIP_DIRS = {"simulation"}
@@ -962,6 +974,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "label": recs[0].findtext("name") if len(recs) == 1 else k,
             "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else meanings.get(k, "").capitalize(),
             "types": [{"name": r.findtext("name"), "call": option_call(r, c), "href": c.pages.get(r.findtext("id") or "", ""), "title": plain_text(brief(r, c))} for r in recs],
+            "row": BUILDER_ROW.get(k, "More"),
         }
     spec = spec_slot(d, labels)
     forms = []
@@ -987,6 +1000,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
         "chips": [k for k in kinds if k not in grouped],
         "order": list(kinds),
         "kinds": kinds,
+        "rows": list(BUILDER_ROWS),
         "sampledOnly": [k for k in kinds if kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
 
