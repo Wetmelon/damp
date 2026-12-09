@@ -35,6 +35,7 @@ Every estimator's `predict` and `update` return nothing, and `last_status()` say
 | `SinglePhasePLL`, `ThreePhasePLL` and `DsogiPll`'s `step(...)`, `SogiFll::step(in)` and `StateVariableFilter::step(u)`, returning nothing | the same, returning θ̂ [rad], ω̂ [rad/s] and the filtered signals |
 | `ParameterDriftMonitor<T> m{fast_alpha, slow_alpha, threshold}`, weights per sample | `ParameterDriftMonitor m{design::parameter_drift_monitor({.fast_time = τ_f, .slow_time = τ_s, .threshold = 3.0}, kTs)}`, time constants in seconds; a weight α is the time constant −Ts / ln(1 − α) |
 | `bool drifted = m.update(r);` | `m.update(r); bool drifted = m.drift_detected();` |
+| `ParameterDriftMonitor<T> m;`, a monitor on the default weights | not `valid()`, and refuses every update, until it is assigned a design: `m = ParameterDriftMonitor{design::parameter_drift_monitor(spec, kTs)}` |
 
 ## Every filter keeps its innovation
 
@@ -55,6 +56,7 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one in
 | `ColVec<1, float> u = law.step(r, x);`, `auto u = …; u(0)` | `float u = law.step(r, x);`, `auto u = …;` a `float` (a `ColVec<1, float>` still takes it) |
 | `law.step(r, y).as<double>()` in a simulation | `static_cast<double>(law.step(r, y))` |
 | `law.applied()(0)`, an MPC's `law.input_target()(0)` | `law.applied()`, `law.input_target()` |
+| `const ColVec<1, T>& u = law.applied();`, a reference kept across ticks | `T u = law.applied();` each tick: with one input it is a value, and a reference to it is a copy that no longer follows the law |
 | `ff.control(x_ref, x_ref_next)(0)` on a `StateFeedforward` | `ff.control(x_ref, x_ref_next)` |
 
 ## An LQG or an MPC with a disturbance model
@@ -107,9 +109,9 @@ The names from before 0.4's runtime contract are gone, with no aliases ([#259](h
 | --- | --- |
 | `law.getK()` (LQR, LQI, LQG, LQGI) | `law.gains()` |
 | `observer.gain()`, `observer.set_gain(M)` (`FixedGainObserver`, an LQG's `law.estimator`) | `observer.gains()`, `observer.set_gains(M)` |
-| `mhe.set_initial_state(x0)`, `mhe.set_initial_state(x0, P0)` | `mhe.reset(x0)`, `mhe.reset(x0, P0)`: the same, the window kept; `reset()` still forgets it |
+| `mhe.set_initial_state(x0)`, `mhe.set_initial_state(x0, P0)` | `mhe.reset(x0)`, `mhe.reset(x0, P0)`: a restart at x0, the window forgotten as `reset()` forgets it. Before the first step it is the same call; mid-run, 0.4 kept the window |
 | `foc.current_controller(Idq_ref, Idq, ω_e, Ts, Vmax)` | `foc.step(Idq_ref, Idq, ω_e, Ts, Vmax)` |
 | `foc.dctrl`, `foc.qctrl` (read) | `foc.d_axis()`, `foc.q_axis()`, each a `const PIController&` |
 | `foc.dctrl.set_limits(d); foc.qctrl.set_limits(q);` | `foc.set_limits(d, q)`, both or neither |
 | `foc.plant_inversion_ff = true;` | `foc.set_plant_inversion(true);` |
-| `foc.Ldq`, `foc.R`, `foc.lambda` | given to the constructor, private |
+| `foc.Ldq = Ldq; foc.R = R; foc.lambda = lambda;` | given to the constructor, and `foc.set_model(Ldq, R, lambda)` for a re-identified model |

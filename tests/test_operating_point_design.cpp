@@ -86,6 +86,25 @@ constexpr auto                        kLqrPush = design::state_feedback(kCart, k
 constexpr auto                        kLqrPushHand = design::state_feedback(kCart, kTs, kWeights, kPush, design::InputLimits{.lower = {kLow - 2.0}, .upper = {kHigh - 2.0}});
 static_assert(kKfAbout.success && kKfPlain.success && kTgAbout.success && kTgPlain.success && kKfP.success && kKf.success && kLqgReg.success && kLqgRegHand.success && kLqrPush.success && kLqrPushHand.success);
 
+// A point far from 0 against the loop's resolution in float: x_op = 4096, where a float resolves 4.9e-4.
+constexpr design::OperatingPoint kFar{.x = {4096.0, 0.0}, .u = {2.0}, .y = {4096.0}};
+constexpr auto                   kLqgFar = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}}, kFar);
+constexpr auto                   kLqgFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::TrackedOutputs{{0}});
+constexpr auto                   kLqgRegFar = design::state_feedback(kCart, kTs, kWeights, kNoise, kFar);
+constexpr auto                   kLqgRegFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise);
+constexpr auto                   kLqgDistFar = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2}, kFar);
+constexpr auto                   kLqgDistFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1e-2});
+constexpr auto                   kLqgiFar = design::state_feedback(kCart, kTs, kWeights, kNoise, design::IntegralAction{.Q = 20.0}, kFar);
+constexpr auto                   kLqgiFarHand = design::state_feedback(kCart, kTs, kWeights, kNoise, design::IntegralAction{.Q = 20.0});
+static_assert(kLqgFar.success && kLqgFarHand.success && kLqgRegFar.success && kLqgRegFarHand.success && kLqgDistFar.success && kLqgDistFarHand.success && kLqgiFar.success && kLqgiFarHand.success);
+
+// A sampled cart whose reading takes half the input (D ≠ 0), at rest at its point: y_op = C·x_op + D·u_op.
+constexpr StateSpace             kFed{.A = Matrix{{1.0, kTs}, {0.0, 1.0}}, .B = Matrix{{0.0}, {kTs}}, .C = Matrix{{1.0, 0.0}}, .D = Matrix{{0.5}}, .Ts = kTs};
+constexpr design::OperatingPoint kFedPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {1.5}};
+constexpr auto                   kLqiFed = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kFedPoint);
+constexpr auto                   kLqgiFed = design::state_feedback(kFed, kWeights, design::IntegralAction{.Q = 20.0}, kNoise, kFedPoint);
+static_assert(kLqiFed.success && kLqgiFed.success);
+
 // The model the loops below run on, in deviations from the point.
 constexpr auto kModel = *discretize(kCart, kTs);
 
@@ -173,6 +192,48 @@ void check_trajectory(Law& law, Hand& hand) {
         const ColVec<1, T> u_hand = hand.step(ColVec<2, T>(x_ref - p.x), ColVec<1, T>(u_ref - p.u), dy) + p.u(0);
         CHECK(within_ulps(u(0), u_hand(0), T{64}, damp::abs(p.u(0))));
         dx = next(dx, u, p);
+    }
+}
+
+/** @brief @p v as a sensor or a setpoint hands it over: read back from memory the compiler cannot see through, so no arithmetic of the test's folds into the law's. */
+inline float handed_over(float v) {
+    volatile float held = v;
+    return held;
+}
+
+/**
+ * @brief A law on a filter about the far point against the hand-offset one, both given the same
+ *        float reading: @p tick ticks the law about the point on the absolute reading, @p hand_tick
+ *        the hand law on its deviation, which y − y_op gives exactly.
+ *
+ * The reading is handed over as a sensor's is: a test that forms y_op + δy where the compiler sees
+ * it gives fast-math the δy back for free, and shows a precision no firmware gets.
+ */
+template<typename Law, typename Hand, typename Tick, typename HandTick>
+void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick) {
+    const float      y_op = static_cast<float>(kFar.y(0));
+    const float      u_op = static_cast<float>(kFar.u(0));
+    ColVec<2, float> dx{-0.3f, 0.0f};
+    for (int k = 0; k < 300; ++k) {
+        const float y = handed_over((kModel.C.as<float>() * dx)(0) + y_op); // the reading, as the sensor rounds it
+        const float u = tick(law, y, k);
+        const float u_hand = hand_tick(hand, handed_over(y - y_op), k) + u_op;
+        CHECK(within_ulps(u, u_hand, 64.0f, u_op)); // 1e5 ulps off where the estimate went to absolute units and back, or fast-math regrouped y − y_op with C·x̂
+        dx = ColVec<2, float>((kModel.A.as<float>() * dx) + (kModel.B.as<float>() * ColVec<1, float>{u - u_op}));
+    }
+}
+
+/** @brief An LQI or LQGI about kFedPoint, at rest there with r = y_op: nothing moves, from the first tick and after reset(). */
+template<typename T, typename Law, typename Reading>
+void check_at_rest(Law& law, const Reading& reading) {
+    const T u_op = static_cast<T>(kFedPoint.u(0));
+    const T r = static_cast<T>(kFedPoint.y(0));
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int k = 0; k < 4; ++k) {
+            CHECK(within_ulps(law.step(r, reading), u_op, T{8}, u_op));
+            CHECK(damp::abs(law.integral.xi(0)) <= T{8} * eps<T>()); // the first predict integrated −Ts·Ci·D·u_op
+        }
+        law.reset();
     }
 }
 
@@ -675,6 +736,78 @@ TEST_SUITE("Operating point designs") {
                 CHECK(within_ulps(moved.step(ColVec{0.3}, x), there.step(ColVec{0.3}, x), 16.0, 1.0));
             }
         }
+    }
+
+    TEST_CASE("A law about a point starts at the point: its command before any update is u_op, and again after reset() with delay states") {
+        Law<kLqr, float> law;
+        CHECK(within_ulps(law.control(), 2.0f, 4.0f, 2.0f)); // the measured state held was 0, absolute: K·x_op off
+        Law<kLqr, double>::Dense dense{kLqr};
+        CHECK(within_ulps(dense.control(), 2.0, 4.0, 2.0));
+        Law<kLqrDelay, double>::Tunable delayed;
+        CHECK(within_ulps(delayed.control(), 2.0, 4.0, 2.0));
+        delayed.update(ColVec{0.6, 0.0});
+        delayed.reset(); // with delay states reset() forgets the measured state too: to the point, as the hand law's to 0
+        CHECK(within_ulps(delayed.control(), 2.0, 4.0, 2.0));
+    }
+
+    TEST_CASE_TEMPLATE("An LQI or LQGI whose integrated output reads the input holds still at its point: the Law and ::Dense", T, float, double) {
+        const ColVec<2, T> x = kFedPoint.x.as<T>();
+        const ColVec<1, T> y = kFedPoint.y.as<T>();
+        Law<kLqiFed, T>    lqi;
+        check_at_rest<T>(lqi, x);
+        typename Law<kLqiFed, T>::Dense lqi_dense{kLqiFed.as<T>()};
+        check_at_rest<T>(lqi_dense, x);
+        Law<kLqgiFed, T> lqgi;
+        check_at_rest<T>(lqgi, y);
+        typename Law<kLqgiFed, T>::Dense lqgi_dense{kLqgiFed.as<T>()};
+        check_at_rest<T>(lqgi_dense, y);
+    }
+
+    TEST_CASE("A filter's estimate stays a deviation at a point far from 0, under fast-math too: every law on a filter in float") {
+        const auto tracked = [](auto& l, float y, int) { return l.step(handed_over(4096.5f), ColVec{y}); };
+        const auto tracked_hand = [](auto& l, float dy, int) { return l.step(handed_over(0.5f), ColVec{dy}); };
+        const auto regulated = [](auto& l, float y, int) { return l.step(ColVec{y}); };
+        {
+            Law<kLqgRegFar, float>::Dense     law{kLqgRegFar.as<float>()};
+            Law<kLqgRegFarHand, float>::Dense hand{kLqgRegFarHand.as<float>()};
+            check_far(law, hand, regulated, regulated);
+        }
+        {
+            Law<kLqgDistFar, float>     law;
+            Law<kLqgDistFarHand, float> hand;
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        {
+            Law<kLqgDistFar, float>::Dense     law{kLqgDistFar.as<float>()};
+            Law<kLqgDistFarHand, float>::Dense hand{kLqgDistFarHand.as<float>()};
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        {
+            Law<kLqgiFar, float>::Dense     law{kLqgiFar.as<float>()};
+            Law<kLqgiFarHand, float>::Dense hand{kLqgiFarHand.as<float>()};
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        {
+            Law<kLqgFar, float>     law;
+            Law<kLqgFarHand, float> hand;
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        {
+            Law<kLqgFar, float>::Tunable     law;
+            Law<kLqgFarHand, float>::Tunable hand;
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        {
+            Law<kLqgFar, float>::Dense     law{kLqgFar.as<float>()};
+            Law<kLqgFarHand, float>::Dense hand{kLqgFarHand.as<float>()};
+            check_far(law, hand, tracked, tracked_hand);
+        }
+        Law<kLqgRegFar, float>     law;
+        Law<kLqgRegFarHand, float> hand;
+        check_far(
+            law, hand, [](auto& l, float y, int k) { return l.step(ColVec{handed_over(4096.0f + (0.25f * static_cast<float>(k % 3))), 0.25f}, ColVec{2.125f}, ColVec{y}); },
+            [](auto& l, float dy, int k) { return l.step(ColVec{handed_over(0.25f * static_cast<float>(k % 3)), 0.25f}, ColVec{0.125f}, ColVec{dy}); }
+        );
     }
 
     TEST_CASE("A design without a point pays nothing for it: no storage, and the type it was") {

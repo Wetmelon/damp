@@ -323,8 +323,8 @@ public:
         requires(ND > 0)
     {
         if constexpr (Store::point) {
-            move_anchor(detail::minus_column(x_t, point_.x)); // the deviation by the anchor's change, in one pass
-            anchor_.u = detail::minus_column(u_t, point_.u);
+            move_anchor(detail::formed(detail::minus_column(x_t, point_.x))); // the deviation by the anchor's change, in one pass
+            anchor_.u = detail::formed(detail::minus_column(u_t, point_.u));
         } else {
             move_anchor(x_t); // the deviation by the anchor's change, in one pass
             anchor_.u = u_t;
@@ -687,9 +687,9 @@ private:
     /** @brief An input in the observer's units: a deviation from the operating point's u, and from u_a when ND > 0. */
     [[nodiscard]] constexpr ColVec<NU, T> deviation(const ColVec<NU, T>& u) const {
         if constexpr (Store::point && ND > 0) {
-            return ColVec<NU, T>(detail::minus_column(u, point_.u) - anchor_.u);
+            return ColVec<NU, T>(detail::formed(detail::minus_column(u, point_.u)) - anchor_.u);
         } else if constexpr (Store::point) {
-            return detail::minus_column(u, point_.u);
+            return detail::formed(detail::minus_column(u, point_.u)); // u − u_op first, as the reading's
         } else if constexpr (ND > 0) {
             return ColVec<NU, T>(u - anchor_.u);
         } else {
@@ -721,7 +721,7 @@ private:
     [[nodiscard]] constexpr ColVec<NY, T> innovation_at(const ColVec<NX, T>& xhat, const ColVec<NY, T>& y, const ColVec<NU, T>& u) const {
         ColVec<NY, T> innovation = y;
         if constexpr (Store::point) {
-            innovation = detail::minus_column(innovation, point_.y); // the reading's deviation from the point, first: the two large terms
+            innovation = detail::formed(detail::minus_column(innovation, point_.y)); // the reading's deviation from the point, first: the two large terms, which fast-math would regroup with C·x̂
         }
         if constexpr (ND > 0) {
             innovation -= detail::store_times(sys_.C, AnchorPoint{&anchor_});

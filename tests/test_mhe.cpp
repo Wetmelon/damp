@@ -985,14 +985,38 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     //! The restart: the last estimate is the guess, unsure by 0.3 (P₀ = 0.1).
     const T last = a.state()(0);
     level = 0.25;
-    a.reset();
-    a.reset(ColVec<1, T>{last});
-    b.reset();
+    a.reset(ColVec<1, T>{last}); // a restart: the window of the readings at 0.6 is forgotten
     REQUIRE(b.reset(ColVec<1, T>{last}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
     double restart_a = 0.0;
     double restart_b = 0.0;
     run(30, restart_a, restart_b);
     CHECK(restart_b < 0.25 * restart_a); // 0.018 against 0.15
+}
+
+TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as reset() then reset(x0)", T, double, float) {
+    //! A full window of readings at 0.6, then a restart at 0.25 with readings there: the old
+    //! readings would hold the estimate near 0.43 for a window's length.
+    for (const bool recursive : {false, true}) {
+        CAPTURE(recursive);
+        const design::KalmanNoise<1, 1> trusted{.Q = 1e-6, .R = 2.5e-3};
+        MHE                             a{recursive ? design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>() : design::mhe<8>(kTank, trusted).template as<T>()};
+        MHE                             b = a;
+        for (size_t k = 0; k < 40; ++k) {
+            a.step(ColVec<1, T>{static_cast<T>(0.6)}, ColVec<1, T>{static_cast<T>(0.6)});
+            b.step(ColVec<1, T>{static_cast<T>(0.6)}, ColVec<1, T>{static_cast<T>(0.6)});
+        }
+        const ColVec<1, T> there{static_cast<T>(0.25)};
+        a.reset(there);
+        b.reset();
+        b.reset(there);
+        CHECK(a.state()(0) == there(0));
+        for (size_t k = 0; k < 12; ++k) {
+            const T xa = a.step(there, there)(0);
+            const T xb = b.step(there, there)(0);
+            CHECK(xa == xb);
+            CHECK(damp::abs(xa - there(0)) < static_cast<T>(1e-3));
+        }
+    }
 }
 
 TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not finite, and the estimator recovers once it leaves the window", T, double, float) {

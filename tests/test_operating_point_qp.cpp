@@ -67,6 +67,13 @@ constexpr auto                     kOffsetFreeHand = design::mpc<12, 4>(kCart, k
 constexpr auto                     kOffsetFreeMoved = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kLoad, kInput, kOutput, kMoved);
 static_assert(kOffsetFree.success && kOffsetFreeHand.success && kOffsetFreeMoved.success);
 
+// A filter and no disturbance model: the regulator, and with a target.
+constexpr auto kFiltered = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInput, kPoint);
+constexpr auto kFilteredHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, kInputHand);
+constexpr auto kFilteredTracked = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInput, kPoint);
+constexpr auto kFilteredTrackedHand = design::mpc<12, 4>(kCart, kTs, kCost, kNoise, design::TrackedOutputs{}, kInputHand);
+static_assert(kFiltered.success && kFilteredHand.success && kFilteredTracked.success && kFilteredTrackedHand.success);
+
 constexpr auto kRegulator = design::mpc<12, 4>(kCart, kTs, kCost, kInput, kPoint);
 constexpr auto kRegulatorHand = design::mpc<12, 4>(kCart, kTs, kCost, kInputHand);
 constexpr auto kDelayed = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, design::InputDelay<2>{0.08}, kPoint);
@@ -240,6 +247,43 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             Law<kOffsetFreeHand, float>::Dense hand{kOffsetFreeHand.as<float>()};
             check_offset_free<float>(law, hand);
         }
+    }
+
+    TEST_CASE_TEMPLATE("An MPC on a filter with no disturbance model about a point: the estimate read absolute, with a target or without", T, float, double) {
+        const Point<T> p{kPoint};
+        {
+            Law<kFiltered, T>     law;
+            Law<kFilteredHand, T> hand;
+            ColVec<2, T>          dx{static_cast<T>(0.1), T{0}};
+            for (int k = 0; k < 60; ++k) {
+                const ColVec<1, T> dy = kModel.C.as<T>() * dx;
+                const T            u = law.step(ColVec<1, T>(dy + p.y));
+                CHECK(within_ulps(u, hand.step(dy) + p.u(0), T{512}, static_cast<T>(kHigh))); // the estimate's deviation read as absolute: x_op off twice
+                dx = next(dx, u, p);
+            }
+        }
+        typename Law<kFilteredTracked, T>::Dense     law{kFilteredTracked.as<T>()};
+        typename Law<kFilteredTrackedHand, T>::Dense hand{kFilteredTrackedHand.as<T>()};
+        ColVec<2, T>                                 dx{static_cast<T>(-0.2), T{0}};
+        for (int k = 0; k < 60; ++k) {
+            const ColVec<1, T> dy = kModel.C.as<T>() * dx;
+            const T            u = law.step(static_cast<T>(1.1), ColVec<1, T>(dy + p.y));
+            CHECK(within_ulps(u, hand.step(static_cast<T>(1.1) - p.y(0), dy) + p.u(0), T{512}, static_cast<T>(kHigh)));
+            dx = next(dx, u, p);
+        }
+    }
+
+    TEST_CASE("reset() about a point keeps the measured state, as without one: the held input returns to u_op") {
+        Law<kRegulator, double>     law;
+        Law<kRegulatorHand, double> hand;
+        const Point<double>         p{kPoint};
+        const ColVec<2>             dx{0.2, 0.0};
+        law.update(ColVec<2>(dx + p.x));
+        hand.update(dx);
+        law.reset();
+        hand.reset();
+        CHECK(within_ulps(law.control(), hand.control() + p.u(0), 512.0, kHigh)); // reset() put x_op in the state's place
+        CHECK(law.applied() != doctest::Approx(p.u(0)));                          // a command off u_op: the state was kept
     }
 
     TEST_CASE("A regulator about a point takes the planned trajectory absolute, and holds the point without one") {

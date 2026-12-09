@@ -1233,8 +1233,22 @@ public:
         }
     }
 
-    /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step; the window stays, reset() forgets it): the input delay states are the inputs applied before it. Absolute about an operating point. */
+    /**
+     * @brief Restart at @p x0, on the design's model: reset(), then the arrival-state prior and the
+     *        estimate seeded with it, the input delay states the inputs applied before it. Absolute
+     *        about an operating point.
+     *
+     * The window is forgotten, as every estimator's reset(x0) forgets what it held: readings taken
+     * before a restart say nothing about a state set by hand.
+     */
     constexpr void reset(const ColVec<NXE, T>& x0) {
+        reset();
+        seed(x0);
+    }
+
+private:
+    /** @brief The arrival-state prior and the estimate at @p x0 (absolute about an operating point); the window and the arrival's weight stay. */
+    constexpr void seed(const ColVec<NXE, T>& x0) {
         const ColVec<NXE, T> dx = deviation(x0);
         x_bar = window_part(dx);
         c_last_ = x_bar;
@@ -1244,10 +1258,26 @@ public:
         x_hat_ = x0;
     }
 
+    /** @brief Forget the window, the estimate, the held input and the statuses: reset() without the arrival's weight. */
+    constexpr void forget_window() {
+        primed = false;
+        z = ColVec<NV, T>{};
+        x_bar = ColVec<NXW, T>{};
+        c_last_ = ColVec<NXW, T>{};
+        v_ = ColVec<NXD, T>{};
+        u_held_ = ColVec<NUT, T>{};
+        x_hat_ = absolute(ColVec<NXE, T>{}); // the point, about one
+        last_status_ = design::QPStatus::Success;
+        last_iterations_ = 0;
+        last_slack_ = T{0};
+        arrival_status_ = UpdateStatus::ok;
+    }
+
+public:
     /**
-     * @brief Seed the arrival prior with its covariance @p P0 as well, on the design's model: the
-     *        weight of a RecursiveArrival, from which it propagates (call before the first step, or
-     *        after an event that moved the state by an amount @p P0 describes)
+     * @brief Restart at @p x0 with the arrival prior's covariance @p P0 as well, on the design's
+     *        model: the weight of a RecursiveArrival, from which it propagates (call before the
+     *        first step, or after an event that moved the state by an amount @p P0 describes)
      *
      * P₀'s block on the window's states is taken as the design takes its noise, P₀ + δ I with
      * δ = √ε·max diag(P₀), and factored; the input delay states the runtime holds are the inputs
@@ -1271,8 +1301,9 @@ public:
         if (!S || !weigh_arrival(*S)) {
             return false;
         }
+        forget_window(); // the arrival's weight is P0's now, not the design's
         S_ = *S;
-        reset(x0);
+        seed(x0);
         return true;
     }
 
@@ -1471,17 +1502,7 @@ public:
 
     /** @brief Forget the window, the estimate, the held input and the statuses; a RecursiveArrival starts again from the design's P∞. */
     constexpr void reset() {
-        primed = false;
-        z = ColVec<NV, T>{};
-        x_bar = ColVec<NXW, T>{};
-        c_last_ = ColVec<NXW, T>{};
-        v_ = ColVec<NXD, T>{};
-        u_held_ = ColVec<NUT, T>{};
-        x_hat_ = absolute(ColVec<NXE, T>{}); // the point, about one
-        last_status_ = design::QPStatus::Success;
-        last_iterations_ = 0;
-        last_slack_ = T{0};
-        arrival_status_ = UpdateStatus::ok;
+        forget_window();
         if (art.recursive_arrival) {
             S_ = art.arrival_factor;
             Ma_ = art.M_a;
