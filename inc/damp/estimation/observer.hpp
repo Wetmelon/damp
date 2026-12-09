@@ -358,25 +358,19 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * operating_point, and its runtime takes absolute readings and inputs and reports an absolute
  * estimate (FixedGainObserver). A linearization that failed is refused with its own status.
  *
- * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
- * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, or with `Ts` a density; R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or with `Ts` the s-plane [rad/s], or ObserverGain{.M}, with `Ts` on the sampled model.
+ * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point.
+ * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q the process covariance per step), ObserverPoles in the z-plane, or an ObserverGain.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the filter's model: M, L, e and the status, and with a noise Q, R and P.
  *
  * @par Options
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
  *   is on [x; d], d after the plant's states; poles listed are the plant's, then d's. ND ≤ NY, or
- *   it does not compile. A noise's Kalman gain reads d's random walk from the model's `walk`, and
- *   a model without one does not compile with it. Poles and a given gain do not read the walk: one
- *   given there is only checked for its size.
- * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u. The model's B is
- *   [B, B_d], its D is [D, 0], and its noise is unchanged, so the gain is the same without it.
- *   Predict with [u; d]. Beside a disturbance model, d̂ estimates only the part of a load that is
- *   not measured.
- * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
- *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
- *   filter's model before the disturbance, and the runtime forms u − u_op and y − y_op itself, its
- *   estimate absolute. Beside a linearization, which carries its own point, it does not compile.
+ *   it does not compile.
+ * - `MeasuredDisturbance`: the model's D is [D, 0], so the gain is the same without it. Predict
+ *   with [u; d].
+ * - `OperatingPoint`: the result carries it as operating_point, on the filter's model before the
+ *   disturbance, and the runtime forms u − u_op and y − y_op itself, its estimate absolute.
  *
  * @par Errors
  * - `invalid_parameter`: a pole that is not finite, checked first; an entry of a given gain that is
@@ -433,28 +427,21 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * constexpr auto kLate = design::observer(plant, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::OutputDisturbance{}, design::OutputDelay{0.004});
  * @endcode
  *
- * @param sys The plant, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param spec The gain spec, sized to the plant and the options: KalmanNoise{.Q, .R} (Q the process covariance per step, or with `Ts` a density; R the covariance of each sample's readings), ObserverPoles{p, …} in the z-plane, or with `Ts` the s-plane [rad/s], or ObserverGain{.M}, with `Ts` on the sampled model.
+ * @param spec The gain spec, sized to the plant and the options: a KalmanNoise (Q a density), ObserverPoles in the s-plane [rad/s], or an ObserverGain on the sampled model.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the spec's kind on the sampled model, its delay states and d.
  *
  * @par Options
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: on the
- *   sampled form, an InputDisturbance adds to u, so with an InputDelay it reaches the plant through
- *   the delay states; another disturbance model's d is a state of the plant held over the period, a
- *   CustomDisturbance's B_d continuous, ZOH'd with the plant.
- * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant, none on the
- *   input's delay states, and on a late reading's what the plant moved under it until the reading
- *   was taken.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: another
+ *   disturbance model than an InputDisturbance is a state of the plant held over the period.
  * - `InputDelay`: the filter is on discretize(plant, Ts, design::InputDelay<N>{θ}), the plant then the
  *   delay states v(k−1) … v(k−N) of the inputs still on their way. A Kalman or placed M has no
  *   rows on them (predict shifts the applied input in, the readings do not correct it), and their
  *   error poles are at 0; with an InputDisturbance they carry d's correction. A given M has a row
  *   for each, read as given.
- * - `OutputDelay`: each reading arrives θ late (one θ, or a ColVec of one per output); the filter
- *   carries the readings already taken in M delay states per output, and update(y) takes the
- *   reading as it arrives. Placed, their error poles are at 0 with the rest: with several readings
+ * - `OutputDelay`: placed, the delay states' error poles are at 0 with the rest: with several readings
  *   a pole is placed at most NY times, so two or more delay states per reading are refused with
  *   not_placeable.
  *

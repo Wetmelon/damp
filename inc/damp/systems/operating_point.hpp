@@ -47,16 +47,19 @@ namespace design {
  * given field's, a double for integer entries as in a Matrix literal, and the others are converted
  * to it; the fields are all braces or all ColVecs.
  *
+ * On a design whose plant is a StateSpace (design::state_feedback, mpc, kalman, observer, mhe and
+ * the model inverses) the option is the point the model is about, its fields left out filled: x
+ * and u zero, y the model's C·x + D·u there. A linearization as the plant carries its own point,
+ * and the option beside one does not compile.
+ *
  * A law or a filter designed about a point takes and returns absolute values and works in
  * deviations from the point inside: each tick it subtracts the point from a reading once, keeps
  * its state as a deviation, and adds the point back to the command and to an estimate read out.
  * So the point costs no precision beyond the reading's own: a float reading near y_op already
  * carries half an ulp of y_op, and the subtraction adds at most half an ulp of the difference,
- * nothing when the reading is within a factor of two of the point. Where the point is large
- * against the resolution the loop needs, the float reading has lost it before the law sees it: a
- * raw encoder count near 1e7 has an ulp of 1, and wall-clock time worse. Hand the law a reading
- * taken relative to a nearby reference before it becomes a float (an integer count difference,
- * the encoder tracker's own wrap), or deploy that law in double.
+ * nothing when the reading is within a factor of two of the point. A point large against the
+ * resolution the loop needs is the float reading's limit, not the law's: docs/known_limitations.md,
+ * "A large operating point in float", gives it and its remedy.
  *
  * Such a law holds the point as a rest point: at x with u it commands u, and its filter predicts
  * no motion there. Given as an option beside a StateSpace, the point is a statement by the caller

@@ -149,7 +149,7 @@ using first_order_plant_estimator_options = rls_options;
  * // each tick: estimator.update(y, u);
  * @endcode
  *
- * @param config The tuning FirstOrderPlantEstimatorConfig{.memory, .p0, .confidence_scale}: the RLS's memory τ in seconds and prior p₀, and the confidence scale, > 0.
+ * @param config The tuning: the RLS's memory and prior, and the confidence scale.
  * @param Ts The sample time, finite and positive [s]
  * @param opts The options, in any order, at most one of each kind, on θ = (a, b).
  * @return The design, a @ref FirstOrderPlantEstimatorResult, the RLS on θ = (a, b) and the confidence scale.
@@ -466,7 +466,7 @@ template<typename T>
  * // each tick: monitor.update(estimator.residual()); if (monitor.drift_detected()) { ... }
  * @endcode
  *
- * @param spec The tuning ParameterDriftMonitorSpec{.fast_time, .slow_time, .threshold}: the two time constants in seconds, 0 < τ_fast < τ_slow, and the score that flags drift, > 0.
+ * @param spec The tuning: the two time constants and the score that flags drift.
  * @param Ts The period between updates, finite and positive [s]
  * @param opts None: the design takes no options.
  * @return The design, a @ref ParameterDriftMonitorResult, with the two weights, the warm-up and the status.

@@ -182,10 +182,7 @@ template<typename T, typename... Opts>
  * @par Options
  * - `InputLimits`: the command step returns is clamped into them, and the integral state v holds
  *   against that clamp (conditional integration).
- * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
- *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
- *   back_calculate's u_sat − u_ff or track's u. The integral state holds against that clamp as
- *   against the InputLimits'.
+ * - `InputRateLimits`: the integral state holds against the clamp.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.

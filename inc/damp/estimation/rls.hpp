@@ -293,7 +293,7 @@ template<size_t NP, typename T, typename... Opts>
  * @endcode
  *
  * @tparam NP Parameters (≥ 1)
- * @param gains The tuning RlsGains{.memory, .p0}: the memory τ in seconds, > 0 (left out, never forgets), and the prior covariance p₀ > 0.
+ * @param gains The tuning: the memory and the prior covariance.
  * @param Ts The period between updates, finite and positive [s]
  * @param opts The options, in any order, at most one of each kind, one entry per parameter.
  * @return The design, an @ref RlsResult, with λ, θ₀, the box and the status.

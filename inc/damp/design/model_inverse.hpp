@@ -223,14 +223,13 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * linearization that failed is refused with its own status, and one whose point is not at rest
  * with `not_at_rest`.
  *
- * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
- * @param opts The options, in any order: an OperatingPoint, and with `Ts` an InputDelay<N>{θ}; or none.
+ * @param sys The discrete model, a StateSpace or a linearization that carries its operating point.
+ * @param opts An OperatingPoint, or none.
  * @return The feedforward's maps, a @ref StateFeedforwardResult; deploy it with `StateFeedforward ff{res}`.
  *
  * @par Options
- * - `OperatingPoint`: the point a StateSpace model was linearized about, x and u left out zero;
- *   its y is not read. x* and u* are then absolute (StateFeedforwardResult::operating_point).
- *   Beside a linearization, which carries its own point, it does not compile.
+ * - `OperatingPoint`: its y is not read. x* and u* are then absolute
+ *   (StateFeedforwardResult::operating_point).
  *
  * @par Errors
  * - `invalid_sample_time`: a continuous model (Ts = 0).
@@ -264,15 +263,14 @@ template<PlantModel P, typename... Opts>
  * The feedforward of state_feedforward(sys) on the plant sampled at Ts, with an InputDelay on this
  * form only. It is refused as state_feedforward(sys) is, and as below.
  *
- * @param plant The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @param plant The continuous model, a StateSpace or a linearization that carries its operating point.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order: an OperatingPoint, and with `Ts` an InputDelay<N>{θ}; or none.
+ * @param opts The options, in any order: an OperatingPoint and an InputDelay<N>{θ}, or none.
  * @return The feedforward's maps on the sampled model, a @ref StateFeedforwardResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
- * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, design::InputDelay<N>{θ}),
- *   with 0 ≤ θ ≤ N·Ts. Its state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already sent,
- *   so the reference x* carries the inputs on their way and the input is the one that moves that
+ * - `InputDelay`: the model's state is [x; v(k−1); …; v(k−N)], the plant's then the inputs already
+ *   sent, so the reference x* carries the inputs on their way and the input is the one that moves that
  *   whole state along it. B of that model has full column rank whatever the plant's, as each input
  *   loads its own delay state. About an operating point each delay state's x* is at u_op there.
  *
@@ -970,19 +968,17 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * const auto u = law.control({}, p.x, p.u);
  * @endcode
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
- * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint, and with `Ts` an InputDelay<N>{θ}.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1; below 2 it does not compile
+ * @param sys The discrete model, a StateSpace or a linearization that carries its operating point.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output) and an OperatingPoint.
  * @return The inverse's maps, an @ref OutputInverseResult; deploy it with `OutputInverse inverse{res}` or `Law<kRes, float>`.
  *
  * @par Options
  * - `TrackedOutputs`: the controlled outputs, the rows of C (and D) the inverse follows the
  *   reference on, one per input, each once; left out, every output, on a model with as many
  *   outputs as inputs. Any other count does not compile.
- * - `OperatingPoint`: the point a StateSpace model was linearized about, its fields left out filled
- *   (x and u zero, y the model's C·x + D·u there); y* is then in y's units and x* and u* absolute
- *   (OutputInverseResult::operating_point). Beside a linearization, which carries its own point, it
- *   does not compile.
+ * - `OperatingPoint`: y* is then in y's units and x* and u* absolute
+ *   (OutputInverseResult::operating_point).
  *
  * @par Errors
  * - `invalid_sample_time`: a continuous model.
@@ -1041,15 +1037,14 @@ template<size_t NP, PlantModel P, typename... Opts>
  * The inverse of output_inverse<NP>(sys, opts…) on the plant sampled at Ts, with an InputDelay on
  * this form only. It is refused as output_inverse<NP>(sys) is, and as below.
  *
- * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, with `Ts` the delay's samples included; below 2 it does not compile
- * @param plant The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
+ * @tparam NP Preview samples, the reference now and NP − 1 ahead: at least max rᵢ + 1, the delay's samples included; below 2 it does not compile
+ * @param plant The continuous model, a StateSpace or a linearization that carries its operating point.
  * @param Ts The law's sample period, finite and positive [s].
- * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint, and with `Ts` an InputDelay<N>{θ}.
+ * @param opts The options, in any order, at most one of each kind: a TrackedOutputs (left out, every output), an OperatingPoint and an InputDelay<N>{θ}.
  * @return The inverse's maps on the sampled model, an @ref OutputInverseResult, its NX the plant's plus N·NU delay states.
  *
  * @par Options
- * - `InputDelay`: on the sampled form only, the model is discretize(plant, Ts, design::InputDelay<N>{θ}),
- *   with 0 ≤ θ ≤ N·Ts, its state [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each
+ * - `InputDelay`: the model's state is [x; v(k−1); …; v(k−N)]: an input reaches the outputs θ later, so each
  *   relative degree grows by the whole samples of the delay and NP must cover them, and x* carries
  *   the inputs still on their way. A fraction of a sample splits each input over two periods,
  *   which moves the zeros and can put one outside the unit circle (1/((s + 1)(s + 2)) delayed half

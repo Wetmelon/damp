@@ -141,7 +141,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
  * @endcode
  *
- * @param spec The loop EncoderTrackerSpec{.bandwidth}: its bandwidth ω_bw, finite and > 0 [rad/s]
+ * @param spec The loop's bandwidth
  * @param Ts The period between readings, finite and positive [s]
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref EncoderTrackerResult, with kₚ, kᵢ and the state it starts from.

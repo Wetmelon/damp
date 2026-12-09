@@ -153,10 +153,7 @@ struct [[nodiscard]] SMCResult {
  * @par Options
  * - `InputLimits`: the command step returns is clamped into them. The law keeps only the last
  *   error, for the backward difference ė, so the clamp winds nothing up.
- * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
- *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
- *   back_calculate's u_sat − u_ff or track's u. A move limit turns the relay's jumps between
- *   ±k/b₀ into ramps.
+ * - `InputRateLimits`: a move limit turns the relay's jumps between ±k/b₀ into ramps.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.

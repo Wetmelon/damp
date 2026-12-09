@@ -276,7 +276,7 @@ template<typename T, size_t NS, typename... Opts>
  * static constinit LeadLagController<float> lead{kLead};
  * @endcode
  *
- * @param spec The phase boost φmax in (0, π/2), in rad, and the crossover ωc > 0 [rad/s].
+ * @param spec The phase boost φmax and the crossover ωc.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref LeadLagResult of one section.
@@ -312,7 +312,7 @@ template<typename T = double, typename... Opts>
  * static constinit LeadLagController<float> lag{kLag};
  * @endcode
  *
- * @param spec A DC gain boost above 1, the crossover ωc > 0 [rad/s], and a margin factor > 0 (default 10).
+ * @param spec The DC gain boost, the crossover ωc and the margin factor.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref LeadLagResult of one section.
@@ -359,7 +359,7 @@ template<typename T = double, typename... Opts>
  * static constinit LeadLagController<float, 2> loop{kLoop};
  * @endcode
  *
- * @param spec The lead's phase boost φmax in (0, π/2) [rad], the crossover ωc > 0 [rad/s], the lag's DC gain boost above 1 and its margin factor > 0 (default 10).
+ * @param spec The lead's phase boost φmax, the crossover ωc, and the lag's DC gain boost and margin factor.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref LeadLagResult of two sections, the lead and then the lag, with the
@@ -370,10 +370,7 @@ template<typename T = double, typename... Opts>
  *   runs on that clamped output, so its memory holds against the clamp: a lag's slow pole holds
  *   where it kept charging towards its DC gain behind it. The sections before the last run on
  *   their own outputs.
- * - `InputRateLimits`: a clamp on the output's move. Each tick the output is clamped into
- *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last output,
- *   back_calculate's u_sat − u_ff or track's u. The last section holds against that clamp as
- *   against the InputLimits'.
+ * - `InputRateLimits`: the clamp is on the law's output, and the last section holds against it.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.
@@ -410,7 +407,7 @@ template<typename T = double, typename... Opts>
  * static constinit LeadLagController<float> section{kSection};
  * @endcode
  *
- * @param gains The section K(s + z)/(s + p): K finite, z and p finite and positive [rad/s].
+ * @param gains The section K(s + z)/(s + p).
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref LeadLagResult of one section.

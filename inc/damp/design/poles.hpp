@@ -54,10 +54,6 @@ template<typename T, size_t N, typename U>
  * (a deduction guide): the first entry's scalar, real or complex, is the list's. The type is
  * spelled: bare braces in the spec's slot do not compile.
  *
- * @par By design
- * - design::pid: `design::pid(plant, Ts, Poles{-50.0, -50.0})` places the poles of a PI (two) or
- *   a PID (three) on a first-order plant, exact at Ts.
- *
  * @tparam N The poles listed
  * @tparam T Their scalar (the plant's, or converted to it)
  */

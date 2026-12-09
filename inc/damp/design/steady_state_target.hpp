@@ -660,9 +660,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * - `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `Handover`, `DareCost`,
  *   `InvariantSet`, `TerminalCost`, `QPIterations`: accepted and ignored, as it does not move
  *   the target.
- * - `OperatingPoint`: the point a StateSpace plant's target is about, its fields left out filled
- *   (x and u zero, y the model's C·x + D·u there): r is in y's units and the target absolute.
- *   Beside a linearization, which carries its own point, it does not compile.
+ * - `OperatingPoint`: r is in y's units and the target absolute.
  * - `InputLimits`, `InputRateLimits`, `OutputLimits`, `StateLimits`, `DisturbanceLimits`,
  *   `DemandLimit`: accepted and ignored. A limit does not bound the target: the law clamps its
  *   command, or its QP its plan, about the target.
@@ -706,15 +704,11 @@ template<PlantModel P, typename... Opts>
  * @return The target's maps and status on the sampled model, a SteadyStateTargetResult.
  *
  * @par Options
- * - `InputDelay`: on the sampled form only, the model is the plant whose input arrives θ late,
- *   the plant then its delay states v(k−1) … v(k−N); at a steady state each holds u_t.
- * - `OutputDelay`: on the sampled form only, the model is that of design::kalman(sys, Ts, noise,
- *   …, OutputDelay<M>{θ}), its readings late. The target is on that model, so each of the readings' delay states holds the
- *   steady output, the state a law with that filter anchors on.
- * - `MeasuredDisturbance`: on the sampled form its B_d is continuous, ZOH'd with the plant (d held
- *   over the period).
- *   It enters the plant's states, none of an InputDelay's delay states, and an OutputDelay's as the
- *   plant moved under it until each reading was taken: the channel design::kalman's filter takes.
+ * - `InputDelay`: at a steady state each delay state holds u_t.
+ * - `OutputDelay`: the model is design::kalman(sys, Ts, noise, …, OutputDelay<M>{θ})'s, so each of
+ *   the readings' delay states holds the steady output, the state a law with that filter anchors
+ *   on.
+ * - `MeasuredDisturbance`: its channel is the one design::kalman's filter takes.
  *
  * @par Errors
  * - `invalid_sample_time`: sys is already discrete, or Ts is not finite and positive.
