@@ -101,7 +101,6 @@ enum class OffSlot : uint8_t {
     mpc_point,             ///< MPCResult::operating_point and MPC's (a design about no point)
     mpc_point_map,         ///< MPCResult::reference_map and MPC's (no point, or a regulator: no r)
     mhe_point,             ///< MHEResult::operating_point and MHE's (a design about no point)
-    filter_point_plant,    ///< ObserverResult::point_plant (a design about no point)
     demand_box,            ///< StateFeedbackCore's demand limit less the operating point (no point, or a constant of the type on a `constexpr` design's Law)
 };
 
@@ -305,15 +304,66 @@ template<size_t NID, size_t NX, size_t NU, typename T>
 }
 
 /**
- * @brief The plant behind a filter's model, as a filter about an operating point keeps it: what
- *        places the plant's point on the model (filter_point). A filter's type holds its model's
- *        sizes only, so its design result carries these as data and its runtime holds them.
+ * @brief The plant behind a filter's model, for a filter about an operating point: what places the
+ *        plant's point on the model (filter_point) and sizes the point the filter reports.
+ *
+ * A filter's sizes are its model's, which holds more than the plant with an input delay, a late
+ * reading or a measured disturbance. So a filter about a point names its plant in its type: the
+ * last parameter of design::ObserverResult, and of the stores HeldObserver and HeldKalman, is the
+ * PointPlant of a design about a point and `false` for one about none (about_point, plant_about).
  */
 struct PointPlant {
     size_t states{0};       ///< The plant's states
     size_t inputs{0};       ///< The plant's inputs, before a measured disturbance's
     size_t input_delays{0}; ///< Input delay states per input
+
+    /** @brief Whether two points are of the same plant. */
+    [[nodiscard]] friend constexpr bool operator==(const PointPlant&, const PointPlant&) = default;
 };
+
+/** @brief Whether @p About, the point parameter of a filter design or of a filter's store, names a plant: the PointPlant of a design about an operating point, `false` for one about none. */
+template<auto About>
+inline constexpr bool about_point = damp::is_same_v<damp::remove_cvref_t<decltype(About)>, PointPlant>;
+
+/** @brief Whether @p About is a point parameter at all: `false`, or a PointPlant. */
+template<auto About>
+[[nodiscard]] consteval bool point_parameter() {
+    if constexpr (about_point<About>) {
+        return true;
+    } else if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(About)>, bool>) {
+        return !About;
+    } else {
+        return false;
+    }
+}
+
+/** @brief The plant the point parameter @p About names; no plant (zeros) for a design about no point. */
+template<auto About>
+[[nodiscard]] consteval PointPlant plant_about() {
+    if constexpr (about_point<About>) {
+        return About;
+    } else {
+        return PointPlant{};
+    }
+}
+
+/** @brief Whether the point parameters @p A and @p B agree: both about no point, or about a point of the same plant. */
+template<auto A, auto B>
+[[nodiscard]] consteval bool same_about() {
+    if constexpr (about_point<A> && about_point<B>) {
+        return A == B;
+    } else {
+        return !about_point<A> && !about_point<B>;
+    }
+}
+
+/** @brief The point parameter of a filter about a point of the plant of these sizes where @p Point, of one about none (`false`) otherwise. */
+template<bool Point, size_t NX, size_t NU, size_t NID>
+inline constexpr auto about_plant = false;
+
+/** @brief About a point: the plant's sizes. */
+template<size_t NX, size_t NU, size_t NID>
+inline constexpr PointPlant about_plant<true, NX, NU, NID> = PointPlant{.states = NX, .inputs = NU, .input_delays = NID};
 
 /**
  * @brief A plant's operating point @p op on a filter's model of @p NXE states before its
@@ -345,6 +395,25 @@ template<size_t NXE, size_t NUK, size_t GX, size_t GU, size_t NY, typename T>
         }
     }
     out.y = op.y;
+    return out;
+}
+
+/**
+ * @brief The plant's own point of the point @p on_model on a filter's model: its first @p NX
+ *        states, its first @p NU inputs and its y, what filter_point placed there. What a filter
+ *        about a point reports as its operating_point().
+ */
+template<size_t NX, size_t NU, size_t NXE, size_t NUK, size_t NY, typename T>
+[[nodiscard]] constexpr design::OperatingPoint<NX, NU, NY, T> plant_point(const design::OperatingPoint<NXE, NUK, NY, T>& on_model) {
+    static_assert(NX <= NXE && NU <= NUK, "The filter's model holds the plant's states and inputs first.");
+    design::OperatingPoint<NX, NU, NY, T> out{};
+    for (size_t i = 0; i < NX; ++i) {
+        out.x(i) = on_model.x(i);
+    }
+    for (size_t j = 0; j < NU; ++j) {
+        out.u(j) = on_model.u(j);
+    }
+    out.y = on_model.y;
     return out;
 }
 
@@ -404,9 +473,13 @@ namespace design {
 namespace detail {
 
 /** @brief A design result holds an optional feature as a runtime does: maybe<present, Feature, OffSlot::…>. */
+using ::damp::detail::about_plant;
+using ::damp::detail::about_point;
 using ::damp::detail::filter_point;
 using ::damp::detail::maybe;
 using ::damp::detail::OffSlot;
+using ::damp::detail::plant_about;
+using ::damp::detail::point_parameter;
 using ::damp::detail::PointPlant;
 using ::damp::detail::stacked;
 using ::damp::detail::target_offset;

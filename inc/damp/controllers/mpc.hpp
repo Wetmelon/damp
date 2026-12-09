@@ -2978,8 +2978,8 @@ template<typename Design, size_t NXK, size_t NU, size_t NY, typename T, size_t N
 inline constexpr bool is_filter_design = false;
 
 /** @brief A design::observer result on NXK states, NU inputs, NY readings and ND disturbance states, any kind, about a point where the filter runs about one. */
-template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, bool Point>
-inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP>, NXK, NU, NY, T, ND, Point> = (OP == Point);
+template<size_t NXK, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, bool Point>
+inline constexpr bool is_filter_design<design::ObserverResult<NXK, NU, NY, T, NW, NV, ND, Spec, OP>, NXK, NU, NY, T, ND, Point> = (about_point<OP> == Point);
 
 /** @brief The estimator a runtime MPC holds: none (the measurement is the state). */
 template<typename Estimator>
@@ -3553,7 +3553,7 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
-        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXE, NU + ND, NY, T>& p) { e.set_operating_point(p); }))
+        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXP, NU, NY, T>& p) { e.set_operating_point(p); }))
     [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && (GY == 0 || GY == NY), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
         static_assert(GY == NY || !kPointOutput, "This law reads the point's y (its filter's readings, r in y's units, or its output limits): give .y, as linearize's point holds it.");
@@ -3571,7 +3571,7 @@ public:
             return false;
         }
         if constexpr (estimated) {
-            if (!estimator.set_operating_point(detail::filter_point<NXE, NU + ND, NID>(p))) {
+            if (!estimator.set_operating_point(p)) { // the plant's point: the filter places it on its own model
                 return false;
             }
         }

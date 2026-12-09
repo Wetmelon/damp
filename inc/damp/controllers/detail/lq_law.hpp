@@ -303,7 +303,7 @@ struct law_estimators {
 };
 
 /** @brief A design with a filter, any kind, runs its FixedGainObserver on the design's nonzeros: NUK inputs, u and then a measured disturbance's. */
-template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, bool OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
+template<const auto& Res, typename T, size_t NX, size_t NU, typename U, size_t NI, size_t NY, size_t NXK, size_t NUK, size_t NW, size_t NV, size_t ND, typename Spec, auto OP, size_t NZ, size_t NID, size_t NM, size_t NDU, bool HO, size_t NYP>
 struct law_estimators<Res, T, design::StateFeedbackResult<NX, NU, U, NI, NY, design::ObserverResult<NXK, NUK, NY, U, NW, NV, ND, Spec, OP>, NZ, NID, NM, NDU, HO, NYP>> {
     using masked = FixedGainObserver<NXK, NUK, NY, T, ND, MaskedObserver<Res, T, NXK - ND>>;     ///< Law<kRes, T>::Tunable's: the nonzeros as members
     using constant = FixedGainObserver<NXK, NUK, NY, T, ND, ConstantObserver<Res, T, NXK - ND>>; ///< Law<kRes, T>'s: the nonzeros as constants of the type

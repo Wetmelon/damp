@@ -732,8 +732,8 @@ TEST_SUITE("Operating point designs") {
     }
 
     TEST_CASE("The recursive Kalman filter about a point: Law<kRes, T>::Recursive and KalmanFilter kf{res}, absolute units") {
-        static_assert(std::is_same_v<decltype(KalmanFilter{kKfP}), KalmanFilter<2, 1, 1, double, 2, 1, 0, detail::HeldKalman<2, 1, 1, double, 2, 1, true>>>);
-        static_assert(std::is_same_v<decltype(KalmanFilter{kKf}), KalmanFilter<2, 1, 1, double, 2, 1>>); // no point: the type it was
+        static_assert(std::is_same_v<decltype(KalmanFilter{kKfP}), KalmanFilter<2, 1, 1, double, 2, 1, 0, detail::HeldKalman<2, 1, 1, double, 2, 1, detail::PointPlant{.states = 2, .inputs = 1}>>>); // the type names the plant the point is of
+        static_assert(std::is_same_v<decltype(KalmanFilter{kKf}), KalmanFilter<2, 1, 1, double, 2, 1>>);                                                                                              // no point: the type it was
         {
             KalmanFilter about{kKfP};
             KalmanFilter plain{kKf};
@@ -1075,19 +1075,20 @@ TEST_SUITE("Operating point designs") {
     TEST_CASE_TEMPLATE("set_operating_point takes the plant's point on a filter whose model holds delay states: the observer and the recursive filter", T, float, double) {
         const auto check = [](auto& moved, auto& there) {
             const auto estimate = moved.state_estimate();
-            CHECK(moved.set_operating_point(kOther.as<T>()));                 // the plant's: two states and one input, on a model of five and one
-            CHECK(within_ulps(moved.state_estimate(), estimate, T{8}, T{1})); // the estimate stays where it is
+            CHECK(moved.set_operating_point(kOther.as<T>()));                                                     // the plant's: two states and one input, on a model of five and one
+            CHECK(within_ulps(moved.state_estimate(), estimate, T{8}, T{1}));                                     // the estimate stays where it is
+            static_assert(std::is_same_v<decltype(moved.operating_point()), design::OperatingPoint<2, 1, 1, T>>); // the plant's point, on a model of five states
+            CHECK(within_ulps(moved.operating_point().x, kOther.x.template as<T>(), T{0}));                       // read out as it was given: the plant's x, with no delay state in it
+            CHECK(within_ulps(moved.operating_point().u, kOther.u.template as<T>(), T{0}));
+            CHECK(within_ulps(moved.operating_point().y, kOther.y.template as<T>(), T{0}));
             CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
-            CHECK(within_ulps(moved.operating_point().x, ColVec<5, T>{static_cast<T>(-0.25), T{0}, static_cast<T>(-0.5), static_cast<T>(-0.5), static_cast<T>(-0.1)}, T{0})); // x_op, then u_op in the input's delay states and y_op in the late reading's
-            CHECK(within_ulps(moved.operating_point().u, there.operating_point().u, T{0}));
-            CHECK(within_ulps(moved.operating_point().y, there.operating_point().y, T{0}));
             const auto before = moved.operating_point();
-            CHECK_FALSE(moved.set_operating_point(design::OperatingPoint{.x = {T{1}, T{2}, T{3}}, .u = {T{0}}, .y = {T{0}}})); // three states: neither the plant's nor the model's
             CHECK_FALSE(moved.set_operating_point(design::OperatingPoint{.x = {runtime_nan<T>(), T{0}}, .u = {T{0}}, .y = {T{0}}}));
             CHECK(within_ulps(moved.operating_point().x, before.x, T{0}));                                          // refused: nothing changed
             CHECK(moved.set_operating_point(design::OperatingPoint{.x = {}, .u = {}, .y = {static_cast<T>(0.2)}})); // x and u left out: 0
-            CHECK(within_ulps(moved.operating_point().x, ColVec<5, T>{T{0}, T{0}, T{0}, T{0}, static_cast<T>(0.2)}, T{0}));
-            CHECK(moved.set_operating_point(there.operating_point())); // one already on the model, as operating_point() returns it
+            CHECK(within_ulps(moved.operating_point().x, ColVec<2, T>{T{0}, T{0}}, T{0}));
+            CHECK(within_ulps(moved.operating_point().y, ColVec<1, T>{static_cast<T>(0.2)}, T{0}));
+            CHECK(moved.set_operating_point(there.operating_point())); // as operating_point() returns it: on the model u_op is in the delay states and y_op in the late reading's, which the ticks below read
             CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
             moved.reset(there.state());
             for (int k = 0; k < 40; ++k) {
@@ -1111,8 +1112,8 @@ TEST_SUITE("Operating point designs") {
         KalmanFilter there{kKfLateThere.as<T>()};
         CHECK(moved.set_operating_point(kOther.as<T>()));
         CHECK(within_ulps(moved.operating_point().x, there.operating_point().x, T{0}));
-        CHECK_FALSE(moved.set_operating_point(design::OperatingPoint{.x = {T{1}, T{2}, T{3}}, .u = {T{0}}, .y = {T{0}}}));
-        moved.reset(there.state(), there.covariance()); // reset(x0, P0) absolute, as state() reports it
+        CHECK(within_ulps(moved.operating_point().x, kOther.x.template as<T>(), T{0})); // the plant's, on the recursive filter too
+        moved.reset(there.state(), there.covariance());                                 // reset(x0, P0) absolute, as state() reports it
         for (int k = 0; k < 40; ++k) {
             const ColVec<1, T> y{static_cast<T>(-0.1) + (static_cast<T>(0.01) * static_cast<T>(k))};
             const ColVec<1, T> u{static_cast<T>(-0.5) + (static_cast<T>(0.1) * static_cast<T>(k % 4))};
@@ -1122,12 +1123,12 @@ TEST_SUITE("Operating point designs") {
         static_assert(!moves_point<typename Law<kKfLate, T>::Recursive>); // nor its recursive filter's
         static_assert(!moves_point<decltype(FixedGainObserver{kKf})>);
 
-        // A law passes its filter the plant's point too: a measured disturbance's input reads 0 after u_op.
+        // A law passes its filter the plant's point too: the filter's model takes a measured disturbance after u, and its point is the plant's one input.
         typename Law<kLqgPush, T>::Dense law{kLqgPush.template as<T>()};
         CHECK(law.set_operating_point(kOther.as<T>()));
-        CHECK(within_ulps(law.estimator.operating_point().u, ColVec<2, T>{static_cast<T>(-0.5), T{0}}, T{0}));
+        CHECK(within_ulps(law.estimator.operating_point().u, ColVec<1, T>{static_cast<T>(-0.5)}, T{0}));
         CHECK(law.estimator.set_operating_point(kPoint.as<T>())); // and the filter itself, given the plant's
-        CHECK(within_ulps(law.estimator.operating_point().u, ColVec<2, T>{static_cast<T>(2.0), T{0}}, T{0}));
+        CHECK(within_ulps(law.estimator.operating_point().u, ColVec<1, T>{static_cast<T>(2.0)}, T{0}));
     }
 
     TEST_CASE_TEMPLATE("A DemandLimit about a point is in the state's own units: the Law, ::Tunable and ::Dense, on a measured state and through a filter", T, float, double) {

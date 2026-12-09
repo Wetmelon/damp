@@ -48,7 +48,7 @@ Everything a runtime takes or reports is in absolute units, and a deviation it w
 | `obs.at_command()`, the stored state by value | the same, by const reference: the one name of the stored deviation, for a law that reads it in place |
 | `const ColVec<NX, T>& x = est.step(y, u);` in code generic over `StateEstimator` | `const auto& x = est.step(y, u);` or `ColVec<NX, T> x = …;`: an estimator that stores a deviation returns the estimate by value |
 | (new in 0.5) `obs.state()`, `kf.state()`, `step()` and `set_state(x)` about an operating point | absolute, as `state_estimate()`: at rest at the point, `state()` is x_op |
-| (new in 0.5) `obs.set_operating_point(op)`, `kf.set_operating_point(op)` | `op` is the plant's point, as a law's takes it: `.x` and `.u` left out are 0, `.y` is required, and the filter places it on a model with delay states itself |
+| (new in 0.5) `obs.set_operating_point(op)`, `kf.set_operating_point(op)` | `op` is the plant's point, as a law's takes it: `.x` and `.u` left out are 0, `.y` is required, and the filter places it on a model with delay states itself. `obs.operating_point()` and `kf.operating_point()` return the plant's point |
 | (new in 0.5) `design::DemandLimit{.state, .outer, .lower, .upper}` on a design about a point | `.lower` and `.upper` are values of the state, absolute as the law's other limits: on a speed whose point is 0.3, `.lower = 0.1, .upper = 0.5`. `limits()` and `set_limits` read and take the same ends |
 
 ## Every filter keeps its innovation
