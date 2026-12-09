@@ -131,7 +131,7 @@ inline void fence_in_register(S& v) {
  * | ComplementaryFilter on a quaternion, MadgwickFilter, MahonyFilter | q |
  * | SinglePhasePLL, ThreePhasePLL, DsogiPll | θ̂ |
  * | SOGI, MSTOGI (the PLLs' quadrature generators), SogiFll | the resonator state x |
- * | EncoderTracker::update, RobustExactDifferentiator::update | the position estimate, z₀ |
+ * | EncoderTracker::update, RobustExactDifferentiator::step | the position estimate, z₀ |
  * | RLS::update (FirstOrderPlantEstimator) | θ |
  *
  * An update that reads x̂ once needs none, since every copy then follows the closed loop: the scalar

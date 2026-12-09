@@ -107,7 +107,7 @@ bool run_scenario(const Scenario& s) {
         const float  fd_counts = static_cast<float>(count - count_prev) / Ts;
         const double fd = static_cast<double>(fd_counts) / cpr;
         const double lp = static_cast<double>(lpf(fd_counts)) / cpr;
-        const double lv = static_cast<double>(levant.update(static_cast<float>(count))) / cpr;
+        const double lv = static_cast<double>(levant.step(static_cast<float>(count))) / cpr;
         const double tv = static_cast<double>(tracker.omega()) / cpr;
         count_prev = count;
 

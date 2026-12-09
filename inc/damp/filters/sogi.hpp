@@ -14,6 +14,7 @@
 #include "damp/design/model_result.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/detail/estimate.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 #include "damp/math/math.hpp"
 #include "damp/matrix/colvec.hpp"
 #include "damp/matrix/core.hpp"
@@ -429,11 +430,13 @@ public:
             && omega_ <= omega_max_
         ) {}
 
-    /** @brief One tick with a new input sample: advance the resonator, then the FLL frequency. Returns the locked frequency ω̂ [rad/s], frequency_rad(); nothing changes on a tracker that is not valid(). */
+    /** @brief One tick with a new input sample: advance the resonator, then the FLL frequency. Returns the locked frequency ω̂ [rad/s], frequency_rad(); a sample that is not finite, or any on a tracker that is not valid(), is refused (last_status()) and nothing changes. */
     constexpr T step(T in) {
-        if (!valid_) {
+        if (!valid_ || !damp::isfinite(in)) {
+            last_status_ = UpdateStatus::refused; // the resonator and ω̂ hold: no NaN enters
             return omega_;
         }
+        last_status_ = UpdateStatus::ok;
         const T wt = omega_ * Ts_;
         const auto [s, c] = damp::sincos(wt);
 
@@ -481,9 +484,13 @@ public:
     [[nodiscard]] constexpr T    phase() const { return damp::atan2(x_(0), x_(1)); }
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Clear the resonator and re-seed the frequency, clamped to the band. */
+    /** @brief What the last step did with its sample: taken, or refused (a tracker that is not valid(), a sample that is not finite), the resonator and ω̂ held. */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Clear the resonator, re-seed the frequency, clamped to the band, and forget the last status. */
     constexpr void reset(T initial_freq_hz) {
         x_ = ColVec<2, T>{};
+        last_status_ = UpdateStatus::ok;
         omega_ = two_pi() * initial_freq_hz;
         if (valid_) {
             omega_ = damp::clamp(omega_, omega_min_, omega_max_);
@@ -508,7 +515,8 @@ private:
     T            omega_{T{0}};
     T            omega_min_{T{0}};
     T            omega_max_{T{0}};
-    ColVec<2, T> x_{}; // [quadrature qv′; in-phase v′]
+    ColVec<2, T> x_{};                           // [quadrature qv′; in-phase v′]
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
     bool         valid_{false};
 };
 

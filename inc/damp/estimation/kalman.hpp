@@ -202,7 +202,8 @@ template<typename M, NoiseField F>
  * still a plausible filter. Check the noise against the sensor:
  * - At rest, the variance of a log of the readings is R's diagonal.
  * - Running, the innovations y − ŷ of a filter with the right noise are white, with the covariance
- *   S = CPCᵀ + HRHᵀ of its design (innovation() reads the last one). A variance well above S
+ *   S = CPCᵀ + HRHᵀ of its design (innovation() reads the last one on FixedGainObserver and
+ *   KalmanFilter; the MHE has none). A variance well above S
  *   says Q or R was given too small, and one well below S too large.
  *
  * design::kalman, design::observer and design::mhe take the noise as the argument after the plant
@@ -1497,6 +1498,11 @@ struct ConstantKalman {
  * ticks and refused nearly every later reading (10⁹ in double). The factor holds that range squared.
  * covariance() forms P = S Sᵀ on request; covariance_factor() is S.
  *
+ * innovation() is the innovation y − C x̂ − D u of the last update(y) taken, the model's own
+ * reading, which the type fixes at NY rows: NY scalars of RAM, as FixedGainObserver keeps. A reading
+ * of another C, D or R (update(y, C, R), a second sensor of any size) leaves it as it was, so it
+ * always reads the model's own output; a refused update leaves it too.
+ *
  * R may be singular: a reading, or a row of one, with no noise of its own is a perfect
  * measurement, and is taken at the rounding of its own prior variance, so the estimate reads
  * C x̂ = y to within eps of the innovation and the factor keeps eps times the prior variance
@@ -1650,6 +1656,7 @@ struct KalmanFilter {
         : sys(other.sys.template as<T>()),
           x(other.x.template as<T>()),
           u_prev_(other.u_prev_.template as<T>()),
+          innov_(other.innov_.template as<T>()),
           S_(other.S_.template as<T>()),
           Q_(other.Q_.template as<T>()),
           R_(other.R_.template as<T>()),
@@ -1676,7 +1683,7 @@ struct KalmanFilter {
         }
     }
 
-    /** @brief Measurement update with the model's own C, D and H R Hᵀ. Refused (last_status()) if the filter is not valid(), H R Hᵀ is not positive semidefinite, C P Cᵀ + H R Hᵀ is singular, or C P Cᵀ is past the scalar's range. */
+    /** @brief Measurement update with the model's own C, D and H R Hᵀ, its innovation kept for innovation(). Refused (last_status()) if the filter is not valid(), H R Hᵀ is not positive semidefinite, C P Cᵀ + H R Hᵀ is singular, or C P Cᵀ is past the scalar's range. */
     constexpr void update(const ColVec<NY, T>& y) {
         if (!valid()) {
             record(false);
@@ -1684,9 +1691,9 @@ struct KalmanFilter {
         }
         const auto innovation = [this, y](const ColVec<NX, T>& xhat) { return ColVec<NY, T>(reading(y) - ((sys.C * xhat) + (sys.D * deviation(u_prev_)))); };
         if constexpr (Store::constant) {
-            record(on_estimate(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
+            record(on_estimate<true>(innovation, detail::as_pattern_matrix<Store::kC>, Store::kReadingFactor));
         } else {
-            record(on_estimate(innovation, sys.C, Lr_));
+            record(on_estimate<true>(innovation, sys.C, Lr_));
         }
     }
 
@@ -1856,6 +1863,9 @@ struct KalmanFilter {
     /** @brief What the last measurement update did: taken, or refused (the estimate and the covariance unchanged, step() going on with the prediction). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
+    /** @brief The innovation y − C x̂ − D u of the last update(y) taken, the model's own reading: as it was across a refused one and a reading of another C (update(y, C, R)), 0 before the first. */
+    [[nodiscard]] constexpr const ColVec<NY, T>& innovation() const { return innov_; }
+
     /**
      * @brief True when the filter runs: built from a successful design, or from a discrete model
      *        whose noise factors, with a P₀ that factors (the last reset(x0, P0)'s, if any). An
@@ -1908,7 +1918,7 @@ struct KalmanFilter {
     /**
      * @brief Replace the estimate, @p x0 (absolute about an operating point, as state_estimate()
      *        and disturbance_estimate() report it), and its covariance, and forget the applied
-     *        input. Q and R stay.
+     *        input and the innovation. Q and R stay.
      *
      * @p P0 is factored here and may be singular. One that is not positive semidefinite or not
      * finite does not compile when constant-evaluated; at run time the covariance becomes the
@@ -1918,6 +1928,7 @@ struct KalmanFilter {
         x = stored(x0);
         start_covariance(P0);
         u_prev_ = start_input();
+        innov_ = ColVec<NY, T>{};
         last_status_ = UpdateStatus::ok;
     }
 
@@ -2092,17 +2103,28 @@ private:
             record(false);
             return;
         }
-        record(on_estimate(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
+        record(on_estimate<false>(innovation, C, detail::reading_noise_factor(R))); // an R that is not a covariance: fail closed
     }
 
     /**
      * @brief Carlson's update (detail::sqrt_measurement_update) with the innovation
      *        @p innovation(x̂), C dense or on its pattern and the reading's noise factor, on one
      *        stored x̂ (detail::correct_estimate): every update of the filter runs through here
+     *
+     * @tparam Keep The model's own reading: its innovation is kept for innovation() when taken
      */
-    template<typename Innovation, typename CMatrix, size_t NYS>
+    template<bool Keep, typename Innovation, typename CMatrix, size_t NYS>
     [[nodiscard]] constexpr bool on_estimate(Innovation innovation, const CMatrix& C, const detail::ReadingNoiseFactor<NYS, T>& noise) {
-        return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) { return detail::sqrt_measurement_update(S_, xhat, innovation(xhat), C, noise); });
+        return detail::correct_estimate(x, [this, innovation, &C, &noise](ColVec<NX, T>& xhat) {
+            const ColVec<NYS, T> nu = innovation(xhat);
+            const bool           taken = detail::sqrt_measurement_update(S_, xhat, nu, C, noise);
+            if constexpr (Keep) {
+                if (taken) {
+                    innov_ = nu; // a refused reading leaves the last one
+                }
+            }
+            return taken;
+        });
     }
 
     /** @brief Keep an update's outcome for last_status(). */
@@ -2111,6 +2133,7 @@ private:
     [[no_unique_address]] typename Store::Model         sys{};                          ///< The filter's model
     ColVec<NX, T>                                       x{};                            ///< Estimate as stored: a deviation from the operating point about one
     ColVec<NU, T>                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
+    ColVec<NY, T>                                       innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
     Matrix<NX, NX, T>                                   S_{initial_factor()};           ///< Lower-triangular factor of the error covariance, P = S Sᵀ
     [[no_unique_address]] typename Store::ProcessNoise  Q_{};                           ///< Process noise covariance
     [[no_unique_address]] typename Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading

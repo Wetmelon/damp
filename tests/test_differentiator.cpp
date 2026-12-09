@@ -35,7 +35,7 @@ TEST_SUITE("differentiator") {
         double worst = 0.0;
         for (int k = 0; k < 4000; ++k) {
             const double t = k * dt;
-            red.update(std::sin(w * t));
+            red.step(std::sin(w * t));
             if (k > 1000) { // after finite-time convergence
                 worst = std::max(worst, std::abs(red.derivative() - (w * std::cos(w * t))));
             }
@@ -48,7 +48,7 @@ TEST_SUITE("differentiator") {
         const double                      dt = 1e-3;
         RobustExactDifferentiator<double> red(w * w, dt);
         for (int k = 0; k < 3000; ++k) {
-            red.update(std::sin(w * (k * dt)));
+            red.step(std::sin(w * (k * dt)));
         }
         const double t = 3000 * dt;
         CHECK(red.value() == doctest::Approx(std::sin(w * t)).epsilon(0.02));
@@ -75,7 +75,7 @@ TEST_SUITE("differentiator") {
 
             const double fd_vel = (pos - prev) / dt; // raw finite difference
             prev = pos;
-            const double red_vel = red.update(pos);
+            const double red_vel = red.step(pos);
 
             if (k > 2000) {
                 sum_fd += (fd_vel - true_vel) * (fd_vel - true_vel);
@@ -92,7 +92,7 @@ TEST_SUITE("differentiator") {
     TEST_CASE("invalid config is inert; reset re-seeds") {
         RobustExactDifferentiator<double> bad(-1.0, 1e-3);
         CHECK_FALSE(bad.valid());
-        CHECK(bad.update(1.0) == doctest::Approx(0.0));
+        CHECK(bad.step(1.0) == doctest::Approx(0.0));
 
         RobustExactDifferentiator<double> red(10.0, 1e-3);
         red.reset(0.5, 2.0);
@@ -103,7 +103,7 @@ TEST_SUITE("differentiator") {
     TEST_CASE("float specialization") {
         RobustExactDifferentiator<float> red(50.0f, 1e-3f);
         for (int k = 0; k < 2000; ++k) {
-            red.update(std::sin(2.0f * std::numbers::pi_v<float> * 1.0f * (static_cast<float>(k) * 1e-3f)));
+            red.step(std::sin(2.0f * std::numbers::pi_v<float> * 1.0f * (static_cast<float>(k) * 1e-3f)));
         }
         CHECK(damp::isfinite(red.derivative()));
     }
@@ -116,7 +116,7 @@ TEST_SUITE("differentiator") {
             double                            last_t = 0.0;
             for (int k = 0; k < 2000; ++k) {
                 last_t = k * dt;
-                red.update(damp::sin(w * last_t));
+                red.step(damp::sin(w * last_t));
             }
             return damp::abs(red.derivative() - (w * damp::cos(w * last_t)));
         }();

@@ -34,6 +34,10 @@ namespace damp {
  * a resolver (a period is a whole turn); use @ref combine_quadrature for multi-period
  * encoders and scales.
  *
+ * Not an estimator: the position is the reading's own, unwrapped exactly, with no noise and no
+ * correction, so update returns it, as a filter's tick returns its output. Gate the readings first
+ * (EncoderGate): it takes every one it is given.
+ *
  * @tparam T Scalar type.
  */
 template<typename T = float>
