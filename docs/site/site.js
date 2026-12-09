@@ -220,8 +220,8 @@
         const typeOf = k => D.kinds[k].types[st.type[k] || 0];
         const btn = (attrs, label, title, pressed, off) =>
             `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
-        const group = (title, hint, buttons, cls) =>
-            `<div class="g"><h3>${esc(title)}${hint ? ` <i>${esc(hint)}</i>` : ""}</h3><div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div></div>`;
+        const group = (title, hint, buttons, cls, link = "") =>
+            `<div class="g"><h3>${esc(title)}${hint ? ` <i>${esc(hint)}</i>` : ""}${link}</h3><div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div></div>`;
 
         const render = () => {
             const f = D.forms[st.form], off = !f.pack;
@@ -229,12 +229,14 @@
             if (D.forms.length > 1) {
                 h += group("Form", "pick one", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false)), "seg");
             }
-            if (D.spec && D.spec.types.length > 1) {
-                h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg");
-            }
-            if (D.spec && D.spec.types[st.spec].href) { // the spec's page: its fields and what they mean
+            if (D.spec) { // the picked spec's page, its fields and what they mean, linked in the spec's heading
                 const t = D.spec.types[st.spec];
-                h += `<p class="spec"><a class="more" href="${esc(t.href)}">${esc(t.name)}'s fields →</a></p>`;
+                const link = t.href ? ` <a class="out" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
+                if (D.spec.types.length > 1) {
+                    h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg", link);
+                } else if (link) {
+                    h += `<p class="spec">${link}</p>`;
+                }
             }
             D.groups.forEach((g, gi) => {
                 const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];

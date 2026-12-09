@@ -674,7 +674,7 @@ def check_links() -> None:
     for name, text in pages.items():
         for href in re.findall(r'href="([^"]+)"', text):
             href = html.unescape(href)
-            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js")):
+            if re.match(r"^(https?:|mailto:|javascript:)", href) or href == "#" or href.startswith("vendor/") or href.endswith((".css", ".zip", ".js", ".svg")):
                 continue
             path, _, frag = href.partition("#")
             target = path.split("?")[0] or name
@@ -690,7 +690,7 @@ def package(pages: list[tuple[str, str, str]]) -> None:
 
     with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(BUILD.rglob("*")):
-            if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2"):
+            if f.is_file() and f.suffix in (".html", ".css", ".js", ".svg", ".woff2"):
                 z.write(f, "damp-docs/" + f.relative_to(BUILD).as_posix())
 
 
@@ -740,11 +740,12 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <title>{esc(title + " · Damp" if title else "Damp")}</title>
 <link rel="stylesheet" href="{VENDOR_CSS}">
 <link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 {THEME}
 </head>
 <body>
 <header class="top">
-  <a class="logo" href="index.html">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
+  <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
   <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
@@ -975,6 +976,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "href": "#" + d.anchor(i),
             "title": plain_text(brief(f, c)),
         })
+    forms.sort(key=lambda f: not f["sampled"])  # the form with Ts first, the builder's default
     if len(forms) < 2 and not kinds and not spec:
         return None
     grouped = {k for g in listed.groups for k in g}
@@ -1053,12 +1055,13 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         if i in d.twin:
             continue
         j = d.sampled.get(i)
-        decl = declaration(f, q) + ("\n\n" + declaration(fs[j], q) if j is not None else "")
-        inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(i), c)
-        if j is not None:
-            inner += f"<h4>With <code>Ts</code></h4><p>{brief(fs[j], c)}</p>" + blocks(body_of(j), c)
-        said = i == 0 and lede == brief(f, c)  # the lede is this form's @brief already: the line shows the call alone
-        desc += details(f"<code class=hl>{esc(d.call(i))};</code>" + ("" if said else f"<span class=s>{brief(f, c)}</span>"), inner, id_=d.anchor(i))
+        a, b = (j, i) if j is not None else (i, None)  # the form with Ts leads: a design starts from the continuous plant
+        decl = declaration(fs[a], q) + ("\n\n" + declaration(fs[b], q) if b is not None else "")
+        inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(a), c)
+        if b is not None:
+            inner += f"<h4>Without <code>Ts</code>, a sampled plant</h4><p>{brief(fs[b], c)}</p>" + blocks(body_of(b), c)
+        said = a == 0 and lede == brief(fs[a], c)  # the lede is this form's @brief already: the line shows the call alone
+        desc += details(f"<code class=hl>{esc(d.call(i))};</code>" + ("" if said else f"<span class=s>{brief(fs[a], c)}</span>"), inner, id_=d.anchor(i))
     section("description", "Description", desc, toc, body)
 
     # Input arguments: the template arguments a caller spells, then every @param once by the name its
@@ -1474,7 +1477,7 @@ def main() -> int:
         order += [SECTION_HOME[kind]] + [page_file(kind, n) for _, ns in CATEGORIES[kind] for n in ns]
     rank = {f: i for i, f in enumerate(order)}
     write(ONE_PAGE, "Every page", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
-    for f in ("style.css", "site.js"):
+    for f in ("style.css", "site.js", "icon.svg"):
         shutil.copyfile(SITE / f, BUILD / f)
     package(pages)
     check_links()
