@@ -35,6 +35,7 @@
 
 #include "damp/backend.hpp"
 #include "damp/concepts.hpp"
+#include "damp/controllers/action_governor.hpp"
 #include "damp/controllers/adrc.hpp"
 #include "damp/controllers/composition.hpp"
 #include "damp/controllers/esc.hpp"
@@ -72,6 +73,8 @@
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/filters/delay.hpp"
+#include "damp/filters/differentiator.hpp"
 #include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/math/complex.hpp"
@@ -313,6 +316,18 @@ concept StepsTo = requires(E e, const Args&... args) {
     requires std::is_same_v<decltype(e.step(args...)), Estimate>;
 };
 
+/** @brief A filter that keeps the innovation of its own reading (#295). */
+template<typename E>
+concept KeepsInnovation = requires(const E& e) { e.innovation(); };
+
+/** @brief A runtime that names a gain() beside its gains(): a name before the contract (#259). */
+template<typename E>
+concept NamesGain = requires(const E& e) { e.gain(); };
+
+/** @brief An action governor's old setter, before its limits were limits() and set_limits (#259). */
+template<typename G>
+concept SetsBounds = requires(G& g) { g.set_bounds(g.limits().b); };
+
 /** @brief A design result as every design's: success, a DesignStatus that says why it failed, and as<U>(). */
 template<typename R>
 concept CarriesStatus = requires(const R& r) {
@@ -344,6 +359,7 @@ static_assert(damp::constructible_from<UKF, Cart, float, design::KalmanNoise<2, 
 static_assert(ReportsValidity<ESKF> && ReportsUpdateStatus<ESKF> && ResetsEstimate<ESKF, 6, float> && UpdatesInnovation<ESKF, 6, 3, float>);
 static_assert(damp::constructible_from<ESKF, design::ESKFResult<6, 3, float>>);
 static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F, dt), error_state()
+static_assert(requires(ESKF e) { e.reset(); });        // forgets the last status, as the other filters' reset()
 static_assert(ReportsValidity<Attitude> && ReportsUpdateStatus<Attitude> && damp::constructible_from<Attitude, design::ESKFResult<6, 6, float>>);
 static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && damp::constructible_from<Navigator, design::ESKFResult<kInsErrorDim, kInsMeasDim, float>>);
 
@@ -397,6 +413,27 @@ static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhas
 static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DsogiPll<float>, float, AlphaBeta<float>>);
 static_assert(StepsTo<SogiFll<float>, float, float>);
 static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
+static_assert(StepsTo<RobustExactDifferentiator<float>, float, float>);       // ḟ, by value
+
+// What a tick that is all step did with its sample: the PLLs, the SOGI-FLL and the differentiator.
+static_assert(ReportsUpdateStatus<SinglePhasePLL<float>> && ReportsUpdateStatus<ThreePhasePLL<float>> && ReportsUpdateStatus<DsogiPll<float>>);
+static_assert(ReportsUpdateStatus<SogiFll<float>> && ReportsUpdateStatus<RobustExactDifferentiator<float>>);
+
+// The INS aiding helpers are the ESKF's measurement updates: they return nothing, the filter's
+// last_status() says whether the reading was taken.
+static_assert(requires(ErrorStateKalmanFilter<kInsErrorDim, float>& f, InsState<float>& x, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
+    requires std::is_void_v<decltype(ins_update_position(f, x, p, R))> && std::is_void_v<decltype(ins_update_velocity(f, x, p, R))>;
+    requires std::is_void_v<decltype(ins_update_zupt(f, x, R))> && std::is_void_v<decltype(ins_update_orientation(f, x, Quaternion<float>{}, R))>;
+    requires std::is_void_v<decltype(ins_update_pose(f, x, p, Quaternion<float>{}, R, R))>;
+});
+
+// A filter with a reading of its own keeps the last innovation of that reading; the EKF and the
+// UKF, whose readings each bring their size, keep none.
+static_assert(requires(const KF& k, const ESO<2, float>& e) {
+    { k.innovation() } -> std::same_as<const ColVec<1, float>&>;
+    { e.innovation() } -> std::same_as<const ColVec<1, float>&>;
+});
+static_assert(!KeepsInnovation<EKF> && !KeepsInnovation<UKF>);
 
 // The orientation filters tuned by a gain or τ: built from their design (design::complementary,
 // madgwick, mahony), valid() on whether it succeeded, last_status() on whether the step's readings
@@ -637,17 +674,18 @@ TEST_SUITE("Runtime contract") {
         CHECK(no_design.last_status() == UpdateStatus::refused);
 
         // DOB: an innovation that is not finite is refused, d̂ held.
-        DOB<T> dob{design::dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
-        dob.update(T{0}, T{1});
-        REQUIRE(dob.last_status() == UpdateStatus::ok);
-        const T held = dob.state().disturbance_hat;
-        for (const T bad : {nan, inf}) {
-            dob.update(T{0}, bad);
-            CHECK(dob.last_status() == UpdateStatus::refused);
-            dob.update(bad, T{0});
-            CHECK(dob.last_status() == UpdateStatus::refused);
+        DOB<T>     dob{design::dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
+        const auto refused = [&dob](T y_predicted, T y_measured) { // after a good reading, so the refusal must write the status
+            dob.update(T{0}, T{1});
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
+            const T held = dob.state().disturbance_hat;
+            dob.update(y_predicted, y_measured);
             CHECK(dob.last_status() == UpdateStatus::refused);
             CHECK(dob.state().disturbance_hat == held);
+        };
+        for (const T bad : {nan, inf}) {
+            refused(T{0}, bad);
+            refused(bad, T{0});
         }
     }
 
@@ -904,9 +942,108 @@ T matrix_second(int k) {
     return static_cast<T>((0.2 * std::cos(0.021 * k)) + (((k / 90) % 2 == 0) ? 0.1 : -0.1));
 }
 
+// Every tick form of detail::TickForms (#270), on a law of each shape: no r and no d, r, a measured
+// d, and both; on StateFeedback and on MPC.
+inline constexpr Matrix kLoadSpring{{0.0}, {1e-3}};
+inline constexpr auto   kFormsSf = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2});
+inline constexpr auto   kFormsSfR = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{});
+inline constexpr auto   kFormsSfD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsSfRD = design::state_feedback(kSpring, design::LQRCost{.Q = kQn * 1e4, .R = 1e-2}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpc = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0});
+inline constexpr auto   kFormsMpcR = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{});
+inline constexpr auto   kFormsMpcD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::MeasuredDisturbance{kLoadSpring});
+inline constexpr auto   kFormsMpcRD = design::mpc<12, 3>(kSpring, design::MPCCost{.Rdu = 1.0}, design::TrackedOutputs{}, design::MeasuredDisturbance{kLoadSpring});
+static_assert(kFormsSf.success && kFormsSfR.success && kFormsSfD.success && kFormsSfRD.success);
+static_assert(kFormsMpc.success && kFormsMpcR.success && kFormsMpcD.success && kFormsMpcRD.success);
+
+/**
+ * @brief The widest gap, relative to 1 + |u|, between two copies of a law ticked by a form and by
+ *        the widest form it forwards to, the trajectory zero: @p forms(law, k, i) runs form i, its
+ *        even i a form and i + 1 the widest one (0, 1 control; 2, 3 step; 4, 5 track, which
+ *        returns 0). Track takes a step's place every 20 ticks.
+ */
+template<typename L, typename Forms>
+double forms_gap(L a, L b, const Forms& forms) {
+    double worst = 0.0;
+    for (int k = 0; k < 60; ++k) {
+        if (k % 20 == 10) {
+            static_cast<void>(forms(a, k, 4));
+            static_cast<void>(forms(b, k, 5));
+            continue;
+        }
+        for (const int i : {2, 0}) {
+            const double ua = static_cast<double>(forms(a, k, i));
+            const double ub = static_cast<double>(forms(b, k, i + 1));
+            worst = std::max(worst, std::abs(ua - ub) / (1.0 + std::abs(ub)));
+        }
+    }
+    return worst;
+}
+
 } // namespace
 
 TEST_SUITE("Runtime contract") {
+    TEST_CASE_TEMPLATE("every tick form of StateFeedback and MPC gives the widest form's command, the trajectory zero", T, float, double) {
+        using C1 = ColVec<1, T>;
+        using X = ColVec<2, T>;
+        const X    x0{};
+        const C1   u0{};
+        const auto m = [](int k) { return X{matrix_reading<T>(k), matrix_second<T>(k)}; };
+        const auto r = [](int k) { return matrix_second<T>(k + 11); };
+        const auto d = [](int k) { return C1{matrix_reading<T>(k + 5)}; };
+        const auto u = [](int k) { return static_cast<T>(0.5) * matrix_reading<T>(k); };
+
+        const auto plain = [&](auto& l, int k, int i) -> T {
+            switch (i) {
+                case 0: return l.control();
+                case 1: return l.control(x0, u0);
+                case 2: return l.step(m(k));
+                case 3: return l.step(x0, u0, m(k));
+                case 4: l.track(u(k), m(k)); return T{0};
+                default: l.track(u(k), x0, u0, m(k)); return T{0};
+            }
+        };
+        const auto held = [&](auto& l, int k, int i) -> T {
+            switch (i) {
+                case 0: return l.control(r(k));
+                case 1: return l.control(r(k), x0, u0);
+                case 2: return l.step(r(k), m(k));
+                case 3: return l.step(r(k), x0, u0, m(k));
+                case 4: l.track(u(k), r(k), m(k)); return T{0};
+                default: l.track(u(k), r(k), x0, u0, m(k)); return T{0};
+            }
+        };
+        const auto loaded = [&](auto& l, int k, int i) -> T {
+            switch (i) {
+                case 0: return l.control(d(k));
+                case 1: return l.control(x0, u0, d(k));
+                case 2: return l.step(d(k), m(k));
+                case 3: return l.step(x0, u0, d(k), m(k));
+                case 4: l.track(u(k), d(k), m(k)); return T{0};
+                default: l.track(u(k), x0, u0, d(k), m(k)); return T{0};
+            }
+        };
+        const auto both = [&](auto& l, int k, int i) -> T {
+            switch (i) {
+                case 0: return l.control(r(k), d(k));
+                case 1: return l.control(r(k), x0, u0, d(k));
+                case 2: return l.step(r(k), d(k), m(k));
+                case 3: return l.step(r(k), x0, u0, d(k), m(k));
+                case 4: l.track(u(k), r(k), d(k), m(k)); return T{0};
+                default: l.track(u(k), r(k), x0, u0, d(k), m(k)); return T{0};
+            }
+        };
+        const double tol = 64.0 * static_cast<double>(eps<T>());
+        CHECK(forms_gap(Law<kFormsSf, T>{}, Law<kFormsSf, T>{}, plain) <= tol);
+        CHECK(forms_gap(typename Law<kFormsSfR, T>::Dense{kFormsSfR.template as<T>()}, typename Law<kFormsSfR, T>::Dense{kFormsSfR.template as<T>()}, held) <= tol);
+        CHECK(forms_gap(Law<kFormsSfD, T>{}, Law<kFormsSfD, T>{}, loaded) <= tol);
+        CHECK(forms_gap(typename Law<kFormsSfRD, T>::Tunable{}, typename Law<kFormsSfRD, T>::Tunable{}, both) <= tol);
+        CHECK(forms_gap(Law<kFormsMpc, T>{}, Law<kFormsMpc, T>{}, plain) <= tol);
+        CHECK(forms_gap(typename Law<kFormsMpcR, T>::Dense{kFormsMpcR.template as<T>()}, typename Law<kFormsMpcR, T>::Dense{kFormsMpcR.template as<T>()}, held) <= tol);
+        CHECK(forms_gap(Law<kFormsMpcD, T>{}, Law<kFormsMpcD, T>{}, loaded) <= tol);
+        CHECK(forms_gap(typename Law<kFormsMpcRD, T>::Tunable{}, typename Law<kFormsMpcRD, T>::Tunable{}, both) <= tol);
+    }
+
     TEST_CASE_TEMPLATE("the matrix families' Law and ::Tunable give their ::Dense's outputs over a run", T, float, double) {
         using C1 = ColVec<1, T>;
         const auto state_of = [](int k) { return ColVec<3, T>{matrix_reading<T>(k), matrix_second<T>(k), matrix_reading<T>(k - 1)}; };
@@ -1046,6 +1183,16 @@ static_assert(ReportsLastUpdate<FixedGainObserver<2, 1, 1, float>> && ReportsLas
 static_assert(ReportsLastUpdate<RLS<2, float>> && HoldsLimits<RLS<2, float>> && GainRetunable<RLS<2, float>> && ReportsValidity<RLS<2, float>>);
 static_assert(ReportsLastUpdate<FirstOrderPlantEstimator<float>> && HoldsLimits<FirstOrderPlantEstimator<float>> && GainRetunable<FirstOrderPlantEstimator<float>>);
 static_assert(ReportsLastUpdate<RLS<1, damp::complex<float>>> && !HoldsLimits<RLS<1, damp::complex<float>>>); // a complex estimate is not projected
+static_assert(ReportsLastUpdate<ParameterDriftMonitor<float>> && GainRetunable<ParameterDriftMonitor<float>> && ReportsValidity<ParameterDriftMonitor<float>>);
+
+// The contract's names only (#259): no gain() beside gains() meaning another number, an action
+// governor's polyhedron its limits, and no get_ prefix.
+static_assert(!NamesGain<DOB<float>> && requires(const DOB<float>& d) { d.innovation_weight(); });
+static_assert(!NamesGain<FirstOrderPlantEstimator<float>> && requires(const FirstOrderPlantEstimator<float>& e) { e.steady_state_gain(); });
+static_assert(HoldsLimits<ActionGovernor<2, 1, float>> && !SetsBounds<ActionGovernor<2, 1, float>>);
+static_assert(requires(const Delay<4, float>& d) {
+    { d.delay_samples() } -> std::same_as<size_t>;
+});
 static_assert(ReportsLastUpdate<Law<kPlacedSpring, float>::Tunable> && ReportsLastUpdate<Law<kPlacedSpring, float>> && ReportsLastUpdate<Law<kPlacedSpring, float>::Dense>);
 static_assert(ReportsLastUpdate<Law<kEsoChain, float>::Tunable> && ReportsLastUpdate<Law<kEsoChain, float>> && ReportsLastUpdate<Law<kEsoChain, float>::Dense>);
 static_assert(ReportsLastUpdate<std::remove_cvref_t<decltype(damp::declval<Law<kLqgSpring, float>::Tunable&>().estimator)>>); // the filter an LQ law holds
@@ -1067,6 +1214,8 @@ TEST_SUITE("Runtime contract") {
         CHECK(eso.last_status() == UpdateStatus::ok);
 
         for (const T bad : {nan, inf}) {
+            observer.update(C1{T{0}}); // a good reading first, so the refusal must write the status
+            REQUIRE(observer.last_status() == UpdateStatus::ok);
             observer.predict(C1{T{0}});
             const auto predicted = observer.state();
             const auto innovation = observer.innovation();
@@ -1076,10 +1225,17 @@ TEST_SUITE("Runtime contract") {
             CHECK((observer.innovation() - innovation).norm() == T{0});
 
             eso.predict(C1{T{0}});
+            const T y_hat = eso.output();
+            eso.update(C1{static_cast<T>(0.25)});
+            REQUIRE(eso.last_status() == UpdateStatus::ok);
+            CHECK(eso.innovation()[0] == static_cast<T>(0.25) - y_hat); // y − ŷ, kept
+            eso.predict(C1{T{0}});
             const auto eso_predicted = eso.state();
+            const auto eso_innovation = eso.innovation();
             eso.update(C1{bad});
             CHECK(eso.last_status() == UpdateStatus::refused);
             CHECK((eso.state() - eso_predicted).norm() == T{0});
+            CHECK(eso.innovation()[0] == eso_innovation[0]);
         }
 
         // The next finite reading is taken; reset() forgets the status.
@@ -1093,6 +1249,7 @@ TEST_SUITE("Runtime contract") {
         eso.reset();
         CHECK(observer.last_status() == UpdateStatus::ok);
         CHECK(eso.last_status() == UpdateStatus::ok);
+        CHECK(eso.innovation()[0] == T{0}); // reset clears it with the state
 
         // An observer that cannot run refuses every reading.
         FixedGainObserver<2, 1, 1, T> inert{};

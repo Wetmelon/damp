@@ -439,7 +439,7 @@ The other SISO laws:
 |---|---|---|---|
 | `Cascade` | `step(r, y_outer, y_inner)` | the inner law's (`limits()`, `set_limits()`); the outer law's are its own | `back_calculate`; the outer law holds while the inner command is clamped (its `limits().input`); `track(u, r, y_outer, y_inner)` |
 | `SwitchedController` | `set_mode`, `step(r, y)`, `inject(u)` | `input`: the active law's, and `set_limits()` sets it on every law | `back_calculate` goes to the active law; a law switched in tracks the last applied command, and its first step returns it where the law has the memory to (a PID's integral, a super-twisting law's v); `track(u, r, y)` |
-| `ActionGovernor` | `filter(u_des)` | A·u ≤ b (box, affine or CBF rows); `set_bounds(b)` each tick | if the projection fails it sends the last safe u |
+| `ActionGovernor` | `filter(u_des)` | A·u ≤ b (box, affine or CBF rows); `set_limits(b)` each tick | if the projection fails it sends the last safe u |
 
 ## Limits and anti-windup
 

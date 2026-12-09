@@ -256,7 +256,7 @@ public:
     /** @brief Set the step size h */
     void set_step_size(T h) { h_ = h; }
     /** @brief The step size h */
-    [[nodiscard]] T get_step_size() const { return h_; }
+    [[nodiscard]] T step_size() const { return h_; }
 
 private:
     mutable IntegratorType integrator_;
@@ -609,7 +609,7 @@ public:
     /** @brief Replace the options (tolerances, step limits, nfev cap) */
     void set_options(AdaptiveOptions<NX, T> opts) { opts_ = opts; }
     /** @brief The current options */
-    [[nodiscard]] AdaptiveOptions<NX, T> get_options() const { return opts_; }
+    [[nodiscard]] AdaptiveOptions<NX, T> options() const { return opts_; }
 
 
 private:

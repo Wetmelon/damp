@@ -381,7 +381,8 @@ struct ConstantEso : EsoMatrices<Res, T> {
  * input the plant holds over it; call it alone through a missed sample. update(y) corrects
  * the state without advancing time, and last_status() says whether it took the reading: one that
  * is not finite, or any on an ESO that is not valid(), is refused and the state left as it was. step(y, u) is the fused tick: u is the input applied over
- * the last period, then y corrects.
+ * the last period, then y corrects. innovation() is the last reading's y − ŷ, kept as
+ * FixedGainObserver keeps its own: one scalar of RAM, on every store.
  *
  * Low-latency ISR: update(y), compute and write the command, back_calculate(u_sat), predict().
  * step(y) is predict() then update(y).
@@ -402,6 +403,7 @@ class ESO {
     [[no_unique_address]] typename Store::Gamma            Gamma_{};                       ///< ZOH input map
     [[no_unique_address]] typename Store::L                L_{};                           ///< Current-estimator gain
     ColVec<NX + 1, T>                                      z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
+    ColVec<1, T>                                           innov_{};                       ///< The last innovation y − ŷ the update took
     T                                                      u_prev_{T{0}};                  ///< Last applied command (post-saturation)
     UpdateStatus                                           last_status_{UpdateStatus::ok}; ///< What the last measurement update did
     [[no_unique_address]] detail::Validity<Store::checked> valid_{Store::constant};        ///< A successful discrete (Ts > 0) design; always true, in no storage, on a `constexpr` design's Law and ::Tunable
@@ -466,6 +468,7 @@ public:
           Gamma_(detail::dense_of(other.Gamma_).template as<T>()),
           L_(detail::dense_of(other.L_).template as<T>()),
           z_(other.z_.template as<T>()),
+          innov_(other.innov_.template as<T>()),
           u_prev_(static_cast<T>(other.u_prev_)),
           last_status_(other.last_status_),
           valid_(other.valid_) {}
@@ -504,12 +507,16 @@ public:
                 return;
             }
             z = ColVec<NX + 1, T>(z + (L_ * ColVec<1, T>{innovation}));
+            innov_[0] = innovation;
             last_status_ = UpdateStatus::ok;
         });
     }
 
     /** @brief What the last measurement update did: taken, or refused (an ESO that is not valid(), a reading that is not finite). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief The last innovation y − ŷ the update took: as it was before a refused one, 0 before the first. */
+    [[nodiscard]] constexpr const ColVec<1, T>& innovation() const { return innov_; }
 
     /**
      * @brief Install a redesign of the same order: Φ, Γ and L of @p result (any scalar), a new ω_o
@@ -574,12 +581,13 @@ public:
     /** @brief Command the ESO used last tick (post-back_calculate if you called it). */
     [[nodiscard]] constexpr T last_command() const { return u_prev_; }
 
-    /** @brief Zero the state and the held input, and forget the last status. */
+    /** @brief Zero the state, the innovation and the held input, and forget the last status. */
     constexpr void reset() { reset(ColVec<NX + 1, T>{}); }
 
-    /** @brief Start from @p z0 with no held input and the last status forgotten: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
+    /** @brief Start from @p z0 with no held input or innovation and the last status forgotten: e.g. [y₀, 0, 0] avoids the startup transient from ẑ = 0. */
     constexpr void reset(const ColVec<NX + 1, T>& z0) {
         z_ = z0;
+        innov_ = ColVec<1, T>{};
         u_prev_ = T{0};
         last_status_ = UpdateStatus::ok;
     }

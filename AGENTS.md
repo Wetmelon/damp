@@ -130,7 +130,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - `.x` and `.u` left out are 0, and `.y` left out does not compile on a runtime that reads it (a filter's readings, r in y's units, output limits);
   - a runtime whose model holds more than the plant (delay states, a measured disturbance's input) places the point on it itself (`detail::filter_point`), and `operating_point()` returns the plant's point. A filter's type names the plant its point is of (`detail::PointPlant`, the last parameter of `design::ObserverResult`), so a point of another size does not compile;
   - the estimate and the limits stay where they are, and a point with an entry that is not finite is refused (false, nothing changed);
-  - the model inverses have none: `set_gains(res)` installs a redesign's point.
+  - a model inverse's type names its plant (`detail::InversePlant`), and its point is placed as its design places it; `set_gains(res)` also installs a redesign's point.
 - The stored deviation has one internal name, `at_command()`, which a law reads in place. No tick takes an estimate to absolute units and back: the point is added only where a value is read out.
 - A difference from the point (y − y_op, u − u_op, r − r_op, x_ref − x_op) is formed once and goes through `detail::formed` before anything is subtracted from it or multiplies it. A sum with the point is not a cancellation and needs no fence.
 - Nothing is formed absolute and then taken back to a deviation, with or without fast-math:

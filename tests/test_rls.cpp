@@ -114,7 +114,6 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK_FALSE(inert.valid());
         inert.update(1.0, 1.0);
         CHECK(inert.last_status() == UpdateStatus::refused);
-        CHECK(inert.last_status() == UpdateStatus::refused);
         CHECK_FALSE(inert.set_gains({.memory = 1.0, .p0 = 1.0}));
         inert.reset();
         CHECK_FALSE(inert.valid()); // reset keeps the failed design inert
@@ -138,23 +137,23 @@ TEST_SUITE("Recursive Least Squares") {
     }
 
     TEST_CASE_TEMPLATE("An update with a regressor or reading that is not finite is refused, θ and P left as they were", T, float, double) {
-        const T   nan = test::runtime_nan<T>();
-        const T   inf = test::runtime_inf<T>();
-        RLS<2, T> rls(design::rls<2>({.memory = T{1}, .p0 = T{10}}, static_cast<T>(kTs)));
-        rls.update(ColVec{T{1}, T{0.5}}, T{2});
-        REQUIRE(rls.last_status() == UpdateStatus::ok);
-        const auto before = rls.state();
-        for (const T bad : {nan, inf}) {
-            rls.update(ColVec{T{1}, T{0.5}}, bad);
-            CHECK(rls.last_status() == UpdateStatus::refused);
-            CHECK(rls.last_status() == UpdateStatus::refused);
-            rls.update(ColVec{bad, T{0.5}}, T{2});
+        const T    nan = test::runtime_nan<T>();
+        const T    inf = test::runtime_inf<T>();
+        RLS<2, T>  rls(design::rls<2>({.memory = T{1}, .p0 = T{10}}, static_cast<T>(kTs)));
+        const auto refused = [&rls](const ColVec<2, T>& phi, T y) { // after a good sample, so the refusal must write the status
+            rls.update(ColVec{T{1}, T{0.5}}, T{2});
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
+            const auto before = rls.state();
+            rls.update(phi, y);
             CHECK(rls.last_status() == UpdateStatus::refused);
             CHECK((rls.state().theta - before.theta).norm() == T{0});
             CHECK((rls.state().covariance - before.covariance).norm() == T{0});
+        };
+        for (const T bad : {nan, inf}) {
+            refused(ColVec{T{1}, T{0.5}}, bad);
+            refused(ColVec{bad, T{0.5}}, T{2});
         }
         rls.update(ColVec{T{1}, T{0.5}}, T{2}); // the next finite sample is taken
-        CHECK(rls.last_status() == UpdateStatus::ok);
         CHECK(rls.last_status() == UpdateStatus::ok);
     }
 

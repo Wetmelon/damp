@@ -222,9 +222,11 @@ template<size_t NU, typename T = double>
 /**
  * @brief Runtime action governor — QP projection of u_des onto A u ≤ b
  *
- * Stores a fixed (or tick-updated) inequality set and projects each call via
- * @ref design::project_affine. Default scalar type is @c float for embedded
- * deployment; for design-time checks prefer @c double via @ref design::project_affine.
+ * Stores a fixed (or tick-updated) inequality set, its limits(), and projects each call via
+ * @ref design::project_affine. limits() and set_limits(lim) read and move the polyhedron, as every
+ * runtime's limits are read and moved; set_limits(b) moves only b (a state-dependent b(x), fixed
+ * normals). Default scalar type is @c float for embedded deployment; for design-time checks
+ * prefer @c double via @ref design::project_affine.
  *
  * @tparam NU Number of inputs (keep small: 1–4)
  * @tparam NI Number of inequality rows
@@ -237,20 +239,44 @@ template<size_t NU, size_t NI, typename T = float>
     requires damp::is_floating_point_v<T>
 class ActionGovernor {
 public:
+    /** @brief The polyhedron A u ≤ b the governor projects onto: its limits. */
+    struct Limits {
+        Matrix<NI, NU, T> A{}; ///< The rows' normals, aᵢᵀ u ≤ bᵢ
+        ColVec<NI, T>     b{}; ///< The rows' bounds; a row at design::unbounded_bound() is skipped
+    };
+
     constexpr ActionGovernor() = default;
 
-    constexpr ActionGovernor(const Matrix<NI, NU, T>& A, const ColVec<NI, T>& b) : A_(A), b_(b) {}
+    /** @brief Onto the polyhedron @p A u ≤ @p b. */
+    constexpr ActionGovernor(const Matrix<NI, NU, T>& A, const ColVec<NI, T>& b) : lim_{A, b} {}
 
-    constexpr void set_constraints(const Matrix<NI, NU, T>& A, const ColVec<NI, T>& b) {
-        A_ = A;
-        b_ = b;
+    /** @brief The polyhedron A u ≤ b in force. */
+    [[nodiscard]] constexpr const Limits& limits() const { return lim_; }
+
+    /**
+     * @brief Move the polyhedron: A and b both
+     * @return false, nothing changed, for an entry of A or b that is not finite (a row is
+     *         unbounded at design::unbounded_bound(), never at +Inf)
+     */
+    [[nodiscard]] constexpr bool set_limits(const Limits& lim) {
+        if (!finite(lim.A) || !finite(lim.b)) {
+            return false;
+        }
+        lim_ = lim;
+        return true;
     }
 
-    /** @brief Update only the bound vector (state-dependent b(x), fixed normals). */
-    constexpr void set_bounds(const ColVec<NI, T>& b) { b_ = b; }
-
-    [[nodiscard]] constexpr const Matrix<NI, NU, T>& A() const { return A_; }
-    [[nodiscard]] constexpr const ColVec<NI, T>&     b() const { return b_; }
+    /**
+     * @brief Move only the bounds b, the normals A kept (a state-dependent b(x))
+     * @return false, nothing changed, for an entry that is not finite
+     */
+    [[nodiscard]] constexpr bool set_limits(const ColVec<NI, T>& b) {
+        if (!finite(b)) {
+            return false;
+        }
+        lim_.b = b;
+        return true;
+    }
 
     /**
      * @brief Project @p u_des onto the stored polyhedron
@@ -260,21 +286,21 @@ public:
      * Updates the fail-closed hold (@ref last_safe) when @c success is true.
      */
     [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(const ColVec<NU, T>& u_des) {
-        return hold(design::project_affine(u_des, A_, b_));
+        return hold(design::project_affine(u_des, lim_.A, lim_.b));
     }
 
     /**
      * @brief Project @p u_des with a one-shot bound vector @p b
      *
-     * Does not overwrite the stored @c b_. Useful when @f$b = b(x)@f$ changes
-     * every tick (e.g. CBF) while @f$A@f$ is fixed or also passed via
-     * @ref set_constraints. Fail-closed like filter(u_des).
+     * Does not overwrite the stored b. Useful when @f$b = b(x)@f$ changes
+     * every tick (e.g. CBF) while @f$A@f$ is fixed or also moved by
+     * @ref set_limits. Fail-closed like filter(u_des).
      */
     [[nodiscard]] constexpr CommandProjectionResult<NU, T> filter(
         const ColVec<NU, T>& u_des,
         const ColVec<NI, T>& b
     ) {
-        return hold(design::project_affine(u_des, A_, b));
+        return hold(design::project_affine(u_des, lim_.A, b));
     }
 
     /**
@@ -307,7 +333,7 @@ public:
      */
     template<typename U>
     [[nodiscard]] constexpr ActionGovernor<NU, NI, U> as() const {
-        return ActionGovernor<NU, NI, U>{A_.template as<U>(), detail::convert_bounds<U>(b_)};
+        return ActionGovernor<NU, NI, U>{lim_.A.template as<U>(), detail::convert_bounds<U>(lim_.b)};
     }
 
 private:
@@ -322,9 +348,14 @@ private:
         return res;
     }
 
-    Matrix<NI, NU, T> A_{};
-    ColVec<NI, T>     b_{};
-    ColVec<NU, T>     last_safe_{}; ///< fail-closed hold
+    /** @brief Whether every entry of @p m is finite. */
+    template<size_t R, size_t C>
+    [[nodiscard]] static constexpr bool finite(const Matrix<R, C, T>& m) {
+        return mat::all_of(m, [](T v) { return damp::isfinite(v); });
+    }
+
+    Limits        lim_{};       ///< The polyhedron A u ≤ b
+    ColVec<NU, T> last_safe_{}; ///< fail-closed hold
 };
 
 } // namespace damp

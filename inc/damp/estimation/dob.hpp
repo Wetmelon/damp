@@ -47,9 +47,9 @@ namespace design {
  *        result's gains, and what DOB::gains and set_gains read and take
  *
  * `design::dob({.bandwidth = 50.0, .leak_time = 2.0}, Ts)`. Each update is
- * d̂ ← (1 − leak)·d̂ + gain·ν, the innovation ν = y − ŷ the caller forms. When the caller's
+ * d̂ ← (1 − leak)·d̂ + innovation_weight·ν, the innovation ν = y − ŷ the caller forms. When the caller's
  * prediction ŷ carries d̂, ν = d − d̂ and d̂ follows d as a first-order lag at the bandwidth,
- * @f$\text{gain} = 1 - e^{-\omega_b T_s}@f$, its pole @f$e^{-\omega_b T_s}@f$ exact for a d held
+ * the weight @f$1 - e^{-\omega_b T_s}@f$, its pole @f$e^{-\omega_b T_s}@f$ exact for a d held
  * over the period. The leak is a time constant, leak = 1 − e^{−Ts/τ}: with no innovation d̂ decays
  * as e^{−t/τ}.
  *
@@ -100,18 +100,18 @@ struct DOBLimits {
 };
 
 /**
- * @brief A first-order disturbance observer's design: its tuning, the per-sample gain and leak it
+ * @brief A first-order disturbance observer's design: its tuning, the per-sample innovation weight and leak it
  *        runs at Ts, its deadband and limits, and whether and why it failed
  */
 template<typename T = double>
 struct [[nodiscard]] DOBResult {
     DOBSpec<T>   gains{};                                 ///< The bandwidth ω_b and the leak time τ
-    T            gain{};                                  ///< 1 − e^{−ω_b·Ts}: the share of the innovation an update takes
+    T            innovation_weight{};                     ///< 1 − e^{−ω_b·Ts}: the share of the innovation an update takes
     T            leak{};                                  ///< 1 − e^{−Ts/τ}: the share of d̂ an update forgets (0: an integrator)
     T            Ts{};                                    ///< The period between updates [s]
     T            deadband{};                              ///< InnovationDeadband::threshold (0: none)
     DOBLimits<T> limits{};                                ///< The box d̂ is clamped into (DisturbanceLimits; unbounded without one)
-    T            steady_state_gain{};                     ///< gain/leak, d̂ per unit of a constant innovation not fed back; 0 for an integrator, which has none
+    T            steady_state_gain{};                     ///< innovation_weight/leak, d̂ per unit of a constant innovation not fed back; 0 for an integrator, which has none
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
 
@@ -123,7 +123,7 @@ struct [[nodiscard]] DOBResult {
     [[nodiscard]] constexpr DOBResult<U> as() const {
         return DOBResult<U>{
             gains.template as<U>(),
-            static_cast<U>(gain),
+            static_cast<U>(innovation_weight),
             static_cast<U>(leak),
             static_cast<U>(Ts),
             static_cast<U>(deadband),
@@ -146,7 +146,7 @@ template<typename T>
 }
 
 /**
- * @brief The per-sample gain and leak of @p spec at @p Ts, each 1 − e^{−x} without the
+ * @brief The per-sample innovation weight and leak of @p spec at @p Ts, each 1 − e^{−x} without the
  *        cancellation at small x (one_minus_exp_neg_over_x); nullopt for a bandwidth that is not
  *        finite and positive or a leak time that is negative or not finite
  */
@@ -208,7 +208,7 @@ template<typename T, typename... Opts>
  * inverts a nominal plant. The result runs on DOB, `DOB<float> dob{res.as<float>()}`: each tick
  * dob.update(y_model, y), then u = dob.compensate(u_nominal).
  *
- * Each update is d̂ ← (1 − leak)·d̂ + gain·ν. The gain comes from the bandwidth: d̂ follows d as a
+ * Each update is d̂ ← (1 − leak)·d̂ + innovation_weight·ν. The weight comes from the bandwidth: d̂ follows d as a
  * first-order lag at @f$\omega_b@f$, exact for a d held over the period. The leak comes from a time
  * constant τ (none for τ = 0 or unbounded: an integrator).
  *
@@ -222,7 +222,7 @@ template<typename T, typename... Opts>
  * @param spec The tuning: the bandwidth and the leak time.
  * @param Ts The period between updates, finite and positive [s]
  * @param opts The options, in any order, at most one of each kind.
- * @return The design, a @ref DOBResult, with the per-sample gain and leak it runs at Ts.
+ * @return The design, a @ref DOBResult, with the per-sample innovation weight and leak it runs at Ts.
  *
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not finite and positive.
@@ -257,7 +257,7 @@ template<typename T, typename... Opts>
     }
     Result out{
         .gains = spec,
-        .gain = rates->first,
+        .innovation_weight = rates->first,
         .leak = rates->second,
         .Ts = Ts,
         .deadband = deadband,
@@ -711,13 +711,13 @@ struct DOBState {
  * @brief Lightweight SISO disturbance observer runtime, from design::dob
  *
  * Each update(ŷ, y) takes the innovation ν = y − ŷ (0 inside the deadband) and runs
- * d̂ ← (1 − leak)·d̂ + gain·ν, then clamps d̂ into limits().disturbance; compensate(u) is u − d̂.
+ * d̂ ← (1 − leak)·d̂ + innovation_weight·ν, then clamps d̂ into limits().disturbance; compensate(u) is u − d̂.
  *
  * | Member | What it is |
  * | --- | --- |
  * | update(ŷ, y) | one sample: refused, d̂ unchanged, on a failed design or an innovation that is not finite (last_status() says so) |
  * | compensate(u) | u − d̂ |
- * | gains(), set_gains(g) | the bandwidth and leak time in force (design::DOBSpec): the per-sample gain and leak recomputed at the design's Ts |
+ * | gains(), set_gains(g) | the bandwidth and leak time in force (design::DOBSpec): the per-sample innovation weight and leak recomputed at the design's Ts |
  * | limits(), set_limits(lim) | the box d̂ is clamped into (design::DOBLimits) |
  *
  * A failed design does not compile when constant-evaluated, the error naming its status; at run
@@ -742,7 +742,7 @@ public:
     /** @brief From its design. */
     constexpr DOB(const design::DOBResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : gains_(design.gains),
-          gain_(design.gain),
+          weight_(design.innovation_weight),
           leak_(design.leak),
           Ts_(design.Ts),
           deadband_(design.deadband),
@@ -764,7 +764,7 @@ public:
         if (damp::abs(innovation) < deadband_) {
             innovation = T{0};
         }
-        state_.disturbance_hat = limits_.disturbance.saturate(ColVec<1, T>{((T{1} - leak_) * state_.disturbance_hat) + (gain_ * innovation)})(0);
+        state_.disturbance_hat = limits_.disturbance.saturate(ColVec<1, T>{((T{1} - leak_) * state_.disturbance_hat) + (weight_ * innovation)})(0);
         state_.innovation = innovation;
         state_.initialized = true;
         record(true);
@@ -783,7 +783,7 @@ public:
     [[nodiscard]] constexpr design::DOBSpec<T> gains() const { return gains_; }
 
     /**
-     * @brief Retune the bandwidth and the leak time: the per-sample gain and leak recomputed at the
+     * @brief Retune the bandwidth and the leak time: the per-sample innovation weight and leak recomputed at the
      *        design's Ts, d̂ kept
      * @return false, nothing changed, on an observer that is not valid() or for a tuning design::dob
      *         would refuse
@@ -795,7 +795,7 @@ public:
             return false;
         }
         gains_ = g;
-        gain_ = rates->first;
+        weight_ = rates->first;
         leak_ = rates->second;
         return true;
     }
@@ -818,8 +818,8 @@ public:
         return true;
     }
 
-    /** @brief 1 − e^{−ω_b·Ts}, the share of the innovation an update takes. */
-    [[nodiscard]] constexpr T gain() const { return gain_; }
+    /** @brief 1 − e^{−ω_b·Ts}, the share of the innovation an update takes: the per-sample weight gains() sets, not a gain of its own. */
+    [[nodiscard]] constexpr T innovation_weight() const { return weight_; }
     /** @brief 1 − e^{−Ts/τ}, the share of d̂ an update forgets (0: an integrator). */
     [[nodiscard]] constexpr T leak() const { return leak_; }
     /** @brief An innovation smaller than this is taken as 0. */
@@ -838,7 +838,7 @@ private:
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     design::DOBSpec<T>   gains_{};                       ///< The bandwidth and leak time
-    T                    gain_{};                        ///< Per-sample gain
+    T                    weight_{};                      ///< Per-sample innovation weight
     T                    leak_{};                        ///< Per-sample leak
     T                    Ts_{};                          ///< [s] The design's period, for set_gains
     T                    deadband_{};                    ///< |ν| below this is 0

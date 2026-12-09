@@ -95,6 +95,10 @@ struct EncoderGateConfig {
  * Gate before anything stateful: a PhaseUnwrapper fed a glitch would count it as a turn.
  * For a single-turn sensor, place the reading on the turn nearest the prediction first.
  *
+ * Not an estimator: it holds no estimate, only the last reading it accepted. update(tracker, …)
+ * returns its verdict, what became of the reading (check's), and the estimator it gates keeps its
+ * own rule: EncoderTracker::update returns nothing, and its last_status() says what it did.
+ *
  * @code
  * EncoderGate<float> gate{{.tolerance = 4.0F, .max_accel = 2e9F, .stale_time = 1e-3F}};
  * // each encoder frame:

@@ -105,6 +105,11 @@ constexpr auto                   kInverse = design::output_inverse<4>(kLag, kTs,
 constexpr auto                   kInverseHand = design::output_inverse<4>(kLag, kTs);
 constexpr auto                   kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
 static_assert(kForward.success && kForwardHand.success && kForwardMoved.success && kInverse.success && kInverseHand.success && kInverseMoved.success);
+constexpr auto kForwardDelayed = design::state_feedforward(kLag, kTs, design::InputDelay<2>{0.08}, kHeld);
+constexpr auto kForwardDelayedMoved = design::state_feedforward(kLag, kTs, design::InputDelay<2>{0.08}, kHeldMoved);
+constexpr auto kInverseDelayed = design::output_inverse<4>(kLag, kTs, design::InputDelay<2>{0.08}, kHeld);
+constexpr auto kInverseDelayedMoved = design::output_inverse<4>(kLag, kTs, design::InputDelay<2>{0.08}, kHeldMoved);
+static_assert(kForwardDelayed.success && kForwardDelayedMoved.success && kInverseDelayed.success && kInverseDelayedMoved.success);
 
 // The MHE on the lag at those two points, which differ in x, u and y and are both steady states of
 // its model (u = 2x): the estimator moved from one to the other is the one designed there.
@@ -823,6 +828,68 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         const auto q = inverse.step(rest);
         CHECK(within_ulps(q.x, kHeldMoved.x, 64.0, 1.0));
         CHECK(within_ulps(q.u, kHeldMoved.u, 64.0, 1.0));
+    }
+
+    TEST_CASE_TEMPLATE("set_operating_point moves an inverse's point: the inverse designed at the new point, its maps kept", T, float, double) {
+        //! The point is the plant's, the delay states at u_op placed by the runtime; the Law, whose
+        //! point is a constant of the type, and an inverse about no point have none.
+        static_assert(!requires(Law<kForward, T> l) { l.set_operating_point(kHeldMoved); });
+        static_assert(!requires(Law<kInverse, T> l) { l.set_operating_point(kHeldMoved); });
+        static_assert(!requires(Law<kForwardHand, T>::Dense l) { l.set_operating_point(kHeldMoved); });
+        static_assert(!requires(Law<kInverseHand, T>::Dense l) { l.set_operating_point(kHeldMoved); });
+
+        const auto forward = [](auto moved, const auto& designed) {
+            using X = ColVec<std::remove_cvref_t<decltype(designed.B_pinv)>::cols(), T>;
+            REQUIRE(moved.set_operating_point(kHeldMoved));
+            StateFeedforward at{designed.template as<T>()};
+            for (int k = 0; k < 10; ++k) {
+                X x{};
+                X x_next{};
+                x(0) = static_cast<T>(0.5) + (static_cast<T>(0.01) * static_cast<T>(k));
+                x_next(0) = x(0) + static_cast<T>(0.01);
+                CHECK(within_ulps(T(moved.control(x, x_next)), T(at.control(x, x_next)), T{16}, T{1}));
+            }
+            const auto             before = moved;
+            design::OperatingPoint bad = kHeldMoved;
+            bad.u(0) = damp::test::runtime_nan<double>();
+            CHECK_FALSE(moved.set_operating_point(bad)); // refused, nothing changed
+            const X at_point{};
+            CHECK(T(moved.control(at_point, at_point)) == T(before.control(at_point, at_point)));
+        };
+        forward(StateFeedforward{kForward.template as<T>()}, kForwardMoved);
+        forward(typename Law<kForward, T>::Tunable{}, kForwardMoved);
+        forward(StateFeedforward{kForwardDelayed.template as<T>()}, kForwardDelayedMoved);
+
+        const auto inverse = [](auto moved, const auto& designed) {
+            using Inverse = std::remove_cvref_t<decltype(moved)>;
+            REQUIRE(moved.set_operating_point(kHeldMoved));
+            OutputInverse at{designed.template as<T>()};
+            for (int k = 0; k < 10; ++k) {
+                typename Inverse::Preview ahead{};
+                for (size_t j = 0; j < ahead.size(); ++j) {
+                    ahead[j] = ColVec<1, T>{static_cast<T>(0.6) + (static_cast<T>(0.01) * static_cast<T>(k + static_cast<int>(j)))};
+                }
+                const auto q = moved.step(ahead);
+                const auto q_at = at.step(ahead);
+                CHECK(within_ulps(q.x, q_at.x, T{64}, T{1}));
+                CHECK(within_ulps(q.u, q_at.u, T{64}, T{1}));
+            }
+            design::OperatingPoint bad = kHeldMoved;
+            bad.y(0) = damp::test::runtime_inf<double>();
+            CHECK_FALSE(moved.set_operating_point(bad));
+            CHECK(moved.point.y(0) == static_cast<T>(kHeldMoved.y(0))); // nothing changed
+        };
+        inverse(OutputInverse{kInverse.template as<T>()}, kInverseMoved);
+        inverse(typename Law<kInverse, T>::Tunable{}, kInverseMoved);
+        inverse(OutputInverse{kInverseDelayed.template as<T>()}, kInverseDelayedMoved);
+
+        //! .x and .u left out are 0: the feedforward about u_op alone is the one designed there.
+        static constexpr design::OperatingPoint kInputOnly{.x = {}, .u = {1.2}};
+        StateFeedforward                        ff{kForward.template as<T>()};
+        REQUIRE(ff.set_operating_point(kInputOnly));
+        StateFeedforward   ff_at{design::state_feedforward(kLag, kTs, kInputOnly).template as<T>()};
+        const ColVec<2, T> x{static_cast<T>(0.3), T{0}};
+        CHECK(within_ulps(T(ff.control(x, x)), T(ff_at.control(x, x)), T{16}, T{1}));
     }
 
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {

@@ -509,14 +509,45 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     CHECK(kf_sing.last_status() == UpdateStatus::ok); // no update yet
     kf_sing.update(ColVec{1.0});
     CHECK(kf_sing.last_status() == UpdateStatus::refused);
-    CHECK(kf_sing.last_status() == UpdateStatus::refused);
-    static_cast<void>(kf_sing.step(ColVec{1.0}, ColVec{0.0})); // step drops the bool: the status keeps it
+    kf_sing.reset();                                           // the status back to ok: step's update must write its own
+    static_cast<void>(kf_sing.step(ColVec{1.0}, ColVec{0.0})); // step returns the estimate: the status keeps the outcome
     CHECK(kf_sing.last_status() == UpdateStatus::refused);
     kf.update(ColVec{0.5});
     CHECK(kf.last_status() == UpdateStatus::ok);
-    CHECK(kf.last_status() == UpdateStatus::ok);
     kf_sing.reset();
     CHECK(kf_sing.last_status() == UpdateStatus::ok);
+}
+
+TEST_CASE_TEMPLATE("KalmanFilter::innovation(): the model's own reading's, kept across a refusal and a reading of another C", T, float, double) {
+    StateSpace<2, 1, 1, T, 2, 1> sys{};
+    sys.A = Matrix<2, 2, T>::identity();
+    sys.B = Matrix<2, 1, T>{{T{0}}, {T{1}}};
+    sys.C = Matrix<1, 2, T>{{T{1}, T{0}}};
+    sys.G = Matrix<2, 2, T>::identity();
+    sys.H = Matrix<1, 1, T>::identity();
+    sys.Ts = T{1};
+    KalmanFilter kf{sys, {.Q = Matrix<2, 2, T>::identity() * static_cast<T>(1e-3), .R = T{1}}};
+    CHECK(kf.innovation()[0] == T{0}); // 0 before the first update
+
+    // The model's own reading: y − C x̂ at the prediction.
+    kf.predict(ColVec<1, T>{static_cast<T>(0.5)});
+    const T predicted = kf.state()[0];
+    kf.update(ColVec<1, T>{static_cast<T>(2.0)});
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
+    const T kept = kf.innovation()[0];
+    CHECK(kept == doctest::Approx(static_cast<double>(T{2} - predicted)));
+
+    // A reading of another C, here of the same size, is not the model's own: the innovation stays.
+    kf.update(ColVec<1, T>{T{3}}, Matrix<1, 2, T>{{T{0}, T{1}}}, Matrix<1, 1, T>{T{1}});
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
+    CHECK(kf.innovation()[0] == kept);
+
+    // A refused reading leaves it; reset(x0, P0) clears it.
+    kf.update(ColVec<1, T>{runtime_nan<T>()});
+    CHECK(kf.last_status() == UpdateStatus::refused);
+    CHECK(kf.innovation()[0] == kept);
+    kf.reset(ColVec<2, T>{}, Matrix<2, 2, T>::identity());
+    CHECK(kf.innovation()[0] == T{0});
 }
 
 TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) and update(y, C, D, R)") {
