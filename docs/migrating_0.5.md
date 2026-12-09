@@ -20,3 +20,12 @@ A design's spec, the argument after the plant (or `pll`'s `f_nom`) and `Ts`, nam
 | `design::classical_dob<NQ>(plant, kTs, {.q_bandwidth = w}, opts...)` | `design::classical_dob<NQ>(plant, kTs, design::ClassicalDobSpec{.q_bandwidth = w}, opts...)` |
 | `design::pll(f_nom, kTs, {.bandwidth = w, .damping = z}, opts...)` | `design::pll(f_nom, kTs, design::PLLSpec{.bandwidth = w, .damping = z}, opts...)` |
 | `design::kind::Weights` | `design::kind::GainSpec`, `state_feedback`'s slot; `MPCCost`, `ClassicalDobSpec` and `PLLSpec` have kinds of their own |
+
+## An IMU's noise density is one-sided
+
+`gyro_density` and `accel_density` (`design::AttitudeNoise`, `design::InsNoise`) are one-sided amplitude densities in units/√Hz, the number a datasheet gives and `damp::reading_variance` takes. The intensity of the white noise is half the square, where 0.4 took the square, so the same number gives half the process noise. The bias walks are unchanged.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `.gyro_density = n`, read as an angle random walk in rad/√s | `.gyro_density = n * sqrt(2)` for the same filter; from a datasheet, its rate noise density as given |
+| `.accel_density = n`, read as a velocity random walk | `.accel_density = n * sqrt(2)` for the same filter; from a datasheet, its noise density as given |

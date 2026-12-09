@@ -26,6 +26,7 @@ and [known limitations](docs/known_limitations.md)).
 - Breaking: the spec after a design's plant (or `pll`'s `f_nom`) and `Ts` names its type, with no default: `state_feedback` takes `LQRCost`, `Poles` or `Gain`, `observer` takes `KalmanNoise`, `ObserverPoles` or `ObserverGain`, and `mpc`, `kalman`, `mhe`, `classical_dob` and `pll` take `MPCCost`, `KalmanNoise`, `ClassicalDobSpec` and `PLLSpec`. Bare braces there don't compile, and the message names the kinds the slot takes; a design that takes its spec first, `design::dob({…}, kTs)` and the like, is unchanged ([#343](https://github.com/Wetmelon/damp/issues/343)).
 - Breaking: the costs are named for what they are: `LQRWeights` is `LQRCost`, `MPCWeights` is `MPCCost`, `TerminalWeight` is `TerminalCost`, and `kind::Weights` is `kind::GainSpec`; [docs/migrating_0.5.md](docs/migrating_0.5.md) lists each old spelling and its replacement.
 - Breaking: `MPCCost` names no size: each weight is a `Matrix`, a scalar for one, or left out, and the design sizes it from the plant, so `MPCCost{}` is the default cost on any plant.
+- Breaking: `gyro_density` and `accel_density` of `design::eskf_imu`, `eskf_marg` and `ins_eskf` are one-sided amplitude densities, as a datasheet gives them and as `damp::reading_variance` takes one, so the same number now gives half the process noise; multiply a value tuned on 0.4 by √2 to keep its filter.
 
 ## [0.4.1] — 2026-12-04
 

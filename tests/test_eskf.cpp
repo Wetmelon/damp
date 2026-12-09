@@ -460,7 +460,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
     TEST_CASE("the attitude design's density, integrated over a step: the random walk's covariance, Q_θb exact") {
         //! The attitude error δθ̇ = −δb_g + w_g with δḃ_g = w_bg, integrated over dt from zero:
-        //! σ_g² dt + σ_bg² dt³/3 on δθ (the trapezoid gives dt³/2), −σ_bg² dt²/2 between, σ_bg² dt on δb_g.
+        //! σ_g²/2 dt + σ_bg² dt³/3 on δθ (the trapezoid gives dt³/2), −σ_bg² dt²/2 between, σ_bg² dt on δb_g.
+        //! σ_g is a one-sided amplitude density, so its intensity is σ_g²/2; σ_bg is a walk's coefficient.
         const double sg = 0.01;
         const double sbg = 0.5; // large, so the dt³ term is seen
         const double dt = 0.1;
@@ -473,7 +474,7 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         F.template at<2, 5>() = -dt;
         eskf.predict(F, dt);
         const auto& P = eskf.covariance();
-        CHECK(P(0, 0) == doctest::Approx((sg * sg * dt) + (sbg * sbg * dt * dt * dt / 2.0)).epsilon(1e-12));
+        CHECK(P(0, 0) == doctest::Approx((sg * sg / 2.0 * dt) + (sbg * sbg * dt * dt * dt / 2.0)).epsilon(1e-12));
         CHECK(P(0, 3) == doctest::Approx(-sbg * sbg * dt * dt / 2.0).epsilon(1e-12));
         CHECK(P(3, 3) == doctest::Approx(sbg * sbg * dt).epsilon(1e-12));
         CHECK(P(0, 1) == 0.0);
@@ -510,7 +511,7 @@ TEST_CASE("design::eskf_marg matches expected covariances") {
     static_assert(result.status == design::DesignStatus::ok);
 
     // The densities on δθ̇ and δḃ_g: the filter integrates them over each step's dt.
-    constexpr double sg2 = gyro_density * gyro_density;
+    constexpr double sg2 = gyro_density * gyro_density / 2.0; // a one-sided amplitude density: half its square
     constexpr double sbg2 = gyro_bias_walk * gyro_bias_walk;
     for (size_t i = 0; i < 3; ++i) {
         CHECK(result.Qc(i, i) == doctest::Approx(sg2).epsilon(1e-12));
@@ -547,7 +548,7 @@ TEST_CASE("design::eskf_imu matches expected covariances (NY=3)") {
     static_assert(result.success);
 
     constexpr double expected_accel_var = accel_std * accel_std;
-    CHECK(result.Qc(0, 0) == doctest::Approx(gyro_density * gyro_density).epsilon(1e-12));
+    CHECK(result.Qc(0, 0) == doctest::Approx(gyro_density * gyro_density / 2.0).epsilon(1e-12));
     CHECK(result.Qc(3, 3) == doctest::Approx(gyro_bias_walk * gyro_bias_walk).epsilon(1e-12));
     CHECK(doctest::Approx(result.R(0, 0)).epsilon(1e-10) == expected_accel_var);
     CHECK(doctest::Approx(result.R(2, 2)).epsilon(1e-10) == expected_accel_var);
