@@ -68,6 +68,19 @@ FAMILIES = {
 }
 PAGED = sorted(DESIGNS + list(FAMILIES))
 
+# The call builder's rows, in order: each kind of option in one, a group of kinds that exclude each other in its
+# first kind's. A kind of several types is a choice among them, one of; one not listed goes in More.
+BUILDER_ROWS: dict[str, list[str]] = {
+    "Tracking": ["IntegralAction", "TrackedOutputs"],
+    "Disturbance model": ["Disturbance"],
+    "Filter": ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "ArrivalCost"],
+    "Limits": ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "DemandLimit", "ParameterLimits", "OperatingPointLimits"],
+    "Terminal cost": ["Terminal"],
+    "Plant": ["InputDelay", "OutputDelay", "MeasuredDisturbance", "OperatingPoint", "FixedInputs", "FixedStates", "JacobianStep", "StateDerivative"],
+    "More": [],
+}
+BUILDER_ROW = {k: r for r, ks in BUILDER_ROWS.items() for k in ks}
+
 # Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
 # redefine MathBackend when compiled alone.
 SKIP_DIRS = {"simulation"}
@@ -748,6 +761,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
   <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
 </header>
@@ -756,6 +770,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
 <main>
 <div class="crumb">{crumb}</div>
 {body}
+<footer class="foot">MATLAB® and Simulink® are registered trademarks of The MathWorks, Inc. Damp is not affiliated with or endorsed by MathWorks; its pages name MATLAB® functions only to compare with them.</footer>
 </main>
 <nav class="toc" aria-label="On this page">{"<b>On this page</b>" + toc_html if toc else ""}</nav>
 </div>
@@ -962,15 +977,18 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "label": recs[0].findtext("name") if len(recs) == 1 else k,
             "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else meanings.get(k, "").capitalize(),
             "types": [{"name": r.findtext("name"), "call": option_call(r, c), "href": c.pages.get(r.findtext("id") or "", ""), "title": plain_text(brief(r, c))} for r in recs],
+            "row": BUILDER_ROW.get(k, "More"),
         }
     spec = spec_slot(d, labels)
     forms = []
     for i, f in enumerate(d.fs):
         ps = f.findall("params/param")
+        # The form without Ts, beside its twin with Ts, takes the plant already sampled: sysd, as MATLAB names one.
+        names = ["sysd" if i in d.sampled and j == 0 and a == "sys" else a for j, a in enumerate(d.args[i])]
         forms.append({
-            "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p) and not (spec and a == spec["name"])),
+            "label": ", ".join(a for a, p in zip(names, ps) if not is_pack(p) and not (spec and a == spec["name"])),
             "head": d.call(i).split("(")[0],
-            "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
+            "args": ["kTs" if a == "Ts" else a for a, p in zip(names, ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
             "sampled": "Ts" in d.args[i],  # a delay is a model of the plant: an option of the form that samples it
             "href": "#" + d.anchor(i),
@@ -983,10 +1001,12 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
     return {
         "forms": forms,
         "spec": spec,
-        "groups": [[k for k in g if k in kinds] for g in listed.groups],
-        "chips": [k for k in kinds if k not in grouped],
+        # a kind of several types, outside a group, is a group of its own: none, or one of its types
+        "groups": [[k for k in g if k in kinds] for g in listed.groups] + [[k] for k in kinds if k not in grouped and len(kinds[k]["types"]) > 1],
+        "chips": [k for k in kinds if k not in grouped and len(kinds[k]["types"]) == 1],
         "order": list(kinds),
         "kinds": kinds,
+        "rows": list(BUILDER_ROWS),
         "sampledOnly": [k for k in kinds if kinds[k]["label"] in ("InputDelay", "OutputDelay")],
     }
 
@@ -1039,7 +1059,7 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     header = fs[0].findtext("loc/defLoc/shortPath") or ""
     first_body = d.parts[0][0]
     lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
-    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Category <b>{esc(cat)}</b></span></div>']
+    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span><span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
 
     data = builder_data(d, listed, labels, meanings)
@@ -1204,7 +1224,7 @@ def type_page(rec: ET.Element, kind: str, c: Corpus, takers: Takers, designs: di
     fields = c.members(rec, "variables")
     k = f"<span>Kind <b>design::kind::{esc(kind)}</b></span>" if kind else ""
     body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
-            f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span>{k}<span>Category <b>{esc(cat)}</b></span></div>']
+            f'<div class="meta"><span>Header <a href="{GITHUB}/blob/main/inc/{esc(header)}"><b>&lt;{esc(header)}&gt;</b></a></span>{k}<span>Category <b>{esc(cat)}</b></span></div>']
     toc: list[tuple[str, str]] = []
     section("description", "Description", blocks(rec.find("doc/document"), c), toc, body)
     # The fields, after the type as a call writes it: the call shows the namespace and the braces (a list's
