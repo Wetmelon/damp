@@ -309,7 +309,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, typename F, typename H>
     }
     const auto finite = [](T v) { return damp::isfinite(v); };
     if (!mat::all_of(x, finite) || !mat::all_of(u, finite)) {
-        return refused<Result>(DesignStatus::bad_weights);
+        return refused<Result>(DesignStatus::invalid_parameter); // a point not finite, as every design about one refuses it
     }
     const DynamicsJacobian<NX, NU, T>        fj = dynamics_jacobian<NX, NU, T>(dynamics, x, u, epsilon);
     const MeasurementJacobian<NX, NU, NY, T> hj = measurement_jacobian<NX, NU, NY, T>(output, x, u, epsilon);
@@ -433,9 +433,9 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * @param opts     OperatingPoint (where; the origin without one) and JacobianStep (ε; ∛eps without
  *                 one), each at most once (another kind does not compile)
  * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
- *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive and
- *         DesignStatus::bad_weights when the operating point, the model's ẋ or its output there, or
- *         a Jacobian entry is not finite
+ *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive or an
+ *         operating point with an entry that is not finite, and DesignStatus::bad_weights when the
+ *         model's ẋ or its output there, or a Jacobian entry, is not finite
  * @note Compare with MATLAB®'s linearize and linmod (matlab::linmod), and with python-control's
  *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
  *       Linearize, which refuses a point that is not an equilibrium unless told otherwise

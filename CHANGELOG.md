@@ -26,6 +26,7 @@ and [known limitations](docs/known_limitations.md)).
 ### Changed
 
 - The option matrices of `docs/design_calls.md` mark the options that exclude each other and name each group under the matrix: `IntegralAction`, `TrackedOutputs` and a disturbance model, and the filter specs ([#355](https://github.com/Wetmelon/damp/issues/355)).
+- Breaking: `design::linearize` and `design::trim` refuse a point or a guess that is not finite with `invalid_parameter`, as every design does, where it was `bad_weights`.
 - Breaking: `design::linearize` takes its point as an `OperatingPoint` option and its step as a `JacobianStep`, and without a point linearizes at the origin with the sizes from the model's parameter types, `design::linearize(cart_pole, encoders)`; `LinearizationResult::operating_point` replaces `x_op`, `u_op` and `y_op`.
 - Breaking: `design::relay_test` takes its bias and setpoint as `design::OperatingPoint{.x = {}, .u = {bias}, .y = {setpoint}}`, the point every design takes, and `RelayTestResult::operating_point` is one; the relay test's own `OperatingPoint{.setpoint, .bias}` is gone.
 - The pendulum example finds its holding torque with `design::trim` instead of writing τ = −m g ℓ sin θ by hand, and the cart-pole and end-to-end examples linearize at the origin with no point spelled.
@@ -42,7 +43,7 @@ and [known limitations](docs/known_limitations.md)).
 - `ParameterDriftMonitor::set_gains(spec)` retunes its time constants at its design's Ts, refusing what the design refuses, as `RLS` and `DOB` do.
 - Breaking: `ParameterDriftMonitor` is built from the new `design::parameter_drift_monitor({.fast_time, .slow_time, .threshold}, Ts)`, its two averages tuned by time constants in seconds instead of per-sample weights, and refuses a residual that is not finite.
 - Breaking: `design::InnovationRecord` is gone: every filter's `Law` and `::Tunable` keep their last innovation, NY scalars of RAM, so `innovation()` always compiles, and `KalmanFilter` (of its model's own reading) and `ESO` keep theirs too ([#295](https://github.com/Wetmelon/damp/issues/295)).
-- Breaking: an LQ law or an MPC with one input returns its command as a number, as a SISO law does, so a tick no longer ends in `(0)`; `applied()`, an MPC's `input_target()` and `StateFeedforward::control` read a number too ([#376](https://github.com/Wetmelon/damp/issues/376)).
+- Breaking: an LQ law or an MPC with one input returns its command as a number, as a SISO law does, so a tick no longer ends in `(0)`; `applied()`, an MPC's `input_target()` and `StateFeedforward::control` and a one-input `ActionGovernor`'s call read a number too ([#376](https://github.com/Wetmelon/damp/issues/376)).
 - Breaking: `InputDelay`, `OutputDelay` and `DemandLimit` are `design::`, as every other option is, so a design call spells its options one way, `design::InputDelay{θ}` in `discretize` too; `OperatingPoint` is `design::OperatingPoint` ([#363](https://github.com/Wetmelon/damp/issues/363)).
 - Breaking: `design::NoDisturbance` is gone: a design without a disturbance model leaves the option out.
 - Breaking: every runtime spells only the contract's names: an LQ law's `getK()` is `gains()`, `FixedGainObserver`'s `gain()` and `set_gain(M)` are `gains()` and `set_gains(M)`, and `MHE::set_initial_state(x0[, P0])` is `reset(x0[, P0])`, which now forgets the window too, as every estimator's `reset(x0)` restarts ([#259](https://github.com/Wetmelon/damp/issues/259)).
@@ -55,7 +56,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Fixed
 
-- An LQI or LQGI with the default anti-windup rests on its input limit while the error holds it there: each integrator takes the part of its step the clamp leaves, where it held the whole step and the command dipped under the limit and back every few ticks ([#362](https://github.com/Wetmelon/damp/issues/362)).
+- An LQI or LQGI with the default anti-windup rests on its input limit while the error holds it there: each integrator takes the part of its step the clamp leaves, where it held the whole step and the command dipped under the limit and back every few ticks ([#362](https://github.com/Wetmelon/damp/issues/362)). A design whose anti-windup map (∂u/∂ξ)⁺ cannot be formed is refused, `not_converged`, whatever its tracking time.
 
 ## [0.4.1] — 2026-12-04
 

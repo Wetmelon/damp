@@ -191,6 +191,11 @@ TEST_SUITE("Trim") {
         CHECK(design::trim(two_inputs, design::FixedStates{0, 0}).status == DesignStatus::bad_weights);
     }
 
+    TEST_CASE("a guess or a target that is not finite is refused with invalid_parameter, as every design refuses such a point") {
+        CHECK(design::trim(pendulum<double>, design::OperatingPoint{.x = {damp::test::runtime_nan(), 0.0}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter);
+        CHECK(design::trim(pendulum<double>, design::OperatingPoint{.x = {0.5, 0.0}, .u = {damp::test::runtime_inf()}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter);
+    }
+
     TEST_CASE("a non-finite model at the guess is refused with bad_weights") {
         const auto f = [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{(x(0) * damp::test::runtime_nan()) + u(0)}; };
         CHECK(design::trim(f, design::FixedInputs{0}).status == DesignStatus::bad_weights);

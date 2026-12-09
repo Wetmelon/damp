@@ -317,9 +317,23 @@ public:
     /**
      * @brief Fail-closed projection: the command of @ref filter (last successful @c u, else zero if none yet)
      *
-     * Prefer @ref filter when the caller must observe QP failure.
+     * Prefer @ref filter when the caller must observe QP failure. With one input the command is a
+     * number, as a law's is.
      */
-    [[nodiscard]] constexpr ColVec<NU, T> operator()(const ColVec<NU, T>& u_des) { return filter(u_des).u; }
+    [[nodiscard]] constexpr damp::conditional_t<NU == 1, T, ColVec<NU, T>> operator()(const ColVec<NU, T>& u_des) {
+        if constexpr (NU == 1) {
+            return filter(u_des).u(0);
+        } else {
+            return filter(u_des).u;
+        }
+    }
+
+    /** @brief The projection of a one-input law's command, a number: operator() of it. */
+    [[nodiscard]] constexpr T operator()(T u_des)
+        requires(NU == 1)
+    {
+        return (*this)(ColVec{u_des});
+    }
 
     /** @brief Last successful projection (zero until the first success). */
     [[nodiscard]] constexpr const ColVec<NU, T>& last_safe() const { return last_safe_; }
