@@ -17,6 +17,13 @@ one table per marker: a column per design named there (its list, `<design>_optio
 kind any of them takes, in the order of namespace design::kind in design/options.hpp, labelled
 with the option types that kind's comment starts with.
 
+A list may hold groups of kinds that exclude each other, `one_of<kind::A, kind::B>`: a call gives
+one option of a group at most. Each group of a table gets a superscript marker on its rows, ¹ ²
+…, and a line under the table names it. The groups of a table's designs merge where they share a
+kind (an MPC's TrackedOutputs and disturbance model are the LQ law's group without the
+IntegralAction), and a design that takes two kinds of a merged group outside one group of its own
+stops the script: a row's marker would not hold for every column.
+
 With no argument it checks the matrices and fails (exit 1) when one differs from the headers, or
 when a design's list is in no matrix; make runs it so. --write rewrites them.
 
@@ -41,23 +48,41 @@ DOC = ROOT / "docs" / "design_calls.md"
 KIND = re.compile(r"^struct (\w+) \{\};\s*///< (.*)$", re.M)
 LIST = re.compile(r"^[ \t]*using (\w+)_options = (?:option_set<([^;]*)>|(\w+)_options);", re.M)
 DECLARED = re.compile(r"^[ \t]*using (\w+)_options\s*=", re.M)
+GROUP = re.compile(r"one_of<([^<>]*)>")
 MATRIX = re.compile(r"(<!-- option-matrix: ([\w ]+) -->\n)(.*?)(<!-- /option-matrix -->)", re.S)
+MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
 
 
-def kinds() -> dict[str, str]:
-    """Each kind of design::kind, in order, with its label: the option types its comment starts with."""
+class Listed:
+    """A design's list: the kinds it takes, in order, and its groups of kinds that exclude each other."""
+
+    def __init__(self, listed: str):
+        self.kinds = re.findall(r"kind::(\w+)", listed)
+        self.groups = [re.findall(r"kind::(\w+)", group) for group in GROUP.findall(listed)]
+
+    def __contains__(self, kind: str) -> bool:
+        return kind in self.kinds
+
+    def group_of(self, kind: str) -> set[str]:
+        """The group @p kind is in, else the kind alone."""
+        return next((set(g) for g in self.groups if kind in g), {kind})
+
+
+def kinds() -> tuple[dict[str, str], dict[str, str]]:
+    """Each kind of design::kind, in order, with its label, the option types its comment starts with, and what it is, the rest."""
     text = OPTIONS.read_text(encoding="utf-8")
     body = text[text.index("namespace kind {"):text.index("} // namespace kind")]
-    out = {}
+    labels, meanings = {}, {}
     for name, comment in KIND.findall(body):
-        spelled = comment.split(": ", 1)[0]
-        out[name] = re.sub(r"\b([A-Z]\w*)\b", r"`\1`", spelled)
-    return out
+        spelled, _, meaning = comment.partition(": ")
+        labels[name] = re.sub(r"\b([A-Z]\w*)\b", r"`\1`", spelled)
+        meanings[name] = meaning
+    return labels, meanings
 
 
-def lists() -> dict[str, list[str]]:
+def lists() -> dict[str, Listed]:
     """Each design's list of kinds, by design name, an alias resolved to the list it names."""
-    found: dict[str, list[str] | str] = {}
+    found: dict[str, Listed | str] = {}
     for header in sorted(HEADERS.rglob("*.hpp")):
         text = header.read_text(encoding="utf-8")
         unread = sorted(set(DECLARED.findall(text)) - {design for design, _, _ in LIST.findall(text)})
@@ -67,7 +92,7 @@ def lists() -> dict[str, list[str]]:
         for design, listed, alias in LIST.findall(text):
             if design in found:
                 sys.exit(f"option_table: {design}_options is declared twice ({header.relative_to(ROOT)})")
-            found[design] = alias if alias else re.findall(r"kind::(\w+)", listed)
+            found[design] = alias if alias else Listed(listed)
     resolved = {}
     for design, value in found.items():
         seen = [design]
@@ -80,23 +105,59 @@ def lists() -> dict[str, list[str]]:
     return resolved
 
 
-def matrix(designs: list[str], taken: dict[str, list[str]], labels: dict[str, str]) -> str:
-    """The table of @p designs: a column each, a row per kind any of them takes."""
+def groups(designs: list[str], taken: dict[str, Listed], rows: list[str]) -> list[list[str]]:
+    """The groups of @p designs' table, each its kinds in row order: every design's, merged where they share a kind."""
+    merged: list[set[str]] = []
+    for d in designs:
+        for group in taken[d].groups:
+            joined = set(group)
+            for other in [m for m in merged if m & joined]:
+                joined |= other
+                merged.remove(other)
+            merged.append(joined)
+    for group in merged:
+        for d in designs:
+            held = {kind for kind in group if kind in taken[d]}
+            if len(held) > 1 and not held <= taken[d].group_of(next(iter(held))):
+                sys.exit(f"option_table: {d}_options takes {', '.join(sorted(held))} outside one group, which another design of "
+                         "its matrix groups: a row's marker would not hold for every column")
+    return sorted(([k for k in rows if k in g] for g in merged), key=lambda g: rows.index(g[0]))
+
+
+def legend_name(kind: str, labels: dict[str, str], meanings: dict[str, str]) -> str:
+    """The name of @p kind in a legend: its option type, or what it is when several types are of the kind."""
+    return meanings[kind] if " or " in labels[kind] else labels[kind]
+
+
+def listing(names: list[str]) -> str:
+    """A, B and C."""
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def matrix(designs: list[str], taken: dict[str, Listed], labels: dict[str, str], meanings: dict[str, str]) -> str:
+    """The table of @p designs: a column each, a row per kind any of them takes, a group's rows marked and named under it."""
     rows = [kind for kind in labels if any(kind in taken[d] for d in designs)]
+    grouped = groups(designs, taken, rows)
+    marker = {kind: MARKS[i] for i, group in enumerate(grouped) for kind in group}
     lines = ["| Option | " + " | ".join(f"`{d}`" for d in designs) + " |",
              "| --- |" + " --- |" * len(designs)]
     for kind in rows:
         cells = ["✓" if kind in taken[d] else "" for d in designs]
-        lines.append(f"| {labels[kind]} | " + " | ".join(cells) + " |")
+        label = f"{labels[kind]} {marker[kind]}" if kind in marker else labels[kind]
+        lines.append(f"| {label} | " + " | ".join(cells) + " |")
+    if grouped:
+        lines.append("")
+        for i, group in enumerate(grouped):
+            lines.append(f"- {MARKS[i]} At most one of {listing([legend_name(k, labels, meanings) for k in group])} per call.")
     return "\n".join(lines) + "\n"
 
 
 def main() -> int:
     write = "--write" in sys.argv[1:]
-    labels = kinds()
+    labels, meanings = kinds()
     taken = lists()
     for design, listed in taken.items():
-        unknown = [k for k in listed if k not in labels]
+        unknown = [k for k in listed.kinds if k not in labels]
         if unknown:
             sys.exit(f"option_table: {design}_options lists {', '.join(unknown)}, not a kind of design/options.hpp")
 
@@ -110,7 +171,7 @@ def main() -> int:
         if missing:
             sys.exit(f"option_table: {DOC.relative_to(ROOT)} names {', '.join(missing)}, which no header lists as <design>_options")
         placed.extend(designs)
-        table = matrix(designs, taken, labels)
+        table = matrix(designs, taken, labels, meanings)
         if table != m.group(3):
             stale.append(" ".join(designs))
             if not write:

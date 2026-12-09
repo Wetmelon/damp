@@ -383,12 +383,6 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     }
 }
 
-/** @brief The compile-time check of a law's filter: at most one spec among its options (design::state_feedback, design::mpc). */
-template<typename... Opts>
-consteval void check_one_filter() {
-    static_assert(filter_specs_in<Opts...> <= 1, "One filter: a KalmanNoise for the Kalman gain, ObserverPoles for a placed one, or an ObserverGain for one given, not two.");
-}
-
 } // namespace detail
 
 /**
