@@ -231,7 +231,7 @@
             }
             if (D.spec) { // the picked spec's page, its fields and what they mean, linked in the spec's heading
                 const t = D.spec.types[st.spec];
-                const link = t.href ? ` <a class="out" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
+                const link = t.href ? ` <a class="speclink" href="${esc(t.href)}">the fields of ${esc(t.name)} ↗</a>` : "";
                 if (D.spec.types.length > 1) {
                     h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg", link);
                 } else if (link) {
