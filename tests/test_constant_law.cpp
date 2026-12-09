@@ -477,6 +477,32 @@ TEST_SUITE("Law of a constexpr design") {
         CHECK(fixed.innovation()[0] == 0.0);
     }
 
+    TEST_CASE("the innovation costs a filter NY scalars on every store, and ::Dense nothing more (#274, #295)") {
+        //! One more output is one more innovation scalar: on a Law, whose model is the type's, and on
+        //! the recursive filter on constants, nothing else grows. ::Tunable is the Law plus its gains,
+        //! and ::Dense grows by its model's and gain's growth and the one scalar.
+        static constexpr auto kTwoOutputs = [] {
+            auto                              s = mass_spring();
+            StateSpace<2, 1, 2, double, 2, 2> two{};
+            two.A = s.A;
+            two.B = s.B;
+            two.C = Matrix{{1.0, 0.0}, {0.0, 1.0}};
+            return *discretize(two, kTs);
+        }();
+        static constexpr auto kOne = design::kalman(kPlant, design::KalmanNoise{.Q = kQn, .R = 1e-4});
+        static constexpr auto kTwo = design::kalman(kTwoOutputs, design::KalmanNoise{.Q = kQn, .R = Matrix{{1e-4, 0.0}, {0.0, 1e-4}}});
+        static_assert(sizeof(Law<kTwo, float>) == sizeof(Law<kOne, float>) + sizeof(float));
+        static_assert(sizeof(Law<kTwo, float>::Recursive) == sizeof(Law<kOne, float>::Recursive) + sizeof(float));
+        using MaskedOne = detail::MaskedObserver<kOne, float, 2>;
+        using MaskedTwo = detail::MaskedObserver<kTwo, float, 2>;
+        static_assert(sizeof(Law<kOne, float>::Tunable) == sizeof(Law<kOne, float>) + sizeof(MaskedOne::Model) + sizeof(MaskedOne::Gain));
+        static_assert(sizeof(Law<kTwo, float>::Tunable) == sizeof(Law<kTwo, float>) + sizeof(MaskedTwo::Model) + sizeof(MaskedTwo::Gain));
+        using HeldOne = detail::HeldObserver<2, 1, 1, float>;
+        using HeldTwo = detail::HeldObserver<2, 1, 2, float>;
+        static_assert(sizeof(Law<kTwo, float>::Dense) == sizeof(Law<kOne, float>::Dense) + (sizeof(HeldTwo::Model) - sizeof(HeldOne::Model)) + (sizeof(HeldTwo::Gain) - sizeof(HeldOne::Gain)) + sizeof(float));
+        static_assert(ReadsInnovation<Law<kOne, float>::Recursive> && ReadsInnovation<Law<kTwo, float>::Recursive>);
+    }
+
     TEST_CASE("Law<kRes, T>::Recursive: the recursive filter on constants, the same estimate and covariance as KalmanFilter") {
         static constexpr auto kNamed = design::kalman(kDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
         static_assert(std::is_same_v<Law<kNamed, double>::Recursive, Law<kNamed, double>::Recursive>); // no set_gains: constants on both
@@ -511,6 +537,7 @@ TEST_SUITE("Law of a constexpr design") {
                 truth = ColVec<NX>(plant.A.template as<double>() * truth) + ColVec<NX>(plant.B.template as<double>() * ColVec<1>{u});
                 CAPTURE(k);
                 REQUIRE(gap(on_constants.state(), held.state()) <= tol * (1.0 + static_cast<double>(held.state().norm())));
+                REQUIRE(gap(on_constants.innovation(), held.innovation()) <= tol * (1.0 + static_cast<double>(held.innovation().norm())));
                 REQUIRE(gap(on_constants.covariance(), held.covariance()) <= tol * (1.0 + static_cast<double>(held.covariance().norm())));
             }
             static_assert(!std::is_same_v<std::remove_cvref_t<decltype(on_constants)>, Held>);

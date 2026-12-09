@@ -369,7 +369,6 @@ TEST_SUITE("Extended Kalman Filter") {
         ekf.predict(kNoInput);
         ekf.update(Blind{}, ColVec{1.0}, 0.0);
         CHECK(ekf.last_status() == UpdateStatus::refused);
-        CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(ekf.state()[0] == 0.0); // the estimate is unchanged
         ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
         CHECK(ekf.last_status() == UpdateStatus::ok);
@@ -430,7 +429,6 @@ TEST_SUITE("Extended Kalman Filter") {
             CHECK(ekf.state()[1] == 2.0);
             CHECK(ekf.covariance()(0, 0) == 1.0);
             ekf.update(Component<0>{}, ColVec{0.0}, 1e-2);
-            CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.state()[0] == 1.0);
         }

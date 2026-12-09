@@ -71,9 +71,9 @@ TEST_CASE("first-order gain and time constant are recovered from noiseless data"
     }
 
     REQUIRE(estimator.valid());
-    CHECK(estimator.gain() == doctest::Approx(K).epsilon(0.01));
+    CHECK(estimator.steady_state_gain() == doctest::Approx(K).epsilon(0.01));
     CHECK(estimator.time_constant() == doctest::Approx(tau).epsilon(0.01));
-    CHECK(estimator.parameters()(0) == doctest::Approx(estimator.gain()));
+    CHECK(estimator.parameters()(0) == doctest::Approx(estimator.steady_state_gain()));
     CHECK(estimator.parameters()(1) == doctest::Approx(estimator.time_constant()));
     CHECK(estimator.confidence() > confidence_early); // excitation shrinks the covariance
 }
@@ -98,7 +98,7 @@ TEST_CASE("recovery holds within 10% under measurement noise") {
     }
 
     REQUIRE(estimator.valid());
-    CHECK(estimator.gain() == doctest::Approx(K).epsilon(0.10));
+    CHECK(estimator.steady_state_gain() == doctest::Approx(K).epsilon(0.10));
     CHECK(estimator.time_constant() == doctest::Approx(tau).epsilon(0.10));
 }
 
@@ -108,7 +108,7 @@ TEST_CASE("without excitation the estimator honestly refuses to vouch") {
     CHECK(!estimator.valid()); // no data at all
     CHECK(estimator.confidence() == doctest::Approx(0.0));
     // Physical readouts are gated: zeros when !valid (no /0 or log of garbage)
-    CHECK(estimator.gain() == doctest::Approx(0.0));
+    CHECK(estimator.steady_state_gain() == doctest::Approx(0.0));
     CHECK(estimator.time_constant() == doctest::Approx(0.0));
 
     for (size_t k = 0; k < 200; ++k) {
@@ -116,7 +116,7 @@ TEST_CASE("without excitation the estimator honestly refuses to vouch") {
     }
     CHECK(!estimator.valid());
     CHECK(estimator.confidence() < 0.5);
-    CHECK(estimator.gain() == doctest::Approx(0.0));
+    CHECK(estimator.steady_state_gain() == doctest::Approx(0.0));
 }
 
 TEST_CASE("first-order FO plant maps to mechanical J, b on a servo axis") {
@@ -140,9 +140,9 @@ TEST_CASE("first-order FO plant maps to mechanical J, b on a servo axis") {
     }
 
     REQUIRE(estimator.valid());
-    REQUIRE(estimator.gain() > 0.0);
-    const double b_est = 1.0 / estimator.gain();
-    const double J_est = estimator.time_constant() / estimator.gain();
+    REQUIRE(estimator.steady_state_gain() > 0.0);
+    const double b_est = 1.0 / estimator.steady_state_gain();
+    const double J_est = estimator.time_constant() / estimator.steady_state_gain();
     CHECK(J_est == doctest::Approx(J).epsilon(0.01));
     CHECK(b_est == doctest::Approx(b_damp).epsilon(0.01));
 }
@@ -185,6 +185,28 @@ TEST_CASE("drift monitor fires on a plant change and stays quiet otherwise") {
     monitor.reset();
     CHECK(!monitor.drift_detected());
     CHECK(monitor.last_status() == UpdateStatus::ok);
+
+    // set_gains retunes at the design's Ts: the monitor the design gives there, all or none.
+    CHECK(monitor.sample_time() == kTs);
+    constexpr auto kRetuned = design::parameter_drift_monitor({.fast_time = 0.02, .slow_time = 0.2, .threshold = 4.0}, kTs);
+    REQUIRE(monitor.set_gains(kRetuned.gains));
+    CHECK(monitor.gains().threshold == 4.0);
+    ParameterDriftMonitor designed{kRetuned};
+    bool                  fired = false;
+    for (size_t k = 0; k < 600; ++k) {
+        const double r = ((k < 450) ? 0.01 : 0.2) * pattern[k % pattern.size()];
+        monitor.update(r);
+        designed.update(r);
+        REQUIRE(monitor.drift_score() == designed.drift_score());
+        REQUIRE(monitor.drift_detected() == designed.drift_detected());
+        fired = monitor.drift_detected() || fired;
+    }
+    CHECK(fired);
+    CHECK_FALSE(monitor.set_gains({.fast_time = 0.2, .slow_time = 0.02})); // swapped: what the design refuses
+    CHECK_FALSE(monitor.set_gains({.fast_time = damp::test::runtime_nan<double>(), .slow_time = 0.2}));
+    CHECK_FALSE(monitor.set_gains({.fast_time = 0.02, .slow_time = 0.2, .threshold = 0.0}));
+    CHECK(monitor.gains().fast_time == 0.02); // nothing changed
+    CHECK(monitor.gains().threshold == 4.0);
 }
 
 TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and its runtime is then inert") {
@@ -205,6 +227,7 @@ TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and
     }
     CHECK_FALSE(fired);
     CHECK(inert.last_status() == UpdateStatus::refused);
+    CHECK_FALSE(inert.set_gains({.fast_time = 0.01, .slow_time = 0.1})); // no design to retune
 
     // A slow time constant far past the range of samples caps the warm-up instead of overflowing it.
     const auto slow = design::parameter_drift_monitor({.fast_time = 0.5f, .slow_time = 1e30f}, 1.0f);
@@ -214,8 +237,8 @@ TEST_CASE("design::parameter_drift_monitor refuses a tuning that cannot run, and
     deployed.update(1.0f);
     CHECK_FALSE(deployed.drift_detected());
     // A count that overflowed, or is no number, is the cap too: decided on the bits, not on a comparison alone.
-    CHECK(design::detail::capped_samples(damp::test::runtime_inf<float>()) == std::numeric_limits<size_t>::max() / 2);
-    CHECK(design::detail::capped_samples(damp::test::runtime_nan<float>()) == std::numeric_limits<size_t>::max() / 2);
+    CHECK(damp::detail::capped_samples(damp::test::runtime_inf<float>()) == std::numeric_limits<size_t>::max() / 2);
+    CHECK(damp::detail::capped_samples(damp::test::runtime_nan<float>()) == std::numeric_limits<size_t>::max() / 2);
 
     // Another scalar converts at construction.
     static constinit ParameterDriftMonitor<float> on_target{design::parameter_drift_monitor({.fast_time = 0.01, .slow_time = 0.1}, kTs)};
@@ -260,7 +283,7 @@ TEST_CASE("grey-box estimation is constexpr") {
             estimator.update(y, u);
             u_prev = u;
         }
-        return estimator.gain();
+        return estimator.steady_state_gain();
     }();
     static_assert(recovered_gain > 1.9 && recovered_gain < 2.1);
 }
@@ -285,14 +308,13 @@ TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its 
     const float nan = damp::test::runtime_nan<float>();
     est.update(0.0f, 1.0f);
     CHECK(est.last_status() == UpdateStatus::ok);
-    CHECK(est.last_status() == UpdateStatus::ok);
     est.update(nan, 1.0f);
     CHECK(est.last_status() == UpdateStatus::refused);
-    CHECK(est.last_status() == UpdateStatus::refused);
+    est.update(0.0f, 1.0f); // a good sample between, so the next refusal must write the status
+    REQUIRE(est.last_status() == UpdateStatus::ok);
     est.update(0.0f, nan);
     CHECK(est.last_status() == UpdateStatus::refused);
     est.update(0.5f, 1.0f); // the first of a new pair: stored, no regression yet
-    CHECK(est.last_status() == UpdateStatus::ok);
     CHECK(est.last_status() == UpdateStatus::ok);
     est.update(0.6f, 1.0f);
     CHECK(est.last_status() == UpdateStatus::ok);
@@ -306,7 +328,6 @@ TEST_CASE("design::first_order_plant_estimator is design::rls's pieces, and its 
     // A failed design is inert.
     FirstOrderPlantEstimator<double> inert{design::first_order_plant_estimator({.memory = -1.0}, Ts)};
     inert.update(1.0, 1.0);
-    CHECK(inert.last_status() == UpdateStatus::refused);
     CHECK(inert.last_status() == UpdateStatus::refused);
     CHECK_FALSE(inert.valid());
 }

@@ -53,10 +53,10 @@ struct MechanicalParams {
 
 /** @brief J and b from the identified first-order plant: b = 1/K, J = τ_m/K, for a K that is finite and positive */
 [[nodiscard]] inline MechanicalParams map_mechanical(const FirstOrderPlantEstimator<float>& est) {
-    if (!est.valid() || !damp::finite_positive(est.gain())) {
+    if (!est.valid() || !damp::finite_positive(est.steady_state_gain())) {
         return {};
     }
-    return {.J = est.time_constant() / est.gain(), .b = 1.0f / est.gain(), .valid = true};
+    return {.J = est.time_constant() / est.steady_state_gain(), .b = 1.0f / est.steady_state_gain(), .valid = true};
 }
 
 } // namespace damp::examples_fo_plant_inertia

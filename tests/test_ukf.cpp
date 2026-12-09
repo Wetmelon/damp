@@ -146,7 +146,6 @@ TEST_SUITE("Unscented Kalman Filter") {
         const auto x_before = ukf.state();
         ukf.update(Blind{}, ColVec{1.0}, 0.0);
         CHECK(ukf.last_status() == UpdateStatus::refused);
-        CHECK(ukf.last_status() == UpdateStatus::refused);
         CHECK(ukf.valid());                                                       // a reading refused, the filter runs on
         CHECK(ukf.state()[0] == doctest::Approx(x_before[0]));                    // state unchanged on fail
         CHECK(ukf.covariance()(0, 1) == doctest::Approx(ukf.covariance()(1, 0))); // P stays symmetric
@@ -250,14 +249,12 @@ TEST_SUITE("Unscented Kalman Filter") {
             CHECK(ukf.state()[0] == 1.0);
             ukf.update(Position{}, ColVec{0.0}, 1e-2);
             CHECK(ukf.last_status() == UpdateStatus::refused);
-            CHECK(ukf.last_status() == UpdateStatus::refused);
         }
         UnscentedKalmanFilter<ConstantVelocity, double> indefinite_noise{ConstantVelocity{}, 0.1, {.Q = Matrix{{-1.0, 0.0}, {0.0, 1.0}}}};
         CHECK_FALSE(indefinite_noise.valid());
         UnscentedKalmanFilter<ConstantVelocity, double> ukf{ConstantVelocity{}, 0.1, {.Q = Matrix<2, 2>::identity() * 1e-2}};
         CHECK(ukf.valid());
         ukf.update(Position{}, ColVec{0.0}, 1e-2);
-        CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(ukf.last_status() == UpdateStatus::ok);
     }
 }
@@ -564,11 +561,12 @@ TEST_SUITE("Unscented Kalman Filter on the factor of its covariance") {
         const auto S_before = ukf.covariance_factor();
         const auto unchanged = [&] { return (ukf.state() - x_before).norm() == T{0} && (ukf.covariance_factor() - S_before).norm() == T{0}; };
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+            ukf.reset(); // the last status back to ok, the estimate and the factor kept: the refusal must write its own
             ukf.update(SinAngle<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
-            CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(ukf.last_status() == UpdateStatus::refused);
             CHECK(unchanged());
         }
+        ukf.reset();
         ukf.update(Wall{}, ColVec<1, T>{T{0}}, static_cast<T>(1e-2)); // P = I puts a sigma point past the wall
         CHECK(ukf.last_status() == UpdateStatus::refused);
         CHECK(unchanged());

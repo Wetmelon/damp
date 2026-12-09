@@ -50,7 +50,7 @@ int main() {
 
     const MechanicalParams mech = map_mechanical(est);
     fmt::print("{} samples ({:.1f} s) of a ±{:.1f} N·m PRBS, {} levels of {:.1f} s\n", sim.t.size(), sim.t.back(), kTorque, excitation.period_bits(), kChipTime);
-    fmt::print("First-order plant: K = {:.4f} rad/s per N·m (true {:.4f}), τ_m = {:.4f} s (true {:.4f}), confidence {:.3f}\n", est.gain(), 1.0 / b, est.time_constant(), J / b, est.confidence());
+    fmt::print("First-order plant: K = {:.4f} rad/s per N·m (true {:.4f}), τ_m = {:.4f} s (true {:.4f}), confidence {:.3f}\n", est.steady_state_gain(), 1.0 / b, est.time_constant(), J / b, est.confidence());
     fmt::print("Mechanics: J = {:.5f} kg·m² (true {:.5f}), b = {:.5f} N·m·s/rad (true {:.5f})\n", mech.J, J, mech.b, b);
 
     // The band: the speed readings are exact and the axis is the estimator's model, discretized

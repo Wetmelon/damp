@@ -363,7 +363,6 @@ TEST_SUITE("EncoderTracker") {
         const double w = obs.omega();
         obs.update(SplitReal<double>(0.2), 0.0); // no time since the last reading
         CHECK(obs.last_status() == UpdateStatus::refused);
-        CHECK(obs.last_status() == UpdateStatus::refused);
         CHECK(obs.omega() == w);
 
         EncoderTracker<double> none{};

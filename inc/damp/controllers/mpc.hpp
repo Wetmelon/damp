@@ -3638,13 +3638,6 @@ public:
         return [&]<size_t... I>(damp::index_sequence<I...>) { return InputPreview{{(static_cast<void>(I), u)...}}; }(damp::make_index_sequence<NC>{});
     }
 
-    /** @brief A regulator's reference (NH = 0): none, held. */
-    [[nodiscard]] static constexpr ColVec<NREF, T> no_reference()
-        requires(NH == 0)
-    {
-        return ColVec<NREF, T>{};
-    }
-
 private:
     using TargetR = detail::maybe<(NREF > 0), Matrix<NXE + NU, NREF, T>, detail::OffSlot::mpc_target_r>;
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, NDE + ND, NREF, T, Matrix<NXE + NU, NDE + ND, T>, TargetR>, detail::OffSlot::mpc_target>; ///< The target's maps: about a point the law takes its move from the point (shift), and holds no offset

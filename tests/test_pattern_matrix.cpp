@@ -388,10 +388,8 @@ TEST_SUITE("Kalman and EKF readings on sparse matrices") {
         const Matrix<NK, NK> before = f.covariance();
         f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix<3, 3>::identity());
         CHECK(f.last_status() == UpdateStatus::refused);
-        CHECK(f.last_status() == UpdateStatus::refused);
         f.reset();
         f.update(ColVec{1.0, 1.0, 1.0}, C, Matrix{{0.2}, {-0.1}, {0.4}}, Matrix<3, 3>::identity());
-        CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(f.last_status() == UpdateStatus::refused);
         CHECK(gap(f.covariance(), before) == 0.0);
         CHECK(gap(Matrix<NK, 1>(f.state()), Matrix<NK, 1>{}) == 0.0);

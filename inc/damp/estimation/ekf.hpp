@@ -43,8 +43,11 @@ namespace damp {
  * density; each tick is predict(u) with the input applied now and update(h, y, R) per reading,
  * in any order and at any rate per sensor, each reading of any size. The input h sees is the one
  * the last predict held, the input the plant holds when the reading is taken. Its surface is
- * KalmanFilter's: valid(), last_status(), predict, update returning whether the reading was
- * taken, reset(x0, P0).
+ * KalmanFilter's: valid(), last_status(), predict, an update that returns nothing and leaves in
+ * last_status() whether the reading was taken, reset(x0, P0). It keeps no innovation(), as
+ * KalmanFilter does for its model's own reading: no reading size is the filter's own, each update
+ * bringing its h and its size. The innovation a reading takes is y − h(x̂, u) at the estimate
+ * before update(h, y, R), which the caller forms with the same h.
  *
  * Mean. One classical RK4 step of f from x̂[k|k] over Ts, u held.
  *

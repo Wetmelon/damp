@@ -62,6 +62,7 @@
 #include "damp/filters/iir_design.hpp"
 #include "damp/filters/lowpass.hpp"
 #include "damp/filters/moving_average.hpp"
+#include "damp/filters/pll.hpp"
 #include "damp/filters/sogi.hpp"
 #include "damp/filters/spectral.hpp"
 #include "damp/math/complex.hpp"
@@ -184,6 +185,80 @@ TEST_SUITE("NaN guards") {
         CHECK(damp::isfinite(fll.frequency_hz()));
         CHECK(SogiFll<T>(T{50}, ts).valid());
         CHECK(Goertzel<T>(T{50}, ts, 64).block_size() == 64);
+    }
+
+    TEST_CASE_TEMPLATE("the PLLs, the SOGI-FLL and the robust differentiator refuse a sample that is not finite, and say so", T, float, double) {
+        //! Each refusal follows a good sample, so a path that leaves the status as it was fails.
+        const T    ts{static_cast<T>(1e-4)};
+        const T    two_pi = T{2} * numbers::pi_v<T>;
+        const auto res = design::pll(T{50}, ts, design::PLLSpec{.bandwidth = T{100}, .damping = static_cast<T>(0.707)});
+        REQUIRE(res.success);
+        const auto wave = [&](int k, T shift) { return damp::cos((two_pi * T{50} * static_cast<T>(k) * ts) + shift); };
+        const auto coasted = [&](T theta, T f) { // θ̂ advanced at f̂ over the period: the prediction
+            const T next = theta + (two_pi * f * ts);
+            return (next >= two_pi) ? next - two_pi : next;
+        };
+        const auto refuses = [&](auto& pll, const auto& good, const auto& bad) {
+            static_cast<void>(pll.step(good));
+            REQUIRE(pll.last_status() == UpdateStatus::ok);
+            const T theta = pll.phase();
+            const T f = pll.frequency();
+            static_cast<void>(pll.step(bad));
+            CHECK(pll.last_status() == UpdateStatus::refused);
+            CHECK(pll.frequency() == f); // the loop filter held
+            CHECK(static_cast<double>(pll.phase()) == doctest::Approx(static_cast<double>(coasted(theta, f))).epsilon(16.0 * static_cast<double>(eps<T>())));
+            static_cast<void>(pll.step(good));
+            REQUIRE(pll.last_status() == UpdateStatus::ok);
+            const T held = pll.phase();
+            static_cast<void>(pll.step(good, runtime_nan<T>())); // a measured period that is not finite: nothing moves
+            CHECK(pll.last_status() == UpdateStatus::refused);
+            CHECK(pll.phase() == held);
+            pll.reset();
+            CHECK(pll.last_status() == UpdateStatus::ok);
+        };
+        for (const T bad : non_finite<T>()) {
+            SinglePhasePLL<T> single{res};
+            ThreePhasePLL<T>  three{res};
+            DsogiPll<T>       dsogi{res};
+            for (int k = 0; k < 50; ++k) {
+                static_cast<void>(single.step(wave(k, T{0})));
+                static_cast<void>(three.step(ColVec<3, T>{wave(k, T{0}), wave(k, -two_pi / T{3}), wave(k, two_pi / T{3})}));
+                static_cast<void>(dsogi.step(AlphaBeta<T>{wave(k, T{0}), wave(k, -two_pi / T{4})}));
+            }
+            refuses(single, wave(50, T{0}), bad);
+            refuses(three, ColVec<3, T>{wave(50, T{0}), wave(50, -two_pi / T{3}), wave(50, two_pi / T{3})}, ColVec<3, T>{T{0}, bad, T{0}});
+            refuses(dsogi, AlphaBeta<T>{wave(50, T{0}), wave(50, -two_pi / T{4})}, AlphaBeta<T>{T{0}, bad});
+
+            SogiFll<T> fll(T{50}, ts);
+            for (int k = 0; k < 50; ++k) {
+                static_cast<void>(fll.step(wave(k, T{0})));
+            }
+            REQUIRE(fll.last_status() == UpdateStatus::ok);
+            const T w = fll.frequency_rad();
+            const T v = fll.in_phase();
+            CHECK(fll.step(bad) == w);
+            CHECK(fll.last_status() == UpdateStatus::refused);
+            CHECK(fll.in_phase() == v);
+
+            RobustExactDifferentiator<T> red(T{10}, static_cast<T>(0.01));
+            static_cast<void>(red.step(T{1}));
+            REQUIRE(red.last_status() == UpdateStatus::ok);
+            const T z0 = red.value();
+            const T z1 = red.derivative();
+            CHECK(red.step(bad) == z1);
+            CHECK(red.last_status() == UpdateStatus::refused);
+            CHECK(red.value() == z0);
+            red.reset();
+            CHECK(red.last_status() == UpdateStatus::ok);
+        }
+
+        //! One that is not valid() refuses every sample, and nothing moves.
+        SinglePhasePLL<T> none{};
+        CHECK(none.step(T{1}) == T{0});
+        CHECK(none.last_status() == UpdateStatus::refused);
+        SogiFll<T> no_fll{};
+        static_cast<void>(no_fll.step(T{1}));
+        CHECK(no_fll.last_status() == UpdateStatus::refused);
     }
 
     TEST_CASE_TEMPLATE("PR and lead-lag set_limits, set_gains and set_frequency refuse a NaN or an infinite value and change nothing", T, float, double) {
@@ -867,14 +942,14 @@ TEST_SUITE("NaN guards") {
         REQUIRE(design::trim(f, design::OperatingPoint{.x = {T{0}, T{0}}}, design::FixedStates{0}).success);
         REQUIRE(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}).success);
         for (const T bad : non_finite<T>()) {
-            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::bad_weights);
-            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::invalid_parameter);
             CHECK(design::linearize(f, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::trim(f, design::OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a value held
-            CHECK(design::trim(f, design::OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a guess
-            CHECK(design::trim(f, design::OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights);
-            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::bad_weights); // a target
-            CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::bad_weights);
+            CHECK(design::trim(f, design::OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter); // a value held
+            CHECK(design::trim(f, design::OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter); // a guess
+            CHECK(design::trim(f, design::OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::invalid_parameter); // a target
+            CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::trim(f, design::FixedStates{0}, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
         }
     }

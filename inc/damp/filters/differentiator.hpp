@@ -46,7 +46,8 @@
 
 
 #include "damp/estimation/detail/estimate.hpp"
-#include "damp/math/math.hpp" // damp::sqrt, damp::abs, damp::sgn
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
+#include "damp/math/math.hpp"                  // damp::sqrt, damp::abs, damp::sgn
 
 namespace damp {
 
@@ -54,8 +55,11 @@ namespace damp {
  * @ingroup filters
  * @brief First-order robust exact differentiator (super-twisting differentiator).
  *
- * Feed it samples with @ref update; it returns the derivative estimate and also
- * exposes a denoised copy of the signal via @ref value.
+ * Feed it samples with @ref step; it returns the derivative estimate and also
+ * exposes a denoised copy of the signal via @ref value. It is an estimator of f and ḟ, so its
+ * tick is step, as every estimator's fused tick is, and last_status() says whether it took the
+ * sample: one that is not finite, or any on a differentiator that is not valid(), is refused and
+ * both estimates hold.
  *
  * @tparam T Scalar type (float or double)
  */
@@ -75,14 +79,18 @@ public:
         : L_(L), sqrt_L_(damp::sqrt(L)), dt_(dt), lambda0_(lambda0), lambda1_(lambda1), valid_(damp::finite_positive(L) && damp::finite_positive(dt) && damp::finite_positive(lambda0) && damp::finite_positive(lambda1)) {}
 
     /**
-     * @brief Feed one sample; advance the differentiator one step.
+     * @brief Feed one sample; advance the differentiator one step. A sample that is not finite, or
+     *        any on a differentiator that is not valid(), is refused (last_status()) and both
+     *        estimates hold.
      * @param f Latest measurement of the signal.
-     * @return Updated derivative estimate ḟ.
+     * @return The derivative estimate ḟ, derivative().
      */
-    constexpr T update(T f) {
-        if (!valid_) {
-            return T{0};
+    constexpr T step(T f) {
+        if (!valid_ || !damp::isfinite(f)) {
+            last_status_ = UpdateStatus::refused; // no NaN enters z0 or z1
+            return z1_;
         }
+        last_status_ = UpdateStatus::ok;
         detail::correct_estimate(z0_, [this, f](T& z0) { // the error and the step read one stored z0
             const T e = z0 - f;
             const T sign_e = static_cast<T>(damp::sgn(e));
@@ -102,21 +110,26 @@ public:
 
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
-    /** @brief Re-seed the internal states (e.g. to the first measurement and a known rate). */
+    /** @brief What the last step did with its sample: taken, or refused (a differentiator that is not valid(), a sample that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Re-seed the internal states (e.g. to the first measurement and a known rate) and forget the last status. */
     constexpr void reset(T value0 = T{0}, T derivative0 = T{0}) {
         z0_ = value0;
         z1_ = derivative0;
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
-    T    L_{T{1}};
-    T    sqrt_L_{T{1}};
-    T    dt_{T{1}};
-    T    lambda0_{static_cast<T>(1.5)};
-    T    lambda1_{static_cast<T>(1.1)};
-    T    z0_{T{0}};
-    T    z1_{T{0}};
-    bool valid_{false};
+    T            L_{T{1}};
+    T            sqrt_L_{T{1}};
+    T            dt_{T{1}};
+    T            lambda0_{static_cast<T>(1.5)};
+    T            lambda1_{static_cast<T>(1.1)};
+    T            z0_{T{0}};
+    T            z1_{T{0}};
+    UpdateStatus last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    bool         valid_{false};
 };
 
 } // namespace damp

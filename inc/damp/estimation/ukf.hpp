@@ -87,7 +87,10 @@ struct UnscentedParams {
  * reading, each reading of any size. The input h sees is the one the last predict held. Each
  * step draws @f$2n+1@f$ sigma points, carries each through one RK4 step of f, and recovers the
  * mean and covariance by the weighted unscented transform. Its surface is KalmanFilter's:
- * valid(), last_status(), predict, update returning whether the reading was taken, reset(x0, P0).
+ * valid(), last_status(), predict, an update that returns nothing and leaves in last_status()
+ * whether the reading was taken, reset(x0, P0). It keeps no innovation(), as KalmanFilter does for
+ * its model's own reading: no reading size is the filter's own, each update bringing its h and its
+ * size.
  *
  * Process noise. The noise is a design::KalmanNoise whose @c Q is a power spectral density
  * @f$ Q_c @f$ on ẋ (G = I), as the ExtendedKalmanFilter reads it, integrated over the step by the

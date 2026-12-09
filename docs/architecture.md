@@ -238,7 +238,7 @@ No design can check the kind of a number given to it.
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
 - An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does): by const reference where the estimator holds the estimate as it reports it, and by value where it stores a deviation and forms the estimate on the call ([Operating point](#operating-point)).
-- A fixed-gain observer (`FixedGainObserver`, and so an LQG's or an MPC's filter) keeps the last innovation its update took, for `innovation()`, on every `Law` spelling.
+- A filter with a reading of its own keeps the last innovation its update of that reading took, for `innovation()`, on every `Law` spelling: `FixedGainObserver` (and so an LQG's or an MPC's filter), `ESO` and `KalmanFilter`, whose readings of another C leave it as it was. The EKF and the UKF keep none: each reading brings its own h and size.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
 - A low-latency ISR runs update, control, write, `back_calculate`, then predict.
@@ -430,7 +430,7 @@ Every law and estimator about a point is checked against the hand-offset design:
 - A filter's sizes are its model's, which holds more than the plant with a delay or a measured disturbance. So its type names the plant its point is of: the last parameter of `design::ObserverResult`, and of the dense stores `detail::HeldObserver` and `detail::HeldKalman`, is a `detail::PointPlant` for a design about a point and `false` for one about none.
 - `FixedGainObserver::operating_point()` and `KalmanFilter::operating_point()` return the plant's point, as an LQ law's, an MPC's and an MHE's do. A point whose `.x` or `.u` is another size than the plant's does not compile.
 - A law that holds a filter passes it the plant's point as it took it.
-- The model inverses have no `set_operating_point`. They hold no memory about the point, and `set_gains(res)` installs a redesign's.
+- The model inverses' `set_operating_point` places the plant's point on their model as their design does: the type names the plant (`detail::InversePlant`, the last parameter of `design::StateFeedforwardResult` and `design::OutputInverseResult`), and an `OutputInverse` keeps the controlled outputs' indices to read y_op. They hold no memory about the point; `set_gains(res)` also installs a redesign's.
 
 ### A point that is not at rest
 

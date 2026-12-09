@@ -64,6 +64,10 @@ enum class QuadMode {
  * falling A edge — the same physical edge in both directions — so dithering
  * across one edge cannot accumulate counts.
  *
+ * Not an estimator: the count is decoded exactly from the levels, with no noise, no estimate and
+ * no reading refused, so update returns the position it holds, as a filter's tick returns its output,
+ * and has no last_status().
+ *
  * @code
  * QuadratureDecoder dec{QuadMode::X4};
  * // each sample: dec.update(a_pin, b_pin);

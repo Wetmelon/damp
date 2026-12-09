@@ -279,7 +279,8 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
 
             if ((k % aid_every) == 0) {
                 // Perfect absolute position (mocap-style) — bounds filter
-                CHECK(ins_update_position(eskf, aided, truth.p, design.R));
+                ins_update_position(eskf, aided, truth.p, design.R);
+                CHECK(eskf.last_status() == UpdateStatus::ok);
             }
 
             err_free = damp::max(err_free, max_abs_diff(free_run.p, truth.p));
@@ -317,7 +318,8 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
             };
             ins_predict(eskf, x, imu, dt, frame);
             if ((k % 10) == 0) {
-                CHECK(ins_update_zupt(eskf, x, R_zupt));
+                ins_update_zupt(eskf, x, R_zupt);
+                CHECK(eskf.last_status() == UpdateStatus::ok);
             }
         }
 
@@ -336,7 +338,8 @@ TEST_SUITE("INS ESKF (#26 PR2)") {
             .accel = specific_force_at_rest(x.q, NavFrame::ENU),
         };
         ins_predict(eskf, x, imu, 0.01f, NavFrame::ENU);
-        CHECK(ins_update_position(eskf, x, Vec3<float>{0.f, 0.f, 0.f}, design.R));
+        ins_update_position(eskf, x, Vec3<float>{0.f, 0.f, 0.f}, design.R);
+        CHECK(eskf.last_status() == UpdateStatus::ok);
         CHECK(x.q.norm() == doctest::Approx(1.0f).epsilon(1e-5f));
     }
 }
@@ -382,7 +385,8 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
                 .accel = specific_force_at_rest(x.q, frame),
             };
             ins_predict(eskf, x, imu, dt, frame);
-            CHECK(ins_update_heading(eskf, x, psi_true, R_psi, frame));
+            ins_update_heading(eskf, x, psi_true, R_psi, frame);
+            CHECK(eskf.last_status() == UpdateStatus::ok);
         }
 
         CHECK(ins_heading(x, frame) == doctest::Approx(psi_true).epsilon(1e-2));
@@ -410,7 +414,8 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
                 .accel = specific_force_at_rest(x.q, frame),
             };
             ins_predict(eskf, x, imu, dt, frame);
-            CHECK(ins_update_position(eskf, x, p_ant, design.R, lever));
+            ins_update_position(eskf, x, p_ant, design.R, lever);
+            CHECK(eskf.last_status() == UpdateStatus::ok);
         }
 
         CHECK(max_abs_diff(x.p, truth.p) < 0.1);
@@ -437,7 +442,8 @@ TEST_SUITE("INS ESKF (#26 PR3 heading / pose)") {
                 .accel = specific_force_at_rest(x.q, frame),
             };
             ins_predict(eskf, x, imu, dt, frame);
-            CHECK(ins_update_pose(eskf, x, truth.p, truth.q, design.R, R_att));
+            ins_update_pose(eskf, x, truth.p, truth.q, design.R, R_att);
+            CHECK(eskf.last_status() == UpdateStatus::ok);
         }
 
         CHECK(max_abs_diff(x.p, truth.p) < 0.05);
@@ -596,7 +602,6 @@ TEST_SUITE("INS ESKF (#26 PR4 InsNavigator)") {
         InsNavigator<double> ok({.Qc = good.Qc, .P0 = good.P0}, Matrix<3, 3>::identity(), NavFrame::ENU);
         REQUIRE(ok.valid());
         ok.update_position(Vec3<double>{1.0, 0.0, 0.0});
-        CHECK(ok.last_status() == UpdateStatus::ok);
         CHECK(ok.last_status() == UpdateStatus::ok);
         CHECK(InsNavigator<double>{}.valid() == false);
     }

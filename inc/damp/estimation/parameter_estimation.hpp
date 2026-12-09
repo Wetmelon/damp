@@ -59,7 +59,7 @@
  * static constinit FirstOrderPlantEstimator estimator{kEst.as<float>()}; // FirstOrderPlantEstimator<float>
  * // each tick: estimator.update(y, u);
  * // when estimator.valid() && estimator.confidence() is high enough:
- * //   K = estimator.gain(); tau = estimator.time_constant();
+ * //   K = estimator.steady_state_gain(); tau = estimator.time_constant();
  * // Mechanics map (example only, not a separate type): for J*w' + b*w = tau,
  * //   b = 1/K,  J = tau/K  (require K > 0).
  * @endcode
@@ -270,13 +270,14 @@ public:
     [[nodiscard]] constexpr T pole() const { return rls_.state().theta(0); }
 
     /**
-     * @brief Steady-state gain K = b / (1 − a) [output units per input unit]
+     * @brief Steady-state gain K = b / (1 − a) of the plant [output units per input unit]: a
+     *        parameter estimate, not a gain of the estimator's (that is gains())
      *
      * Returns 0 when @ref valid is false (avoids /0 or non-physical K from a
      * pole at 1 or a non-initialized RLS). Callers must still gate on
      * @ref valid and @ref confidence before deploying K.
      */
-    [[nodiscard]] constexpr T gain() const {
+    [[nodiscard]] constexpr T steady_state_gain() const {
         if (!valid()) {
             return T{0};
         }
@@ -298,7 +299,7 @@ public:
     }
 
     /** @brief {K, τ} — the ParameterEstimator concept readout (physical units; zeros if !valid) */
-    [[nodiscard]] constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{gain(), time_constant()}; }
+    [[nodiscard]] constexpr ColVec<2, T> parameters() const { return ColVec<2, T>{steady_state_gain(), time_constant()}; }
 
     /**
      * @brief Physical-plausibility gate: a successful design, an initialized RLS and a stable pole in (0, 1)
@@ -393,8 +394,8 @@ namespace design {
  */
 template<typename T = double>
 struct ParameterDriftMonitorSpec {
-    T                        fast_time{};                  ///< τ_fast, the memory of the recent-residual average (finite, > 0) [s]
-    damp::type_identity_t<T> slow_time{};                  ///< τ_slow, the memory of the baseline average (finite, > τ_fast) [s]
+    T                        fast_time{};                  ///< The fast time constant, the memory of the recent-residual average (finite, > 0) [s]
+    damp::type_identity_t<T> slow_time{};                  ///< The slow time constant, the memory of the baseline average (finite, > fast_time) [s]
     damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< The drift_score() above which drift is flagged (finite, > 0; default 3)
 
     /** @brief The same tuning in another scalar. */
@@ -411,8 +412,8 @@ struct ParameterDriftMonitorSpec {
 template<typename T = double>
 struct [[nodiscard]] ParameterDriftMonitorResult {
     ParameterDriftMonitorSpec<T> gains{};                                 ///< The time constants and the threshold
-    T                            fast_weight{};                           ///< 1 − e^{−Ts/τ_fast}: the weight of a new residual in the recent average
-    T                            slow_weight{};                           ///< 1 − e^{−Ts/τ_slow}: the weight of a new residual in the baseline
+    T                            fast_weight{};                           ///< 1 − exp(−Ts/fast_time): the weight of a new residual in the recent average
+    T                            slow_weight{};                           ///< 1 − exp(−Ts/slow_time): the weight of a new residual in the baseline
     size_t                       warmup{0};                               ///< The samples the baseline takes to form, two slow time constants, before drift may be flagged
     T                            Ts{};                                    ///< The period between updates [s]
     bool                         success{false};                          ///< status == DesignStatus::ok
@@ -428,10 +429,9 @@ struct [[nodiscard]] ParameterDriftMonitorResult {
     }
 };
 
-namespace detail {
+} // namespace design
 
-/** @brief The options design::parameter_drift_monitor takes: none. */
-using parameter_drift_monitor_options = option_set<>;
+namespace detail {
 
 /** @brief ⌈n⌉ samples of a count @p n, capped below half the size_t range (no out-of-range float→int cast); the cap for a count that is not finite. */
 template<typename T>
@@ -443,6 +443,49 @@ template<typename T>
     const auto whole = static_cast<size_t>(n);
     return (static_cast<T>(whole) < n) ? whole + 1 : whole;
 }
+
+/** @brief A drift monitor's per-sample weights and warm-up at its Ts. */
+template<typename T>
+struct DriftMonitorRates {
+    T      fast{};    ///< 1 − exp(−Ts/fast_time)
+    T      slow{};    ///< 1 − exp(−Ts/slow_time)
+    size_t warmup{0}; ///< Two slow time constants of samples
+};
+
+/**
+ * @brief The weights 1 − e^{−Ts/τ} of @p spec's two averages at @p Ts (one_minus_exp_neg_over_x,
+ *        without the cancellation at small Ts/τ) and its warm-up: design::parameter_drift_monitor's
+ *        and ParameterDriftMonitor::set_gains's one check
+ *
+ * nullopt for a Ts that is not finite and positive, a time constant or a threshold that is not
+ * finite and positive, or a slow time constant not above the fast one (or weights that round
+ * together at this Ts).
+ */
+template<typename T>
+[[nodiscard]] constexpr damp::optional<DriftMonitorRates<T>> drift_monitor_rates(const design::ParameterDriftMonitorSpec<T>& spec, T Ts) {
+    if (!damp::finite_positive(Ts) || !damp::finite_positive(spec.fast_time) || !damp::finite_positive(spec.slow_time) || !damp::finite_positive(spec.threshold)) {
+        return damp::nullopt;
+    }
+    const T x_fast = Ts / spec.fast_time;
+    const T x_slow = Ts / spec.slow_time;
+    const T fast = x_fast * one_minus_exp_neg_over_x(x_fast);
+    const T slow = x_slow * one_minus_exp_neg_over_x(x_slow);
+    if (!damp::finite_positive(slow) || !damp::isfinite(fast) || !(slow < fast)) {
+        return damp::nullopt; // τ_slow ≤ τ_fast, or weights that round together
+    }
+    return DriftMonitorRates<T>{.fast = fast, .slow = slow, .warmup = capped_samples(T{2} * spec.slow_time / Ts)};
+}
+
+} // namespace detail
+
+namespace design {
+
+namespace detail {
+
+using ::damp::detail::drift_monitor_rates;
+
+/** @brief The options design::parameter_drift_monitor takes: none. */
+using parameter_drift_monitor_options = option_set<>;
 
 } // namespace detail
 
@@ -494,17 +537,11 @@ template<typename T, typename... Opts>
     if (!damp::finite_positive(Ts)) {
         return detail::refused<Result>(DesignStatus::invalid_sample_time);
     }
-    if (!damp::finite_positive(spec.fast_time) || !damp::finite_positive(spec.slow_time) || !damp::finite_positive(spec.threshold)) {
+    const auto rates = detail::drift_monitor_rates(spec, Ts);
+    if (!rates) {
         return detail::refused<Result>(DesignStatus::invalid_parameter);
     }
-    const T x_fast = Ts / spec.fast_time;
-    const T x_slow = Ts / spec.slow_time;
-    const T fast = x_fast * detail::one_minus_exp_neg_over_x(x_fast);
-    const T slow = x_slow * detail::one_minus_exp_neg_over_x(x_slow);
-    if (!damp::finite_positive(slow) || !(slow < fast) || !damp::isfinite(fast)) {
-        return detail::refused<Result>(DesignStatus::invalid_parameter); // τ_slow ≤ τ_fast, or weights that round together
-    }
-    Result out{.gains = spec, .fast_weight = fast, .slow_weight = slow, .warmup = detail::capped_samples(T{2} * spec.slow_time / Ts), .Ts = Ts};
+    Result out{.gains = spec, .fast_weight = rates->fast, .slow_weight = rates->slow, .warmup = rates->warmup, .Ts = Ts};
     return detail::set_status(out, DesignStatus::ok);
 }
 
@@ -547,6 +584,7 @@ public:
           fast_weight_(design.fast_weight),
           slow_weight_(design.slow_weight),
           warmup_(design.warmup),
+          Ts_(design.Ts),
           valid_(detail::design_runs(design.success, design.status)) {}
 
     /** @brief Feed one residual sample: refused (last_status()), nothing changed, on a monitor that is not valid() or a residual that is not finite. drift_detected() reads the outcome. */
@@ -587,6 +625,29 @@ public:
     /** @brief The time constants and the threshold it runs. */
     [[nodiscard]] constexpr design::ParameterDriftMonitorSpec<T> gains() const { return gains_; }
 
+    /**
+     * @brief Retune the time constants and the threshold: the two weights and the warm-up recomputed
+     *        at the design's Ts, the averages and the samples taken kept
+     * @return false, nothing changed, on a monitor that is not valid() or for a tuning
+     *         design::parameter_drift_monitor would refuse
+     * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_gains(const design::ParameterDriftMonitorSpec<T>& g) {
+        const auto rates = detail::drift_monitor_rates(g, Ts_);
+        if (!valid_ || !rates) {
+            return false;
+        }
+        gains_ = g;
+        fast_weight_ = rates->fast;
+        slow_weight_ = rates->slow;
+        warmup_ = rates->warmup;
+        samples_ = (samples_ < warmup_) ? samples_ : warmup_;
+        return true;
+    }
+
+    /** @brief [s] The period between updates the design was made for. */
+    [[nodiscard]] constexpr T sample_time() const { return Ts_; }
+
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
 
@@ -603,9 +664,10 @@ public:
 
 private:
     design::ParameterDriftMonitorSpec<T> gains_{};                       ///< The time constants and the threshold
-    T                                    fast_weight_{};                 ///< 1 − e^{−Ts/τ_fast}
-    T                                    slow_weight_{};                 ///< 1 − e^{−Ts/τ_slow}
+    T                                    fast_weight_{};                 ///< 1 − exp(−Ts/fast_time)
+    T                                    slow_weight_{};                 ///< 1 − exp(−Ts/slow_time)
     size_t                               warmup_{0};                     ///< Samples before drift may be flagged
+    T                                    Ts_{};                          ///< [s] The design's period, for set_gains
     T                                    fast_{};                        ///< The recent average of |r|
     T                                    slow_{};                        ///< The baseline average of |r|
     size_t                               samples_{0};                    ///< Samples taken, up to the warm-up

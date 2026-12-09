@@ -49,6 +49,10 @@
  * | ins_update_orientation | q (3 as rotvec) | mocap attitude |
  * | ins_update_pose | p then q | sequential sparse updates |
  *
+ * Each is a measurement update of the ESKF and returns nothing, as every estimator's update does:
+ * the filter's last_status() says whether the reading was taken, and the nominal state is corrected
+ * only when it was (a pose update stops at a refused position).
+ *
  * Every Jacobian here is a PatternMatrix: its zeros and ones are known at compile time, so predict,
  * update and reset have no term for what they do not read.
  *
@@ -421,17 +425,19 @@ template<typename T = double>
  * @param p_meas      measured position of the antenna / marker (nav frame)
  * @param R_pos       3×3 measurement covariance
  * @param lever_body  body-frame lever-arm from IMU origin to the antenna (default zero)
- * @return false if the innovation covariance solve fails
+ *
+ * Returns nothing: @p eskf's last_status() says whether the reading was taken, and @p x is
+ * corrected only when it was.
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_position(
+constexpr void ins_update_position(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Vec3<T>&                             p_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
     const Vec3<T>&                             lever_body = Vec3<T>{}
 ) {
-    return detail::correct_estimate(x, [&eskf, p_meas, &R_pos, lever_body](InsState<T>& xhat) {
+    detail::correct_estimate(x, [&eskf, p_meas, &R_pos, lever_body](InsState<T>& xhat) {
         const Vec3<T>          p_pred = ins_aid_position(xhat, lever_body);
         ColVec<kInsMeasDim, T> innov{
             p_meas[0] - p_pred[0],
@@ -445,11 +451,9 @@ template<typename T = double>
         H.template set_block<0, ins_err::dtheta>(Mat3<T>((R * detail::skew_sym(lever_body)) * (-T{1})));
 
         eskf.update_innovation(innov, H, R_pos);
-        if (eskf.last_status() != UpdateStatus::ok) {
-            return false;
+        if (eskf.last_status() == UpdateStatus::ok) {
+            ins_apply_correction(eskf, xhat);
         }
-        ins_apply_correction(eskf, xhat);
-        return true;
     });
 }
 
@@ -459,21 +463,19 @@ template<typename T = double>
  * @f$ H @f$ selects @f$ \delta v @f$ only. Body-lever / @f$ \omega\times R\ell @f$ is not modeled.
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_velocity(
+constexpr void ins_update_velocity(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Vec3<T>&                             v_meas,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
 ) {
-    return detail::correct_estimate(x, [&eskf, v_meas, &R_vel](InsState<T>& xhat) {
+    detail::correct_estimate(x, [&eskf, v_meas, &R_vel](InsState<T>& xhat) {
         ColVec<kInsMeasDim, T>                      innov{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
         const PatternMatrix<kInsVelocityPattern, T> H{};
         eskf.update_innovation(innov, H, R_vel);
-        if (eskf.last_status() != UpdateStatus::ok) {
-            return false;
+        if (eskf.last_status() == UpdateStatus::ok) {
+            ins_apply_correction(eskf, xhat);
         }
-        ins_apply_correction(eskf, xhat);
-        return true;
     });
 }
 
@@ -481,12 +483,12 @@ template<typename T = double>
  * @brief Zero-velocity update (ZUPT): velocity measurement of zero
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_zupt(
+constexpr void ins_update_zupt(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt
 ) {
-    return ins_update_velocity(eskf, x, Vec3<T>{T{0}, T{0}, T{0}}, R_zupt);
+    ins_update_velocity(eskf, x, Vec3<T>{T{0}, T{0}, T{0}}, R_zupt);
 }
 
 /**
@@ -503,7 +505,7 @@ template<typename T = double>
  * @param body_axis  body direction of the antenna baseline
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_heading(
+constexpr void ins_update_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
     InsState<T>&                             x,
     T                                        psi_meas,
@@ -511,7 +513,7 @@ template<typename T = double>
     NavFrame                                 frame,
     const Vec3<T>&                           body_axis = Vec3<T>{T{1}, T{0}, T{0}}
 ) {
-    return detail::correct_estimate(x, [&eskf, psi_meas, &R_psi, frame, body_axis](InsState<T>& xhat) {
+    detail::correct_estimate(x, [&eskf, psi_meas, &R_psi, frame, body_axis](InsState<T>& xhat) {
         const Vec3<T> f = xhat.q.rotate(body_axis);
         const T       psi_pred = detail::heading_from_forward_nav(f, frame);
         ColVec<1, T>  innov{damp::wrap_pi(psi_meas - psi_pred)};
@@ -525,11 +527,9 @@ template<typename T = double>
         H.template set_block<0, ins_err::dtheta>(H_th);
 
         eskf.update_innovation(innov, H, R_psi);
-        if (eskf.last_status() != UpdateStatus::ok) {
-            return false;
+        if (eskf.last_status() == UpdateStatus::ok) {
+            ins_apply_correction(eskf, xhat);
         }
-        ins_apply_correction(eskf, xhat);
-        return true;
     });
 }
 
@@ -544,24 +544,22 @@ template<typename T = double>
  * @param R_att  3×3 attitude measurement covariance [rad²]
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_orientation(
+constexpr void ins_update_orientation(
     ErrorStateKalmanFilter<kInsErrorDim, T>& eskf,
     InsState<T>&                             x,
     const Quaternion<T>&                     q_meas,
     const Matrix<3, 3, T>&                   R_att
 ) {
-    return detail::correct_estimate(x, [&eskf, q_meas, &R_att](InsState<T>& xhat) {
+    detail::correct_estimate(x, [&eskf, q_meas, &R_att](InsState<T>& xhat) {
         const Quaternion<T>                            dq = (xhat.q.conjugate() * q_meas).normalized();
         const Vec3<T>                                  dth = dq.log();
         ColVec<3, T>                                   innov{dth[0], dth[1], dth[2]};
         const PatternMatrix<kInsOrientationPattern, T> H{};
 
         eskf.update_innovation(innov, H, R_att);
-        if (eskf.last_status() != UpdateStatus::ok) {
-            return false;
+        if (eskf.last_status() == UpdateStatus::ok) {
+            ins_apply_correction(eskf, xhat);
         }
-        ins_apply_correction(eskf, xhat);
-        return true;
     });
 }
 
@@ -571,7 +569,7 @@ template<typename T = double>
  * Camera / IR / mocap-style absolute pose. Lever-arm applies to the position half.
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_pose(
+constexpr void ins_update_pose(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Vec3<T>&                             p_meas,
@@ -580,17 +578,17 @@ template<typename T = double>
     const Matrix<3, 3, T>&                     R_att,
     const Vec3<T>&                             lever_body = Vec3<T>{}
 ) {
-    if (!ins_update_position(eskf, x, p_meas, R_pos, lever_body)) {
-        return false;
+    ins_update_position(eskf, x, p_meas, R_pos, lever_body);
+    if (eskf.last_status() == UpdateStatus::ok) {
+        ins_update_orientation(eskf, x, q_meas, R_att);
     }
-    return ins_update_orientation(eskf, x, q_meas, R_att);
 }
 
 /**
  * @brief Pose alias: position + dual-antenna heading (two sparse updates)
  */
 template<typename T = double>
-[[nodiscard]] constexpr bool ins_update_pose_heading(
+constexpr void ins_update_pose_heading(
     ErrorStateKalmanFilter<kInsErrorDim, T>&   eskf,
     InsState<T>&                               x,
     const Vec3<T>&                             p_meas,
@@ -601,10 +599,10 @@ template<typename T = double>
     const Vec3<T>&                             lever_body = Vec3<T>{},
     const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
 ) {
-    if (!ins_update_position(eskf, x, p_meas, R_pos, lever_body)) {
-        return false;
+    ins_update_position(eskf, x, p_meas, R_pos, lever_body);
+    if (eskf.last_status() == UpdateStatus::ok) {
+        ins_update_heading(eskf, x, psi_meas, R_psi, frame, body_axis);
     }
-    return ins_update_heading(eskf, x, psi_meas, R_psi, frame, body_axis);
 }
 
 // =============================================================================
@@ -716,7 +714,10 @@ public:
         const Vec3<T>& p_meas,
         const Vec3<T>& lever_body = Vec3<T>{}
     ) {
-        record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body));
+        if (valid()) {
+            ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_position(
@@ -724,18 +725,27 @@ public:
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos, lever_body));
+        if (valid()) {
+            ins_update_position(eskf_, x_, p_meas, R_pos, lever_body);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_velocity(
         const Vec3<T>&                             v_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
     ) {
-        record(valid() && ins_update_velocity(eskf_, x_, v_meas, R_vel));
+        if (valid()) {
+            ins_update_velocity(eskf_, x_, v_meas, R_vel);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt) {
-        record(valid() && ins_update_zupt(eskf_, x_, R_zupt));
+        if (valid()) {
+            ins_update_zupt(eskf_, x_, R_zupt);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_heading(
@@ -743,14 +753,20 @@ public:
         const Matrix<1, 1, T>& R_psi,
         const Vec3<T>&         body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        record(valid() && ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis));
+        if (valid()) {
+            ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_orientation(
         const Quaternion<T>&   q_meas,
         const Matrix<3, 3, T>& R_att
     ) {
-        record(valid() && ins_update_orientation(eskf_, x_, q_meas, R_att));
+        if (valid()) {
+            ins_update_orientation(eskf_, x_, q_meas, R_att);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_pose(
@@ -760,7 +776,10 @@ public:
         const Matrix<3, 3, T>&                     R_att,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        record(valid() && ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body));
+        if (valid()) {
+            ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     constexpr void update_pose_heading(
@@ -771,7 +790,10 @@ public:
         const Vec3<T>&                             lever_body = Vec3<T>{},
         const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        record(valid() && ins_update_pose_heading(eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis));
+        if (valid()) {
+            ins_update_pose_heading(eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis);
+        }
+        record(valid() && eskf_.last_status() == UpdateStatus::ok);
     }
 
     [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }

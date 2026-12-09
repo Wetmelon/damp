@@ -225,8 +225,8 @@ concept FeedbackRuntime = requires(C c, const ColVec<NM, T>& m, const ColVec<NU,
  */
 template<typename C, size_t NU, size_t NR, size_t NM, typename T>
 concept FeedbackLaw = FeedbackRuntime<C, NU, NM, T> && requires(C c, const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NM, T>& m) {
-    { c.control(r) } -> damp::convertible_to<ColVec<NU, T>>;
-    { c.step(r, m) } -> damp::convertible_to<ColVec<NU, T>>;
+    requires damp::is_same_v<decltype(c.control(r)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>; // the command: a number with one input
+    requires damp::is_same_v<decltype(c.step(r, m)), damp::conditional_t<NU == 1, T, ColVec<NU, T>>>;
     c.track(u, r, m);
 };
 

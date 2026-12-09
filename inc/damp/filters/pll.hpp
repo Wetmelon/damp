@@ -294,7 +294,30 @@ struct PllLoop {
     /** @brief False when it was built from a failed design (or default-constructed): the loop filter adds no offset. */
     [[nodiscard]] constexpr bool valid() const { return valid_ && loop_filter.valid(); }
 
+    /**
+     * @brief What the last step did with its sample: taken, or refused (a PLL that is not valid(), a
+     *        sample or a measured period that is not finite, a period that is not positive)
+     *
+     * A refused sample on a running PLL leaves the loop filter and the front end as they were, and
+     * θ̂ advances at f̂ over the period, the prediction: a dropped sample costs no phase.
+     */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
 protected:
+    /** @brief Whether a step takes its sample: a valid() PLL, a sample that is @p finite and a period @p Ts finite and positive; kept for last_status(). */
+    [[nodiscard]] constexpr bool take(bool finite, T Ts) {
+        const bool taken = valid() && finite && damp::finite_positive(Ts);
+        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
+        return taken;
+    }
+
+    /** @brief A refused sample: on a running PLL with a usable period @p Ts, @p theta advances at @p f [Hz] into [0, 2π); nothing else moves. */
+    constexpr void coast(T& theta, T f, T Ts) const {
+        if (valid() && damp::finite_positive(Ts)) {
+            theta = detail::wrap_once(theta + (T{2} * damp::numbers::pi_v<T> * f * Ts), T{0}, T{2} * damp::numbers::pi_v<T>);
+        }
+    }
+
     /**
      * @brief One tick of the loop: the frequency [Hz], nominal plus the loop filter's offset on the
      *        phase error @p e, and @p theta advanced by 2π·f·@p Ts into [0, 2π)
@@ -317,9 +340,10 @@ protected:
         return f;
     }
 
-    T                  nominal_frequency_{}; ///< [Hz] f_nom
-    design::PLLSpec<T> gains_{};             ///< ω_n and ζ
-    bool               valid_{false};        ///< Built from a successful design
+    T                  nominal_frequency_{};           ///< [Hz] f_nom
+    design::PLLSpec<T> gains_{};                       ///< ω_n and ζ
+    UpdateStatus       last_status_{UpdateStatus::ok}; ///< What the last step did with its sample
+    bool               valid_{false};                  ///< Built from a successful design
 };
 
 } // namespace detail
@@ -375,18 +399,23 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     constexpr SinglePhasePLL(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step on the input sample @p input at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    /** @brief One synchronization step on the input sample @p input at the design's Ts, the loop filter's fixed-rate tick; a sample that is not finite is refused (last_status()), and nothing changes on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
     constexpr T step(T input) {
-        if (this->valid()) {
-            tick<true>(input, this->loop_filter.sample_time());
+        const T Ts = this->loop_filter.sample_time();
+        if (this->take(damp::isfinite(input), Ts)) {
+            tick<true>(input, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
 
-    /** @brief One synchronization step on the input sample @p input over the measured period @p Ts [s]; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    /** @brief One synchronization step on the input sample @p input over the measured period @p Ts [s]; a sample or a period that is not finite, or a period that is not positive, is refused (last_status()), and nothing changes on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
     constexpr T step(T input, const T Ts) {
-        if (this->valid()) {
+        if (this->take(damp::isfinite(input), Ts)) {
             tick<false>(input, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
@@ -401,12 +430,13 @@ struct SinglePhasePLL : detail::PllLoop<T> {
         return phase_estimate;
     }
 
-    /** @brief Back to nominal frequency, zero phase, and the front end and loop filter at rest. */
+    /** @brief Back to nominal frequency, zero phase, and the front end and loop filter at rest; the last status forgotten. */
     constexpr void reset() {
         mstogi.reset();
         this->loop_filter.reset();
         phase_estimate = T{0};
         frequency_estimate = this->nominal_frequency_;
+        this->last_status_ = UpdateStatus::ok;
     }
 
 private:
@@ -477,29 +507,37 @@ struct ThreePhasePLL : detail::PllLoop<T> {
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
     /**
-     * @brief One synchronization step at the design's Ts, the loop filter's fixed-rate tick;
-     *        nothing on a PLL that is not valid()
+     * @brief One synchronization step at the design's Ts, the loop filter's fixed-rate tick; a
+     *        sample that is not finite is refused (last_status()), and nothing changes on a PLL
+     *        that is not valid()
      *
      * @param abc [V] Phase voltages (balanced)
      * @return The phase estimate θ̂ [rad], phase()
      */
     constexpr T step(const damp::ColVec<3, T>& abc) {
-        if (this->valid()) {
-            tick<true>(abc, this->loop_filter.sample_time());
+        const T Ts = this->loop_filter.sample_time();
+        if (this->take(detail::entries_finite(abc), Ts)) {
+            tick<true>(abc, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
 
     /**
-     * @brief One synchronization step over the measured period @p Ts; nothing on a PLL that is not valid()
+     * @brief One synchronization step over the measured period @p Ts; a sample or a period that
+     *        is not finite, or a period that is not positive, is refused (last_status()), and
+     *        nothing changes on a PLL that is not valid()
      *
      * @param abc [V] Phase voltages (balanced)
      * @param Ts  [s] Sample time
      * @return The phase estimate θ̂ [rad], phase()
      */
     constexpr T step(const damp::ColVec<3, T>& abc, const T Ts) {
-        if (this->valid()) {
+        if (this->take(detail::entries_finite(abc), Ts)) {
             tick<false>(abc, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
@@ -514,11 +552,12 @@ struct ThreePhasePLL : detail::PllLoop<T> {
         return phase_estimate;
     }
 
-    /** @brief Back to nominal frequency, zero phase, and the loop filter at rest. */
+    /** @brief Back to nominal frequency, zero phase, and the loop filter at rest; the last status forgotten. */
     constexpr void reset() {
         this->loop_filter.reset();
         phase_estimate = T{0};
         frequency_estimate = this->nominal_frequency_;
+        this->last_status_ = UpdateStatus::ok;
     }
 
 private:
@@ -642,18 +681,23 @@ public:
     constexpr DsogiPll(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step from the stationary-frame αβ grid vector at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    /** @brief One synchronization step from the stationary-frame αβ grid vector at the design's Ts, the loop filter's fixed-rate tick; a sample that is not finite is refused (last_status()), and nothing changes on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
     constexpr T step(const AlphaBeta<T>& v_ab) {
-        if (this->valid()) {
-            tick<true>(v_ab, this->loop_filter.sample_time());
+        const T Ts = this->loop_filter.sample_time();
+        if (this->take(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
+            tick<true>(v_ab, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
 
-    /** @brief One synchronization step from the stationary-frame αβ grid vector over the measured period @p Ts [s]; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    /** @brief One synchronization step from the stationary-frame αβ grid vector over the measured period @p Ts [s]; a sample or a period that is not finite, or a period that is not positive, is refused (last_status()), and nothing changes on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
     constexpr T step(const AlphaBeta<T>& v_ab, const T Ts) {
-        if (this->valid()) {
+        if (this->take(damp::isfinite(v_ab.alpha) && damp::isfinite(v_ab.beta), Ts)) {
             tick<false>(v_ab, Ts);
+        } else {
+            this->coast(phase_estimate, frequency_estimate, Ts);
         }
         return phase_estimate;
     }
@@ -666,13 +710,14 @@ public:
     [[nodiscard]] constexpr AlphaBeta<T>        negative_sequence() const { return negative_ab_; }
     [[nodiscard]] constexpr DirectQuadrature<T> positive_dq() const { return positive_dq_; }
 
-    /** @brief Back to nominal frequency, zero phase, and the front ends and loop filter at rest. */
+    /** @brief Back to nominal frequency, zero phase, and the front ends and loop filter at rest; the last status forgotten. */
     constexpr void reset() {
         sogi_alpha = {};
         sogi_beta = {};
         this->loop_filter.reset();
         phase_estimate = T{0};
         frequency_estimate = this->nominal_frequency_;
+        this->last_status_ = UpdateStatus::ok;
         positive_ab_ = {};
         negative_ab_ = {};
         positive_dq_ = {};

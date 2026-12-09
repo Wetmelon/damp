@@ -765,6 +765,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const ColVec<3, T>    x_before = kf.state();
         const Matrix<3, 3, T> S_before = kf.covariance_factor();
         const auto            untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
+        const auto            fresh = [&kf] { kf.reset(); }; // the last status back to ok, the estimate and the factor kept: each refusal below must write its own
 
         const Matrix<1, 3, T> C1{{T{1}, T{0}, static_cast<T>(0.5)}};
         const ColVec<1, T>    y1{static_cast<T>(0.4)};
@@ -773,28 +774,34 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const Matrix<2, 2, T> R2{{static_cast<T>(0.09), static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}};
 
         SUBCASE("R that is not positive semidefinite: negative, indefinite, a zero variance with a covariance") {
+            fresh();
             kf.update(y1, C1, static_cast<T>(-0.04));
             CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
+            fresh();
             kf.update(y2, C2, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}});
             CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
+            fresh();
             kf.update(y2, C2, Matrix<2, 2, T>{{static_cast<T>(0.09), static_cast<T>(0.06)}, {static_cast<T>(0.06), T{0}}});
             CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
+            fresh();
             kf.update(y2, C2, Matrix<2, 2, T>{{T{0}, static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}});
             CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
         }
         SUBCASE("a reading that is not finite, alone, the model's own, or the second row of two: the first row is not applied either") {
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+                fresh();
                 kf.update(ColVec<1, T>{bad}, C1, static_cast<T>(0.04));
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
-                CHECK(kf.last_status() == UpdateStatus::refused);
+                fresh();
                 kf.update(ColVec<1, T>{bad});
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
+                fresh();
                 kf.update(ColVec<2, T>{static_cast<T>(0.4), bad}, C2, R2);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
@@ -802,17 +809,20 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         }
         SUBCASE("R that is not finite") {
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
+                fresh();
                 kf.update(y1, C1, bad);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 Matrix<2, 2, T> R = R2;
                 R(1, 0) = bad;
                 R(0, 1) = bad;
+                fresh();
                 kf.update(y2, C2, R);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 R = R2;
                 R(1, 1) = bad;
+                fresh();
                 kf.update(y2, C2, R);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
@@ -822,12 +832,14 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
                 Matrix<2, 3, T> C = C2;
                 C(1, 2) = bad;
+                fresh();
                 kf.update(y2, C, R2);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 PatternMatrix<kSecondSensorPattern, T> Cp{};
                 Cp.template at<1, 1>() = static_cast<T>(0.8);
                 Cp.template at<1, 2>() = bad;
+                fresh();
                 kf.update(y2, Cp, R2);
                 CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
@@ -836,6 +848,7 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         SUBCASE("an innovation variance past the scalar's range, in the second row of two") {
             Matrix<2, 3, T> C = C2;
             C(1, 1) = damp::numeric_limits<T>::max() / T{4}; // finite, and its square is not
+            fresh();
             kf.update(y2, C, R2);
             CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
@@ -954,14 +967,11 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         CHECK(untouched());
         kf.update(y);
         CHECK(kf.last_status() == UpdateStatus::refused);
-        CHECK(kf.last_status() == UpdateStatus::refused);
         kf.reset();
         kf.update(y, C, T{1});
         CHECK(kf.last_status() == UpdateStatus::refused);
-        CHECK(kf.last_status() == UpdateStatus::refused);
         kf.reset();
         kf.update(y, C, Matrix<1, 1, T>{{T{1}}}, T{1});
-        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(same_bits(kf.step(y, u), x));
         CHECK(untouched());
@@ -1170,6 +1180,7 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());
         // Two rows, the second the known state with no noise: the first is not applied either.
+        kf.reset(); // the status back to ok, the estimate and the factor kept: the refusal must write its own
         kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), T{0}}));
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());
@@ -1256,7 +1267,6 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         const Matrix<2, 2, T> S_before = ekf.covariance_factor();
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
             ekf.update(BiasedReading<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
-            CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(same_bits(ekf.state(), x_before));
             CHECK(same_bits(ekf.covariance_factor(), S_before));
