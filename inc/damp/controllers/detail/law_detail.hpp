@@ -697,6 +697,8 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_sample_time: Ts is 0 or not finite, given with a discrete plant, or missing where the design needs one. A continuous plant's design takes one, design::fn(plant, kTs, ...); a discrete plant's takes none.");
     } else if constexpr (Status == invalid_parameter) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
+    } else if constexpr (Status == not_at_rest) {
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point), or state the point yourself: lin.to_state_space() as the plant, with a design::OperatingPoint option.");
     } else {
         static_assert(Success, "Law<kRes, T>: kRes failed.");
     }

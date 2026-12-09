@@ -1461,16 +1461,24 @@ public:
     }
 
     /**
-     * @brief Move the operating point to @p op (any scalar), the plant's: the readings and inputs it
-     *        takes from then on are about it, its rows are the limits less the new x_op, and the
-     *        window's data stay where they are, absolute (each stored deviation moves by the
-     *        point's change)
+     * @brief Move the operating point to @p op, the plant's (any scalar): the readings and inputs
+     *        the estimator takes from then on are about it, and the estimate, the window and the
+     *        limits stay where they are, absolute
      *
-     * The window's model is the deviation model the design linearized; a point far from the one it
-     * was designed at reads that model there. A field left out is 0 (x and u), as on the LQ laws
-     * and the MPC; the estimator reads the point's y in every reading, so .y is given, and a point
-     * without it does not compile. Refused (false, nothing changed) for an entry that is not
-     * finite. Absent on a design without a point.
+     * @p op is the point the design took, the plant's x, u and y, as design::linearize and
+     * design::trim hold it and operating_point() returns it. The estimator places it on its own
+     * model: u_op in each input delay state, y_op in each late reading's, and nothing on d
+     * (detail::filter_point). .x or .u left out is 0; the estimator reads the point's y, its
+     * readings' offset, so a point without .y does not compile, and neither does a .x or a .u of
+     * another size than the plant's.
+     *
+     * Each stored deviation moves by the point's change, so the window's readings, inputs and
+     * states keep their absolute values, and the QP's rows become the limits less the new x_op
+     * (hold_limits): limits() reads the same box. The window's model is the deviation model the
+     * design linearized; a point far from the one it was designed at reads that model there.
+     *
+     * Refused (false, nothing changed) for an entry that is not finite. Absent on a design without
+     * a point.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>

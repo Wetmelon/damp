@@ -4191,16 +4191,13 @@ private:
         }
     }
 
-    /**
-     * @brief Entry @p j of the input target set for move @p jm, as the QP reads it: about an
-     *        operating point less u_op, the difference formed before the target's input meets it
-     *        (less_point_u); the entry itself without a point.
-     */
-    [[nodiscard]] constexpr T set_target(size_t jm, size_t j) const {
+    /** @brief less_point_u() on one entry: an absolute input @p v on input @p j less u_op there, formed first; @p v itself without a point. */
+    [[nodiscard]] constexpr T less_point_u(T v, size_t j) const {
         if constexpr (OP) {
-            return less_point_u(u_target_[jm])(j);
+            return detail::formed(v - point_.u(j));
         } else {
-            return u_target_[jm](j);
+            static_cast<void>(j);
+            return v;
         }
     }
 
@@ -4290,7 +4287,7 @@ private:
                     u_target_[jm](j) = point_plus_u(u_t(j) + du, j);
                     ut_dev((jm * NU) + j) = du * inv_scale_u_(j);
                 } else {
-                    ut_dev((jm * NU) + j) = (set_target(jm, j) - u_t(j)) * inv_scale_u_(j);
+                    ut_dev((jm * NU) + j) = (less_point_u(u_target_[jm](j), j) - u_t(j)) * inv_scale_u_(j); // the input target set, absolute: about the point, formed before u_t meets it
                 }
             }
         }

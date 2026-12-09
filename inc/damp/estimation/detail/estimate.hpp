@@ -227,17 +227,23 @@ constexpr auto correct_estimate(V& xhat, const Correct& correct) {
  *
  * `δx̂ − (r − r_op)` is free to become `(δx̂ + r_op) − r` under -fassociative-math, and the sum
  * rounds δx̂ at r_op's resolution: at r_op = 4096 in float, 2.4e-4 where δx̂ carried 1e-9. The
- * fence is EstimateFence's: an empty asm that takes each entry in a floating-point register, no
- * instruction, or the value in memory where the target has no such register.
+ * fence is EstimateFence's: an empty asm that takes the value, or each entry of a vector, in a
+ * floating-point register, no instruction, or the value in memory where the target has no such
+ * register.
  *
+ * @tparam V A float or double, a vector of them, or any other type (in memory)
  * @return @p v
  */
 template<typename V>
 [[nodiscard]] constexpr V formed(V v) {
     if (!damp::is_constant_evaluated()) {
         if constexpr (fences_in_register<V>()) {
-            for (auto& e : v) {
-                fence_in_register(e);
+            if constexpr (requires { v.begin(); }) {
+                for (auto& e : v) {
+                    fence_in_register(e);
+                }
+            } else {
+                fence_in_register(v);
             }
         } else {
             asm volatile("" : "+m"(v)); // no instruction: v is stored once here and reloaded after
