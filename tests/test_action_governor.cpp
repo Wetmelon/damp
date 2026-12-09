@@ -124,12 +124,12 @@ TEST_CASE("ActionGovernor operator is fail-closed") {
     // Feasible first: u ≤ 1; then infeasible pair so operator keeps last safe u.
     ActionGovernor<1, 1, double> ok_filt{Matrix{{1.0}}, ColVec{1.0}};
     const auto                   u_ok = ok_filt(ColVec{0.25});
-    CHECK(u_ok(0) == doctest::Approx(0.25));
+    CHECK(u_ok == doctest::Approx(0.25)); // one input: a number
 
     ActionGovernor<1, 2, double> bad{Matrix{{1.0}, {-1.0}}, ColVec{-1.0, -1.0}};
     // No prior success → zero (not the wild u_des)
     const auto u0 = bad(ColVec{5.0});
-    CHECK(u0(0) == doctest::Approx(0.0));
+    CHECK(u0 == doctest::Approx(0.0));
     CHECK_FALSE(bad.filter(ColVec{5.0}).success);
 }
 
@@ -141,7 +141,8 @@ TEST_CASE("ActionGovernor::filter is fail-closed: a failed projection returns th
     CHECK_FALSE(failed.success);
     CHECK(failed.u(0) == doctest::Approx(0.5));
     CHECK(failed.modified);
-    CHECK(gov(ColVec{2.0})(0) == doctest::Approx(1.0));
+    CHECK(gov(ColVec{2.0}) == doctest::Approx(1.0)); // one input: the command is a number, as a law's
+    CHECK(gov(2.0) == doctest::Approx(1.0));
 }
 
 TEST_CASE("ActionGovernor::as maps a disabled row to the target sentinel, not inf") {

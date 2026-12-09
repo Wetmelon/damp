@@ -942,14 +942,14 @@ TEST_SUITE("NaN guards") {
         REQUIRE(design::trim(f, design::OperatingPoint{.x = {T{0}, T{0}}}, design::FixedStates{0}).success);
         REQUIRE(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}).success);
         for (const T bad : non_finite<T>()) {
-            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::bad_weights);
-            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::bad_weights);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {bad, T{0}}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::linearize(f, h, design::OperatingPoint{.x = {}, .u = {bad}}).status == DesignStatus::invalid_parameter);
             CHECK(design::linearize(f, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
-            CHECK(design::trim(f, design::OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a value held
-            CHECK(design::trim(f, design::OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights); // a guess
-            CHECK(design::trim(f, design::OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::bad_weights);
-            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::bad_weights); // a target
-            CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::bad_weights);
+            CHECK(design::trim(f, design::OperatingPoint{.x = {bad, T{0}}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter); // a value held
+            CHECK(design::trim(f, design::OperatingPoint{.x = {T{0}, bad}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter); // a guess
+            CHECK(design::trim(f, design::OperatingPoint{.x = {}, .u = {bad}}, design::FixedStates{0}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::invalid_parameter); // a target
+            CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::trim(f, design::FixedStates{0}, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
         }
     }

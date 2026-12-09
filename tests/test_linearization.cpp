@@ -293,6 +293,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
             [](const ColVec<1, double>& x, const ColVec<1, double>& u) { return ColVec{u(0) - x(0)}; }, design::OperatingPoint{.x = {runtime_nan()}, .u = {0.0}}
         );
         CHECK_FALSE(refused.success);
+        CHECK(refused.status == design::DesignStatus::invalid_parameter); // a point not finite, as every design refuses one
         CHECK_FALSE(refused.at_rest());
     }
 

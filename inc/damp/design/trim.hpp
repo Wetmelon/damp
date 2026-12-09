@@ -109,7 +109,7 @@ FixedInputs(size_t (&&)[N]) -> FixedInputs<N>;
  * `StateDerivative{0.0, 1.5}`, one entry per state, the count from the list and the scalar from
  * its first entry (double for an integer), or `StateDerivative{{0.0, 1.5}}`. Left out, ẋ = 0.
  * Another count than the model's states does not compile; an entry that is not finite is
- * refused with DesignStatus::bad_weights.
+ * refused with DesignStatus::invalid_parameter.
  *
  * The point found is then not at rest, on purpose: design::linearize there keeps that ẋ as its
  * drift, and a design that builds a law or a filter about the point refuses the linearization
@@ -520,8 +520,11 @@ template<size_t NX, size_t NU, typename T, bool kMeasured, typename F, typename 
             return refused<Result>(DesignStatus::invalid_parameter);
         }
         const auto finite = [](T v) { return damp::isfinite(v); };
-        if (!lists || !mat::all_of(problem.x, finite) || !mat::all_of(problem.u, finite) || !mat::all_of(problem.y, finite) || !mat::all_of(problem.xdot, finite)) {
-            return refused<Result>(DesignStatus::bad_weights);
+        if (!lists) {
+            return refused<Result>(DesignStatus::bad_weights); // an index past its field, or listed twice
+        }
+        if (!mat::all_of(problem.x, finite) || !mat::all_of(problem.u, finite) || !mat::all_of(problem.y, finite) || !mat::all_of(problem.xdot, finite)) {
+            return refused<Result>(DesignStatus::invalid_parameter); // a guess or a target not finite, as every design refuses a point that is not
         }
         return trim_solve<NX, NU, NY, NZ, T>(dynamics, output, problem);
     }
@@ -618,10 +621,10 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
  * @param output   Measurement y = h(x, u) (Measurement), whose outputs .y holds
  * @param opts     OperatingPoint (the guess and the values held), FixedStates, FixedInputs,
  *                 TrackedOutputs, StateDerivative and JacobianStep, each at most once
- * @return The point found, x, u and y = h(x, u) there; refused with bad_weights for a guess, a
- *         target, a ẋ or a model value at the guess that is not finite, or an index past its
- *         field or listed twice, invalid_parameter for a JacobianStep that is not finite and
- *         positive, and not_converged when the residual is not certified
+ * @return The point found, x, u and y = h(x, u) there; refused with invalid_parameter for a
+ *         guess, a target or a ẋ that is not finite, or a JacobianStep that is not finite and
+ *         positive, bad_weights for a model value at the guess that is not finite or an index past
+ *         its field or listed twice, and not_converged when the residual is not certified
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)

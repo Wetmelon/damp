@@ -394,8 +394,8 @@ namespace design {
  */
 template<typename T = double>
 struct ParameterDriftMonitorSpec {
-    T                        fast_time{};                  ///< τ_fast, the memory of the recent-residual average (finite, > 0) [s]
-    damp::type_identity_t<T> slow_time{};                  ///< τ_slow, the memory of the baseline average (finite, > τ_fast) [s]
+    T                        fast_time{};                  ///< The fast time constant, the memory of the recent-residual average (finite, > 0) [s]
+    damp::type_identity_t<T> slow_time{};                  ///< The slow time constant, the memory of the baseline average (finite, > fast_time) [s]
     damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< The drift_score() above which drift is flagged (finite, > 0; default 3)
 
     /** @brief The same tuning in another scalar. */
@@ -412,8 +412,8 @@ struct ParameterDriftMonitorSpec {
 template<typename T = double>
 struct [[nodiscard]] ParameterDriftMonitorResult {
     ParameterDriftMonitorSpec<T> gains{};                                 ///< The time constants and the threshold
-    T                            fast_weight{};                           ///< 1 − e^{−Ts/τ_fast}: the weight of a new residual in the recent average
-    T                            slow_weight{};                           ///< 1 − e^{−Ts/τ_slow}: the weight of a new residual in the baseline
+    T                            fast_weight{};                           ///< 1 − exp(−Ts/fast_time): the weight of a new residual in the recent average
+    T                            slow_weight{};                           ///< 1 − exp(−Ts/slow_time): the weight of a new residual in the baseline
     size_t                       warmup{0};                               ///< The samples the baseline takes to form, two slow time constants, before drift may be flagged
     T                            Ts{};                                    ///< The period between updates [s]
     bool                         success{false};                          ///< status == DesignStatus::ok
@@ -447,8 +447,8 @@ template<typename T>
 /** @brief A drift monitor's per-sample weights and warm-up at its Ts. */
 template<typename T>
 struct DriftMonitorRates {
-    T      fast{};    ///< 1 − e^{−Ts/τ_fast}
-    T      slow{};    ///< 1 − e^{−Ts/τ_slow}
+    T      fast{};    ///< 1 − exp(−Ts/fast_time)
+    T      slow{};    ///< 1 − exp(−Ts/slow_time)
     size_t warmup{0}; ///< Two slow time constants of samples
 };
 
@@ -664,8 +664,8 @@ public:
 
 private:
     design::ParameterDriftMonitorSpec<T> gains_{};                       ///< The time constants and the threshold
-    T                                    fast_weight_{};                 ///< 1 − e^{−Ts/τ_fast}
-    T                                    slow_weight_{};                 ///< 1 − e^{−Ts/τ_slow}
+    T                                    fast_weight_{};                 ///< 1 − exp(−Ts/fast_time)
+    T                                    slow_weight_{};                 ///< 1 − exp(−Ts/slow_time)
     size_t                               warmup_{0};                     ///< Samples before drift may be flagged
     T                                    Ts_{};                          ///< [s] The design's period, for set_gains
     T                                    fast_{};                        ///< The recent average of |r|

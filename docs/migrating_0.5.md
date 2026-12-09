@@ -21,6 +21,18 @@ A design's spec, the argument after the plant (or `pll`'s `f_nom`) and `Ts`, nam
 | `design::pll(f_nom, kTs, {.bandwidth = w, .damping = z}, opts...)` | `design::pll(f_nom, kTs, design::PLLSpec{.bandwidth = w, .damping = z}, opts...)` |
 | `design::kind::Weights` | `design::kind::GainSpec`, `state_feedback`'s slot; `MPCCost`, `ClassicalDobSpec` and `PLLSpec` have kinds of their own |
 
+## The operating point
+
+`design::linearize` and `design::relay_test` take their point as a `design::OperatingPoint{.x, .u, .y}`, the point every design about one takes ([#336](https://github.com/Wetmelon/damp/issues/336)). A design given the linearization as its plant runs about the point, in absolute units.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `design::linearize(f, h, x_op, u_op)`, `design::linearize(f, h, x_op, u_op, epsilon)` | `design::linearize(f, h, design::OperatingPoint{.x = x_op, .u = u_op})`, and `design::JacobianStep{epsilon}` among the options; with no point, at the origin |
+| `lin.x_op`, `lin.u_op`, `lin.y_op` | `lin.operating_point.x`, `.u`, `.y` |
+| `design::state_feedback(lin.to_state_space(), …)` with the law ticked on x − x_op and u_op added | `design::state_feedback(lin, …)`: the law takes x and returns u absolute. A point that is not at rest is refused, `DesignStatus::not_at_rest`; `lin.to_state_space()` with an `OperatingPoint` option states the point instead |
+| `design::relay_test(spec, kTs, design::OperatingPoint{.setpoint = r, .bias = u_bias})`, `res.operating_point.setpoint`, `.bias` | `design::relay_test(spec, kTs, design::OperatingPoint{.x = {}, .u = {u_bias}, .y = {r}})`, `res.operating_point.y(0)`, `.u(0)` |
+| A non-finite point or guess to `linearize` or `trim`: `bad_weights` | `invalid_parameter`, as every design refuses one |
+
 ## An estimator's ticks
 
 Every estimator's `predict` and `update` return nothing, and `last_status()` says what the last update did ([#294](https://github.com/Wetmelon/damp/issues/294)). Its `step` returns the estimate it holds.
@@ -77,6 +89,7 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one in
 | `law.applied()(0)`, an MPC's `law.input_target()(0)` | `law.applied()`, `law.input_target()` |
 | `const ColVec<1, T>& u = law.applied();`, a reference kept across ticks | `T u = law.applied();` each tick: with one input it is a value, and a reference to it is a copy that no longer follows the law |
 | `ff.control(x_ref, x_ref_next)(0)` on a `StateFeedforward` | `ff.control(x_ref, x_ref_next)` |
+| `gov(u)(0)` on a one-input `ActionGovernor` | `gov(u)`, which also takes the law's number, `gov(law.step(r, x))` |
 
 ## An LQG or an MPC with a disturbance model
 
