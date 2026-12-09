@@ -392,7 +392,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         Law<kRegulatorHand, double> hand;
         const Point<double>         p{kPoint};
         const ColVec<2>             dx{0.2, 0.0};
-        law.update(ColVec<2>(dx + p.x));
+        law.update(dx + p.x);
         hand.update(dx);
         law.reset();
         hand.reset();

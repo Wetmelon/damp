@@ -915,7 +915,7 @@ TEST_SUITE("Operating point designs") {
         CHECK(detail::formed(y - y_op) - c == exact);
         const ColVec<2, float> ys{y, y};
         const ColVec<2, float> ops{y_op, y_op};
-        const ColVec<2, float> d = detail::formed(ColVec<2, float>(ys - ops));
+        const ColVec<2, float> d = detail::formed(ys - ops);
         CHECK(d(0) - c == exact);
         CHECK(d(1) - c == exact);
         static_assert(detail::formed(2.5) == 2.5); // constant-evaluated: no fence, the value itself
