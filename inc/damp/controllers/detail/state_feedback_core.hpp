@@ -327,7 +327,7 @@ struct StateFeedbackCore {
     using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
     /** @brief The target's stores about a point where the law holds them as members: the offset, and r at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
     struct HeldTargetPoint {
-        using Offset = Store::template TargetOffset<NXE + NU, T>;                                      ///< The offset
+        using Offset = Store::template TargetOffset<NXE + NU, T>;                                    ///< The offset
         using Reference = detail::maybe<(ND > 0), ColVec<NZ, T>, detail::OffSlot::target_reference>; ///< r at the point
     };
     using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)

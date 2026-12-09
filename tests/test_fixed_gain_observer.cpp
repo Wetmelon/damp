@@ -485,8 +485,8 @@ TEST_SUITE("FixedGainObserver") {
             CHECK(within_ulps(damp::detail::leading<2>(x), obs.state_estimate(), T{8}, T{1}));
             CHECK(within_ulps(x(2), obs.disturbance_estimate()(0), T{8}, T{1}));
             obs.anchor(ColVec{static_cast<T>(0.4), T{0}}, ColVec{static_cast<T>(0.1) * static_cast<T>(k % 3)}); // where a law's target puts it
-            CHECK(within_ulps(obs.state(), x, T{64}, T{1}));                                                                // the anchor moved, the estimate did not
-            CHECK(obs.at_command()(2) == T{0});                                                                             // the anchor took d: its stored deviation is 0, written and read back
+            CHECK(within_ulps(obs.state(), x, T{64}, T{1}));                                                    // the anchor moved, the estimate did not
+            CHECK(obs.at_command()(2) == T{0});                                                                 // the anchor took d: its stored deviation is 0, written and read back
         }
         obs.set_state(ColVec{static_cast<T>(0.6), static_cast<T>(-0.1), static_cast<T>(0.3)});
         CHECK(within_ulps(obs.state_estimate(), ColVec{static_cast<T>(0.6), static_cast<T>(-0.1)}, T{64}, T{1}));
