@@ -35,6 +35,7 @@ fi
 commit=$(git -C "$pages" commit-tree "$tree" -m "Site from main at $(git rev-parse --short HEAD)")
 git -C "$pages" push -q --force-with-lease="refs/heads/gh-pages:$old" origin "$commit:refs/heads/gh-pages"
 
-# Pages on, from gh-pages, the first time.
-gh api repos/{owner}/{repo}/pages >/dev/null 2>&1 || gh api -X POST repos/{owner}/{repo}/pages -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null
+# Pages on, from gh-pages, the first time. GitHub may turn it on by itself when gh-pages first
+# arrives (the POST then answers 409): what counts is that Pages is on afterwards.
+gh api repos/{owner}/{repo}/pages >/dev/null 2>&1     || gh api -X POST repos/{owner}/{repo}/pages -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null 2>&1     || gh api repos/{owner}/{repo}/pages >/dev/null
 echo "site-publish: https://wetmelon.github.io/damp/"
