@@ -47,8 +47,7 @@ take them too.
 
 ## Linearization at the origin
 
-`origin` is `design::linearize(plant_nonlinear, plant_output, [0, 0], [0])`, central differences
-at compile time. At $`(x,u)=(0,0)`$, $`\sin(x_1)\approx x_1`$:
+`origin` is `design::linearize(plant_nonlinear, plant_output)`, central differences at compile time, at the origin since no `OperatingPoint` is given. At $`(x,u)=(0,0)`$, $`\sin(x_1)\approx x_1`$:
 
 ```math
 A

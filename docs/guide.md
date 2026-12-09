@@ -177,6 +177,7 @@ deploys them. `ss` / `tf` / `zpk` return system types. Bode and friends return a
 | `fir1`                                | `design::fir<MaxTaps>(n_taps, fc_hz, Ts, type, window)` → `FirFilter`, the cutoff in Hz; `matlab::fir1<MaxTaps>(n, Wn)` on the host takes MATLAB®'s order (n_taps − 1) and Wn (1 = Nyquist) |
 | `bode`, `nyquist`, `margin`, `rlocus` | `workbench.hpp`; `analysis::` or `matlab::bode`                                                                  |
 | `lsim`, `step`, `forced_response`     | `sim::simulate*` on the host                                                                                     |
+| `linearize`, `linmod`, `findop`, `operspec`, trim | `design::linearize(f, h, OperatingPoint{.x = {…}, .u = {…}})`, at the origin without the point; `matlab::linmod(f, h, x, u)`. The point a model rests at: `design::trim(f, [h,] OperatingPoint{…}, design::FixedStates{i, …}, …)`, an operspec's Known states and inputs as `FixedStates` and `FixedInputs` and its output targets in the point's `.y` |
 | ISR, float, no malloc                 | `control.hpp`, `.as<float>()`, `constinit`, `step` in the interrupt; a retune from another task: [Who owns a law](#who-owns-a-law) |
 
 ## Coming from MATLAB®
@@ -234,7 +235,7 @@ PID: `design::pid(model, Ts, rule, opts...)` → `PIDController`, the model an `
 | A SISO loop with ADRC (ESO + PD)             | `design::adrc` → `ADRCController`                                 | [`examples/control/adrc/`](../examples/control/adrc/)                                                 |
 | Enforce input or output limits               | `InputLimits` among any law's design options (it clamps, and its memory holds against the clamp); `design::mpc` with `OutputLimits` / `StateLimits` for outputs and states; `back_calculate` after a clamp outside the law | [`examples/control/heater_ofmpc/`](../examples/control/heater_ofmpc/), [`heater_lqg/`](../examples/control/heater_lqg/) |
 | A SISO loop with a PID                       | `design::pid(model, Ts, rule)` → `PIDController`                  | [`examples/control/pid/`](../examples/control/pid/)                                                   |
-| A nonlinear plant                            | `Dynamics` / `Measurement`, `design::linearize`, EKF/UKF          | [`examples/control/cart_pole/`](../examples/control/cart_pole/) SIL; [`pendulum/`](../examples/control/pendulum/) linearizes again at start-up |
+| A nonlinear plant                            | `Dynamics` / `Measurement`, `design::linearize` (at the origin, or at an `OperatingPoint{.x, .u}`), `design::trim` for the point where it rests, EKF/UKF | [`examples/control/cart_pole/`](../examples/control/cart_pole/) SIL; [`pendulum/`](../examples/control/pendulum/) trims and linearizes again at start-up |
 | Frequency response, Bode, margins            | `workbench.hpp`: `analysis::loop_response`, `analysis::disk_margin` on the loop closed from a design's `to_ss()` | [`examples/control/workflow_end_to_end/`](../examples/control/workflow_end_to_end/)                   |
 
 Copy an example folder. SIL calls the same tick as the sketch.

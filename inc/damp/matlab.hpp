@@ -628,23 +628,23 @@ template<size_t N, typename T>
 /**
  * @brief MATLAB®-style nonlinear linearization about an operating point
  *
- * Forwards to design::linearize: the Jacobians of the Dynamics ẋ = f(x, u) and the
- * Measurement y = h(x, u) about (x_op, u_op), analytic when the model provides them,
- * else by central differences.
+ * Forwards to design::linearize with the point (x_op, u_op) as an OperatingPoint: the
+ * Jacobians of the Dynamics ẋ = f(x, u) and the Measurement y = h(x, u) there, analytic when the
+ * model provides them, else by central differences.
  *
+ * @param epsilon The relative central-difference step, a JacobianStep; 0 (or less): ∛eps, as
+ *                MATLAB®'s linmod takes an empty perturbation
  * @return design::LinearizationResult with Jacobians A, B, C, D and the operating point
  * @note Compare with MATLAB®'s [A,B,C,D] = linmod(model, x, u). MATLAB®'s several
  *       outputs are one design::LinearizationResult here.
  */
-template<size_t NX, size_t NU, typename T = double, typename F, typename H, size_t NY = design::detail::measurement_outputs<H, NX, NU, T>()>
-[[nodiscard]] constexpr design::LinearizationResult<NX, NU, NY, T> linmod(
-    const F&             dynamics,
-    const H&             output,
-    const ColVec<NX, T>& x_op,
-    const ColVec<NU, T>& u_op,
-    T                    epsilon = T{0}
-) {
-    return design::linearize<NX, NU, T>(dynamics, output, x_op, u_op, epsilon);
+template<size_t NX, size_t NU, typename T = double, typename F, typename H>
+[[nodiscard]] constexpr auto linmod(const F& dynamics, const H& output, const ColVec<NX, T>& x_op, const ColVec<NU, T>& u_op, T epsilon = T{0}) {
+    const OperatingPoint point{.x = x_op, .u = u_op};
+    if (damp::isfinite(epsilon) && !damp::finite_positive(epsilon)) {
+        return design::linearize(dynamics, output, point);
+    }
+    return design::linearize(dynamics, output, point, design::JacobianStep<T>{epsilon});
 }
 
 /** @brief MATLAB® spellings of core size-deducing vocabulary (see matrix/concat.hpp). */

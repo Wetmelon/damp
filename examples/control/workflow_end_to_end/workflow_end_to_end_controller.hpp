@@ -43,8 +43,9 @@ inline constexpr double u_max = 1.0; // the actuator's limit, in u's units
     return ColVec{x(0)};
 }
 
-// The model at rest at the origin, linearized at compile time (central differences)
-inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output, ColVec{0.0, 0.0}, ColVec{0.0});
+// The model at rest at the origin, linearized at compile time (central differences): with no
+// OperatingPoint, linearize takes the origin, its sizes from plant_nonlinear's parameter types
+inline constexpr auto origin = design::linearize(plant_nonlinear, plant_output);
 
 /**
  * @brief The LQGI: a Kalman filter on the angle estimates both states, K on that estimate and

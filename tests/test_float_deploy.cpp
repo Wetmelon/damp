@@ -117,7 +117,7 @@ static_assert(pend::lqr.success && pend::lqr.is_stable());
 constexpr auto pend_lqr_f = pend::lqr.as<float>();
 static_assert(pend_lqr_f.success && pend_lqr_f.is_stable());
 
-constexpr auto pend_plant = pend::linearized_at({}).to_state_space(); // upright, the plant pend::lqr is designed on
+constexpr auto pend_plant = pend::linearized_at(pend::upright.operating_point).to_state_space(); // upright, the plant pend::lqr is designed on
 constexpr auto pend_zoh_opt = discretize(pend_plant, pend::kTs, DiscretizationMethod::ZOH);
 static_assert(pend_zoh_opt.has_value());
 constexpr auto pend_zoh = *pend_zoh_opt;
