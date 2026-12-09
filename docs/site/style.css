@@ -98,6 +98,7 @@ h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
 .ctl{display:flex;flex-wrap:wrap;gap:14px 30px;align-items:flex-start}
 .ctl h3{margin:0 0 7px;font:500 14px/1.3 Inter,sans-serif;color:var(--ink)}
 .ctl h3 i{font-style:normal;font-size:12.5px;color:var(--mute);margin-left:6px}
+.ctl a.out{font-size:12.5px;font-weight:500;margin-left:8px;text-decoration:underline;text-underline-offset:2px}
 .ctl p.spec{margin:0;align-self:flex-end;padding-bottom:8px}
 .seg,.chips{display:flex;flex-wrap:wrap;gap:6px}
 .ctl button{display:inline-flex;align-items:center;gap:8px;font:500 13.5px/1 "JetBrains Mono",monospace;min-height:36px;padding:0 11px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}

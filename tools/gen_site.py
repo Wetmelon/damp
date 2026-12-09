@@ -975,6 +975,7 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
             "href": "#" + d.anchor(i),
             "title": plain_text(brief(f, c)),
         })
+    forms.sort(key=lambda f: not f["sampled"])  # the form with Ts first, the builder's default
     if len(forms) < 2 and not kinds and not spec:
         return None
     grouped = {k for g in listed.groups for k in g}
@@ -1053,12 +1054,13 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
         if i in d.twin:
             continue
         j = d.sampled.get(i)
-        decl = declaration(f, q) + ("\n\n" + declaration(fs[j], q) if j is not None else "")
-        inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(i), c)
-        if j is not None:
-            inner += f"<h4>With <code>Ts</code></h4><p>{brief(fs[j], c)}</p>" + blocks(body_of(j), c)
-        said = i == 0 and lede == brief(f, c)  # the lede is this form's @brief already: the line shows the call alone
-        desc += details(f"<code class=hl>{esc(d.call(i))};</code>" + ("" if said else f"<span class=s>{brief(f, c)}</span>"), inner, id_=d.anchor(i))
+        a, b = (j, i) if j is not None else (i, None)  # the form with Ts leads: a design starts from the continuous plant
+        decl = declaration(fs[a], q) + ("\n\n" + declaration(fs[b], q) if b is not None else "")
+        inner = f'<pre class="decl"><code class=hl>{esc(decl)}</code></pre>' + blocks(body_of(a), c)
+        if b is not None:
+            inner += f"<h4>Without <code>Ts</code>, a sampled plant</h4><p>{brief(fs[b], c)}</p>" + blocks(body_of(b), c)
+        said = a == 0 and lede == brief(fs[a], c)  # the lede is this form's @brief already: the line shows the call alone
+        desc += details(f"<code class=hl>{esc(d.call(i))};</code>" + ("" if said else f"<span class=s>{brief(fs[a], c)}</span>"), inner, id_=d.anchor(i))
     section("description", "Description", desc, toc, body)
 
     # Input arguments: the template arguments a caller spells, then every @param once by the name its
