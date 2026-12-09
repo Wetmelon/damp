@@ -14,6 +14,7 @@
 
 #define DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include "doctest.h"
+#include "nonfinite.hpp"
 
 using namespace damp;
 
@@ -146,9 +147,9 @@ TEST_CASE("ActionGovernor::filter is fail-closed: a failed projection returns th
 TEST_CASE("ActionGovernor::as maps a disabled row to the target sentinel, not inf") {
     const ActionGovernor<1, 2, double> gov{Matrix{{1.0}, {-1.0}}, ColVec<2>{1.0, design::unbounded_bound<double>()}};
     const auto                         govf = gov.as<float>();
-    CHECK(damp::isfinite(govf.b()(1)));
-    CHECK(govf.b()(1) == std::numeric_limits<float>::max());
-    CHECK(govf.b()(0) == 1.0f);
+    CHECK(damp::isfinite(govf.limits().b(1)));
+    CHECK(govf.limits().b(1) == std::numeric_limits<float>::max());
+    CHECK(govf.limits().b(0) == 1.0f);
 }
 
 TEST_CASE("project_affine is constexpr") {
@@ -176,6 +177,23 @@ TEST_CASE("ActionGovernor runtime matches design::project_affine") {
     const auto u_op = filt(u_des);
     CHECK(u_op(0) == doctest::Approx(res.u(0)));
     CHECK(u_op(1) == doctest::Approx(res.u(1)));
+}
+
+TEST_CASE_TEMPLATE("ActionGovernor: limits() and set_limits move the polyhedron, refusing an entry that is not finite", T, float, double) {
+    ActionGovernor<2, 1, T> gov{Matrix<1, 2, T>{{T{1}, T{0}}}, ColVec<1, T>{T{2}}};
+    CHECK(gov.limits().b(0) == T{2});
+    CHECK(gov.set_limits(ColVec<1, T>{static_cast<T>(0.5)})); // b only, A kept
+    CHECK(gov.limits().A(0, 0) == T{1});
+    CHECK(gov.filter(ColVec<2, T>{T{1}, T{0}}).u(0) == doctest::Approx(0.5));
+    CHECK(gov.set_limits({.A = Matrix<1, 2, T>{{T{0}, T{1}}}, .b = ColVec<1, T>{T{1}}})); // A and b
+    CHECK(gov.filter(ColVec<2, T>{T{0}, T{3}}).u(1) == doctest::Approx(1.0));
+    CHECK(gov.set_limits(ColVec<1, T>{design::unbounded_bound<T>()})); // a row unbounded: skipped
+    for (const T bad : {damp::test::runtime_nan<T>(), damp::test::runtime_inf<T>()}) {
+        CHECK_FALSE(gov.set_limits(ColVec<1, T>{bad}));
+        CHECK_FALSE(gov.set_limits({.A = Matrix<1, 2, T>{{bad, T{1}}}, .b = ColVec<1, T>{T{1}}}));
+        CHECK(gov.limits().A(0, 0) == T{0}); // nothing changed
+        CHECK(gov.limits().b(0) == design::unbounded_bound<T>());
+    }
 }
 
 TEST_CASE("ActionGovernor tick-varying b") {

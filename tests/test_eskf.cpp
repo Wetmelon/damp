@@ -488,18 +488,19 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const Matrix<1, 2, T>         H{{T{1}, T{0}}};
         PatternMatrix<kOneReading, T> Hp{};
         Hp.template at<0, 0>() = T{1};
-        eskf.update_innovation(ColVec<1, T>{static_cast<T>(0.5)}, H, Matrix<1, 1, T>{T{1}});
-        REQUIRE(eskf.last_status() == UpdateStatus::ok);
-        const auto dx = eskf.error_state();
-        const auto P = eskf.covariance();
-        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            eskf.update_innovation(ColVec<1, T>{bad}, H, Matrix<1, 1, T>{T{1}});
-            CHECK(eskf.last_status() == UpdateStatus::refused);
-            CHECK(eskf.last_status() == UpdateStatus::refused);
-            eskf.update_innovation(ColVec<1, T>{bad}, Hp, Matrix<1, 1, T>{T{1}});
+        const auto refused = [&](const auto& H_bad, T bad) { // after a good reading, so the refusal must write the status
+            eskf.update_innovation(ColVec<1, T>{static_cast<T>(0.5)}, H, Matrix<1, 1, T>{T{1}});
+            REQUIRE(eskf.last_status() == UpdateStatus::ok);
+            const auto dx = eskf.error_state();
+            const auto P = eskf.covariance();
+            eskf.update_innovation(ColVec<1, T>{bad}, H_bad, Matrix<1, 1, T>{T{1}});
             CHECK(eskf.last_status() == UpdateStatus::refused);
             CHECK((eskf.error_state() - dx).norm() == T{0});
             CHECK((eskf.covariance() - P).norm() == T{0});
+        };
+        for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
+            refused(H, bad);
+            refused(Hp, bad);
         }
     }
 }
@@ -598,9 +599,7 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     REQUIRE(eskf.valid());
     eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity());
     CHECK(eskf.last_status() == UpdateStatus::ok);
-    CHECK(eskf.last_status() == UpdateStatus::ok);
     eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity() * -10.0); // S not positive definite
-    CHECK(eskf.last_status() == UpdateStatus::refused);
     CHECK(eskf.last_status() == UpdateStatus::refused);
     CHECK(eskf.valid()); // a refused reading leaves the filter running
 
