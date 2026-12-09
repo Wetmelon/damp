@@ -58,6 +58,13 @@ namespace design {
  * taken relative to a nearby reference before it becomes a float (an integer count difference,
  * the encoder tracker's own wrap), or deploy that law in double.
  *
+ * Such a law holds the point as a rest point: at x with u it commands u, and its filter predicts
+ * no motion there. Given as an option beside a StateSpace, the point is a statement by the caller
+ * that the StateSpace is the model of the deviations about it, and no design can check that: there
+ * is no nonlinear model to ask. A linearization as the plant carries its own point and the
+ * model's ẋ there (LinearizationResult::drift), and a design refuses one that is not at rest
+ * (DesignStatus::not_at_rest).
+ *
  * It is a design option, in design:: with the others, and a design's result holds it
  * (LinearizationResult::operating_point, TrimResult::operating_point,
  * RelayTestResult::operating_point), where the firmware reads it.

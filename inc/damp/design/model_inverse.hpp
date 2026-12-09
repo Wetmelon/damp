@@ -220,7 +220,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * The plant is a StateSpace or a linearization, which carries its operating point. About a point
  * the maps are the deviation model's, and x* and u* are absolute: the runtime takes the result's
  * point off x* and adds u_op to the input, so a reference held at x_op takes u_op. A
- * linearization that failed is refused with its own status.
+ * linearization that failed is refused with its own status, and one whose point is not at rest
+ * with `not_at_rest`.
  *
  * @param sys The model, a StateSpace or a linearization that carries its operating point: discrete, or continuous with `Ts`.
  * @param opts The options, in any order: an OperatingPoint, and with `Ts` an InputDelay<N>{θ}; or none.
@@ -236,6 +237,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * - `bad_weights`: an entry of the model that is not finite.
  * - `singular`: B does not have full column rank (two inputs that act alike).
  * - `invalid_parameter`: an operating point with an entry that is not finite.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the feedforward would hold u_op at x_op, where the model moves.
  *
  * @par Algorithm
  * B⁺ comes from the Householder QR of B, B = QR, as R⁻¹Qᵀ by back substitution: no normal
@@ -955,7 +958,7 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * the maps are the deviation model's, and y*, x* and u* are absolute: the runtime takes the
  * controlled outputs' y_op off the reference now and adds x_op and u_op to what the maps give, so
  * a reference held at y_op returns the point. A linearization that failed is refused with its own
- * status.
+ * status, and one whose point is not at rest with `not_at_rest`.
  *
  * @code
  * constexpr double kTs = 0.01;
@@ -992,6 +995,9 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  *   operating point with an entry that is not finite.
  * - `not_converged`: the Schur form does not converge, or the inverse fails its steady-state
  *   certificate.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): a reference held at y_op would return the point, where the
+ *   model moves.
  *
  * @par Algorithm
  * The inverse decouples the controlled outputs, then splits its zero dynamics at the unit circle.

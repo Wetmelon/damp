@@ -483,6 +483,8 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   ObserverGain, that is not finite; a Handover fade_time that is not finite and positive; an
  *   operating point with an entry that is not finite.
  * - `invalid_sample_time`: an option that needs a sampled model, on a continuous plant without Ts.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the law would hold x_op with u_op, where the model moves.
  *
  * @par Algorithm
  * The LQ gain solves the algebraic Riccati equation on the law's model: the plant, then an

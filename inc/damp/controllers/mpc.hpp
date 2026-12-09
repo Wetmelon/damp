@@ -2678,6 +2678,9 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  *   its NT_max rows, is not closed within the 32 steps of its iteration, or is empty; the target's
  *   least-squares solve does not converge; the eigenvalues of an
  *   ObserverGain's error dynamics do not converge.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the QP's deviation model would rest at x_op under u_op, where
+ *   the model moves.
  *
  * @par Algorithm
  * The QP is condensed on the model augmented with the held input and the disturbance, the state

@@ -996,6 +996,9 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * - `singular`: P∞ or the window Hessian is not positive definite.
  * - `not_converged`: the arrival filter's DARE does not converge. The arrival filter is
  *   design::kalman's, and its other refusals come through as they are.
+ * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
+ *   (LinearizationResult::drift): the window's deviation model would rest at x_op under u_op,
+ *   where the model moves.
  *
  * @par Algorithm
  * Each tick minimizes, over the NH + 1 window states x₀ … x_NH, the cost

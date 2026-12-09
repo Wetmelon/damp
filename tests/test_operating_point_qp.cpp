@@ -12,13 +12,17 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/mpc.hpp"
+#include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/input_limits.hpp"
 #include "damp/design/linearization.hpp"
 #include "damp/design/model_inverse.hpp"
 #include "damp/design/state_limits.hpp"
 #include "damp/design/status.hpp"
+#include "damp/design/trim.hpp"
+#include "damp/estimation/kalman.hpp"
 #include "damp/estimation/mhe.hpp"
+#include "damp/estimation/observer.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/systems/discretization.hpp"
@@ -853,6 +857,67 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         CHECK(design::mhe<6>(kCart, kTs, kNoise, design::OperatingPoint{.x = {0.5, 0.0}, .u = {nan}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::state_feedforward(kLag, kTs, design::OperatingPoint{.x = {nan, 0.0}}).status == design::DesignStatus::invalid_parameter);
         CHECK(design::output_inverse<4>(kLag, kTs, design::OperatingPoint{.x = {0.4, 0.0}, .u = {0.8}, .y = {nan}}).status == design::DesignStatus::invalid_parameter);
+    }
+
+    TEST_CASE_TEMPLATE("A linearization that is not at rest is refused by every design about its point; the one a trim found is taken", T, float, double) {
+        using Status = design::DesignStatus;
+        const T               ts = static_cast<T>(kTs);
+        const auto            f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec<2, T>{x(1), u(0) - T{2}}; }; // the slope's pull of 2
+        const auto            h = [](const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) { return ColVec<1, T>{x(0) + static_cast<T>(0.2)}; };
+        const design::LQRCost cost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+
+        // Half a unit more than the pull: the cart accelerates there. The linearization succeeds and keeps it.
+        const auto pushed = design::linearize(f, h, design::OperatingPoint{.x = {static_cast<T>(0.5), T{0}}, .u = {static_cast<T>(2.5)}});
+        REQUIRE(pushed.success);
+        CHECK(pushed.drift(0) == T{0});
+        CHECK(pushed.drift(1) == static_cast<T>(0.5));
+        CHECK_FALSE(pushed.at_rest());
+        CHECK(design::state_feedback(pushed, ts, cost).status == Status::not_at_rest);
+        CHECK(design::state_feedback(pushed, ts, cost, kNoise, design::TrackedOutputs{}).status == Status::not_at_rest);
+        CHECK(design::observer(pushed, ts, design::ObserverPoles{0.5, 0.6}).status == Status::not_at_rest);
+        CHECK(design::kalman(pushed, ts, kNoise).status == Status::not_at_rest);
+        CHECK(design::mpc<12, 4>(pushed, ts, kCost, design::TrackedOutputs{}).status == Status::not_at_rest);
+        CHECK(design::mhe<6>(pushed, ts, kNoise).status == Status::not_at_rest);
+        CHECK(design::state_feedforward(pushed, ts).status == Status::not_at_rest);
+        CHECK(design::output_inverse<4>(pushed, ts).status == Status::not_at_rest);
+
+        // The same Jacobians as a StateSpace with the point as an option are the caller's statement that the model is the
+        // deviation's about it: there is no model to ask, and the design is taken.
+        CHECK(design::state_feedback(pushed.to_state_space(), ts, cost, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.5}}).success);
+        CHECK(design::mpc<12, 4>(pushed.to_state_space(), ts, kCost, design::TrackedOutputs{}, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.5}}).success);
+
+        // The trim from that guess finds the input that holds the cart, and every design takes the linearization there.
+        const auto held = design::trim(f, design::OperatingPoint{.x = {static_cast<T>(0.5), T{0}}, .u = {static_cast<T>(2.5)}}, design::FixedStates{0});
+        REQUIRE(held.success);
+        const auto rest = design::linearize(f, h, held.operating_point);
+        REQUIRE(rest.success);
+        CHECK(rest.at_rest());
+        CHECK(design::state_feedback(rest, ts, cost).success);
+        CHECK(design::observer(rest, ts, design::ObserverPoles{0.5, 0.6}).success);
+        CHECK(design::kalman(rest, ts, kNoise).success);
+        CHECK(design::mpc<12, 4>(rest, ts, kCost, design::TrackedOutputs{}).success);
+        CHECK(design::mhe<6>(rest, ts, kNoise).success);
+        CHECK(design::state_feedforward(rest, ts).success);
+        CHECK(design::output_inverse<4>(rest, ts).status == Status::singular); // its own refusal: the sampled double integrator's zero at −1
+
+        // A trim with a StateDerivative is not at rest on purpose (the cart gathering speed at 0.5 a second), and the designs refuse it.
+        const auto gathering = design::trim(f, design::OperatingPoint{.x = {static_cast<T>(0.5), T{0}}}, design::FixedStates{0}, design::StateDerivative{T{0}, static_cast<T>(0.5)});
+        REQUIRE(gathering.success);
+        const auto moving = design::linearize(f, h, gathering.operating_point);
+        REQUIRE(moving.success);
+        CHECK(design::state_feedback(moving, ts, cost).status == Status::not_at_rest);
+        CHECK(design::mpc<12, 4>(moving, ts, kCost, design::TrackedOutputs{}).status == Status::not_at_rest);
+    }
+
+    TEST_CASE("A `constexpr` design on a linearization that is not at rest carries the status, which its Law's declaration would name") {
+        static constexpr auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - 2.0}; };
+        static constexpr auto pushed = design::linearize(f, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.5}});
+        static_assert(pushed.success && !pushed.at_rest());
+        static_assert(design::state_feedforward(pushed, kTs).status == design::DesignStatus::not_at_rest);
+        static_assert(design::state_feedback(pushed, kTs, design::LQRCost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0}).status == design::DesignStatus::not_at_rest);
+        static constexpr auto at_rest = design::linearize(f, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
+        static_assert(at_rest.at_rest() && design::state_feedforward(at_rest, kTs).success);
+        CHECK(pushed.drift(1) == 0.5);
     }
 
     TEST_CASE("A design without a point pays nothing for it: no storage, and the type it was") {
