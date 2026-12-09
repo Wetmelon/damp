@@ -23,7 +23,7 @@ pre code{background:none;padding:0;overflow-wrap:normal}
 
 /* The top bar */
 .top{position:sticky;top:0;z-index:5;display:flex;gap:18px;align-items:center;min-height:56px;padding:0 max(16px,2vw);background:var(--steel);border-bottom:1px solid var(--rule)}
-.logo{font:700 21px/1 "Inter Tight",sans-serif;letter-spacing:-.02em;text-decoration:none}
+.logo{display:inline-flex;align-items:center;gap:8px;font:700 21px/1 "Inter Tight",sans-serif;letter-spacing:-.02em;text-decoration:none}
 .ver{font-size:13px;color:var(--mute);white-space:nowrap}
 .tabs{display:flex;gap:2px;margin-left:10px}
 .tabs a{font:500 14.5px/1 Inter,sans-serif;padding:10px 13px;border-radius:6px;text-decoration:none}
