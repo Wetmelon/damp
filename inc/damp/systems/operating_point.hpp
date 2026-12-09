@@ -45,6 +45,17 @@ namespace damp {
  * given field's, a double for integer entries as in a Matrix literal, and the others are converted
  * to it; the fields are all braces or all ColVecs.
  *
+ * A law or a filter designed about a point takes and returns absolute values and works in
+ * deviations from the point inside: each tick it subtracts the point from a reading once, keeps
+ * its state as a deviation, and adds the point back to the command and to an estimate read out.
+ * So the point costs no precision beyond the reading's own: a float reading near y_op already
+ * carries half an ulp of y_op, and the subtraction adds at most half an ulp of the difference,
+ * nothing when the reading is within a factor of two of the point. Where the point is large
+ * against the resolution the loop needs, the float reading has lost it before the law sees it: a
+ * raw encoder count near 1e7 has an ulp of 1, and wall-clock time worse. Hand the law a reading
+ * taken relative to a nearby reference before it becomes a float (an integer count difference,
+ * the encoder tracker's own wrap), or deploy that law in double.
+ *
  * It is a vocabulary type, in damp:: beside InputDelay and StateSpace: a design's result holds it
  * (LinearizationResult::operating_point, TrimResult::operating_point,
  * RelayTestResult::operating_point), and the firmware reads it there.

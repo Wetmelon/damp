@@ -2358,8 +2358,8 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param sys The discrete plant (Ts > 0); C its outputs, D = 0 on those the QP weighs or bounds.
- * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per prediction step (left out: Qy = I, RΔu = I, Ru = 0).
+ * @param sys The plant, C its outputs, D = 0 on those the QP weighs or bounds: discrete, or continuous with `Ts`.
+ * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant: per prediction step, or with `Ts` per second (left out: Qy = I, RΔu = I, Ru = 0).
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MPCResult, with the condensed QP, the filter, the target and the limits the law starts with; deploy it with `MPC law{res}`.
  *
@@ -2602,9 +2602,9 @@ template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param plant The continuous plant (Ts = 0); C its outputs, D = 0 on those the QP weighs or bounds.
+ * @param plant The plant, C its outputs, D = 0 on those the QP weighs or bounds: discrete, or continuous with `Ts`.
  * @param Ts The law's sample period, finite and positive [s].
- * @param cost The continuous cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant, per second.
+ * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant: per prediction step, or with `Ts` per second (left out: Qy = I, RΔu = I, Ru = 0).
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MPCResult at Ts; deploy it with `MPC law{res}`.
  *
