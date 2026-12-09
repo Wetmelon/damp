@@ -72,6 +72,8 @@
 #include "damp/estimation/sqrt_covariance.hpp"
 #include "damp/estimation/state_variable_filter.hpp"
 #include "damp/estimation/ukf.hpp"
+#include "damp/filters/pll.hpp"
+#include "damp/filters/sogi.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/geometry.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -281,22 +283,34 @@ using ESKF = ErrorStateKalmanFilter<6, float>;
 using Attitude = ESKFOrientationFilter<float, 6>;
 using Navigator = InsNavigator<float>;
 
-/** @brief A measurement update through a Measurement h that says whether the reading was taken: update(h, y, R). */
+/** @brief A measurement update through a Measurement h that returns nothing, last_status() saying whether the reading was taken: update(h, y, R). */
 template<typename E, typename H, size_t NY, typename T>
 concept UpdatesThrough = requires(E e, const H& h, const ColVec<NY, T>& y, const Matrix<NY, NY, T>& R) {
-    { e.update(h, y, R) } -> damp::convertible_to<bool>;
+    requires std::is_void_v<decltype(e.update(h, y, R))>;
 };
 
-/** @brief A measurement update with a linear reading that says whether it was taken: update(y, C, R). */
+/** @brief A measurement update with a linear reading that returns nothing, last_status() saying whether it was taken: update(y, C, R). */
 template<typename E, size_t NX, size_t NY, typename T>
 concept UpdatesLinear = requires(E e, const ColVec<NY, T>& y, const Matrix<NY, NX, T>& C, const Matrix<NY, NY, T>& R) {
-    { e.update(y, C, R) } -> damp::convertible_to<bool>;
+    requires std::is_void_v<decltype(e.update(y, C, R))>;
 };
 
-/** @brief An error-state update from an innovation through H that says whether it was taken: update_innovation(ν, H, R). */
+/** @brief An error-state update from an innovation through H that returns nothing, last_status() saying whether it was taken: update_innovation(ν, H, R). */
 template<typename E, size_t NX, size_t NY, typename T>
 concept UpdatesInnovation = requires(E e, const ColVec<NY, T>& nu, const Matrix<NY, NX, T>& H, const Matrix<NY, NY, T>& R) {
-    { e.update_innovation(nu, H, R) } -> damp::convertible_to<bool>;
+    requires std::is_void_v<decltype(e.update_innovation(nu, H, R))>;
+};
+
+/** @brief One estimator tick's rule (#294): the update with @p Args returns nothing, its outcome last_status(). */
+template<typename E, typename... Args>
+concept UpdatesInPlace = requires(E e, const Args&... args) {
+    requires std::is_void_v<decltype(e.update(args...))>;
+};
+
+/** @brief One estimator tick's rule (#294): the step with @p Args returns the estimate @p Estimate (by const reference, a scalar by value). */
+template<typename E, typename Estimate, typename... Args>
+concept StepsTo = requires(E e, const Args&... args) {
+    requires std::is_same_v<decltype(e.step(args...)), Estimate>;
 };
 
 /** @brief A design result as every design's: success, a DesignStatus that says why it failed, and as<U>(). */
@@ -351,6 +365,38 @@ static_assert(ReportsValidity<EncoderTracker<float>> && ReportsUpdateStatus<Enco
 static_assert(ReportsValidity<StateVariableFilter<2, float>> && ReportsUpdateStatus<StateVariableFilter<2, float>>);
 static_assert(damp::constructible_from<StateVariableFilter<2, float>, design::StateVariableFilterResult<float>>);
 static_assert(ParameterEstimator<FirstOrderPlantEstimator<float>, 2, float>);
+static_assert(ReportsValidity<ParameterDriftMonitor<float>> && ReportsUpdateStatus<ParameterDriftMonitor<float>> && damp::constructible_from<ParameterDriftMonitor<float>, design::ParameterDriftMonitorResult<double>>);
+static_assert(CarriesStatus<design::ParameterDriftMonitorResult<double>> && CarriesStatus<design::FirstOrderPlantEstimatorResult<double>>);
+
+// ---------------------------------------------------------------------------------------------
+// One return type per tick (#294): predict and update return nothing, what the last update did is
+// last_status(), and step returns the estimate it holds, by const reference (a scalar by value).
+// A ClassicalDOB's step returns its command u − d̂, as a law's does.
+// ---------------------------------------------------------------------------------------------
+
+using C1 = ColVec<1, float>;
+static_assert(UpdatesInPlace<KF, ColVec<1, float>> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1> && UpdatesInPlace<FixedGainObserver<2, 1, 1, float>, C1, C1>);
+static_assert(UpdatesInPlace<MHE<1, 1, 1, 4, float>, C1> && UpdatesInPlace<ESO<2, float>, C1>);
+static_assert(UpdatesInPlace<DOB<float>, float, float> && UpdatesInPlace<RLS<2, float>, ColVec<2, float>, float> && UpdatesInPlace<EncoderTracker<float>, SplitReal<float>, float>);
+static_assert(UpdatesInPlace<FirstOrderPlantEstimator<float>, float, float> && UpdatesInPlace<ParameterDriftMonitor<float>, float>);
+static_assert(requires(Navigator n, const Vec3<float>& p, const Matrix<3, 3, float>& R) {
+    requires std::is_void_v<decltype(n.update_position(p))> && std::is_void_v<decltype(n.update_velocity(p, R))> && std::is_void_v<decltype(n.update_zupt(R))>;
+});
+static_assert(requires(RLS<2, float> r, const ColVec<2, float>& phi) { // the model's output is a query, not a time update
+    { r.output(phi) } -> std::same_as<float>;
+});
+static_assert(StepsTo<KF, const ColVec<2, float>&, C1, C1> && StepsTo<FixedGainObserver<2, 1, 1, float>, const ColVec<2, float>&, C1, C1>);
+static_assert(StepsTo<MHE<1, 1, 1, 4, float>, const ColVec<1, float>&, C1, C1> && StepsTo<ESO<2, float>, const ColVec<3, float>&, C1, C1>);
+static_assert(StepsTo<ComplementaryFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float> && StepsTo<ComplementaryFilter<float, float>, float, float, float, float>);
+static_assert(StepsTo<MadgwickFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<MahonyFilter<float>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<ESKFOrientationFilter<float, 6>, const Quaternion<float>&, Vec3<float>, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<ESKFOrientationFilter<float, 3>, const Quaternion<float>&, Vec3<float>, Vec3<float>, float>);
+static_assert(StepsTo<StateVariableFilter<2, float>, const damp::array<FilteredSignal<float>, 2>&, ColVec<2, float>>);
+static_assert(StepsTo<SinglePhasePLL<float>, float, float> && StepsTo<SinglePhasePLL<float>, float, float, float>);
+static_assert(StepsTo<ThreePhasePLL<float>, float, ColVec<3, float>> && StepsTo<DsogiPll<float>, float, AlphaBeta<float>>);
+static_assert(StepsTo<SogiFll<float>, float, float>);
+static_assert(StepsTo<ClassicalDOB<1, 2, 1, 2, float>, float, float, float>); // the command, as a law's step
 
 // The orientation filters tuned by a gain or τ: built from their design (design::complementary,
 // madgwick, mahony), valid() on whether it succeeded, last_status() on whether the step's readings
@@ -443,13 +489,13 @@ TEST_SUITE("Runtime contract") {
         CHECK(kf.state()[1] == 0.0F);
         CHECK(ekf.state()[1] == 0.0F);
         CHECK(ukf.state()[1] == 0.0F);
-        CHECK_FALSE(kf.update(ColVec<1, float>{1.0F}, Matrix<1, 2, float>{{1.0F, 0.0F}}, 1.0F));
-        CHECK_FALSE(ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
-        CHECK_FALSE(ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
-        CHECK_FALSE(eskf.update_innovation(ColVec<1, float>{1.0F}, Matrix<1, 6, float>{{1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}, 1.0F));
+        kf.update(ColVec<1, float>{1.0F}, Matrix<1, 2, float>{{1.0F, 0.0F}}, 1.0F);
         CHECK(kf.last_status() == UpdateStatus::refused);
+        ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F);
         CHECK(ekf.last_status() == UpdateStatus::refused);
+        ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F);
         CHECK(ukf.last_status() == UpdateStatus::refused);
+        eskf.update_innovation(ColVec<1, float>{1.0F}, Matrix<1, 6, float>{{1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}, 1.0F);
         CHECK(eskf.last_status() == UpdateStatus::refused);
 
         // The same filters from a model and its noise run, and take the reading.
@@ -459,9 +505,9 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(running_ukf.valid());
         running_ekf.predict(u);
         running_ukf.predict(u);
-        CHECK(running_ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
-        CHECK(running_ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F));
+        running_ekf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F);
         CHECK(running_ekf.last_status() == UpdateStatus::ok);
+        running_ukf.update(CartPosition{}, ColVec<1, float>{1.0F}, 1.0F);
         CHECK(running_ukf.last_status() == UpdateStatus::ok);
     }
 
@@ -477,7 +523,7 @@ TEST_SUITE("Runtime contract") {
         Navigator                       nav{};
         marg.step(level, Vec3<float>{}, north, 0.01F);
         imu.step(level, Vec3<float>{}, 0.01F);
-        CHECK_FALSE(nav.update_position(Vec3<float>{}));
+        nav.update_position(Vec3<float>{});
         CHECK(marg.last_status() == UpdateStatus::refused);
         CHECK(imu.last_status() == UpdateStatus::refused);
         CHECK(nav.last_status() == UpdateStatus::refused);
@@ -494,20 +540,20 @@ TEST_SUITE("Runtime contract") {
 
         const auto ins = design::ins_eskf({.gyro_density = 1e-3, .accel_density = 1e-2});
         Navigator  aided{ins, NavFrame::ENU};
-        REQUIRE(aided.update_position(Vec3<float>{}));
+        aided.update_position(Vec3<float>{});
         REQUIRE(aided.last_status() == UpdateStatus::ok);
         InsState<float> x0{};
         x0.q = Quaternion<float>::identity();
         aided.reset(x0, Matrix<kInsErrorDim, kInsErrorDim, float>::identity() * nan);
         REQUIRE_FALSE(aided.valid());
-        CHECK_FALSE(aided.update_velocity(Vec3<float>{}, Matrix<3, 3, float>::identity()));
+        aided.update_velocity(Vec3<float>{}, Matrix<3, 3, float>::identity());
         CHECK(aided.last_status() == UpdateStatus::refused);
 
         // A navigator whose error filter runs but whose position R is not a covariance.
         Navigator bad_r{ErrorStateKalmanFilterConfig<kInsErrorDim, float>{.Qc = ins.Qc.as<float>(), .P0 = ins.P0.as<float>()}, Matrix<3, 3, float>::identity() * nan, NavFrame::ENU};
         REQUIRE(bad_r.filter().valid());
         REQUIRE_FALSE(bad_r.valid());
-        CHECK_FALSE(bad_r.update_position(Vec3<float>{}));
+        bad_r.update_position(Vec3<float>{});
         CHECK(bad_r.last_status() == UpdateStatus::refused);
 
         // The rest of the estimators #181 and #194 put on the contract, default-constructed.
@@ -525,8 +571,8 @@ TEST_SUITE("Runtime contract") {
         mahony.step(level, Vec3<float>{}, north, 0.01F);
         (void)cdob.step(1.0F, 0.5F);
         svf.step(ColVec<2, float>{1.0F, 1.0F});
-        CHECK_FALSE(dob.update(0.0F, 1.0F));
-        CHECK_FALSE(rls.update(ColVec<2, float>{1.0F, 1.0F}, 1.0F));
+        dob.update(0.0F, 1.0F);
+        rls.update(ColVec<2, float>{1.0F, 1.0F}, 1.0F);
         for (const UpdateStatus status : {comp.last_status(), scalar.last_status(), madgwick.last_status(), mahony.last_status(), cdob.last_status(), svf.last_status(), dob.last_status(), rls.last_status()}) {
             CHECK(status == UpdateStatus::refused);
         }
@@ -535,7 +581,7 @@ TEST_SUITE("Runtime contract") {
         MHE<1, 1, 1, 4, float> mhe{};
         REQUIRE_FALSE(mhe.valid());
         REQUIRE(mhe.last_status() == design::QPStatus::Success);
-        CHECK_FALSE(mhe.update(ColVec<1, float>{1.0F}));
+        mhe.update(ColVec<1, float>{1.0F});
         CHECK(mhe.last_status() == design::QPStatus::Refused);
         mhe.reset();
         CHECK(mhe.last_status() == design::QPStatus::Success);
@@ -592,11 +638,14 @@ TEST_SUITE("Runtime contract") {
 
         // DOB: an innovation that is not finite is refused, d̂ held.
         DOB<T> dob{design::dob({.bandwidth = 700.0}, 1e-3).template as<T>()};
-        REQUIRE(dob.update(T{0}, T{1}));
+        dob.update(T{0}, T{1});
+        REQUIRE(dob.last_status() == UpdateStatus::ok);
         const T held = dob.state().disturbance_hat;
         for (const T bad : {nan, inf}) {
-            CHECK_FALSE(dob.update(T{0}, bad));
-            CHECK_FALSE(dob.update(bad, T{0}));
+            dob.update(T{0}, bad);
+            CHECK(dob.last_status() == UpdateStatus::refused);
+            dob.update(bad, T{0});
+            CHECK(dob.last_status() == UpdateStatus::refused);
             CHECK(dob.last_status() == UpdateStatus::refused);
             CHECK(dob.state().disturbance_hat == held);
         }
@@ -702,7 +751,6 @@ inline constexpr auto kLqgDistSpring = design::state_feedback(kSpringDelayed, de
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
-inline constexpr auto kRecordedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92}, design::InnovationRecord{}); // its Law keeps the last innovation
 inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
 inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
@@ -1008,8 +1056,8 @@ TEST_SUITE("Runtime contract") {
         const T nan = damp::test::runtime_nan<T>();
         const T inf = damp::test::runtime_inf<T>();
 
-        typename Law<kRecordedSpring, T>::Tunable observer;
-        typename Law<kEsoChain, T>::Tunable       eso;
+        typename Law<kPlacedSpring, T>::Tunable observer;
+        typename Law<kEsoChain, T>::Tunable     eso;
         for (int k = 0; k < 20; ++k) {
             observer.predict(C1{matrix_second<T>(k)});
             observer.update(C1{matrix_reading<T>(k)});

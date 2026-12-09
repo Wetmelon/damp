@@ -68,11 +68,12 @@ TEST_SUITE("Recursive Least Squares") {
         constexpr double theta_true = 3.0;
         for (int k = 1; k <= 50; ++k) {
             const double phi = 0.1 * k;
-            REQUIRE(rls.update(phi, theta_true * phi));
+            rls.update(phi, theta_true * phi);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
 
         CHECK(rls.state().theta[0] == doctest::Approx(theta_true).epsilon(1e-4));
-        CHECK(rls.predict(2.0) == doctest::Approx(2.0 * theta_true).epsilon(1e-4));
+        CHECK(rls.output(2.0) == doctest::Approx(2.0 * theta_true).epsilon(1e-4));
         CHECK(rls.valid());
         CHECK(rls.last_status() == UpdateStatus::ok);
     }
@@ -111,12 +112,14 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK_FALSE(static_cast<bool>(refused));
         RLS<1, double> inert(refused);
         CHECK_FALSE(inert.valid());
-        CHECK_FALSE(inert.update(1.0, 1.0));
+        inert.update(1.0, 1.0);
+        CHECK(inert.last_status() == UpdateStatus::refused);
         CHECK(inert.last_status() == UpdateStatus::refused);
         CHECK_FALSE(inert.set_gains({.memory = 1.0, .p0 = 1.0}));
         inert.reset();
         CHECK_FALSE(inert.valid()); // reset keeps the failed design inert
-        CHECK_FALSE(inert.update(1.0, 1.0));
+        inert.update(1.0, 1.0);
+        CHECK(inert.last_status() == UpdateStatus::refused);
 
         CHECK_FALSE(RLS<2, float>{}.valid()); // no design to run
     }
@@ -138,16 +141,20 @@ TEST_SUITE("Recursive Least Squares") {
         const T   nan = test::runtime_nan<T>();
         const T   inf = test::runtime_inf<T>();
         RLS<2, T> rls(design::rls<2>({.memory = T{1}, .p0 = T{10}}, static_cast<T>(kTs)));
-        REQUIRE(rls.update(ColVec{T{1}, T{0.5}}, T{2}));
+        rls.update(ColVec{T{1}, T{0.5}}, T{2});
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         const auto before = rls.state();
         for (const T bad : {nan, inf}) {
-            CHECK_FALSE(rls.update(ColVec{T{1}, T{0.5}}, bad));
+            rls.update(ColVec{T{1}, T{0.5}}, bad);
             CHECK(rls.last_status() == UpdateStatus::refused);
-            CHECK_FALSE(rls.update(ColVec{bad, T{0.5}}, T{2}));
+            CHECK(rls.last_status() == UpdateStatus::refused);
+            rls.update(ColVec{bad, T{0.5}}, T{2});
+            CHECK(rls.last_status() == UpdateStatus::refused);
             CHECK((rls.state().theta - before.theta).norm() == T{0});
             CHECK((rls.state().covariance - before.covariance).norm() == T{0});
         }
-        CHECK(rls.update(ColVec{T{1}, T{0.5}}, T{2})); // the next finite sample is taken
+        rls.update(ColVec{T{1}, T{0.5}}, T{2}); // the next finite sample is taken
+        CHECK(rls.last_status() == UpdateStatus::ok);
         CHECK(rls.last_status() == UpdateStatus::ok);
     }
 
@@ -159,7 +166,8 @@ TEST_SUITE("Recursive Least Squares") {
         // True parameter (5) is well above the box → the estimate is clamped.
         for (int k = 1; k <= 50; ++k) {
             const double phi = 0.1 * k;
-            REQUIRE(rls.update(phi, 5.0 * phi));
+            rls.update(phi, 5.0 * phi);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().theta[0] == 1.0);
 
@@ -168,7 +176,8 @@ TEST_SUITE("Recursive Least Squares") {
         REQUIRE(rls.set_limits(lim));
         for (int k = 1; k <= 200; ++k) {
             const double phi = 0.1 * k;
-            REQUIRE(rls.update(phi, 5.0 * phi));
+            rls.update(phi, 5.0 * phi);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().theta[0] > 1.0); // free to move past the old bound, toward 5
         CHECK(rls.state().theta[0] <= 5.0);
@@ -188,7 +197,8 @@ TEST_SUITE("Recursive Least Squares") {
         CHECK(res.theta0[1] == 5.0); // projected
         RLS<2, double> rls(res);
         CHECK(rls.state().theta[1] == 5.0);
-        REQUIRE(rls.update(ColVec{1.0, 1.0}, 0.0));
+        rls.update(ColVec{1.0, 1.0}, 0.0);
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         rls.reset();
         CHECK(rls.state().theta[0] == 2.0);
         CHECK(rls.state().theta[1] == 5.0);
@@ -202,7 +212,8 @@ TEST_SUITE("Recursive Least Squares") {
     TEST_CASE("Scalar RLS reset restores the prior") {
         RLS<1, double> rls(design::rls<1>({.p0 = 10.0}, kTs));
 
-        REQUIRE(rls.update(1.0, 2.0));
+        rls.update(1.0, 2.0);
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         rls.reset(0.5);
         CHECK(rls.state().theta[0] == doctest::Approx(0.5));
         CHECK(rls.state().covariance(0, 0) == doctest::Approx(10.0));
@@ -218,7 +229,8 @@ TEST_SUITE("Recursive Least Squares") {
             const double      b = damp::cos(0.17 * k);
             ColVec<2, double> phi{a, b};
             const double      y = dot(phi, theta_true);
-            REQUIRE(rls.update(phi, y));
+            rls.update(phi, y);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
 
         CHECK(rls.state().theta[0] == doctest::Approx(2.0).epsilon(1e-4));
@@ -238,7 +250,8 @@ TEST_SUITE("Recursive Least Squares") {
                 theta = ColVec{-2.0, 3.0}; // parameters jump
             }
             ColVec<2, double> phi{damp::sin(0.3 * k), damp::cos(0.11 * k)};
-            REQUIRE(rls.update(phi, dot(phi, theta)));
+            rls.update(phi, dot(phi, theta));
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
 
         // After the jump, forgetting lets the estimate catch up.
@@ -265,7 +278,8 @@ TEST_SUITE("Recursive Least Squares") {
                 theta = ColVec{-2.0, 3.0};
             }
             ColVec<2, double> phi{damp::sin(0.3 * k), damp::cos(0.11 * k)};
-            REQUIRE(rls.update(phi, dot(phi, theta)));
+            rls.update(phi, dot(phi, theta));
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().theta[0] == doctest::Approx(-2.0).epsilon(1e-3));
 
@@ -301,16 +315,19 @@ TEST_SUITE("Recursive Least Squares") {
         RLS<1, double> rls(design::rls<1>({.p0 = 1.0}, kTs));
         rls.reset(3.0);
         // phi = 0 ⇒ gain = 0; denom = λ > 0 so the sample is accepted but is not PE.
-        REQUIRE(rls.update(0.0, 99.0));
+        rls.update(0.0, 99.0);
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         CHECK(rls.state().theta[0] == doctest::Approx(3.0));
         CHECK(rls.state().gain[0] == doctest::Approx(0.0));
     }
 
     TEST_CASE("Vector RLS zero regressor leaves theta unchanged") {
         RLS<2, double> rls(design::rls<2>({.p0 = 10.0}, kTs));
-        REQUIRE(rls.update(ColVec{1.0, 0.0}, 1.0));
+        rls.update(ColVec{1.0, 0.0}, 1.0);
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         const auto theta0 = rls.state().theta;
-        REQUIRE(rls.update(ColVec{0.0, 0.0}, 99.0)); // no PE this sample
+        rls.update(ColVec{0.0, 0.0}, 99.0); // no PE this sample
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         CHECK(rls.state().theta[0] == doctest::Approx(theta0[0]));
         CHECK(rls.state().theta[1] == doctest::Approx(theta0[1]));
     }
@@ -323,14 +340,17 @@ TEST_SUITE("Recursive Least Squares") {
         RLS<1, float> rls(design::rls<1>(gains, static_cast<float>(kTs)));
         RLS<2, float> rlsv(design::rls<2>(gains, static_cast<float>(kTs)));
         for (int k = 0; k < 1000; ++k) {
-            REQUIRE(rls.update(0.0f, 1.0f));
-            REQUIRE(rlsv.update(ColVec{0.0f, 0.0f}, 1.0f));
+            rls.update(0.0f, 1.0f);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
+            rlsv.update(ColVec{0.0f, 0.0f}, 1.0f);
+            REQUIRE(rlsv.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().covariance(0, 0) <= p0 * (1.0f + 1e-6f));
         CHECK(rlsv.state().covariance.trace() <= 2.0f * p0 * (1.0f + 1e-6f));
         // Still able to learn afterwards.
         for (int k = 0; k < 50; ++k) {
-            REQUIRE(rls.update(1.0f, 2.0f));
+            rls.update(1.0f, 2.0f);
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(rls.state().theta[0] == doctest::Approx(2.0f).epsilon(1e-3));
     }
@@ -340,7 +360,8 @@ TEST_SUITE("Recursive Least Squares") {
         const auto res = design::rls<1>({.memory = memory_for(1e-13), .p0 = 1.0}, kTs);
         REQUIRE(res.success);
         RLS<1, double> rls(res);
-        CHECK(rls.update(0.0, 1.0));
+        rls.update(0.0, 1.0);
+        CHECK(rls.last_status() == UpdateStatus::ok);
     }
 
     TEST_CASE("A complex regression runs on a real design converted with as<>()") {
@@ -349,7 +370,8 @@ TEST_SUITE("Recursive Least Squares") {
         const C   theta_true{2.0, -0.5};
         for (int k = 1; k <= 40; ++k) {
             const C phi{damp::cos(0.3 * k), damp::sin(0.3 * k)};
-            REQUIRE(rls.update(ColVec<1, C>{phi}, damp::conj(phi) * theta_true)); // y = φᴴθ
+            rls.update(ColVec<1, C>{phi}, damp::conj(phi) * theta_true); // y = φᴴθ
+            REQUIRE(rls.last_status() == UpdateStatus::ok);
         }
         CHECK(damp::abs(rls.state().theta[0] - theta_true) < 1e-4); // the prior θ₀ = 0 weighs 1/(1 + 40·p₀)
         CHECK(rls.last_status() == UpdateStatus::ok);

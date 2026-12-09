@@ -348,8 +348,8 @@ protected:
  *
  * @note A phase-locked loop is a tracker, not a reference-following controller,
  *       and does not satisfy SISOController -- its entry points are
- *       `step(T input)` and `step(T input, T Ts)` returning `void`, with state read out via member
- *       accessors. Use it as a frequency / phase estimator that feeds *into* a
+ *       `step(T input)` and `step(T input, T Ts)` returning the phase estimate θ̂, with the rest read
+ *       out via member accessors. Use it as a frequency / phase estimator that feeds *into* a
  *       SISOController (e.g. a current-loop PR controller riding the PLL's
  *       phase estimate), not as a block inside `Cascade<Outer, Inner>`.
  */
@@ -375,18 +375,20 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     constexpr SinglePhasePLL(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step on the input sample @p input at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). */
-    constexpr void step(T input) {
+    /** @brief One synchronization step on the input sample @p input at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    constexpr T step(T input) {
         if (this->valid()) {
             tick<true>(input, this->loop_filter.sample_time());
         }
+        return phase_estimate;
     }
 
-    /** @brief One synchronization step on the input sample @p input over the measured period @p Ts [s]; nothing on a PLL that is not valid(). */
-    constexpr void step(T input, const T Ts) {
+    /** @brief One synchronization step on the input sample @p input over the measured period @p Ts [s]; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    constexpr T step(T input, const T Ts) {
         if (this->valid()) {
             tick<false>(input, Ts);
         }
+        return phase_estimate;
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -456,8 +458,8 @@ private:
  * ahead of the same loop filter.
  *
  * @note Like @ref SinglePhasePLL this is a tracker, not a SISOController:
- *       its entry points are `step(abc)` and `step(abc, Ts)` returning `void`, with state read out
- *       via accessors.
+ *       its entry points are `step(abc)` and `step(abc, Ts)` returning the phase estimate θ̂, with the
+ *       rest read out via accessors.
  */
 template<typename T>
 struct ThreePhasePLL : detail::PllLoop<T> {
@@ -479,11 +481,13 @@ struct ThreePhasePLL : detail::PllLoop<T> {
      *        nothing on a PLL that is not valid()
      *
      * @param abc [V] Phase voltages (balanced)
+     * @return The phase estimate θ̂ [rad], phase()
      */
-    constexpr void step(const damp::ColVec<3, T>& abc) {
+    constexpr T step(const damp::ColVec<3, T>& abc) {
         if (this->valid()) {
             tick<true>(abc, this->loop_filter.sample_time());
         }
+        return phase_estimate;
     }
 
     /**
@@ -491,11 +495,13 @@ struct ThreePhasePLL : detail::PllLoop<T> {
      *
      * @param abc [V] Phase voltages (balanced)
      * @param Ts  [s] Sample time
+     * @return The phase estimate θ̂ [rad], phase()
      */
-    constexpr void step(const damp::ColVec<3, T>& abc, const T Ts) {
+    constexpr T step(const damp::ColVec<3, T>& abc, const T Ts) {
         if (this->valid()) {
             tick<false>(abc, Ts);
         }
+        return phase_estimate;
     }
 
     /** @brief Estimated frequency [Hz]. */
@@ -607,8 +613,8 @@ template<typename T = float>
  * extra TOGI state rejects DC in the quadrature channel).
  *
  * @note Like SinglePhasePLL this is a tracker, not a SISOController: its entry
- *       points are `step(const AlphaBeta&)` and `step(const AlphaBeta&, T Ts)` returning void, with state read
- *       via accessors. The negative-sequence component is also exposed for
+ *       points are `step(const AlphaBeta&)` and `step(const AlphaBeta&, T Ts)` returning the phase estimate θ̂,
+ *       with the rest read via accessors. The negative-sequence component is also exposed for
  *       unbalance monitoring / sequence-domain control.
  *
  * @tparam T         Scalar type
@@ -636,18 +642,20 @@ public:
     constexpr DsogiPll(const design::PLLResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
         : detail::PllLoop<T>(design), frequency_estimate(design.nominal_frequency) {}
 
-    /** @brief One synchronization step from the stationary-frame αβ grid vector at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). */
-    constexpr void step(const AlphaBeta<T>& v_ab) {
+    /** @brief One synchronization step from the stationary-frame αβ grid vector at the design's Ts, the loop filter's fixed-rate tick; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    constexpr T step(const AlphaBeta<T>& v_ab) {
         if (this->valid()) {
             tick<true>(v_ab, this->loop_filter.sample_time());
         }
+        return phase_estimate;
     }
 
-    /** @brief One synchronization step from the stationary-frame αβ grid vector over the measured period @p Ts [s]; nothing on a PLL that is not valid(). */
-    constexpr void step(const AlphaBeta<T>& v_ab, const T Ts) {
+    /** @brief One synchronization step from the stationary-frame αβ grid vector over the measured period @p Ts [s]; nothing on a PLL that is not valid(). Returns the phase estimate θ̂ [rad], phase(). */
+    constexpr T step(const AlphaBeta<T>& v_ab, const T Ts) {
         if (this->valid()) {
             tick<false>(v_ab, Ts);
         }
+        return phase_estimate;
     }
 
     /** @brief Estimated frequency [Hz]. */

@@ -68,6 +68,7 @@
  */
 
 #include "damp/backend.hpp"
+#include "damp/design/options.hpp"
 #include "damp/design/status.hpp"
 #include "damp/estimation/rls.hpp"             // IWYU pragma: export
 #include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
@@ -243,24 +244,26 @@ public:
      *
      * @param y Output measured this tick
      * @param u Input applied this tick
-     * @return false if the update was refused: a failed design, a y or u that is not finite (the
-     *         pair is dropped, and the next one starts a new regression pair), or the RLS's
-     *         refusal; last_status() says so
+     *
+     * Refused (last_status()) on a failed design, a y or u that is not finite (the pair is dropped,
+     * and the next one starts a new regression pair), or the RLS's refusal.
      */
-    constexpr bool update(T y, T u) {
+    constexpr void update(T y, T u) {
         if (!design_ok_ || !damp::isfinite(y) || !damp::isfinite(u)) {
             has_prev_ = false;
-            return record(false);
+            record(false);
+            return;
         }
         bool accepted = true;
         if (has_prev_) {
             const ColVec<2, T> phi{y_prev_, u_prev_};
-            accepted = rls_.update(phi, y);
+            rls_.update(phi, y);
+            accepted = rls_.last_status() == UpdateStatus::ok;
         }
         u_prev_ = u;
         y_prev_ = y;
         has_prev_ = true;
-        return record(accepted);
+        record(accepted);
     }
 
     /** @brief Discrete pole estimate a (y_k = a·y_{k-1} + b·u_{k-1}); raw RLS theta, not PE-gated */
@@ -358,11 +361,8 @@ public:
     }
 
 private:
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     RLS<2, T>    rls_{};
     T            confidence_scale_{static_cast<T>(1e-3)};
@@ -377,53 +377,191 @@ private:
 template<typename T>
 FirstOrderPlantEstimator(const design::FirstOrderPlantEstimatorResult<T>&) -> FirstOrderPlantEstimator<T>;
 
+namespace design {
+
 /**
- * @brief Residual-based drift detector: has the plant moved away from the model?
+ * @struct ParameterDriftMonitorSpec
+ * @brief A residual drift monitor's tuning, in normal units: the time constants of its two averages
+ *        and the score that flags drift
  *
- * Tracks the estimator's one-step prediction residual with two exponential
- * moving averages — a fast one (recent behaviour) and a slow one (the learned
- * baseline). drift_score() is their ratio: ≈1 while the model explains the
- * data, rising when the plant changes faster than the estimator has adapted.
- * drift_detected() fires when the score crosses the threshold after the
- * baseline has had time to form.
+ * design::parameter_drift_monitor's input and the result's gains:
+ * `design::parameter_drift_monitor({.fast_time = 0.2, .slow_time = 5.0, .threshold = 3.0}, Ts)`.
+ * Each average weighs a new residual by 1 − e^{−Ts/τ}, so the same τ means the same memory at
+ * any sample rate.
  *
- * Feed it the residual() of a parameter estimator (or a Kalman innovation)
- * every tick. Typical use: trigger a re-identification campaign or open an
- * AdaptationGate review when it fires.
+ * @tparam T Scalar type (deduced from fast_time when the type is named)
+ */
+template<typename T = double>
+struct ParameterDriftMonitorSpec {
+    T                        fast_time{};                  ///< τ_fast, the memory of the recent-residual average (finite, > 0) [s]
+    damp::type_identity_t<T> slow_time{};                  ///< τ_slow, the memory of the baseline average (finite, > τ_fast) [s]
+    damp::type_identity_t<T> threshold{static_cast<T>(3)}; ///< The drift_score() above which drift is flagged (finite, > 0; default 3)
+
+    /** @brief The same tuning in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ParameterDriftMonitorSpec<U> as() const {
+        return {static_cast<U>(fast_time), static_cast<U>(slow_time), static_cast<U>(threshold)};
+    }
+};
+
+/**
+ * @brief A residual drift monitor's design: its tuning, the per-sample weights of its two averages
+ *        at Ts, the samples before it may fire, and whether and why it failed
+ */
+template<typename T = double>
+struct [[nodiscard]] ParameterDriftMonitorResult {
+    ParameterDriftMonitorSpec<T> gains{};                                 ///< The time constants and the threshold
+    T                            fast_weight{};                           ///< 1 − e^{−Ts/τ_fast}: the weight of a new residual in the recent average
+    T                            slow_weight{};                           ///< 1 − e^{−Ts/τ_slow}: the weight of a new residual in the baseline
+    size_t                       warmup{0};                               ///< The samples the baseline takes to form, two slow time constants, before drift may be flagged
+    T                            Ts{};                                    ///< The period between updates [s]
+    bool                         success{false};                          ///< status == DesignStatus::ok
+    DesignStatus                 status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
+
+    /** @brief True when the design succeeded (success). */
+    [[nodiscard]] constexpr explicit operator bool() const { return success; }
+
+    /** @brief The same design in another scalar. */
+    template<typename U>
+    [[nodiscard]] constexpr ParameterDriftMonitorResult<U> as() const {
+        return {gains.template as<U>(), static_cast<U>(fast_weight), static_cast<U>(slow_weight), warmup, static_cast<U>(Ts), success, status};
+    }
+};
+
+namespace detail {
+
+/** @brief The options design::parameter_drift_monitor takes: none. */
+using parameter_drift_monitor_options = option_set<>;
+
+/** @brief ⌈n⌉ samples of a count @p n, capped below half the size_t range (no out-of-range float→int cast). */
+template<typename T>
+[[nodiscard]] constexpr size_t capped_samples(T n) {
+    constexpr size_t cap = damp::numeric_limits<size_t>::max() / 2;
+    if (!(n < static_cast<T>(cap))) {
+        return cap;
+    }
+    const auto whole = static_cast<size_t>(n);
+    return (static_cast<T>(whole) < n) ? whole + 1 : whole;
+}
+
+} // namespace detail
+
+/**
+ * @brief A drift monitor on a model's residual, its two averages tuned by time constants in
+ *        seconds at the period Ts.
+ *
+ * Has the plant moved away from its model? The monitor tracks the magnitude of a residual (an
+ * estimator's one-step prediction error, FirstOrderPlantEstimator::residual(), or a filter's
+ * innovation) with two exponential averages: a fast one, the recent behavior, and a slow one, the
+ * baseline. Their ratio, the drift score, is about 1 while the model explains the data and rises
+ * when the plant changes faster than the estimator adapts. Drift is flagged when the score passes
+ * the threshold, once the baseline has had two slow time constants to form. The result runs on
+ * ParameterDriftMonitor, `ParameterDriftMonitor monitor{res.as<float>()}`: monitor.update(residual)
+ * each tick, then drift_detected().
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kDrift = design::parameter_drift_monitor({.fast_time = 0.02, .slow_time = 0.5}, kTs);
+ * static constinit ParameterDriftMonitor monitor{kDrift.as<float>()}; // a failed design does not compile
+ * // each tick: monitor.update(estimator.residual()); if (monitor.drift_detected()) { ... }
+ * @endcode
+ *
+ * @param spec The tuning ParameterDriftMonitorSpec{.fast_time, .slow_time, .threshold}: the two time constants in seconds, 0 < τ_fast < τ_slow, and the score that flags drift, > 0.
+ * @param Ts The period between updates, finite and positive [s]
+ * @param opts None: the design takes no options.
+ * @return The design, a @ref ParameterDriftMonitorResult, with the two weights, the warm-up and the status.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive.
+ * - `invalid_parameter`: a time constant that is not finite and positive, a slow one not above the
+ *   fast one (or a Ts so short that their weights round together), or a threshold that is not
+ *   finite and positive.
+ *
+ * @par Algorithm
+ * Each update moves the two averages of the residual's magnitude toward it,
+ * @f[
+ *   f \leftarrow f + \alpha_f\,(|r| - f), \qquad s \leftarrow s + \alpha_s\,(|r| - s), \qquad
+ *   \alpha = 1 - e^{-T_s/\tau},
+ * @f]
+ * and the score is f/s, read as a product against the threshold so the tick divides by nothing.
+ */
+template<typename T, typename... Opts>
+    requires damp::floating_point<T>
+[[nodiscard]] constexpr ParameterDriftMonitorResult<T> parameter_drift_monitor(const ParameterDriftMonitorSpec<T>& spec, T Ts, const Opts&... opts) {
+    using Result = ParameterDriftMonitorResult<T>;
+    detail::parameter_drift_monitor_options::check<Opts...>();
+    (static_cast<void>(opts), ...);
+    if (!damp::finite_positive(Ts)) {
+        return detail::refused<Result>(DesignStatus::invalid_sample_time);
+    }
+    if (!damp::finite_positive(spec.fast_time) || !damp::finite_positive(spec.slow_time) || !damp::finite_positive(spec.threshold)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter);
+    }
+    const T x_fast = Ts / spec.fast_time;
+    const T x_slow = Ts / spec.slow_time;
+    const T fast = x_fast * detail::one_minus_exp_neg_over_x(x_fast);
+    const T slow = x_slow * detail::one_minus_exp_neg_over_x(x_slow);
+    if (!damp::finite_positive(slow) || !(slow < fast) || !damp::isfinite(fast)) {
+        return detail::refused<Result>(DesignStatus::invalid_parameter); // τ_slow ≤ τ_fast, or weights that round together
+    }
+    Result out{.gains = spec, .fast_weight = fast, .slow_weight = slow, .warmup = detail::capped_samples(T{2} * spec.slow_time / Ts), .Ts = Ts};
+    return detail::set_status(out, DesignStatus::ok);
+}
+
+} // namespace design
+
+/**
+ * @brief Residual-based drift detector, from design::parameter_drift_monitor: has the plant moved
+ *        away from the model?
+ *
+ * Tracks the magnitude of an estimator's one-step prediction residual with two exponential moving
+ * averages, a fast one (recent behavior) and a slow one (the learned baseline), each weighing a
+ * new residual by 1 − e^{−Ts/τ}. drift_score() is their ratio: about 1 while the model explains
+ * the data, rising when the plant changes faster than the estimator has adapted.
+ * drift_detected() is true when the score passes the threshold after the baseline has had two
+ * slow time constants to form.
+ *
+ * Feed it the residual() of a parameter estimator (or a Kalman innovation) every tick. Typical
+ * use: trigger a re-identification campaign or open an AdaptationGate review when it fires.
+ *
+ * A failed design does not compile when constant-evaluated; at run time valid() is false and every
+ * update is refused. A residual that is not finite is refused too (last_status()), the averages
+ * left as they were.
  */
 template<typename T = float>
     requires damp::is_floating_point_v<T>
 class ParameterDriftMonitor {
 public:
+    /** @brief A monitor with no design to run: not valid() until it is assigned one. */
     constexpr ParameterDriftMonitor() = default;
 
-    /**
-     * Outside 0 < slow_alpha < fast_alpha ≤ 1, threshold > 0 the monitor is inert: update() returns
-     * false and tracks nothing (and a constant-evaluated construction does not compile).
-     *
-     * @param fast_alpha  EWMA weight of the recent-residual tracker (e.g. 0.05)
-     * @param slow_alpha  EWMA weight of the baseline tracker (e.g. 0.002; must be < fast_alpha)
-     * @param threshold   drift_score() level that flags drift (e.g. 3)
-     */
-    constexpr ParameterDriftMonitor(T fast_alpha, T slow_alpha, T threshold)
-        : fast_alpha_(fast_alpha), slow_alpha_(slow_alpha), threshold_(threshold), valid_(T{0} < slow_alpha && slow_alpha < fast_alpha && fast_alpha <= T{1} && damp::finite_positive(threshold)), warmup_(valid_ ? warmup_samples(slow_alpha) : 0) {
-        if (!valid_ && damp::is_constant_evaluated()) {
-            detail::refuse_failed_design(); // constant-evaluated: an invalid configuration does not compile
-        }
-    }
+    /** @brief From a design result in another scalar: converts it with .as\<T\>() and builds from that. */
+    template<typename U>
+        requires(!damp::is_same_v<U, T>)
+    constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<U>& result) // NOLINT(google-explicit-constructor): assign-from-design
+        : ParameterDriftMonitor(result.template as<T>()) {}
 
-    /** @brief Feed one residual sample; returns drift_detected() after the update (false when inert) */
-    constexpr bool update(T residual) {
-        if (!valid_) {
-            return false;
+    /** @brief From its design. */
+    constexpr ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>& design) // NOLINT(google-explicit-constructor): assign-from-design
+        : gains_(design.gains),
+          fast_weight_(design.fast_weight),
+          slow_weight_(design.slow_weight),
+          warmup_(design.warmup),
+          valid_(detail::design_runs(design.success, design.status)) {}
+
+    /** @brief Feed one residual sample: refused (last_status()), nothing changed, on a monitor that is not valid() or a residual that is not finite. drift_detected() reads the outcome. */
+    constexpr void update(T residual) {
+        if (!valid_ || !damp::isfinite(residual)) {
+            last_status_ = UpdateStatus::refused;
+            return;
         }
         const T mag = damp::abs(residual);
-        fast_ += fast_alpha_ * (mag - fast_);
-        slow_ += slow_alpha_ * (mag - slow_);
+        fast_ += fast_weight_ * (mag - fast_);
+        slow_ += slow_weight_ * (mag - slow_);
         if (samples_ < warmup_) {
             ++samples_;
         }
-        return drift_detected();
+        last_status_ = UpdateStatus::ok;
     }
 
     /** @brief Recent-to-baseline residual ratio (≈1 = model still explains the data) */
@@ -437,38 +575,47 @@ public:
     }
 
     /**
-     * @brief True once the baseline exists (≥ 2/slow_alpha samples) and the score crosses the threshold
+     * @brief True once the baseline exists (two slow time constants of samples) and the score
+     *        passes the threshold
      *
-     * drift_score() > threshold as a product, fast > threshold·max(slow, ε·fast): no division in
-     * the tick that update() runs it on.
+     * drift_score() > threshold as a product, fast > threshold·max(slow, ε·fast): no division.
      */
     [[nodiscard]] constexpr bool drift_detected() const {
-        return valid_ && samples_ >= warmup_ && (fast_ > T{0}) && (fast_ > threshold_ * damp::max(slow_, eps<T>() * fast_));
+        return valid_ && samples_ >= warmup_ && (fast_ > T{0}) && (fast_ > gains_.threshold * damp::max(slow_, eps<T>() * fast_));
     }
 
+    /** @brief The time constants and the threshold it runs. */
+    [[nodiscard]] constexpr design::ParameterDriftMonitorSpec<T> gains() const { return gains_; }
+
+    /** @brief False when it was built from a failed design (or default-constructed). */
+    [[nodiscard]] constexpr bool valid() const { return valid_; }
+
+    /** @brief What the last update did: taken, or refused (a monitor that is not valid(), a residual that is not finite). */
+    [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
+
+    /** @brief Clear both averages and the warm-up, and forget the last status. */
     constexpr void reset() {
         fast_ = T{0};
         slow_ = T{0};
         samples_ = 0;
+        last_status_ = UpdateStatus::ok;
     }
 
 private:
-    /** @brief ⌈2/slow_alpha⌉ samples, capped below half the size_t range (no out-of-range float→int cast). */
-    [[nodiscard]] static constexpr size_t warmup_samples(T slow_alpha) {
-        constexpr size_t cap = damp::numeric_limits<size_t>::max() / 2;
-        const T          n = T{2} / slow_alpha;
-        return (n < static_cast<T>(cap)) ? static_cast<size_t>(n) : cap;
-    }
-
-    T      fast_alpha_{static_cast<T>(0.05)};
-    T      slow_alpha_{static_cast<T>(0.002)};
-    T      threshold_{static_cast<T>(3)};
-    bool   valid_{true};
-    size_t warmup_{1000}; ///< 2/slow_alpha for the default slow_alpha
-    T      fast_{};
-    T      slow_{};
-    size_t samples_{0};
+    design::ParameterDriftMonitorSpec<T> gains_{};                       ///< The time constants and the threshold
+    T                                    fast_weight_{};                 ///< 1 − e^{−Ts/τ_fast}
+    T                                    slow_weight_{};                 ///< 1 − e^{−Ts/τ_slow}
+    size_t                               warmup_{0};                     ///< Samples before drift may be flagged
+    T                                    fast_{};                        ///< The recent average of |r|
+    T                                    slow_{};                        ///< The baseline average of |r|
+    size_t                               samples_{0};                    ///< Samples taken, up to the warm-up
+    UpdateStatus                         last_status_{UpdateStatus::ok}; ///< What the last update did
+    bool                                 valid_{false};                  ///< Built from a successful design
 };
+
+/** @brief Deduce the runtime from its design, keeping the result's scalar. */
+template<typename T>
+ParameterDriftMonitor(const design::ParameterDriftMonitorResult<T>&) -> ParameterDriftMonitor<T>;
 
 /**
  * @brief Gated-adaptation policy: decide whether a parameter update is safe to apply

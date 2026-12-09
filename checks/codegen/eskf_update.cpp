@@ -9,6 +9,7 @@
 
 #include "damp/estimation/eskf.hpp"
 #include "damp/estimation/ins_eskf.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 
 extern "C" bool tick__eskf_update(const float* innovation, const float* lever_block) {
     static constinit damp::ErrorStateKalmanFilter<damp::kInsErrorDim, float> eskf{damp::ErrorStateKalmanFilterConfig<damp::kInsErrorDim, float>{}};
@@ -19,5 +20,6 @@ extern "C" bool tick__eskf_update(const float* innovation, const float* lever_bl
         {lever_block[3], lever_block[4], lever_block[5]},
         {lever_block[6], lever_block[7], lever_block[8]},
     });
-    return eskf.update_innovation(damp::ColVec{innovation[0], innovation[1], innovation[2]}, H, R);
+    eskf.update_innovation(damp::ColVec{innovation[0], innovation[1], innovation[2]}, H, R);
+    return eskf.last_status() == damp::UpdateStatus::ok;
 }

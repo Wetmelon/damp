@@ -224,7 +224,8 @@ BiasRun run_bias_filter(double ratio) {
         x = (0.9999 * x) + (1e-4 * u) + (1e-4 * noise());
         const double y = x + bias + (std::sqrt(kReadingVariance) * noise());
         kf.predict(ColVec<1, T>{static_cast<T>(u)});
-        if (!kf.update(ColVec<1, T>{static_cast<T>(y)})) {
+        kf.update(ColVec<1, T>{static_cast<T>(y)});
+        if (kf.last_status() != UpdateStatus::ok) {
             ++out.refused;
         }
         const auto& S = kf.covariance_factor();
@@ -338,35 +339,41 @@ Agreement run_against_joseph(Reading reading) {
             return y.template as<T>();
         };
         const ColVec<1, T> y_own{static_cast<T>(truth[0] + (0.2 * noise()))};
-        bool               ok = kf.update(y_own) && ref.update(y_own.template as<double>(), sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r_own)});
+        kf.update(y_own);
+        bool ok = (kf.last_status() == UpdateStatus::ok) && ref.update(y_own.template as<double>(), sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r_own)});
         note();
         switch (reading) {
             case Reading::own:
                 break;
             case Reading::vector_diag: {
                 const ColVec<2, T> y = two(C2, 0.0);
-                ok = ok && kf.update(y, C2, R_diag) && ref.update(y.template as<double>(), C2.template as<double>(), R_diag.template as<double>());
+                kf.update(y, C2, R_diag);
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), C2.template as<double>(), R_diag.template as<double>());
                 break;
             }
             case Reading::vector_full: {
                 const ColVec<2, T> y = two(C2, 0.0);
-                ok = ok && kf.update(y, C2, R_full) && ref.update(y.template as<double>(), C2.template as<double>(), R_full.template as<double>());
+                kf.update(y, C2, R_full);
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), C2.template as<double>(), R_full.template as<double>());
                 break;
             }
             case Reading::pattern_scalar: {
                 const ColVec<1, T> y{static_cast<T>((0.8 * truth[1]) - (0.4 * truth[2]) + (0.3 * noise()))};
-                ok = ok && kf.update(y, Cp1, r_row) && ref.update(y.template as<double>(), Cp_row.template as<double>(), Matrix<1, 1>{static_cast<double>(r_row)});
+                kf.update(y, Cp1, r_row);
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), Cp_row.template as<double>(), Matrix<1, 1>{static_cast<double>(r_row)});
                 break;
             }
             case Reading::pattern_vector: {
                 const ColVec<2, T> y = two(Cp_dense, 0.0);
-                ok = ok && kf.update(y, Cp, R_full) && ref.update(y.template as<double>(), Cp_dense.template as<double>(), R_full.template as<double>());
+                kf.update(y, Cp, R_full);
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y.template as<double>(), Cp_dense.template as<double>(), R_full.template as<double>());
                 break;
             }
             case Reading::feedthrough: {
                 const ColVec<2, T> y = two(C2, 0.25 * static_cast<double>(u));
                 const ColVec<2>    y_less_feed = y.template as<double>() - ColVec<2>(D2.template as<double>() * ud);
-                ok = ok && kf.update(y, C2, D2, R_full) && ref.update(y_less_feed, C2.template as<double>(), R_full.template as<double>());
+                kf.update(y, C2, D2, R_full);
+                ok = ok && (kf.last_status() == UpdateStatus::ok) && ref.update(y_less_feed, C2.template as<double>(), R_full.template as<double>());
                 break;
             }
         }
@@ -420,7 +427,8 @@ EkfRun run_ekf(double ratio) {
         x = (decay * x) + ((1.0 - decay) * u) + (1e-4 * noise());
         const double y = x + bias + (std::sqrt(r) * noise());
         ekf.predict(ColVec<1, T>{static_cast<T>(u)});
-        if (!ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(y)}, static_cast<T>(r))) {
+        ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(y)}, static_cast<T>(r));
+        if (ekf.last_status() != UpdateStatus::ok) {
             ++out.refused;
         }
         out.factor_ok = out.factor_ok && all_finite(ekf.covariance_factor()) && is_factor(ekf.covariance_factor());
@@ -441,7 +449,8 @@ KalmanFilter<3, 1, 1, T, 3, 1> settled_chain_filter() {
     KalmanFilter<3, 1, 1, T, 3, 1> kf{chain_model<T>(), {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
     for (int k = 0; k < 5; ++k) {
         kf.predict(ColVec<1, T>{static_cast<T>(0.3)});
-        REQUIRE(kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)}));
+        kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
     }
     return kf;
 }
@@ -546,7 +555,8 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
         CHECK(gap(kf.covariance(), design.P * 100.0) <= 64.0 * static_cast<double>(eps<T>()) * largest(design.P) * 100.0);
         // P does not depend on the readings: P∞ is the a priori covariance, the one after predict.
         for (int k = 0; k < 400; ++k) {
-            REQUIRE(kf.update(ColVec<1, T>{T{0}}));
+            kf.update(ColVec<1, T>{T{0}});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             kf.predict(ColVec<1, T>{T{0}});
         }
         // The filter's model and noise are the design's rounded to T, so its fixed point is P∞ to
@@ -585,7 +595,8 @@ TEST_SUITE("KalmanFilter on the factor: the model's statistics") {
                 truth = ColVec<3>(A * truth) + ColVec<3>(B * ColVec<1>{u}) + ColVec<3>(Lq * draw());
                 const double y = truth[0] + (std::sqrt(static_cast<double>(r)) * noise());
                 kf.predict(ColVec<1, T>{static_cast<T>(u)});
-                REQUIRE(kf.update(ColVec<1, T>{static_cast<T>(y)}));
+                kf.update(ColVec<1, T>{static_cast<T>(y)});
+                REQUIRE(kf.last_status() == UpdateStatus::ok);
             }
             // z = S⁻¹ e by forward substitution on the factor
             const Matrix<3, 3> S = kf.covariance_factor().template as<double>();
@@ -614,7 +625,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         auto                           ref = reference_of(sys, Q, ColVec<3, T>{}, Matrix<3, 3, T>::zeros());
         CHECK(largest(kf.covariance_factor()) == 0.0);
         // Certain of x̂ = 0: a reading moves nothing, and is not refused (R is positive definite).
-        REQUIRE(kf.update(ColVec<1, T>{T{1}}));
+        kf.update(ColVec<1, T>{T{1}});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         CHECK(largest(kf.state()) == 0.0);
         CHECK(largest(kf.covariance_factor()) == 0.0);
         double worst = 0.0;
@@ -622,7 +634,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             const T y = static_cast<T>(0.1 * std::cos(0.3 * k));
             kf.predict(ColVec<1, T>{static_cast<T>(0.5)});
             ref.predict(ColVec{0.5});
-            REQUIRE(kf.update(ColVec<1, T>{y}));
+            kf.update(ColVec<1, T>{y});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
             worst = std::fmax(worst, gap(kf.covariance(), ref.P) / (static_cast<double>(eps<T>()) * largest(ref.P)));
             CHECK(is_factor(kf.covariance_factor()));
@@ -647,7 +660,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             const T y = static_cast<T>(0.35 + (1e-3 * noise()));
             kf.predict(ColVec<1, T>{u});
             ref.predict(ColVec<1>{static_cast<double>(u)});
-            REQUIRE(kf.update(ColVec<1, T>{y}));
+            kf.update(ColVec<1, T>{y});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = kf.covariance_factor();
             REQUIRE(S(1, 0) == T{0});
@@ -680,7 +694,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             const T y = static_cast<T>(0.1 * std::sin(0.02 * k) + (1e-2 * noise()));
             kf.predict(ColVec<1, T>{u});
             ref.predict(ColVec<1>{static_cast<double>(u)});
-            REQUIRE(kf.update(ColVec<1, T>{y}));
+            kf.update(ColVec<1, T>{y});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = kf.covariance_factor();
             for (size_t j = 0; j < 4; ++j) {
@@ -716,8 +731,10 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             on_constants.predict(ColVec<1, T>{u});
             held.predict(ColVec<1, T>{u});
             ref.predict(ColVec<1>{static_cast<double>(u)});
-            REQUIRE(on_constants.update(ColVec<1, T>{y}));
-            REQUIRE(held.update(ColVec<1, T>{y}));
+            on_constants.update(ColVec<1, T>{y});
+            REQUIRE(on_constants.last_status() == UpdateStatus::ok);
+            held.update(ColVec<1, T>{y});
+            REQUIRE(held.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(ColVec<1>{static_cast<double>(y)}, sys.C.template as<double>(), Matrix<1, 1>{static_cast<double>(r)}));
             const auto& S = on_constants.covariance_factor();
             REQUIRE(is_factor(S));
@@ -742,7 +759,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         KalmanFilter<3, 1, 1, T, 3, 1> kf{sys, {.Q = chain_process_noise<T>(), .R = static_cast<T>(0.04)}, {}, Matrix<3, 3, T>::identity()};
         for (int k = 0; k < 5; ++k) {
             kf.predict(ColVec<1, T>{static_cast<T>(0.3)});
-            REQUIRE(kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)}));
+            kf.update(ColVec<1, T>{static_cast<T>(0.1 * k)});
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
         }
         const ColVec<3, T>    x_before = kf.state();
         const Matrix<3, 3, T> S_before = kf.covariance_factor();
@@ -755,38 +773,48 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const Matrix<2, 2, T> R2{{static_cast<T>(0.09), static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}};
 
         SUBCASE("R that is not positive semidefinite: negative, indefinite, a zero variance with a covariance") {
-            CHECK_FALSE(kf.update(y1, C1, static_cast<T>(-0.04)));
+            kf.update(y1, C1, static_cast<T>(-0.04));
+            CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
-            CHECK_FALSE(kf.update(y2, C2, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}}));
+            kf.update(y2, C2, Matrix<2, 2, T>{{T{1}, T{2}}, {T{2}, T{1}}});
+            CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
-            CHECK_FALSE(kf.update(y2, C2, Matrix<2, 2, T>{{static_cast<T>(0.09), static_cast<T>(0.06)}, {static_cast<T>(0.06), T{0}}}));
+            kf.update(y2, C2, Matrix<2, 2, T>{{static_cast<T>(0.09), static_cast<T>(0.06)}, {static_cast<T>(0.06), T{0}}});
+            CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
-            CHECK_FALSE(kf.update(y2, C2, Matrix<2, 2, T>{{T{0}, static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}}));
+            kf.update(y2, C2, Matrix<2, 2, T>{{T{0}, static_cast<T>(0.06)}, {static_cast<T>(0.06), static_cast<T>(0.25)}});
+            CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
         }
         SUBCASE("a reading that is not finite, alone, the model's own, or the second row of two: the first row is not applied either") {
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-                CHECK_FALSE(kf.update(ColVec<1, T>{bad}, C1, static_cast<T>(0.04)));
+                kf.update(ColVec<1, T>{bad}, C1, static_cast<T>(0.04));
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 CHECK(kf.last_status() == UpdateStatus::refused);
-                CHECK_FALSE(kf.update(ColVec<1, T>{bad}));
+                kf.update(ColVec<1, T>{bad});
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
-                CHECK_FALSE(kf.update(ColVec<2, T>{static_cast<T>(0.4), bad}, C2, R2));
+                kf.update(ColVec<2, T>{static_cast<T>(0.4), bad}, C2, R2);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
             }
         }
         SUBCASE("R that is not finite") {
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
-                CHECK_FALSE(kf.update(y1, C1, bad));
+                kf.update(y1, C1, bad);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 Matrix<2, 2, T> R = R2;
                 R(1, 0) = bad;
                 R(0, 1) = bad;
-                CHECK_FALSE(kf.update(y2, C2, R));
+                kf.update(y2, C2, R);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 R = R2;
                 R(1, 1) = bad;
-                CHECK_FALSE(kf.update(y2, C2, R));
+                kf.update(y2, C2, R);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
             }
         }
@@ -794,19 +822,22 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
                 Matrix<2, 3, T> C = C2;
                 C(1, 2) = bad;
-                CHECK_FALSE(kf.update(y2, C, R2));
+                kf.update(y2, C, R2);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
                 PatternMatrix<kSecondSensorPattern, T> Cp{};
                 Cp.template at<1, 1>() = static_cast<T>(0.8);
                 Cp.template at<1, 2>() = bad;
-                CHECK_FALSE(kf.update(y2, Cp, R2));
+                kf.update(y2, Cp, R2);
+                CHECK(kf.last_status() == UpdateStatus::refused);
                 CHECK(untouched());
             }
         }
         SUBCASE("an innovation variance past the scalar's range, in the second row of two") {
             Matrix<2, 3, T> C = C2;
             C(1, 1) = damp::numeric_limits<T>::max() / T{4}; // finite, and its square is not
-            CHECK_FALSE(kf.update(y2, C, R2));
+            kf.update(y2, C, R2);
+            CHECK(kf.last_status() == UpdateStatus::refused);
             CHECK(untouched());
         }
         SUBCASE("the model's own reading with an R that is not a covariance") {
@@ -815,14 +846,17 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             blind.predict(ColVec<1, T>{static_cast<T>(0.3)});
             const ColVec<3, T>    x = blind.state();
             const Matrix<3, 3, T> S = blind.covariance_factor();
-            CHECK_FALSE(blind.update(ColVec<1, T>{T{1}}));
+            blind.update(ColVec<1, T>{T{1}});
+            CHECK(blind.last_status() == UpdateStatus::refused);
             CHECK(same_bits(blind.state(), x));
             CHECK(same_bits(blind.covariance_factor(), S));
             CHECK(blind.step(ColVec<1, T>{T{1}}, ColVec<1, T>{T{0}})[0] == blind.state()[0]); // the prediction stands
         }
         // The filter is still the one it was: the readings it refused are usable once valid.
-        CHECK(kf.update(y1, C1, static_cast<T>(0.04)));
-        CHECK(kf.update(y2, C2, R2));
+        kf.update(y1, C1, static_cast<T>(0.04));
+        CHECK(kf.last_status() == UpdateStatus::ok);
+        kf.update(y2, C2, R2);
+        CHECK(kf.last_status() == UpdateStatus::ok);
         CHECK_FALSE(untouched());
     }
 
@@ -857,14 +891,17 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
         const auto                          sys = chain_model<double>();
         KalmanFilter<3, 1, 1, double, 3, 1> kf{sys, {.Q = chain_process_noise<double>(), .R = 0.04}, {}, Matrix<3, 3>::diagonal({1.0, 2.0, 0.5})};
         kf.predict(ColVec{0.3});
-        REQUIRE(kf.update(ColVec{0.2}));
+        kf.update(ColVec{0.2});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         KalmanFilter<3, 1, 1, float, 3, 1> kf_f{kf};
         CHECK(gap(kf_f.covariance_factor(), kf.covariance_factor()) <= static_cast<double>(eps<float>()) * largest(kf.covariance_factor()));
         CHECK(gap(kf_f.state(), kf.state()) <= static_cast<double>(eps<float>()) * largest(kf.state()));
         kf_f.predict(ColVec{0.3F});
         kf.predict(ColVec{0.3});
-        REQUIRE(kf_f.update(ColVec{0.25F}));
-        REQUIRE(kf.update(ColVec{0.25}));
+        kf_f.update(ColVec{0.25F});
+        REQUIRE(kf_f.last_status() == UpdateStatus::ok);
+        kf.update(ColVec{0.25});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         CHECK(gap(kf_f.covariance(), kf.covariance()) <= 64.0 * static_cast<double>(eps<float>()) * largest(kf.covariance()));
 
         Matrix<3, 3> rank_one{}; // x₁ = 2 x₀ exactly, x₂ known
@@ -890,8 +927,8 @@ TEST_SUITE("KalmanFilter on the factor: singular covariances and refused reading
             sys.Ts = 0.1;
             KalmanFilter kf{sys, {.Q = Matrix<2, 2>::identity() * 0.01, .R = 0.1}};
             kf.predict(ColVec{0.0});
-            const bool ok = kf.update(ColVec{1.0});
-            return damp::make_tuple(ok, kf.covariance(), kf.covariance_factor());
+            kf.update(ColVec{1.0});
+            return damp::make_tuple(kf.last_status() == UpdateStatus::ok, kf.covariance(), kf.covariance_factor());
         }();
         static_assert(damp::get<0>(kTicked));
         static_assert(damp::get<2>(kTicked)(0, 1) == 0.0 && damp::get<2>(kTicked)(0, 0) > 0.0 && damp::get<2>(kTicked)(1, 1) > 0.0);
@@ -915,13 +952,16 @@ TEST_SUITE("KalmanFilter from a model and its noise, and valid()") {
         const auto            untouched = [&] { return same_bits(kf.state(), x) && same_bits(kf.covariance_factor(), S); };
         kf.predict(u);
         CHECK(untouched());
-        CHECK_FALSE(kf.update(y));
+        kf.update(y);
+        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(kf.last_status() == UpdateStatus::refused);
         kf.reset();
-        CHECK_FALSE(kf.update(y, C, T{1}));
+        kf.update(y, C, T{1});
+        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(kf.last_status() == UpdateStatus::refused);
         kf.reset();
-        CHECK_FALSE(kf.update(y, C, Matrix<1, 1, T>{{T{1}}}, T{1}));
+        kf.update(y, C, Matrix<1, 1, T>{{T{1}}}, T{1});
+        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(same_bits(kf.step(y, u), x));
         CHECK(untouched());
@@ -1019,7 +1059,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         const ColVec<1, T>    y{static_cast<T>(0.4)};
         const double          prior = reading_variance(C, kf.covariance_factor());
         auto                  ref = reference_at(kf);
-        REQUIRE(kf.update(y, C, T{0}));
+        kf.update(y, C, T{0});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), Matrix<1, 1>{0.0}));
         CHECK(all_finite(kf.state()));
         CHECK(all_finite(kf.covariance_factor()));
@@ -1044,7 +1085,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             auto                  kf = settled_chain_filter<T>();
             auto                  ref = reference_at(kf);
             const Matrix<2, 2, T> R = Matrix<2, 2, T>::diagonal({r0, T{0}});
-            REQUIRE(kf.update(y, C, R));
+            kf.update(y, C, R);
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
             CHECK(pin_error<1>(C, kf.state(), y) <= kPinned);
             CHECK(gap_to(kf, ref) <= 64.0);
@@ -1053,7 +1095,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             auto                  kf = settled_chain_filter<T>();
             auto                  ref = reference_at(kf);
             const Matrix<2, 2, T> R = Matrix<2, 2, T>::diagonal({T{0}, r1});
-            REQUIRE(kf.update(y, C, R));
+            kf.update(y, C, R);
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
             CHECK(pin_error<0>(C, kf.state(), y) <= kPinned);
             CHECK(gap_to(kf, ref) <= 64.0);
@@ -1061,7 +1104,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         SUBCASE("both rows perfect") {
             auto kf = settled_chain_filter<T>();
             auto ref = reference_at(kf);
-            REQUIRE(kf.update(y, C, Matrix<2, 2, T>::zeros()));
+            kf.update(y, C, Matrix<2, 2, T>::zeros());
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), Matrix<2, 2>::zeros()));
             CHECK(pin_error<0>(C, kf.state(), y) <= kPinned);
             CHECK(pin_error<1>(C, kf.state(), y) <= kPinned);
@@ -1072,7 +1116,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             auto                  kf = settled_chain_filter<T>();
             auto                  ref = reference_at(kf);
             const Matrix<2, 2, T> R{{r0, r0}, {r0, r0}};
-            REQUIRE(kf.update(y, C, R));
+            kf.update(y, C, R);
+            REQUIRE(kf.last_status() == UpdateStatus::ok);
             REQUIRE(ref.update(y.template as<double>(), C.template as<double>(), R.template as<double>()));
             const Matrix<1, 3, T> difference{{C(1, 0) - C(0, 0), C(1, 1) - C(0, 1), C(1, 2) - C(0, 2)}};
             CHECK(pin_error<0>(difference, kf.state(), ColVec<1, T>{y[1] - y[0]}) <= kPinned);
@@ -1097,7 +1142,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
             const ColVec<2, T> y{static_cast<T>(0.5 + (0.1 * std::cos(0.3 * k))), static_cast<T>(-0.2 + (0.05 * std::sin(0.7 * k)))};
             if (k % 2 == 0) {
                 kf.predict(u);
-                REQUIRE(kf.update(y));
+                kf.update(y);
+                REQUIRE(kf.last_status() == UpdateStatus::ok);
             } else {
                 const ColVec<2, T> before = kf.state();
                 (void)kf.step(y, u);
@@ -1120,13 +1166,16 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         const Matrix<2, 2, T>          S_before = kf.covariance_factor();
         const auto                     untouched = [&] { return same_bits(kf.state(), x_before) && same_bits(kf.covariance_factor(), S_before); };
         // One row, the known state alone.
-        CHECK_FALSE(kf.update(ColVec<1, T>{static_cast<T>(0.07)}, Matrix<1, 2, T>{{T{0}, T{1}}}, T{0}));
+        kf.update(ColVec<1, T>{static_cast<T>(0.07)}, Matrix<1, 2, T>{{T{0}, T{1}}}, T{0});
+        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());
         // Two rows, the second the known state with no noise: the first is not applied either.
-        CHECK_FALSE(kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), T{0}})));
+        kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), T{0}}));
+        CHECK(kf.last_status() == UpdateStatus::refused);
         CHECK(untouched());
         // With noise the same reading is taken, and leaves the known state where it is.
-        CHECK(kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-4)})));
+        kf.update(ColVec<2, T>{static_cast<T>(0.3), static_cast<T>(0.07)}, Matrix<2, 2, T>::identity(), Matrix<2, 2, T>::diagonal({static_cast<T>(1e-4), static_cast<T>(1e-4)}));
+        CHECK(kf.last_status() == UpdateStatus::ok);
         CHECK(kf.state()[1] == x_before[1]);
     }
 
@@ -1142,14 +1191,16 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         };
         const Matrix<1, 2, T> C{{T{1}, T{1}}};
         const ColVec<1, T>    y{static_cast<T>(0.35)};
-        REQUIRE(kf.update(y, C, T{0}));
+        kf.update(y, C, T{0});
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         const ColVec<2, T> x_first = kf.state();
         CHECK(pin_error<0>(C, kf.state(), y) <= kPinned);
         bool refused = false;
         for (int repeat = 0; repeat < 3 && !refused; ++repeat) {
             const ColVec<2, T>    x_before = kf.state();
             const Matrix<2, 2, T> S_before = kf.covariance_factor();
-            if (!kf.update(y, C, T{0})) {
+            kf.update(y, C, T{0});
+            if (kf.last_status() != UpdateStatus::ok) {
                 refused = true;
                 CHECK(same_bits(kf.state(), x_before));
                 CHECK(same_bits(kf.covariance_factor(), S_before));
@@ -1162,7 +1213,8 @@ TEST_SUITE("KalmanFilter on the factor: perfect measurements") {
         CHECK(is_factor(kf.covariance_factor()));
         // Process noise opens the sum again, and the reading is taken.
         kf.predict(ColVec<1, T>{T{0}});
-        CHECK(kf.update(y, C, T{0}));
+        kf.update(y, C, T{0});
+        CHECK(kf.last_status() == UpdateStatus::ok);
     }
 }
 
@@ -1198,16 +1250,19 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
     TEST_CASE_TEMPLATE("a reading that is not finite is refused, the estimate and the factor bit for bit", T, float, double) {
         ExtendedKalmanFilter<DecayAndBias<T>, T> ekf{DecayAndBias<T>{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}};
         ekf.predict(ColVec<1, T>{T{1}});
-        REQUIRE(ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2)));
+        ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2));
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         const ColVec<2, T>    x_before = ekf.state();
         const Matrix<2, 2, T> S_before = ekf.covariance_factor();
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>()}) {
-            CHECK_FALSE(ekf.update(BiasedReading<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2)));
+            ekf.update(BiasedReading<T>{}, ColVec<1, T>{bad}, static_cast<T>(1e-2));
+            CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(same_bits(ekf.state(), x_before));
             CHECK(same_bits(ekf.covariance_factor(), S_before));
         }
-        CHECK(ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2)));
+        ekf.update(BiasedReading<T>{}, ColVec<1, T>{static_cast<T>(0.3)}, static_cast<T>(1e-2));
+        CHECK(ekf.last_status() == UpdateStatus::ok);
     }
 
     TEST_CASE("a model that is not finite stops the filter, the estimate and the factor where they were, as the UKF's does") {
@@ -1235,17 +1290,21 @@ TEST_SUITE("ExtendedKalmanFilter on the factor of its covariance") {
         CHECK(largest(ekf.covariance()) == 0.0);
         ekf.predict(ColVec{1.0});
         CHECK(largest(ekf.covariance()) == 0.0);
-        REQUIRE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5)); // certain: the reading moves nothing
+        ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5); // certain: the reading moves nothing
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[1] == 0.0);
         ekf.reset(ColVec<2>{}, Matrix{{1.0, 2.0}, {2.0, 1.0}});
         CHECK(gap(ekf.covariance(), Matrix<2, 2>::identity()) == 0.0);
         CHECK_FALSE(ekf.valid());
-        CHECK_FALSE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5)); // an invalid filter takes nothing
+        ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.5); // an invalid filter takes nothing
+        CHECK(ekf.last_status() == UpdateStatus::refused);
         ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
         REQUIRE(ekf.valid());
-        CHECK_FALSE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, -0.5)); // R is not a covariance
+        ekf.update(BiasedReading<double>{}, ColVec{2.0}, -0.5); // R is not a covariance
+        CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(gap(ekf.covariance(), Matrix<2, 2>::identity()) == 0.0);
-        REQUIRE(ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.0)); // a perfect reading of x₀ + x₁
+        ekf.update(BiasedReading<double>{}, ColVec{2.0}, 0.0); // a perfect reading of x₀ + x₁
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[0] + ekf.state()[1] == doctest::Approx(2.0).epsilon(1e-14));
         CHECK(ekf.state()[0] == doctest::Approx(1.0).epsilon(1e-14));
     }

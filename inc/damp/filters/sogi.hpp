@@ -429,10 +429,10 @@ public:
             && omega_ <= omega_max_
         ) {}
 
-    /** @brief One tick with a new input sample: advance the resonator, then the FLL frequency. */
-    constexpr void step(T in) {
+    /** @brief One tick with a new input sample: advance the resonator, then the FLL frequency. Returns the locked frequency ω̂ [rad/s], frequency_rad(); nothing changes on a tracker that is not valid(). */
+    constexpr T step(T in) {
         if (!valid_) {
-            return;
+            return omega_;
         }
         const T wt = omega_ * Ts_;
         const auto [s, c] = damp::sincos(wt);
@@ -459,6 +459,7 @@ public:
                 omega_ = damp::clamp(omega_, omega_min_, omega_max_);
             }
         });
+        return omega_;
     }
 
     /** @brief Locked frequency [Hz]. */

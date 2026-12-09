@@ -444,7 +444,8 @@ template<typename T = double>
         const Mat3<T>                         R = xhat.q.to_dcm().matrix();
         H.template set_block<0, ins_err::dtheta>(Mat3<T>((R * detail::skew_sym(lever_body)) * (-T{1})));
 
-        if (!eskf.update_innovation(innov, H, R_pos)) {
+        eskf.update_innovation(innov, H, R_pos);
+        if (eskf.last_status() != UpdateStatus::ok) {
             return false;
         }
         ins_apply_correction(eskf, xhat);
@@ -467,7 +468,8 @@ template<typename T = double>
     return detail::correct_estimate(x, [&eskf, v_meas, &R_vel](InsState<T>& xhat) {
         ColVec<kInsMeasDim, T>                      innov{v_meas[0] - xhat.v[0], v_meas[1] - xhat.v[1], v_meas[2] - xhat.v[2]};
         const PatternMatrix<kInsVelocityPattern, T> H{};
-        if (!eskf.update_innovation(innov, H, R_vel)) {
+        eskf.update_innovation(innov, H, R_vel);
+        if (eskf.last_status() != UpdateStatus::ok) {
             return false;
         }
         ins_apply_correction(eskf, xhat);
@@ -522,7 +524,8 @@ template<typename T = double>
         const Matrix<1, 3, T>                H_th = dpsidf * dfdth;
         H.template set_block<0, ins_err::dtheta>(H_th);
 
-        if (!eskf.update_innovation(innov, H, R_psi)) {
+        eskf.update_innovation(innov, H, R_psi);
+        if (eskf.last_status() != UpdateStatus::ok) {
             return false;
         }
         ins_apply_correction(eskf, xhat);
@@ -553,7 +556,8 @@ template<typename T = double>
         ColVec<3, T>                                   innov{dth[0], dth[1], dth[2]};
         const PatternMatrix<kInsOrientationPattern, T> H{};
 
-        if (!eskf.update_innovation(innov, H, R_att)) {
+        eskf.update_innovation(innov, H, R_att);
+        if (eskf.last_status() != UpdateStatus::ok) {
             return false;
         }
         ins_apply_correction(eskf, xhat);
@@ -617,8 +621,8 @@ template<typename T = double>
  * valid() is false for a navigator that cannot run: built from a failed design (which does not
  * compile where the navigator is constant-evaluated), or from a Q_c, a P₀ or a position R that is
  * not a covariance. An invalid navigator changes nothing: predict leaves the nominal state and
- * the covariance where they are, and every aiding update returns false with last_status()
- * refused. Otherwise last_status() is what the last aiding update did.
+ * the covariance where they are, and every aiding update is refused (last_status()). Otherwise
+ * last_status() is what the last aiding update did.
  *
  * @tparam T Scalar type (default float for embedded)
  *
@@ -708,58 +712,58 @@ public:
     /** @brief What the last aiding update did: taken, or refused (S not positive definite, a reading that is not finite, or the navigator not valid()). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
-    [[nodiscard]] constexpr bool update_position(
+    constexpr void update_position(
         const Vec3<T>& p_meas,
         const Vec3<T>& lever_body = Vec3<T>{}
     ) {
-        return record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body));
+        record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos_, lever_body));
     }
 
-    [[nodiscard]] constexpr bool update_position(
+    constexpr void update_position(
         const Vec3<T>&                             p_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        return record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos, lever_body));
+        record(valid() && ins_update_position(eskf_, x_, p_meas, R_pos, lever_body));
     }
 
-    [[nodiscard]] constexpr bool update_velocity(
+    constexpr void update_velocity(
         const Vec3<T>&                             v_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_vel
     ) {
-        return record(valid() && ins_update_velocity(eskf_, x_, v_meas, R_vel));
+        record(valid() && ins_update_velocity(eskf_, x_, v_meas, R_vel));
     }
 
-    [[nodiscard]] constexpr bool update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt) {
-        return record(valid() && ins_update_zupt(eskf_, x_, R_zupt));
+    constexpr void update_zupt(const Matrix<kInsMeasDim, kInsMeasDim, T>& R_zupt) {
+        record(valid() && ins_update_zupt(eskf_, x_, R_zupt));
     }
 
-    [[nodiscard]] constexpr bool update_heading(
+    constexpr void update_heading(
         T                      psi_meas,
         const Matrix<1, 1, T>& R_psi,
         const Vec3<T>&         body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        return record(valid() && ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis));
+        record(valid() && ins_update_heading(eskf_, x_, psi_meas, R_psi, frame_, body_axis));
     }
 
-    [[nodiscard]] constexpr bool update_orientation(
+    constexpr void update_orientation(
         const Quaternion<T>&   q_meas,
         const Matrix<3, 3, T>& R_att
     ) {
-        return record(valid() && ins_update_orientation(eskf_, x_, q_meas, R_att));
+        record(valid() && ins_update_orientation(eskf_, x_, q_meas, R_att));
     }
 
-    [[nodiscard]] constexpr bool update_pose(
+    constexpr void update_pose(
         const Vec3<T>&                             p_meas,
         const Quaternion<T>&                       q_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
         const Matrix<3, 3, T>&                     R_att,
         const Vec3<T>&                             lever_body = Vec3<T>{}
     ) {
-        return record(valid() && ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body));
+        record(valid() && ins_update_pose(eskf_, x_, p_meas, q_meas, R_pos, R_att, lever_body));
     }
 
-    [[nodiscard]] constexpr bool update_pose_heading(
+    constexpr void update_pose_heading(
         const Vec3<T>&                             p_meas,
         T                                          psi_meas,
         const Matrix<kInsMeasDim, kInsMeasDim, T>& R_pos,
@@ -767,7 +771,7 @@ public:
         const Vec3<T>&                             lever_body = Vec3<T>{},
         const Vec3<T>&                             body_axis = Vec3<T>{T{1}, T{0}, T{0}}
     ) {
-        return record(valid() && ins_update_pose_heading(eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis));
+        record(valid() && ins_update_pose_heading(eskf_, x_, p_meas, psi_meas, R_pos, R_psi, frame_, lever_body, body_axis));
     }
 
     [[nodiscard]] constexpr const InsState<T>& state() const { return x_; }
@@ -805,11 +809,8 @@ private:
     template<typename>
     friend class InsNavigator;
 
-    /** @brief Keep an aiding update's outcome for last_status(), and pass it on: refused for any taken while not valid(). */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an aiding update's outcome for last_status(): refused for any taken while not valid(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     ErrorStateKalmanFilter<kInsErrorDim, T> eskf_{};
     Matrix<kInsMeasDim, kInsMeasDim, T>     R_pos_{}; ///< Default position measurement noise (the design's R)

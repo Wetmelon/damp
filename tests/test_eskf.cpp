@@ -130,8 +130,10 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const ColVec<3, T>           nu{T(0.05), T(-0.02), T(0.01)};
         ErrorStateKalmanFilter<6, T> dense{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
         ErrorStateKalmanFilter<6, T> sparse{{.Qc = Matrix<6, 6, T>::identity(), .P0 = P0}};
-        REQUIRE(dense.update_innovation(nu, H, R));
-        REQUIRE(sparse.update_innovation(nu, Hp, R));
+        dense.update_innovation(nu, H, R);
+        REQUIRE(dense.last_status() == UpdateStatus::ok);
+        sparse.update_innovation(nu, Hp, R);
+        REQUIRE(sparse.last_status() == UpdateStatus::ok);
         const double tol = 64.0 * static_cast<double>(eps<T>());
         for (size_t i = 0; i < 6; ++i) {
             CHECK(static_cast<double>(dense.error_state()[i]) == doctest::Approx(static_cast<double>(sparse.error_state()[i])).epsilon(tol).scale(1e-3));
@@ -263,8 +265,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
         // The reading linearized at the nominal state: ν = y − ŷ and H.
         ColVec<6> y{accel_meas[0], accel_meas[1], accel_meas[2], mag_meas[0], mag_meas[1], mag_meas[2]};
-        bool      success = eskf.update_innovation(y - y_pred, H, R);
-        REQUIRE(success);
+        eskf.update_innovation(y - y_pred, H, R);
+        REQUIRE(eskf.last_status() == UpdateStatus::ok);
 
         // Error state should remain small (no significant error detected)
         auto err_state = eskf.error_state();
@@ -314,8 +316,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
 
         // The reading linearized at the nominal state: ν = y − ŷ and H.
         ColVec<6> y{accel_meas[0], accel_meas[1], accel_meas[2], mag_meas[0], mag_meas[1], mag_meas[2]};
-        bool      success = eskf.update_innovation(y - y_pred, H, R);
-        REQUIRE(success);
+        eskf.update_innovation(y - y_pred, H, R);
+        REQUIRE(eskf.last_status() == UpdateStatus::ok);
 
         // Error state should detect the tilt error
         auto err_state = eskf.error_state();
@@ -367,8 +369,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         // Run several iterations
         for (int i = 0; i < 5; ++i) {
             eskf.predict(propagate, dt);
-            [[maybe_unused]] bool success = eskf.update_innovation(y - y_pred, H, R);
-            REQUIRE(success);
+            eskf.update_innovation(y - y_pred, H, R);
+            REQUIRE(eskf.last_status() == UpdateStatus::ok);
 
             // Error state should stay bounded
             auto err = eskf.error_state();
@@ -389,7 +391,8 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         ErrorStateKalmanFilter<2, double> eskf{{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
 
         const Matrix H{{0.0, 1.0}};
-        REQUIRE(eskf.update_innovation(ColVec{0.5}, H, Matrix<1, 1>{0.1}));
+        eskf.update_innovation(ColVec{0.5}, H, Matrix<1, 1>{0.1});
+        REQUIRE(eskf.last_status() == UpdateStatus::ok);
         const ColVec<2> dx = eskf.error_state();
         REQUIRE(dx[1] != 0.0);
 
@@ -485,13 +488,16 @@ TEST_SUITE("Error-State Kalman Filter (ESKF)") {
         const Matrix<1, 2, T>         H{{T{1}, T{0}}};
         PatternMatrix<kOneReading, T> Hp{};
         Hp.template at<0, 0>() = T{1};
-        REQUIRE(eskf.update_innovation(ColVec<1, T>{static_cast<T>(0.5)}, H, Matrix<1, 1, T>{T{1}}));
+        eskf.update_innovation(ColVec<1, T>{static_cast<T>(0.5)}, H, Matrix<1, 1, T>{T{1}});
+        REQUIRE(eskf.last_status() == UpdateStatus::ok);
         const auto dx = eskf.error_state();
         const auto P = eskf.covariance();
         for (const T bad : {runtime_nan<T>(), runtime_inf<T>(), -runtime_inf<T>()}) {
-            CHECK_FALSE(eskf.update_innovation(ColVec<1, T>{bad}, H, Matrix<1, 1, T>{T{1}}));
+            eskf.update_innovation(ColVec<1, T>{bad}, H, Matrix<1, 1, T>{T{1}});
             CHECK(eskf.last_status() == UpdateStatus::refused);
-            CHECK_FALSE(eskf.update_innovation(ColVec<1, T>{bad}, Hp, Matrix<1, 1, T>{T{1}}));
+            CHECK(eskf.last_status() == UpdateStatus::refused);
+            eskf.update_innovation(ColVec<1, T>{bad}, Hp, Matrix<1, 1, T>{T{1}});
+            CHECK(eskf.last_status() == UpdateStatus::refused);
             CHECK((eskf.error_state() - dx).norm() == T{0});
             CHECK((eskf.covariance() - P).norm() == T{0});
         }
@@ -590,9 +596,11 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     const Matrix<2, 2> H2 = Matrix<2, 2>::identity();
     F                  eskf{ErrorStateKalmanFilterConfig<2, double>{.Qc = Matrix<2, 2>::identity() * 1e-3, .P0 = Matrix<2, 2>::identity()}};
     REQUIRE(eskf.valid());
-    CHECK(eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity()));
+    eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity());
     CHECK(eskf.last_status() == UpdateStatus::ok);
-    CHECK_FALSE(eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity() * -10.0)); // S not positive definite
+    CHECK(eskf.last_status() == UpdateStatus::ok);
+    eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity() * -10.0); // S not positive definite
+    CHECK(eskf.last_status() == UpdateStatus::refused);
     CHECK(eskf.last_status() == UpdateStatus::refused);
     CHECK(eskf.valid()); // a refused reading leaves the filter running
 
@@ -617,6 +625,7 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     CHECK(from_failed.covariance()(0, 0) == p00);
     Matrix<3, 6> H{};
     H(0, 0) = 1.0;
-    CHECK_FALSE(from_failed.update_innovation(ColVec{1.0, 0.0, 0.0}, H, Matrix<3, 3>::identity()));
+    from_failed.update_innovation(ColVec{1.0, 0.0, 0.0}, H, Matrix<3, 3>::identity());
+    CHECK(from_failed.last_status() == UpdateStatus::refused);
     CHECK(from_failed.error_state()[0] == 0.0);
 }

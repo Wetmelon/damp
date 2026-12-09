@@ -106,7 +106,8 @@ double worst_gap(Est& est, KalmanFilter<NX, NU, NY, double, NW, NV, ND>& kf, con
         y(0) += 0.05 * damp::sin(2.3 * t);
         const ColVec<NX> x_mhe{est.step(ColVec<NY, S>{y.template as<S>()}, ColVec<NU, S>{u.template as<S>()}).template as<double>()};
         kf.predict(u);
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         if (k + 60 >= ticks) {
             worst = damp::max(worst, (x_mhe - kf.state()).norm());
             scale = damp::max(scale, kf.state().norm());
@@ -177,7 +178,8 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
         CHECK(estimator.last_status() == design::QPStatus::Success);
 
         kf.predict(ColVec<1>{u});
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
 
         mhe_min = (x_mhe(0) < mhe_min) ? x_mhe(0) : mhe_min;
         kf_min = (kf.state()(0) < kf_min) ? kf.state()(0) : kf_min;
@@ -225,7 +227,8 @@ TEST_CASE("unconstrained MHE matches the steady-state Kalman filter") {
 
         const auto x_mhe = estimator.step(y, ColVec<1>{u});
         kf.predict(ColVec<1>{u});
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
 
         if (k >= 20) { // after the window has flushed its priming samples
             CHECK(x_mhe(0) == doctest::Approx(kf.state()(0)).epsilon(0.02));
@@ -326,7 +329,8 @@ TEST_CASE("MHE takes the noise through the plant's G and H, as design::kalman") 
         const ColVec<1> y{x_true(0) + 0.05 * damp::sin(2.3 * static_cast<double>(k))};
         const auto      x_mhe = estimator.step(y, ColVec<1>{u});
         kf.predict(ColVec<1>{u});
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         if (k >= 80) {
             max_err = damp::max(max_err, (x_mhe - kf.state()).norm());
         }
@@ -464,7 +468,7 @@ TEST_CASE("MHE refuses a float deployment whose window Hessian does not factor i
     CHECK(deployed.status == design::DesignStatus::singular);
     MHE estimator{deployed};
     CHECK_FALSE(estimator.valid());
-    CHECK_FALSE(estimator.update(ColVec<1, float>{0.1F}));
+    estimator.update(ColVec<1, float>{0.1F});
     CHECK(estimator.last_status() == design::QPStatus::Refused); // the reading is refused, not a stale Success
 }
 
@@ -496,7 +500,8 @@ TEST_CASE("Unconstrained MHE endpoint equals the steady-state Kalman filter") {
         const ColVec<1> y{x_true(0) + 0.05 * damp::sin(2.3 * static_cast<double>(k))};
         const auto      x_mhe = estimator.step(y, ColVec<1>{u});
         kf.predict(ColVec<1>{u});
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         if (k >= 80) { // priming transient decays geometrically
             max_err = damp::max(max_err, (x_mhe - kf.state()).norm());
         }
@@ -646,7 +651,8 @@ TEST_CASE("mhe(plant, Ts, ...) is mhe(discretize(plant, Ts), ...) with the proce
         const ColVec<1> y{x_true(0) + 0.05 * damp::sin(2.3 * static_cast<double>(k))};
         const auto      x_mhe = estimator.step(y, ColVec<1>{u});
         kf.predict(ColVec<1>{u});
-        REQUIRE(kf.update(y));
+        kf.update(y);
+        REQUIRE(kf.last_status() == UpdateStatus::ok);
         if (k >= 80) { // priming transient decays geometrically
             max_err = damp::max(max_err, (x_mhe - kf.state()).norm());
         }
@@ -859,8 +865,8 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     for (size_t k = 0; k < 60; ++k) {
         const ColVec<1> y{(model->C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
-        const bool      solved = split.update(y); // update → control → write → predict
-        CHECK(solved);
+        split.update(y); // update → control → write → predict
+        CHECK(split.last_status() == design::QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double u = (-0.8 * split.state()(0)) - (1.2 * split.state()(1)) + (0.1 * damp::sin(0.4 * static_cast<double>(k)));
@@ -876,7 +882,8 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
     //! An estimator that is not valid changes nothing.
     MHE<2, 1, 1, 8, double, 1, 2> none{};
     none.predict(ColVec<1>{1.0});
-    CHECK_FALSE(none.update(ColVec<1>{1.0}));
+    none.update(ColVec<1>{1.0});
+    CHECK(none.last_status() == design::QPStatus::Refused);
     CHECK(none.state() == ColVec<4>{});
 }
 
@@ -1004,7 +1011,8 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
             const ColVec<1, T> u_est = (k == 50) ? ColVec<1, T>{runtime_nan<T>()} : u;  // an input that is not a number
             (void)twin.step(y_true, u);
             est.predict(u_est);
-            const bool solved = est.update(y);
+            est.update(y);
+            const bool solved = (est.last_status() == design::QPStatus::Success) || (est.last_status() == design::QPStatus::MaxIterations);
             if (k >= 20 && k <= 28) { // the NaN reading is in the window: no QP, the prediction stands
                 CHECK_FALSE(solved);
                 CHECK(est.last_status() == design::QPStatus::NonFinite);
@@ -1081,7 +1089,7 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe with a delay and a RecursiveA
         const float y = 0.2F + (0.1F * static_cast<float>(damp::sin(0.9 * static_cast<double>(k))));
         const float u = 0.1F * static_cast<float>(k % 3);
         law.predict(ColVec<1, float>{u});
-        (void)law.update(ColVec<1, float>{y});
+        law.update(ColVec<1, float>{y});
         const auto x_plain = plain.step(ColVec<1, float>{y}, ColVec<1, float>{u});
         CHECK(law.state()(0) == doctest::Approx(x_plain(0)).epsilon(1e-5));
         CHECK(law.state()(1) == u); // the delay state: the input applied
@@ -1301,7 +1309,7 @@ TEST_CASE("Law<kRes, T> of a constexpr offset-free design::mhe, with a delay and
         const float y = 0.3F + (0.1F * static_cast<float>(damp::sin(0.9 * static_cast<double>(k)))); // the level reads 0.3 high
         const float u = 0.1F * static_cast<float>(k % 3);
         law.predict(ColVec<1, float>{u});
-        (void)law.update(ColVec<1, float>{y});
+        law.update(ColVec<1, float>{y});
         const auto x_plain = plain.step(ColVec<1, float>{y}, ColVec<1, float>{u});
         CHECK(law.state()(0) == doctest::Approx(x_plain(0)).epsilon(1e-5));
         CHECK(law.state()(1) == u); // the delay state: the input applied
@@ -1324,7 +1332,8 @@ TEST_CASE("An offset-free MHE's update and predict are step split, and predict h
     for (size_t k = 0; k < 40; ++k) {
         const ColVec<1> y{(model.C * x_true)(0) + (0.3 * noise(k))};
         const auto      x_fused = fused.step(y, ColVec<1>{u_prev});
-        CHECK(split.update(y));
+        split.update(y);
+        CHECK(split.last_status() == design::QPStatus::Success);
         CHECK(within_ulps(split.state(), x_fused, 64.0, x_fused.norm() + 1.0));
 
         const double d_hat = split.disturbance_estimate()(0);

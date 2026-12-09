@@ -309,7 +309,7 @@ void check_estimators(double theta) {
         Truth<NS> t{truth, x0};
         Tail      e;
         for (int k = 0; k < n; ++k) {
-            static_cast<void>(est.update(t.y()));
+            est.update(t.y());
             const auto x_hat = [&] {
                 if constexpr (requires { est.state_estimate(); }) {
                     return est.state_estimate();

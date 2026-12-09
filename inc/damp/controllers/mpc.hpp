@@ -2012,7 +2012,7 @@ template<typename Result, size_t ND, typename T>
  */
 using mpc_options = option_set<
     kind::InputLimits, kind::InputRateLimits, one_of<kind::KalmanNoise, kind::ObserverPoles, kind::ObserverGain>, one_of<kind::TrackedOutputs, kind::Disturbance>, kind::MeasuredDisturbance,
-    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay, kind::InnovationRecord>;
+    kind::OutputLimits, kind::StateLimits, kind::DisturbanceLimits, kind::Terminal, kind::QPIterations, kind::InputDelay, kind::OutputDelay>;
 
 /**
  * @brief The compile-time check of a design::mpc<NP, NC> call's trailing options on a plant with
@@ -2247,12 +2247,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
         }
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held); // the message says why: nothing further
     } else if constexpr (kEstimated) {
-        auto out = mpc_estimated_design<D, NP, NC, NT_max>(
+        return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
             option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, delays_of(opts...), disturbance_limits
         );
-        out.observer = recording_innovation<Opts...>(out.observer);
-        return out;
     } else {
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
         return mpc_measured<D, NP, NC, NT_max>(sys, Ts, weights, constraints, terminal, budget, measured, held, option<kind::InputDelay>(NoDelay{}, opts...));
@@ -2479,9 +2477,6 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   (design::kalman's for a noise) and the steady-state target on the same delays, the late
  *   readings' delay states the filter's alone; the QP's model and its weights are as without it.
  *   Without a filter it does not compile.
- * - `InnovationRecord`: with a filter, it keeps the filter's last innovation for
- *   estimator.innovation(). Without it a `constexpr` design's Law and ::Tunable hold none. Without a
- *   filter it does not compile.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete; a continuous plant takes mpc(plant, Ts, …).

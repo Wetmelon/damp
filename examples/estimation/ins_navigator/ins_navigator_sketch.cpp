@@ -59,11 +59,11 @@ void loop() {
     nav.predict(read_imu(), static_cast<float>(kTs));
     Vec3<float> fix{};
     if (read_gps(fix)) {
-        (void)nav.update_position(fix);
+        nav.update_position(fix);
     }
     float heading = 0.0f;
     if (read_heading(heading)) {
-        (void)nav.update_heading(heading, heading_variance);
+        nav.update_heading(heading, heading_variance);
     }
     position = nav.state().p;
     ++ticks;

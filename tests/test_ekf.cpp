@@ -182,7 +182,8 @@ TEST_SUITE("Extended Kalman Filter") {
             x_true = A * x_true;
             ekf.predict(kNoInput);
             const ColVec<1> y{x_true[0]};
-            REQUIRE(ekf.update(Component<0>{}, y, R));
+            ekf.update(Component<0>{}, y, R);
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
         }
 
         // Estimator must recover both the measured position and the *unmeasured*
@@ -308,8 +309,10 @@ TEST_SUITE("Extended Kalman Filter") {
         for (int k = 0; k < 50; ++k) {
             analytic.predict(kNoInput);
             numeric.predict(kNoInput);
-            REQUIRE(analytic.update(RangeToOrigin{}, y, R));
-            REQUIRE(numeric.update(RangeNumeric{}, y, R));
+            analytic.update(RangeToOrigin{}, y, R);
+            REQUIRE(analytic.last_status() == UpdateStatus::ok);
+            numeric.update(RangeNumeric{}, y, R);
+            REQUIRE(numeric.last_status() == UpdateStatus::ok);
         }
 
         // Range-only obs can't fix the tangential direction, but the estimate
@@ -331,12 +334,14 @@ TEST_SUITE("Extended Kalman Filter") {
         // leaves P = diag(1/3, 1/2).
         ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}};
 
-        REQUIRE(ekf.update(Component<0>{}, ColVec{2.0}, 1.0));
+        ekf.update(Component<0>{}, ColVec{2.0}, 1.0);
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[0] == doctest::Approx(1.0).epsilon(1e-12));
         CHECK(ekf.state()[1] == doctest::Approx(0.0));
         CHECK(ekf.covariance()(0, 0) == doctest::Approx(0.5).epsilon(1e-12));
 
-        REQUIRE(ekf.update(BothStates{}, ColVec{4.0, 2.0}, Matrix<2, 2>::identity()));
+        ekf.update(BothStates{}, ColVec{4.0, 2.0}, Matrix<2, 2>::identity());
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[0] == doctest::Approx(2.0).epsilon(1e-12));
         CHECK(ekf.state()[1] == doctest::Approx(1.0).epsilon(1e-12));
         CHECK(ekf.covariance()(0, 0) == doctest::Approx(1.0 / 3.0).epsilon(1e-12));
@@ -351,7 +356,8 @@ TEST_SUITE("Extended Kalman Filter") {
         const double p_after_predict = ekf.covariance()(0, 0);
         CHECK(p_after_predict > p0); // prediction adds uncertainty
 
-        REQUIRE(ekf.update(Component<0>{}, ColVec{0.0}, 1e-2));
+        ekf.update(Component<0>{}, ColVec{0.0}, 1e-2);
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         const double p_after_update = ekf.covariance()(0, 0);
         CHECK(p_after_update < p_after_predict); // measurement removes uncertainty
     }
@@ -361,7 +367,8 @@ TEST_SUITE("Extended Kalman Filter") {
         // not positive definite; the update must fail gracefully (false), not crash.
         ExtendedKalmanFilter<Stationary, double> ekf{Stationary{}, 0.1, {.Q = Matrix<2, 2>::zeros()}, ColVec<2>{}, Matrix<2, 2>::zeros()};
         ekf.predict(kNoInput);
-        CHECK_FALSE(ekf.update(Blind{}, ColVec{1.0}, 0.0));
+        ekf.update(Blind{}, ColVec{1.0}, 0.0);
+        CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(ekf.last_status() == UpdateStatus::refused);
         CHECK(ekf.state()[0] == 0.0); // the estimate is unchanged
         ekf.reset(ColVec<2>{}, Matrix<2, 2>::identity());
@@ -383,14 +390,16 @@ TEST_SUITE("Extended Kalman Filter") {
 
             // Scalar update #1: measurement of state[0] sits above its physical
             // bound (1.2 > 1.0). Fuse it, then clamp before the next update.
-            REQUIRE(ekf.update(Component<0>{}, ColVec{1.2}, R));
+            ekf.update(Component<0>{}, ColVec{1.2}, R);
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
             ColVec<2> x = ekf.state();
             x[0] = damp::clamp(x[0], 0.0, 1.0);
             ekf.set_state(x);
 
             // The clamped estimate is what the second scalar update sees.
             CHECK(ekf.state()[0] <= 1.0 + 1e-12);
-            REQUIRE(ekf.update(Component<1>{}, ColVec{0.3}, R));
+            ekf.update(Component<1>{}, ColVec{0.3}, R);
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
         }
 
         CHECK(ekf.state()[0] == doctest::Approx(1.0)); // pinned at the bound
@@ -420,7 +429,8 @@ TEST_SUITE("Extended Kalman Filter") {
             CHECK(ekf.state()[0] == 1.0);
             CHECK(ekf.state()[1] == 2.0);
             CHECK(ekf.covariance()(0, 0) == 1.0);
-            CHECK_FALSE(ekf.update(Component<0>{}, ColVec{0.0}, 1e-2));
+            ekf.update(Component<0>{}, ColVec{0.0}, 1e-2);
+            CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.last_status() == UpdateStatus::refused);
             CHECK(ekf.state()[0] == 1.0);
         }
@@ -445,9 +455,11 @@ TEST_SUITE("Extended Kalman Filter") {
         HoldsFilter    holder{};
         constexpr auto position = [](const ColVec<2, float>& x, const ColVec<1, float>& /*u*/) { return ColVec<1, float>{x[0]}; };
         auto           ekf = kLambdaEKF;
-        REQUIRE(ekf.update(position, ColVec{0.5F}, 1.0F));
+        ekf.update(position, ColVec{0.5F}, 1.0F);
+        REQUIRE(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.state()[0] == doctest::Approx(0.25).epsilon(1e-5));
-        REQUIRE(holder.ekf_.update(PositionF{}, ColVec{0.5F}, 1.0F));
+        holder.ekf_.update(PositionF{}, ColVec{0.5F}, 1.0F);
+        REQUIRE(holder.ekf_.last_status() == UpdateStatus::ok);
         CHECK(holder.ekf_.state()[0] == doctest::Approx(0.25).epsilon(1e-6));
         CHECK(kStructEKF.sample_time() == doctest::Approx(0.1));
     }
@@ -457,7 +469,8 @@ TEST_SUITE("Extended Kalman Filter") {
         static_assert(std::is_same_v<ExtendedKalmanFilter<ConstantVelocity>, ExtendedKalmanFilter<ConstantVelocity, double>>);
         ExtendedKalmanFilter<ConstantVelocityF> ekf{ConstantVelocityF{}, 0.1F, {.Q = Matrix<2, 2, float>::identity() * 1e-2F}};
         ekf.predict({});
-        CHECK(ekf.update(PositionF{}, ColVec{0.5F}, 1e-2F));
+        ekf.update(PositionF{}, ColVec{0.5F}, 1e-2F);
+        CHECK(ekf.last_status() == UpdateStatus::ok);
         CHECK(ekf.sample_time() == doctest::Approx(0.1));
     }
 }

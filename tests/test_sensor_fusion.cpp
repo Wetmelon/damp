@@ -398,7 +398,8 @@ TEST_SUITE("Sensor Fusion Filters") {
         ref.predict([&](double) { return ErrorStateJacobian<double, 6>{F, Matrix<6, 6>::identity()}; }, dt);
         Matrix<3, 6> H = Matrix<3, 6>::zeros();
         H.block<3, 3>(0, 0) = detail::skew_sym(accel);
-        REQUIRE(ref.update_innovation(ColVec<3>{}, H, R_corr));
+        ref.update_innovation(ColVec<3>{}, H, R_corr);
+        REQUIRE(ref.last_status() == UpdateStatus::ok);
 
         for (size_t i = 0; i < 6; ++i) {
             for (size_t j = 0; j < 6; ++j) {

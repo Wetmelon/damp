@@ -70,7 +70,7 @@ design::fn(...)  →  Result { gains, success, .as<U>() }  →  Runtime.tick(...
 ### The trailing pack
 
 - The rest is a trailing pack, recognized by type.
-- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, `InnovationRecord`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
+- The option types are in `design/options.hpp`: `KalmanNoise`, `ObserverPoles`, `ObserverGain`, `InputDelay`, `OutputDelay`, `IntegralAction`, `TrackedOutputs`, `InputLimits`, `InputRateLimits`, `DemandLimit`, `OutputLimits`, `StateLimits`, `DareCost`, `InvariantSet`, `TerminalCost`, `QPIterations`, a disturbance model, `MeasuredDisturbance`, `Handover`, an RLS's `ParameterLimits` and `InitialEstimate`, and others.
 - A call takes at most one option of each kind, in any order, and refuses anything else at compile time.
 - A design lists the kinds it takes once in its header, `using fn_options = option_set<kind::…>;`.
   - Kinds that exclude each other are a group on the list, `one_of<kind::…>`: a call gives one of them at most, and each pair has its own refusal (an `IntegralAction` beside a `TrackedOutputs`, two filter specs).
@@ -227,6 +227,8 @@ No design can check the kind of a number given to it.
 ## Ticks
 
 - Estimators tick with `predict` and `update`, and controllers with `control`.
+- An estimator's `predict` and `update` return nothing, and `last_status()` says what its last update did. Its `step` returns the estimate it holds, by const reference, a scalar by value (a `ClassicalDOB`'s returns its command, as a law's does).
+- Every filter keeps the last innovation its update took, for `innovation()`.
 - `step` is predict, then update, then control: m_k in, u_k out.
 - A SISO law (PID, PR, lead-lag, SMC, ADRC, and the others) has no split: `step(r, y)` is its whole tick, and `SisoController` asks for it.
 - A low-latency ISR runs update, control, write, `back_calculate`, then predict.

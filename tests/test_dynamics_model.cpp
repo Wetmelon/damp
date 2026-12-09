@@ -152,9 +152,12 @@ TEST_SUITE("Dynamics model") {
         // Each tick: measure, update, control on the EKF estimate, predict.
         const auto controller = [&](double t, const ColVec<2>& x_true) -> ColVec<1> {
             const ColVec<1> y{sensor(x_true, u_held)[0] + noise(rng)};
-            REQUIRE(ekf.update(sensor, y, R));
-            REQUIRE(ekf_fd.update(h_fd, y, R));
-            REQUIRE(ukf.update(sensor, y, R));
+            ekf.update(sensor, y, R);
+            REQUIRE(ekf.last_status() == UpdateStatus::ok);
+            ekf_fd.update(h_fd, y, R);
+            REQUIRE(ekf_fd.last_status() == UpdateStatus::ok);
+            ukf.update(sensor, y, R);
+            REQUIRE(ukf.last_status() == UpdateStatus::ok);
             if (t >= 1.0) {
                 for (size_t i = 0; i < 2; ++i) {
                     ekf_sq[i] += (ekf.state()[i] - x_true[i]) * (ekf.state()[i] - x_true[i]);

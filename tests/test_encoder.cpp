@@ -109,7 +109,7 @@ TEST_SUITE("Quadrature encoder & speed") {
         const double           two_pi = 2.0 * std::numbers::pi_v<double>;
         const double           step = 2.0; // rad/sample, under half a turn (π)
         for (int i = 1; i <= 10; ++i) {
-            (void)unwrap.update(std::remainder(static_cast<double>(i) * step, two_pi) / two_pi);
+            unwrap.update(std::remainder(static_cast<double>(i) * step, two_pi) / two_pi);
         }
         CHECK(unwrap.position().value() * two_pi == doctest::Approx(10.0 * step)); // 20 rad, several wraps
     }
@@ -163,7 +163,7 @@ TEST_SUITE("EncoderTracker") {
         for (int k = 0; k < 3000; ++k) {
             true_pos += omega * dt;
             obs.predict(dt);
-            (void)obs.update(SplitReal<double>(true_pos), dt);
+            obs.update(SplitReal<double>(true_pos), dt);
         }
         CHECK(obs.omega() == doctest::Approx(omega).epsilon(0.05));
         CHECK(obs.position().value() == doctest::Approx(true_pos).epsilon(0.02));
@@ -177,7 +177,7 @@ TEST_SUITE("EncoderTracker") {
             true_pos += 2.0 * dt; // 2 turns/s
             const auto reading = SplitReal<double>(true_pos);
             obs.predict(dt);
-            (void)obs.update(reading, dt);
+            obs.update(reading, dt);
             mismatches += (obs.position() == reading) ? 0 : 1;
         }
         CHECK(mismatches == 0);
@@ -186,7 +186,7 @@ TEST_SUITE("EncoderTracker") {
 
     TEST_CASE("extrapolates the last reading by ω between readings") {
         auto obs = tracker_at(2000.0, 1e-4, ColVec{0.0, 10.0});
-        (void)obs.update(SplitReal<double>(0.25), 1e-4);
+        obs.update(SplitReal<double>(0.25), 1e-4);
         const double w = obs.omega();
         for (int k = 0; k < 4; ++k) { // a 40 kHz current loop between 10 kHz readings
             obs.predict(2.5e-5);
@@ -206,7 +206,7 @@ TEST_SUITE("EncoderTracker") {
             const double counts = std::floor(speed * k * dt * cpr + 0.3); // quantized reading
             const double turns = counts / cpr;
             obs.predict(dt);
-            (void)obs.update(SplitReal<double>(counts), dt);
+            obs.update(SplitReal<double>(counts), dt);
             if (k > 5000) { // settled
                 worst_diff = std::max(worst_diff, std::abs(((turns - prev) / dt) - speed));
                 worst_obs = std::max(worst_obs, std::abs((obs.omega() / cpr) - speed));
@@ -235,7 +235,7 @@ TEST_SUITE("EncoderTracker") {
             const auto   reading = SplitReal<double>(std::floor(truth)); // quadrature: count n is [n, n + 1)
             for (auto* obs : {&raw, &interp}) {
                 obs->predict(dt);
-                (void)obs->update(reading, dt);
+                obs->update(reading, dt);
             }
             const double p = interp.position().value();
             if (k > 10000) { // settled (≈ 10/ω_bw)
@@ -266,7 +266,7 @@ TEST_SUITE("EncoderTracker") {
         for (int k = 0; k < 60000; ++k) {
             const auto c = static_cast<std::int64_t>(std::floor(rps * (k * dt) * static_cast<double>(cpr)));
             obs.predict(static_cast<float>(dt));
-            (void)obs.update(SplitReal<float>{c, 0.0F}, static_cast<float>(dt));
+            obs.update(SplitReal<float>{c, 0.0F}, static_cast<float>(dt));
             if (k < 10000) {
                 continue; // settle
             }
@@ -357,15 +357,18 @@ TEST_SUITE("EncoderTracker") {
         CHECK_FALSE(obs.set_gains({.bandwidth = -1.0}));
         CHECK(obs.gains().bandwidth == 500.0);
 
-        REQUIRE(obs.update(SplitReal<double>(0.1), 1e-4));
+        obs.update(SplitReal<double>(0.1), 1e-4);
+        REQUIRE(obs.last_status() == UpdateStatus::ok);
         CHECK(obs.last_status() == UpdateStatus::ok);
         const double w = obs.omega();
-        CHECK_FALSE(obs.update(SplitReal<double>(0.2), 0.0)); // no time since the last reading
+        obs.update(SplitReal<double>(0.2), 0.0); // no time since the last reading
+        CHECK(obs.last_status() == UpdateStatus::refused);
         CHECK(obs.last_status() == UpdateStatus::refused);
         CHECK(obs.omega() == w);
 
         EncoderTracker<double> none{};
         CHECK_FALSE(none.valid());
-        CHECK_FALSE(none.update(SplitReal<double>(0.1), 1e-4));
+        none.update(SplitReal<double>(0.1), 1e-4);
+        CHECK(none.last_status() == UpdateStatus::refused);
     }
 }

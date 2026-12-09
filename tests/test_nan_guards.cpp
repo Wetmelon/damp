@@ -515,7 +515,8 @@ TEST_SUITE("NaN guards") {
             KalmanFilter recursive{filtered.sys, {.Q = filtered.Q, .R = filtered.R}, ColVec<2, T>{T{1}, T{2}}};
             CHECK_FALSE(recursive.valid());
             recursive.predict(ColVec<1, T>{T{1}});
-            CHECK_FALSE(recursive.update(ColVec<1, T>{T{0}}));
+            recursive.update(ColVec<1, T>{T{0}});
+            CHECK(recursive.last_status() == UpdateStatus::refused);
             CHECK(recursive.state()[0] == T{1});
             CHECK(recursive.state()[1] == T{2});
         }
@@ -620,10 +621,12 @@ TEST_SUITE("NaN guards") {
 
     TEST_CASE_TEMPLATE("RLS skips a reading whose regressor is NaN and keeps its estimate", T, float, double) {
         RLS<1, T> rls(design::rls<1>(design::RlsGains<T>{}, static_cast<T>(0.01)));
-        REQUIRE(rls.update(ColVec<1, T>{T{1}}, T{2}));
+        rls.update(ColVec<1, T>{T{1}}, T{2});
+        REQUIRE(rls.last_status() == UpdateStatus::ok);
         const T theta = rls.state().theta[0];
         const T p = rls.state().covariance(0, 0);
-        CHECK_FALSE(rls.update(ColVec<1, T>{runtime_nan<T>()}, T{2}));
+        rls.update(ColVec<1, T>{runtime_nan<T>()}, T{2});
+        CHECK(rls.last_status() == UpdateStatus::refused);
         CHECK(bits_of(rls.state().theta[0]) == bits_of(theta));
         CHECK(bits_of(rls.state().covariance(0, 0)) == bits_of(p));
     }
@@ -654,7 +657,8 @@ TEST_SUITE("NaN guards") {
         UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
         ukf.predict({});
         CHECK(ukf.valid());
-        CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
+        ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1));
+        CHECK(ukf.last_status() == UpdateStatus::ok);
         CHECK(damp::isfinite(ukf.state()[0]));
         CHECK(damp::isfinite(ukf.state()[1]));
     }
@@ -985,7 +989,8 @@ TEST_SUITE("NaN guards") {
             UnscentedKalmanFilter<Still> ukf{Still{}, static_cast<T>(0.01), {.Q = Matrix<2, 2, T>::identity()}, ColVec<2, T>{T{1}, T{2}}, Matrix<2, 2, T>::identity(), p};
             ukf.predict({});
             CHECK(ukf.valid());
-            CHECK(ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1)));
+            ukf.update(First{}, ColVec<1, T>{static_cast<T>(1.5)}, static_cast<T>(0.1));
+            CHECK(ukf.last_status() == UpdateStatus::ok);
             CHECK(damp::isfinite(ukf.state()[0]));
             CHECK(damp::isfinite(ukf.covariance()(0, 0)));
         }

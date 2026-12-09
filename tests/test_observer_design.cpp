@@ -636,7 +636,8 @@ TEST_SUITE("design::observer: an encoder read at a fraction of the tick rate") {
         for (int k = 0; k < 6000; ++k) {
             if (k == next) {
                 grown = std::max(grown, filter.covariance()(0, 0));
-                REQUIRE(filter.update(ColVec<1>{x[0]}));
+                filter.update(ColVec<1>{x[0]});
+                REQUIRE(filter.last_status() == UpdateStatus::ok);
                 next = k + 3 + ((k * 7) % 11); // 3 to 13 ticks apart
             }
             if (k >= 3000) {

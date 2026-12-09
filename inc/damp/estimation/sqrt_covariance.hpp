@@ -47,8 +47,8 @@
 namespace damp {
 
 /**
- * @brief What a recursive filter's last measurement update did, its last_status(): taken, or
- *        refused with the estimate and the covariance unchanged.
+ * @brief What an estimator's last update did, its last_status(): taken, or
+ *        refused with the estimate (and a filter's covariance) unchanged.
  */
 enum class UpdateStatus : uint8_t {
     ok,      ///< The reading was taken (or no update has run since the filter was built or reset)

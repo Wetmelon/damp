@@ -43,8 +43,8 @@ TEST_CASE("Kalman predict/update 1D") {
     kf.predict(u);
 
     ColVec y = {1.2};
-    bool   ok = kf.update(y);
-    CHECK(ok);
+    kf.update(y);
+    CHECK(kf.last_status() == UpdateStatus::ok);
     CHECK(kf.state()[0] == doctest::Approx(0.978).epsilon(1e-3));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(0.204).epsilon(1e-3));
 }
@@ -458,7 +458,8 @@ TEST_CASE("Kalman set_state clamps the estimate to a physical bound") {
     KalmanFilter kf{sys, {.Q = 0.1, .R = 0.25}};
 
     kf.predict({});
-    REQUIRE(kf.update(ColVec{-5.0})); // measurement drives estimate negative
+    kf.update(ColVec{-5.0}); // measurement drives estimate negative
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
     REQUIRE(kf.state()[0] < 0.0);
 
     if (kf.state()[0] < 0.0) {
@@ -495,7 +496,8 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     KalmanFilter kf{sys, {.Q = Matrix<2, 2, double>::identity() * 0.01, .R = 0.1}};
 
     kf.predict(ColVec{0.0});
-    REQUIRE(kf.update(ColVec{1.0}));
+    kf.update(ColVec{1.0});
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
     const auto& P = kf.covariance();
     CHECK(P(0, 1) == doctest::Approx(P(1, 0)).epsilon(1e-14));
     CHECK(P(0, 0) > 0.0);
@@ -505,11 +507,13 @@ TEST_CASE("Kalman Joseph update keeps P symmetric; singular S fails closed") {
     KalmanFilter kf_sing{sys, {.Q = Matrix<2, 2, double>::zeros(), .R = 0.0}, {}, Matrix<2, 2, double>::zeros()};
     kf_sing.predict(ColVec{0.0});
     CHECK(kf_sing.last_status() == UpdateStatus::ok); // no update yet
-    CHECK_FALSE(kf_sing.update(ColVec{1.0}));
+    kf_sing.update(ColVec{1.0});
+    CHECK(kf_sing.last_status() == UpdateStatus::refused);
     CHECK(kf_sing.last_status() == UpdateStatus::refused);
     static_cast<void>(kf_sing.step(ColVec{1.0}, ColVec{0.0})); // step drops the bool: the status keeps it
     CHECK(kf_sing.last_status() == UpdateStatus::refused);
-    CHECK(kf.update(ColVec{0.5}));
+    kf.update(ColVec{0.5});
+    CHECK(kf.last_status() == UpdateStatus::ok);
     CHECK(kf.last_status() == UpdateStatus::ok);
     kf_sing.reset();
     CHECK(kf_sing.last_status() == UpdateStatus::ok);
@@ -532,7 +536,8 @@ TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) a
 
     // A 2-axis reading of the full state, y = I x + v, R = diag(1, 3): S = diag(2, 4),
     // K = diag(1/2, 1/4), x̂ = K (2, 4) = (1, 1), P = (I − K)² + K² R = diag(1/2, 3/4).
-    REQUIRE(kf.update(ColVec{2.0, 4.0}, Matrix<2, 2, double>::identity(), Matrix<2, 2, double>::diagonal({1.0, 3.0})));
+    kf.update(ColVec{2.0, 4.0}, Matrix<2, 2, double>::identity(), Matrix<2, 2, double>::diagonal({1.0, 3.0}));
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
     CHECK(kf.state()[0] == doctest::Approx(1.0).epsilon(1e-14));
     CHECK(kf.state()[1] == doctest::Approx(1.0).epsilon(1e-14));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(0.5).epsilon(1e-14));
@@ -540,7 +545,8 @@ TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) a
     CHECK(kf.covariance()(0, 1) == doctest::Approx(0.0));
 
     // The model's own reading y = 1.5: S = 1/2 + 1, K = (1/3, 0), x̂₀ = 1 + (1.5 − 1)/3 = 7/6, P₀₀ = 1/3.
-    REQUIRE(kf.update(ColVec{1.5}));
+    kf.update(ColVec{1.5});
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
     CHECK(kf.state()[0] == doctest::Approx(7.0 / 6.0).epsilon(1e-14));
     CHECK(kf.state()[1] == doctest::Approx(1.0).epsilon(1e-14));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(1.0 / 3.0).epsilon(1e-14));
@@ -549,14 +555,16 @@ TEST_CASE("KalmanFilter fuses a second sensor of another size: update(y, C, R) a
     // held input, y = x₁ + 0.5 u, R = 3/4: ŷ = 3 + 1 = 4, y = 4.5, S = 3/4 + 3/4, K = (0, 1/2),
     // x̂₁ = 3 + 0.5·0.5 = 3.25, P₁₁ = 3/4 − (3/4)·(1/2) = 3/8.
     kf.predict(ColVec{2.0});
-    REQUIRE(kf.update(ColVec{4.5}, Matrix{{0.0, 1.0}}, Matrix<1, 1, double>{0.5}, 0.75));
+    kf.update(ColVec{4.5}, Matrix{{0.0, 1.0}}, Matrix<1, 1, double>{0.5}, 0.75);
+    REQUIRE(kf.last_status() == UpdateStatus::ok);
     CHECK(kf.state()[0] == doctest::Approx(7.0 / 6.0).epsilon(1e-14));
     CHECK(kf.state()[1] == doctest::Approx(3.25).epsilon(1e-14));
     CHECK(kf.covariance()(0, 0) == doctest::Approx(1.0 / 3.0).epsilon(1e-14));
     CHECK(kf.covariance()(1, 1) == doctest::Approx(0.375).epsilon(1e-14));
 
     // A reading whose S = P + R is not positive definite is refused; the estimate and P stay.
-    CHECK_FALSE(kf.update(ColVec{0.0, 0.0}, Matrix<2, 2, double>::identity(), Matrix<2, 2, double>::identity() * -1.0));
+    kf.update(ColVec{0.0, 0.0}, Matrix<2, 2, double>::identity(), Matrix<2, 2, double>::identity() * -1.0);
+    CHECK(kf.last_status() == UpdateStatus::refused);
     CHECK(kf.state()[1] == doctest::Approx(3.25).epsilon(1e-14));
     CHECK(kf.covariance()(1, 1) == doctest::Approx(0.375).epsilon(1e-14));
 }
@@ -961,8 +969,10 @@ TEST_CASE("KalmanFilter(model, noise) reads a plant with no G or H as the design
         const ColVec<1> y{std::sin(0.05 * k)};
         from_bare.predict(ColVec<1>{0.0});
         from_full.predict(ColVec<1>{0.0});
-        REQUIRE(from_bare.update(y));
-        REQUIRE(from_full.update(y));
+        from_bare.update(y);
+        REQUIRE(from_bare.last_status() == UpdateStatus::ok);
+        from_full.update(y);
+        REQUIRE(from_full.last_status() == UpdateStatus::ok);
     }
     from_bare.predict(ColVec<1>{0.0});
     from_full.predict(ColVec<1>{0.0});
@@ -1005,7 +1015,7 @@ ColVec<2> filtered_regulator_run() {
     const Matrix<1, 4, T>           K = lqr.K.template as<T>();
     ColVec<4>                       z{0.3, 0.0, 0.0, 0.0};
     for (int k = 0; k < 400; ++k) {
-        (void)kf.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
+        kf.update(ColVec<1, T>{static_cast<T>(ColVec<1>(model.C * z)(0))});
         const ColVec<1, T> u = ColVec<1, T>{static_cast<T>(0.3 * std::sin(0.05 * k))} - ColVec<1, T>(K * kf.state());
         kf.predict(u);
         z = ColVec<4>((model.A * z) + (model.B * ColVec<1>{static_cast<double>(u(0))}));

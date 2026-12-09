@@ -189,7 +189,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
         const double           theta = -1.2;
         for (int i = 0; i < 5000; ++i) {
             tracker.predict(1e-4);
-            (void)tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), 1e-4);
+            tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), 1e-4);
         }
         CHECK(tracker.position().value() * two_pi == doctest::Approx(theta).epsilon(1e-3));
         CHECK(std::abs(tracker.omega()) < 0.1);
@@ -204,7 +204,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
         for (int i = 0; i < 8000; ++i) { // 0.8 s to settle the loop
             theta += w * dt;
             tracker.predict(dt);
-            (void)tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), dt);
+            tracker.update(unwrap.update(decode_sincos(std::sin(theta), std::cos(theta)).frac), dt);
         }
         CHECK(tracker.omega() * two_pi == doctest::Approx(w).epsilon(0.02));
         CHECK(tracker.position().value() == doctest::Approx(theta / two_pi).epsilon(0.02));
@@ -223,7 +223,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
             const auto   s = decode_sincos(std::sin(phase), std::cos(phase));
             const auto   q = static_cast<std::int64_t>(std::floor(4.0 * p));
             tracker.predict(dt);
-            (void)tracker.update(combine_quadrature(q, s.frac), dt);
+            tracker.update(combine_quadrature(q, s.frac), dt);
         }
         CHECK(tracker.omega() == doctest::Approx(periods_per_s).epsilon(1e-3));
         CHECK(std::abs(tracker.position() - SplitReal<double>(p)) < 1e-3);
@@ -236,7 +236,7 @@ TEST_SUITE("EncoderTracker on decoded sin/cos") {
         // Step 1e-4 turns and hold: the tracker must see the step, not round it away.
         for (int i = 0; i < 20000; ++i) {
             tracker.predict(1e-4F);
-            (void)tracker.update(start + 1e-4F, 1e-4F);
+            tracker.update(start + 1e-4F, 1e-4F);
         }
         CHECK((tracker.position() - start) == doctest::Approx(1e-4F).epsilon(1e-2));
     }

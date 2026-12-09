@@ -14,7 +14,7 @@
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick: tracker.predict(Ts); on a reading: (void)tracker.update(counts, dt);
+ * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
  * @endcode
  */
 
@@ -138,7 +138,7 @@ using encoder_tracker_options = option_set<kind::InitialEstimate, kind::Interpol
  * constexpr double kTs = 1e-4;
  * constexpr auto kTracker = design::encoder_tracker({.bandwidth = 1000.0}, kTs);
  * static constinit EncoderTracker tracker{kTracker.as<float>()}; // EncoderTracker<float>; a failed design does not compile
- * // each tick: tracker.predict(Ts); on a reading: (void)tracker.update(counts, dt);
+ * // each tick: tracker.predict(Ts); on a reading: tracker.update(counts, dt);
  * @endcode
  *
  * @param spec The loop EncoderTrackerSpec{.bandwidth}: its bandwidth ω_bw, finite and > 0 [rad/s]
@@ -287,12 +287,14 @@ public:
     /**
      * @brief Take an absolute reading [counts]; @p dt [s] since the previous reading. The residual
      *        and the correction read one stored estimate (detail::correct_estimate).
-     * @return false, nothing changed, on a failed design, a reading that is not finite or a dt that is
-     *         not finite and positive
+     *
+     * Refused (last_status()), nothing changed, on a failed design, a reading that is not finite
+     * or a dt that is not finite and positive.
      */
-    [[nodiscard]] constexpr bool update(const SplitReal<T>& pos_meas, T dt) {
+    constexpr void update(const SplitReal<T>& pos_meas, T dt) {
         if (!valid_ || !damp::isfinite(pos_meas.frac) || !damp::finite_positive(dt)) {
-            return record(false);
+            record(false);
+            return;
         }
         detail::correct_estimate(est_, [this, pos_meas, dt](SplitReal<T>& est) {
             const T delta = pos_meas - est;
@@ -301,7 +303,7 @@ public:
         });
         meas_ = pos_meas;
         since_ = T{0};
-        return record(true);
+        record(true);
     }
 
     /** @return [counts] the last reading extrapolated by ω since it was taken, or the loop's estimate when interpolating */
@@ -331,15 +333,12 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return Ts_; }
     /** @brief False when it was built from a failed design (or default-constructed). */
     [[nodiscard]] constexpr bool valid() const { return valid_; }
-    /** @brief What the last update did: taken, or refused (update returned false). */
+    /** @brief What the last update did: taken, or refused (nothing changed). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
 
 private:
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     design::EncoderTrackerSpec<T> gains_{};                       ///< ω_bw
     T                             kp_{};                          ///< velocity-loop proportional gain = 2·bandwidth

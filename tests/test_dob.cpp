@@ -72,7 +72,8 @@ TEST_SUITE("Disturbance Observer") {
         const T d = T{3};
         T       worst = T{0};
         for (int k = 1; k <= 200; ++k) {
-            REQUIRE(dob.update(dob.state().disturbance_hat, d)); // ŷ = d̂ on a model whose output is the disturbance
+            dob.update(dob.state().disturbance_hat, d); // ŷ = d̂ on a model whose output is the disturbance
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
             const T expected = static_cast<T>(-3.0 * std::expm1(-50.0 * 1e-3 * k));
             worst = std::max(worst, std::abs(dob.state().disturbance_hat - expected));
         }
@@ -84,7 +85,8 @@ TEST_SUITE("Disturbance Observer") {
         const auto  res = design::dob({.bandwidth = 20.0, .leak_time = 0.05}, 1e-3);
         DOB<double> dob{res};
         for (int k = 0; k < 2000; ++k) {
-            REQUIRE(dob.update(0.0, 1.0));
+            dob.update(0.0, 1.0);
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.state().disturbance_hat == doctest::Approx(res.steady_state_gain).epsilon(1e-6));
     }
@@ -92,7 +94,8 @@ TEST_SUITE("Disturbance Observer") {
     TEST_CASE("compensate subtracts the disturbance estimate from the command") {
         DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3)};
         for (int k = 0; k < 200; ++k) {
-            REQUIRE(dob.update(dob.state().disturbance_hat, 2.0));
+            dob.update(dob.state().disturbance_hat, 2.0);
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.compensate(10.0) == doctest::Approx(8.0).epsilon(1e-6));
     }
@@ -101,17 +104,20 @@ TEST_SUITE("Disturbance Observer") {
         DOB<double> dob{design::dob({.bandwidth = 200.0}, 1e-3, design::InnovationDeadband{.threshold = 0.1})};
         CHECK(dob.deadband() == 0.1);
         for (int k = 0; k < 50; ++k) {
-            REQUIRE(dob.update(0.0, 0.05));
+            dob.update(0.0, 0.05);
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.state().disturbance_hat == 0.0);
-        REQUIRE(dob.update(0.0, 1.0));
+        dob.update(0.0, 1.0);
+        REQUIRE(dob.last_status() == UpdateStatus::ok);
         CHECK(dob.state().disturbance_hat > 0.0);
     }
 
     TEST_CASE_TEMPLATE("DisturbanceLimits clamp the estimate, and set_limits moves the box", T, float, double) {
         DOB<T> dob{design::dob<T>({.bandwidth = T{200}}, static_cast<T>(1e-3), design::DisturbanceLimits<1, T>{.lower = {T{-1}}, .upper = {T{1}}})};
         for (int k = 0; k < 200; ++k) {
-            REQUIRE(dob.update(T{0}, T{100}));
+            dob.update(T{0}, T{100});
+            REQUIRE(dob.last_status() == UpdateStatus::ok);
         }
         CHECK(dob.state().disturbance_hat == T{1});
         CHECK(dob.limits().disturbance.upper(0) == T{1});
@@ -128,7 +134,8 @@ TEST_SUITE("Disturbance Observer") {
 
     TEST_CASE("gains() and set_gains() retune the bandwidth at the design's Ts, all or none") {
         DOB<double> dob{design::dob({.bandwidth = 50.0, .leak_time = 2.0}, 1e-3)};
-        REQUIRE(dob.update(0.0, 1.0));
+        dob.update(0.0, 1.0);
+        REQUIRE(dob.last_status() == UpdateStatus::ok);
         const double held = dob.state().disturbance_hat;
         CHECK(dob.gains().bandwidth == 50.0);
         REQUIRE(dob.set_gains({.bandwidth = 100.0, .leak_time = 2.0}));
@@ -141,7 +148,8 @@ TEST_SUITE("Disturbance Observer") {
 
     TEST_CASE("reset clears state; a failed design stays inert") {
         DOB<double> dob{design::dob({.bandwidth = 500.0}, 1e-3)};
-        REQUIRE(dob.update(0.0, 5.0));
+        dob.update(0.0, 5.0);
+        REQUIRE(dob.last_status() == UpdateStatus::ok);
         REQUIRE(dob.state().disturbance_hat != 0.0);
         dob.reset();
         CHECK(dob.state().disturbance_hat == 0.0);
@@ -149,10 +157,12 @@ TEST_SUITE("Disturbance Observer") {
 
         DOB<double> bad{design::dob({.bandwidth = -1.0}, 1e-3)};
         CHECK_FALSE(bad.valid());
-        CHECK_FALSE(bad.update(0.0, 1.0));
+        bad.update(0.0, 1.0);
+        CHECK(bad.last_status() == UpdateStatus::refused);
         CHECK(bad.last_status() == UpdateStatus::refused);
         bad.reset();
-        CHECK_FALSE(bad.update(0.0, 1.0));
+        bad.update(0.0, 1.0);
+        CHECK(bad.last_status() == UpdateStatus::refused);
     }
 
     TEST_CASE("as<float>() converts the design result, an unbounded leak time staying unbounded") {

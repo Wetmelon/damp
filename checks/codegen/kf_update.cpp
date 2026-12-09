@@ -8,6 +8,7 @@
 
 #include "balancer.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
+#include "damp/estimation/sqrt_covariance.hpp" // UpdateStatus
 
 namespace {
 
@@ -17,5 +18,6 @@ constexpr auto kKalman = damp::design::kalman(codegen::kBalancer, codegen::kTs, 
 
 extern "C" bool tick__kf_update(const float* y) {
     static constinit damp::Law<kKalman, float>::Recursive filter;
-    return filter.update(codegen::read4(y));
+    filter.update(codegen::read4(y));
+    return filter.last_status() == damp::UpdateStatus::ok;
 }

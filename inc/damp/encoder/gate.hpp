@@ -155,7 +155,7 @@ public:
     constexpr EncoderVerdict update(EncoderTracker<T>& tracker, const SplitReal<T>& reading, T dt, bool valid = true) {
         const EncoderVerdict v = check(reading, tracker.omega(), dt, valid);
         if (v == EncoderVerdict::Accepted) {
-            static_cast<void>(tracker.update(reading, interval_)); // refused only on a reading or interval that is not finite, which the gate does not accept
+            tracker.update(reading, interval_); // refused only on a reading or interval that is not finite, which the gate does not accept
         } else if (v == EncoderVerdict::Resync) {
             tracker.reset(reading, tracker.omega());
         }

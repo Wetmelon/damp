@@ -145,7 +145,7 @@ struct UnscentedParams {
  * the filter is constant-evaluated), and also once a predict's sigma points come back from f not
  * finite (or its downdate fails): the estimate and the factor are then left as they were. At run
  * time an invalid filter changes nothing: predict leaves the estimate and the factor where they
- * are and every update returns false. reset(x0, P0) with a P₀ that factors makes it valid again,
+ * are and every update is refused (last_status()). reset(x0, P0) with a P₀ that factors makes it valid again,
  * unless Ts or the density is what failed. An update whose h is not finite at a sigma point, or
  * whose reading is not finite, is refused and the filter runs on.
  *
@@ -162,7 +162,7 @@ struct UnscentedParams {
  * };
  * constexpr auto sin_theta = [](const ColVec<2, float>& x, const ColVec<1, float>&) { return ColVec{damp::sin(x[0])}; };
  * static constinit UnscentedKalmanFilter ukf{pendulum, kTs, {.Q = Qc}, x0, P0};
- * (void)ukf.update(sin_theta, y_meas, 1e-4F);
+ * ukf.update(sin_theta, y_meas, 1e-4F);
  * ukf.predict(u);
  * @endcode
  *
@@ -284,21 +284,24 @@ struct UnscentedKalmanFilter {
      * @param h Measurement y = h(x, u) (Measurement), a struct or a lambda
      * @param y Reading (NY rows)
      * @param R Covariance of the reading's noise, positive semidefinite: a zero-variance row is a perfect measurement
-     * @return false if the filter is not valid(), R is not positive semidefinite, h is not finite
-     *         at a sigma point, Pyy is singular or the reading is not finite: the estimate and the
-     *         covariance are unchanged
+     *
+     * Refused (last_status()), the estimate and the covariance unchanged, if the filter is not
+     * valid(), R is not positive semidefinite, h is not finite at a sigma point, Pyy is singular or
+     * the reading is not finite.
      */
     template<typename H, size_t NY>
         requires Measurement<H, NX, NU, NY, T>
-    [[nodiscard]] constexpr bool update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
+    constexpr void update(const H& h, const ColVec<NY, T>& y, const damp::type_identity_t<Matrix<NY, NY, T>>& R) {
         if (!valid()) {
-            return record(false);
+            record(false);
+            return;
         }
         const auto noise = detail::reading_noise_factor(R);
         if (!noise.valid) {
-            return record(false); // R is not a covariance
+            record(false); // R is not a covariance
+            return;
         }
-        return record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
+        record(detail::correct_estimate(x_, [this, &h, y, &noise](ColVec<NX, T>& xhat) {
             Images<NY> images{detail::unfilled};
             if (!spread([this, &h](const ColVec<NX, T>& x) { return h(x, u_); }, xhat, S_, images)) {
                 return false; // h is not finite at a sigma point
@@ -321,7 +324,7 @@ struct UnscentedKalmanFilter {
 
     /** @brief The state estimate x̂. */
     [[nodiscard]] constexpr const ColVec<NX, T>& state() const { return x_; }
-    /** @brief What the last measurement update did: taken, or refused (update returned false). */
+    /** @brief What the last measurement update did: taken, or refused (the estimate and the covariance unchanged). */
     [[nodiscard]] constexpr UpdateStatus last_status() const { return last_status_; }
     /**
      * @brief True when the filter runs: a Ts finite and positive and a density that factors, with a
@@ -387,11 +390,8 @@ private:
         S_ = Matrix<NX, NX, T>(S); // a temporary: a copy into a constinit member is not a constant expression
     }
 
-    /** @brief Keep an update's outcome for last_status(), and pass it on. */
-    constexpr bool record(bool taken) {
-        last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused;
-        return taken;
-    }
+    /** @brief Keep an update's outcome for last_status(). */
+    constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
     /**
      * @brief The images of the 2n+1 sigma points about @p xhat with factor @p S through @p image,
