@@ -127,6 +127,13 @@ struct LqMatrices {
             return Matrix<0, 1, T>{};
         }
     }(); ///< The target's offset about the operating point (target_offset): what makes it absolute
+    static constexpr auto kTargetReference = [] {
+        if constexpr (requires { design.target.reference(0); }) {
+            return Matrix<decltype(kTargetR)::cols(), 1, T>(design.target.reference);
+        } else {
+            return Matrix<0, 1, T>{};
+        }
+    }(); ///< r at the operating point, where the target anchors a filter (SteadyStateTargetResult::reference; empty otherwise)
     static constexpr auto kDemand = design.limits.demand;                        ///< The limit on what the outer terms ask of a state (off without one)
     static constexpr auto kDemandGains = demand_gains<Design::NXL>(kK, kDemand); ///< What the demand limit takes of K, per input: k_s and 1/k_s (0 where off, or where an input does not act)
     static constexpr auto kDemandBox = [] {
@@ -190,7 +197,7 @@ struct LqMatrices {
         } else {
             return Matrix<0, 1, T>{};
         }
-    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose anchor is absolute)
+    }(); ///< The reference at the point (point_reference): what a law takes off r, the integrators' on the measured state or a target's (none with a disturbance model, whose target holds it for its anchor: kTargetReference)
 };
 
 /**
@@ -269,8 +276,13 @@ struct ConstantGains : LqMatrices<Res, T> {
     using TargetD = ConstantMasked<Matrices::kTargetD>; ///< The target per unit d̂
     template<size_t, size_t, typename>
     using TargetR = ConstantMasked<Matrices::kTargetR>; ///< The target per unit r
+    /** @brief The target's stores about the point, which SteadyStateTarget reads by name: its offset and, where it anchors a filter, r at the point, constants of the type, an entry at 0 no code. */
+    struct TargetPoint {
+        using Offset = ConstantMasked<Matrices::kTargetOffset>;       ///< The target's offset about the point
+        using Reference = ConstantMasked<Matrices::kTargetReference>; ///< The target's r at the point
+    };
     template<size_t, typename>
-    using TargetOffset = ConstantMasked<Matrices::kTargetOffset>; ///< The target's offset about the point: constants of the type, an entry at 0 no code
+    using TargetOffset = TargetPoint; ///< The target's offset about the point and its r there: constants of the type
     template<size_t, typename>
     using Demand = ConstDemand<Matrices::kDemand, Matrices::kDemandBox>; ///< The limit on what the outer terms ask of a state
     template<size_t, typename>

@@ -36,6 +36,7 @@
 #include "damp/design/options.hpp"
 #include "damp/design/plant_model.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/matrix/block.hpp"
 #include "damp/matrix/matrix.hpp"
 #include "damp/matrix/solve.hpp"
@@ -102,7 +103,9 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
  * About an operating point (a law's design on a linearization, or with an OperatingPoint option)
  * the maps are the deviation model's and r is in y's units: @c offset is the point on the target's
  * model less target_r times the held outputs' y_op, so [x_t; u_t] = target_d·d + target_r·r +
- * offset is absolute, and at r = y_op and d = 0 it is the point itself.
+ * offset is absolute, and at r = y_op and d = 0 it is the point itself. A target that anchors a
+ * filter (ND > 0) also holds @c reference, the held outputs' y_op: the anchor is the target's move
+ * from the point, target_d·d + target_r·(r − reference), with no point in the sum.
  *
  * @tparam NX States of the filter's model before the disturbance (the plant, then the delay states of an InputDelay and an OutputDelay)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
@@ -115,12 +118,15 @@ struct [[nodiscard]] SteadyStateTargetResult {
     template<typename U>
     using as_t = SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>;
     using Offset = detail::maybe<OP, ColVec<NX + NU, T>, detail::OffSlot::target_offset>;
+    static constexpr bool kReference = OP && NZ > 0 && ND > 0; ///< The target holds r at the point: about one, with a reference and a disturbance to anchor a filter under
+    using Reference = detail::maybe<kReference, ColVec<NZ, T>, detail::OffSlot::target_reference>;
 
-    Matrix<NX + NU, ND, T>       target_d{};                          ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
-    Matrix<NX + NU, NZ, T>       target_r{};                          ///< The steady state and input [x_t; u_t], per unit reference r: one column per controlled output
-    bool                         success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
-    DesignStatus                 status{DesignStatus::not_converged}; ///< ok, or why the target is refused
-    [[no_unique_address]] Offset offset{};                            ///< The steady state and input [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
+    Matrix<NX + NU, ND, T>          target_d{};                          ///< The steady state and input [x_t; u_t], per unit estimated disturbance d̂, then per unit measured disturbance d: one column each
+    Matrix<NX + NU, NZ, T>          target_r{};                          ///< The steady state and input [x_t; u_t], per unit reference r: one column per controlled output
+    bool                            success{false};                      ///< Whether the design succeeded: status == DesignStatus::ok
+    DesignStatus                    status{DesignStatus::not_converged}; ///< ok, or why the target is refused
+    [[no_unique_address]] Offset    offset{};                            ///< The steady state and input [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
+    [[no_unique_address]] Reference reference{};                         ///< r at the operating point, the held outputs' y_op, where the target anchors a filter (OP, ND > 0): what anchor() takes off r
 
     /** @brief True when the design succeeded (success). */
     [[nodiscard]] constexpr explicit operator bool() const { return success; }
@@ -131,6 +137,9 @@ struct [[nodiscard]] SteadyStateTargetResult {
         SteadyStateTargetResult<NX, NU, ND, NZ, U, OP> out{target_d.template as<U>(), target_r.template as<U>(), success, status};
         if constexpr (OP) {
             out.offset = offset.template as<U>();
+        }
+        if constexpr (kReference) {
+            out.reference = reference.template as<U>();
         }
         return out;
     }
@@ -417,7 +426,8 @@ template<size_t NY, typename T, typename Spec>
 
 /**
  * @brief The target @p res about the operating point @p point: the same maps, carrying the offset
- *        that makes it absolute (target_offset), r in y's units through @p map, the outputs it holds.
+ *        that makes it absolute (target_offset), r in y's units through @p map, the outputs it
+ *        holds, and with a disturbance r at the point, @p map·y_op, for its anchor.
  *        steady_state_target's and design::state_feedback's, on the target's model with
  *        @p NID input delay states per input.
  */
@@ -429,6 +439,9 @@ template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, si
 ) {
     SteadyStateTargetResult<NXE, NU, ND, NZ, T, true> out{res.target_d, res.target_r, res.success, res.status};
     out.offset = target_offset<NID>(res.target_r, map, point);
+    if constexpr (NZ > 0 && ND > 0) {
+        out.reference = ColVec<NZ, T>(map * point.y);
+    }
     return out;
 }
 
@@ -718,6 +731,33 @@ template<PlantModel P, typename... Opts>
 
 } // namespace design
 
+namespace detail {
+
+/**
+ * @brief The stores of a target's offset and of its r at the operating point, from the target's
+ *        store parameter @p S: the two @p S names (S::Offset and S::Reference, a `constexpr`
+ *        design's constants of the type), else @p S itself for the offset and a column member
+ *        for r
+ */
+template<typename S, size_t NZ, typename T>
+struct TargetPointStores {
+    using Offset = S;                ///< The offset's store
+    using Reference = ColVec<NZ, T>; ///< The store of r at the point
+};
+
+/** @brief A store parameter that names both stores. */
+template<typename S, size_t NZ, typename T>
+    requires requires {
+        typename S::Offset;
+        typename S::Reference;
+    }
+struct TargetPointStores<S, NZ, T> {
+    using Offset = typename S::Offset;       ///< The offset's store
+    using Reference = typename S::Reference; ///< The store of r at the point
+};
+
+} // namespace detail
+
 /** @brief A state and the input at it: a steady state (SteadyStateTarget), or a point of a reference trajectory (OutputInverse). */
 template<size_t NX, size_t NU, typename T>
 struct TargetPoint {
@@ -733,25 +773,39 @@ struct TargetPoint {
  * disturbance model): equilibrium() for a law on the absolute state, anchor() for one on the
  * estimator's deviation (ND > 0).
  *
- * About an operating point (OP: a law's design on a linearization or with an OperatingPoint
+ * About an operating point (OP: a law's design on a linearization, or with an OperatingPoint
  * option) the target is absolute: r is in y's units and equilibrium()
- * returns the state and input themselves, the offset added (SteadyStateTargetResult::offset), so
- * anchor() hands an estimator about the same point an absolute anchor, as its other readings are.
+ * returns the state and input themselves, the offset added (SteadyStateTargetResult::offset).
+ *
+ * anchor() does not form that absolute target. The filter about the same point stores its anchor
+ * less the point, so the anchor is the target's move from the point,
+ * target_d·d̂ + target_r·(r − r_op), which anchor() forms with r − r_op first (reference_at) and
+ * hands over as it is (FixedGainObserver::anchor_from_point). target_r·r + offset would round
+ * that move at x_op's resolution, 2.4e-4 in float at x_op = 4096, and a law's gain multiplies the
+ * filter's deviation from the anchor. r_op is @c reference, held where the target anchors a
+ * filter.
  *
  * @tparam NX States of the filter's model before the disturbance; ND Disturbance states;
  *            NZ Controlled outputs (0: a regulator's target, TargetR then any empty type)
  * @tparam OP Whether the target is about an operating point (offset; false: none)
- * @tparam OffsetStore The offset's store: a column member, or a `constexpr` design's constants of the type, its zeros no code
+ * @tparam OffsetStore The offset's store: a column member, r at the point then a column member too; or a type that names
+ *                     both stores, `Offset` and `Reference`, a `constexpr` design's constants of the type, their zeros no code
+ *                     (detail::TargetPointStores)
  */
 template<
     size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>, bool OP = false,
     typename OffsetStore = ColVec<NX + NU, T>>
 struct SteadyStateTarget {
-    using Offset = detail::maybe<OP, OffsetStore, detail::OffSlot::target_offset>;
+    using OffsetColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
+    using ReferenceColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of r at the point
+    using Offset = detail::maybe<OP, OffsetColumn, detail::OffSlot::target_offset>;
+    static constexpr bool kReference = OP && NZ > 0 && ND > 0; ///< The target holds r at the point: about one, with a reference and a disturbance to anchor a filter under
+    using Reference = detail::maybe<kReference, ReferenceColumn, detail::OffSlot::target_reference>;
 
-    [[no_unique_address]] TargetD target_d{}; ///< [x_t; u_t] per unit d̂
-    [[no_unique_address]] TargetR target_r{}; ///< [x_t; u_t] per unit r
-    [[no_unique_address]] Offset  offset{};   ///< [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
+    [[no_unique_address]] TargetD   target_d{};  ///< [x_t; u_t] per unit d̂
+    [[no_unique_address]] TargetR   target_r{};  ///< [x_t; u_t] per unit r
+    [[no_unique_address]] Offset    offset{};    ///< [x_t; u_t] at r = 0 and d = 0 about an operating point (OP): the point less target_r·y_op, so the target is absolute
+    [[no_unique_address]] Reference reference{}; ///< r at the operating point, the held outputs' y_op, where the target anchors a filter (OP, ND > 0): what anchor() takes off r
 
     constexpr SteadyStateTarget() = default;
 
@@ -765,7 +819,10 @@ struct SteadyStateTarget {
     constexpr SteadyStateTarget(const design::SteadyStateTargetResult<NX, NU, ND, NZ, U, OP>& result) // NOLINT
         : target_d(TargetD(result.target_d.template as<T>())), target_r(TargetR(result.target_r.template as<T>())) {
         if constexpr (OP) {
-            offset = OffsetStore(result.offset.template as<T>());
+            offset = OffsetColumn(result.offset.template as<T>());
+        }
+        if constexpr (kReference) {
+            reference = ReferenceColumn(result.reference.template as<T>());
         }
         if (!result.success && damp::is_constant_evaluated()) {
             detail::refuse_failed_design(result.status); // constant-evaluated (constinit / constexpr): a failed design does not compile
@@ -793,13 +850,29 @@ struct SteadyStateTarget {
     [[nodiscard]] constexpr TargetPoint<NX, NU, T> shift(const ColVec<NZ, T>& r, const ColVec<ND, T>& d = ColVec<ND, T>{}) const { return split(moved(r, d)); }
 
     /**
+     * @brief @p r less its value at the operating point, the difference formed before the maps
+     *        multiply it (detail::formed): the reference anchor() runs the target's move on. @p r
+     *        itself (no copy) where the target holds no reference.
+     */
+    [[nodiscard]] constexpr decltype(auto) reference_at(const ColVec<NZ, T>& r) const {
+        if constexpr (kReference) {
+            return detail::formed(detail::minus_column(r, reference));
+        } else {
+            return (r);
+        }
+    }
+
+    /**
      * @brief Move @p estimator's anchor to the target for @p r about the reference point
      *        (@p x_ref, @p u_ref) under its d̂: x_a = x_t + x*, u_a = u_t + u*.
      *
-     * About an operating point the anchor is absolute, as equilibrium() is, and the estimator is
-     * one about the same point (FixedGainObserver::anchor takes it so); x* and u* are a difference
-     * from the target, no point in them. A target and an estimator of which one runs about a point
-     * and the other not do not compile.
+     * @p r is in y's units, absolute about an operating point, and the estimator is one about the
+     * same point; x* and u* are a difference from the target, no point in them. About a point the
+     * anchor is the target's move from it with r − r_op (anchor_shift), handed over as it is: the
+     * estimator's anchor, and the deviation a law's gain multiplies, are those of the same target
+     * and filter on deviations by hand. anchor_state() and anchor_input() report
+     * the anchor absolute. A target and an estimator of which one runs about a point and the other
+     * not do not compile.
      */
     template<typename Estimator>
         requires(ND > 0)
@@ -810,8 +883,12 @@ struct SteadyStateTarget {
         const ColVec<NU, T>& u_ref = ColVec<NU, T>{}
     ) const {
         static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
-        const auto p = equilibrium(r, estimator.disturbance_estimate());
-        estimator.anchor(ColVec<NX, T>(p.x + x_ref), ColVec<NU, T>(p.u + u_ref), x_ref, u_ref);
+        if constexpr (OP) {
+            static_cast<void>(anchor_shift(estimator, reference_at(r), x_ref, u_ref));
+        } else {
+            const auto p = equilibrium(r, estimator.disturbance_estimate());
+            estimator.anchor(ColVec<NX, T>(p.x + x_ref), ColVec<NU, T>(p.u + u_ref), x_ref, u_ref);
+        }
     }
 
     /**
@@ -824,10 +901,53 @@ struct SteadyStateTarget {
         requires(NM > 0 && NM < ND)
     constexpr void anchor(Estimator& estimator, const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
         static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
-        const auto               d_hat = estimator.disturbance_estimate();
-        const auto               p = equilibrium(r, detail::stacked(d_hat, d));
-        const ColVec<NU + NM, T> u_a = detail::stacked(ColVec<NU, T>(p.u + u_ref), d);
-        estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, detail::stacked(u_ref, ColVec<NM, T>{}));
+        if constexpr (OP) {
+            static_cast<void>(anchor_shift(estimator, reference_at(r), x_ref, u_ref, d));
+        } else {
+            const auto               d_hat = estimator.disturbance_estimate();
+            const auto               p = equilibrium(r, detail::stacked(d_hat, d));
+            const ColVec<NU + NM, T> u_a = detail::stacked(ColVec<NU, T>(p.u + u_ref), d);
+            estimator.anchor(ColVec<NX, T>(p.x + x_ref), u_a, x_ref, detail::stacked(u_ref, ColVec<NM, T>{}));
+        }
+    }
+
+    /**
+     * @brief Move @p estimator's anchor to the target's move from the operating point with
+     *        @p r_move, a reference less its value at the point, about (@p x_ref, @p u_ref) under
+     *        its d̂: anchor()'s work about a point, for a law that holds r at the point itself
+     *        (an MPC, whose QP reads r − r_op too).
+     *
+     * x_a − x_op = x_t + x* and u_a − u_op = u_t + u*, with (x_t, u_t) = shift(r_move, d̂): no
+     * point in the sum, and the estimator takes it as it is (anchor_from_point). Without a point
+     * @p r_move is r and this is anchor().
+     *
+     * @return The anchor as a move from the point, x_ref and u_ref added: what a law about the
+     *         point is posed about
+     */
+    template<typename Estimator>
+        requires(ND > 0)
+    constexpr TargetPoint<NX, NU, T> anchor_shift(
+        Estimator&           estimator,
+        const ColVec<NZ, T>& r_move,
+        const ColVec<NX, T>& x_ref = ColVec<NX, T>{},
+        const ColVec<NU, T>& u_ref = ColVec<NU, T>{}
+    ) const {
+        TargetPoint<NX, NU, T> p = shift(r_move, estimator.disturbance_estimate());
+        p.x += x_ref;
+        p.u += u_ref;
+        estimator.anchor_from_point(p.x, p.u, x_ref, u_ref);
+        return p;
+    }
+
+    /** @brief anchor_shift(estimator, r_move, x_ref, u_ref) under the measured disturbance @p d too, as anchor()'s form with d: the estimator's anchor input is [u_a − u_op; d]. */
+    template<typename Estimator, size_t NM>
+        requires(NM > 0 && NM < ND)
+    constexpr TargetPoint<NX, NU, T> anchor_shift(Estimator& estimator, const ColVec<NZ, T>& r_move, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
+        TargetPoint<NX, NU, T> p = shift(r_move, detail::stacked(estimator.disturbance_estimate(), d));
+        p.x += x_ref;
+        p.u += u_ref;
+        estimator.anchor_from_point(p.x, detail::stacked(p.u, d), x_ref, detail::stacked(u_ref, ColVec<NM, T>{}));
+        return p;
     }
 
 private:

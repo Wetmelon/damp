@@ -320,9 +320,13 @@ public:
      *
      * The deviation shifts by the anchor's change, exactly, and the disturbance deviation returns
      * to zero. The reference point's motion A x* + B u* − x* is carried into the next predict.
-     * About an operating point @p x_t and @p u_t are absolute, as SteadyStateTarget::equilibrium
-     * gives them about the same point, and the observer holds them less the point; @p x_ref and
-     * @p u_ref are a difference from the target, no point in them.
+     * About an operating point @p x_t and @p u_t are absolute, and the observer holds them less the
+     * point; @p x_ref and @p u_ref are a difference from the target, no point in them.
+     *
+     * A state and an input given absolute carry the point's rounding: in float at x_op = 4096 the
+     * anchor is held to 2.4e-4, and a law's gain multiplies the deviation from it. A target about
+     * the same point hands its move from the point over as it is (SteadyStateTarget::anchor,
+     * through anchor_from_point), which rounds nothing.
      */
     constexpr void anchor(
         const ColVec<NXE, T>& x_t,
@@ -339,6 +343,29 @@ public:
             move_anchor(x_t); // the deviation by the anchor's change, in one pass
             anchor_.u = u_t;
         }
+        anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
+    }
+
+    /**
+     * @brief anchor() with the anchor given as its move from the operating point, (@p x_move,
+     *        @p u_move) = (x_t − x_op, u_t − u_op): what a steady-state target about the same point
+     *        gives (SteadyStateTarget::shift), held as it is. Without a point it is anchor().
+     *
+     * The observer stores its anchor less the point, so a target's move from the point is the
+     * anchor itself, to the last bit: x_op is never added to it and taken off again. A target hands
+     * it over here (SteadyStateTarget::anchor), and anchor_state() and anchor_input() still report
+     * the anchor absolute.
+     */
+    constexpr void anchor_from_point(
+        const ColVec<NXE, T>& x_move,
+        const ColVec<NU, T>&  u_move,
+        const ColVec<NXE, T>& x_ref = ColVec<NXE, T>{},
+        const ColVec<NU, T>&  u_ref = ColVec<NU, T>{}
+    )
+        requires(ND > 0)
+    {
+        move_anchor(x_move); // the deviation by the anchor's change, in one pass
+        anchor_.u = u_move;
         anchor_.drift = ColVec<NXE, T>((detail::leading_times<NXE, NXE>(sys_.A, x_ref) + detail::leading_times<NXE, NU>(sys_.B, u_ref)) - x_ref);
     }
 

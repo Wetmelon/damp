@@ -325,7 +325,7 @@ struct StateFeedbackCore {
     using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
     using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
     using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
-    using TargetOffsetStore = Store::template TargetOffset<NXE + NU, T>; ///< The target's offset about an operating point
+    using TargetOffsetStore = Store::template TargetOffset<NXE + NU, T>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
     using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, !Store::constant>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
@@ -347,7 +347,7 @@ struct StateFeedbackCore {
     static constexpr bool kPointState = kPoint && !kEstimated;                           ///< It holds x_op itself: a measured state (a filter holds its own)
     static constexpr bool kPointReference = kPoint && NR > 0 && !(NI > 0 && kEstimated); ///< r reads an offset at the point: a target's (its offset), or integrators on the measured state
     static constexpr bool kPointIntegral = kPointReference && NI > 0;                    ///< The integrators on the measured state take r's value at the point off r (point_reference)
-    static constexpr bool kPointShift = kPointReference && ND == 0;                      ///< r comes to the law less its value at the point: those integrators, or a target with no disturbance model (an anchor is absolute)
+    static constexpr bool kPointShift = kPointReference && ND == 0;                      ///< r comes to the law less its value at the point: those integrators, or a target with no disturbance model (with one the target takes it off r itself, for its anchor: SteadyStateTarget::reference)
     using LawPointOf = LawPoint<
         detail::maybe<kPointState, typename Store::template PointX<NX, T>, detail::OffSlot::law_point_x>, typename Store::template PointU<NU, T>,
         detail::maybe<kPointShift, typename Store::template PointR<NR, T>, detail::OffSlot::law_point_r>,
@@ -929,7 +929,7 @@ private:
         refresh_demand_box(); // the limit stays absolute: its box less the new point
     }
 
-    /** @brief The target's offset at the point @p p (target_offset): its maps kept, the target absolute about @p p. */
+    /** @brief The target's offset at the point @p p (target_offset), and r there where the target anchors a filter: its maps kept, the target absolute about @p p. */
     constexpr void move_target(const design::OperatingPoint<NX, NU, NYP, T>& p)
         requires(kTarget && kPoint && !Store::constant)
     {
@@ -937,6 +937,9 @@ private:
             target.offset = detail::target_offset<NID>(detail::dense_of(target.target_r), Matrix<NZ, NYP, T>(point_.map), p); // NZ > 0: r is the target's, its map held
         } else {
             target.offset = detail::target_offset<NID>(Matrix<NXE + NU, 0, T>{}, Matrix<0, NYP, T>{}, p); // a regulator's target, or an LQI's: the point itself
+        }
+        if constexpr (Target::kReference) {
+            target.reference = ColVec<NZ, T>(Matrix<NZ, NYP, T>(point_.map) * p.y); // r at the new point, which the anchor takes off r
         }
     }
 
@@ -1309,7 +1312,7 @@ private:
         }
         if constexpr (ND > 0) {
             static_cast<void>(x);
-            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]: absolute about a point
+            target.anchor(estimator, r, detail::on_filter_model<NXE>(detail::on_law_model<NID>(x_ref, u_ref)), u_ref, d); // under [d̂; d]: about a point, the target's move from it
             return command<false>(estimator.anchor_input(), estimator.at_command());                                      // u = u_a − K·(the deviation the command meets), read in place
         } else {
             const auto          p = target.shift(target_reference(reference_at(r)), d); // each delay state at u_t: the input's reference; the target's move from the point (no r: under d alone)
@@ -1680,8 +1683,12 @@ private:
 
     /**
      * @brief The estimator anchored on the target for @p r about (x*, u*), then u = u_a − K·(the
-     *        deviation the command meets), read in the estimator: its anchor is absolute about a
-     *        point, as the target is, so u_a is the command itself.
+     *        deviation the command meets), read in the estimator
+     *
+     * About a point the anchor is the target's move from it with r − r_op, which the estimator
+     * holds as it is (SteadyStateTarget::anchor): K multiplies the deviation from the target
+     * itself, not from a target rounded at x_op's resolution. u_a is read absolute, u_op added, so
+     * it is the command at the target.
      */
     [[nodiscard]] constexpr ColVec<NU, T> anchored_law(const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref)
         requires(ND > 0)

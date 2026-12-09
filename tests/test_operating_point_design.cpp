@@ -105,6 +105,16 @@ constexpr auto                   kLqgiFarHand = design::state_feedback(kCart, kT
 constexpr auto                   kKfFar = design::kalman(kCart, kTs, kNoise, kFar);
 static_assert(kLqgFar.success && kLqgFarHand.success && kLqgRegFar.success && kLqgRegFarHand.success && kLqgDistFar.success && kLqgDistFarHand.success && kLqgiFar.success && kLqgiFarHand.success && kKfFar.success);
 
+// The cart read through a gear, y = 0.3·x, at the far point: y_op is off the float grid, and the target for a
+// reference on y's grid is off x's, where kCart's (x_t = r) falls on it. A disturbance model's anchor is that target.
+constexpr StateSpace             kGeared{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{0.3, 0.0}}};
+constexpr design::OperatingPoint kFarGeared{.x = {4096.0, 0.0}, .u = {2.0}, .y = {0.3 * 4096.0}};
+constexpr auto                   kLqgDistGeared = design::state_feedback(kGeared, kTs, kWeights, kNoise, kLoad, kFarGeared);
+constexpr auto                   kLqgDistGearedHand = design::state_feedback(kGeared, kTs, kWeights, kNoise, kLoad);
+constexpr auto                   kLqgPushGeared = design::state_feedback(kGeared, kTs, kWeights, kNoise, kLoad, kPush, kFarGeared);
+constexpr auto                   kLqgPushGearedHand = design::state_feedback(kGeared, kTs, kWeights, kNoise, kLoad, kPush);
+static_assert(kLqgDistGeared.success && kLqgDistGearedHand.success && kLqgPushGeared.success && kLqgPushGearedHand.success);
+
 // A speed asked of the cart: the point at v_op = 0.3, and what the position asks of the speed held to 0.1 … 0.5, in the speed's own units.
 constexpr design::OperatingPoint kMoving{.x = {0.5, 0.3}, .u = {2.0}, .y = {0.7}};
 constexpr design::OperatingPoint kSlower{.x = {0.5, 0.1}, .u = {2.0}, .y = {0.7}};
@@ -235,12 +245,12 @@ inline float handed_over(float v) {
  * it gives fast-math the δy back for free, and shows a precision no firmware gets.
  */
 template<typename Law, typename Hand, typename Tick, typename HandTick>
-void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick) {
-    const float      y_op = static_cast<float>(kFar.y(0));
-    const float      u_op = static_cast<float>(kFar.u(0));
+void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick, const design::OperatingPoint<2, 1, 1, double>& point = kFar, float gear = 1.0f) {
+    const float      y_op = static_cast<float>(point.y(0));
+    const float      u_op = static_cast<float>(point.u(0));
     ColVec<2, float> dx{-0.3f, 0.0f};
     for (int k = 0; k < 300; ++k) {
-        const float y = handed_over((kModel.C.as<float>() * dx)(0) + y_op); // the reading, as the sensor rounds it
+        const float y = handed_over((gear * dx(0)) + y_op); // the reading y = gear·x, as the sensor rounds it
         const float u = tick(law, y, k);
         const float u_hand = hand_tick(hand, handed_over(y - y_op), k) + u_op;
         CHECK(within_ulps(u, u_hand, 64.0f, u_op)); // 1e5 ulps off where the estimate went to absolute units and back, or fast-math regrouped y − y_op with C·x̂
@@ -910,6 +920,72 @@ TEST_SUITE("Operating point designs") {
             law, hand, [](auto& l, float y, int k) { return l.step(ColVec{handed_over(4096.0f + (0.25f * static_cast<float>(k % 3))), 0.25f}, ColVec{2.125f}, ColVec{y}); },
             [](auto& l, float dy, int k) { return l.step(ColVec{handed_over(0.25f * static_cast<float>(k % 3)), 0.25f}, ColVec{0.125f}, ColVec{dy}); }
         );
+    }
+
+    TEST_CASE("A disturbance model's anchor at a point far from 0 is the target's move from the point: a target off the state's float grid, each spelling in float") {
+        // y = 0.3·x: the target for r is x_t = r/0.3. Formed absolute, target_r·r + offset, it rounds at x_op's resolution, 2.4e-4,
+        // and K multiplies the filter's deviation from it: 4000 ulps of u_op off on these weights, at any optimization level.
+        const float y_op = static_cast<float>(kFarGeared.y(0));
+        const float r = handed_over(y_op + 0.075f);
+        const float r_hand = handed_over(r - y_op);
+        const auto  held = [&](auto& l, float y, int) { return l.step(r, ColVec{y}); };
+        const auto  held_hand = [&](auto& l, float dy, int) { return l.step(r_hand, ColVec{dy}); };
+        // A planned trajectory beside r is a difference from the target: the same for both laws
+        const auto fed = [&](auto& l, float y, int k) { return l.step(r, ColVec{0.01f * static_cast<float>(k % 3), 0.02f}, 0.125f, ColVec{y}); };
+        const auto fed_hand = [&](auto& l, float dy, int k) { return l.step(r_hand, ColVec{0.01f * static_cast<float>(k % 3), 0.02f}, 0.125f, ColVec{dy}); };
+        const auto pushed = [&](auto& l, float y, int k) { return l.step(r, ColVec{handed_over(0.1f * static_cast<float>((k / 50) % 2))}, ColVec{y}); };
+        const auto pushed_hand = [&](auto& l, float dy, int k) { return l.step(r_hand, ColVec{handed_over(0.1f * static_cast<float>((k / 50) % 2))}, ColVec{dy}); };
+        {
+            Law<kLqgDistGeared, float>     law;
+            Law<kLqgDistGearedHand, float> hand;
+            check_far(law, hand, held, held_hand, kFarGeared, 0.3f);
+        }
+        {
+            Law<kLqgDistGeared, float>::Tunable     law;
+            Law<kLqgDistGearedHand, float>::Tunable hand;
+            check_far(law, hand, held, held_hand, kFarGeared, 0.3f);
+        }
+        {
+            Law<kLqgDistGeared, float>::Dense     law{kLqgDistGeared.as<float>()};
+            Law<kLqgDistGearedHand, float>::Dense hand{kLqgDistGearedHand.as<float>()};
+            check_far(law, hand, held, held_hand, kFarGeared, 0.3f);
+        }
+        {
+            Law<kLqgDistGeared, float>     law;
+            Law<kLqgDistGearedHand, float> hand;
+            check_far(law, hand, fed, fed_hand, kFarGeared, 0.3f);
+        }
+        {
+            Law<kLqgPushGeared, float>     law;
+            Law<kLqgPushGearedHand, float> hand;
+            check_far(law, hand, pushed, pushed_hand, kFarGeared, 0.3f);
+        }
+        {
+            Law<kLqgPushGeared, float>::Dense     law{kLqgPushGeared.as<float>()};
+            Law<kLqgPushGearedHand, float>::Dense hand{kLqgPushGearedHand.as<float>()};
+            check_far(law, hand, pushed, pushed_hand, kFarGeared, 0.3f);
+        }
+
+        // The same law composed by hand from the design's filter and target: anchor(estimator, r) takes r absolute,
+        // and u = u_a − K·(the stored deviation) is the hand composition's on deviations, its u_a plus u_op.
+        FixedGainObserver       about{kLqgDistGeared.observer.as<float>()};
+        FixedGainObserver       plain{kLqgDistGearedHand.observer.as<float>()};
+        const SteadyStateTarget tg_about{kLqgDistGeared.target.as<float>()};
+        const SteadyStateTarget tg_plain{kLqgDistGearedHand.target.as<float>()};
+        const auto              K = kLqgDistGeared.K.as<float>();
+        float                   u_about = static_cast<float>(kFarGeared.u(0)); // the input applied before the first tick: the point's
+        float                   u_plain = 0.0f;
+        const auto              composed = [&K](const auto& target, float& u_prev, float reference) {
+            return [&K, &target, &u_prev, reference](auto& filter, float y, int) {
+                filter.predict(ColVec{u_prev});
+                filter.update(ColVec{y});
+                target.anchor(filter, ColVec{reference});
+                u_prev = filter.anchor_input()(0) - (K * detail::leading<2>(filter.at_command()))(0);
+                return u_prev;
+            };
+        };
+        check_far(about, plain, composed(tg_about, u_about, r), composed(tg_plain, u_plain, r_hand), kFarGeared, 0.3f);
+        CHECK(within_ulps(about.anchor_state()(0), plain.anchor_state()(0) + static_cast<float>(kFarGeared.x(0)), 2.0f)); // read out absolute: the point added, at x_op's resolution
     }
 
     TEST_CASE("A filter alone stays a deviation at a point far from 0, under fast-math too: the observer and the recursive Kalman filter in float, on each store") {

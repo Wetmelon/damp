@@ -3105,9 +3105,8 @@ struct NoMeasuredState {};
  *   state_estimate() less the point.
  * - The target is its move from the point, target_d·d + target_r·(r − r_op)
  *   (SteadyStateTarget::shift), never target_r·r + offset less the point.
- * - With a disturbance model the filter takes its anchor absolute and holds it rounded at the
- *   point's size; the QP is posed about the target itself, and the rounding rides in the filter's
- *   reference-point motion (anchor_about_point).
+ * - With a disturbance model the filter's anchor is that move from the point too, handed over as
+ *   it is (SteadyStateTarget::anchor_shift), and the QP is posed about it.
  * So the law about a point is the law on deviations by hand to the rounding of its command.
  *
  * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v).
@@ -3806,19 +3805,17 @@ private:
      *        @p ahead is the reference the QP reads.
      *
      * The QP is posed about the target's move from the point (anchor_about_point), in deviations
-     * from the point: the state is the filter's deviation from its own anchor plus that anchor
-     * about the point, and the deviation from the target adds the anchor less the target. The
-     * filter holds its anchor rounded at x_op's resolution, and the QP's target is not rounded
-     * with it.
+     * from the point: the filter's deviation from its anchor is the deviation from the target, and
+     * the anchor added to it the state. The filter holds that move as it is, so neither is rounded
+     * at x_op's resolution.
      */
     template<typename Ref>
     constexpr ColVec<NU, T> point_anchored_impl(const Ref& ahead, const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
         requires(NDE > 0 && OP)
     {
-        const auto            a = anchor_about_point(r0, x_ref, u_ref, d);
+        const auto            t = anchor_about_point(r0, x_ref, u_ref, d);
         const auto            x_dev = detail::leading<NXM>(estimator.at_command());
-        const auto            x_a = detail::leading<NXM>(a.held);
-        const auto            x_t = detail::leading<NXM>(a.target.x);
+        const auto            x_t = detail::leading<NXM>(t.x);
         ColVec<NDE + ND, T>   dq{};
         const ColVec<NDE, T>& d_a = estimator.anchor_disturbance();
         for (size_t j = 0; j < NDE; ++j) {
@@ -3827,58 +3824,27 @@ private:
         for (size_t j = 0; j < ND; ++j) {
             dq(NDE + j) = d(j);
         }
-        return control_impl(ahead, ColVec<NXM, T>(x_dev + x_a), dq, ColVec<NDE + ND, T>{}, x_t, a.target.u, ColVec<NXM, T>(x_dev + ColVec<NXM, T>(x_a - x_t)));
+        return control_impl(ahead, ColVec<NXM, T>(x_dev + x_t), dq, ColVec<NDE + ND, T>{}, x_t, t.u, x_dev);
     }
-
-    /** @brief A filter's anchor about an operating point: the target the QP is posed about, and the anchor as the filter holds it. */
-    struct PointAnchor {
-        TargetPoint<NXE, NU, T> target{}; ///< The target about the point, x_ref and u_ref added
-        ColVec<NXE, T>          held{};   ///< The filter's anchor about the point: the target rounded at x_op's resolution
-    };
 
     /**
      * @brief About an operating point, the filter's anchor moved to the target for @p r0 (r less
      *        its value at the point) about (@p x_ref, @p u_ref) under [d̂; @p d]
+     *        (SteadyStateTarget::anchor_shift): the target's move from the point,
+     *        target_d·[d̂; d] + target_r·(r − r_op), with no x_op in the sum, which the filter holds
+     *        as it is.
      *
-     * The target is its move from the point, target_d·[d̂; d] + target_r·(r − r_op)
-     * (SteadyStateTarget::shift): no x_op in the sum, which would round the move at x_op's
-     * resolution. The filter takes its anchor absolute and holds it less its own point, so it
-     * holds the target rounded at x_op's resolution: x_a = (x_t + x_op) − x_op, each step formed
-     * (detail::formed), as the filter forms it from the value handed over. That anchor is not a
-     * steady state of the model, by the rounding e = x_a − x_t (and u_a − u_t). The filter carries
-     * a reference point's motion A x* + B u* − x* into its next predict, so e rides with x_ref and
-     * u_ref: its deviation then moves as the model's does about the anchor it holds, and its
-     * estimate is the one a filter anchored on the target itself would keep.
-     *
-     * @return The target about the point, and the anchor the filter holds
+     * @return The target about the point, x_ref and u_ref added: what the QP is posed about
      */
-    [[nodiscard]] constexpr PointAnchor anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
+    [[nodiscard]] constexpr TargetPoint<NXE, NU, T> anchor_about_point(const ColVec<NREF, T>& r0, const ColVec<NXE, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<ND, T>& d)
         requires(NDE > 0 && OP)
     {
-        const auto  op = estimator.operating_point(); // on the filter's model: x_op, and [u_op; 0] with a measured d
-        PointAnchor a{};
         if constexpr (ND > 0) {
-            a.target = target_.shift(r0, detail::stacked(estimator.disturbance_estimate(), d));
+            return target_.anchor_shift(estimator, r0, x_ref, u_ref, d);
         } else {
-            a.target = target_.shift(r0, estimator.disturbance_estimate());
+            static_cast<void>(d);
+            return target_.anchor_shift(estimator, r0, x_ref, u_ref);
         }
-        a.target.x += x_ref;
-        a.target.u += u_ref;
-        ColVec<NU + ND, T> u_t{};
-        ColVec<NU + ND, T> u_plan{};
-        for (size_t j = 0; j < NU; ++j) {
-            u_t(j) = a.target.u(j);
-            u_plan(j) = u_ref(j);
-        }
-        for (size_t j = 0; j < ND; ++j) {
-            u_t(NU + j) = d(j); // the filter's anchor input is [u_a; d]
-        }
-        const ColVec<NXE, T>     x_abs = detail::formed(ColVec<NXE, T>(a.target.x + op.x));
-        const ColVec<NU + ND, T> u_abs = detail::formed(ColVec<NU + ND, T>(u_t + op.u));
-        a.held = detail::formed(ColVec<NXE, T>(x_abs - op.x));
-        const ColVec<NU + ND, T> u_held = detail::formed(ColVec<NU + ND, T>(u_abs - op.u));
-        estimator.anchor(x_abs, u_abs, ColVec<NXE, T>(x_ref + ColVec<NXE, T>(a.held - a.target.x)), ColVec<NU + ND, T>(u_plan + ColVec<NU + ND, T>(u_held - u_t)));
-        return a;
     }
 
     /** @brief The estimator from its design; nothing on the measured state. */
