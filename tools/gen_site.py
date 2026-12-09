@@ -760,7 +760,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
   <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
-  <div class="theme tips" role="group" aria-label="Hover tips"><button type="button" data-tips="1">Tips</button><button type="button" data-tips="0">No tips</button></div>
+  <button type="button" class="tips" aria-pressed="true">Tooltips</button>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
 </header>
