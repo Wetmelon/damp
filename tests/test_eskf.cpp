@@ -602,6 +602,12 @@ TEST_CASE("ErrorStateKalmanFilter: valid(), last_status(), and an invalid filter
     eskf.update_innovation(ColVec{0.5, 0.0}, H2, Matrix<2, 2>::identity() * -10.0); // S not positive definite
     CHECK(eskf.last_status() == UpdateStatus::refused);
     CHECK(eskf.valid()); // a refused reading leaves the filter running
+    const auto dx = eskf.error_state();
+    const auto P = eskf.covariance();
+    eskf.reset(); // the status forgotten, δx and P kept
+    CHECK(eskf.last_status() == UpdateStatus::ok);
+    CHECK((eskf.error_state() - dx).norm() == 0.0);
+    CHECK((eskf.covariance() - P).norm() == 0.0);
 
     const F default_built{};
     CHECK_FALSE(default_built.valid());

@@ -586,6 +586,9 @@ struct ErrorStateKalmanFilter {
      */
     constexpr void set_error_state(const ColVec<NDX, T>& dx_new) { delta_x = dx_new; }
 
+    /** @brief Forget the last status, as KalmanFilter::reset() does; the error state and its covariance are left in place (the filter keeps no innovation: the caller hands it each update). */
+    constexpr void reset() { last_status_ = UpdateStatus::ok; }
+
     /**
      * @brief Replace the error state and its covariance: a re-initialization, or the result of a
      *        propagation done outside the filter. Q_c stays, and the last status is forgotten.

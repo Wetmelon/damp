@@ -32,14 +32,14 @@ namespace damp::io {
  *
  * The everyday "read one sensor" appliance. The raw value is classified first
  * (a wire fault is a property of the raw V/mA, not the scaled value), then
- * scaled. `update()` returns the engineering value; `status()`/`faulted()`
+ * scaled. `step(raw)` returns the engineering value; `status()`/`faulted()`
  * report the channel health from the same tick.
  *
  * @code
  * io::AnalogInput<float> level{
  *     two_point_cal(0.5f, 0.0f, 4.5f, 100.0f),   // 0.5–4.5 V → 0–100 %
  *     RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}}; // NE43 fault bands
- * float pct = level.update(volts);
+ * float pct = level.step(volts);
  * if (level.faulted()) flag_wire_break();
  * @endcode
  */
@@ -50,8 +50,8 @@ public:
     constexpr AnalogInput(const AffineCal<T>& cal, const RangeMonitor<T>& monitor)
         : cal_(cal), monitor_(monitor) {}
 
-    /** @brief Validate the raw reading, scale it, and store both results. */
-    constexpr T update(T raw) {
+    /** @brief One tick: validate the raw reading, scale it, and store both results. Returns the engineering value, value(). */
+    constexpr T step(T raw) {
         status_ = monitor_(raw);
         value_ = cal_.apply(raw);
         return value_;
@@ -73,7 +73,7 @@ private:
  * @brief Dual-channel analog input with same-slope or opposite-slope cross-check.
  *
  * Each channel is an AnalogInput (range/fault on raw, then affine to engineering
- * units). Each tick both channels update; @ref cross_check_analog votes them with
+ * units). Each tick both channels step; @ref cross_check_analog votes them with
  * @ref AnalogCrossMode. Hydraulic and safety I/O use this for redundant pressure /
  * position / joystick sensors.
  *
@@ -83,7 +83,7 @@ private:
  *     {two_point_cal(0.5f, 0.f, 4.5f, 250.f), RangeMonitor<float>{{.valid = {.lower = 0.5f, .upper = 4.5f}, .fault = {.lower = 0.25f, .upper = 4.75f}}}},
  *     AnalogCrossMode::SameSlope,
  *     5.f}; // 5 bar agreement
- * auto r = rail.update(v_a, v_b);
+ * auto r = rail.step(v_a, v_b);
  * if (r.agree()) set_pressure(r.value);
  * @endcode
  */
@@ -101,10 +101,10 @@ public:
     )
         : a_(channel_a), b_(channel_b), mode_(mode), tol_(tol), span_(span) {}
 
-    /** @brief Update both raw readings; return the cross-check result. */
-    constexpr AnalogCrossResult<T> update(T raw_a, T raw_b) {
-        a_.update(raw_a);
-        b_.update(raw_b);
+    /** @brief One tick of both raw readings; returns the cross-check result, last(). */
+    constexpr AnalogCrossResult<T> step(T raw_a, T raw_b) {
+        static_cast<void>(a_.step(raw_a));
+        static_cast<void>(b_.step(raw_b));
         last_ = cross_check_analog(a_.value(), a_.status(), b_.value(), b_.status(), mode_, tol_, span_);
         return last_;
     }
@@ -126,7 +126,7 @@ private:
  * @brief Operator-axis conditioning chain (joystick / RC stick → command).
  *
  * The teleop counterpart to AnalogInput: instead of validating a sensor, it
- * *shapes an operator input*. Each `update(raw)` runs the standard chain —
+ * *shapes an operator input*. Each `step(raw)` runs the standard chain —
  * affine cal to normalized `[-1, 1]` → center scaled dead zone → exponential
  * response curve → output scale (with optional inversion):
  *
@@ -141,7 +141,7 @@ private:
  *     0.05f,   // 5% center dead zone
  *     0.6f,    // expo
  *     1.0f};   // output scale
- * float cmd = steer.update(adc);
+ * float cmd = steer.step(adc);
  * @endcode
  */
 template<typename T = float>
@@ -151,7 +151,8 @@ public:
     constexpr AxisInput(const AffineCal<T>& cal, T deadzone = T{0}, T expo_k = T{0}, T scale = T{1}, bool invert = false)
         : cal_(cal), deadzone_(deadzone), expo_(expo_k), scale_(scale), invert_(invert) {}
 
-    constexpr T update(T raw) {
+    /** @brief One tick: the raw input through the chain. Returns the command, value(). */
+    constexpr T step(T raw) {
         T x = damp::clamp(cal_.apply(raw), T{-1}, T{1}); // normalize, guard cal overshoot
         x = scaled_deadband(x, deadzone_);
         x = expo(x, expo_);
@@ -198,8 +199,8 @@ public:
     constexpr explicit Button(T debounce_time, T hold_time = T{0})
         : db_(debounce_time), hold_(hold_time) {}
 
-    /** @brief Advance one tick with the raw electrical state and elapsed time. */
-    constexpr void update(bool raw, T dt) {
+    /** @brief One tick with the raw electrical state and the elapsed time. */
+    constexpr void step(bool raw, T dt) {
         const bool s = db_(raw, dt);
         pressed_ = s && !prev_;
         released_ = !s && prev_;

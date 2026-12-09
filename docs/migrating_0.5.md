@@ -140,4 +140,5 @@ The names from before 0.4's runtime contract are gone, with no aliases ([#259](h
 | `gov.A()`, `gov.b()` | `gov.limits().A`, `gov.limits().b` |
 | (new in 0.5) `ParameterDriftMonitor` with no way to retune | `monitor.set_gains({.fast_time, .slow_time, .threshold})`, at the design's Ts, all or none |
 | `delay.get_delay_samples()` (`Delay`) | `delay.delay_samples()` |
+| `level.update(volts)`, `steer.update(adc)`, `rail.update(v_a, v_b)`, `button.update(raw, dt)` (`io::AnalogInput`, `AxisInput`, `RedundantAnalogPair`, `Button`) | `level.step(volts)`, `steer.step(adc)`, `rail.step(v_a, v_b)`, `button.step(raw, dt)` |
 | `solver.get_step_size()`, `solver.get_options()` (the host ODE solvers) | `solver.step_size()`, `solver.options()` |

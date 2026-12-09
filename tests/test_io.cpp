@@ -34,14 +34,14 @@ TEST_SUITE("Tier-2 IO appliances") {
                                   }}}
         };
 
-        CHECK(ai.update(2.5) == doctest::Approx(50.0)); // mid-scale
+        CHECK(ai.step(2.5) == doctest::Approx(50.0)); // mid-scale
         CHECK(ai.valid() == true);
 
-        ai.update(0.1); // below fault floor
+        ai.step(0.1); // below fault floor
         CHECK(ai.faulted() == true);
         CHECK(ai.status() == SignalStatus::FaultLow);
 
-        ai.update(0.3); // saturated low, not a wire fault
+        ai.step(0.3); // saturated low, not a wire fault
         CHECK(ai.faulted() == false);
         CHECK(ai.status() == SignalStatus::UnderRange);
     }
@@ -118,12 +118,12 @@ TEST_SUITE("Tier-2 IO appliances") {
         };
 
         // Both mid-scale → 50%.
-        auto r = pair.update(2.5, 2.5);
+        auto r = pair.step(2.5, 2.5);
         CHECK(r.agree());
         CHECK(r.value == doctest::Approx(50.0));
 
         // Channel B open-wire → A-only degraded.
-        r = pair.update(2.5, 0.1);
+        r = pair.step(2.5, 0.1);
         CHECK(r.status == AnalogCrossStatus::ChannelAOnly);
         CHECK(r.value == doctest::Approx(50.0));
     }
@@ -132,37 +132,37 @@ TEST_SUITE("Tier-2 IO appliances") {
         // Identity cal (already normalized), 10% dead zone, k=1 expo, unit scale.
         io::AxisInput<double> axis{AffineCal<double>{1.0, 0.0}, 0.1, 1.0, 1.0};
 
-        CHECK(axis.update(0.05) == doctest::Approx(0.0));  // inside dead zone
-        CHECK(axis.update(1.0) == doctest::Approx(1.0));   // full deflection -> full output
-        CHECK(axis.update(-1.0) == doctest::Approx(-1.0)); // symmetric
+        CHECK(axis.step(0.05) == doctest::Approx(0.0));  // inside dead zone
+        CHECK(axis.step(1.0) == doctest::Approx(1.0));   // full deflection -> full output
+        CHECK(axis.step(-1.0) == doctest::Approx(-1.0)); // symmetric
 
         // No dead zone / no expo / scaled & inverted: pure -2x.
         io::AxisInput<double> inv{AffineCal<double>{1.0, 0.0}, 0.0, 0.0, 2.0, true};
-        CHECK(inv.update(0.5) == doctest::Approx(-1.0));
+        CHECK(inv.step(0.5) == doctest::Approx(-1.0));
     }
 
     TEST_CASE("Button reports edges, level, and hold") {
         io::Button<double> btn{0.02, 0.5}; // 20 ms debounce, 500 ms hold
         const double       dt = 0.01;
 
-        btn.update(true, dt); // 10 ms, not debounced yet
+        btn.step(true, dt); // 10 ms, not debounced yet
         CHECK(btn.down() == false);
-        btn.update(true, dt); // 20 ms -> commits down
+        btn.step(true, dt); // 20 ms -> commits down
         CHECK(btn.down() == true);
         CHECK(btn.pressed() == true); // rising edge this tick
-        btn.update(true, dt);
+        btn.step(true, dt);
         CHECK(btn.pressed() == false); // edge is one-shot
         CHECK(btn.held() == false);    // not held long enough
 
         // Hold it down past 500 ms total.
         for (int i = 0; i < 60; ++i) {
-            btn.update(true, dt);
+            btn.step(true, dt);
         }
         CHECK(btn.held() == true);
 
         // Release: falling edge, then down() clears after debounce.
-        btn.update(false, dt);
-        btn.update(false, dt);
+        btn.step(false, dt);
+        btn.step(false, dt);
         CHECK(btn.down() == false);
         CHECK(btn.released() == true);
     }

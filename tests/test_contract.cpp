@@ -359,6 +359,7 @@ static_assert(damp::constructible_from<UKF, Cart, float, design::KalmanNoise<2, 
 static_assert(ReportsValidity<ESKF> && ReportsUpdateStatus<ESKF> && ResetsEstimate<ESKF, 6, float> && UpdatesInnovation<ESKF, 6, 3, float>);
 static_assert(damp::constructible_from<ESKF, design::ESKFResult<6, 3, float>>);
 static_assert(!RecursiveEstimator<ESKF, 6, 1, float>); // its shape: predict(F, dt), error_state()
+static_assert(requires(ESKF e) { e.reset(); });         // forgets the last status, as the other filters' reset()
 static_assert(ReportsValidity<Attitude> && ReportsUpdateStatus<Attitude> && damp::constructible_from<Attitude, design::ESKFResult<6, 6, float>>);
 static_assert(ReportsValidity<Navigator> && ReportsUpdateStatus<Navigator> && damp::constructible_from<Navigator, design::ESKFResult<kInsErrorDim, kInsMeasDim, float>>);
 
