@@ -174,8 +174,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return Unset{};
         }
     }();
-    const auto                                 offset_free = option<kind::Disturbance>(NoDisturbance{}, opts...);
-    const auto                                 track = option<kind::TrackedOutputs>(NoDisturbance{}, opts...);
+    const auto                                 offset_free = option<kind::Disturbance>(detail::Absent{}, opts...);
+    const auto                                 track = option<kind::TrackedOutputs>(detail::Absent{}, opts...);
     const auto                                 measured = measured_of<NX, T>(opts...);
     const auto                                 delay = delays_of(opts...);
     const auto                                 handover = option<kind::Handover>(Unset{}, opts...);
@@ -369,9 +369,9 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, IntegralAction{.Q = 80.0}, InputDelay<3>{0.022});
- * constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, KalmanNoise{.Q = Qn, .R = 0.01}, OutputDelay<2>{0.015});
- * constexpr auto kLqgLoad = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, KalmanNoise{.Q = Qn, .R = 0.01}, InputDisturbance{.walk = 0.25});
+ * constexpr auto kLqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0}, design::InputDelay<3>{0.022});
+ * constexpr auto kLqg = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = 0.01}, design::OutputDelay<2>{0.015});
+ * constexpr auto kLqgLoad = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::KalmanNoise{.Q = Qn, .R = 0.01}, design::InputDisturbance{.walk = 0.25});
  * constexpr auto kPlaced = design::state_feedback(discrete_plant, design::Poles{0.9, 0.95});
  * constexpr auto kGiven = design::state_feedback(discrete_plant, design::Gain{.K = Matrix{{12.5, 4.2}}}, design::TrackedOutputs{{0}});
  * static constinit Law<kLqi, float> law;
@@ -448,7 +448,7 @@ template<Domain D, PlantModel P, typename Spec, typename... Opts>
  *   carries them. An InputDisturbance adds to u, so it reaches the plant through the delay states;
  *   a load on the plant itself, which acts at once, is CustomDisturbance{.Bd = sys.B, .Cd = sys.D}.
  * - `OutputDelay`: on the sampled form with a filter (LQG, LQGI), the readings arrive θ
- *   late. The filter is design::observer(plant, Ts, spec, …, OutputDelay<M>{θ})'s, which carries
+ *   late. The filter is design::observer(plant, Ts, spec, …, design::OutputDelay<M>{θ})'s, which carries
  *   the delay states of the readings already taken, so the estimate is the current state. The gain
  *   is the plant's (the input-delayed plant's with an InputDelay too) and reads none of those delay
  *   states, and the target holds each at the steady output. update(y) takes the reading as it
@@ -544,9 +544,9 @@ template<PlantModel P, typename Spec = detail::Unspelled, typename... Opts>
  * @code
  * constexpr double kTs = 0.01;
  * constexpr double kTsFast = 0.001;
- * constexpr auto lqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
- * constexpr auto same = design::state_feedback(plant, kTs, design::Gain{.K = lqi.K}, IntegralAction{.Q = 80.0}, InputDelay<2>{0.015});
- * constexpr auto placed = design::state_feedback(plant, kTs, design::Poles{-8.0, -12.0, -4.0}, IntegralAction{.Q = 80.0});
+ * constexpr auto lqi = design::state_feedback(plant, kTs, design::LQRCost{.Q = Q, .R = R}, design::IntegralAction{.Q = 80.0}, design::InputDelay<2>{0.015});
+ * constexpr auto same = design::state_feedback(plant, kTs, design::Gain{.K = lqi.K}, design::IntegralAction{.Q = 80.0}, design::InputDelay<2>{0.015});
+ * constexpr auto placed = design::state_feedback(plant, kTs, design::Poles{-8.0, -12.0, -4.0}, design::IntegralAction{.Q = 80.0});
  * constexpr auto adrc_like = design::state_feedback(chain, kTsFast, design::Poles{-8.0, -8.0}, design::ObserverPoles{-40.0, -40.0, -40.0}, design::InputDisturbance{});
  * @endcode
  *

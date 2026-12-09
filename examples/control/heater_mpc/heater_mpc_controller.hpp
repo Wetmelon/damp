@@ -42,7 +42,7 @@ inline constexpr double kTs = 5.0;       // [s] control period: the dead time, s
 inline constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};
 /// Where that model sits in degrees C: at the assumed ambient with the heater off. The design takes
 /// it, so the law reads and holds °C and its limits are the cartridge's watts.
-inline constexpr OperatingPoint kAtAmbient{.x = {kAmbient}, .u = {0.0}, .y = {kAmbient}};
+inline constexpr design::OperatingPoint kAtAmbient{.x = {kAmbient}, .u = {0.0}, .y = {kAmbient}};
 
 inline constexpr std::size_t kHorizon = 12; // [periods] 60 s, two time constants
 
@@ -63,7 +63,7 @@ inline constexpr design::InputDisturbance kHeatLoss{.walk = 0.05};
 /// 12 periods ahead, 4 moves, no offset under a heat loss at the heater's input (a disturbance model), the dead time
 /// one delay state the filter carries, about the ambient point: in °C. Designed at compile time; a
 /// failed design does not compile into a Law.
-inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, InputDelay{kDeadTime}, kAtAmbient);
+inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, design::InputDelay{kDeadTime}, kAtAmbient);
 
 /// One control period in degrees C: thermistor reading in, heater power out [W].
 template<typename Mpc>

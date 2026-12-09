@@ -47,6 +47,7 @@ u = law.step(r, y);                                            // the tick
 
 - Everything else is a trailing option.
 - Each option type names its kind, `using option_kind = design::kind::…;`, and the tags are in [design/options.hpp](../inc/damp/design/options.hpp).
+- Every option is in `damp::design`, as the spec and the result are: `design::InputLimits{…}`, `design::InputDelay{θ}`, `design::OperatingPoint{…}` ([architecture.md](architecture.md#how-an-option-is-spelled)).
 - Options are recognized by type, at most one of each kind, in any order.
 - An option of a kind the call does not list does not compile. Its first error names the option given and the designs that take it, and the error's requirement, `option_of_kinds<the option given, kind::…>`, names the kinds the call takes.
 - A kind given twice does not compile either, with its own message.
@@ -86,6 +87,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 - The list is `using <design>_options = option_set<…>;` in the design's header, the one its call checks and its refusal names, and [tests/test_option_table.cpp](../tests/test_option_table.cpp) pins it.
 - `make` fails when a matrix differs from the headers, and `make option-table` rewrites them.
 - ✓ means accepted as a trailing option, and a blank does not compile.
+- Each row names its option types bare: every one is `design::`, and the tool fails on one declared outside `damp::design`.
 - Rows with the same superscript exclude each other: a call gives at most one of them, and the line under the matrix names the group. The list spells it `one_of<kind::…>`.
 - A column is the design whose list it is: `lead_lag` is `lead`, `lag`, `lead_lag` and `lead_lag_direct`, `repetitive` also `repetitive_binomial`, and `esc` also `esc_mppt`.
 - An option that crosses families (`InputLimits`, the delays, `MeasuredDisturbance`, the disturbance models) appears in each family it applies to.
@@ -117,7 +119,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 | `DemandLimit` | ✓ |  |
 | `IntegralAction` ¹ | ✓ |  |
 | `TrackedOutputs` ¹ | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` ¹ | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` ¹ | ✓ | ✓ |
 | `MeasuredDisturbance` | ✓ | ✓ |
 | `KalmanNoise` ² | ✓ | ✓ |
 | `ObserverPoles` ² | ✓ | ✓ |
@@ -157,7 +159,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `InputLimits` |  |  |  |  |  |  |  |  |  | ✓ |  | ✓ |
 | `DisturbanceLimits` |  |  |  |  |  |  |  | ✓ | ✓ |  |  |  |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance` or `CustomDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `MeasuredDisturbance` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `InputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `OutputDelay` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |

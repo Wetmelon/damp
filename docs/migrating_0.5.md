@@ -86,3 +86,30 @@ A `StateFeedback` (LQR, LQI, LQG, LQGI, poles, a `Gain`) or an `MPC` with one in
 | --- | --- |
 | `.gyro_density = n`, read as an angle random walk in rad/√s | `.gyro_density = n * sqrt(2)` for the same filter; from a datasheet, its rate noise density as given |
 | `.accel_density = n`, read as a velocity random walk | `.accel_density = n * sqrt(2)` for the same filter; from a datasheet, its noise density as given |
+
+## Every option is `design::`
+
+`InputDelay`, `OutputDelay` and `DemandLimit` were the three options in `damp::`; they are in `damp::design` with the others ([#363](https://github.com/Wetmelon/damp/issues/363)), so every option of a call is `design::X`. A type keeps that one name where something else takes it: `discretize`, `set_limits`, `set_operating_point`. Code with `using namespace damp::design;` keeps its bare names.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `InputDelay<N>{θ}`, `damp::InputDelay` | `design::InputDelay<N>{θ}`, in a design call and in `discretize(sys, kTs, design::InputDelay{θ})` |
+| `OutputDelay<M>{θ}`, `damp::OutputDelay` | `design::OutputDelay<M>{θ}` |
+| `DemandLimit{.state, .outer, .lower, .upper}`, `l.demand = DemandLimit{…}` | `design::DemandLimit{…}`, `l.demand = design::DemandLimit{…}` |
+| `OperatingPoint{.x, .u, .y}` (new in 0.5, first in `damp::`) | `design::OperatingPoint{.x, .u, .y}` |
+| `design::NoDisturbance{}` among the options | leave it out: no disturbance model is the default |
+
+## The runtime contract's names
+
+The names from before 0.4's runtime contract are gone, with no aliases ([#259](https://github.com/Wetmelon/damp/issues/259)): every runtime reads and sets its gains with `gains()` and `set_gains(…)`, its limits with `limits()` and `set_limits(…)`, restarts with `reset(…)` and ticks with `step(…)`.
+
+| 0.4 | 0.5 |
+| --- | --- |
+| `law.getK()` (LQR, LQI, LQG, LQGI) | `law.gains()` |
+| `observer.gain()`, `observer.set_gain(M)` (`FixedGainObserver`, an LQG's `law.estimator`) | `observer.gains()`, `observer.set_gains(M)` |
+| `mhe.set_initial_state(x0)`, `mhe.set_initial_state(x0, P0)` | `mhe.reset(x0)`, `mhe.reset(x0, P0)`: the same, the window kept; `reset()` still forgets it |
+| `foc.current_controller(Idq_ref, Idq, ω_e, Ts, Vmax)` | `foc.step(Idq_ref, Idq, ω_e, Ts, Vmax)` |
+| `foc.dctrl`, `foc.qctrl` (read) | `foc.d_axis()`, `foc.q_axis()`, each a `const PIController&` |
+| `foc.dctrl.set_limits(d); foc.qctrl.set_limits(q);` | `foc.set_limits(d, q)`, both or neither |
+| `foc.plant_inversion_ff = true;` | `foc.set_plant_inversion(true);` |
+| `foc.Ldq`, `foc.R`, `foc.lambda` | given to the constructor, private |

@@ -143,7 +143,7 @@ struct LegacySmith {
 /// with its own copy of the FOPDT plant (K, τ, L at Ts), reference steps at 0 and N/2.
 template<size_t MaxD, typename Primary>
 double max_command_gap(const Primary& c, double K, double tau, double L, double Ts, size_t N) {
-    const auto res = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<MaxD>{L});
+    const auto res = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<MaxD>{L});
     REQUIRE(res.success);
     const double                          a = std::exp(-Ts / tau);
     const double                          b = K * (1.0 - a);
@@ -184,7 +184,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double Ts = 0.1;
         constexpr double tau_c = 2.0;
 
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<20>{L}, design::SIMC{.tau_c = tau_c});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L}, design::SIMC{.tau_c = tau_c});
         static_assert(sp.success);
         static_assert(sp.delay_samples == 20); // 2.0/0.1
         static_assert(sp.b_stale == 0.0);      // whole samples
@@ -207,24 +207,24 @@ TEST_SUITE("Smith Predictor") {
         CHECK(sp.pid.gains.Kp == doctest::Approx(tau / (K * tau_c)));
 
         // Without a rule: SIMC's PI with τ_c = τ, as the old τ_c ≤ 0 default.
-        constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<20>{L});
+        constexpr auto by_default = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<20>{L});
         CHECK(by_default.pid.gains.Kp == doctest::Approx(tau / (K * tau)));
     }
 
     TEST_CASE("the design refuses a non-physical plant, a dead time in the model, and a delay past N·Ts") {
-        CHECK_FALSE(design::smith_predictor(design::FOPDT{.K = 0.0, .tau = 5.0}, 0.1, InputDelay<16>{1.0}).success);
-        CHECK_FALSE(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.0}, 0.1, InputDelay<16>{1.0}).success);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.0, InputDelay<16>{1.0}).status == design::DesignStatus::invalid_sample_time);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, InputDelay<16>{-1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK_FALSE(design::smith_predictor(design::FOPDT{.K = 0.0, .tau = 5.0}, 0.1, design::InputDelay<16>{1.0}).success);
+        CHECK_FALSE(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 0.0}, 0.1, design::InputDelay<16>{1.0}).success);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.0, design::InputDelay<16>{1.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 5.0}, 0.1, design::InputDelay<16>{-1.0}).status == design::DesignStatus::invalid_parameter);
         //! The dead time is the InputDelay's: an FOPDT that carries one too is refused, not added.
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .L = 1.0, .tau = 5.0}, 0.1, InputDelay<16>{1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .L = 1.0, .tau = 5.0}, 0.1, design::InputDelay<16>{1.0}).status == design::DesignStatus::invalid_parameter);
         //! N delay states hold N·Ts: θ = 0.8 fits N = 8 at 0.1 s, θ = 0.9 does not.
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, InputDelay<8>{0.8}, design::SIMC{.tau_c = 1.0}).success);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, InputDelay<8>{0.9}, design::SIMC{.tau_c = 1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, design::InputDelay<8>{0.8}, design::SIMC{.tau_c = 1.0}).success);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, design::InputDelay<8>{0.9}, design::SIMC{.tau_c = 1.0}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("as<float> preserves success, the delay and N") {
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 3.0}, 0.05, InputDelay<32>{1.5}, design::SIMC{.tau_c = 1.0});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 3.0}, 0.05, design::InputDelay<32>{1.5}, design::SIMC{.tau_c = 1.0});
         static_assert(sp.success);
         constexpr auto spf = sp.as<float>();
         static_assert(spf.success);
@@ -234,7 +234,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("gains you have as the primary: Parallel, with the PID's options") {
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<10>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<10>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::InputLimits{.lower = {-1.0}, .upper = {1.0}});
         static_assert(sp.success);
         CHECK(sp.pid.gains.Kp == doctest::Approx(2.0));
         CHECK(sp.pid.gains.Ki == doctest::Approx(0.4)); // continuous, at sp.pid.Ts = 0.1
@@ -252,7 +252,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double Ts = 0.05;
         constexpr double tau_c = 1.0;
 
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<8>{0.0}, design::SIMC{.tau_c = tau_c});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<8>{0.0}, design::SIMC{.tau_c = tau_c});
         static_assert(sp.success);
         static_assert(sp.delay_samples == 0);
 
@@ -290,7 +290,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double Ts = 0.05;
         constexpr double tau_c = 0.5; // aggressive on the FO plant alone
 
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<128>{L}, design::SIMC{.tau_c = tau_c});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<128>{L}, design::SIMC{.tau_c = tau_c});
         REQUIRE(sp.success);
         REQUIRE(sp.delay_samples == 60);
 
@@ -347,7 +347,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double tau = 0.4;
         constexpr double Ts = 0.1;
         constexpr double theta = 0.25; // 2.5 samples
-        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<4>{theta}, design::SIMC{.tau_c = 0.3});
+        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<4>{theta}, design::SIMC{.tau_c = 0.3});
         REQUIRE(sp.success);
         CHECK(sp.delay_samples == 2);
         CHECK(sp.b_stale > 0.0);
@@ -355,7 +355,7 @@ TEST_SUITE("Smith Predictor") {
 
         // The plant: K/(τs + 1) with the delay, as discretize samples it.
         const StateSpace<1, 1, 1> plant{.A = {{-1.0 / tau}}, .B = {{K / tau}}, .C = {{1.0}}};
-        const auto                delayed = discretize(plant, Ts, InputDelay<4>{theta});
+        const auto                delayed = discretize(plant, Ts, design::InputDelay<4>{theta});
         REQUIRE(delayed.success);
         SmithPredictor<4, double> smith{sp};
         ColVec<5, double>         x{};
@@ -370,7 +370,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("reset clears model and delay so next step is cold-start") {
-        constexpr auto             sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<16>{0.5}, design::SIMC{.tau_c = 1.0});
+        constexpr auto             sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<16>{0.5}, design::SIMC{.tau_c = 1.0});
         SmithPredictor<16, double> ctrl(sp);
         REQUIRE(ctrl.valid());
 
@@ -391,11 +391,11 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("an invalid design yields zero control; a design of fewer delay states fits a larger runtime") {
-        SmithPredictor<8, double> bad(design::smith_predictor(design::FOPDT{.K = 0.0, .tau = 1.0}, 0.1, InputDelay<8>{0.0}));
+        SmithPredictor<8, double> bad(design::smith_predictor(design::FOPDT{.K = 0.0, .tau = 1.0}, 0.1, design::InputDelay<8>{0.0}));
         CHECK_FALSE(bad.valid());
         CHECK(bad.step(1.0, 0.0) == doctest::Approx(0.0));
 
-        constexpr auto             d_eq = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, InputDelay<8>{0.8}, design::SIMC{.tau_c = 1.0});
+        constexpr auto             d_eq = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.1, design::InputDelay<8>{0.8}, design::SIMC{.tau_c = 1.0});
         SmithPredictor<16, double> roomy(d_eq); // N = 8 into 16
         SmithPredictor             exact(d_eq);
         CHECK(roomy.valid());
@@ -425,7 +425,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double K = 1.0;
         constexpr double tau = 2.0;
         constexpr double Ts = 0.05;
-        const auto       model = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<8>{0.0});
+        const auto       model = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<8>{0.0});
         REQUIRE(model.success);
 
         // L = 0: y_pred = y, so Smith + pure P matches bare P on the FO plant
@@ -462,7 +462,7 @@ TEST_SUITE("Smith Predictor") {
     TEST_CASE("full PID primary via template parameter") {
         // Smith SIMC hides the delay from C, so the packed primary is a PI; the point of this
         // case is that Primary can be PIDController (full mode), not only PI.
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.05, InputDelay<8>{0.0}, design::SIMC{.tau_c = 1.0});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.05, design::InputDelay<8>{0.0}, design::SIMC{.tau_c = 1.0});
         REQUIRE(sp.success);
         SmithPredictor<8, double, PIDController<double>> smith(sp);
         REQUIRE(smith.valid());
@@ -470,7 +470,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("as<float> converting ctor preserves model coeffs") {
-        constexpr auto             sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 3.0}, 0.1, InputDelay<16>{0.55}, design::SIMC{.tau_c = 1.0});
+        constexpr auto             sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 3.0}, 0.1, design::InputDelay<16>{0.55}, design::SIMC{.tau_c = 1.0});
         SmithPredictor<16, double> src(sp);
         REQUIRE(src.valid());
         for (int k = 0; k < 10; ++k) {
@@ -485,7 +485,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("constexpr constructibility of design result") {
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, InputDelay<8>{0.2}, design::SIMC{.tau_c = 0.5});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}, design::SIMC{.tau_c = 0.5});
         static_assert(sp.success);
         static_assert(sp.delay_samples == 4);
         constexpr auto disc = sp.pid;
@@ -493,7 +493,7 @@ TEST_SUITE("Smith Predictor") {
         (void)disc;
         // The runtime ticks under constant evaluation too (the commands in flight are a fixed array).
         constexpr double u2 = [] {
-            SmithPredictor<8, double> c(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, InputDelay<8>{0.2}, design::SIMC{.tau_c = 0.5}));
+            SmithPredictor<8, double> c(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 1.0}, 0.05, design::InputDelay<8>{0.2}, design::SIMC{.tau_c = 0.5}));
             (void)c.step(1.0, 0.0);
             return c.step(1.0, 0.0);
         }();
@@ -501,7 +501,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("to_tf recovers SIMC primary; plant_tf is K/(τs+1)") {
-        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 2.0, .tau = 5.0}, 0.1, InputDelay<16>{1.0}, design::SIMC{.tau_c = 2.0});
+        constexpr auto sp = design::smith_predictor(design::FOPDT{.K = 2.0, .tau = 5.0}, 0.1, design::InputDelay<16>{1.0}, design::SIMC{.tau_c = 2.0});
         REQUIRE(sp.success);
         const auto C = design::pid(design::FOPDT{.K = 2.0, .L = 0.0, .tau = 5.0}, 0.1, design::SIMC{.tau_c = 2.0}).gains;
         const auto tf = sp.to_tf();
@@ -519,7 +519,7 @@ TEST_SUITE("Smith Predictor") {
 
     TEST_CASE("smith designs carry a failed primary's status and refuse a delay that is not finite") {
         // A negative tracking time is refused by the PID design; the Smith design used to report success.
-        const auto from_bad_tt = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<16>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::AntiWindup{.tracking_time = -1.0});
+        const auto from_bad_tt = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<16>{1.0}, design::Parallel{.Kp = 2.0, .Ki = 0.4}, design::AntiWindup{.tracking_time = -1.0});
         CHECK_FALSE(from_bad_tt.success);
         CHECK(from_bad_tt.status == design::DesignStatus::invalid_parameter);
         SmithPredictor<16, double> runtime(from_bad_tt);
@@ -527,10 +527,10 @@ TEST_SUITE("Smith Predictor") {
 
         const double inf = runtime_inf();
         const double nan = runtime_nan();
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<16>{inf}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, InputDelay<16>{1e300}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = nan}, 0.1, InputDelay<16>{1.0}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, nan, InputDelay<16>{1.0}).status == design::DesignStatus::invalid_sample_time);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<16>{inf}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, 0.1, design::InputDelay<16>{1e300}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = nan}, 0.1, design::InputDelay<16>{1.0}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 4.0}, nan, design::InputDelay<16>{1.0}).status == design::DesignStatus::invalid_sample_time);
     }
 
     TEST_CASE("back_calculate: the model runs on the input that reached the plant, and the primary holds") {
@@ -541,7 +541,7 @@ TEST_SUITE("Smith Predictor") {
         constexpr double L = 1.0;
         constexpr double Ts = 0.05;
         constexpr double rail = 0.8;
-        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<64>{L}, design::SIMC{.tau_c = 0.5});
+        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<64>{L}, design::SIMC{.tau_c = 0.5});
         REQUIRE(sp.success);
         SmithPredictor<64, double> told(sp);
         SmithPredictor<64, double> untold(sp);
@@ -582,12 +582,12 @@ TEST_SUITE("Smith Predictor") {
         constexpr double tau = 1.0;
         constexpr double L = 0.5;
         constexpr double Ts = 0.05;
-        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, InputDelay<16>{L}, design::SIMC{.tau_c = 0.5});
+        constexpr auto   sp = design::smith_predictor(design::FOPDT{.K = K, .tau = tau}, Ts, design::InputDelay<16>{L}, design::SIMC{.tau_c = 0.5});
         REQUIRE(sp.success);
         SmithPredictor smith{sp};
         // The plant K/(τs + 1) with its delay, as discretize samples it, read before each period's input.
         const StateSpace<1, 1, 1> plant{.A = {{-1.0 / tau}}, .B = {{K / tau}}, .C = {{1.0}}};
-        const auto                delayed = discretize(plant, Ts, InputDelay<16>{L});
+        const auto                delayed = discretize(plant, Ts, design::InputDelay<16>{L});
         REQUIRE(delayed.success);
         ColVec<17, double> x{};
         const double       u_op = 0.6; // an operator drives the plant
@@ -603,7 +603,7 @@ TEST_SUITE("Smith Predictor") {
     }
 
     TEST_CASE("Law of a Smith predictor design: N deduced, a failed design refused where it is declared") {
-        static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
+        static constexpr auto       kSmith = design::smith_predictor(design::FOPDT{.K = 1.0, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
         Law<kSmith, float>::Tunable law;
         static_assert(std::is_base_of_v<detail::smith_runtime<kSmith, float>::of_mode, Law<kSmith, float>::Tunable>); // SIMC's PI, on the structure its gains need
         static_assert(std::is_same_v<Law<kSmith, float>::Dense, SmithPredictor<12, float, PIDController<float>>>);    // a full PID primary
@@ -622,7 +622,7 @@ template<typename L>
 concept Retunable = requires(L& l) { l.set_gains(l.gains()); };
 
 // K/(τs + 1) with 1.05 s of delay at 0.1 s: 10 whole samples and half of one, so the delayed model has a stale gain.
-inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0}, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
+inline constexpr auto kLate = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0}, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
 } // namespace
 
 TEST_SUITE("Smith Law") {
@@ -676,7 +676,7 @@ TEST_SUITE("Smith Law") {
         static constinit Smith                     law;
         static constinit SmithPredictor<12, float> same{kLate}; // the PI's coefficients computed at compile time, as the Law's are
         const StateSpace<1, 1, 1>                  plant{.A = {{-1.0 / 2.0}}, .B = {{1.5 / 2.0}}, .C = {{1.0}}};
-        const auto                                 delayed = discretize(plant, 0.1, InputDelay<12>{1.05});
+        const auto                                 delayed = discretize(plant, 0.1, design::InputDelay<12>{1.05});
         REQUIRE(delayed.success);
         ColVec<13, double> xa{};
         ColVec<13, double> xb{};

@@ -7,7 +7,7 @@
 
 /**
  * @file disturbance.hpp
- * @brief The disturbance a design models: NoDisturbance, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
+ * @brief The disturbance a design models: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, and the channels they enter through; and a MeasuredDisturbance, one it is given
  *
  * A disturbance model is the disturbance option of design::observer (and design::kalman),
  * design::mhe, and design::state_feedback and design::mpc with a filter: ND
@@ -39,15 +39,16 @@ namespace damp {
 
 namespace design {
 
-/**
- * @brief No disturbance model (the default): the plain filter on x.
- */
-struct NoDisturbance {
-    using option_kind = kind::Disturbance;        ///< Its kind of design option
-    static constexpr bool leaves_out_kind = true; ///< Given, it is the default: no disturbance model, beside a TrackedOutputs or without a filter
-};
-
 namespace detail {
+
+/**
+ * @brief An option of a kind left out: the fallback a design reads it with,
+ *        option<kind::X>(Absent{}, opts…), and, as a disturbance model, none (the plain filter on x).
+ */
+struct Absent {
+    using option_kind = kind::Disturbance;        ///< Its kind of design option, as the disturbance model left out
+    static constexpr bool leaves_out_kind = true; ///< Passed on among options, it counts as none given
+};
 
 /** @brief The shape of a disturbance model's walk given as `W`: none for anything else. */
 template<typename W>
@@ -515,9 +516,9 @@ template<size_t R, size_t CL, size_t CR, typename T>
 
 } // namespace detail
 
-/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but NoDisturbance). */
+/** @brief A disturbance model with states: InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance (every one but Absent). */
 template<typename S>
-concept DisturbanceModel = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, NoDisturbance>;
+concept DisturbanceModel = OptionOf<S, kind::Disturbance> && !damp::is_same_v<damp::remove_cvref_t<S>, detail::Absent>;
 
 namespace detail {
 
@@ -562,7 +563,7 @@ inline constexpr size_t outputs_listed = [] {
 /**
  * @brief The disturbance states of @p Spec on a plant with NU inputs, NY outputs and NW columns of
  *        G: one per input (InputDisturbance), per output (OutputDisturbance), per column of G
- *        (PlantDisturbance) or the model's own (CustomDisturbance); none for NoDisturbance and
+ *        (PlantDisturbance) or the model's own (CustomDisturbance); none for Absent and
  *        TrackedOutputs.
  */
 template<typename Spec, size_t NU, size_t NY, size_t NW>
@@ -580,7 +581,7 @@ inline constexpr size_t disturbance_states = [] {
     }
 }();
 
-/** @brief The disturbances a disturbance model's .walk is sized for: 0 for one that gives none, and for NoDisturbance and TrackedOutputs. */
+/** @brief The disturbances a disturbance model's .walk is sized for: 0 for one that gives none, and for Absent and TrackedOutputs. */
 template<typename Spec>
 inline constexpr size_t walk_states = [] {
     if constexpr (requires(const Spec& spec) { spec.walk; }) {
@@ -635,7 +636,7 @@ consteval bool check_walk() {
  */
 template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, bool ReadsWalk, typename... Opts>
 consteval bool check_disturbance() {
-    using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
+    using Spec = option_t<kind::Disturbance, detail::Absent, Opts...>;
     constexpr bool fits = !DisturbanceModel<Spec> || DisturbanceModelFor<Spec, NX, NY, T>;
     constexpr bool named = !instance_of<Spec, PlantDisturbance> || (NW > 0 && NV == NW);
     static_assert(fits, "A CustomDisturbance is on the plant's states and outputs (or leaves C_d out), in the plant's scalar.");
@@ -681,7 +682,7 @@ template<size_t NY, size_t NS>
  * @brief The channels a disturbance model enters through: into the discrete state update of the
  *        filter's @p model (the plant, then its delay states), into the readings, and into the
  *        continuous @p plant (Van Loan of the walk); none without a disturbance model
- *        (NoDisturbance, TrackedOutputs).
+ *        (Absent, TrackedOutputs).
  *
  * | Disturbance model | B_d | C_d |
  * | --- | --- | --- |

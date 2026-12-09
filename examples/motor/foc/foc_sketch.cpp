@@ -51,6 +51,6 @@ static void write_voltage(const DirectQuadrature<float>& /*Vdq*/) {
 void setup() {}
 
 void loop() {
-    write_voltage(foc.current_controller(current_target, read_currents(), read_electrical_speed(), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq);
+    write_voltage(foc.step(current_target, read_currents(), read_electrical_speed(), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq);
     delayMicroseconds(static_cast<int>(Ts * 1e6));
 }

@@ -2249,7 +2249,7 @@ template<size_t NID, typename Filter, typename Point>
  * @brief The MPC on the measured state: the measurement is x, the QP on the plant's model and its
  *        outputs C·x with the measured-disturbance channel, and the target of
  *        design::detail::steady_state_target with the same options (held_target): on the outputs a
- *        TrackedOutputs @p held lists, else a regulator's (NoDisturbance), under the measured d.
+ *        TrackedOutputs @p held lists, else a regulator's (Absent), under the measured d.
  */
 template<
     Domain D, size_t NP, size_t NC, size_t NT_max, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NYC, size_t NXC, size_t NDU, size_t NM, typename Held,
@@ -2374,7 +2374,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     const auto       constraints = constraint_set<NU, T>(opts...);
     const auto       terminal = terminal_choice(weights.Qy, opts...);
     const auto       budget = qp_budget_of(opts...);
-    const auto       held = option<kind::TrackedOutputs>(NoDisturbance{}, opts...); // none: a regulator
+    const auto       held = option<kind::TrackedOutputs>(detail::Absent{}, opts...); // none: a regulator
     const auto       measured = measured_of<NX, T>(opts...);
     const auto       disturbance_limits = option<kind::DisturbanceLimits>(Unset{}, opts...); // the filter's d̂, sized by its disturbance model
     if constexpr (!kModelFits || !kFilterCount) {
@@ -2386,7 +2386,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
     } else if constexpr (kEstimated) {
         return mpc_estimated_design<D, NP, NC, NT_max>(
             noise_model(sys), Ts, weights, constraints, terminal, budget, filter_spec_of<NX, NU, NY, T, NW, NV>(opts...),
-            option<kind::Disturbance>(NoDisturbance{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
+            option<kind::Disturbance>(detail::Absent{}, opts...), held, measured, point, delays_of(opts...), disturbance_limits
         );
     } else {
         static_cast<void>(disturbance_limits_of<0, T>(disturbance_limits)); // none without a disturbance model: one given does not compile
@@ -2626,7 +2626,7 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  * - `QPIterations`: the QP's iteration budget each tick; left out, 10·(NZ + 1 + NI + 1), NZ the
  *   moves and NI the constraint rows.
  * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The model is
- *   discretize(plant, Ts, InputDelay<N>{θ}): the plant, then the delay states v(k−1) … v(k−N), the
+ *   discretize(plant, Ts, design::InputDelay<N>{θ}): the plant, then the delay states v(k−1) … v(k−N), the
  *   commands still on their way. The cost and the noise are the plant's, as without the delay;
  *   the output cost is integrated exactly over each period, the plant holding the older command
  *   until each input's switch. A measured-state MPC takes the plant's state, update(x), and holds
@@ -3496,7 +3496,7 @@ public:
      * @brief The operating point the law runs about, the plant's: x_op on its states, u_op and y_op
      *        (a design that took one)
      */
-    [[nodiscard]] constexpr OperatingPoint<NXP, NU, NY, T> operating_point() const
+    [[nodiscard]] constexpr design::OperatingPoint<NXP, NU, NY, T> operating_point() const
         requires OP
     {
         return {detail::leading<NXP>(point_.x), point_.u, point_.y};
@@ -3520,10 +3520,10 @@ public:
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
-        requires(OP && (!estimated || requires(Estimator& e, const OperatingPoint<NXE, NU + ND, NY, T>& p) { e.set_operating_point(p); }))
-    [[nodiscard]] constexpr bool set_operating_point(const OperatingPoint<GX, GU, GY, U>& op) {
+        requires(OP && (!estimated || requires(Estimator& e, const design::OperatingPoint<NXE, NU + ND, NY, T>& p) { e.set_operating_point(p); }))
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NXP) && (GU == 0 || GU == NU) && GY == NY, "The point is the plant's: .x one entry per state, .u one per input (either left out: 0), and .y one per output, which the MPC reads.");
-        OperatingPoint<NXP, NU, NY, T> p{};
+        design::OperatingPoint<NXP, NU, NY, T> p{};
         if constexpr (GX > 0) {
             p.x = op.x.template as<T>();
         }
@@ -4573,11 +4573,11 @@ struct TunableMPCLaw : Base {
     /** @brief The design's law. */
     constexpr TunableMPCLaw() : Base{Res.template as<T>()} {}
 
-    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gain or set_gains. */
+    /** @brief Nothing replaces the design's filter structure: a retune is the estimator's set_gains(M) or set_gains(res). */
     template<typename Other>
         requires(!damp::is_same_v<damp::remove_cvref_t<Other>, TunableMPCLaw>)
     constexpr TunableMPCLaw& operator=(const Other& other) {
-        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Tunable of an MPC, its filter on the design's nonzeros: retune the filter with law.estimator.set_gain(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
+        static_assert(sizeof(Other) == 0, "This is Law<kRes, T>::Tunable of an MPC, its filter on the design's nonzeros: retune the filter with law.estimator.set_gains(M) or set_gains(res.observer). A member a redesign assigns is Law<kRes, T>::Dense law{kRes.as<T>()};");
         static_cast<void>(other);
         return *this;
     }
@@ -4601,7 +4601,7 @@ concept filtered_mpc_design = mpc_design<Res, T> && mpc_runtime<detail::design_t
  * nonzeros as constants. The QP's data is dense, and stays in members: set_limits rewrites it (the
  * QP's structure is #227). A failed design does not compile wherever the Law is declared, and
  * nothing is assigned to it. Beside it, `Law<kRes, T>::Tunable` holds the filter's nonzeros as
- * members, retuned through `law.estimator.set_gain(M)` and `law.estimator.set_gains(res.observer)`
+ * members, retuned through `law.estimator.set_gains(M)` and `law.estimator.set_gains(res.observer)`
  * within that structure, and `Law<kRes, T>::Dense` is the MPC with its filter on dense members,
  * which any design of the shape fits.
  */

@@ -39,12 +39,12 @@ constexpr double kTs = 0.05;
 // A cart on a slope: a double integrator, its point the one a slope's pull of 2 holds at x = 0.5,
 // read by a sensor with its own offset (y off C·x). kMoved is another point of the same model: the
 // cart 0.3 further up, the same pull, the reading 0.3 more.
-constexpr StateSpace      kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-constexpr OperatingPoint  kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
-constexpr OperatingPoint  kMoved{.x = {0.8, 0.0}, .u = {2.0}, .y = {1.0}};
-constexpr double          kLow = 0.5;
-constexpr double          kHigh = 3.5;
-constexpr design::MPCCost kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
+constexpr StateSpace             kCart{.A = Matrix{{0.0, 1.0}, {0.0, 0.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr design::OperatingPoint kPoint{.x = {0.5, 0.0}, .u = {2.0}, .y = {0.7}};
+constexpr design::OperatingPoint kMoved{.x = {0.8, 0.0}, .u = {2.0}, .y = {1.0}};
+constexpr double                 kLow = 0.5;
+constexpr double                 kHigh = 3.5;
+constexpr design::MPCCost        kCost{.Qy = 10.0, .Rdu = 0.5, .Ru = 0.05};
 
 // The limits about the point, and by hand on the deviations: u, its rate, the output and the position.
 constexpr design::InputLimits     kInput{.lower = {kLow}, .upper = {kHigh}};
@@ -69,8 +69,8 @@ static_assert(kOffsetFree.success && kOffsetFreeHand.success && kOffsetFreeMoved
 
 constexpr auto kRegulator = design::mpc<12, 4>(kCart, kTs, kCost, kInput, kPoint);
 constexpr auto kRegulatorHand = design::mpc<12, 4>(kCart, kTs, kCost, kInputHand);
-constexpr auto kDelayed = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, InputDelay<2>{0.08}, kPoint);
-constexpr auto kDelayedHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand, InputDelay<2>{0.08});
+constexpr auto kDelayed = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInput, design::InputDelay<2>{0.08}, kPoint);
+constexpr auto kDelayedHand = design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, kInputHand, design::InputDelay<2>{0.08});
 static_assert(kRegulator.success && kRegulatorHand.success && kDelayed.success && kDelayedHand.success);
 
 // The MHE: a hard floor under the position, absolute 0.3, by hand 0.3 − 0.5.
@@ -85,15 +85,15 @@ static_assert(kMhe.success && kMheHand.success && kMheMoved.success && kMheLoad.
 
 // The inverses, on a lag that the stable inverse takes (the sampled double integrator's zero at −1
 // it refuses): 1/((s + 1)(s + 2)), held at x = 0.4 by u = 0.8.
-constexpr StateSpace     kLag{.A = Matrix{{0.0, 1.0}, {-2.0, -3.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
-constexpr OperatingPoint kHeld{.x = {0.4, 0.0}, .u = {0.8}, .y = {0.45}};
-constexpr OperatingPoint kHeldMoved{.x = {0.6, 0.0}, .u = {1.2}, .y = {0.65}};
-constexpr auto           kForward = design::state_feedforward(kLag, kTs, kHeld);
-constexpr auto           kForwardHand = design::state_feedforward(kLag, kTs);
-constexpr auto           kForwardMoved = design::state_feedforward(kLag, kTs, kHeldMoved);
-constexpr auto           kInverse = design::output_inverse<4>(kLag, kTs, kHeld);
-constexpr auto           kInverseHand = design::output_inverse<4>(kLag, kTs);
-constexpr auto           kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
+constexpr StateSpace             kLag{.A = Matrix{{0.0, 1.0}, {-2.0, -3.0}}, .B = Matrix{{0.0}, {1.0}}, .C = Matrix{{1.0, 0.0}}};
+constexpr design::OperatingPoint kHeld{.x = {0.4, 0.0}, .u = {0.8}, .y = {0.45}};
+constexpr design::OperatingPoint kHeldMoved{.x = {0.6, 0.0}, .u = {1.2}, .y = {0.65}};
+constexpr auto                   kForward = design::state_feedforward(kLag, kTs, kHeld);
+constexpr auto                   kForwardHand = design::state_feedforward(kLag, kTs);
+constexpr auto                   kForwardMoved = design::state_feedforward(kLag, kTs, kHeldMoved);
+constexpr auto                   kInverse = design::output_inverse<4>(kLag, kTs, kHeld);
+constexpr auto                   kInverseHand = design::output_inverse<4>(kLag, kTs);
+constexpr auto                   kInverseMoved = design::output_inverse<4>(kLag, kTs, kHeldMoved);
 static_assert(kForward.success && kForwardHand.success && kForwardMoved.success && kInverse.success && kInverseHand.success && kInverseMoved.success);
 
 // The model the loops run on, in deviations from the point.
@@ -306,7 +306,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         static_assert(!moves_point<Law<kMpcHand, float>>); // no point to move
 
         Law<kMpc, double>::Dense law{kMpc.as<double>()};
-        CHECK_FALSE(law.set_operating_point(OperatingPoint{.x = {runtime_nan(), 0.0}, .u = {2.0}, .y = {0.7}}));
+        CHECK_FALSE(law.set_operating_point(design::OperatingPoint{.x = {runtime_nan(), 0.0}, .u = {2.0}, .y = {0.7}}));
         CHECK(law.operating_point().x(0) == 0.5); // nothing changed
     }
 
@@ -331,8 +331,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             about.reset();
             hand.reset();
             CHECK(within_ulps(about.state(), hand.state() + kPoint.x, 1.0, 1.0)); // the point, the deviation window's 0
-            about.set_initial_state(ColVec{0.6, 0.1});
-            hand.set_initial_state(ColVec{0.1, 0.1});
+            about.reset(ColVec{0.6, 0.1});
+            hand.reset(ColVec{0.1, 0.1});
             check_mhe<double>(about, hand);
         }
         {
@@ -357,8 +357,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             MHE                 there{kMheMoved};
             const Point<double> p{kMoved};
             ColVec<2>           dx{-0.1, -0.2};
-            moved.set_initial_state(ColVec{0.6, 0.0}); // the same prior, absolute
-            there.set_initial_state(ColVec{0.6, 0.0});
+            moved.reset(ColVec{0.6, 0.0}); // the same prior, absolute
+            there.reset(ColVec{0.6, 0.0});
             for (int k = 0; k < 60; ++k) {
                 if (k == at) {
                     REQUIRE(moved.set_operating_point(kMoved));
@@ -373,7 +373,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             }
         }
         MHE about{kMhe};
-        CHECK_FALSE(about.set_operating_point(OperatingPoint{.x = {0.5, 0.0}, .u = {runtime_nan()}, .y = {0.7}}));
+        CHECK_FALSE(about.set_operating_point(design::OperatingPoint{.x = {0.5, 0.0}, .u = {runtime_nan()}, .y = {0.7}}));
         CHECK(about.operating_point().u(0) == 2.0);
     }
 
@@ -470,7 +470,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     TEST_CASE("The linearization as the plant is the StateSpace with its point as an option; a failed one is refused") {
         static constexpr auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - 2.0}; }; // the slope's pull of 2
         static constexpr auto h = [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0) + 0.2}; };
-        static constexpr auto lin = design::linearize(f, h, OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
+        static constexpr auto lin = design::linearize(f, h, design::OperatingPoint{.x = {0.5, 0.0}, .u = {2.0}});
         const auto            mpc = design::mpc<12, 4>(lin, kTs, kCost, design::TrackedOutputs{}, kInput, kRate, kOutput, kState);
         const auto            mhe = design::mhe<6>(lin, kTs, kNoise, kFloor);
         const auto            ff = design::state_feedforward(lin, kTs);
@@ -489,16 +489,16 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         }
 
         const double nan = runtime_nan();
-        const auto   failed = design::linearize(f, h, OperatingPoint{.x = {nan, 0.0}, .u = {2.0}});
+        const auto   failed = design::linearize(f, h, design::OperatingPoint{.x = {nan, 0.0}, .u = {2.0}});
         REQUIRE_FALSE(failed.success);
         CHECK(design::mpc<12, 4>(failed, kTs, kCost, design::TrackedOutputs{}).status == failed.status);
         CHECK(design::mhe<6>(failed, kTs, kNoise).status == failed.status);
         CHECK(design::state_feedforward(failed, kTs).status == failed.status);
         CHECK(design::output_inverse<4>(failed, kTs).status == failed.status);
-        CHECK(design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, OperatingPoint{.x = {nan, 0.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::mhe<6>(kCart, kTs, kNoise, OperatingPoint{.x = {0.5, 0.0}, .u = {nan}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::state_feedforward(kLag, kTs, OperatingPoint{.x = {nan, 0.0}}).status == design::DesignStatus::invalid_parameter);
-        CHECK(design::output_inverse<4>(kLag, kTs, OperatingPoint{.x = {0.4, 0.0}, .u = {0.8}, .y = {nan}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mpc<12, 4>(kCart, kTs, kCost, design::TrackedOutputs{}, design::OperatingPoint{.x = {nan, 0.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mhe<6>(kCart, kTs, kNoise, design::OperatingPoint{.x = {0.5, 0.0}, .u = {nan}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedforward(kLag, kTs, design::OperatingPoint{.x = {nan, 0.0}}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::output_inverse<4>(kLag, kTs, design::OperatingPoint{.x = {0.4, 0.0}, .u = {0.8}, .y = {nan}}).status == design::DesignStatus::invalid_parameter);
     }
 
     TEST_CASE("A design without a point pays nothing for it: no storage, and the type it was") {

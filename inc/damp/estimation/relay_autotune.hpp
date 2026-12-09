@@ -285,7 +285,7 @@ template<typename T, typename... Opts>
  * constexpr auto kTest = design::relay_test({.amplitude = 1.0, .hysteresis = 0.05}, kTs, design::InputLimits{.lower = {-2.0}, .upper = {2.0}});
  * static constinit RelayAutotuner<float> tuner{kTest.as<float>()};
  * // About a setpoint of 1.0 with the relay's levels about a bias of 0.25:
- * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
+ * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
  * @endcode
  *
  * @param spec The relay: d⁺ > 0, ε ≥ 0 and d⁻ ≥ 0 (0: symmetric), each finite.

@@ -10,7 +10,7 @@
  *
  * The disturbance-augmented filter and the target are checked against the offset-free design they
  * compose into (design::state_feedback with a KalmanNoise and a disturbance model, an LQG): the same gains, maps and commands. A delayed plant is a
- * model, discretize(plant, Ts, InputDelay{θ}), designed on like any other: its delay state holds a
+ * model, discretize(plant, Ts, design::InputDelay{θ}), designed on like any other: its delay state holds a
  * command already sent, so the filter puts no gain on it and
  * its plant part is the undelayed filter, and the target is the undelayed steady state with the
  * delay state holding the input that reaches the plant. The law's filter, run in deviations from the
@@ -158,7 +158,7 @@ TEST_SUITE("Design options by type") {
         static_assert(design::OptionOf<design::OutputDisturbance<2>, Disturbance> && design::OptionOf<const Noise&, KalmanNoise>);
         static_assert(!design::OptionOf<Noise, Disturbance> && !design::OptionOf<double, Disturbance>);
         //! The named concepts the designs check with.
-        static_assert(design::DisturbanceModel<design::InputDisturbance<>> && !design::DisturbanceModel<design::NoDisturbance>);
+        static_assert(design::DisturbanceModel<design::InputDisturbance<>> && !design::DisturbanceModel<design::detail::Absent>);
         static_assert(design::DisturbanceModelFor<design::CustomDisturbance<2, 1, 1>, 2, 1, double> && design::DisturbanceModelFor<design::CustomDisturbance<2, 0, 1>, 2, 1, double>);
         static_assert(!design::DisturbanceModelFor<design::CustomDisturbance<3, 1, 1>, 2, 1, double> && !design::DisturbanceModelFor<design::CustomDisturbance<2, 1, 1>, 2, 1, float>);
         static_assert(design::DisturbanceModelFor<design::OutputDisturbance<2>, 2, 1, double>);
@@ -169,14 +169,14 @@ TEST_SUITE("Design options by type") {
         static_assert(option_count<Disturbance, Noise, design::OutputDisturbance<2>> == 1);
         static_assert(option_count<KalmanNoise, design::OutputDisturbance<2>, Noise> == 1);
         static_assert(option_count<Disturbance, Noise> == 0);
-        static_assert(std::is_same_v<option_t<Disturbance, design::NoDisturbance, Noise, design::OutputDisturbance<2>>, design::OutputDisturbance<2>>);
-        static_assert(std::is_same_v<option_t<Disturbance, design::NoDisturbance, Noise>, design::NoDisturbance>);
+        static_assert(std::is_same_v<option_t<Disturbance, design::detail::Absent, Noise, design::OutputDisturbance<2>>, design::OutputDisturbance<2>>);
+        static_assert(std::is_same_v<option_t<Disturbance, design::detail::Absent, Noise>, design::detail::Absent>);
 
-        constexpr auto dm = damp::design::detail::option<Disturbance>(design::NoDisturbance{}, kUnitNoise, design::OutputDisturbance{{0, 3}});
+        constexpr auto dm = damp::design::detail::option<Disturbance>(design::detail::Absent{}, kUnitNoise, design::OutputDisturbance{{0, 3}});
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(dm)>, design::OutputDisturbance<2>>);
         static_assert(dm.outputs[1] == 3);
-        constexpr auto none = damp::design::detail::option<Disturbance>(design::NoDisturbance{}, kUnitNoise);
-        static_assert(std::is_same_v<std::remove_cvref_t<decltype(none)>, design::NoDisturbance>);
+        constexpr auto none = damp::design::detail::option<Disturbance>(design::detail::Absent{}, kUnitNoise);
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(none)>, design::detail::Absent>);
     }
 
     TEST_CASE("an unknown type or a kind given twice is refused; an InputDelay is an option of the sampled designs") {
@@ -184,15 +184,15 @@ TEST_SUITE("Design options by type") {
         static_assert(TargetSet::known<> && TargetSet::unique<>);
         static_assert(TargetSet::known<design::OutputDisturbance<>> && TargetSet::known<design::CustomDisturbance<2, 1, 1>>);
         static_assert(!TargetSet::known<design::OutputDisturbance<>, double>);
-        static_assert(!TargetSet::unique<design::InputDisturbance<>, design::NoDisturbance>);                                       // two disturbance models
+        static_assert(!TargetSet::unique<design::InputDisturbance<>, design::detail::Absent>);                                      // two disturbance models
         static_assert(TargetSet::known<Noise, design::InputDisturbance<>> && TargetSet::unique<Noise, design::InputDisturbance<>>); // the target takes the noise and ignores it
         static_assert(!TargetSet::unique<Noise, Noise>);
         static_assert(TargetSet::unique<Noise, design::ObserverPoles<2>> && !TargetSet::apart<Noise, design::ObserverPoles<2>>); // one filter, as the law's
-        static_assert(TargetSet::apart<Noise, design::InputDisturbance<>, InputDelay<>> && !TargetSet::apart<design::IntegralAction<double>, design::InputDisturbance<>>);
+        static_assert(TargetSet::apart<Noise, design::InputDisturbance<>, design::InputDelay<>> && !TargetSet::apart<design::IntegralAction<double>, design::InputDisturbance<>>);
         //! The sampled target and kalman take the delay and the disturbance among their options, as every sampled design does.
-        static_assert(TargetSet::known<InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<InputDelay<>, InputDelay<2>>);
-        static_assert(design::detail::check_filter_options<design::InputDisturbance<>, InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
-        static_assert(design::detail::observer_options::known<design::InputDisturbance<>, InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
+        static_assert(TargetSet::known<design::InputDelay<>, design::InputDisturbance<>> && !TargetSet::unique<design::InputDelay<>, design::InputDelay<2>>);
+        static_assert(design::detail::check_filter_options<design::InputDisturbance<>, design::InputDelay<>>()); // its noise is the argument after the plant, not an option (a static_assert with one)
+        static_assert(design::detail::observer_options::known<design::InputDisturbance<>, design::InputDelay<>> && design::detail::filter_specs_in<Noise> == 1);
     }
 
     TEST_CASE("kalman's noise is the argument after the plant, a KalmanNoise sized to the plant and the options: observer's Kalman gain") {
@@ -204,11 +204,11 @@ TEST_SUITE("Design options by type") {
         //! A disturbance model brings its own walk, the noise the same, and a delay sizes the model; the discrete form the same way.
         const auto offset_free = design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDisturbance{.walk = 1.0});
         CHECK(offset_free.success);
-        CHECK(design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, InputDelay<2>{0.015}).success);
+        CHECK(design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDelay<2>{0.015}).success);
         CHECK(design::kalman(*discretize(mass_spring(), kTs), design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}).success);
         //! At compile time (each a static_assert, kalman_spec_of or kalman_with):
         //!   design::kalman(mass_spring(), kTs, {.Q = …, .R = …});                                       // bare braces: the noise names its type
-        //!   design::kalman(mass_spring(), kTs, InputDelay<2>{0.015}, design::KalmanNoise{…});           // the noise after the plant and Ts
+        //!   design::kalman(mass_spring(), kTs, design::InputDelay<2>{0.015}, design::KalmanNoise{…});           // the noise after the plant and Ts
         //!   design::kalman(mass_spring(), kTs, design::KalmanNoise{.Q = Matrix<3, 3>::identity(), …}); // sized to the plant
         //!   design::kalman(mass_spring(), kTs);                                                         // no noise
         //!   design::kalman(mass_spring(), kTs, design::KalmanNoise{…}, design::KalmanNoise{…});         // the noise once
@@ -281,7 +281,7 @@ TEST_SUITE("Disturbance models") {
     TEST_CASE("sizes: one per input, per output, per column of G, or the model's") {
         using design::detail::disturbance_states;
         using design::detail::outputs_listed;
-        static_assert(disturbance_states<design::NoDisturbance, 2, 3, 4> == 0);
+        static_assert(disturbance_states<design::detail::Absent, 2, 3, 4> == 0);
         static_assert(disturbance_states<design::InputDisturbance<>, 2, 3, 4> == 2);
         static_assert(disturbance_states<design::OutputDisturbance<2>, 2, 3, 4> == 3);
         static_assert(outputs_listed<design::OutputDisturbance<2>> == 2);
@@ -305,7 +305,7 @@ TEST_SUITE("Disturbance models") {
         static_assert(std::is_same_v<std::remove_cvref_t<decltype(plain)>, design::KalmanNoise<2, 1>>);
         using design::detail::walk_fits;
         using design::detail::walk_states;
-        static_assert(walk_states<design::InputDisturbance<>> == 0 && walk_states<design::NoDisturbance> == 0 && walk_states<design::TrackedOutputs<1>> == 0);
+        static_assert(walk_states<design::InputDisturbance<>> == 0 && walk_states<design::detail::Absent> == 0 && walk_states<design::TrackedOutputs<1>> == 0);
         static_assert(walk_states<design::OutputDisturbance<2, 3>> == 3 && walk_states<design::CustomDisturbance<2, 1, 2, 0, double, 2>> == 2);
         static_assert(walk_fits<design::InputDisturbance<>, 2, double> && walk_fits<design::InputDisturbance<0, 2>, 2, double>);
         static_assert(!walk_fits<design::InputDisturbance<0, 1>, 2, double> && !walk_fits<design::InputDisturbance<0, 2, float>, 2, double>);
@@ -325,10 +325,10 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(within_ulps(design::kalman(mass_spring(), kTs, n).M, design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = kQ, .R = kR}, n).observer.M, 64.0)); // two instantiations of one design: to rounding
 
         //! a whole sample on the discrete plant: x⁺ = A x + B v(k−1)
-        check_delay_states_known<2>(discretize(kPlantD, kTs, InputDelay{kTs}).value(), kPlantD, n);
+        check_delay_states_known<2>(discretize(kPlantD, kTs, design::InputDelay{kTs}).value(), kPlantD, n);
 
         //! a fraction of a period from the continuous plant: x⁺ = Φx + Γ₀v(k) + Γ₁v(k−1), the process noise on the plant's states
-        auto part = discretize(mass_spring(), kTs, InputDelay{0.4 * kTs}).value();
+        auto part = discretize(mass_spring(), kTs, design::InputDelay{0.4 * kTs}).value();
         part.G = padded<1>(Matrix<2, 2>::identity());
         check_delay_states_known<2>(part, kPlantD, n);
     }
@@ -353,7 +353,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         const design::KalmanNoise<2, 1> nn{kQp, kRn};
 
         //! a whole sample; the load on the plant, undelayed: B_d = [B; 0], so the delay state stays exact
-        const auto                      whole = discretize(kPlantD, kTs, InputDelay{kTs}).value();
+        const auto                      whole = discretize(kPlantD, kTs, design::InputDelay{kTs}).value();
         const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
@@ -370,7 +370,7 @@ TEST_SUITE("design::kalman with a disturbance model") {
         CHECK(gap(tg.target_d, Matrix{{0.0}, {0.0}, {-1.0}, {-1.0}}) < 1e-12); // u_t = −d, and the delay state holds it
 
         //! a fraction of a period from the continuous plant; d adds to the command, so it enters the delay state too: B_d = B = [Γ₀; I]
-        auto part = discretize(mass_spring(), kTs, InputDelay{0.4 * kTs}).value();
+        auto part = discretize(mass_spring(), kTs, design::InputDelay{0.4 * kTs}).value();
         part.G = padded<1>(Matrix<2, 2>::identity());
         const auto old_c = design::state_feedback(part, design::LQRCost{.Q = kQ3, .R = kR}, nn, design::InputDisturbance{.walk = kQd});
         REQUIRE(old_c.success);
@@ -536,7 +536,7 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
             d_abs(0) = absf.state()(2);
             CHECK((dev.state_estimate() - lead<2>(absf.state())).norm() < 1e-9);
             CHECK((dev.disturbance_estimate() - d_abs).norm() < 1e-9);
-            CHECK((dev.gain() - absf.gain()).norm() == 0.0);
+            CHECK((dev.gains() - absf.gains()).norm() == 0.0);
             if (k == 15) {
                 const auto xhat = dev.state_estimate();
                 const auto dhat = dev.disturbance_estimate();
@@ -553,8 +553,8 @@ TEST_SUITE("FixedGainObserver and SteadyStateTarget") {
 
     TEST_CASE("the estimator, the target and the gain run the offset-free law's commands, on a delayed plant") {
         const design::KalmanNoise<2, 1> nn{kQp, kRn};
-        const auto                      whole = discretize(kPlantD, kTs, InputDelay{kTs}).value(); // [x; v(k−1)]
-        const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};             // the load on the plant, undelayed
+        const auto                      whole = discretize(kPlantD, kTs, design::InputDelay{kTs}).value(); // [x; v(k−1)]
+        const design::CustomDisturbance load{.Bd = padded<1>(kPlantD.B), .walk = kQd};                     // the load on the plant, undelayed
         const auto                      old = design::state_feedback(whole, design::LQRCost{.Q = kQ3, .R = kR}, nn, load);
         REQUIRE(old.success);
         LQG               law{old};
@@ -714,7 +714,7 @@ TEST_SUITE("FixedGainObserver: the anchored law against the textbook form") {
         //! The corexy shape: the commands one period late, a load at both inputs; the model is the plant with its delay states
         auto plant = discretize(four_readings(), kTs).value();
         plant.G = Matrix<4, 4>::identity();
-        const auto                      whole = discretize(plant, kTs, InputDelay{kTs}).value(); // [x; v(k−1)]
+        const auto                      whole = discretize(plant, kTs, design::InputDelay{kTs}).value(); // [x; v(k−1)]
         const design::CustomDisturbance load_model{.Bd = padded<2>(plant.B), .outputs = {0, 1}, .walk = kQd2};
         const auto                      art = design::state_feedback(whole, design::LQRCost{.Q = kQ6, .R = kR2}, design::KalmanNoise{kQn4, kRn4}, load_model);
         REQUIRE(art.success);
@@ -789,8 +789,8 @@ TEST_SUITE("FixedGainObserver: the anchored law against the textbook form") {
 
     TEST_CASE("no disturbance, a fraction of a period of input delay: the delay state known, the plant's estimate the undelayed filter's") {
         constexpr double theta = 0.6 * kTs;
-        auto             whole = discretize(four_readings(), kTs, InputDelay{theta}).value(); // [x; v(k−1)], the hold split at θ
-        whole.G = padded<2>(Matrix<4, 4>::identity());                                        // the process noise on the plant's states
+        auto             whole = discretize(four_readings(), kTs, design::InputDelay{theta}).value(); // [x; v(k−1)], the hold split at θ
+        whole.G = padded<2>(Matrix<4, 4>::identity());                                                // the process noise on the plant's states
         const auto art = design::state_feedback(whole, design::LQRCost{.Q = kQ6, .R = kR2}, design::KalmanNoise{.Q = kQn4, .R = kRn4});
         REQUIRE(art.success);
         LQG law{art};

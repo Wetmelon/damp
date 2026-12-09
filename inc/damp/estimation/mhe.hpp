@@ -93,7 +93,7 @@
  * // each tick: x_hat = estimator.step(y, u_previous);
  * // or, low latency: estimator.update(y); u = law(estimator.state()); write(u); estimator.predict(u);
  * // From the continuous model at Ts = 0.1, the process noise a density, the pump's command 30 ms late:
- * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
+ * constexpr auto sampled = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
  * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
@@ -134,7 +134,7 @@ namespace design {
  * Without it the arrival weight is P∞⁻¹, the steady-state Kalman covariance's inverse, and the QP's
  * Hessian and its factor are constant. With it the runtime carries the arrival covariance P as its
  * lower-triangular factor S, P = S Sᵀ, from the design's P∞ or the P₀ of
- * MHE::set_initial_state(x0, P0), and as each sample leaves the window takes one Kalman step on it:
+ * MHE::reset(x0, P0), and as each sample leaves the window takes one Kalman step on it:
  * @f[
  *   P^+ = P - P C^\top (C P C^\top + R)^{-1} C P, \qquad P \leftarrow A P^+ A^\top + Q,
  * @f]
@@ -148,7 +148,7 @@ namespace design {
  * On a linear model the recursion is the Riccati recursion of the Kalman filter, which reads no
  * data and converges to P∞ from any P₀: started at P∞ the estimator is the steady-state one, to
  * rounding. What it adds is a weight that is right while it has not converged: after
- * set_initial_state(x0, P0) with the uncertainty of a prior guess (at start-up, or after an event
+ * reset(x0, P0) with the uncertainty of a prior guess (at start-up, or after an event
  * that moved the state by an unknown amount), the readings take over the window at once where
  * P∞⁻¹ holds the guess as if it were known to P∞; and after a reading it refuses (not finite),
  * the covariance grows by a time update alone and the weight loosens with it.
@@ -392,7 +392,7 @@ template<size_t NXC, typename T, size_t ND, size_t NXS>
 /**
  * @brief The window's covariance W + δ I, δ = √ε·max diag(W): invertible when W is singular
  *        (noise on fewer channels than states, a late reading's delay states that hold no noise of
- *        their own). The design takes its noise so, and MHE::set_initial_state its P₀.
+ *        their own). The design takes its noise so, and MHE::reset(x0, P0) its P₀.
  */
 template<size_t N, typename T>
 [[nodiscard]] constexpr Matrix<N, N, T> window_covariance(const Matrix<N, N, T>& W) {
@@ -762,7 +762,7 @@ template<typename Result, size_t NXE, size_t NU, size_t NY, typename T, size_t N
  *        when an InputDisturbance adds d to u on its way through them, which the window estimates.
  */
 template<typename... Opts>
-inline constexpr bool mhe_holds_input_delay = !(instance_of<option_t<kind::Disturbance, NoDisturbance, Opts...>, InputDisturbance> && (input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>> > 0));
+inline constexpr bool mhe_holds_input_delay = !(instance_of<option_t<kind::Disturbance, detail::Absent, Opts...>, InputDisturbance> && (input_delay_states<option_t<kind::InputDelay, NoDelay, Opts...>> > 0));
 
 /** @brief The result of design::mhe<NH> on a plant of NX states, NU inputs, NY outputs and NW columns of G (0: none named), with @p Opts, about an operating point where @p OP. */
 template<size_t NX, size_t NU, size_t NY, size_t NW, size_t NH, typename T, bool OP, typename... Opts>
@@ -850,7 +850,7 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
         static_cast<void>(point);
         return Result{}; // the message says why: nothing further
     } else {
-        const auto m = mhe_filter_model<D>(noise_model(sys), Ts, noise, option<kind::Disturbance>(NoDisturbance{}, opts...), delay);
+        const auto m = mhe_filter_model<D>(noise_model(sys), Ts, noise, option<kind::Disturbance>(detail::Absent{}, opts...), delay);
         if (m.status != DesignStatus::ok) {
             return refused<Result>(m.status); // a bad plant or Ts, a non-finite entry, a delay discretize refuses, an overflow or an augment not detectable
         }
@@ -1067,8 +1067,8 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @code
  * constexpr double kTs = 0.1;
  * constexpr double kTsFast = 0.01;
- * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, InputDelay{0.03});
- * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, OutputDelay<2>{0.015});
+ * constexpr auto pump_late = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDelay{0.03});
+ * constexpr auto camera = design::mhe<10>(cart, kTsFast, design::KalmanNoise{.Q = Qc, .R = R}, design::OutputDelay<2>{0.015});
  * // Offset-free: a leak of unknown size on the inflow, d's walk a density of 1e-4:
  * constexpr auto leak = design::mhe<8>(tank_c, kTs, design::KalmanNoise{.Q = Qc, .R = R}, level, design::InputDisturbance{.walk = 1e-4});
  * // each tick: x_hat = estimator.step(y, u_previous); d_hat = estimator.disturbance_estimate();
@@ -1141,7 +1141,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *
  * The first update primes the whole window with the first sample, so there is no warm-up branch
  * — early estimates simply assume the system was at rest at the first measurement. Seed
- * set_initial_state() beforehand when a better prior is available.
+ * the prior with reset(x0) beforehand when a better one is available.
  *
  * state() is the estimate on the design's model, [x; v; late readings; d]: after update the
  * window's last state, after predict its prediction A x̂ + B u, as KalmanFilter's. A QP that gives
@@ -1178,7 +1178,7 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * About an operating point (a design on a linearization, or with an OperatingPoint option) the
  * window works in deviations from it and everything the estimator takes or reports is absolute:
  * predict and step take the absolute input, update the absolute reading, and state(),
- * state_estimate(), window_state() and set_initial_state() are absolute, the point on the model
+ * state_estimate(), window_state() and reset(x0) are absolute, the point on the model
  * (u_op in each input delay state, y_op in each late reading's, none on d) added. limits() and
  * set_limits() are absolute, the window's rows the limits less x_op. The estimate starts at the
  * point, and returns there after reset(). set_operating_point(op) moves the point and keeps the
@@ -1233,8 +1233,8 @@ public:
         }
     }
 
-    /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step): the input delay states are the inputs applied before it. Absolute about an operating point. */
-    constexpr void set_initial_state(const ColVec<NXE, T>& x0) {
+    /** @brief Seed the arrival-state prior and the estimate, on the design's model (call before the first step; the window stays, reset() forgets it): the input delay states are the inputs applied before it. Absolute about an operating point. */
+    constexpr void reset(const ColVec<NXE, T>& x0) {
         const ColVec<NXE, T> dx = deviation(x0);
         x_bar = window_part(dx);
         c_last_ = x_bar;
@@ -1257,7 +1257,7 @@ public:
      *         is P∞⁻¹), on an estimator that is not valid(), or when that block is not positive
      *         definite or not finite, or the Hessian does not factor with its inverse
      */
-    [[nodiscard]] constexpr bool set_initial_state(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
+    [[nodiscard]] constexpr bool reset(const ColVec<NXE, T>& x0, const Matrix<NXE, NXE, T>& P0) {
         if (!valid_ || !art.recursive_arrival) {
             return false;
         }
@@ -1272,7 +1272,7 @@ public:
             return false;
         }
         S_ = *S;
-        set_initial_state(x0);
+        reset(x0);
         return true;
     }
 
@@ -1413,7 +1413,7 @@ public:
     }
 
     /** @brief The operating point the estimator runs about, the plant's. */
-    [[nodiscard]] constexpr const OperatingPoint<NX, NU, NY, T>& operating_point() const
+    [[nodiscard]] constexpr const design::OperatingPoint<NX, NU, NY, T>& operating_point() const
         requires OP
     {
         return point_.plant;
@@ -1432,8 +1432,8 @@ public:
      */
     template<typename U>
         requires OP
-    [[nodiscard]] constexpr bool set_operating_point(const OperatingPoint<NX, NU, NY, U>& op) {
-        const OperatingPoint<NX, NU, NY, T> p = op.template as<T>();
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<NX, NU, NY, U>& op) {
+        const design::OperatingPoint<NX, NU, NY, T> p = op.template as<T>();
         if (!detail::point_finite(p)) {
             return false;
         }
@@ -1511,15 +1511,15 @@ public:
 private:
     /** @brief The operating point on the design's model: x_op with u_op in each input delay state, y_op in each late reading's and 0 on d; u_op then 0 on a measured d; y_op; and the plant's own. */
     struct HeldPoint {
-        ColVec<NXE, T>                x{};     ///< x_op on the model
-        ColVec<NUT, T>                u{};     ///< [u_op; 0]
-        ColVec<NY, T>                 y{};     ///< y_op
-        OperatingPoint<NX, NU, NY, T> plant{}; ///< The plant's point, as the design or set_operating_point gave it
+        ColVec<NXE, T>                        x{};     ///< x_op on the model
+        ColVec<NUT, T>                        u{};     ///< [u_op; 0]
+        ColVec<NY, T>                         y{};     ///< y_op
+        design::OperatingPoint<NX, NU, NY, T> plant{}; ///< The plant's point, as the design or set_operating_point gave it
     };
     using Point = detail::maybe<OP, HeldPoint, detail::OffSlot::mhe_point>; ///< The operating point, where the design took one
 
     /** @brief The plant's point @p op on the design's model (filter_point, then 0 on d). */
-    [[nodiscard]] static constexpr HeldPoint model_point(const OperatingPoint<NX, NU, NY, T>& op) {
+    [[nodiscard]] static constexpr HeldPoint model_point(const design::OperatingPoint<NX, NU, NY, T>& op) {
         const auto on_model = detail::filter_point<NXE - ND, NUT, NID>(op);
         HeldPoint  p{};
         for (size_t i = 0; i < NXE - ND; ++i) {

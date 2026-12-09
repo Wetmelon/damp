@@ -76,8 +76,8 @@ inline constexpr auto                  kLqgDistLoad = design::state_feedback(kCa
 inline constexpr auto                  kMpcDistBare = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
 inline constexpr auto                  kMpcDistLoad = design::mpc<10, 3>(kCart, 0.01, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0}, kLoad);
 inline constexpr auto                  kEscBand = design::esc({.dither_amplitude = 0.05, .dither_omega = 2.0 * kPi * 40.0, .gain = 60.0}, 1e-3, design::OperatingPointLimits{.lower = {0.2}, .upper = {0.8}});
-inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
-inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
+inline constexpr auto                  kSmithWhole = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.0}, design::SIMC{.tau_c = 1.0});
+inline constexpr auto                  kSmithSplit = design::smith_predictor(design::FOPDT{.K = 1.5, .tau = 2.0}, 0.1, design::InputDelay<12>{1.05}, design::SIMC{.tau_c = 1.0});
 
 /**
  * @brief A SISO law of a design that gives no limit: limits() reads them unbounded, set_limits takes
@@ -238,7 +238,7 @@ TEST_SUITE("Pay for what you use") {
         CHECK_FALSE(lqi.set_limits(integral));
         //! A DemandLimit the design leaves out is a constant of the type: another is refused.
         auto demand = lqr.limits();
-        demand.demand = DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
+        demand.demand = design::DemandLimit{.state = 1, .outer = {0}, .lower = static_cast<T>(-0.3), .upper = static_cast<T>(0.3)};
         CHECK_FALSE(lqr.set_limits(demand));
         CHECK(dense.set_limits(demand));
         //! The Law with an InputLimits moves it.

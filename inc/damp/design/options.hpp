@@ -11,8 +11,9 @@
  *        order, each with its default when absent.
  *
  * A design call takes its model features as a trailing pack, `fn(sys, …, opts...)`. Each option
- * type names its kind, `using option_kind = design::kind::InputLimits;`, a tag of design::kind,
- * and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
+ * type is in damp::design, wherever else it is taken (InputDelay in discretize, DemandLimit in a
+ * law's limits), and names its kind, `using option_kind = design::kind::InputLimits;`, a tag of
+ * design::kind, and OptionOf<O, Kind> tests it. Each design lists the kinds it takes in one place,
  * `using fn_options = option_set<Kinds...>;` in its header's design::detail, and checks its call
  * against that list: option_set<Kinds...>::check<Opts...>() refuses at compile time an option of
  * no listed kind, the error naming the kinds listed, a kind given twice, with that kind's
@@ -63,7 +64,7 @@ struct OperatingPointLimits {}; ///< OperatingPointLimits: an extremum-seeking l
 struct DemandLimit {};          ///< DemandLimit: what an LQ gain's outer terms ask of a state
 struct IntegralAction {};       ///< IntegralAction: integrators on r − y
 struct TrackedOutputs {};       ///< TrackedOutputs: the outputs the target holds at r
-struct Disturbance {};          ///< InputDisturbance, OutputDisturbance, PlantDisturbance, CustomDisturbance or NoDisturbance: a disturbance model
+struct Disturbance {};          ///< InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance: a disturbance model
 struct MeasuredDisturbance {};  ///< MeasuredDisturbance: a disturbance read each tick
 struct KalmanNoise {};          ///< KalmanNoise: a Kalman filter's noise
 struct ObserverPoles {};        ///< ObserverPoles: a placed filter's poles
@@ -129,7 +130,7 @@ concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } &
 
 namespace detail {
 
-/** @brief @p O stands for its kind left out (NoDisturbance, `static constexpr bool leaves_out_kind = true;`): no check counts it as given. */
+/** @brief @p O stands for its kind left out (Absent, `static constexpr bool leaves_out_kind = true;`): no check counts it as given. */
 template<typename O>
 inline constexpr bool leaves_out_kind = requires { requires damp::remove_cvref_t<O>::leaves_out_kind; };
 

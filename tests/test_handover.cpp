@@ -469,8 +469,8 @@ TEST_SUITE("Handover") {
     TEST_CASE("the delay forms hold the tracked input in their delay states, the d forms feed d to the filter, the feedforward forms take the planned point") {
         constexpr double u = 0.4;
         SUBCASE("an LQI and an MPC whose input arrives late") {
-            const auto lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral, InputDelay<2>{0.015});
-            const auto mpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, InputDelay<2>{0.015}, design::TrackedOutputs{});
+            const auto lqi = design::state_feedback(plant(), kTs, kWeights, kIntegral, design::InputDelay<2>{0.015});
+            const auto mpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, design::InputDelay<2>{0.015}, design::TrackedOutputs{});
             REQUIRE(lqi.success);
             REQUIRE(mpc.success);
             LQI       a{lqi};
@@ -603,6 +603,6 @@ TEST_SUITE("Handover") {
         CHECK(ok.success);
         CHECK(ok.fade_time == kFade);
         CHECK(within_ulps(ok.K, design::state_feedback(plant(), kTs, kWeights).K, 64.0)); // the gain is the same, to the rounding of two instantiations
-        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = 0.0}, InputDelay<1>{0.005}).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::state_feedback(plant(), kTs, kWeights, design::Handover{.fade_time = 0.0}, design::InputDelay<1>{0.005}).status == design::DesignStatus::invalid_parameter);
     }
 }

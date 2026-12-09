@@ -236,10 +236,10 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     }
 
     TEST_CASE("with an InputDelay the delay states are deadbeat: their poles at 0, on top of the list") {
-        const auto res = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, InputDelay<2>{0.015});
+        const auto res = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::InputDelay<2>{0.015});
         REQUIRE(res.success);
-        static_assert(same_type<decltype(res), decltype(design::state_feedback(kCart, kTs, kWeights, InputDelay<2>{0.015}))>);
-        const auto                model = *discretize(kCart, kTs, InputDelay<2>{0.015});
+        static_assert(same_type<decltype(res), decltype(design::state_feedback(kCart, kTs, kWeights, design::InputDelay<2>{0.015}))>);
+        const auto                model = *discretize(kCart, kTs, design::InputDelay<2>{0.015});
         const auto                Acl = (model.A - (model.B * res.K));
         const auto                z = to_z(std::array<Cplx, 2>{Cplx{-8.0, 0.0}, Cplx{-12.0, 0.0}}, kTs);
         const std::array<Cplx, 4> want{z[0], z[1], Cplx{}, Cplx{}};
@@ -249,9 +249,9 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK((res.K - gain.K).norm() <= 1e-12 * gain.K.norm());
 
         //! An IntegralAction with the delay: the list is the plant's and the integrator's.
-        const auto lqi = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0, -4.0}, design::IntegralAction{.Q = 1.0}, InputDelay{0.004});
+        const auto lqi = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0, -4.0}, design::IntegralAction{.Q = 1.0}, design::InputDelay{0.004});
         REQUIRE(lqi.success);
-        const auto delayed = *discretize(kCart, kTs, InputDelay{0.004});
+        const auto delayed = *discretize(kCart, kTs, design::InputDelay{0.004});
         const auto im = design::detail::integral_model(delayed.A, delayed.B, delayed.C, delayed.D, Matrix{{1.0}}, kTs);
         const auto zi = to_z(std::array<Cplx, 3>{Cplx{-8.0, 0.0}, Cplx{-12.0, 0.0}, Cplx{-4.0, 0.0}}, kTs);
         CHECK(characteristic_residual((im.A - (im.B * lqi.K)), {zi[0], zi[1], zi[2], Cplx{}}) <= 1e-12);
@@ -296,23 +296,23 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
     TEST_CASE("ObserverPoles with delays: the delay states' error poles at 0, the input's not corrected") {
         const auto zp = to_z(std::array<Cplx, 2>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}}, kTs);
         //! An InputDelay: its delay states hold the inputs sent, and M has no rows on them.
-        const auto in = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, InputDelay<2>{0.015});
+        const auto in = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0}, design::InputDelay<2>{0.015});
         REQUIRE(in.success);
-        static_assert(same_runtime<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, InputDelay<2>{0.015}))>);
+        static_assert(same_runtime<decltype(in), decltype(design::state_feedback(kCart, kTs, kWeights, design::KalmanNoise{.Q = Matrix<2, 2>::identity(), .R = 0.01}, design::InputDelay<2>{0.015}))>);
         CHECK(characteristic_residual(error_dynamics(in.observer), {zp[0], zp[1], Cplx{}, Cplx{}}) <= 1e-12);
         CHECK(in.observer.M(2, 0) == 0.0);
         CHECK(in.observer.M(3, 0) == 0.0);
 
         //! With an InputDisturbance d rides through the delay states: they take d's correction.
         const auto zd = to_z(std::array<Cplx, 3>{Cplx{-30.0, 0.0}, Cplx{-35.0, 0.0}, Cplx{-40.0, 0.0}}, kTs);
-        const auto of = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, InputDelay<2>{0.015});
+        const auto of = design::state_feedback(kCart, kTs, design::Poles{-8.0, -12.0}, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{}, design::InputDelay<2>{0.015});
         REQUIRE(of.success);
         CHECK(characteristic_residual(error_dynamics(of.observer), {zd[0], zd[1], zd[2], Cplx{}, Cplx{}}) <= 1e-12);
         CHECK(of.observer.M(2, 0) == doctest::Approx(of.observer.M(4, 0)).epsilon(1e-12));
         CHECK(of.observer.M(3, 0) == doctest::Approx(of.observer.M(4, 0)).epsilon(1e-12));
 
         //! Two readings, three delay states per input: more poles at 0 than readings, which the core leaves out.
-        const auto two = design::state_feedback(kTwoInput, kTs, design::LQRCost<3, 2>{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()}, design::ObserverPoles{-20.0, -25.0, -30.0}, InputDelay<3>{0.025});
+        const auto two = design::state_feedback(kTwoInput, kTs, design::LQRCost<3, 2>{.Q = Matrix<3, 3>::identity(), .R = Matrix<2, 2>::identity()}, design::ObserverPoles{-20.0, -25.0, -30.0}, design::InputDelay<3>{0.025});
         REQUIRE(two.success);
         const auto          zt = to_z(std::array<Cplx, 3>{Cplx{-20.0, 0.0}, Cplx{-25.0, 0.0}, Cplx{-30.0, 0.0}}, kTs);
         std::array<Cplx, 9> want{};
@@ -322,7 +322,7 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         CHECK(characteristic_residual(error_dynamics(two.observer), want) <= 1e-12);
 
         //! A late reading: its delay state is placed at 0 with the rest.
-        const auto late = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, OutputDelay{0.005});
+        const auto late = design::state_feedback(kCart, kTs, kWeights, design::ObserverPoles{-30.0, -35.0}, design::OutputDelay{0.005});
         REQUIRE(late.success);
         CHECK(characteristic_residual(error_dynamics(late.observer), {zp[0], zp[1], Cplx{}}) <= 1e-12);
         CHECK(has_spectrum(error_dynamics(late.observer), {zp[0], zp[1], Cplx{}}, 1e-9));
@@ -517,8 +517,8 @@ TEST_SUITE("State feedback placed: Poles and ObserverPoles") {
         //! A pole repeated more often than there are inputs: KNV places independent eigenvectors.
         CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -2.0, -2.0}).status == design::DesignStatus::not_placeable);
         //! So is a deadbeat chain of two delay states per input on two inputs.
-        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, InputDelay<2>{0.015}).status == design::DesignStatus::not_placeable);
-        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, InputDelay{0.004}).success); // one each: NU poles at 0
+        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, design::InputDelay<2>{0.015}).status == design::DesignStatus::not_placeable);
+        CHECK(design::state_feedback(kTwoInput, kTs, design::Poles{-2.0, -3.0, -4.0}, design::InputDelay{0.004}).success); // one each: NU poles at 0
 
         //! Not finite: NaN, and −∞ in the s-plane, which z = e^{s·Ts} would map to a finite 0.
         for (const double bad : {runtime_nan(), -runtime_inf()}) {

@@ -204,7 +204,7 @@ TEST_SUITE("Control Design: Discretization") {
                 CHECK(discretize(in_A, 0.01, method).status == design::DesignStatus::bad_weights);
                 CHECK(discretize(in_B, 0.01, method).status == design::DesignStatus::bad_weights);
                 CHECK(discretize(in_G, 0.01, method).status == design::DesignStatus::bad_weights);
-                CHECK(discretize(in_A, 0.01, InputDelay{0.004}).status == design::DesignStatus::bad_weights);
+                CHECK(discretize(in_A, 0.01, design::InputDelay{0.004}).status == design::DesignStatus::bad_weights);
             }
         }
     }
@@ -310,7 +310,7 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(tustin->D(0, 0) == doctest::Approx(0.05 / 1.05).epsilon(1e-14));
 
         //! A whole-sample delay: the delay-state model built on the plain ZOH model.
-        const auto late = discretize(sys, 0.1, InputDelay{0.1});
+        const auto late = discretize(sys, 0.1, design::InputDelay{0.1});
         REQUIRE(late);
         CHECK(late.status == DesignStatus::ok);
         check_close(Matrix<2, 2>(late->A.block<2, 2>(0, 0)), direct.A);
@@ -348,21 +348,21 @@ TEST_SUITE("DiscretizationResult") {
         CHECK(discretize(sys, inf, DiscretizationMethod::Tustin).status == DesignStatus::invalid_sample_time);
         const StateSpace nan_plant{.A = {{0.0, 1.0}, {-4.0, nan}}, .B = {{0.0}, {1.0}}, .C = {{1.0, 0.0}}};
         CHECK(discretize(nan_plant, 0.01).status == DesignStatus::bad_weights); // expm used to return I: Ad = I, Bd = 0
-        CHECK(discretize(nan_plant, 0.01, InputDelay{0.004}).status == DesignStatus::bad_weights);
+        CHECK(discretize(nan_plant, 0.01, design::InputDelay{0.004}).status == DesignStatus::bad_weights);
 
         //! Input delay.
         const auto fast = *discretize(sys, 0.1);
-        CHECK(discretize(sys, 0.0, InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(sys, -0.1, InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(sys, nan, InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(sys, 0.1, InputDelay{-0.01}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(sys, 0.1, InputDelay{nan}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(sys, 0.1, InputDelay{0.15}).status == DesignStatus::invalid_parameter); // longer than one sample
-        CHECK(discretize(sys, 0.1, InputDelay{0.04}, DiscretizationMethod::Tustin).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(fast, 0.1, InputDelay{0.04}).status == DesignStatus::invalid_sample_time); // a fraction needs the continuous plant
-        CHECK(discretize(fast, 0.2, InputDelay{0.2}).status == DesignStatus::invalid_sample_time);  // a discrete model at another rate
-        CHECK(discretize(fast, 0.1, InputDelay{0.1}).status == DesignStatus::ok);
-        const auto late_singular = discretize(pole_at_2_over_Ts, 0.5, InputDelay{0.5}, DiscretizationMethod::Tustin);
+        CHECK(discretize(sys, 0.0, design::InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(sys, -0.1, design::InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(sys, nan, design::InputDelay{0.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(sys, 0.1, design::InputDelay{-0.01}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(sys, 0.1, design::InputDelay{nan}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(sys, 0.1, design::InputDelay{0.15}).status == DesignStatus::invalid_parameter); // longer than one sample
+        CHECK(discretize(sys, 0.1, design::InputDelay{0.04}, DiscretizationMethod::Tustin).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(fast, 0.1, design::InputDelay{0.04}).status == DesignStatus::invalid_sample_time); // a fraction needs the continuous plant
+        CHECK(discretize(fast, 0.2, design::InputDelay{0.2}).status == DesignStatus::invalid_sample_time);  // a discrete model at another rate
+        CHECK(discretize(fast, 0.1, design::InputDelay{0.1}).status == DesignStatus::ok);
+        const auto late_singular = discretize(pole_at_2_over_Ts, 0.5, design::InputDelay{0.5}, DiscretizationMethod::Tustin);
         CHECK_FALSE(late_singular.has_value());
         CHECK(late_singular.status == DesignStatus::singular); // the plain step's cause
 
@@ -381,9 +381,9 @@ TEST_SUITE("DiscretizationResult") {
         constexpr auto ok = discretize(make_lag(), 0.1);
         constexpr auto A = ok.value().A;
         static_assert(A(1, 1) > 0.0 && A(1, 1) < 1.0);
-        constexpr auto refused = discretize(make_lag(), 0.1, InputDelay{0.2});
+        constexpr auto refused = discretize(make_lag(), 0.1, design::InputDelay{0.2});
         static_assert(!refused && refused.status == DesignStatus::invalid_parameter);
-        const auto at_run_time = discretize(make_lag(), 0.1, InputDelay{0.2});
+        const auto at_run_time = discretize(make_lag(), 0.1, design::InputDelay{0.2});
         CHECK(at_run_time.value().A == decltype(at_run_time.sys.A){}); // the zero model: no fault
     }
 }

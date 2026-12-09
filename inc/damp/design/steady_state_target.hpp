@@ -161,10 +161,10 @@ inline constexpr size_t target_outputs = (outputs_listed<Spec> == 0) ? NY : outp
 /**
  * @brief The outputs a target under @p Aim (target_spec_of) holds at r: those a disturbance model or
  *        a TrackedOutputs lists, every output when it lists none; none for a regulator
- *        (NoDisturbance), which takes no r.
+ *        (Absent), which takes no r.
  */
 template<typename Aim, size_t NY>
-inline constexpr size_t reference_outputs = damp::is_same_v<Aim, NoDisturbance> ? 0 : target_outputs<Aim, NY>;
+inline constexpr size_t reference_outputs = damp::is_same_v<Aim, detail::Absent> ? 0 : target_outputs<Aim, NY>;
 
 /**
  * @brief How many outputs the target of a design with @p Opts holds, at r or at 0: those a
@@ -175,8 +175,8 @@ inline constexpr size_t reference_outputs = damp::is_same_v<Aim, NoDisturbance> 
  */
 template<size_t NU, size_t NY, size_t NI, typename... Opts>
 consteval size_t held_count() {
-    using Spec = option_t<kind::Disturbance, NoDisturbance, Opts...>;
-    using Held = option_t<kind::TrackedOutputs, NoDisturbance, Opts...>;
+    using Spec = option_t<kind::Disturbance, detail::Absent, Opts...>;
+    using Held = option_t<kind::TrackedOutputs, detail::Absent, Opts...>;
     if constexpr (DisturbanceModel<Spec>) {
         return target_outputs<Spec, NY>;
     } else if constexpr (OptionOf<Held, kind::TrackedOutputs>) {
@@ -214,8 +214,8 @@ constexpr void check_held_outputs() {
  * @brief The option a target is designed on, from a design's disturbance model and TrackedOutputs, the
  *        one pick of every design: the disturbance model, which holds the outputs it lists, else
  *        the outputs a TrackedOutputs @p held lists (every output when it lists none), else
- *        NoDisturbance, a regulator, which holds nothing at r. Anything else in either place (a
- *        NoDisturbance, an IntegralAction, an option left out) is neither.
+ *        Absent, a regulator, which holds nothing at r. Anything else in either place (a
+ *        Absent, an IntegralAction, an option left out) is neither.
  */
 template<typename Spec, typename Held>
 [[nodiscard]] constexpr auto target_spec_of(const Spec& spec, const Held& held) {
@@ -226,7 +226,7 @@ template<typename Spec, typename Held>
     } else if constexpr (OptionOf<Held, kind::TrackedOutputs>) {
         return held;
     } else {
-        return NoDisturbance{};
+        return detail::Absent{};
     }
 }
 
@@ -457,7 +457,7 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
 /**
  * @brief The target a design holds on its pick @p aim (target_spec_of), @p measured a measured
  *        disturbance's channel on the model of @p sys with `delay`: target_design on a
- *        disturbance model or a TrackedOutputs; a regulator's (NoDisturbance) the steady state
+ *        disturbance model or a TrackedOutputs; a regulator's (Absent) the steady state
  *        under d that holds at 0 the outputs @p held selects, an LQI's integrated outputs Ci (NS >
  *        0), else every output (held_at_zero), or none without a measured d, the target x = 0,
  *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
@@ -472,7 +472,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Matrix<NX + delay_states<Delay, NU, NY>, NM, T>& measured,
     const Matrix<NS, NY, T>&                               held = Matrix<NS, NY, T>{}
 ) {
-    if constexpr (!damp::is_same_v<Aim, NoDisturbance>) {
+    if constexpr (!damp::is_same_v<Aim, detail::Absent>) {
         static_cast<void>(held);
         return target_design<D>(sys, Ts, aim, delay, measured);
     } else if constexpr (NM > 0 && NS > 0) {
@@ -531,11 +531,11 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed (0: every output)
     check_held_outputs<NU, NY, NL, Opts...>();
     constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_kinds::apart<Opts...>;
-    const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
+    const auto       spec = target_spec_of(option<kind::Disturbance>(detail::Absent{}, opts...), option<kind::TrackedOutputs>(detail::Absent{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
     static_assert(
-        !damp::is_same_v<damp::remove_cvref_t<decltype(spec)>, NoDisturbance> || NM > 0,
+        !damp::is_same_v<damp::remove_cvref_t<decltype(spec)>, detail::Absent> || NM > 0,
         "steady_state_target holds the outputs a TrackedOutputs or a disturbance model lists: TrackedOutputs{} for every output, "
         "TrackedOutputs{{i, ...}} for some. With neither it is a regulator's or an LQI's, which holds nothing at r: give it a MeasuredDisturbance "
         "for the steady state under d."
@@ -546,7 +546,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
         static_cast<void>(delay);
         return SteadyStateTargetResult<NX, NU, 0, 0, T>{}; // the message says why: nothing further
     } else {
-        const auto held = output_selector<NL, NY, T>(listed_outputs(option<kind::IntegralAction>(NoDisturbance{}, opts...))); // the outputs an LQI's target holds at 0
+        const auto held = output_selector<NL, NY, T>(listed_outputs(option<kind::IntegralAction>(detail::Absent{}, opts...))); // the outputs an LQI's target holds at 0
         return held_target_under<D>(sys, Ts, spec, delay, measured, held);
     }
 }
@@ -566,7 +566,7 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
         using Out = SteadyStateTargetResult<NXE, NU, ND, NZ, T, true>;
         const auto map = [&] {
             if constexpr (NZ > 0) {
-                return held_selector<plant_outputs<P>, T>(target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...)));
+                return held_selector<plant_outputs<P>, T>(target_spec_of(option<kind::Disturbance>(detail::Absent{}, opts...), option<kind::TrackedOutputs>(detail::Absent{}, opts...)));
             } else {
                 return Matrix<0, plant_outputs<P>, T>{}; // a regulator's target: the point itself
             }

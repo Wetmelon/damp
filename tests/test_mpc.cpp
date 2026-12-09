@@ -202,7 +202,7 @@ constexpr bool deduced_in_template() {
         && deduces_to<design::InputRateLimits<1, float>>(design::InputRateLimits{.lower = {kFloor}})
         && deduces_to<design::OutputLimits<2>>(design::OutputLimits{.outputs = {1, 2}, .lower = {-0.4, -0.26}, .upper = {0.4, 0.26}})
         && deduces_to<design::StateLimits<1>>(design::StateLimits{.states = {2}, .lower = {-0.26}, .upper = {0.26}})
-        && deduces_to<DemandLimit<3>>(DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}) && N == 0;
+        && deduces_to<design::DemandLimit<3>>(design::DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}) && N == 0;
 }
 
 } // namespace
@@ -1362,7 +1362,7 @@ TEST_CASE("horizon advisor reads the dominant time constant") {
 
 TEST_CASE("horizon advisor covers the dead time, so its horizon is one design::mpc accepts") {
     constexpr StateSpace lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = Ts};
-    constexpr auto       model = discretize(lag, Ts, InputDelay<5>{5.0 * Ts}).value();
+    constexpr auto       model = discretize(lag, Ts, design::InputDelay<5>{5.0 * Ts}).value();
     constexpr auto       h = design::suggest_mpc_horizon(model);
     static_assert(h.success);
     CHECK(h.prediction_horizon == 43); // 4τ = 3.80 s and the 0.5 s delay, at Ts = 0.1
@@ -1691,7 +1691,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
     //! On the plain cost (TerminalCost) it succeeded, and the law returned u = 0 at any error: no
     //! output in the horizon could pay for a move, and the move weight charged for one. The terminal
     //! cost, the default, weighs the state at NP and sees past the horizon (the first SUBCASE).
-    const auto delayed = discretize(double_integrator, Ts, InputDelay{Ts}).value(); // [x; u(k−1)]
+    const auto delayed = discretize(double_integrator, Ts, design::InputDelay{Ts}).value(); // [x; u(k−1)]
     const auto blind = design::mpc<1, 1>(delayed, move_weight(0.05), design::TrackedOutputs{}, design::TerminalCost{});
     CHECK_FALSE(blind.success);
     CHECK(blind.status == design::DesignStatus::invalid_parameter);
@@ -1736,7 +1736,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
         const StateSpace tiny{.A = double_integrator.A, .B = double_integrator.B * 1e-9, .C = double_integrator.C, .Ts = Ts};
         CHECK(reaches(design::mpc<1, 1>(tiny, move_weight(0.05), design::TrackedOutputs{}, design::TerminalCost{})));
         const StateSpace tinier{.A = double_integrator.A, .B = double_integrator.B * 1e-11, .C = double_integrator.C, .Ts = Ts};
-        CHECK(reaches(design::mpc<2, 1>(discretize(tinier, Ts, InputDelay{Ts}).value(), move_weight(0.05), design::TrackedOutputs{}, design::TerminalCost{})));
+        CHECK(reaches(design::mpc<2, 1>(discretize(tinier, Ts, design::InputDelay{Ts}).value(), move_weight(0.05), design::TrackedOutputs{}, design::TerminalCost{})));
     }
 
     SUBCASE("relative to the data: a delay state, float and the input's units do not refuse a horizon that sees") {
@@ -1745,7 +1745,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
             CAPTURE(unit);
             constexpr float  ts = 1e-3F;
             const StateSpace plant{.A = {{1.0F, ts}, {0.0F, 1.0F}}, .B = {{0.5F * ts * ts * unit}, {ts * unit}}, .C = {{1.0F, 0.0F}}, .Ts = ts};
-            const auto       model = discretize(plant, ts, InputDelay{ts}).value();
+            const auto       model = discretize(plant, ts, design::InputDelay{ts}).value();
             design::MPCCost  w{.Rdu = 1e-6F, .ecr_weight = float{1.0e5}};
             CHECK(reaches(design::mpc<2, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{})));
             CHECK(design::mpc<1, 1>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
@@ -1754,7 +1754,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
 
     SUBCASE("in any basis of the same model: a blind horizon is refused, one that sees is not") {
         //! In a dense basis C A^k B of a blind horizon is roundoff, not 0, and was read as a path.
-        const auto model = discretize(double_integrator, Ts, InputDelay<5>{5.0 * Ts}).value(); // a 5-sample delay, 7 states
+        const auto model = discretize(double_integrator, Ts, design::InputDelay<5>{5.0 * Ts}).value(); // a 5-sample delay, 7 states
         for (size_t seed = 1; seed <= 40; ++seed) {
             CAPTURE(seed);
             Matrix<7, 7> Q = Matrix<7, 7>::identity(); // a product of plane rotations: orthogonal and dense
@@ -1791,7 +1791,7 @@ TEST_CASE("a horizon no output sees an input's first move in is refused") {
 
     SUBCASE("the offset-free design too") {
         const StateSpace<1, 1, 1, double, 1, 1> lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = Ts};
-        const auto                              model = discretize(lag, Ts, InputDelay{Ts}).value();
+        const auto                              model = discretize(lag, Ts, design::InputDelay{Ts}).value();
         const design::KalmanNoise<1, 1>         noise{.Q = 0.01, .R = 0.001};
         const design::InputLimits<1>            none{};
         CHECK(design::mpc<1, 1>(model, move_weight(0.05), none, noise, design::InputDisturbance{.walk = 0.01}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);

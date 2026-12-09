@@ -65,7 +65,7 @@ constexpr design::KalmanNoise<2, 1> kCartNoise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e
 constexpr StateSpace kTankC{.A = {{-1.0}}, .B = {{1.0}}, .C = {{1.0}}};
 
 /// A delayed design at namespace scope, its arrival recursive, for Law<kRes, T>.
-inline constexpr auto kDelayedLawRes = design::mhe<4>(kTankC, kTs, design::KalmanNoise{.Q = 1e-3, .R = 2.5e-3}, kHardLevel, InputDelay{0.05}, design::RecursiveArrival{});
+inline constexpr auto kDelayedLawRes = design::mhe<4>(kTankC, kTs, design::KalmanNoise{.Q = 1e-3, .R = 2.5e-3}, kHardLevel, design::InputDelay{0.05}, design::RecursiveArrival{});
 
 /// The ticks a run with a disturbance takes before worst_gap compares: its slowest pole is d's.
 constexpr size_t kSettle = 600;
@@ -75,7 +75,7 @@ constexpr design::KalmanNoise<2, 1> kCartLoadNoise{.Q = Matrix{{1e-4, 0.0}, {0.0
 
 /// An offset-free design at namespace scope, the level sensor's offset estimated, a delay and its arrival recursive, for Law<kRes, T>.
 inline constexpr auto kOffsetFreeLawRes = design::mhe<4>(
-    kTankC, kTs, design::KalmanNoise{.Q = 1e-3, .R = 2.5e-3}, kHardLevel, design::OutputDisturbance{.walk = 1e-3}, InputDelay{0.05}, design::RecursiveArrival{}
+    kTankC, kTs, design::KalmanNoise{.Q = 1e-3, .R = 2.5e-3}, kHardLevel, design::OutputDisturbance{.walk = 1e-3}, design::InputDelay{0.05}, design::RecursiveArrival{}
 );
 
 /**
@@ -150,7 +150,7 @@ TEST_CASE("example: tank-level estimator that cannot report a negative level") {
     const auto art = design::mhe<8>(tank, design::KalmanNoise{.Q = Q, .R = R}, limits);
     REQUIRE(art.success);
     MHE estimator{art};
-    estimator.set_initial_state(ColVec{0.5}); // prior for the first window
+    estimator.reset(ColVec{0.5}); // prior for the first window
 
     // Reference: the equivalent (unconstrained) steady-state Kalman filter.
     StateSpace<1, 1, 1, double, 1, 1> tank_noise{};
@@ -749,8 +749,8 @@ TEST_CASE("Law<kRes, T> of a constexpr design::mhe is its MHE, sized by the desi
 }
 
 TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed model, the delay states held, not estimated") {
-    constexpr InputDelay<2> late{0.15}; // one sample and a half
-    const auto              art = design::mhe<12>(kCart, kTs, kCartNoise, late);
+    constexpr design::InputDelay<2> late{0.15}; // one sample and a half
+    const auto                      art = design::mhe<12>(kCart, kTs, kCartNoise, late);
     REQUIRE(art.success);
     using Art = decltype(art);
     static_assert(Art::nxe == 4 && Art::nxw == 2 && Art::nxd == 2 && Art::nuw == 3); // [x; v(k−1); v(k−2)], the window on x alone
@@ -771,8 +771,8 @@ TEST_CASE("mhe with an InputDelay is design::kalman's filter on the same delayed
 TEST_CASE("mhe with an OutputDelay estimates the late readings in its window, as design::kalman's filter carries them") {
     //! A sample and a half late, then one whole sample: its delay state holds no noise of its own.
     {
-        constexpr OutputDelay<2> late{0.15};
-        const auto               art = design::mhe<12>(kCart, kTs, kCartNoise, late);
+        constexpr design::OutputDelay<2> late{0.15};
+        const auto                       art = design::mhe<12>(kCart, kTs, kCartNoise, late);
         REQUIRE(art.success);
         static_assert(decltype(art)::nxe == 4 && decltype(art)::nxw == 4 && decltype(art)::nxd == 0);
         MHE          est{art};
@@ -780,8 +780,8 @@ TEST_CASE("mhe with an OutputDelay estimates the late readings in its window, as
         CHECK(worst_gap(est, kf) < 10.0 * damp::sqrt(eps<double>())); // 1.6e-8: the delay states' shift weighted by 1/δ
     }
     {
-        constexpr OutputDelay<1> late{kTs};
-        const auto               art = design::mhe<12>(kCart, kTs, kCartNoise, late);
+        constexpr design::OutputDelay<1> late{kTs};
+        const auto                       art = design::mhe<12>(kCart, kTs, kCartNoise, late);
         REQUIRE(art.success);
         MHE          est{art};
         KalmanFilter kf{design::kalman(kCart, kTs, kCartNoise, late)};
@@ -793,12 +793,12 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
     const design::MeasuredDisturbance load{Matrix{{0.0}, {0.5}}}; // a force on the cart, read each tick
 
     //! Both delays and the load: [x; v; late reading], the input [u; d].
-    const auto art = design::mhe<12>(kCart, kTs, kCartNoise, InputDelay{0.04}, OutputDelay{0.05}, load);
+    const auto art = design::mhe<12>(kCart, kTs, kCartNoise, design::InputDelay{0.04}, design::OutputDelay{0.05}, load);
     REQUIRE(art.success);
     using Art = decltype(art);
     static_assert(Art::nxe == 4 && Art::nxw == 3 && Art::nxd == 1 && Art::nut == 2 && Art::nuw == 3);
     MHE          est{art};
-    KalmanFilter kf{design::kalman(kCart, kTs, kCartNoise, InputDelay{0.04}, OutputDelay{0.05}, load)};
+    KalmanFilter kf{design::kalman(kCart, kTs, kCartNoise, design::InputDelay{0.04}, design::OutputDelay{0.05}, load)};
     CHECK(worst_gap(est, kf) < damp::sqrt(eps<double>())); // 1.7e-9
 
     //! On a discrete plant, B_d per step (the level swings through 0 here: no floor on it).
@@ -818,7 +818,7 @@ TEST_CASE("mhe takes a MeasuredDisturbance as a known input after u, with or wit
 
 TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every window state, and refuses a delay state's index") {
     const design::StateLimits speed{.states = {1}, .lower = {-0.05}, .upper = {0.05}, .lower_ecr = {0.0}, .upper_ecr = {0.0}};
-    const auto                art = design::mhe<8>(kCart, kTs, kCartNoise, InputDelay<2>{0.15}, OutputDelay{0.05}, speed);
+    const auto                art = design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, speed);
     REQUIRE(art.success);
     using Art = decltype(art);
     static_assert(Art::nxe == 5 && Art::nxw == 3); // [x; v(k−1); v(k−2); late reading], the window on [x; late reading]
@@ -827,11 +827,11 @@ TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every 
     //! The model's indices 2 to 4 are delay states, which no StateLimits lists.
     for (const size_t index : {size_t{2}, size_t{4}}) {
         const design::StateLimits<1> on_delay{.states = {index}, .lower = {-0.05}};
-        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, InputDelay<2>{0.15}, OutputDelay{0.05}, on_delay).status == design::DesignStatus::invalid_parameter);
+        CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::OutputDelay{0.05}, on_delay).status == design::DesignStatus::invalid_parameter);
     }
 
     //! Twice the limit's speed, held by a constant force: the estimate's speed stays inside it.
-    const auto model = discretize(kCart, kTs, InputDelay<2>{0.15}, OutputDelay{0.05});
+    const auto model = discretize(kCart, kTs, design::InputDelay<2>{0.15}, design::OutputDelay{0.05});
     REQUIRE(model);
     MHE          est{art};
     ColVec<5>    x_true{0.0, 0.1, 0.05, 0.05, 0.0};
@@ -853,9 +853,9 @@ TEST_CASE("A StateLimits on a delayed design bounds the plant's states at every 
 }
 
 TEST_CASE("MHE's update and predict are step split for the low-latency tick, and predict's state is the model's prediction") {
-    const auto art = design::mhe<8>(kCart, kTs, kCartNoise, InputDelay<2>{0.15}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
+    const auto art = design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
     REQUIRE(art.success);
-    const auto model = discretize(kCart, kTs, InputDelay<2>{0.15});
+    const auto model = discretize(kCart, kTs, design::InputDelay<2>{0.15});
     REQUIRE(model);
     MHE fused{art};
     MHE split{art};
@@ -888,7 +888,7 @@ TEST_CASE("MHE's update and predict are step split for the low-latency tick, and
 }
 
 TEST_CASE("The band factor of the window Hessian is its Cholesky factor") {
-    const auto art = design::mhe<6>(kCart, kTs, kCartNoise, OutputDelay{0.05}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
+    const auto art = design::mhe<6>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
     REQUIRE(art.success);
     using Art = decltype(art);
     Matrix<Art::NZ, Art::NZ> L{};
@@ -957,8 +957,8 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     MHE                             a{design::mhe<8>(kTank, trusted).template as<T>()};
     MHE                             b{design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>()};
     const Matrix<1, 1, T>           unsure{{T{1}}};
-    CHECK_FALSE(a.set_initial_state(ColVec<1, T>{T{0}}, unsure)); // a steady-state arrival takes no P₀: its weight is P∞⁻¹
-    REQUIRE(b.set_initial_state(ColVec<1, T>{T{0}}, unsure));
+    CHECK_FALSE(a.reset(ColVec<1, T>{T{0}}, unsure)); // a steady-state arrival takes no P₀: its weight is P∞⁻¹
+    REQUIRE(b.reset(ColVec<1, T>{T{0}}, unsure));
 
     double     level = 0.6;
     const auto run = [&](size_t ticks, double& err_a, double& err_b) { // the worst error of each over the run
@@ -986,9 +986,9 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     const T last = a.state()(0);
     level = 0.25;
     a.reset();
-    a.set_initial_state(ColVec<1, T>{last});
+    a.reset(ColVec<1, T>{last});
     b.reset();
-    REQUIRE(b.set_initial_state(ColVec<1, T>{last}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
+    REQUIRE(b.reset(ColVec<1, T>{last}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
     double restart_a = 0.0;
     double restart_b = 0.0;
     run(30, restart_a, restart_b);
@@ -1035,22 +1035,22 @@ TEST_CASE_TEMPLATE("The arrival step refuses a reading or an input that is not f
     //! A P₀ that is not a covariance is refused, and nothing changes.
     MHE        est{design::mhe<8>(kTank, kTankNoise, design::RecursiveArrival{}).template as<T>()};
     const auto before = est.arrival_covariance();
-    CHECK_FALSE(est.set_initial_state(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_nan<T>()}}));
-    CHECK_FALSE(est.set_initial_state(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_inf<T>()}}));
-    CHECK_FALSE(est.set_initial_state(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{-1}}}));
-    CHECK_FALSE(est.set_initial_state(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{0}}})); // no variance at all: no weight
+    CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_nan<T>()}}));
+    CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{runtime_inf<T>()}}));
+    CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{-1}}}));
+    CHECK_FALSE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{0}}})); // no variance at all: no weight
     CHECK(est.arrival_covariance() == before);
     CHECK(est.state()(0) == T{0});
-    REQUIRE(est.set_initial_state(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{4}}}));
+    REQUIRE(est.reset(ColVec<1, T>{T{1}}, Matrix<1, 1, T>{{T{4}}}));
     CHECK(static_cast<double>(est.arrival_covariance()(0, 0)) == doctest::Approx(4.0).epsilon(1e-3)); // P₀ + √ε·P₀
 }
 
 TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the window nothing") {
-    const auto art = design::mhe<8>(kCart, kTs, kCartNoise, InputDelay<2>{0.15}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
+    const auto art = design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<2>{0.15}, design::StateLimits{.states = {1}, .lower = {-0.2}, .upper = {0.2}});
     REQUIRE(art.success);
     const auto deployed = art.as<float>();
     REQUIRE(deployed.success);
-    const auto model = discretize(kCart, kTs, InputDelay<2>{0.15});
+    const auto model = discretize(kCart, kTs, design::InputDelay<2>{0.15});
     REQUIRE(model);
     MHE       est_d{art};
     MHE       est_f{deployed};
@@ -1069,9 +1069,9 @@ TEST_CASE("A delayed MHE deploys in float: the input's delay states cost the win
 
     //! A late reading's delay state with no noise of its own, a whole sample's, weights its shift by
     //! 1/δ: the window does not factor in float. A fraction of a sample holds noise, and does.
-    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, InputDelay<3>{0.25}).as<float>().success);
-    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, OutputDelay{0.05}).as<float>().success);
-    const auto whole = design::mhe<8>(kCart, kTs, kCartNoise, OutputDelay{kTs});
+    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::InputDelay<3>{0.25}).as<float>().success);
+    CHECK(design::mhe<8>(kCart, kTs, kCartNoise, design::OutputDelay{0.05}).as<float>().success);
+    const auto whole = design::mhe<8>(kCart, kTs, kCartNoise, design::OutputDelay{kTs});
     REQUIRE(whole.success);
     CHECK(whole.as<float>().status == design::DesignStatus::singular);
 }
@@ -1163,13 +1163,6 @@ TEST_CASE("Each disturbance model is design::kalman's, through the same checks, 
         KalmanFilter kf{design::kalman(kTank, noise, inflow)};
         CHECK(worst_gap(est, kf, ColVec<2>{0.3, 0.5}, kSettle) < damp::sqrt(eps<double>())); // 6e-15
     }
-    //! NoDisturbance is the plain window.
-    {
-        const auto plain = design::mhe<6>(kTank, kTankNoise);
-        const auto none = design::mhe<6>(kTank, kTankNoise, design::NoDisturbance{});
-        static_assert(damp::is_same_v<decltype(plain), decltype(none)>);
-        CHECK(within_ulps(plain.H, none.H, 64.0)); // two instantiations of one design: to rounding
-    }
 
     //! The refusals are design::kalman's: an augment that is not detectable (a bias on the reading
     //! of a position, which the integrator could hold as well), a d with no walk, a channel that is
@@ -1193,12 +1186,12 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     //! An InputDisturbance rides u through the input's delay states, so they hold u + d: the window
     //! estimates them, with no noise of their own, and the design does not deploy in float.
     {
-        const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, InputDelay<2>{0.15});
+        const auto art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(!Art::holds_input_delay && Art::nxe == 5 && Art::nxw == 5 && Art::nxd == 0 && Art::nuw == 1);
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, InputDelay<2>{0.15})};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < 10.0 * damp::sqrt(eps<double>())); // 8e-8: the delay states' shift weighted by 1/δ
         CHECK(art.as<float>().status == design::DesignStatus::singular);
     }
@@ -1206,12 +1199,12 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     //! plant's and d's, and a float deployment.
     {
         const design::CustomDisturbance load{.Bd = kCart.B, .walk = 1e-2};
-        const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, InputDelay<2>{0.15});
+        const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, design::InputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(Art::holds_input_delay && Art::nxe == 5 && Art::nxw == 3 && Art::nxd == 2);
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, InputDelay<2>{0.15})};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, design::InputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<5>{0.1, 0.0, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>())); // 5e-12
         CHECK(est.state()(2) == doctest::Approx(kf.state()(2)).epsilon(1e-12));                             // the delay states: the inputs applied
         CHECK(art.as<float>().success);
@@ -1220,22 +1213,22 @@ TEST_CASE("An offset-free MHE with delays and a measured disturbance is design::
     //! was when taken, the measured d a known input after u.
     {
         const design::MeasuredDisturbance measured{Matrix{{0.0}, {0.5}}};
-        const auto                        art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay{0.05}, measured);
+        const auto                        art = design::mhe<16>(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::OutputDelay{0.05}, measured);
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(Art::nxe == 4 && Art::nxw == 4 && Art::nut == 2); // [x; late reading; d], the input [u; d_measured]
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay{0.05}, measured)};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, design::InputDisturbance{.walk = 1e-2}, design::OutputDelay{0.05}, measured)};
         CHECK(worst_gap(est, kf, ColVec<4>{0.1, 0.0, 0.0, 0.4}, kSettle) < damp::sqrt(eps<double>())); // 7e-12
     }
     {
         const design::CustomDisturbance load{.Bd = kCart.B, .walk = 1e-2};
-        const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, InputDelay{0.04}, OutputDelay<2>{0.15});
+        const auto                      art = design::mhe<16>(kCart, kTs, kCartLoadNoise, load, design::InputDelay{0.04}, design::OutputDelay<2>{0.15});
         REQUIRE(art.success);
         using Art = decltype(art);
         static_assert(Art::nxe == 6 && Art::nxw == 5 && Art::nxd == 1); // [x; v; two late readings; d]
         MHE          est{art};
-        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, InputDelay{0.04}, OutputDelay<2>{0.15})};
+        KalmanFilter kf{design::kalman(kCart, kTs, kCartLoadNoise, load, design::InputDelay{0.04}, design::OutputDelay<2>{0.15})};
         CHECK(worst_gap(est, kf, ColVec<6>{0.1, 0.0, 0.0, 0.0, 0.0, 0.4}, kSettle) < 10.0 * damp::sqrt(eps<double>())); // 1.6e-8: a whole sample's late reading, its shift weighted by 1/δ
     }
 }

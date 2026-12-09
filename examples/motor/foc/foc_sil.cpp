@@ -92,7 +92,7 @@ RunLog run(const StateSpace<2, 2, 2, double>& plant, const design::PIDResult<dou
         // The sketch's tick, in float: the currents in, the voltage inside the circle out
         const DirectQuadrature<float> Idq_ref{0.0f, static_cast<float>(iq_ref)};
         const DirectQuadrature<float> Idq{static_cast<float>(i(0)), static_cast<float>(i(1))};
-        const DirectQuadrature<float> Vdq = foc.current_controller(Idq_ref, Idq, static_cast<float>(omega_e), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq;
+        const DirectQuadrature<float> Vdq = foc.step(Idq_ref, Idq, static_cast<float>(omega_e), static_cast<float>(Ts), static_cast<float>(Vmax)).Vdq;
         const double                  vmag = static_cast<double>(Vdq.abs());
 
         log.ts.push_back(t * 1e3); // [ms]

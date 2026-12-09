@@ -3,7 +3,7 @@
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Delay per channel, and on the measurement. discretize(plant, Ts, OutputDelay<N>{θ}) holds a late
+// Delay per channel, and on the measurement. discretize(plant, Ts, design::OutputDelay<N>{θ}) holds a late
 // reading in N output delay states, and InputDelay / OutputDelay take a ColVec with one delay per
 // channel. The oracle is the continuous plant integrated on a fine grid with each command arriving
 // θ_j late and each reading taken θ_i before it arrives; the discrete model has to read the same.
@@ -209,7 +209,7 @@ double u_at(int k) {
 }
 
 constexpr double        kTsSpring = 0.01;
-inline constexpr auto   kLate = *discretize(mass_spring(), kTsSpring, OutputDelay<2>{1.5 * kTsSpring}); // [x; z(k−1); z(k−2)]
+inline constexpr auto   kLate = *discretize(mass_spring(), kTsSpring, design::OutputDelay<2>{1.5 * kTsSpring}); // [x; z(k−1); z(k−2)]
 inline constexpr Matrix kQn{{1e-6, 0.0}, {0.0, 1e-4}};
 inline constexpr auto   kLateKalman = design::kalman(kLate, design::KalmanNoise{.Q = kQn, .R = 1e-6});
 
@@ -217,37 +217,37 @@ inline constexpr auto   kLateKalman = design::kalman(kLate, design::KalmanNoise{
 
 TEST_SUITE("Delay per channel and on the measurement") {
     TEST_CASE("the delay's type: a scalar for every channel, a ColVec for one per channel") {
-        static_assert(damp::is_same_v<decltype(InputDelay{0.4}), InputDelay<1, double>>);
-        static_assert(damp::is_same_v<decltype(OutputDelay{0.4}), OutputDelay<1, double>>);
-        static_assert(damp::is_same_v<decltype(OutputDelay{ColVec{0.1, 0.2}}), OutputDelay<1, ColVec<2>>>);
-        using Both = decltype(discretize(two_by_two(), kTs, InputDelay<2>{0.1}, OutputDelay<3>{0.1}));
+        static_assert(damp::is_same_v<decltype(design::InputDelay{0.4}), design::InputDelay<1, double>>);
+        static_assert(damp::is_same_v<decltype(design::OutputDelay{0.4}), design::OutputDelay<1, double>>);
+        static_assert(damp::is_same_v<decltype(design::OutputDelay{ColVec{0.1, 0.2}}), design::OutputDelay<1, ColVec<2>>>);
+        using Both = decltype(discretize(two_by_two(), kTs, design::InputDelay<2>{0.1}, design::OutputDelay<3>{0.1}));
         static_assert(damp::is_same_v<Both, DiscretizationResult<3 + (2 * 2) + (3 * 2), 2, 2, double, 3, 2>>);
-        using Late = decltype(discretize(two_by_two(), kTs, OutputDelay<2>{0.1}));
+        using Late = decltype(discretize(two_by_two(), kTs, design::OutputDelay<2>{0.1}));
         static_assert(damp::is_same_v<Late, DiscretizationResult<3 + (2 * 2), 2, 2, double, 3, 2>>);
     }
 
     TEST_CASE("an output delay reads what the continuous plant read that long ago: whole samples and fractions") {
-        check_against_continuous(*discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs}), {0, 0}, {400, 400});
-        check_against_continuous(*discretize(two_by_two(), kTs, OutputDelay<2>{1.5 * kTs}), {0, 0}, {300, 300});
-        check_against_continuous(*discretize(two_by_two(), kTs, OutputDelay{0.25 * kTs}), {0, 0}, {50, 50});
-        check_against_continuous(*discretize(two_by_two(), kTs, OutputDelay<2, ColVec<2>>{{0.0, 1.2 * kTs}}), {0, 0}, {0, 240});
-        check_against_continuous(*discretize(two_by_two(), kTs, OutputDelay<2, ColVec<2>>{{0.45 * kTs, 2.0 * kTs}}), {0, 0}, {90, 400});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::OutputDelay<2>{2.0 * kTs}), {0, 0}, {400, 400});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::OutputDelay<2>{1.5 * kTs}), {0, 0}, {300, 300});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::OutputDelay{0.25 * kTs}), {0, 0}, {50, 50});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::OutputDelay<2, ColVec<2>>{{0.0, 1.2 * kTs}}), {0, 0}, {0, 240});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::OutputDelay<2, ColVec<2>>{{0.45 * kTs, 2.0 * kTs}}), {0, 0}, {90, 400});
     }
 
     TEST_CASE("one delay per input: each column moves by its own delay") {
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{1.0 * kTs, 2.0 * kTs}}), {200, 400}, {0, 0});
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}}), {60, 320}, {0, 0});
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<1, ColVec<2>>{{0.0, 0.7 * kTs}}), {0, 140}, {0, 0});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{1.0 * kTs, 2.0 * kTs}}), {200, 400}, {0, 0});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}}), {60, 320}, {0, 0});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<1, ColVec<2>>{{0.0, 0.7 * kTs}}), {0, 140}, {0, 0});
     }
 
     TEST_CASE("input and output delays together: each reading sees the inputs the plant held when it was taken") {
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}}, OutputDelay<2, ColVec<2>>{{0.45 * kTs, 1.2 * kTs}}), {60, 320}, {90, 240});
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<2>{0.5 * kTs}, OutputDelay<2>{0.5 * kTs}), {100, 100}, {100, 100}); // the reading at the switch: the new input
-        check_against_continuous(*discretize(two_by_two(), kTs, InputDelay<2>{1.0 * kTs}, OutputDelay<2, ColVec<2>>{{0.0, 0.8 * kTs}}), {200, 200}, {0, 160});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}}, design::OutputDelay<2, ColVec<2>>{{0.45 * kTs, 1.2 * kTs}}), {60, 320}, {90, 240});
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<2>{0.5 * kTs}, design::OutputDelay<2>{0.5 * kTs}), {100, 100}, {100, 100}); // the reading at the switch: the new input
+        check_against_continuous(*discretize(two_by_two(), kTs, design::InputDelay<2>{1.0 * kTs}, design::OutputDelay<2, ColVec<2>>{{0.0, 0.8 * kTs}}), {200, 200}, {0, 160});
     }
 
     TEST_CASE("a delay per input is that input's single-input model; one value for every channel is the same value per channel") {
-        const auto both = *discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}});
+        const auto both = *discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{0.3 * kTs, 1.6 * kTs}});
         for (size_t j = 0; j < 2; ++j) {
             CAPTURE(j);
             StateSpace<3, 1, 2, double, 3, 2> alone{};
@@ -259,7 +259,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
             for (size_t i = 0; i < 2; ++i) {
                 alone.D(i, 0) = two_by_two().D(i, j);
             }
-            const auto single = *discretize(alone, kTs, InputDelay<2>{(j == 0) ? 0.3 * kTs : 1.6 * kTs});
+            const auto single = *discretize(alone, kTs, design::InputDelay<2>{(j == 0) ? 0.3 * kTs : 1.6 * kTs});
             ColVec<7>  xb{};
             ColVec<5>  xs{};
             double     gap = 0.0;
@@ -275,16 +275,16 @@ TEST_SUITE("Delay per channel and on the measurement") {
             }
             CHECK(gap < 1e-13);
         }
-        CHECK(same_model(*discretize(two_by_two(), kTs, InputDelay<2>{1.3 * kTs}), *discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{1.3 * kTs, 1.3 * kTs}})));
-        CHECK(same_model(*discretize(two_by_two(), kTs, OutputDelay<2>{1.3 * kTs}), *discretize(two_by_two(), kTs, OutputDelay<2, ColVec<2>>{{1.3 * kTs, 1.3 * kTs}})));
+        CHECK(same_model(*discretize(two_by_two(), kTs, design::InputDelay<2>{1.3 * kTs}), *discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{1.3 * kTs, 1.3 * kTs}})));
+        CHECK(same_model(*discretize(two_by_two(), kTs, design::OutputDelay<2>{1.3 * kTs}), *discretize(two_by_two(), kTs, design::OutputDelay<2, ColVec<2>>{{1.3 * kTs, 1.3 * kTs}})));
     }
 
     TEST_CASE("whole samples: any method, and a model already discrete") {
         const auto discrete = *discretize(two_by_two(), kTs);
-        CHECK(same_model(*discretize(discrete, kTs, OutputDelay<2>{2.0 * kTs}), *discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs})));
-        CHECK(same_model(*discretize(discrete, kTs, InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, OutputDelay{kTs}), *discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, OutputDelay{kTs})));
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs}, DiscretizationMethod::Tustin).success);
-        const auto none = *discretize(two_by_two(), kTs, OutputDelay<2>{0.0});
+        CHECK(same_model(*discretize(discrete, kTs, design::OutputDelay<2>{2.0 * kTs}), *discretize(two_by_two(), kTs, design::OutputDelay<2>{2.0 * kTs})));
+        CHECK(same_model(*discretize(discrete, kTs, design::InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, design::OutputDelay{kTs}), *discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{kTs, 2.0 * kTs}}, design::OutputDelay{kTs})));
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{2.0 * kTs}, DiscretizationMethod::Tustin).success);
+        const auto none = *discretize(two_by_two(), kTs, design::OutputDelay<2>{0.0});
         CHECK(within_ulps(Matrix<3, 3>(none.A.block<3, 3>(0, 0)), discrete.A, 64.0)); // two discretizations: to rounding
         CHECK(Matrix<2, 3>(none.C.block<2, 3>(0, 0)) == discrete.C);                  // no delay: the plant's own reading, the delay states unread
         CHECK(none.D == discrete.D);
@@ -293,18 +293,18 @@ TEST_SUITE("Delay per channel and on the measurement") {
     TEST_CASE("refusals: a delay that is negative, not finite or past N·Ts, and a fraction where it cannot be exact") {
         using design::DesignStatus;
         const auto discrete = *discretize(two_by_two(), kTs);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{-0.01}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{runtime_nan()}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{runtime_inf()}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs + 1e-6}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2, ColVec<2>>{{0.0, 0.5}}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, InputDelay<2, ColVec<2>>{{0.05, -1e-3}}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), kTs, InputDelay<2>{0.1}, OutputDelay<1>{0.3}).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(discrete, kTs, OutputDelay{0.5 * kTs}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(discrete, kTs, InputDelay<2, ColVec<2>>{{kTs, 0.5 * kTs}}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay{0.5 * kTs}, DiscretizationMethod::Tustin).status == DesignStatus::invalid_parameter);
-        CHECK(discretize(two_by_two(), 0.0, OutputDelay{0.0}).status == DesignStatus::invalid_sample_time);
-        CHECK(discretize(two_by_two(), kTs, OutputDelay<2>{2.0 * kTs}).success); // N·Ts exactly fits
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{-0.01}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{runtime_nan()}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{runtime_inf()}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{2.0 * kTs + 1e-6}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2, ColVec<2>>{{0.0, 0.5}}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::InputDelay<2, ColVec<2>>{{0.05, -1e-3}}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), kTs, design::InputDelay<2>{0.1}, design::OutputDelay<1>{0.3}).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(discrete, kTs, design::OutputDelay{0.5 * kTs}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(discrete, kTs, design::InputDelay<2, ColVec<2>>{{kTs, 0.5 * kTs}}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay{0.5 * kTs}, DiscretizationMethod::Tustin).status == DesignStatus::invalid_parameter);
+        CHECK(discretize(two_by_two(), 0.0, design::OutputDelay{0.0}).status == DesignStatus::invalid_sample_time);
+        CHECK(discretize(two_by_two(), kTs, design::OutputDelay<2>{2.0 * kTs}).success); // N·Ts exactly fits
     }
 
     TEST_CASE("a Kalman filter on the late reading estimates the current state; the delay-blind filter lags") {
@@ -379,7 +379,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
 
     TEST_CASE("MPC counts an output delay's dead time: a horizon the move cannot reach is refused, the suggestion covers it") {
         constexpr StateSpace lag{.A = {{0.9}}, .B = {{0.1}}, .C = {{1.0}}, .Ts = kTs};
-        constexpr auto       model = discretize(lag, kTs, OutputDelay<5>{5.0 * kTs}).value();
+        constexpr auto       model = discretize(lag, kTs, design::OutputDelay<5>{5.0 * kTs}).value();
         design::MPCCost      w{.Rdu = 0.05};
         //! The reach check is the plain cost's (TerminalCost); the terminal cost, the default, sees past NP.
         CHECK(design::mpc<5, 2>(model, w, design::TrackedOutputs{}, design::TerminalCost{}).status == design::DesignStatus::invalid_parameter);
@@ -392,7 +392,7 @@ TEST_SUITE("Delay per channel and on the measurement") {
     }
 
     TEST_CASE("a placed observer on the output delay states: one pole per output pinned at 0, the error gone") {
-        const auto model = discretize(mass_spring(), kTsSpring, OutputDelay<2>{2.0 * kTsSpring}).value();
+        const auto model = discretize(mass_spring(), kTsSpring, design::OutputDelay<2>{2.0 * kTsSpring}).value();
         const auto placed = design::observer(model, design::ObserverPoles{0.9, 0.92, 0.0, 1e-3});
         REQUIRE(placed.success);
         CHECK(placed.is_stable());
@@ -432,8 +432,8 @@ TEST_SUITE("Delay per channel and on the measurement") {
     }
 
     TEST_CASE("a float plant takes the delay in double and gives the double model to float precision") {
-        const auto single = *discretize(mass_spring().as<float>(), 0.01F, OutputDelay<2>{0.015});
-        const auto twice = discretize(mass_spring(), 0.01, OutputDelay<2>{0.015})->as<float>();
+        const auto single = *discretize(mass_spring().as<float>(), 0.01F, design::OutputDelay<2>{0.015});
+        const auto twice = discretize(mass_spring(), 0.01, design::OutputDelay<2>{0.015})->as<float>();
         float      gap = 0.0F;
         const auto widen = [&](const auto& a, const auto& b) {
             for (size_t i = 0; i < a.rows(); ++i) {

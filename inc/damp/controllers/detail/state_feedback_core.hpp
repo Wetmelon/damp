@@ -692,9 +692,6 @@ public:
         return estimator.disturbance_estimate();
     }
 
-    /** @brief The gain K on [x; xi], dense: gains(). */
-    [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> getK() const { return detail::dense_of(K); }
-
     /** @brief The gain in force, K on [x; xi], dense: the design's, or the last set_gains. */
     [[nodiscard]] constexpr Matrix<NU, NXL + NI, T> gains() const { return detail::dense_of(K); }
 
@@ -813,10 +810,10 @@ public:
      */
     template<size_t GX, size_t GU, size_t GY, typename U>
         requires(kPoint && !Store::constant)
-    [[nodiscard]] constexpr bool set_operating_point(const OperatingPoint<GX, GU, GY, U>& op) {
+    [[nodiscard]] constexpr bool set_operating_point(const design::OperatingPoint<GX, GU, GY, U>& op) {
         static_assert((GX == 0 || GX == NX) && (GU == 0 || GU == NU) && (GY == 0 || GY == NYP), "The point is the plant's: .x one entry per state, .u one per input, .y one per output.");
         static_assert(GY == NYP || !(kEstimated || kPointReference), "This law reads the point's y (its filter's readings, or r in y's units): give .y, as linearize's point holds it.");
-        OperatingPoint<NX, NU, NYP, T> p{};
+        design::OperatingPoint<NX, NU, NYP, T> p{};
         if constexpr (GX > 0) {
             p.x = op.x.template as<T>();
         }
@@ -904,7 +901,7 @@ private:
 
     /** @brief The point @p p and the reference's map of y @p map into the members: x_op on a measured state, u_op, and the integrators' r at the point. */
     template<typename Map>
-    constexpr void take_point(const OperatingPoint<NX, NU, NYP, T>& p, const Map& map)
+    constexpr void take_point(const design::OperatingPoint<NX, NU, NYP, T>& p, const Map& map)
         requires(kPoint && !Store::constant)
     {
         if constexpr (kPointState) {
@@ -922,7 +919,7 @@ private:
     }
 
     /** @brief The target's offset at the point @p p (target_offset): its maps kept, the target absolute about @p p. */
-    constexpr void move_target(const OperatingPoint<NX, NU, NYP, T>& p)
+    constexpr void move_target(const design::OperatingPoint<NX, NU, NYP, T>& p)
         requires(kTarget && kPoint && !Store::constant)
     {
         if constexpr (NZ > 0) {

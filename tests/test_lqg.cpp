@@ -239,8 +239,8 @@ TEST_SUITE("LQG") {
 
         auto controller = LQG{result};
         // Fixed gain matches design (the law's FixedGainObserver holds M).
-        CHECK(controller.estimator.gain()(0, 0) == doctest::Approx(result.observer.M(0, 0)));
-        CHECK(controller.estimator.gain()(1, 0) == doctest::Approx(result.observer.M(1, 0)));
+        CHECK(controller.estimator.gains()(0, 0) == doctest::Approx(result.observer.M(0, 0)));
+        CHECK(controller.estimator.gains()(1, 0) == doctest::Approx(result.observer.M(1, 0)));
 
         // One update applies that L: x̂⁺ = x̂ + L (y − C x̂) from zero state.
         const ColVec y{1.0};
@@ -438,7 +438,7 @@ TEST_SUITE("LQG status") {
 
         //! It deploys (float, constant-initialized), and regulates the discretized plant.
         static constinit auto law_f = LQG{res.as<float>()};
-        CHECK(law_f.getK()(0, 0) == doctest::Approx(res.K(0, 0)).epsilon(1e-5));
+        CHECK(law_f.gains()(0, 0) == doctest::Approx(res.K(0, 0)).epsilon(1e-5));
         auto   law = LQG{res};
         ColVec x{1.0, 0.0};
         for (int k = 0; k < 400; ++k) {

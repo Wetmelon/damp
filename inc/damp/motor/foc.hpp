@@ -120,7 +120,7 @@ template<typename T = double>
 }
 
 /**
- * @brief Clamped dq voltage command from @ref FOController::current_controller.
+ * @brief Clamped dq voltage command from @ref FOController::step.
  * @tparam T Scalar type
  */
 template<typename T = float>
@@ -134,31 +134,23 @@ struct DqCommand {
  * @brief dq current regulator: PI + decoupling FF → clamped Vdq.
  *
  * Park / inv-Park and modulation stay on the machine adapter. Each axis's PI is a design::pid
- * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule, and set_gains
- * retunes both from new designs.
+ * design on that axis's 1/(L s + R), current_loop_pi(L, R, ω_c, Ts) or any rule: set_gains
+ * retunes both from new designs, set_limits moves both PIs' limits, and d_axis() and q_axis() read
+ * them.
  *
  * @code
  * constexpr float kTs = 1.0f / 20000.0f;
  * constexpr float kWc = 2.0f * damp::numbers::pi_v<float> * 1000.0f;
  * static constinit FOController<float> foc{Ldq, R, lambda, current_loop_pi(Ldq.d, R, kWc, kTs), current_loop_pi(Ldq.q, R, kWc, kTs)};
- * // each tick: const auto cmd = foc.current_controller(Idq_ref, Idq, omega_e, kTs, Vmax);
+ * // each tick: const auto cmd = foc.step(Idq_ref, Idq, omega_e, kTs, Vmax);
  * @endcode
  *
  * @tparam T Scalar type (embedded default float)
  */
 template<typename T = float>
-struct FOController {
+class FOController {
+public:
     using DQ = DirectQuadrature<T>;
-
-    DQ Ldq = {};
-    T  R = {};
-    T  lambda = {}; ///< [Wb] flux for back-EMF FF (PM λ or ACIM-referred λr)
-
-    /** @brief Optional R·i + L·Δi/Ts feedforward; retune PI if enabled (off by default). */
-    bool plant_inversion_ff = false;
-
-    PIController<T> dctrl = {}; ///< d-axis current PI, ticked at the measured Ts (its design's gains; set_gains / set_limits to change them)
-    PIController<T> qctrl = {}; ///< q-axis current PI, the same
 
     constexpr FOController() noexcept = default;
 
@@ -176,7 +168,7 @@ struct FOController {
      */
     template<typename U>
     constexpr FOController(DQ Ldq_in, T R_in, T lambda_in, const design::PIDResult<U>& d, const design::PIDResult<U>& q) noexcept
-        : Ldq(Ldq_in), R(R_in), lambda(lambda_in), dctrl(d), qctrl(q) {}
+        : Ldq_(Ldq_in), R_(R_in), lambda_(lambda_in), d_(d), q_(q) {}
 
     /**
      * @brief Retune both axes from new designs, current_loop_pi on a re-identified L or R or at
@@ -194,33 +186,60 @@ struct FOController {
         if (!d.success || !q.success) {
             return false;
         }
-        PIController<T> dn = dctrl; // both or neither
-        PIController<T> qn = qctrl;
+        PIController<T> dn = d_; // both or neither
+        PIController<T> qn = q_;
         if (!dn.set_gains(d.gains.template as<T>()) || !qn.set_gains(q.gains.template as<T>())) {
             return false;
         }
-        dctrl = damp::move(dn);
-        qctrl = damp::move(qn);
+        d_ = damp::move(dn);
+        q_ = damp::move(qn);
         return true;
     }
 
     /**
-     * @brief In place of @ref current_controller while another source drives the bridge
+     * @brief Move both axes' PI limits (on the PI's command, its move and its integral):
+     *        PIController::set_limits on each, both or neither
+     *
+     * @return false, nothing changed, when either PI refuses its limits
+     * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
+     */
+    [[nodiscard]] constexpr bool set_limits(const design::PIDLimits<T>& d, const design::PIDLimits<T>& q) noexcept {
+        PIController<T> dn = d_; // both or neither
+        PIController<T> qn = q_;
+        if (!dn.set_limits(d) || !qn.set_limits(q)) {
+            return false;
+        }
+        d_ = damp::move(dn);
+        q_ = damp::move(qn);
+        return true;
+    }
+
+    /** @brief The d axis's current PI: its gains(), limits(), i_term() and valid(). */
+    [[nodiscard]] constexpr const PIController<T>& d_axis() const { return d_; }
+
+    /** @brief The q axis's current PI, the same. */
+    [[nodiscard]] constexpr const PIController<T>& q_axis() const { return q_; }
+
+    /** @brief Add the plant inversion R·i + L·Δi/Ts to the decoupling feedforward, or stop (off by default; retune the PIs when it is on). */
+    constexpr void set_plant_inversion(bool on) { plant_inversion_ff_ = on; }
+
+    /**
+     * @brief In place of @ref step while another source drives the bridge
      *
      * Each PI tracks its share of the applied @p Vdq, the voltage less the feedforward the
-     * current controller would add, so the next current_controller at these currents, speed and
-     * Ts starts from @p Vdq (PIController::track).
+     * current controller would add, so the next step at these currents, speed and Ts starts from
+     * @p Vdq (PIController::track).
      */
     constexpr void track(const DQ& Vdq, const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) {
         const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
-        dctrl.track(Vdq.d - Vff.d, Idq_ref.d, Idq.d, Ts);
-        qctrl.track(Vdq.q - Vff.q, Idq_ref.q, Idq.q, Ts);
+        d_.track(Vdq.d - Vff.d, Idq_ref.d, Idq.d, Ts);
+        q_.track(Vdq.q - Vff.q, Idq_ref.q, Idq.q, Ts);
     }
 
     /** @brief Clear both dq integrators. */
     constexpr void reset() {
-        dctrl.reset();
-        qctrl.reset();
+        d_.reset();
+        q_.reset();
     }
 
     /**
@@ -236,7 +255,7 @@ struct FOController {
      *                forces zero voltage and unwinds the PI (collapsed bus).
      * @return Clamped Vdq plus saturation flags
      */
-    [[nodiscard]] constexpr DqCommand<T> current_controller(
+    [[nodiscard]] constexpr DqCommand<T> step(
         const DQ& Idq_ref,
         const DQ& Idq,
         const T   omega_e,
@@ -245,16 +264,16 @@ struct FOController {
     ) {
         const DQ Vff = feedforward(Idq_ref, Idq, omega_e, Ts);
 
-        const T ud = dctrl.step(Idq_ref.d, Idq.d, Ts);
-        const T uq = qctrl.step(Idq_ref.q, Idq.q, Ts);
+        const T ud = d_.step(Idq_ref.d, Idq.d, Ts);
+        const T uq = q_.step(Idq_ref.q, Idq.q, Ts);
         DQ      Vdq{Vff.d + ud, Vff.q + uq};
 
         DqCommand<T> cmd;
         // Non-positive ceiling: the bus cannot support a voltage. Unwind the PI
         // toward zero; do not treat it as "no limit".
         if (!damp::finite_positive(Vmax)) {
-            dctrl.back_calculate(T{0});
-            qctrl.back_calculate(T{0});
+            d_.back_calculate(T{0});
+            q_.back_calculate(T{0});
             cmd.is_saturated = true;
             cmd.Vdq = {};
             return cmd;
@@ -267,8 +286,8 @@ struct FOController {
             // Scale the summed command onto the circle, but charge the integrator
             // only for the PI's own scaled output. Feedforward (back-EMF) saturation
             // belongs to field weakening, not the current integrator.
-            dctrl.back_calculate(scale * ud);
-            qctrl.back_calculate(scale * uq);
+            d_.back_calculate(scale * ud);
+            q_.back_calculate(scale * uq);
             Vdq = Vdq * scale;
             cmd.is_saturated = true;
             cmd.v_excess = Vmag / Vmax;
@@ -281,19 +300,26 @@ struct FOController {
     }
 
 private:
-    /** @brief The decoupling feedforward, and with plant_inversion_ff R·i + L·Δi/Ts. */
+    /** @brief The decoupling feedforward, and with the plant inversion R·i + L·Δi/Ts. */
     [[nodiscard]] constexpr DQ feedforward(const DQ& Idq_ref, const DQ& Idq, const T omega_e, const T Ts) const {
-        DQ Vff = decoupling_feedforward(omega_e, Ldq, lambda, Idq_ref);
-        if (plant_inversion_ff) {
-            Vff.d += R * Idq.d;
-            Vff.q += R * Idq.q;
+        DQ Vff = decoupling_feedforward(omega_e, Ldq_, lambda_, Idq_ref);
+        if (plant_inversion_ff_) {
+            Vff.d += R_ * Idq.d;
+            Vff.q += R_ * Idq.q;
             if (Ts > T{0}) {
-                Vff.d += Ldq.d * (Idq_ref.d - Idq.d) / Ts;
-                Vff.q += Ldq.q * (Idq_ref.q - Idq.q) / Ts;
+                Vff.d += Ldq_.d * (Idq_ref.d - Idq.d) / Ts;
+                Vff.q += Ldq_.q * (Idq_ref.q - Idq.q) / Ts;
             }
         }
         return Vff;
     }
+
+    DQ              Ldq_ = {};                   ///< [H] The dq inductances the feedforward reads
+    T               R_ = {};                     ///< [ohm] The phase resistance the plant inversion reads
+    T               lambda_ = {};                ///< [Wb] The flux of the back-EMF feedforward (PM λ or ACIM-referred λr)
+    bool            plant_inversion_ff_ = false; ///< R·i + L·Δi/Ts added to the feedforward (set_plant_inversion)
+    PIController<T> d_ = {};                     ///< The d axis's current PI, ticked at the measured Ts
+    PIController<T> q_ = {};                     ///< The q axis's current PI, the same
 };
 
 } // namespace damp::motor

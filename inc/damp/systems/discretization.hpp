@@ -539,12 +539,14 @@ template<size_t N, typename T>
     return H;
 }
 
+namespace design {
+
 /**
  * @brief A delay of θ seconds between a command and the plant receiving it, held in up to N delay
  *        states (0 ≤ θ ≤ N·Ts).
  *
  * Each delay state holds the inputs already sent, v(k−1) … v(k−N).
- * `discretize(sys, Ts, InputDelay<N>{θ})` returns that model; design on it like any other.
+ * `discretize(sys, Ts, design::InputDelay<N>{θ})` returns that model; design on it like any other.
  * `InputDelay{θ}` is N = 1.
  *
  * @ref seconds is one delay for every input, a scalar, or one per input, a ColVec<NU>:
@@ -565,8 +567,8 @@ template<size_t N, typename T>
 template<size_t N = 1, typename S = double>
 struct InputDelay {
     static_assert(N >= 1, "InputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
-    using option_kind = design::kind::InputDelay; ///< Its kind of design option
-    S seconds{};                                  ///< The delay θ between a command and the plant receiving it [s], 0 ≤ θ ≤ N·Ts, for every input or per input (default 0)
+    using option_kind = kind::InputDelay; ///< Its kind of design option
+    S seconds{};                          ///< The delay θ between a command and the plant receiving it [s], 0 ≤ θ ≤ N·Ts, for every input or per input (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `InputDelay{theta}`. */
@@ -577,7 +579,7 @@ InputDelay(S) -> InputDelay<1, S>;
  * @brief A measurement delay of θ seconds, held in up to N delay states (0 ≤ θ ≤ N·Ts): the reading
  *        that arrives at sample k is y(t_k − θ).
  *
- * `discretize(sys, Ts, OutputDelay<N>{θ})` returns that model; design on it like any other.
+ * `discretize(sys, Ts, design::OutputDelay<N>{θ})` returns that model; design on it like any other.
  * `OutputDelay{θ}` is N = 1.
  *
  * A sensor that reports late (a camera pipeline, a GPS fix, a reading over a bus, a sensor's own
@@ -601,13 +603,15 @@ InputDelay(S) -> InputDelay<1, S>;
 template<size_t N = 1, typename S = double>
 struct OutputDelay {
     static_assert(N >= 1, "OutputDelay holds at least one delay state: a plant without delay is discretize(sys, Ts).");
-    using option_kind = design::kind::OutputDelay; ///< Its kind of design option
-    S seconds{};                                   ///< The age θ of the reading that arrives at a sample [s], 0 ≤ θ ≤ N·Ts, for every output or per output (default 0)
+    using option_kind = kind::OutputDelay; ///< Its kind of design option
+    S seconds{};                           ///< The age θ of the reading that arrives at a sample [s], 0 ≤ θ ≤ N·Ts, for every output or per output (default 0)
 };
 
 /** @brief One delay state, the delay's type from the seconds: `OutputDelay{theta}`. */
 template<typename S>
 OutputDelay(S) -> OutputDelay<1, S>;
+
+} // namespace design
 
 namespace detail {
 
@@ -961,9 +965,9 @@ using ::damp::detail::discretize_zoh_impl;
  * @code
  * constexpr double kTs = 2.0;
  * constexpr double kTsFast = 0.01;
- * constexpr auto model = discretize(plant, kTs, InputDelay{1.4});     // NX + NU states
- * constexpr auto longer = discretize(plant, kTs, InputDelay<3>{5.4}); // NX + 3·NU states
- * constexpr auto each = discretize(plant2, kTsFast, InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
+ * constexpr auto model = discretize(plant, kTs, design::InputDelay{1.4});     // NX + NU states
+ * constexpr auto longer = discretize(plant, kTs, design::InputDelay<3>{5.4}); // NX + 3·NU states
+ * constexpr auto each = discretize(plant2, kTsFast, design::InputDelay<3, ColVec<2>>{{0.012, 0.025}}); // a delay per input
  * @endcode
  * The model has the same type for any delay up to N samples; design on it like any plant:
  * `design::mpc<NP, NC>(model, design::MPCCost{…})`, with NP long enough for a command to land
@@ -972,13 +976,13 @@ using ::damp::detail::discretize_zoh_impl;
  * [x; u(k−1); …; u(k−N)], the inputs it applied; a filter estimates the delay states like any other
  * state. The sampled LQ designs (design::state_feedback) and design::kalman take
  * the continuous plant and the delay instead, design::state_feedback(plant, Ts, cost, noise,
- * InputDelay<N>{θ}): the plant's cost and noise, discretized exactly on this
+ * design::InputDelay<N>{θ}): the plant's cost and noise, discretized exactly on this
  * model, and a law that holds the delay states itself or a filter that carries them.
  * A filter placed on this model as a plant (design::observer(model, design::ObserverPoles{p, …})) needs every delay state
  * read, and A pins NU of the delay-state poles at 0, one per input. It places a pole at most NY
  * times, so with more delay states than that put the other delay-state poles near 0 but apart (1e-3,
  * 2e-3, …), or give the continuous plant and the delay, design::observer(plant, Ts, design::ObserverPoles{p, …},
- * InputDelay<N>{θ}), which places the delay states at 0 itself, or use design::kalman.
+ * design::InputDelay<N>{θ}), which places the delay states at 0 itself, or use design::kalman.
  *
  * @note Compare with MATLAB®'s c2d on a model with InputDelay, then absorbDelay.
  * @see "Digital Control of Dynamic Systems" (Franklin, Powell, Workman, 1998), §4.3.3
@@ -995,7 +999,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 [[nodiscard]] constexpr DiscretizationResult<NX + (N * NU), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
-    InputDelay<N, S>                         delay, // any scalar: InputDelay<N>{θ} is double, on a float plant too
+    design::InputDelay<N, S>                 delay, // any scalar: design::InputDelay<N>{θ} is double, on a float plant too
     DiscretizationMethod                     method = DiscretizationMethod::ZOH
 ) {
     return detail::discretize_with_delays<N, 0>(sys, sampling_time, delay.seconds, T{0}, method);
@@ -1029,8 +1033,8 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto late = discretize(plant, kTs, OutputDelay{0.004});                 // NX + NY states
- * constexpr auto camera = discretize(plant, kTs, OutputDelay<3, ColVec<2>>{{0.0, 0.025}});
+ * constexpr auto late = discretize(plant, kTs, design::OutputDelay{0.004});                 // NX + NY states
+ * constexpr auto camera = discretize(plant, kTs, design::OutputDelay<3, ColVec<2>>{{0.0, 0.025}});
  * @endcode
  *
  * @note Compare with MATLAB®'s c2d on a model with OutputDelay, then absorbDelay.
@@ -1044,7 +1048,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 [[nodiscard]] constexpr DiscretizationResult<NX + (N * NY), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
-    OutputDelay<N, S>                        delay,
+    design::OutputDelay<N, S>                delay,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH
 ) {
     return detail::discretize_with_delays<0, N>(sys, sampling_time, T{0}, delay.seconds, method);
@@ -1060,7 +1064,7 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
  *
  * @code
  * constexpr double kTs = 0.01;
- * constexpr auto model = discretize(plant, kTs, InputDelay{0.004}, OutputDelay<2>{0.015});
+ * constexpr auto model = discretize(plant, kTs, design::InputDelay{0.004}, design::OutputDelay<2>{0.015});
  * @endcode
  *
  * @note Compare with MATLAB®'s c2d on a model with InputDelay and OutputDelay, then absorbDelay.
@@ -1070,8 +1074,8 @@ template<size_t NX, size_t NU, size_t NY, typename T = double, size_t NW = 0, si
 [[nodiscard]] constexpr DiscretizationResult<NX + (NI * NU) + (NO * NY), NU, NY, T, NW, NV> discretize(
     const StateSpace<NX, NU, NY, T, NW, NV>& sys,
     T                                        sampling_time,
-    InputDelay<NI, SI>                       input_delay,
-    OutputDelay<NO, SO>                      output_delay,
+    design::InputDelay<NI, SI>               input_delay,
+    design::OutputDelay<NO, SO>              output_delay,
     DiscretizationMethod                     method = DiscretizationMethod::ZOH
 ) {
     return detail::discretize_with_delays<NI, NO>(sys, sampling_time, input_delay.seconds, output_delay.seconds, method);

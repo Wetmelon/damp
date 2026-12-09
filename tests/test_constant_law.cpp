@@ -53,7 +53,7 @@ constexpr StateSpace<2, 1, 1, double, 2, 1> mass_spring() {
 }
 
 inline constexpr auto kPlant = *discretize(mass_spring(), kTs);
-inline constexpr auto kDelayed = *discretize(mass_spring(), kTs, InputDelay{kTs}); // [x; u(k−1)]
+inline constexpr auto kDelayed = *discretize(mass_spring(), kTs, design::InputDelay{kTs}); // [x; u(k−1)]
 
 inline constexpr Matrix kQ2{{1e3, 0.0}, {0.0, 1.0}};
 inline constexpr Matrix kQ3{{1e3, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 0.0}};
@@ -313,8 +313,8 @@ TEST_SUITE("Law of a constexpr design") {
         Law<kLqgDelayed, double>::Tunable law;
         for (size_t j = 0; j < 3; ++j) {
             CHECK(law.K(0, j) == kLqgDelayed.K(0, j));
-            CHECK(law.getK()(0, j) == kLqgDelayed.K(0, j));
-            CHECK(law.estimator.gain()(j, 0) == kLqgDelayed.observer.M(j, 0));
+            CHECK(law.gains()(0, j) == kLqgDelayed.K(0, j));
+            CHECK(law.estimator.gains()(j, 0) == kLqgDelayed.observer.M(j, 0));
         }
         CHECK(law.estimator.model().A(0, 1) == kLqgDelayed.observer.sys.A(0, 1));
         CHECK(law.estimator.valid());
@@ -536,7 +536,7 @@ TEST_SUITE("Law of a constexpr design") {
         }
 
         SUBCASE("three delay states: their zeros cost nothing, and the numbers are the same") {
-            static constexpr auto           kModel = *discretize(mass_spring(), kTs, InputDelay<3>{3.0 * kTs});
+            static constexpr auto           kModel = *discretize(mass_spring(), kTs, design::InputDelay<3>{3.0 * kTs});
             static constexpr auto           kKalman = design::kalman(kModel, design::KalmanNoise{.Q = kQn, .R = 1e-4});
             Law<kKalman, double>::Recursive on_constants;
             KalmanFilter                    held{kKalman};

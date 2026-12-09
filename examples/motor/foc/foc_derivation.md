@@ -140,7 +140,7 @@ Transfer function $`G(s) = C(sI-A)^{-1}B + D = 1/(L s + R)`$. That is the plant
 
 ---
 
-## Current controller (`FOController::current_controller`)
+## Current controller (`FOController::step`)
 
 ### Decoupling feedforward
 
@@ -216,7 +216,7 @@ Same loop for PI and I-P; only $`b`$ differs (`SetpointWeights{.b}` among the op
 2. Unmodeled $`v_q`$ disturbance $`-1`$ V at $`t = 3`$ ms.
 3. Two runs: $`b = 1`$ (PI, `kLoopD`/`kLoopQ`, the sketch's) and $`b = 0`$
    (I-P, `kLoopD_IP`/`kLoopQ_IP`), each through the sketch's tick:
-   `current_regulator(d, q)` in float, `current_controller(…, Ts, Vmax)`.
+   `current_regulator(d, q)` in float, `step(…, Ts, Vmax)`.
 
 Plots: `examples/plots/motor/foc_current_loop.html`,
 `examples/plots/motor/foc_id_iq.html`.
@@ -225,4 +225,4 @@ Plots: `examples/plots/motor/foc_current_loop.html`,
 | ---- | ---- |
 | [`foc_controller.hpp`](foc_controller.hpp) | Nameplate, rates, the PI and I-P designs, the float regulator |
 | [`foc_sil.cpp`](foc_sil.cpp) | The windings at a fixed speed under the sketch's tick, PI vs I-P |
-| [`foc_sketch.cpp`](foc_sketch.cpp) | The firmware loop: the regulator's `current_controller` tick |
+| [`foc_sketch.cpp`](foc_sketch.cpp) | The firmware loop: the regulator's `step` tick |

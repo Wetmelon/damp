@@ -141,7 +141,7 @@ struct DisturbanceLimits {
  *
  * The gain, the filter and the target stay as designed. `auto l = law.limits(); l.input.upper(0)
  * = …; law.set_limits(l);` changes one, as on an MPC (MPCLimits, whose fields start and end the
- * same way); `l.demand = DemandLimit{…}` sets the demand limit, and `l.demand = {}` turns it off.
+ * same way); `l.demand = design::DemandLimit{…}` sets the demand limit, and `l.demand = {}` turns it off.
  * A design's result holds the limits its law starts with in the same struct
  * (StateFeedbackResult::limits).
  *

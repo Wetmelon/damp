@@ -89,7 +89,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "option": [
         ("Limits", ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit"]),
         ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
-        ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "NoDisturbance", "MeasuredDisturbance"]),
+        ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "MeasuredDisturbance"]),
         ("Filters", ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "RecursiveArrival"]),
         ("Delays", ["InputDelay", "OutputDelay"]),
         ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
@@ -272,7 +272,7 @@ class Corpus:
         self.options: dict[str, list[ET.Element]] = {}
         for rec in self.root.iter("record"):
             k = self.option_kind(rec)
-            if k:
+            if k and self.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name") != "detail":  # detail::Absent stands for a kind left out
                 self.options.setdefault(k, [])
                 names = [r.findtext("name") for r in self.options[k]]
                 if rec.findtext("name") not in names:
@@ -832,7 +832,7 @@ def arg_type(p: ET.Element) -> str:
 
 
 def option_spelling(rec: ET.Element, c: Corpus) -> str:
-    """An option type as the examples write it, inside namespace damp: design::InputLimits, InputDelay."""
+    """An option type as the examples write it, inside namespace damp: design::InputLimits, design::InputDelay."""
     ns = c.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name")
     name = rec.findtext("name") or ""
     return f"{ns}::{name}" if ns and ns != "damp" else name

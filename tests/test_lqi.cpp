@@ -634,8 +634,8 @@ TEST_CASE("LQRCost, InputLimits, DemandLimit, TrackedOutputs, the disturbance mo
     static_assert(damp::is_same_v<decltype(clamped), const design::InputLimits<1>>);
     constexpr design::InputLimits two{.lower = {-1.0, -2.0}, .upper = {1.0, 2.0}};
     static_assert(damp::is_same_v<decltype(two), const design::InputLimits<2>>);
-    constexpr DemandLimit limited{.state = 1, .outer = {0, 2}, .lower = -0.2, .upper = 0.2};
-    static_assert(damp::is_same_v<decltype(limited), const DemandLimit<2>> && limited.state == 1 && limited.outer[1] == 2);
+    constexpr design::DemandLimit limited{.state = 1, .outer = {0, 2}, .lower = -0.2, .upper = 0.2};
+    static_assert(damp::is_same_v<decltype(limited), const design::DemandLimit<2>> && limited.state == 1 && limited.outer[1] == 2);
     static_assert(damp::is_same_v<decltype(design::TrackedOutputs{{0, 2}}), design::TrackedOutputs<2>> && damp::is_same_v<decltype(design::TrackedOutputs{}), design::TrackedOutputs<0>>);
     static_assert(damp::is_same_v<decltype(design::InputDisturbance{{0, 2}}), design::InputDisturbance<2>> && damp::is_same_v<decltype(design::OutputDisturbance{}), design::OutputDisturbance<0>>);
     static_assert(damp::is_same_v<decltype(design::PlantDisturbance{{1}}), design::PlantDisturbance<1>>);

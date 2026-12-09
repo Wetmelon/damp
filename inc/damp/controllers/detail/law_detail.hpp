@@ -309,10 +309,10 @@ template<size_t NID, size_t NX, size_t NU, typename T>
  *        and design::state_feedback's, and set_operating_point's at run time.
  */
 template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr OperatingPoint<NXE, NUK, NY, T> filter_point(const OperatingPoint<NX, NU, NY, T>& op) {
+[[nodiscard]] constexpr design::OperatingPoint<NXE, NUK, NY, T> filter_point(const design::OperatingPoint<NX, NU, NY, T>& op) {
     constexpr size_t NXL = NX + (NID * NU);
     static_assert(NXE >= NXL && NUK >= NU && (NXE - NXL) % (NY > 0 ? NY : 1) == 0, "The filter's model holds the plant's, its input delay states, then its late readings'.");
-    OperatingPoint<NXE, NUK, NY, T> out{};
+    design::OperatingPoint<NXE, NUK, NY, T> out{};
     for (size_t i = 0; i < NXE; ++i) {
         if (i < NX) {
             out.x(i) = op.x(i);
@@ -338,7 +338,7 @@ template<size_t NXE, size_t NUK, size_t NID, size_t NX, size_t NU, size_t NY, ty
  *        run time.
  */
 template<size_t NID, size_t NS, size_t NZ, size_t NX, size_t NU, size_t NY, typename T>
-[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_r, const Matrix<NZ, NY, T>& map, const OperatingPoint<NX, NU, NY, T>& op) {
+[[nodiscard]] constexpr ColVec<NS, T> target_offset(const Matrix<NS, NZ, T>& target_r, const Matrix<NZ, NY, T>& map, const design::OperatingPoint<NX, NU, NY, T>& op) {
     static_assert(NS >= NU, "The target is [x_t; u_t].");
     const auto    on_model = filter_point<NS - NU, NU, NID>(op);
     ColVec<NS, T> offset = stacked(on_model.x, on_model.u);

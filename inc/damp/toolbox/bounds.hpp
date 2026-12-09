@@ -188,6 +188,8 @@ template<size_t N, typename T>
 
 } // namespace detail
 
+namespace design {
+
 /**
  * @brief A limit on what a state-feedback law's outer terms ask of one of its states: a cascade's
  *        outer limit, inside one gain
@@ -242,7 +244,7 @@ template<size_t N, typename T>
  *
  * A runtime that holds its matrices holds it with its other limits, read with `limits()` and set at
  * run time with `set_limits()`
- * (`auto l = law.limits(); l.demand = DemandLimit{…}; law.set_limits(l);`, and
+ * (`auto l = law.limits(); l.demand = design::DemandLimit{…}; law.set_limits(l);`, and
  * `l.demand = {}` turns it off). The Law of a `constexpr` design holds
  * it as a constant of the type, so it costs that law nothing, and has no set_limits; its ::Tunable
  * holds it as a member, and its set_limits refuses one where the design gives none.
@@ -261,7 +263,7 @@ template<size_t N, typename T>
 template<size_t M, typename T = double>
 struct DemandLimit {
     static_assert(M > 0, "DemandLimit lists the terms that ask by index: .outer = {i, ...}, at least one.");
-    using option_kind = design::kind::DemandLimit; ///< Its kind of design option
+    using option_kind = kind::DemandLimit; ///< Its kind of design option
 
     size_t state{static_cast<size_t>(-1)}; ///< s: the state asked for, an index of the plant state x (required)
     // An array, so that bare braces give M.
@@ -269,6 +271,8 @@ struct DemandLimit {
     T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest they may ask of x_s, as a deviation from the reference point, the target with one [units of x_s]; default unbounded
     T      upper{damp::numeric_limits<T>::max()};  ///< The highest they may ask of x_s, as that deviation [units of x_s]; default unbounded
 };
+
+} // namespace design
 
 namespace detail {
 
@@ -382,7 +386,7 @@ public:
 
     /** @brief The limit @p d on N terms, its outer terms flagged. Its box is tested in U, before as<T>() reads an infinite end as unbounded. */
     template<size_t M, typename U>
-    constexpr DemandTerms(const DemandLimit<M, U>& d) // NOLINT(google-explicit-constructor): limits.demand = DemandLimit{…}
+    constexpr DemandTerms(const design::DemandLimit<M, U>& d) // NOLINT(google-explicit-constructor): limits.demand = design::DemandLimit{…}
         : state{d.state}, lim{box(d).template as<T>()}, usable_{d.state < N && box(d).valid()} {
         for (size_t j = 0; j < M; ++j) {
             const size_t i = d.outer[j];
@@ -441,7 +445,7 @@ private:
 
     /** @brief The box of a DemandLimit's ends, in its own scalar. */
     template<size_t M, typename U>
-    [[nodiscard]] static constexpr Bounds<1, U> box(const DemandLimit<M, U>& d) {
+    [[nodiscard]] static constexpr Bounds<1, U> box(const design::DemandLimit<M, U>& d) {
         return Bounds<1, U>{.lower = ColVec<1, U>{d.lower}, .upper = ColVec<1, U>{d.upper}};
     }
 
