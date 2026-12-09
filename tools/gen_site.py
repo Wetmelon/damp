@@ -760,6 +760,7 @@ def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str
   <a class="logo" href="index.html"><img src="icon.svg" alt="" width="22" height="22">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
   <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
   <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
+  <div class="theme tips" role="group" aria-label="Hover tips"><button type="button" data-tips="1">Tips</button><button type="button" data-tips="0">No tips</button></div>
   <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
   <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
 </header>
@@ -980,10 +981,12 @@ def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str],
     forms = []
     for i, f in enumerate(d.fs):
         ps = f.findall("params/param")
+        # The form without Ts, beside its twin with Ts, takes the plant already sampled: sysd, as MATLAB names one.
+        names = ["sysd" if i in d.sampled and j == 0 and a == "sys" else a for j, a in enumerate(d.args[i])]
         forms.append({
-            "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p) and not (spec and a == spec["name"])),
+            "label": ", ".join(a for a, p in zip(names, ps) if not is_pack(p) and not (spec and a == spec["name"])),
             "head": d.call(i).split("(")[0],
-            "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
+            "args": ["kTs" if a == "Ts" else a for a, p in zip(names, ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
             "pack": any(is_pack(p) for p in ps),
             "sampled": "Ts" in d.args[i],  # a delay is a model of the plant: an option of the form that samples it
             "href": "#" + d.anchor(i),

@@ -87,7 +87,7 @@
     for (const el of document.querySelectorAll("code.hl")) el.innerHTML = hl(el.textContent);
 
     // --- The theme: light, dark or the OS's; ?theme=dark forces one without saving it -------------
-    const root = document.documentElement, tb = [...document.querySelectorAll(".theme button")];
+    const root = document.documentElement, tb = [...document.querySelectorAll(".theme button[data-t]")];
     // The theme rides along in every link to another page, ?theme=, which the page's head reads
     // first: a browser that keeps no localStorage for file:// pages or a sandboxed frame keeps it too.
     const carry = t => {
@@ -107,6 +107,24 @@
     const forced = new URLSearchParams(location.search).get("theme");
     setTheme(forced !== null ? forced : saved !== null ? saved : (root.dataset.theme || ""), false);
     for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t, true));
+
+    // --- Hover tips: a title shows on hover, or waits in data-tip while tips are off; one choice, kept --
+    let tips = true;
+    try { tips = localStorage.getItem("damp-tips") !== "0"; } catch (e) { }
+    const tipButtons = [...document.querySelectorAll(".tips button")];
+    const applyTips = scope => {
+        for (const el of scope.querySelectorAll(tips ? "[data-tip]" : "[title]")) {
+            if (tips) { el.title = el.dataset.tip; delete el.dataset.tip; } else { el.dataset.tip = el.title; el.removeAttribute("title"); }
+        }
+    };
+    const setTips = on => {
+        tips = on;
+        for (const b of tipButtons) b.setAttribute("aria-pressed", (b.dataset.tips === "1") === on);
+        try { localStorage.setItem("damp-tips", on ? "1" : "0"); } catch (e) { }
+        applyTips(document);
+    };
+    for (const b of tipButtons) b.addEventListener("click", () => setTips(b.dataset.tips === "1"));
+    setTips(tips);
 
     // --- Code blocks wrap their long lines, or scroll them: one choice for every block, kept -------
     let wrap = true;
@@ -255,6 +273,7 @@
                 }
             }
             ctl.innerHTML = h;
+            applyTips(ctl);
 
             const opts = off ? [] : D.order.filter(chosen).map(typeOf);
             const args = f.args.map(a => D.spec && a === D.spec.name ? D.spec.types[st.spec].call : a);
