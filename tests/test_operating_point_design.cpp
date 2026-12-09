@@ -26,6 +26,7 @@
 #include "damp/design/linearization.hpp"
 #include "damp/design/status.hpp"
 #include "damp/design/steady_state_target.hpp"
+#include "damp/estimation/detail/estimate.hpp"
 #include "damp/estimation/fixed_gain_observer.hpp"
 #include "damp/estimation/kalman.hpp"
 #include "damp/estimation/observer.hpp"
@@ -873,6 +874,24 @@ TEST_SUITE("Operating point designs") {
         check_at_rest<T>(lqgi, y);
         typename Law<kLqgiFed, T>::Dense lqgi_dense{kLqgiFed.as<T>()};
         check_at_rest<T>(lqgi_dense, y);
+    }
+
+    TEST_CASE("detail::formed keeps a difference from the point before the small term, under fast-math: (y − y_op) − c, never y − (y_op + c)") {
+        //! The contract every law about a point rests on, on its own (AGENTS.md, "Operating points").
+        //! In float y_op = 4096 resolves 4.9e-4: y − (y_op + c) would round c away, and (y − y_op)
+        //! is exact (Sterbenz), so the formed difference less c is the float of 0.25 − c exactly.
+        //! The runner builds at -O3 -ffast-math (and again for x86-64-v3), where g++ may regroup.
+        const float y_op = handed_over(4096.0f);
+        const float y = handed_over(4096.25f);
+        const float c = handed_over(3.0e-5f);
+        const float exact = 0.25f - 3.0e-5f;
+        CHECK(detail::formed(y - y_op) - c == exact);
+        const ColVec<2, float> ys{y, y};
+        const ColVec<2, float> ops{y_op, y_op};
+        const ColVec<2, float> d = detail::formed(ColVec<2, float>(ys - ops));
+        CHECK(d(0) - c == exact);
+        CHECK(d(1) - c == exact);
+        static_assert(detail::formed(2.5) == 2.5); // constant-evaluated: no fence, the value itself
     }
 
     TEST_CASE("A filter's estimate stays a deviation at a point far from 0, under fast-math too: every law on a filter in float") {

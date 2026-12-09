@@ -263,9 +263,22 @@ struct [[nodiscard]] LinearizationResult {
      * one typed in exactly (the origin of a model with f(0, 0) = 0). A point off an equilibrium by
      * a part in a thousand of its coordinates is not: the model moves there, by drift.
      *
-     * @return true at rest; false for a drift past that bound, or one that is not finite
+     * It is a residual scaled by the point's coordinates through the Jacobians, not an estimate of
+     * the rounding f made when it was evaluated. The two agree when the terms that cancel at the
+     * point depend on x or u, as gravity against a torque or a flow against a level do. Terms that
+     * cancel and depend on neither (two constants, or a function saturated there) are not in sᵢ:
+     * their rounding can exceed the bound, and a true equilibrium of such a model is refused. A
+     * design then takes `lin.to_state_space()` with the point as an OperatingPoint option, which
+     * states the rest point instead of testing it. In float the bound is about 1e-4 of the terms'
+     * size, the scalar's own resolution of them.
+     *
+     * @return true at rest; false for a drift past that bound, one that is not finite, or a
+     *         linearization that did not succeed
      */
     [[nodiscard]] constexpr bool at_rest() const {
+        if (!success) {
+            return false; // a refused linearization, or none: its zeros say nothing about the model
+        }
         const auto          finite = [](T v) { return damp::isfinite(v); };
         const ColVec<NX, T> s = detail::term_sizes<NX, NX, NU, T>(hcat(A, B), operating_point.x, operating_point.u);
         return mat::all_of(drift, finite) && mat::all_of(s, finite) && detail::residual_within(drift, s, T{2} * detail::trim_certificate<NX, NU, T>);
