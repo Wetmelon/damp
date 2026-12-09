@@ -7,7 +7,9 @@ and this project uses [Semantic Versioning](https://semver.org/) for tags.
 0.x releases may break API without a deprecation cycle (see [AGENTS.md](AGENTS.md)
 and [known limitations](docs/known_limitations.md)).
 
-## [Unreleased]
+## [0.5.0] — 2026-12-09
+
+The API shape in one breaking release: designs and laws about an operating point, absolute at every boundary; the spec after the plant names its type; options that exclude each other refused together; one tick shape and return type for every law and estimator; and the old names and namespaces gone. Each break is marked, and [docs/migrating_0.5.md](docs/migrating_0.5.md) lists them.
 
 ### Added
 
@@ -473,6 +475,7 @@ Runtime controllers and estimators default to `float`; design synthesis defaults
 
 See [docs/known_limitations.md](docs/known_limitations.md).
 
+[0.5.0]: https://github.com/Wetmelon/damp/releases/tag/v0.5.0
 [0.4.1]: https://github.com/Wetmelon/damp/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Wetmelon/damp/releases/tag/v0.4.0
 [0.3.1]: https://github.com/Wetmelon/damp/releases/tag/v0.3.1

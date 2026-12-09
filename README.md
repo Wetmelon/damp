@@ -2,7 +2,7 @@
 
 Compile-time controls for embedded C++. Header-only, C++20.
 
-v0.4.1 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.4](docs/migrating_0.5.md) · BSL-1.0 ([LICENSE](LICENSE))
+v0.5.0 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrating from 0.4](docs/migrating_0.5.md) · BSL-1.0 ([LICENSE](LICENSE))
 
 `design::state_feedback` (and the rest) run at compile time or init. The MCU keeps a small
 runtime and calls `step` every tick. SIL uses that same object. Hardware variants
