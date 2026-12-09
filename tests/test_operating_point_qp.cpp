@@ -268,11 +268,11 @@ void check_far(Law& law, Hand& hand, const Tick& tick, const HandTick& hand_tick
         if constexpr (Measured) {
             const ColVec<2, T> x{handed_over(dx(0) + p.x(0)), dx(1)};
             u = tick(law, x, k);
-            u_hand = hand_tick(hand, ColVec<2, T>{handed_over(x(0) - p.x(0)), dx(1)}, k) + p.u(0);
+            u_hand = hand_tick(hand, ColVec{handed_over(x(0) - p.x(0)), dx(1)}, k) + p.u(0);
         } else {
             const T y = handed_over((gear * dx(0)) + p.y(0)); // the reading, as the sensor rounds it
-            u = tick(law, ColVec<1, T>{y}, k);
-            u_hand = hand_tick(hand, ColVec<1, T>{handed_over(y - p.y(0))}, k) + p.u(0);
+            u = tick(law, ColVec{y}, k);
+            u_hand = hand_tick(hand, ColVec{handed_over(y - p.y(0))}, k) + p.u(0);
         }
         CHECK(within_ulps(u, u_hand, T{16}, p.u(0)));
         dx = next(dx, u, p, static_cast<T>(0.05) * static_cast<T>((k / 50) % 2)); // a push that comes and goes
@@ -570,31 +570,31 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         const auto previewed = [&](auto& l, const auto& m, int k) {
             typename std::remove_cvref_t<decltype(l)>::Preview ahead{};
             for (size_t j = 0; j < ahead.size(); ++j) {
-                ahead[j] = ColVec<1, T>{ramp(k, j)};
+                ahead[j] = ColVec{ramp(k, j)};
             }
             return l.step(ahead, m);
         };
         const auto previewed_hand = [&](auto& l, const auto& m, int k) {
             typename std::remove_cvref_t<decltype(l)>::Preview ahead{};
             for (size_t j = 0; j < ahead.size(); ++j) {
-                ahead[j] = ColVec<1, T>{handed_over(ramp(k, j) - y_op)};
+                ahead[j] = ColVec{handed_over(ramp(k, j) - y_op)};
             }
             return l.step(ahead, m);
         };
         // A planned trajectory beside r is a difference from the target, the same for both laws.
         const auto fed = [&](auto& l, const auto& m, int k) {
-            return l.step(r, ColVec<2, T>{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec<1, T>{static_cast<T>(0.125)}, m);
+            return l.step(r, ColVec{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec{static_cast<T>(0.125)}, m);
         };
         const auto fed_hand = [&](auto& l, const auto& m, int k) {
-            return l.step(r_hand, ColVec<2, T>{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec<1, T>{static_cast<T>(0.125)}, m);
+            return l.step(r_hand, ColVec{static_cast<T>(0.01) * static_cast<T>(k % 3), static_cast<T>(0.02)}, ColVec{static_cast<T>(0.125)}, m);
         };
         // A regulator's is absolute: the hand law's comes less the point.
         const T    x_op = static_cast<T>(kFar.x(0));
         const T    u_op = static_cast<T>(kFar.u(0));
         const auto planned = [&](int k) { return handed_over(x_op + (static_cast<T>(0.25) * static_cast<T>(k % 3))); };
-        const auto followed = [&](auto& l, const auto& m, int k) { return l.step(ColVec<2, T>{planned(k), static_cast<T>(0.25)}, ColVec<1, T>{handed_over(u_op + static_cast<T>(0.125))}, m); };
+        const auto followed = [&](auto& l, const auto& m, int k) { return l.step(ColVec{planned(k), static_cast<T>(0.25)}, ColVec{handed_over(u_op + static_cast<T>(0.125))}, m); };
         const auto followed_hand = [&](auto& l, const auto& m, int k) {
-            return l.step(ColVec<2, T>{handed_over(planned(k) - x_op), static_cast<T>(0.25)}, ColVec<1, T>{handed_over(handed_over(u_op + static_cast<T>(0.125)) - u_op)}, m);
+            return l.step(ColVec{handed_over(planned(k) - x_op), static_cast<T>(0.25)}, ColVec{handed_over(handed_over(u_op + static_cast<T>(0.125)) - u_op)}, m);
         };
         const auto steered = [&](auto& l, const auto& m, int k) {
             if (k == 0) {
@@ -608,8 +608,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
             }
             return l.step(r_hand, m);
         };
-        const auto pushed = [&](auto& l, const auto& m, int k) { return l.step(r, ColVec<1, T>{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
-        const auto pushed_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ColVec<1, T>{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
+        const auto pushed = [&](auto& l, const auto& m, int k) { return l.step(r, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
+        const auto pushed_hand = [&](auto& l, const auto& m, int k) { return l.step(r_hand, ColVec{handed_over(static_cast<T>(0.1) * static_cast<T>((k / 30) % 2))}, m); };
 
         SUBCASE("on the measured state: a target, a Preview, a trajectory beside r, an input target") {
             check_far_spellings<kFarMeasured, kFarMeasuredHand, true, T>(held, held_hand, kFar);
@@ -661,8 +661,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 const T u = handed_over(p.u(0) + push + (static_cast<T>(1e-3) * static_cast<T>(k % 7)));
                 dx = next(dx, u, p);
                 const T y = handed_over(dx(0) + p.y(0) + (static_cast<T>(0.01) * static_cast<T>((k * 7) % 5 - 2)));
-                about.step(ColVec<1, T>{y}, ColVec<1, T>{u});
-                hand.step(ColVec<1, T>{handed_over(y - p.y(0))}, ColVec<1, T>{handed_over(u - p.u(0))});
+                about.step(ColVec{y}, ColVec{u});
+                hand.step(ColVec{handed_over(y - p.y(0))}, ColVec{handed_over(u - p.u(0))});
                 CHECK(about.last_status() == hand.last_status());
                 CHECK(within_ulps(about.state()(0), hand.state()(0) + p.x(0), T{1})); // the position: the point added once, an ulp of x_op
                 // The velocity, whose point is 0, is what the window holds: to the rounding of the window's positions, where
@@ -681,7 +681,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 const ColVec<2, T> x{handed_over(p.x(0) + static_cast<T>(0.05) + (static_cast<T>(0.01) * static_cast<T>(k))), static_cast<T>(0.2)};
                 const ColVec<2, T> x_next{handed_over(p.x(0) + static_cast<T>(0.06) + (static_cast<T>(0.01) * static_cast<T>(k))), static_cast<T>(0.2)};
                 const T            u = about.control(x, x_next);
-                const T            u_hand = hand.control(ColVec<2, T>{handed_over(x(0) - p.x(0)), x(1)}, ColVec<2, T>{handed_over(x_next(0) - p.x(0)), x_next(1)}) + p.u(0);
+                const T            u_hand = hand.control(ColVec{handed_over(x(0) - p.x(0)), x(1)}, ColVec{handed_over(x_next(0) - p.x(0)), x_next(1)}) + p.u(0);
                 CHECK(within_ulps(u, u_hand, T{8}, p.u(0))); // 3000 ulps of u_op off where B⁺(A − I) multiplied x* and x_op apart
             }
         };
@@ -708,8 +708,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 Preview ahead_hand{};
                 for (size_t j = 0; j < ahead.size(); ++j) {
                     const T y = handed_over(p.y(0) + static_cast<T>(0.05) + (static_cast<T>(0.01) * static_cast<T>(k + static_cast<int>(j))));
-                    ahead[j] = ColVec<1, T>{y};
-                    ahead_hand[j] = ColVec<1, T>{handed_over(y - p.y(0))};
+                    ahead[j] = ColVec{y};
+                    ahead_hand[j] = ColVec{handed_over(y - p.y(0))};
                 }
                 const auto q = about.step(ahead);
                 const auto q_hand = hand.step(ahead_hand);
@@ -775,7 +775,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
                 Preview ahead_hand{};
                 for (size_t j = 0; j < ahead.size(); ++j) {
                     const T y = static_cast<T>(0.45) + (static_cast<T>(0.01) * static_cast<T>(k + static_cast<int>(j)));
-                    ahead[j] = ColVec<1, T>{y};
+                    ahead[j] = ColVec{y};
                     ahead_hand[j] = ColVec<1, T>{y - p.y(0)};
                 }
                 const auto q = about.step(ahead);
@@ -862,8 +862,8 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
     TEST_CASE_TEMPLATE("A linearization that is not at rest is refused by every design about its point; the one a trim found is taken", T, float, double) {
         using Status = design::DesignStatus;
         const T               ts = static_cast<T>(kTs);
-        const auto            f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec<2, T>{x(1), u(0) - T{2}}; }; // the slope's pull of 2
-        const auto            h = [](const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) { return ColVec<1, T>{x(0) + static_cast<T>(0.2)}; };
+        const auto            f = [](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), u(0) - T{2}}; }; // the slope's pull of 2
+        const auto            h = [](const ColVec<2, T>& x, const ColVec<1, T>& /*u*/) { return ColVec{x(0) + static_cast<T>(0.2)}; };
         const design::LQRCost cost{.Q = Matrix{{10.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
 
         // Half a unit more than the pull: the cart accelerates there. The linearization succeeds and keeps it.

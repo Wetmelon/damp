@@ -985,7 +985,7 @@ TEST_CASE_TEMPLATE("A RecursiveArrival from an uncertain prior takes the reading
     //! The restart: the last estimate is the guess, unsure by 0.3 (P₀ = 0.1).
     const T last = a.state()(0);
     level = 0.25;
-    a.reset(ColVec<1, T>{last}); // a restart: the window of the readings at 0.6 is forgotten
+    a.reset(ColVec{last}); // a restart: the window of the readings at 0.6 is forgotten
     REQUIRE(b.reset(ColVec<1, T>{last}, Matrix<1, 1, T>{{static_cast<T>(0.1)}}));
     double restart_a = 0.0;
     double restart_b = 0.0;
@@ -1002,8 +1002,8 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
         MHE                             a{recursive ? design::mhe<8>(kTank, trusted, design::RecursiveArrival{}).template as<T>() : design::mhe<8>(kTank, trusted).template as<T>()};
         MHE                             b = a;
         for (size_t k = 0; k < 40; ++k) {
-            a.step(ColVec<1, T>{static_cast<T>(0.6)}, ColVec<1, T>{static_cast<T>(0.6)});
-            b.step(ColVec<1, T>{static_cast<T>(0.6)}, ColVec<1, T>{static_cast<T>(0.6)});
+            a.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
+            b.step(ColVec{static_cast<T>(0.6)}, ColVec{static_cast<T>(0.6)});
         }
         const ColVec<1, T> there{static_cast<T>(0.25)};
         a.reset(there);
@@ -1013,7 +1013,7 @@ TEST_CASE_TEMPLATE("reset(x0) restarts an MHE mid-run: the window forgotten, as 
         for (size_t k = 0; k < 12; ++k) {
             const T xa = a.step(there, there)(0);
             const T xb = b.step(there, there)(0);
-            CHECK(xa == xb);
+            CHECK(within_ulps(xa, xb, T{4}, there(0))); // two inlined copies of one tick: to a few ulps, never bit for bit (AGENTS.md)
             CHECK(damp::abs(xa - there(0)) < static_cast<T>(1e-3));
         }
     }

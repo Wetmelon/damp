@@ -233,7 +233,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
 
     TEST_CASE_TEMPLATE("the result keeps the model's ẋ at the point, its drift: 0 at an equilibrium, f(x, u) anywhere else", T, float, double) {
         const T    g = static_cast<T>(9.81);
-        const auto f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec<2, T>{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
+        const auto f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
         const T    theta = static_cast<T>(0.5);
         const T    hold = -g * damp::sin(theta); // the torque that balances gravity at θ
 
@@ -273,7 +273,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
     TEST_CASE_TEMPLATE("a point far from 0 is judged against its own terms: at rest to their rounding, whatever the units", T, float, double) {
         // ẋ = −k·(x − u): a first-order lag at x = u = 4096·k', where each term of ẋ is 1e6 and their difference rounds at 1e6·ε
         const T    k = static_cast<T>(250.0);
-        const auto lag = [k](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec<1, T>{(k * u(0)) - (k * x(0))}; };
+        const auto lag = [k](const ColVec<1, T>& x, const ColVec<1, T>& u) { return ColVec{(k * u(0)) - (k * x(0))}; };
         const T    level = static_cast<T>(4096.0);
         CHECK(design::linearize(lag, design::OperatingPoint{.x = {level}, .u = {level}}).at_rest());
         // One step of the scalar away: the terms' rounding, still at rest

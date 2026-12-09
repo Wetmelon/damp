@@ -121,7 +121,7 @@ struct HeldGains {
     template<size_t N, typename T>
     using PointU = ColVec<N, T>; ///< The operating point's u
     template<size_t N, typename T>
-    using PointR = ColVec<N, T>; ///< The integrators' reference at the point (point_reference)
+    using PointR = ColVec<N, T>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
     template<size_t R, size_t C, typename T>
     using PointMap = Matrix<R, C, T>; ///< The reference's map of y, for set_operating_point
 };
@@ -325,7 +325,12 @@ struct StateFeedbackCore {
     using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
     using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
     using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
-    using TargetOffsetStore = Store::template TargetOffset<NXE + NU, T>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)
+    /** @brief The target's stores about a point where the law holds them as members: the offset, and r at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
+    struct HeldTargetPoint {
+        using Offset = Store::template TargetOffset<NXE + NU, T>;                                      ///< The offset
+        using Reference = detail::maybe<(ND > 0), ColVec<NZ, T>, detail::OffSlot::target_reference>; ///< r at the point
+    };
+    using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
     using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, !Store::constant>, detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
@@ -775,7 +780,8 @@ public:
      * Refused (false, nothing changed) for a failed or continuous result, a matrix with an entry
      * that is not finite, a tracking time that is negative or not finite, and on a `constexpr`
      * design's Law<kRes, T> a matrix with a nonzero where the Law's design has an exact 0. A law
-     * that was not valid() is valid after one it takes.
+     * that was not valid() is valid after one it takes, its memory started as the constructor
+     * starts it: at the design's operating point about one.
      * @note One context owns a law: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename U, typename Observer>
@@ -789,7 +795,13 @@ public:
                 return false; // all or none: nothing of the law's is installed yet
             }
         }
+        const bool started = valid_;
         install(result);
+        if constexpr (kPoint) {
+            if (!started) {
+                start_memory(); // a law with no design before: its memory at the point, as the constructor starts it
+            }
+        }
         valid_ = true;
         return true;
     }
