@@ -99,7 +99,12 @@
     const setTheme = (t, save) => {
         if (t) root.dataset.theme = t; else delete root.dataset.theme;
         for (const b of tb) b.setAttribute("aria-pressed", b.dataset.t === (t || ""));
-        if (save) { try { localStorage.setItem("damp-theme", t); } catch (e) { } }
+        if (save) {
+            try { localStorage.setItem("damp-theme", t); } catch (e) { }
+            // the page's own ?theme= too: a refresh reads it before localStorage, and would bring the old theme back
+            const u = new URL(location.href);
+            if (u.searchParams.has("theme")) { u.searchParams.set("theme", t || ""); try { history.replaceState(history.state, "", u); } catch (e) { } }
+        }
         carry(t || "");
     };
     let saved = null;
