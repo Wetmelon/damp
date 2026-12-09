@@ -18,13 +18,8 @@
  * Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}. The scalar is the model's, or the gains',
  * and Ts converts to it.
  *
- * | Rule | Models | What it does |
- * | --- | --- | --- |
- * | SIMC{.tau_c, .mode} | FOPDT | Skogestad's IMC rule, one number: the closed-loop time constant |
- * | AMIGO{} | FOPDT; Ultimate with .K | Åström and Hägglund's robust PI (M_s ≈ 1.4) |
- * | LoopShape{.wc, .phase_margin, .mode} | StateSpace, TransferFunction; Ultimate | a crossover and a phase margin, the closed loop certified on a plant; the relay autotuner's phase-margin design at the ultimate point |
- * | PolePlacement{.omega, .zeta, .omega_i} | first- or second-order StateSpace / TransferFunction | a PI on the first, a PD or PID with its filter on the second, in closed form |
- * | Poles{p…} | first-order StateSpace / TransferFunction | the s-plane poles of the law sampled at Ts, exact: two for a PI, three for a PID |
+ * The rules (SIMC, AMIGO, LoopShape, PolePlacement, Poles) and the models each takes are listed
+ * on design::pid, and each rule's own doc says what it does.
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
  * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its

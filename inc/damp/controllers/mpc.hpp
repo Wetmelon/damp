@@ -2530,8 +2530,7 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  *
  * @par Options
  * - `InputLimits`: hard rows on u over the control horizon, as MATLAB®'s are by default; left out,
- *   u is unbounded. The weights act on u scaled by this range, so a limit retunes the loop, even
- *   one that never binds (#255).
+ *   u is unbounded.
  * - `InputRateLimits`: hard rows Δu ∈ [lower, upper]·Ts over the control horizon, so the plan is
  *   one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the
  *   rows the same way (MPCLimits::input_rate). u_prev is the held input.
@@ -2580,8 +2579,8 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  * - `OutputLimits`: soft rows on the outputs it lists, over the whole prediction horizon, on the
  *   absolute outputs the QP predicts, as MATLAB®'s are on the plant's: a limit that should ride
  *   the reference (a speed window around the commanded speed) is moved at run time with
- *   set_limits (MPCLimits::output). Qy acts on each listed output divided by its range, so a limit
- *   retunes the loop (#255). With a disturbance model the predicted outputs carry d̂ through C_d.
+ *   set_limits (MPCLimits::output). With a disturbance model the predicted outputs carry d̂ through
+ *   C_d.
  * - `StateLimits`: rows on the predicted states it lists over the whole prediction horizon: a
  *   lean, a speed or a temperature the law must keep within without tracking it. They share the
  *   output limits' slack, its penalty ρ MPCCost::ecr_weight, and set_limits moves them at run

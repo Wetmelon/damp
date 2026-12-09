@@ -808,8 +808,10 @@ class Design:
         self.fs = [f for f in c.functions(name) if not inlines(f.find("doc/brief"), c).startswith("Refuses")]
         self.parts = [split_sections(f.find("doc/document")) for f in self.fs]
         self.option_notes: dict[str, list[str]] = {}
+        self.note_names: dict[str, tuple[list[str], str]] = {}  # a note as shown -> the options it names, and its text as written
         for _, secs in self.parts:
             for names, html_ in keyed_items(secs.get("Options", []), c):
+                self.note_names[capitalized(html_)] = (names, html_)
                 for n in names:
                     self.option_notes.setdefault(n, []).append(capitalized(html_))
         self.targs = [spelled_tparams(f) for f in self.fs]
@@ -1081,12 +1083,18 @@ def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, st
     for g in listed.groups:
         names = [code_html(esc(option_table.legend_name(k, labels, meanings))) for k in g]
         opt += f"<p>At most one of {option_table.listing(names)} per call.</p>"
+    # A note that names options of several kinds is said once, above the options, not under each of them.
+    kind_of = {r.findtext("name"): k for k in listed.kinds for r in kind_types(k, c, labels)}
+    shared = {h for h, (ns, _) in d.note_names.items() if len({kind_of[n] for n in ns if n in kind_of}) > 1}
+    for h in sorted(shared, key=list(d.note_names).index):
+        ns, raw = d.note_names[h]
+        opt += raw.replace("<p>", "<p>" + option_table.listing([f"<code>{esc(n)}</code>" for n in ns]) + ": ", 1)
     for k in listed.kinds:
         recs = kind_types(k, c, labels)
         if not recs:
             continue
         names = [r.findtext("name") or "" for r in recs]
-        notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, [])))
+        notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, []) if h not in shared))
         if d.twin and names[0] in ("InputDelay", "OutputDelay"):
             notes.insert(0, "<p>With <code>Ts</code> only: a delay is sampled with the plant.</p>")
         inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
@@ -1234,8 +1242,13 @@ DOC_PAGES = {src: page for _, src, page in DOCS}
 LINKS_ROW = 4
 
 
-def doc_href(target: str, base: str = "") -> str:
-    """The href of a link in a doc at @p base (a path from the repo root) to @p target: a doc the site writes is its page, anything else in the repo is the file on GitHub."""
+TYPE_PAGES: dict[str, str] = {}  # an option's or a spec's name -> its page, for a doc's link to its header
+
+
+def doc_href(target: str, base: str = "", text: str = "") -> str:
+    """The href of a link in a doc at @p base (a path from the repo root) to @p target: a doc the site writes is its page,
+    a header linked by the name of an option or a spec it holds (@p text, `OperatingPoint`) is that type's page, and
+    anything else in the repo is the file on GitHub."""
     if "://" in target or target.startswith(("#", "mailto:")):
         return target
     path, _, anchor = target.partition("#")
@@ -1243,7 +1256,7 @@ def doc_href(target: str, base: str = "") -> str:
     resolved = re.sub(r"(^|/)\./", r"\1", resolved)
     while "/../" in "/" + resolved:
         resolved = re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)
-    page = DOC_PAGES.get(resolved)
+    page = DOC_PAGES.get(resolved) or (TYPE_PAGES.get(text) if resolved.startswith("inc/") and not anchor else None)
     if page:
         return page + (f"#{anchor}" if anchor else "")
     return f"{GITHUB}/blob/main/{resolved}" + (f"#{anchor}" if anchor else "")
@@ -1284,9 +1297,11 @@ def doc_page(src: str) -> tuple[str, str, list[tuple[str, str]]]:
             elif t.tag == "h2":
                 toc.append((t.attrGet("id"), text))
         if t.type == "inline":
-            for c in t.children or []:
+            kids = t.children or []
+            for k, c in enumerate(kids):
                 if c.type == "link_open":
-                    c.attrSet("href", doc_href(c.attrGet("href") or "", src))
+                    text = kids[k + 1].content if k + 1 < len(kids) else ""
+                    c.attrSet("href", doc_href(c.attrGet("href") or "", src, text))
                 elif c.type == "image":
                     c.attrSet("src", doc_href(c.attrGet("src") or "", src))
     keep = [t for i, t in enumerate(tokens) if i not in skip]
@@ -1404,6 +1419,7 @@ def main() -> int:
     for kind, recs in (("option", option_recs), ("spec", spec_recs)):
         for _, r in recs:
             c.pages[r.findtext("id") or ""] = c.type_pages[r.findtext("name") or ""] = page_file(kind, r.findtext("name") or "")
+    TYPE_PAGES.update(c.type_pages)
     designs = {d: Design(d, c) for d in PAGED}
     takers = takers_of(designs, lists, labels)
 
