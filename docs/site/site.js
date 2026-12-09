@@ -244,9 +244,6 @@
 
         const render = () => {
             const f = D.forms[st.form], off = !f.pack;
-            const typeRow = k => !off && chosen(k) && D.kinds[k].types.length > 1
-                ? row(`${D.kinds[k].label} type`, "pick one", set(D.kinds[k].label, "seg", D.kinds[k].types.map((t, i) => btn({ act: "type", k, v: i }, t.name, t.title, (st.type[k] || 0) === i, false))))
-                : "";
             let h = "";
             if (D.forms.length > 1) {
                 h += row("Form", "pick one", set("Form", "seg", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false))));
@@ -264,12 +261,17 @@
                 D.groups.forEach((g, gi) => {
                     if (!g.length || D.kinds[g[0]].row !== r) return;
                     const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
-                    for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));
-                    h += row(r, "one of", set(r, "seg", bs)) + g.map(typeRow).join("");
+                    for (const k of g) { // a kind of several types offers each type: InputDisturbance, not Disturbance and then its type
+                        D.kinds[k].types.forEach((t, i) => {
+                            const many = D.kinds[k].types.length > 1;
+                            bs.push(btn({ act: "pick", g: gi, v: k, t: i }, many ? t.name : D.kinds[k].label, many ? t.title : D.kinds[k].title, st.pick[gi] === k && (st.type[k] || 0) === i, off || !takes(k)));
+                        });
+                    }
+                    h += row(r, "one of", set(r, "seg", bs));
                 });
                 const cs = D.chips.filter(k => D.kinds[k].row === r);
                 if (cs.length) {
-                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k))))) + cs.map(typeRow).join("");
+                    h += row(r, "any of", set(r, "chips", cs.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, takes(k) ? D.kinds[k].title : "Only on the form with Ts: a delay is sampled with the plant", st.on.has(k) && takes(k), off || !takes(k)))));
                 }
             }
             ctl.innerHTML = h;
@@ -285,14 +287,13 @@
         ctl.addEventListener("click", e => {
             const b = e.target.closest("button");
             if (!b || b.disabled) return;
-            const { act, v, g, k } = b.dataset;
+            const { act, v, g, k, t } = b.dataset;
             if (act === "form") st.form = +v;
             else if (act === "spec") st.spec = +v;
-            else if (act === "pick") st.pick[+g] = v;
+            else if (act === "pick") { st.pick[+g] = v; if (t !== undefined) st.type[v] = +t; }
             else if (act === "chip") { if (st.on.has(v)) st.on.delete(v); else st.on.add(v); }
-            else if (act === "type") st.type[k] = +v;
             render();
-            const again = ctl.querySelector(`button[data-act="${act}"][data-v="${CSS.escape(v)}"]${g !== undefined ? `[data-g="${g}"]` : ""}${k !== undefined ? `[data-k="${CSS.escape(k)}"]` : ""}`);
+            const again = ctl.querySelector(`button[data-act="${act}"][data-v="${CSS.escape(v)}"]${g !== undefined ? `[data-g="${g}"]` : ""}${k !== undefined ? `[data-k="${CSS.escape(k)}"]` : ""}${t !== undefined ? `[data-t="${t}"]` : ""}`);
             if (again) again.focus();
         });
         const copy = document.getElementById("bcopy");
