@@ -1162,7 +1162,7 @@ template<size_t NX, size_t NU, typename T>
  * boundary is unseen by the cost, i.e. (A − B R⁻¹ Nᵀ, Q − N R⁻¹ Nᵀ) has no unobservable
  * eigenvalue on it (with a singular R, N = 0 and the pair is (A, Q)). So: not_stabilizable
  * when (A, B) is not stabilizable, bad_weights when such a mode is unseen (Q is what to
- * change), else @p otherwise: a solver that did not converge, or a certificate that failed.
+ * change), else `otherwise`: a solver that did not converge, or a certificate that failed.
  *
  * @see "Optimal Control" (Anderson & Moore, 1990), §3.3 and §4.3
  */

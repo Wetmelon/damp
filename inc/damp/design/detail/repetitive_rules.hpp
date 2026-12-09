@@ -42,7 +42,7 @@ template<typename T>
     return c;
 }
 
-/** @brief Tap @p i of the unity-DC-gain binomial filter of half-width @p M: C(2M, M + i)/4^M (i = 0 the center). */
+/** @brief Tap @p i of the unity-DC-gain binomial filter of half-width `M`: C(2M, M + i)/4^M (i = 0 the center). */
 [[nodiscard]] constexpr double binomial_tap(size_t M, size_t i) {
     double norm = 1.0; // Σ row of C(2M,·) = 2^{2M} = 4^M
     for (size_t j = 0; j < 2 * M; ++j) {

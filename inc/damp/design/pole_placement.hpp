@@ -1206,7 +1206,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV>
 
 /**
  * @ingroup pole_placement
- * @brief Pole placement for a continuous plant sampled at @p Ts: s-plane poles, discrete gain
+ * @brief Pole placement for a continuous plant sampled at `Ts`: s-plane poles, discrete gain
  *
  * ZOH-discretizes @p sys at @p Ts, maps each pole to z = e^{s·Ts}, and places on the
  * sampled pair, so the gain deploys at Ts with the closed-loop poles chosen in rad/s.
@@ -1729,7 +1729,7 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size
 
 /**
  * @ingroup pole_placement
- * @brief place_jordan for a continuous plant sampled at @p Ts: s-plane eigenvalues, discrete gain
+ * @brief place_jordan for a continuous plant sampled at `Ts`: s-plane eigenvalues, discrete gain
  *
  * ZOH-discretizes @p sys and maps each block's eigenvalue to z = e^{λ·Ts}; block sizes are
  * kept. Refuses a discrete @p sys or a Ts that is not positive and finite with

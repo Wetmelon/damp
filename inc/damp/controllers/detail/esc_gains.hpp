@@ -44,7 +44,7 @@ struct ESCStructure {
     bool      low_pass{true};                                             ///< The gradient's low-pass: left out at lp_omega = 0
 };
 
-/** @brief The structure of the `constexpr` extremum-seeking design @p r: the limits it bounds, its low-pass where its corner is not 0, checked. */
+/** @brief The structure of the `constexpr` extremum-seeking design `r`: the limits it bounds, its low-pass where its corner is not 0, checked. */
 template<typename Result>
 [[nodiscard]] constexpr ESCStructure esc_structure(const Result& r) {
     using U = damp::remove_cvref_t<decltype(r.gains.lp_omega)>;

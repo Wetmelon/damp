@@ -69,7 +69,7 @@ struct PRCoefficients {
  * exactly on ω₀ (design::PRResult::to_discrete_ss uses the same frequency). Divided through by
  * k², with @f$\alpha = \omega_c T_s/2@f$, the denominator is
  * @f$(z-1)^2 + 2\alpha(z^2-1) + \beta^2(z+1)^2@f$, and normalizing by
- * @f$\mathrm{den} = 1 + 2\alpha + \beta^2@f$ gives the coefficients of @ref PRResonator:
+ * @f$\mathrm{den} = 1 + 2\alpha + \beta^2@f$ gives the coefficients of `PRResonator`:
  * @f[
  *   \kappa = \frac{4\beta^2}{\mathrm{den}}, \qquad c_2 = \frac{4\alpha}{\mathrm{den}}, \qquad
  *   \bar b_0 = \frac{2 K_i \alpha}{\mathrm{den}} = \frac{K_i c_2}{2}
@@ -97,7 +97,7 @@ template<typename T>
     return PRCoefficients<T>{.b0 = b0, .c2 = c2, .kappa = kappa};
 }
 
-/** @brief Whether a resonance at @p w [rad/s] can be placed at @p Ts: finite, positive and below Nyquist π/Ts (the bilinear map folds one at or above it onto another frequency). */
+/** @brief Whether a resonance at @p w [rad/s] can be placed at `Ts`: finite, positive and below Nyquist π/Ts (the bilinear map folds one at or above it onto another frequency). */
 template<typename T>
 [[nodiscard]] constexpr bool pr_resonance_ok(T w, T Ts) {
     return damp::finite_positive(w) && damp::finite_positive(Ts) && (w * Ts < damp::numbers::pi_v<T>);
@@ -164,7 +164,7 @@ public:
           d_(static_cast<T>(o.d_)) {}
 
     /**
-     * @brief Process one sample on the coefficients @p k: d += b̄₀·(x[n] − x[n−2]) − c₂·d − κ·y, then y += d
+     * @brief Process one sample on the coefficients `k`: d += b̄₀·(x[n] − x[n−2]) − c₂·d − κ·y, then y += d
      *
      * The coefficients are the law's (a PRController's members, or the constants of a `constexpr`
      * design's Law<kRes, T>), so a retune keeps the output and its increment.

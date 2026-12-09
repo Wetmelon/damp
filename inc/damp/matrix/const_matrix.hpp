@@ -47,7 +47,7 @@ template<const auto& M, size_t R, size_t C>
 inline constexpr auto const_entry = M(R, C);
 
 /**
- * @brief Row @p R of @p M times @p x: a sum over the nonzero entries @p I, with no term for the others.
+ * @brief Row @p R of @p M times `x`: a sum over the nonzero entries @p I, with no term for the others.
  *
  * The fold has no initial zero, so no zero is added under IEEE rules, and its arity is one row's
  * nonzero count, never Rows·Cols. Its parameters are the data, so no product reads a closure's
@@ -63,7 +63,7 @@ template<const auto& M, size_t R, typename T, size_t N, size_t... I>
     }
 }
 
-/** @brief Rows @p R of @p M times @p x, into @p out: one const_row_times each, over its nonzero entries. */
+/** @brief Rows @p R of @p M times @p x, into `out`: one const_row_times each, over its nonzero entries. */
 template<const auto& M, typename T, size_t NR, size_t NC, size_t... R>
 constexpr void const_rows_times(ColVec<NR, T>& out, const ColVec<NC, T>& x, damp::index_sequence<R...> /*rows*/) {
     ((out[R] = const_row_times<M, R>(x, damp::make_index_sequence<nonzero_columns<M, R>.n>{})), ...);

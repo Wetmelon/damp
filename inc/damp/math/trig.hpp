@@ -741,7 +741,7 @@ constexpr T estrin_eval(T x, const T (&coeffs)[N]) {
     return estrin_levels(x, coeffs, damp::make_index_sequence<N>{}, damp::make_index_sequence<static_cast<size_t>(damp::bit_width(N - 1))>{});
 }
 
-/** @brief horner_strided over its @p Count coefficients, steps @p J: a function whose parameters are the data, not a closure. */
+/** @brief horner_strided over its @p Count coefficients, steps `J`: a function whose parameters are the data, not a closure. */
 template<size_t First, size_t Stride, size_t Count, typename T, size_t N, size_t... J>
 inline T horner_steps(T x, const T (&coeffs)[N], damp::index_sequence<J...> /*steps*/) {
     T p = coeffs[First + (Stride * (Count - 1))];

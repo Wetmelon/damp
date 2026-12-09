@@ -49,15 +49,16 @@ namespace design {
  * `design::dob({.bandwidth = 50.0, .leak_time = 2.0}, Ts)`. Each update is
  * d̂ ← (1 − leak)·d̂ + gain·ν, the innovation ν = y − ŷ the caller forms. When the caller's
  * prediction ŷ carries d̂, ν = d − d̂ and d̂ follows d as a first-order lag at the bandwidth,
- * gain = 1 − e^{−ω_b·Ts}, its pole e^{−ω_b·Ts} exact for a d held over the period. The leak is a
- * time constant, leak = 1 − e^{−Ts/τ}: with no innovation d̂ decays as e^{−t/τ}.
+ * @f$\text{gain} = 1 - e^{-\omega_b T_s}@f$, its pole @f$e^{-\omega_b T_s}@f$ exact for a d held
+ * over the period. The leak is a time constant, leak = 1 − e^{−Ts/τ}: with no innovation d̂ decays
+ * as e^{−t/τ}.
  *
  * @tparam T Scalar type (deduced from bandwidth when the type is named)
  */
 template<typename T = double>
 struct DOBSpec {
-    T                        bandwidth{};     ///< [rad/s] ω_b, the rate d̂ follows d at (finite, > 0)
-    damp::type_identity_t<T> leak_time{T{0}}; ///< [s] τ, the time constant d̂ decays with between innovations (0 or max(), the default 0: no leak, an integrator)
+    T                        bandwidth{};     ///< ω_b, the rate d̂ follows d at (finite, > 0) [rad/s]
+    damp::type_identity_t<T> leak_time{T{0}}; ///< τ, the time constant d̂ decays with between innovations (0 or max(), the default 0: no leak, an integrator) [s]
 
     /** @brief The same tuning in another scalar: a leak time left unbounded stays unbounded. */
     template<typename U>
@@ -69,15 +70,16 @@ struct DOBSpec {
 
 /**
  * @struct InnovationDeadband
- * @brief An innovation a DOB takes as 0: one whose magnitude is below @ref threshold, so sensor
- *        noise and quantization do not walk the estimate. Among design::dob's options; left out,
- *        no deadband. The design refuses a threshold that is negative or not finite with
- *        invalid_parameter.
+ * @brief A deadband on a disturbance observer's innovation: one whose magnitude is below the
+ *        threshold is taken as 0.
+ *
+ * Sensor noise and quantization then do not walk the estimate. Left out, there is no deadband.
+ * The design refuses a threshold that is negative or not finite with invalid_parameter.
  */
 template<typename T = double>
 struct InnovationDeadband {
     using option_kind = kind::InnovationDeadband; ///< Its kind of design option
-    T threshold{T{0}};                            ///< |ν| below this is taken as 0 (≥ 0; 0: none), in the output's units
+    T threshold{T{0}};                            ///< |ν| below this is taken as 0, ≥ 0 (default 0: none) [units of y]
 };
 
 /**
@@ -106,7 +108,7 @@ struct [[nodiscard]] DOBResult {
     DOBSpec<T>   gains{};                                 ///< The bandwidth ω_b and the leak time τ
     T            gain{};                                  ///< 1 − e^{−ω_b·Ts}: the share of the innovation an update takes
     T            leak{};                                  ///< 1 − e^{−Ts/τ}: the share of d̂ an update forgets (0: an integrator)
-    T            Ts{};                                    ///< [s] The period between updates
+    T            Ts{};                                    ///< The period between updates [s]
     T            deadband{};                              ///< InnovationDeadband::threshold (0: none)
     DOBLimits<T> limits{};                                ///< The box d̂ is clamped into (DisturbanceLimits; unbounded without one)
     T            steady_state_gain{};                     ///< gain/leak, d̂ per unit of a constant innovation not fed back; 0 for an integrator, which has none
@@ -197,14 +199,18 @@ template<typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Design a first-order disturbance observer updated every @p Ts
+ * @brief A first-order disturbance observer updated every Ts, tuned in normal units by a bandwidth
+ *        and a leak time.
  *
- * Each update is d̂ ← (1 − leak)·d̂ + gain·ν, ν = y − ŷ the innovation the caller forms. The gain
- * comes from the bandwidth, gain = 1 − e^{−ω_b·Ts}: when ŷ carries d̂, d̂ follows d as a
- * first-order lag at ω_b, exact for a d held over the period. The leak comes from a time constant,
- * leak = 1 − e^{−Ts/τ} (none for τ = 0 or unbounded: an integrator), and with both the pole is
- * e^{−Ts/τ} − gain. A DisturbanceLimits clamps d̂ after each update, and an InnovationDeadband takes a
- * small ν as 0.
+ * The innovation-driven disturbance observer: each update moves the estimate d̂ by a share of the
+ * innovation ν = y − ŷ the caller forms, and when the caller's prediction ŷ carries d̂, d̂ follows
+ * d as a first-order lag at the bandwidth. It takes no plant model, where design::classical_dob
+ * inverts a nominal plant. The result runs on DOB, `DOB<float> dob{res.as<float>()}`: each tick
+ * dob.update(y_model, y), then u = dob.compensate(u_nominal).
+ *
+ * Each update is d̂ ← (1 − leak)·d̂ + gain·ν. The gain comes from the bandwidth: d̂ follows d as a
+ * first-order lag at @f$\omega_b@f$, exact for a d held over the period. The leak comes from a time
+ * constant τ (none for τ = 0 or unbounded: an integrator).
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -213,14 +219,32 @@ template<typename T, typename... Opts>
  * // each tick: (void)dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
  *
- * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
+ * @param spec The tuning DOBSpec{.bandwidth, .leak_time}: the bandwidth ω_b in rad/s, finite and > 0, and the leak time τ in seconds, ≥ 0 (0 or max(): none).
+ * @param Ts The period between updates, finite and positive [s]
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref DOBResult, with the per-sample gain and leak it runs at Ts.
  *
- * @param spec The bandwidth ω_b [rad/s] (finite, > 0) and the leak time τ [s] (≥ 0; 0 or max(): none)
- * @param Ts   [s] The period between updates (finite and positive)
- * @param opts DisturbanceLimits and InnovationDeadband, each at most once (another kind does not compile)
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a bandwidth or leak time out of its domain, a box that is
- *         not one, or a deadband that is negative or not finite
+ * @par Options
+ * - `DisturbanceLimits`: one disturbance, so one entry at each end (another count does not
+ *   compile). d̂ is clamped into them after each update; at run time they are DOBLimits::disturbance,
+ *   which limits() reads and set_limits() moves.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive.
+ * - `invalid_parameter`: a bandwidth that is not finite and positive, a leak time that is negative
+ *   or not finite, a gain or leak that is not finite at Ts, a DisturbanceLimits that is not a box
+ *   (an end NaN or ±Inf, or a lower end above its upper one), or a deadband that is negative or not
+ *   finite.
+ *
+ * @par Algorithm
+ * The gain and the leak are
+ * @f[
+ *   \text{gain} = 1 - e^{-\omega_b T_s}, \qquad \text{leak} = 1 - e^{-T_s/\tau},
+ * @f]
+ * each formed as @f$1 - e^{-x}@f$ without the cancellation at small x; with both, the pole is
+ * @f$e^{-T_s/\tau} - \text{gain}@f$.
+ *
+ * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
  */
 template<typename T, typename... Opts>
     requires damp::floating_point<T>
@@ -260,7 +284,7 @@ template<typename T, typename... Opts>
 template<typename T = double>
 struct ClassicalDobSpec {
     using option_kind = kind::ClassicalDobSpec; ///< Its kind: design::classical_dob's spec
-    T q_bandwidth{};                            ///< [rad/s] ω_q, the corner of each of Q's sections (finite, > 0)
+    T q_bandwidth{};                            ///< ω_q, the corner of each of Q's sections (finite, > 0) [rad/s]
 };
 
 /** @brief ClassicalDobSpec{.q_bandwidth = w}: the scalar is w's, double for an integer (a guide, so clang deduces it inside a template too). */
@@ -346,7 +370,7 @@ struct [[nodiscard]] ClassicalDobResult {
     damp::array<T, NBn>    pn_num{};                                ///< Pₙ numerator, Bn (z⁻¹, the one-sample delay removed): Pn⁻¹'s denominator
     damp::array<T, NAn>    pn_den{};                                ///< Pₙ denominator, An (z⁻¹): Pn⁻¹'s numerator
     T                      q_step{};                                ///< 1 − p: each of Q's NQd − 1 sections' step, s ← s + (1 − p)·(x − s)
-    T                      Ts{};                                    ///< [s] The period the filters run at (the plant's, or the one it was sampled at)
+    T                      Ts{};                                    ///< The period the filters run at, the plant's or the one it was sampled at [s]
     DOBLimits<T>           limits{};                                ///< The box d̂ is clamped into (DisturbanceLimits; unbounded without one)
     bool                   success{false};                          ///< status == DesignStatus::ok
     DesignStatus           status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -524,31 +548,32 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
 } // namespace detail
 
 /**
- * @brief Synthesize a classical disturbance observer from a continuous nominal plant sampled at
- *        @p Ts and a Q filter of NQ sections
+ * @brief The classical disturbance observer of a continuous nominal plant sampled at Ts, its Q
+ *        filter NQ first-order sections.
  *
- * The classical Pn^-1 * Q disturbance observer (Ohnishi DOB) is a bolt-on for an existing
+ * The classical Pₙ⁻¹·Q disturbance observer (Ohnishi's DOB) is a bolt-on for an existing
  * controller: it estimates the input-referred lumped disturbance from a nominal plant model and
- * a low-pass Q-filter, and subtracts it from the command. It complements the innovation-driven
+ * a low-pass Q filter, and subtracts it from the command. It complements the innovation-driven
  * observer (design::dob, a bandwidth) with a plant model, and the extended-state observer
- * (`design::eso` / `ESO`; ADRC is that observer plus PD).
+ * (`design::eso` / `ESO`; ADRC is that observer plus PD). The result runs on ClassicalDOB,
+ * `ClassicalDOB dob{res.as<float>()}`: each tick u = dob.step(y, u_command).
  *
- *     plant:        y = P·(u + d)          (d = input-referred disturbance)
- *     estimate:     d_hat = Q·(Pn^-1·y − u) ≈ Q·d   (exact at DC when P = Pn)
- *     compensate:   u = u_command − d_hat
+ * With d the input-referred disturbance,
+ * @f[
+ *   y = P\,(u + d), \qquad \hat d = Q\,(P_n^{-1} y - u) \approx Q\,d, \qquad
+ *   u = u_{\text{command}} - \hat d ,
+ * @f]
+ * the estimate exact at DC when P = Pₙ.
  *
  * The plant is ZOH-discretized at Ts, Pₙ the sampled plant with its one-sample delay removed
  * (the runtime feeds Q the previous command), and Q is NQ first-order sections,
- * ((1 − p)/(1 − p z⁻¹))^NQ with p = e^{−ω_q·Ts}, unity DC gain. Fy = Q·Pₙ⁻¹ has a pole at every
- * zero of the sampled plant, so those must lie inside the unit circle. A ZOH plant of relative
- * degree two has a sampling zero near z = −1: on it for a pure double integrator (refused), just
- * inside for 1/(s(s+1)) (−0.997 at Ts = 0.01, passes, Fy then amplifies noise near Nyquist by
- * about 1/(1−|z₀|), which more sections of Q attenuate). Relative degree three or more puts one
- * outside (refused): such a plant needs a lower-order nominal model with the same DC gain.
- *
- * The filters run in direct form II on their z⁻¹ coefficients: a Q far slower than Ts (ω_q·Ts
- * below about 10⁻² with two sections or more) leaves the denominator's sum, its DC gain, to
- * rounding in float.
+ * ((1 − p)/(1 − p z⁻¹))^NQ with @f$p = e^{-\omega_q T_s}@f$, unity DC gain. Fy = Q·Pₙ⁻¹ has a
+ * pole at every zero of the sampled plant, so those must lie inside the unit circle. A ZOH plant
+ * of relative degree two has a sampling zero near z = −1: on it for a pure double integrator
+ * (refused), just inside for 1/(s(s+1)) (−0.997 at Ts = 0.01, passes, Fy then amplifies noise
+ * near Nyquist by about 1/(1−|z₀|), which more sections of Q attenuate). Relative degree three or
+ * more puts one outside (refused): such a plant needs a lower-order nominal model with the same
+ * DC gain.
  *
  * @code
  * constexpr double kTs = 1e-3;
@@ -557,21 +582,34 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
  * // each tick: u = dob.step(y, u_command);
  * @endcode
  *
- * Refused with invalid_sample_time for a plant that is not continuous or a Ts that is not finite
- * and positive; bad_weights for a plant entry that is not finite; invalid_parameter for a
- * q_bandwidth that is not finite and positive, a plant with feedthrough (D ≠ 0) or a box that is
- * not one; singular for a sampled plant with no causal inverse; not_stabilizable for a sampled
- * zero on or outside the unit circle.
+ * @tparam NQ Q's first-order sections (≥ 1)
+ * @param plant The continuous SISO nominal plant (plant.Ts = 0), strictly proper.
+ * @param Ts The period the observer runs at, finite and positive [s]
+ * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref ClassicalDobResult, with the filters Fy and Fu, Q's step and the limits.
+ *
+ * @par Options
+ * - `DisturbanceLimits`: one disturbance, so one entry at each end (another count does not
+ *   compile). d̂ is clamped into them after each update; at run time they are DOBLimits::disturbance,
+ *   which limits() reads and set_limits() moves.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a plant that is not continuous, or a Ts that is not finite and positive.
+ * - `bad_weights`: a plant entry that is not finite.
+ * - `invalid_parameter`: a q_bandwidth that is not finite and positive, a plant with feedthrough
+ *   (D ≠ 0), or a DisturbanceLimits that is not a box.
+ * - `singular`: a sampled plant with no causal inverse, a leading coefficient zero to rounding.
+ * - `not_stabilizable`: a sampled zero on or outside the unit circle, which would be a pole of Fy.
+ *
+ * @par Algorithm
+ * The runtime runs Pn⁻¹ in direct form II on the plant's polynomials, then Q as its NQ
+ * first-order sections, each s ← s + (1 − p)·(x − s) with the design's step 1 − p: the result
+ * is Fy(y) − Fu(u) to rounding. Q expanded to one direct form, (1 − p·z⁻¹)^NQ, would leave its
+ * DC gain to rounding in float for a slow Q of two sections or more, with ω_q·Ts below about 10⁻².
  *
  * @see "Disturbance Observer-Based Control" (S. Li et al., CRC Press, 2016)
  * @see "Robust Motion Control by Disturbance Observer" (Ohnishi et al., 1996)
- *
- * @tparam NQ Q's first-order sections (≥ 1)
- * @param plant Continuous SISO nominal plant (plant.Ts = 0), strictly proper
- * @param Ts    [s] The period the observer runs at
- * @param spec  ClassicalDobSpec{.q_bandwidth}: the Q filter's section corner ω_q [rad/s]
- * @param opts  A DisturbanceLimits (another kind does not compile)
- * @return The design, for ClassicalDOB
  */
 template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
 [[nodiscard]] constexpr auto classical_dob(const StateSpace<NX, 1, 1, T, NW, NV>& plant, damp::type_identity_t<T> Ts, const Spec& spec = Spec{}, const Opts&... opts) {
@@ -580,10 +618,20 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Sp
 }
 
 /**
- * @brief design::classical_dob on a discrete nominal plant: its own Ts, and Q's poles at
- *        e^{−ω_q·Ts} as on the sampled form
+ * @brief The classical disturbance observer of a discrete nominal plant: its own Ts, and Q's poles
+ *        at e^{−ω_q·Ts} as on the sampled form.
  *
- * Refused as the sampled form is, and with invalid_sample_time for a plant that is not discrete.
+ * The plant's own model, at its own period, in place of the ZOH model at Ts; the rest is the
+ * sampled form's. Refused as the sampled form is otherwise.
+ *
+ * @tparam NQ Q's first-order sections (≥ 1)
+ * @param sys The discrete SISO nominal plant (sys.Ts > 0), strictly proper.
+ * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref ClassicalDobResult at the plant's period.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a plant that is not discrete.
  */
 template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Spec = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Spec>)

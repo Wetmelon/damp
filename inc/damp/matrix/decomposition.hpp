@@ -137,7 +137,7 @@ namespace detail {
 
 /**
  * @brief cholesky()'s recursion into @p L, its lower triangle and diagonal only, and the
- *        reciprocals of the diagonal into @p inv when @p Reciprocals: what a solve reads. The
+ *        reciprocals of the diagonal into @p inv when `Reciprocals`: what a solve reads. The
  *        strict upper triangle is not written.
  *
  * A pivot is the square root of a value above a floor relative to its terms, so it is at least

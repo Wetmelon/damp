@@ -485,7 +485,7 @@ template<size_t N, typename T = double>
 /**
  * @brief Nth-order Butterworth high-pass at cutoff @p fc as second-order sections, any order
  *
- * The high-pass counterpart of @ref lowpass_sections: @ref highpass_2nd sections at
+ * The high-pass counterpart of `lowpass_sections`: @ref highpass_2nd sections at
  * the Butterworth Qₖ and a @ref highpass_1st section for odd N, each with unity gain at Nyquist.
  *
  * @note Compare with MATLAB®'s [z, p, k] = butter(N, 2*fc*Ts, 'high'); sos = zp2sos(z, p, k).

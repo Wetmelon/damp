@@ -76,9 +76,9 @@ namespace design {
  */
 template<typename T = double>
 struct LeadLagGains {
-    T K{}; ///< High-frequency gain (finite); the DC gain is K·z/p
-    T z{}; ///< [rad/s] Zero location, positive: the zero is at s = −z
-    T p{}; ///< [rad/s] Pole location, positive: the pole is at s = −p
+    T K{}; ///< The high-frequency gain K, finite; the DC gain is K·z/p
+    T z{}; ///< The zero's location z [rad/s], positive: the zero is at s = −z
+    T p{}; ///< The pole's location p [rad/s], positive: the pole is at s = −p
 
     /** @brief The same section in another scalar. */
     template<typename U>
@@ -108,25 +108,25 @@ struct LeadLagGains {
 /** @brief design::lead's spec: the phase to add and where. */
 template<typename T = double>
 struct LeadSpec {
-    T phase_max{}; ///< [rad] Maximum phase boost, in (0, π/2)
-    T wc{};        ///< [rad/s] Crossover frequency where the boost is (> 0)
+    T phase_max{}; ///< The maximum phase boost φmax [rad], in (0, π/2)
+    T wc{};        ///< The crossover frequency ωc where the boost is [rad/s], > 0
 };
 
 /** @brief design::lag's spec: the DC gain to add, and how far below the crossover. */
 template<typename T = double>
 struct LagSpec {
-    T dc_gain_boost{};      ///< DC gain increase factor (> 1, e.g. 10 for +20 dB)
-    T wc{};                 ///< [rad/s] Crossover frequency to stay below (> 0)
-    T margin_factor{T{10}}; ///< How far below ωc the section's zero sits (> 0); larger reduces the phase lag at ωc
+    T dc_gain_boost{};      ///< The DC gain's increase factor, > 1: 10 for +20 dB
+    T wc{};                 ///< The crossover frequency ωc to stay below [rad/s], > 0
+    T margin_factor{T{10}}; ///< How far below ωc the section's zero sits, > 0, default 10; a larger one lags less at ωc
 };
 
 /** @brief design::lead_lag's spec: a lead's and a lag's, at the same crossover. */
 template<typename T = double>
 struct LeadLagSpec {
-    T phase_max{};          ///< [rad] The lead section's maximum phase boost, in (0, π/2)
-    T wc{};                 ///< [rad/s] Crossover frequency (> 0)
-    T dc_gain_boost{};      ///< The lag section's DC gain increase factor (> 1)
-    T margin_factor{T{10}}; ///< How far below ωc the lag section's zero sits (> 0)
+    T phase_max{};          ///< The lead section's maximum phase boost φmax [rad], in (0, π/2)
+    T wc{};                 ///< The crossover frequency ωc [rad/s], > 0
+    T dc_gain_boost{};      ///< The lag section's DC gain increase factor, > 1
+    T margin_factor{T{10}}; ///< How far below ωc the lag section's zero sits, > 0, default 10
 };
 
 /**
@@ -155,7 +155,7 @@ struct LeadLagLimits {
  *        starts with, and T_s
  *
  * C(s) = Π K_i(s + z_i)/(s + p_i), section 0 first. LeadLagController runs each section by Tustin
- * at T_s, which is @ref to_discrete_ss: the map of a product is the product of the maps.
+ * at T_s, which is `to_discrete_ss`: the map of a product is the product of the maps.
  *
  * @tparam T  Scalar
  * @tparam NS Sections in series (1: a lead or a lag; 2: design::lead_lag's lead, then its lag)
@@ -166,8 +166,8 @@ struct [[nodiscard]] LeadLagResult {
     static constexpr size_t sections = NS; ///< The first-order sections in series
 
     damp::array<LeadLagGains<T>, NS> gains{};                             ///< Each section's K, z, p, in series from the input
-    LeadLagLimits<T>                 limits{};                            ///< The limits the law starts with
-    T                                Ts{};                                ///< [s] Sample period of the fixed-rate tick
+    LeadLagLimits<T>                 limits{};                            ///< The limits the law starts with: on the output and on its move
+    T                                Ts{};                                ///< The sample period of the fixed-rate tick [s]
     bool                             success{false};                      ///< status == DesignStatus::ok
     DesignStatus                     status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -261,22 +261,37 @@ template<typename T, size_t NS, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A lead section from its phase boost at a crossover, deployed at @p Ts
+ * @brief A lead section from its phase boost at a crossover, deployed at Ts.
  *
- * The maximum phase advance φ_max is at ωc, where the gain is 1 (detail::lead_section):
- * `design::lead({.phase_max = 0.6, .wc = 20.0}, kTs)`. With α = (1 − sin φ_max)/(1 + sin φ_max),
- * z = ωc·√α, p = ωc/√α and K = 1/√α: the zero and the pole sit symmetric about ωc in log
- * frequency.
+ * A lead compensator, one first-order section K(s + z)/(s + p) with z < p: it adds phase at the
+ * crossover, to raise the phase margin and improve the transient response. It deploys as
+ * `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
+ * design::lead_lag's and mean the same.
+ *
+ * The maximum phase advance φmax is at ωc, where the gain is 1.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLead = design::lead({.phase_max = 0.6, .wc = 20.0}, kTs);
+ * static constinit LeadLagController<float> lead{kLead};
+ * @endcode
+ *
+ * @param spec The phase boost φmax in (0, π/2), in rad, and the crossover ωc > 0 [rad/s].
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref LeadLagResult of one section.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a spec or a limit out of its domain, or a section coefficient that
+ *   overflows at Ts.
+ *
+ * @par Algorithm
+ * With α = (1 − sin φmax)/(1 + sin φmax), z = ωc·√α, p = ωc/√α and K = 1/√α: the zero and the
+ * pole sit symmetric about ωc in log frequency.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
  * @see lag() for the lag dual; lead_lag() for a lead and a lag in series
- *
- * @param spec φ_max in (0, π/2) and ωc > 0
- * @param Ts   [s] The law's sample period (finite and positive)
- * @param opts InputLimits, InputRateLimits
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain, or a section
- *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lead(const LeadSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -284,20 +299,35 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A lag section from its DC gain boost below a crossover, deployed at @p Ts
+ * @brief A lag section from its DC gain boost below a crossover, deployed at Ts.
  *
- * z = ωc/margin_factor, p = z/dc_gain_boost, K = 1 (detail::lag_section):
- * `design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs)`.
+ * A lag compensator, one first-order section K(s + z)/(s + p) with z > p: it adds gain at low
+ * frequency without disturbing the crossover, to reduce the steady-state error. It deploys as
+ * `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
+ * design::lead_lag's and mean the same.
+ *
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kLag = design::lag({.dc_gain_boost = 10.0, .wc = 20.0}, kTs);
+ * static constinit LeadLagController<float> lag{kLag};
+ * @endcode
+ *
+ * @param spec A DC gain boost above 1, the crossover ωc > 0 [rad/s], and a margin factor > 0 (default 10).
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref LeadLagResult of one section.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a spec or a limit out of its domain, or a section coefficient that
+ *   overflows at Ts.
+ *
+ * @par Algorithm
+ * The zero is z = ωc/m for the margin factor m, the pole p = z/β for the DC gain boost β, and the
+ * gain 1.
  *
  * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
  * @see lead() for phase boost at crossover
- *
- * @param spec A boost above 1, ωc > 0 and a margin factor > 0 (default 10)
- * @param Ts   [s] The law's sample period (finite and positive)
- * @param opts InputLimits, InputRateLimits
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain, or a section
- *         coefficient that overflows at Ts
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lag(const LagSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -305,10 +335,21 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A lead and a lag in series at one crossover, deployed at @p Ts
+ * @brief A lead and a lag in series at one crossover, deployed at Ts.
  *
- *   C(s) = K_lead (s + z_lead)/(s + p_lead) · (s + z_lag)/(s + p_lag)
+ * A lead-lag compensator for classical loop shaping, first-order sections in series,
+ * C(s) = Π K_i(s + z_i)/(s + p_i). A lead section (z < p) adds phase at the crossover, to raise
+ * the phase margin and improve the transient response. A lag section (z > p) adds gain at low
+ * frequency without disturbing the crossover, to reduce the steady-state error. design::lead and
+ * design::lag give one section each, and design::lead_lag_direct one from the zero, pole and gain
+ * you have; LeadLagController runs each of them section by section. The design deploys as
+ * `Law<kRes, T>`, or as a LeadLagController built from the result. Each design's scalar follows
+ * Ts, so a braced spec needs no template argument.
  *
+ * This form puts a lead and a lag in series at one crossover:
+ * @f[
+ *   C(s) = K_{lead}\,\frac{s + z_{lead}}{s + p_{lead}} \cdot \frac{s + z_{lag}}{s + p_{lag}} .
+ * @f]
  * Section 0 is lead() of the phase boost, section 1 lag() of the DC boost; the runtime clamps the
  * lag's output, whose slow pole is the one that would wind up behind a clamp.
  *
@@ -318,12 +359,36 @@ template<typename T = double, typename... Opts>
  * static constinit LeadLagController<float, 2> loop{kLoop};
  * @endcode
  *
- * @param spec φ_max in (0, π/2), ωc > 0, a DC boost above 1 and a margin factor > 0 (default 10)
- * @param Ts   [s] The law's sample period (finite and positive)
- * @param opts InputLimits, InputRateLimits
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a spec or a limit out of its domain, or a section
- *         coefficient that overflows at Ts
+ * @param spec The lead's phase boost φmax in (0, π/2) [rad], the crossover ωc > 0 [rad/s], the lag's DC gain boost above 1 and its margin factor > 0 (default 10).
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref LeadLagResult of two sections, the lead and then the lag, with the
+ *         limits the law starts with and Ts.
+ *
+ * @par Options
+ * - `InputLimits`: the output step returns is clamped into them, and the last section's recursion
+ *   runs on that clamped output, so its memory holds against the clamp: a lag's slow pole holds
+ *   where it kept charging towards its DC gain behind it. The sections before the last run on
+ *   their own outputs.
+ * - `InputRateLimits`: a clamp on the output's move. Each tick the output is clamped into
+ *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last output,
+ *   back_calculate's u_sat − u_ff or track's u. The last section holds against that clamp as
+ *   against the InputLimits'.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a spec or a limit out of its domain, or a section coefficient that
+ *   overflows at Ts.
+ *
+ * @par Algorithm
+ * The lead's maximum phase advance φmax is at ωc, where its gain is 1: with
+ * α = (1 − sin φmax)/(1 + sin φmax), z = ωc·√α, p = ωc/√α and K = 1/√α, the zero and the pole
+ * symmetric about ωc in log frequency. The lag's zero is z = ωc/m for the margin factor m, its pole
+ * p = z/β for the DC gain boost β, and its gain 1. LeadLagController runs each section by Tustin at
+ * Ts (LeadLagResult::to_discrete_ss).
+ *
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lead compensation
+ * @see "Feedback Control of Dynamic Systems" (Franklin, Powell & Emami-Naeini), lag compensation
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 2> lead_lag(const LeadLagSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -333,16 +398,27 @@ template<typename T = double, typename... Opts>
 }
 
 /**
- * @brief A section from the zero, pole and gain you already have, deployed at @p Ts
+ * @brief A section from the zero, pole and gain you already have, deployed at Ts.
  *
- * `design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs)`.
+ * One first-order section K(s + z)/(s + p) as given: a lead for z < p, a lag for z > p. It deploys
+ * as `Law<kRes, T>`, or as a LeadLagController built from the result. Its options are
+ * design::lead_lag's and mean the same.
  *
- * @param gains K finite, z and p finite and positive
- * @param Ts    [s] The law's sample period (finite and positive)
- * @param opts  InputLimits, InputRateLimits
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a section or a limit out of its domain, or a
- *         coefficient that overflows at Ts
+ * @code
+ * constexpr double kTs = 1e-3;
+ * constexpr auto kSection = design::lead_lag_direct({.K = 2.0, .z = 100.0, .p = 500.0}, kTs);
+ * static constinit LeadLagController<float> section{kSection};
+ * @endcode
+ *
+ * @param gains The section K(s + z)/(s + p): K finite, z and p finite and positive [rad/s].
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref LeadLagResult of one section.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a section or a limit out of its domain, or a coefficient that overflows
+ *   at Ts.
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr LeadLagResult<T, 1> lead_lag_direct(const LeadLagGains<T>& gains, T Ts, const Opts&... opts) {
@@ -460,7 +536,7 @@ public:
         return u;
     }
 
-    /** @brief One tick on the reference @p r and the measurement @p y: step(r − y), so the law drops into a Cascade or any (r, y) consumer. */
+    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y), so the law drops into a Cascade or any (r, y) consumer. */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**
@@ -576,7 +652,7 @@ public:
     [[nodiscard]] constexpr T sample_time() const { return k_.Ts; }
 
 private:
-    /** @brief The sections before the last, one tick on @p e: the last section's input. */
+    /** @brief The sections before the last, one tick on `e`: the last section's input. */
     [[nodiscard]] constexpr T into_last(T e) {
         T v = e;
         for (size_t i = 0; i + 1 < NS; ++i) {

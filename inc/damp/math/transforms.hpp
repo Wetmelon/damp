@@ -114,7 +114,7 @@ struct DirectQuadrature {
         return *this;
     }
 
-    /** @brief Divide both components by @p s: one division, its reciprocal scaling both. */
+    /** @brief Divide both components by `s`: one division, its reciprocal scaling both. */
     constexpr DirectQuadrature& operator/=(T s) {
         const T inv = T{1} / s;
         d *= inv;
@@ -192,7 +192,7 @@ struct AlphaBeta {
         beta *= s;
         return *this;
     }
-    /** @brief Divide both components by @p s: one division, its reciprocal scaling both. */
+    /** @brief Divide both components by `s`: one division, its reciprocal scaling both. */
     constexpr AlphaBeta& operator/=(T s) {
         const T inv = T{1} / s;
         alpha *= inv;

@@ -34,13 +34,13 @@ namespace design {
 
 /**
  * @struct PLLSpec
- * @brief A PLL's phase loop, in normal units: design::pll's input, the result's gains, and what
+ * @brief A PLL's phase loop, in normal units: design::pll's spec, the result's gains, and what
  *        each PLL's gains and set_gains read and take
  *
  * The loop filter is a PI from the per-unit phase error e = sin(θ − θ̂) ≈ θ − θ̂ to the frequency
- * offset Δf [Hz] about nominal, and the phase integrates 2π(f_nom + Δf). Linearized, the phase
- * loop is 2π(Kp s + Kᵢ)/(s² + 2π Kp s + 2π Kᵢ): its natural frequency ω_n and damping ζ set
- * Kp = 2ζω_n/(2π) and Kᵢ = ω_n²/(2π).
+ * offset Δf about nominal, in Hz, and the phase integrates 2π(f_nom + Δf). Linearized, the phase
+ * loop is 2π(Kp s + Kᵢ)/(s² + 2π Kp s + 2π Kᵢ): its natural frequency @f$\omega_n@f$ and damping
+ * ζ set @f$K_p = 2\zeta\omega_n/(2\pi)@f$ and @f$K_i = \omega_n^2/(2\pi)@f$.
  *
  * design::pll takes it after f_nom and Ts, spelled: `PLLSpec{.bandwidth = …, .damping = …}`; bare
  * braces do not compile. The design converts it to f_nom's scalar.
@@ -50,8 +50,8 @@ namespace design {
 template<typename T = double>
 struct PLLSpec {
     using option_kind = kind::PLLSpec;      ///< Its kind: design::pll's spec
-    T                        bandwidth{};   ///< [rad/s] ω_n, the linearized phase loop's natural frequency (finite, > 0)
-    damp::type_identity_t<T> damping{T{1}}; ///< ζ, its damping ratio (finite, > 0)
+    T                        bandwidth{};   ///< The linearized phase loop's natural frequency ωn [rad/s], finite and > 0
+    damp::type_identity_t<T> damping{T{1}}; ///< Its damping ratio ζ, finite and > 0; default 1
 
     /** @brief The same spec in another scalar. */
     template<typename U>
@@ -79,9 +79,9 @@ PLLSpec(T, damp::type_identity_t<detail::literal_scalar_t<T>>) -> PLLSpec<detail
  */
 template<typename T = double>
 struct [[nodiscard]] PLLResult {
-    PLLSpec<T>   gains{};                                 ///< The phase loop's ω_n and ζ
-    T            nominal_frequency{};                     ///< [Hz] f_nom, the frequency the loop starts at and offsets from
-    T            Ts{};                                    ///< [s] The period the loop is designed for
+    PLLSpec<T>   gains{};                                 ///< The phase loop's natural frequency ωn and damping ζ
+    T            nominal_frequency{};                     ///< The nominal frequency f_nom the loop starts at and offsets from [Hz]
+    T            Ts{};                                    ///< The period the loop is designed for [s]
     PIDResult<T> loop_filter{};                           ///< The loop filter: Kp, Kᵢ, its tracking time Kp/Kᵢ and its limits on Δf [Hz]
     bool         success{false};                          ///< status == DesignStatus::ok
     DesignStatus status{DesignStatus::invalid_parameter}; ///< ok, or why the design failed
@@ -101,7 +101,7 @@ struct [[nodiscard]] PLLResult {
 namespace detail {
 
 /**
- * @brief The loop filter's gains of @p spec: Kp = 2ζω_n/(2π), Kᵢ = ω_n²/(2π) per unit phase error,
+ * @brief The loop filter's gains of `spec`: Kp = 2ζω_n/(2π), Kᵢ = ω_n²/(2π) per unit phase error,
  *        and the tracking time T_t = Tᵢ = Kp/Kᵢ that back-calculates it off a clamp; nullopt for an
  *        ω_n or ζ that is not finite and positive
  */
@@ -137,16 +137,16 @@ using pll_spec = spec_set<kind::PLLSpec>;
 } // namespace detail
 
 /**
- * @brief Design a phase-locked loop at the nominal frequency @p f_nom: the loop filter's PI from
- *        the phase loop's natural frequency and damping
+ * @brief A phase-locked loop at a nominal frequency: the loop filter's PI from the phase loop's
+ *        natural frequency and damping.
  *
- * The loop filter takes the per-unit phase error sin(θ − θ̂) and returns the frequency offset
- * about nominal [Hz]; linearized, the phase loop is s² + 2ζω_n s + ω_n² with
- * Kp = 2ζω_n/(2π) and Kᵢ = ω_n²/(2π) (PLLSpec), a continuous design that holds while ω_n·Ts is
- * small. The loop filter's tracking time is Tᵢ = Kp/Kᵢ, and its output is clamped to ±f_nom/2
- * unless an InputLimits among @p opts gives the box on the offset [Hz].
- * SinglePhasePLL, ThreePhasePLL and DsogiPll each run the result: step(…) at the design's Ts, on
- * the loop filter's fixed-rate coefficients, or step(…, Ts) at a period measured each tick.
+ * A phase-locked loop for grid and signal synchronization. Its loop filter is a PI from the
+ * per-unit phase error sin(θ − θ̂) to the frequency offset Δf about nominal, in Hz, and its phase
+ * integrates 2π(f_nom + Δf). The design gives that PI from the linearized phase loop's natural
+ * frequency and damping. SinglePhasePLL, ThreePhasePLL and DsogiPll each run the result: step(…)
+ * at the design's Ts, on the loop filter's fixed-rate coefficients, or step(…, Ts) at a period
+ * measured each tick. The SOGI and MSTOGI front ends keep their own α. An option other than an
+ * InputLimits does not compile.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -155,15 +155,36 @@ using pll_spec = spec_set<kind::PLLSpec>;
  * // each tick: pll.step(v_abc); theta = pll.phase();
  * @endcode
  *
+ * @param f_nom The nominal frequency f_nom [Hz], finite and positive.
+ * @param Ts The loop's sample period [s], finite and positive.
+ * @param given The phase loop, PLLSpec{.bandwidth, .damping}: its natural frequency ωn [rad/s] and its damping ζ, each finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref PLLResult with the phase loop, the nominal frequency, Ts and the
+ *         loop filter's PI design.
+ *
+ * @par Options
+ * - `InputLimits`: the loop filter's output, the frequency offset Δf about nominal [Hz], is
+ *   clamped into them, and its integral holds against that clamp, back-calculated with the loop
+ *   filter's tracking time Tᵢ = Kp/Kᵢ. Left out, the box is ±f_nom/2. The PLL's
+ *   loop_filter.limits().input moves it at run time.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: an f_nom, ωn or ζ that is not finite and positive, or an InputLimits
+ *   that is not a box.
+ *
+ * @par Algorithm
+ * With the phase error e ≈ θ − θ̂, the linearized phase loop is
+ * @f[
+ *   \frac{2\pi(K_p s + K_i)}{s^2 + 2\pi K_p s + 2\pi K_i},
+ * @f]
+ * so @f$K_p = 2\zeta\omega_n/(2\pi)@f$ and @f$K_i = \omega_n^2/(2\pi)@f$ per unit phase error give
+ * it the characteristic polynomial @f$s^2 + 2\zeta\omega_n s + \omega_n^2@f$. It is a continuous
+ * design, which holds while @f$\omega_n T_s@f$ is small. The loop filter's tracking time is
+ * @f$T_i = K_p/K_i@f$, which back-calculates the integrator off the clamp.
+ *
  * @see "Grid Converters for Photovoltaic and Wind Power Systems" (Teodorescu, Liserre &
  *      Rodríguez, 2011), ch. 8: the linearized SRF-PLL and its PI tuning
- *
- * @param f_nom [Hz] Nominal frequency (finite, > 0)
- * @param Ts    [s] The loop's period (finite, > 0)
- * @param given PLLSpec{.bandwidth, .damping}: the phase loop's ω_n [rad/s] and ζ (each finite and positive)
- * @param opts  An InputLimits on the frequency offset [Hz] (another kind does not compile)
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for an f_nom, ω_n or ζ out of its domain or a box that is not one
  */
 template<typename T, typename Spec = detail::Unspelled, typename... Opts>
     requires damp::floating_point<T>
@@ -387,7 +408,7 @@ struct SinglePhasePLL : detail::PllLoop<T> {
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(T input, T Ts) {
         // SOGI quadrature pair: for input A·cos θ, v′ → A·cos θ and qv′ → A·sin θ
@@ -495,7 +516,7 @@ struct ThreePhasePLL : detail::PllLoop<T> {
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(const damp::ColVec<3, T>& abc, T Ts) {
         // The phase detector and the integrator read one stored θ̂ (detail::correct_estimate).
@@ -650,7 +671,7 @@ public:
     }
 
 private:
-    /** @brief One step over @p Ts: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
+    /** @brief One step over `Ts`: the loop filter's fixed-rate tick when @p Fixed (Ts its sample_time()), else its tick over Ts. */
     template<bool Fixed>
     constexpr void tick(const AlphaBeta<T>& v_ab, T Ts) {
         // Per-axis quadrature signal generation at the current frequency estimate.

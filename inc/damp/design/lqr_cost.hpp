@@ -19,12 +19,13 @@ namespace damp::design {
 
 /**
  * @struct LQRCost
- * @brief The quadratic cost of an LQ design (design::state_feedback's spec): what to penalize and
- *        how much, ∫ xᵀQx + uᵀRu + 2xᵀNu
+ * @brief The quadratic cost of an LQ design, design::state_feedback's spec: what to penalize and
+ *        how much, ∫ xᵀQx + uᵀRu + 2xᵀNu.
  *
  * Q, R and N weigh the states, the inputs and their cross term in the plant's own time domain: a
  * cost integral on a continuous plant (with a Ts argument it is discretized exactly), per step on
- * a discrete one. The cost takes its sizes from its fields: `LQRCost{.Q = diag(1.0, 0.1), .R = 0.5}`
+ * a discrete one. Q penalizes the plant states x, R the inputs u, and N the cross term 2xᵀNu. The
+ * cost takes its sizes from its fields: `LQRCost{.Q = diag(1.0, 0.1), .R = 0.5}`
  * is LQRCost<2, 1>, a scalar one input's weight (or one state's, `.Q = 1.0`; braced, `.R = {0.5}`,
  * the same). Q gives the scalar, double for an integer; the design converts it to the plant's. A
  * cost of another size than the plant's does not compile.
@@ -38,12 +39,6 @@ namespace damp::design {
  * Integral action brings its own cost: IntegralAction{.Q, …} among the options. The limits the law
  * runs within are not the cost's: InputLimits among the options.
  *
- * | Field | Penalizes | Size |
- * | --- | --- | --- |
- * | Q | the plant states x | NX × NX, positive semidefinite |
- * | R | the inputs u | NU × NU, positive definite |
- * | N | the cross term 2xᵀNu (default zero) | NX × NU |
- *
  * An R that is not positive definite is refused with DesignStatus::bad_weights.
  * design::discretize_lqr_cost returns the discrete cost of a continuous one as an LQRCost.
  */
@@ -52,9 +47,9 @@ struct LQRCost {
     using option_kind = kind::GainSpec;  ///< Its kind: design::state_feedback's spec
     static constexpr size_t states = NX; ///< The states it weighs: the rows of Q
     static constexpr size_t inputs = NU; ///< The inputs it weighs: the rows of R
-    Matrix<NX, NX, T>       Q{};         ///< On the plant states x (positive semidefinite)
-    Matrix<NU, NU, T>       R{};         ///< On the inputs u (positive definite)
-    Matrix<NX, NU, T>       N{};         ///< Cross term between x and u (default zero)
+    Matrix<NX, NX, T>       Q{};         ///< The weight on the plant states x: NX × NX, positive semidefinite (default zero)
+    Matrix<NU, NU, T>       R{};         ///< The weight on the inputs u: NU × NU, positive definite (required: the default zero is refused)
+    Matrix<NX, NU, T>       N{};         ///< The weight on the cross term 2xᵀNu between x and u: NX × NU (default zero)
 
     /** @brief The cost in another scalar. */
     template<typename U>

@@ -61,7 +61,7 @@ namespace design {
  */
 template<typename T = double>
 struct RlsGains {
-    T                        memory{damp::numeric_limits<T>::max()}; ///< [s] τ, how long the estimate remembers: each update weighs the past by λ = e^{−Ts/τ} (> 0; left out, max(): never forgets, λ = 1)
+    T                        memory{damp::numeric_limits<T>::max()}; ///< The memory τ [s]: how long the estimate remembers, each update weighing the past by λ = e^{−Ts/τ} (> 0; left out, max(): never forgets, λ = 1)
     damp::type_identity_t<T> p0{T{1}};                               ///< The prior covariance P₀ = p₀·I (> 0; large: a weak prior), and the cap on tr P/NP
 
     /** @brief The same gains in another scalar: an unbounded memory stays unbounded. */
@@ -74,22 +74,24 @@ struct RlsGains {
 
 /**
  * @struct ParameterLimits
- * @brief The box an RLS projects its estimate into after each update, per parameter: among
- *        design::rls's and design::first_order_plant_estimator's options
+ * @brief The box a recursive least-squares estimator projects its estimate θ into after each
+ *        update, per parameter.
  *
  * A bound the physics gives (a mass that is positive, a pole inside the unit circle) that the data
  * may not respect while it is poor. Written as InputLimits are, flat, one entry per parameter:
  * `ParameterLimits{.lower = {0.0, -1.0}, .upper = {10.0, 1.0}}`; an end left out is unbounded.
  * Left out, θ is unbounded. The estimate it starts from is projected too. The runtime reads and
- * moves the box with limits() and set_limits() (RlsLimits::parameters). The design refuses an end
- * that is NaN or ±Inf, or a lower end above its upper one, with invalid_parameter.
+ * moves the box with limits() and set_limits() (RlsLimits::parameters). A count other than the
+ * design's parameters does not compile. The design refuses an end that is NaN or ±Inf, or a lower
+ * end above its upper one, with invalid_parameter.
  */
 template<size_t NP = 1, typename T = double>
 struct ParameterLimits {
-    static constexpr size_t parameters = NP;         ///< The parameters it bounds
-    using option_kind = kind::ParameterLimits;       ///< Its kind of design option
-    T lower[NP] = {damp::numeric_limits<T>::max()};  ///< The lowest value per parameter (left out: unbounded, detail::end_left_out)
-    T upper[NP] = {-damp::numeric_limits<T>::max()}; ///< The highest value per parameter (left out: unbounded, detail::end_left_out)
+    static constexpr size_t parameters = NP;   ///< The parameters it bounds
+    using option_kind = kind::ParameterLimits; ///< Its kind of design option
+    // An end left out keeps its default first entry, which detail::end_left_out reads as unbounded.
+    T lower[NP] = {damp::numeric_limits<T>::max()};  ///< The lowest value per parameter [units of θ]; left out, unbounded
+    T upper[NP] = {-damp::numeric_limits<T>::max()}; ///< The highest value per parameter [units of θ]; left out, unbounded
 };
 
 /**
@@ -114,7 +116,7 @@ struct RlsLimits {
 namespace detail {
 
 /**
- * @brief λ = e^{−Ts/τ}, the weight an update at period @p Ts gives the past, for a memory @p memory:
+ * @brief λ = e^{−Ts/τ}, the weight an update at period @p Ts gives the past, for a memory `memory`:
  *        1 for an unbounded memory (max()/4 and above, as Bounds reads an end)
  */
 template<typename T>
@@ -177,7 +179,7 @@ struct [[nodiscard]] RlsResult {
 
     RlsGains<scalar_type>      gains{};                                 ///< The memory τ and the prior p₀
     scalar_type                lambda{scalar_type{1}};                  ///< λ = e^{−Ts/τ}, the weight each update gives the past (1: never forgets)
-    scalar_type                Ts{0};                                   ///< [s] The period between updates
+    scalar_type                Ts{0};                                   ///< The period between updates [s]
     ColVec<NP, T>              theta0{};                                ///< θ₀, the estimate the runtime starts from (InitialEstimate, projected into limits; 0 without one)
     RlsLimits<NP, scalar_type> limits{};                                ///< The box θ is projected into (ParameterLimits; unbounded without one)
     bool                       success{false};                          ///< status == DesignStatus::ok
@@ -265,30 +267,66 @@ template<size_t NP, typename T, typename... Opts>
 } // namespace detail
 
 /**
- * @brief Design a recursive least-squares estimator of NP parameters updated every @p Ts
+ * @brief A recursive least-squares estimator of NP parameters, updated every Ts.
  *
- * Computes the forgetting factor λ = e^{−Ts/τ} from the memory τ (1 for a memory left out, which
- * never forgets) and checks the tuning. The estimate starts from the InitialEstimate (0 without
- * one) with covariance p₀·I, and after each update is projected into the ParameterLimits
- * (unbounded without one).
+ * Recursive least squares for a linear-in-parameters regression @f$ y = \phi^\top \theta + e @f$
+ * with NP parameters, one update per sample; NP = 1 is the scalar case (a ColVec<1, T> regressor
+ * converts from T). Forgetting is a memory in seconds, τ: each update weighs the past by
+ * @f$ \lambda = e^{-T_s/\tau} @f$, so the same τ means the same memory at any sample rate, and τ
+ * left out (unbounded) never forgets, λ = 1. The result runs on RLS, `RLS<NP, float> rls{res}`,
+ * one update(φ, y) per sample; a complex regression, y = φᴴθ, runs on a real design converted,
+ * `RLS<NP, damp::complex<float>> rls{res}`, which projects nothing.
+ *
+ * The design computes λ from the memory and checks the tuning. The estimate starts from the
+ * InitialEstimate (0 without one) with covariance p₀·I, and after each update is projected into
+ * the ParameterLimits (unbounded without one).
+ *
+ * Persistent excitation (PE) is the caller's responsibility: without rich φ the covariance stays
+ * large and valid() alone is not a confidence claim. Pair with FirstOrderPlantEstimator::confidence
+ * or an external PE gate before acting on θ.
  *
  * @code
  * constexpr double kTs = 1e-3;
  * constexpr auto kRls = design::rls<2>({.memory = 0.5, .p0 = 1e4}, kTs, design::InitialEstimate{{2.0, 0.1}});
- * static constinit RLS<2, float> rls{kRls};
+ * static constinit RLS<2, float> rls{kRls}; // a failed design does not compile
+ * // each sample: (void)rls.update(phi, y);
  * @endcode
+ *
+ * @tparam NP Parameters (≥ 1)
+ * @param gains The tuning RlsGains{.memory, .p0}: the memory τ in seconds, > 0 (left out, never forgets), and the prior covariance p₀ > 0.
+ * @param Ts The period between updates, finite and positive [s]
+ * @param opts The options, in any order, at most one of each kind, one entry per parameter.
+ * @return The design, an @ref RlsResult, with λ, θ₀, the box and the status.
+ *
+ * @par Options
+ * - `ParameterLimits`: the box θ is projected into after each update, and the estimate it starts
+ *   from with it. A complex RLS projects nothing and has no limits().
+ * - `InitialEstimate`: θ₀, the estimate it starts from and the one reset() returns to. A prior from
+ *   a nameplate starts the estimate near the answer, and p₀ says how far the data may move it. It
+ *   is projected into the ParameterLimits.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: a Ts that is not finite and positive.
+ * - `invalid_parameter`: a τ or p₀ that is not finite and positive, a τ so short that λ underflows
+ *   (to 0 or the subnormals) or NP·p₀/λ overflows, a ParameterLimits that is not a box (an end NaN
+ *   or ±Inf, or a lower end above its upper one), or an InitialEstimate entry that is not finite.
+ *
+ * @par Algorithm
+ * Each update takes the gain k, moves the estimate by k times the residual, projects it into the
+ * box, and updates P, kept symmetric:
+ * @f[
+ *   k = \frac{P\phi}{\lambda + \phi^\top P \phi}, \qquad
+ *   \theta \leftarrow \theta + k\,(y - \phi^\top \theta), \qquad
+ *   P \leftarrow \frac{P - k \phi^\top P}{\lambda} .
+ * @f]
+ * Forgetting divides P by λ
+ * every sample, so without persistent excitation P would grow without bound (estimator windup):
+ * the covariance is capped at its prior, tr P ≤ NP·p₀, by uniform rescaling (the bounded-trace
+ * algorithm).
  *
  * @note Compare with MATLAB®'s recursiveLS(NP, θ₀, 'ForgettingFactor', λ,
  *       'InitialParameterCovariance', p₀): its λ is per sample, this λ = e^{−Ts/τ}.
- *
- * @tparam NP Parameters (≥ 1)
- * @param gains The memory τ [s] (> 0; left out: never forgets) and the prior p₀ (> 0)
- * @param Ts    [s] The period between updates (finite and positive)
- * @param opts  ParameterLimits and InitialEstimate, each at most once, one entry per parameter
- *              (another kind, or a wrong count, does not compile)
- * @return The design; refused with invalid_sample_time for a Ts that is not finite and positive,
- *         and with invalid_parameter for a τ or p₀ that is not finite and positive, a τ so short
- *         that λ underflows (to 0 or the subnormals) or NP·p₀/λ overflows, a box that is not one, or a θ₀ that is not finite
+ * @see "System Identification: Theory for the User" (Ljung, 1999), §11.2
  */
 template<size_t NP, typename T, typename... Opts>
     requires damp::floating_point<T>

@@ -102,22 +102,18 @@ struct Timeout {};              ///< Timeout: how long an experiment may run bef
 
 /**
  * @struct InitialEstimate
- * @brief The estimate a recursive estimator starts from, one entry per state or parameter: among
- *        design::rls's, design::first_order_plant_estimator's and design::encoder_tracker's options
+ * @brief The estimate a recursive estimator starts from, one entry per state or parameter.
  *
  * `InitialEstimate{1.25, -0.5}`, the count from the list and the scalar from its first entry, an
  * integer's double (or `InitialEstimate{{1.25, -0.5}}`, @ref values in its braces, the scalar
- * theirs); left out, 0. For an RLS, θ₀: a prior from a nameplate starts the
- * estimate near the answer, and p₀ says how far the data may move it, projected into the
- * ParameterLimits. For an EncoderTracker, [position (counts), speed (counts/s)]. Another count than
- * the design's parameters (two for an EncoderTracker) does not compile. The design refuses an entry
- * that is not finite with invalid_parameter.
+ * theirs); left out, 0. Another count than the design's states or parameters does not compile. The
+ * design refuses an entry that is not finite with invalid_parameter.
  */
 template<size_t NP = 1, typename T = double>
 struct InitialEstimate {
     static constexpr size_t parameters = NP;   ///< The parameters it gives
     using option_kind = kind::InitialEstimate; ///< Its kind of design option
-    T values[NP] = {};                         ///< The starting estimate, one entry per state or parameter
+    T values[NP] = {};                         ///< The starting estimate, one entry per state or parameter (left out, 0)
 };
 
 /** @brief InitialEstimate{1.25, -0.5}: NP from the list, the scalar from its first entry (double for an integer), as Poles{…}'s. */
@@ -128,7 +124,7 @@ InitialEstimate(P, Rest...) -> InitialEstimate<1 + sizeof...(Rest), damp::condit
 template<size_t NP, typename T>
 InitialEstimate(T (&&)[NP]) -> InitialEstimate<NP, T>;
 
-/** @brief An option of the kind @p Kind: a type that names it, `using option_kind = Kind;`. */
+/** @brief An option of the kind `Kind`: a type that names it, `using option_kind = Kind;`. */
 template<typename O, typename Kind>
 concept OptionOf = requires { typename damp::remove_cvref_t<O>::option_kind; } && damp::is_same_v<typename damp::remove_cvref_t<O>::option_kind, Kind>;
 
@@ -551,7 +547,7 @@ consteval bool refuse_known_option() {
 }
 
 /**
- * @brief The refusal of the option @p Given by a design that takes the kinds @p Kinds: does not
+ * @brief The refusal of the option @p Given by a design that takes the kinds `Kinds`: does not
  *        compile, and its error names both
  *
  * The requirement that fails is option_of_kinds<Given, Kinds...>, so the error prints the option

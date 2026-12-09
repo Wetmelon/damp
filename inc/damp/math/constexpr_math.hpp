@@ -402,7 +402,7 @@ constexpr T acos(T x) {
     return atan2(sqrt((T{1} - x) * (T{1} + x)), x);
 }
 
-/** @brief Result of @ref reduce_half_pi: x = k·π/2 + r. */
+/** @brief Result of `reduce_half_pi`: x = k·π/2 + r. */
 template<typename T>
 struct QuadrantReduced {
     T   r;        ///< Remainder in about [−π/4, π/4], bounded to [−1, 1]

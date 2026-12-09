@@ -61,7 +61,7 @@ constexpr void joseph_ap_read_columns(
     ((read.col[I] > i ? void(AP[i][read.col[I]] = joseph_ap_entry(P, K, HP, i, read.col[I])) : void()), ...);
 }
 
-/** @brief K = (S⁻¹ H P)ᵀ from S and H P by Cholesky on its pivots' reciprocals, into @p K: false if S is not positive definite, K then unchanged. */
+/** @brief K = (S⁻¹ H P)ᵀ from S and H P by Cholesky on its pivots' reciprocals, into `K`: false if S is not positive definite, K then unchanged. */
 template<size_t NX, size_t NY, typename T>
 [[nodiscard]] constexpr bool joseph_gain(const Matrix<NY, NY, T>& S, const Matrix<NY, NX, T>& HP, Matrix<NX, NY, T>& K) {
     const auto K_opt = mat::detail::cholesky_solve_by_reciprocals(S, HP); // a gain applied once: no solve compounds the reciprocal's rounding

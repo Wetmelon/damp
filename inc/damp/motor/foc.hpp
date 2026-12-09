@@ -26,7 +26,7 @@
 namespace damp::motor {
 
 /**
- * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, deployed at @p Ts:
+ * @brief The PI of an R–L current loop 1/(L s + R) at the bandwidth ω_c, deployed at `Ts`:
  *        design::pid of the gains Kp = ω_c·L, Kᵢ = ω_c·R
  *
  * The internal-model current controller of Harnefors and Nee, and the formula ODrive tunes its

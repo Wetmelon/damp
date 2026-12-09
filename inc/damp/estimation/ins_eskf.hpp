@@ -633,7 +633,7 @@ public:
      * compile under constant evaluation, the error naming its status, and at run time the
      * navigator is not valid().
      *
-     * @param design  @ref design::ins_eskf: Q_c, R (default position), P0
+     * @param design  `design::ins_eskf`: Q_c, R (default position), P0
      * @param frame   local-level frame for gravity / heading
      * @param g       gravity magnitude
      */

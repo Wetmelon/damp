@@ -14,7 +14,7 @@
 # On Windows run make from PowerShell or cmd, not Git Bash (see AGENTS.md).
 
 .PHONY: all format compiledb build tests clang-tests examples examples-force sils \
-        refs docs doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
+        refs docs site doxygen-style-check option-table option-table-check detail-namespace-check reference-check embedded-check freestanding-check workbench-check nostd-check ci \
         codegen-check codegen-budget clangdb tidy iwyu fix_includes target-smoke targets
 
 # ---------------------------------------------------------------------------
@@ -157,6 +157,10 @@ refs:
 docs: refs
 	@mkdir -p docs/html
 	@doxygen Doxyfile
+
+# The reference site (docs/site/build/): MrDocs reads the headers, tools/gen_site.py writes the pages.
+site:
+	@$(PYTHON) tools/gen_site.py
 
 # Doxygen house style under inc/damp (member tags, no **bold**, MATLAB notes, @file).
 doxygen-style-check:

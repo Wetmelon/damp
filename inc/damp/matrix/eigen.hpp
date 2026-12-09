@@ -274,7 +274,7 @@ template<size_t M, typename T>
 }
 
 /**
- * @brief xGEBAL scaling exponents of @p A: D = diag(2^e) with D⁻¹ A D balanced.
+ * @brief xGEBAL scaling exponents of `A`: D = diag(2^e) with D⁻¹ A D balanced.
  *
  * Off-diagonal row and column 2-norms of the balanced matrix agree to within a factor of
  * two. A similarity transform, so the eigenvalues are unchanged, but the QR iteration then

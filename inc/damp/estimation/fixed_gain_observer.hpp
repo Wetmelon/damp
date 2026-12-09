@@ -481,7 +481,7 @@ public:
     /** @brief Overwrite one entry of the estimate. */
     constexpr void set_state(size_t i, T value) { x_[i] = value; }
 
-    /** @brief Clamp the disturbance estimate d̂ (absolute) into @p lim: its deviation moves, the anchor stays (the point has no d). */
+    /** @brief Clamp the disturbance estimate d̂ (absolute) into `lim`: its deviation moves, the anchor stays (the point has no d). */
     constexpr void limit_disturbance(const Bounds<ND, T>& lim)
         requires(ND > 0)
     {

@@ -1,0 +1,1253 @@
+#!/usr/bin/env python3
+"""Damp's reference site: a page per design and per option, written from the headers.
+
+MrDocs (Clang) reads inc/damp into XML, tools/option_table.py gives each design's option list,
+and this script writes static HTML into docs/site/build/, ready for GitHub Pages:
+
+    docs/site/build/index.html             the front page: README.md's own words, then a line per category
+    docs/site/build/designs.html           every design call, by category
+    docs/site/build/guide.html, …          the Markdown docs in DOCS, so the site reads offline (markdown-it-py)
+    docs/site/build/damp-docs.html         every page on one page, to read or print; damp-docs.zip, the whole site
+    docs/site/build/options.html           every option type, by category
+    docs/site/build/design.<name>.html     one per design call: option_table's designs and FAMILIES
+    docs/site/build/option.<Type>.html     one per option type those designs take
+
+The text is the headers' Doxygen, as MrDocs parses it: a paragraph, a list, @f$ and @f[ math, a code
+block, @note, @see, @param, @tparam, @return, @ref, and @par Title for a heading. Markdown headings
+and tables are not parsed: they come out as plain text.
+
+CATEGORIES places every design and option type in the nav; one it does not place stops the run, as
+does a design call (a public design:: function with a trailing option pack) without a page. A
+template argument the caller spells (one in no parameter's type, not a pack) without a @tparam is
+printed as a warning.
+
+MrDocs: --mrdocs PATH, else $MRDOCS, else the newest C:/Tools/MrDocs-*/bin/mrdocs.exe, else mrdocs on PATH.
+
+Usage (from repo root):
+  python3 tools/gen_site.py             # or: make site
+  py -3 tools/gen_site.py --mrdocs C:/Tools/MrDocs-0.8.0/bin/mrdocs.exe
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import glob
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+INC = ROOT / "inc"
+SITE = ROOT / "docs" / "site"
+BUILD = SITE / "build"
+sys.path.insert(0, str(ROOT / "tools"))
+import option_table  # noqa: E402
+
+# Every design option_table.py knows: each lists its options in one place, so each gets a page.
+DESIGNS = sorted(option_table.lists())
+
+# The design calls that check their options against another design's list, by the design whose
+# list they share: each gets a page too, its options that design's. A public design:: function
+# with a trailing option pack in neither stops the run (check_design_calls).
+FAMILIES = {
+    "lead": "lead_lag",
+    "lag": "lead_lag",
+    "lead_lag_direct": "lead_lag",
+    "esc_mppt": "esc",
+    "repetitive_binomial": "repetitive",
+}
+PAGED = sorted(DESIGNS + list(FAMILIES))
+
+# Headers MrDocs never reads: simulation/ needs plotlypp, and the alternative math backends
+# redefine MathBackend when compiled alone.
+SKIP_DIRS = {"simulation"}
+SKIP_FILES = {"series_backend.hpp", "damp_backend.hpp", "matlab.hpp", "workbench.hpp"}
+
+GITHUB = "https://github.com/Wetmelon/damp"
+
+
+# --- The site's map ----------------------------------------------------------------------------
+
+# Where each design and each option type sits in the nav, on the front page and on options.html. A
+# design or an option type missing here, or a name here with no page, stops the run.
+CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
+    "design": [
+        ("State feedback and MPC", ["state_feedback", "mpc", "steady_state_target", "state_feedforward", "output_inverse"]),
+        ("State estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob"]),
+        ("Single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
+        ("Identification and tuning", ["rls", "first_order_plant_estimator", "relay_test"]),
+        ("Linearization and trim", ["linearize", "trim"]),
+        ("Signals and sensors", ["pll", "encoder_tracker"]),
+    ],
+    "option": [
+        ("Limits", ["InputLimits", "InputRateLimits", "OutputLimits", "StateLimits", "DisturbanceLimits", "OperatingPointLimits", "ParameterLimits", "DemandLimit"]),
+        ("Reference and handover", ["IntegralAction", "TrackedOutputs", "SetpointWeights", "Handover"]),
+        ("Disturbances", ["InputDisturbance", "OutputDisturbance", "PlantDisturbance", "CustomDisturbance", "NoDisturbance", "MeasuredDisturbance"]),
+        ("Filters", ["KalmanNoise", "ObserverPoles", "ObserverGain", "InitialEstimate", "InnovationDeadband", "InnovationRecord", "RecursiveArrival"]),
+        ("Delays", ["InputDelay", "OutputDelay"]),
+        ("MPC", ["DareCost", "InvariantSet", "TerminalCost", "QPIterations"]),
+        ("PID and PR", ["DerivativeFilter", "AntiWindup", "Harmonics"]),
+        ("Operating point and trim", ["OperatingPoint", "JacobianStep", "FixedStates", "FixedInputs", "StateDerivative"]),
+        ("Experiments", ["LimitCycle", "Timeout"]),
+        ("Encoders", ["InterpolatePosition"]),
+    ],
+}
+# What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
+CATEGORY_NOTES = {
+    "State feedback and MPC": "LQ laws and model-predictive control, with the steady-state targets and model inverses they track through.",
+    "State estimation": "Kalman filters, observers, moving-horizon estimation, and extended-state and disturbance observers.",
+    "Single-loop control": "PID and PR, lead-lag, sliding mode, ADRC, the Smith predictor, and repetitive and extremum-seeking control.",
+    "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, and the relay test.",
+    "Linearization and trim": "A nonlinear model's Jacobians at a point, and the point where it rests.",
+    "Signals and sensors": "A phase-locked loop and an encoder's position and velocity.",
+    "Limits": "Bounds on inputs and their rates, outputs, states, disturbances, an operating point and parameters, and a demand limit.",
+    "Reference and handover": "How a law holds r (integral action, tracked outputs, setpoint weights) and takes over without a bump.",
+    "Disturbances": "The disturbance a law's filter estimates, or one it is given measured.",
+    "Filters": "How an estimator's gain is set, where it starts, and what it does with its innovation and its arrival cost.",
+    "Delays": "An input or a reading that arrives late, modelled in the design.",
+    "MPC": "The terminal cost and set, and the QP's iteration cap.",
+    "PID and PR": "The derivative filter, anti-windup, and a resonant controller's harmonics.",
+    "Operating point and trim": "The point a model is linearized or trimmed about, the Jacobian's step, and what a trim holds.",
+    "Experiments": "The relay test's limit cycle and its timeout.",
+    "Encoders": "The encoder tracker's position interpolation.",
+}
+SECTION_TITLES = {"design": "Designs", "option": "Options"}
+SECTION_HOME = {"design": "designs.html", "option": "options.html"}
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def check_placed(have: dict[str, list[str]]) -> dict[str, str]:
+    """Each page's category, by page file; exits naming a design or option type CATEGORIES does not place, or places twice or without a page."""
+    where: dict[str, str] = {}
+    problems = []
+    for kind, names in have.items():
+        listed = [n for _, ns in CATEGORIES[kind] for n in ns]
+        missing = [n for n in names if n not in listed]
+        stale = [n for n in listed if n not in names]
+        twice = sorted({n for n in listed if listed.count(n) > 1})
+        if missing:
+            problems.append(f"no category for the {kind}{'s' if len(missing) > 1 else ''} {', '.join(missing)}")
+        if stale:
+            problems.append(f"no {kind} page for {', '.join(stale)}")
+        if twice:
+            problems.append(f"{', '.join(twice)} placed twice")
+        for cat, ns in CATEGORIES[kind]:
+            for n in ns:
+                where[page_file(kind, n)] = cat
+    if problems:
+        sys.exit("gen_site: CATEGORIES in tools/gen_site.py: " + "; ".join(problems))
+    return where
+
+
+def page_file(kind: str, name: str) -> str:
+    return f"{kind}.{name}.html"
+
+
+def check_design_calls(c: Corpus) -> None:
+    """Exits naming a design call without a page: a public design:: function with a trailing option
+    pack, neither in option_table's lists nor in FAMILIES, or a FAMILIES entry that names none."""
+    calls = {f.findtext("name") or "" for f in c.root.iter("function")
+             if c.by_id.get(f.findtext("parent") or "", ET.Element("x")).findtext("name") == "design" and any(is_pack(p) for p in f.findall("params/param"))}
+    problems = [f"design::{n} takes options but has no page: add its <design>_options list, or its family to FAMILIES" for n in sorted(calls - set(PAGED))]
+    problems += [f"FAMILIES names design::{m}, which is no design call MrDocs sees" for m in FAMILIES if m not in calls]
+    problems += [f"FAMILIES gives design::{m} the list of {d}, which is no design of option_table" for m, d in FAMILIES.items() if d not in DESIGNS]
+    if problems:
+        sys.exit("gen_site: " + "; ".join(problems))
+
+
+# --- MrDocs -------------------------------------------------------------------------------------
+
+def find_mrdocs(given: str | None) -> Path:
+    for c in [given, os.environ.get("MRDOCS")]:
+        if c:
+            return Path(c)
+    found = sorted(glob.glob("C:/Tools/MrDocs-*/bin/mrdocs.exe"))
+    if found:
+        return Path(found[-1])
+    on_path = shutil.which("mrdocs")
+    if on_path:
+        return Path(on_path)
+    sys.exit("gen_site: MrDocs not found (--mrdocs PATH, or MRDOCS=...)")
+
+
+def page_headers() -> list[Path]:
+    """The headers that hold a page's symbols or a design call: each design in PAGED, every result
+    type, every option type, and every header that opens namespace design (check_design_calls).
+
+    MrDocs compiles each input header as its own translation unit, so reading only these (about
+    80 of 188) is what keeps a run short; the rest still reach it through their includes.
+    """
+    defines = re.compile(
+        r"using option_kind\s*=|^namespace design \{|^struct\s+\[\[nodiscard\]\]\s+\w+Result\b|^(?:\[\[nodiscard\]\]\s*)?(?:constexpr|consteval|inline)\b[^;={]*?\b(" + "|".join(PAGED) + r")\s*\(",
+        re.M,
+    )
+    return sorted(
+        p for p in (INC / "damp").rglob("*.hpp")
+        if p.name not in SKIP_FILES and not SKIP_DIRS & set(p.relative_to(INC / "damp").parts) and defines.search(p.read_text(encoding="utf-8"))
+    )
+
+
+# MrDocs (0.8.0 to 2026.11.10) drops the space after a "]" that opens no link, in prose and in code
+# spans alike ("[s] back" becomes "[s]back"), and links "[u] (left)" to "left": cppalliance/mrdocs#1394
+# and #1395. Its copy of the headers carries this character there instead, which Corpus reads as a space.
+SPACE = ""
+
+
+def mask_brackets(text: str) -> str:
+    """@p text with each "] " in a comment written "]" + SPACE; the code is left as it is."""
+    out, in_block = [], False
+    for line in text.splitlines(keepends=True):
+        if in_block or line.lstrip().startswith("/*"):
+            in_block = "*/" not in line
+            line = line.replace("] ", "]" + SPACE)
+        elif "//" in line:
+            code, _, note = line.partition("//")
+            line = code + "//" + note.replace("] ", "]" + SPACE)
+        out.append(line)
+    return "".join(out)
+
+
+def run_mrdocs(mrdocs: Path, work: Path) -> Path:
+    """Runs MrDocs on a copy of inc/damp (mask_brackets) with its bundled libc++ and returns the XML's path."""
+    work.mkdir(parents=True, exist_ok=True)
+    share = mrdocs.resolve().parents[1] / "share" / "mrdocs" / "headers"
+    names = sorted({p.name for p in page_headers()})
+    inc = work / "inc"
+    for p in INC.rglob("*.hpp"):
+        dst = inc / p.relative_to(INC)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(mask_brackets(p.read_text(encoding="utf-8")), encoding="utf-8")
+    tu = work / "tu.cpp"
+    tu.write_text('#include "damp/control.hpp"\n')
+    (work / "compile_commands.json").write_text(
+        '[{"directory": "%s", "file": "%s", "arguments": ["clang++", "-std=c++20", "-I%s", "-c", "tu.cpp"]}]'
+        % (work.as_posix(), tu.as_posix(), inc.as_posix())
+    )
+    yml = [
+        f"source-root: {work.as_posix()}",
+        f"input: [{(inc / 'damp').as_posix()}]",
+        "recursive: true",
+        "exclude: [" + ", ".join((inc / "damp" / d).as_posix() for d in sorted(SKIP_DIRS)) + "]",
+        "file-patterns: [" + ", ".join(f'"{n}"' for n in names) + "]",
+        "generator: xml",
+        "multipage: false",
+        f"includes: [{inc.as_posix()}]",
+        "use-system-stdlib: false",
+        "use-system-libc: false",
+        f"stdlib-includes: [{(share / 'libcxx').as_posix()}, {(share / 'clang' / 'include').as_posix()}]",
+        f"libc-includes: [{(share / 'libc-stubs').as_posix()}]",
+    ]
+    (work / "mrdocs.yml").write_text("\n".join(yml) + "\n")
+    out = work / "xml"
+    run = subprocess.run([str(mrdocs), "mrdocs.yml", "compile_commands.json", f"--output={out.as_posix()}"], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    log = BUILD / "mrdocs.log"
+    log.write_text(run.stdout + run.stderr, encoding="utf-8")
+    if run.returncode != 0:
+        sys.exit(f"gen_site: MrDocs failed (exit {run.returncode}); its log is {log.relative_to(ROOT).as_posix()}\n" + (run.stdout + run.stderr)[-2000:])
+    return out / "reference.xml"
+
+
+# --- The corpus ---------------------------------------------------------------------------------
+
+class Corpus:
+    """MrDocs' symbols by id, the option types by kind, and the pages that exist."""
+
+    def __init__(self, xml: Path):
+        self.root = ET.fromstring(xml.read_text(encoding="utf-8").replace(SPACE, " "))
+        self.by_id: dict[str, ET.Element] = {}
+        for e in self.root.iter():
+            i = e.find("id")
+            if i is not None and e.find("name") is not None and e.tag not in ("param", "identifier", "reference"):
+                self.by_id.setdefault(i.text, e)
+        self.options: dict[str, list[ET.Element]] = {}
+        for rec in self.root.iter("record"):
+            k = self.option_kind(rec)
+            if k:
+                self.options.setdefault(k, [])
+                names = [r.findtext("name") for r in self.options[k]]
+                if rec.findtext("name") not in names:
+                    self.options[k].append(rec)
+                elif rec.find("template/primary") is None:  # the primary template, not a specialization
+                    self.options[k][names.index(rec.findtext("name"))] = rec
+        self.pages: dict[str, str] = {}  # symbol id -> page file
+
+    def members(self, rec: ET.Element, what: str) -> list[ET.Element]:
+        """A record's public members of one kind, in the order the header declares them."""
+        ms = [self.by_id[i] for i in (rec.findtext(f"interface/public/{what}") or "").split() if i in self.by_id]
+        return sorted(ms, key=lambda m: int(m.findtext(".//loc//lineNumber") or 0))  # a member's location sits one level deeper
+
+    def option_kind(self, rec: ET.Element) -> str | None:
+        for t in self.members(rec, "typedefs"):
+            if t.findtext("name") == "option_kind":
+                return type_text(t.find("type")).split("::")[-1]
+        return None
+
+    def functions(self, name: str) -> list[ET.Element]:
+        fs = [
+            f for f in self.root.iter("function")
+            if f.findtext("name") == name and f.find("loc/defLoc") is not None and self.by_id.get(f.findtext("parent") or "", ET.Element("x")).findtext("name") == "design"
+        ]
+        return sorted(fs, key=lambda f: int(f.findtext("loc/defLoc/lineNumber") or 0))
+
+
+# --- Types and signatures -----------------------------------------------------------------------
+
+def name_text(n: ET.Element | None) -> str:
+    if n is None:
+        return "?"
+    idn = n.find("identifier")
+    if idn is None:
+        idn = n.find("specialization")
+    if idn is None:
+        return "?"
+    s = idn.findtext("identifier") or ""
+    pre = idn.find("prefix")
+    if pre is not None:
+        s = name_text(pre) + "::" + s
+    args = idn.find("templateArgs")
+    if args is not None:
+        s += "<" + ", ".join(targ_text(a) for a in args) + ">"
+    return s
+
+
+def targ_text(a: ET.Element) -> str:
+    t = a.find("type")
+    if t is not None:
+        return type_text(t)
+    for path in ("value/written", "value", "written", "name"):
+        v = a.findtext(path)
+        if v and v.strip():
+            return v.strip()
+    return "?"
+
+
+def type_text(t: ET.Element | None) -> str:
+    """A type as written, with damp::type_identity_t<X> shown as X (it only stops deduction)."""
+    if t is None:
+        return "?"
+    for c in t:
+        k = c.tag
+        if k == "named":
+            s = name_text(c.find("name"))
+            for wrapper in ("damp::type_identity_t<", "type_identity_t<"):
+                if s.startswith(wrapper) and s.endswith(">"):
+                    s = s[len(wrapper):-1]
+            return ("const " if c.find("isConst") is not None else "") + s
+        if k in ("lValueReference", "rValueReference"):
+            amp = "&" if k == "lValueReference" else "&&"
+            return type_text(c.find("pointeeType")) + amp + ("..." if c.find("isPackExpansion") is not None else "")
+        if k == "pointer":
+            return type_text(c.find("pointeeType")) + "*"
+        if k == "array":
+            return type_text(c.find("elementType")) + "[" + (c.findtext("bounds/written") or "") + "]"
+        if k == "auto":
+            return "auto"
+        if k in ("pointeeType", "elementType", "type"):
+            return type_text(c)
+    return "?"
+
+
+def is_pack(p: ET.Element) -> bool:
+    """Whether a function parameter is a pack, `const Opts&... opts`: the expansion on its type, not inside one of its arguments."""
+    return p.find("type/*/isPackExpansion") is not None
+
+
+def tparam_text(tp: ET.Element) -> str:
+    """A template parameter as declared: `size_t NQ = 1`, `typename T`, `typename... Opts`."""
+    dots = "..." if tp.find("isParameterPack") is not None else ""
+    kind = (tp.findtext("keyKind") or "typename") if tp.tag == "type" else type_text(tp.find("type"))
+    s = f"{kind}{dots} {tp.findtext('name') or ''}"
+    d = tp.find("default")
+    if d is not None and len(d):
+        s += " = " + targ_text(d[0])
+    return s
+
+
+def tparam_default(tp: ET.Element) -> str:
+    d = tp.find("default")
+    return targ_text(d[0]) if d is not None and len(d) else ""
+
+
+def spelled_tparams(f: ET.Element) -> list[ET.Element]:
+    """The template parameters a caller spells: in no function parameter's type, and not a pack."""
+    used = {w for p in f.findall("params/param") for e in p.find("type").iter() for w in re.findall(r"\w+", e.text or "")}
+    return [tp for tp in f.findall("template/params/*") if tp.find("isParameterPack") is None and tp.findtext("name") not in used]
+
+
+def declaration(f: ET.Element, qualified: str) -> str:
+    """A function's full declaration: its template head, return type and typed parameters, a parameter a line when long."""
+    head = ""
+    if f.find("template") is not None:
+        head = "template<" + ", ".join(tparam_text(t) for t in f.findall("template/params/*")) + ">\n"
+        req = (f.findtext("template/requires") or "").strip()
+        if req:
+            head += f"    requires{req if req.startswith('(') else ' ' + req}\n"
+    pre = ("constexpr " if f.findtext("constexpr") else "") + type_text(f.find("returnType")) + f" {qualified}("
+    ps = [f"{type_text(p.find('type'))} {p.findtext('name') or ''}".strip() for p in f.findall("params/param")]
+    one = pre + ", ".join(ps) + ");"
+    if len(one) <= 100:
+        return head + one
+    if len(pre) > 48:  # a long return type: the parameters on lines of their own, indented
+        return head + pre + "\n    " + ",\n    ".join(ps) + ");"
+    return head + pre + (",\n" + " " * len(pre)).join(ps) + ");"
+
+
+def bare_type(p: ET.Element) -> str:
+    """A parameter's type as a bare name: StateSpace for `const StateSpace<NX, NU, NY, T, NW, NV>&`."""
+    t = type_text(p.find("type")).replace("const ", "").replace("&", "").replace("...", "")
+    while re.search(r"<[^<>]*>", t):
+        t = re.sub(r"<[^<>]*>", "", t)
+    return t.split("::")[-1].strip()
+
+
+def snake(name: str) -> str:
+    """StateSpace -> state_space, FOPDT -> fopdt, LQRCost -> lqr_cost."""
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)).lower()
+
+
+# --- Doc comments to HTML -----------------------------------------------------------------------
+
+def esc(s: str | None) -> str:
+    return html.escape(s or "", quote=True)
+
+
+def inline_nodes(nodes: list[ET.Element], c: Corpus) -> str:
+    out = []
+    for n in nodes:
+        k = n.tag
+        if k == "text":
+            out.append(esc(n.findtext("literal")))
+        elif k == "code":
+            out.append(f"<code>{inlines(n, c) or esc(n.findtext('literal'))}</code>")
+        elif k == "math":
+            out.append(f"\\({esc(n.findtext('literal'))}\\)")
+        elif k == "reference":
+            page = c.pages.get(n.findtext("id") or "")
+            txt = esc(n.findtext("literal"))
+            out.append(f'<a href="{page}"><code>{txt}</code></a>' if page else f"<code>{txt}</code>")
+        elif k in ("emph", "strong"):
+            tag = "em" if k == "emph" else "strong"
+            out.append(f"<{tag}>{inlines(n, c)}</{tag}>")
+        elif k == "link":
+            out.append(f'<a href="{esc(n.findtext("href"))}">{inlines(n, c)}</a>')
+        else:
+            out.append(inlines(n, c) or esc(n.findtext("literal")))
+    return "".join(out).strip()
+
+
+def inlines(e: ET.Element | None, c: Corpus) -> str:
+    if e is None:
+        return ""
+    ch = e.find("children")
+    return inline_nodes(list(ch) if ch is not None else [], c)
+
+
+def block(b: ET.Element, c: Corpus) -> str:
+    k = b.tag
+    if k == "paragraph":
+        return f"<p>{inlines(b, c)}</p>"
+    if k == "list":
+        tag = "ol" if b.findtext("listKind") == "ordered" else "ul"
+        items = "".join(f"<li>{blocks(li.find('blocks'), c)}</li>" for li in b.findall("items/listItem"))
+        return f"<{tag} class=plain>{items}</{tag}>"
+    if k == "math":
+        return f"<p>\\[{esc(b.findtext('literal'))}\\]</p>"
+    if k == "code":
+        return f"<pre><code class=hl>{esc(b.findtext('literal'))}</code></pre>"
+    if k == "admonition":
+        kind = b.findtext("admonish") or "note"
+        return f'<div class="adm"><b>{esc(kind.capitalize())}</b>{blocks(b.find("blocks"), c)}</div>'
+    if k == "heading":
+        return f"<h4>{inlines(b, c)}</h4>"
+    return ""
+
+
+def blocks(parent: ET.Element | list[ET.Element] | None, c: Corpus) -> str:
+    if parent is None:
+        return ""
+    return "".join(block(b, c) for b in parent)
+
+
+def brief(e: ET.Element, c: Corpus) -> str:
+    return inlines(e.find("doc/brief"), c)
+
+
+def sees(e: ET.Element, c: Corpus) -> list[str]:
+    return [inlines(s, c) for s in e.findall("doc/sees/see")]
+
+
+# --- The conventions (AGENTS.md, "Reference pages") ---------------------------------------------
+
+SECTIONS = ("Options", "Errors", "Algorithm")
+
+
+def heading_text(b: ET.Element) -> str:
+    return "".join(t.text or "" for t in b.iter("literal")).strip()
+
+
+def split_sections(doc: ET.Element | None) -> tuple[list[ET.Element], dict[str, list[ET.Element]]]:
+    """A comment's body, and the blocks under each @par this generator reads (Options, Errors, Algorithm)."""
+    body: list[ET.Element] = []
+    secs: dict[str, list[ET.Element]] = {}
+    cur = body
+    for b in list(doc) if doc is not None else []:
+        if b.tag == "heading" and heading_text(b) in SECTIONS:
+            cur = secs.setdefault(heading_text(b), [])
+            continue
+        if b.tag == "heading":
+            cur = body
+        if b.tag == "admonition" and "Compare with MATLAB" in "".join(t.text or "" for t in b.iter("literal")):
+            secs.setdefault("MATLAB", []).append(b)
+            continue
+        cur.append(b)
+    return body, secs
+
+
+def keyed_items(blocks_: list[ET.Element], c: Corpus) -> list[tuple[list[str], str]]:
+    """The items of an @par list, each split into the names its leading code spans give and the rest, as HTML."""
+    out = []
+    for lst in (b for b in blocks_ if b.tag == "list"):
+        for li in lst.findall("items/listItem"):
+            blk = li.find("blocks")
+            bs = list(blk) if blk is not None else []
+            if not bs or bs[0].tag != "paragraph":
+                continue
+            ch = bs[0].find("children")
+            nodes = list(ch) if ch is not None else []
+            names: list[str] = []
+            i = 0
+            while i < len(nodes):
+                n = nodes[i]
+                lit = (n.findtext("literal") or "") if n.tag == "text" else ""
+                if n.tag == "code":
+                    names.append("".join(t.text or "" for t in n.iter("literal")).strip())
+                elif n.tag == "text" and lit.strip() in (",", "", "or", ", or"):
+                    pass
+                elif n.tag == "text" and lit.lstrip().startswith(":"):
+                    rest = ET.Element("text")
+                    ET.SubElement(rest, "literal").text = lit.lstrip()[1:]
+                    nodes = [rest] + nodes[i + 1:]
+                    break
+                else:
+                    break
+                i += 1
+            if names:
+                html_ = "<p>" + inline_nodes(nodes, c) + "</p>" + blocks(bs[1:], c)
+                out.append((names, html_))
+    return out
+
+
+# Types the field tables and Input arguments show under another name: a maintainer's expression,
+# not something to write. A detail:: parameter type shows as what the caller writes for it.
+DISPLAY_TYPES = {
+    "Bounds<detail::weight_size<TQ>(), T>": "Bounds<NI, T>",
+    "detail::plant_noise<NX, NY, T, NW, NV>": "KalmanNoise",
+    "detail::noise_braces_for<NX, NY, T, NW, NV>": "{.Q = …, .R = …}",
+    "detail::poles_for<NX, NU, NY, T, NW, Opts>": "{p, …}",
+}
+
+
+def shown_type(t: ET.Element | None) -> str:
+    s = type_text(t)
+    return DISPLAY_TYPES.get(s, s)
+
+
+def example_uses(name: str) -> list[tuple[str, str]]:
+    """The examples whose deploy header calls design::<name>, with that header's @brief."""
+    out = []
+    for h in sorted((ROOT / "examples").glob("*/*/*_controller.hpp")):
+        text = h.read_text(encoding="utf-8")
+        if f"design::{name}(" in text:
+            m = re.search(r"@brief\s+(.*)", text)
+            out.append((h.parent.relative_to(ROOT).as_posix(), m.group(1).strip() if m else ""))
+    return out
+
+
+# --- Pages --------------------------------------------------------------------------------------
+
+WARNINGS: list[str] = []
+
+
+def warn(message: str) -> None:
+    if message not in WARNINGS:
+        WARNINGS.append(message)
+
+
+@functools.lru_cache(maxsize=None)
+def readme() -> dict[str, str]:
+    """README.md's own words for the front page: its tagline, its first paragraph, its version and its first sample."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    top = text.split("\n## ", 1)[0]
+    paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", top) if p.strip() and not p.lstrip().startswith("#")]
+    version = re.search(r"^v(\d+\.\d+\.\d+)", top, re.M)
+    words = [p for p in paras if not re.match(r"v\d", p)]
+    sample = re.search(r"^## (Plant[^\n]*)\n.*?^```cpp\n(.*?)^```\n\n([^\n]*)", text, re.M | re.S)
+    if len(words) < 2 or not version or not sample:
+        sys.exit("gen_site: README.md has lost what the front page shows: a tagline and a paragraph before the first ##, "
+                 "a line starting v<version>, and a ```cpp sample under ## Plant …")
+    after = re.match(r"[^.]*\.", sample.group(3))
+    return {"tagline": words[0], "intro": words[1], "version": version.group(1), "title": sample.group(1).strip(),
+            "sample": sample.group(2).rstrip(), "after": after.group(0) if after else ""}
+
+
+def md_inline(s: str) -> str:
+    """A line of README Markdown as HTML: its code spans and its links, a relative link sent to the file on GitHub."""
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(s))
+
+    def link(m: re.Match[str]) -> str:
+        href = m.group(2)
+        return f'<a href="{doc_href(href, "README.md")}">{m.group(1)}</a>'
+
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, out)
+
+
+FONTS_URL = "https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"
+MATHJAX_URL = "https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"
+VENDOR_CSS, VENDOR_JS = FONTS_URL, MATHJAX_URL  # vendor() points them at the build's own copies
+
+
+ZIP_NAME, ONE_PAGE = "damp-docs.zip", "damp-docs.html"
+
+
+def one_page(pages: list[tuple[str, str, str]]) -> tuple[str, list[tuple[str, str]]]:
+    """@p pages (file, title, body) as one page: each an article, its ids and links kept apart by its file's name, every section open, no call builder."""
+    stems = {f: "p-" + re.sub(r"[^a-z0-9]+", "-", f.removesuffix(".html").lower()) for f, _, _ in pages}
+
+    def href(m: re.Match[str]) -> str:
+        target, _, anchor = m.group(2).partition("#")
+        stem = stems.get(target) if target else here
+        if stem is None:
+            return m.group(0)
+        return f'{m.group(1)}"#{stem}--{anchor}"' if anchor else f'{m.group(1)}"#{stem}"'
+
+    out, toc = [], []
+    for f, title, body in pages:
+        here = stems[f]
+        body = re.sub(r'<section class="build".*?</section><script type="application/json" id="build-data">.*?</script>', "", body, flags=re.S)
+        body = re.sub(r'\bid="([^"]+)"', lambda m: f'id="{here}--{m.group(1)}"', body)
+        body = re.sub(r'(href=)"([^"]*)"', href, body)
+        body = re.sub(r"<details(?![^>]*\bopen\b)", "<details open", body)
+        out.append(f'<article class="onepage" id="{here}">{body}</article>')
+        toc.append((here, title or "Damp"))
+    return "\n".join(out), toc
+
+
+def package(pages: list[tuple[str, str, str]]) -> None:
+    """The site as damp-docs.zip, in a damp-docs/ folder: every page, the stylesheet, the script and the vendored fonts and MathJax."""
+    import zipfile
+
+    with zipfile.ZipFile(BUILD / ZIP_NAME, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(BUILD.rglob("*")):
+            if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2"):
+                z.write(f, "damp-docs/" + f.relative_to(BUILD).as_posix())
+
+
+def vendor() -> None:
+    """The fonts and MathJax copied into build/vendor/ once, and the pages pointed at them, so the site reads offline. Without a network the pages keep the CDN links."""
+    global VENDOR_CSS, VENDOR_JS
+    import urllib.request
+
+    out = BUILD / "vendor"
+    css, js = out / "fonts.css", out / "tex-svg.min.js"
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"}  # woff2, not ttf
+
+    def get(url: str) -> bytes:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=30) as r:
+            return r.read()
+
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        if not js.exists():
+            js.write_bytes(get(MATHJAX_URL))
+        if not css.exists():
+            sheet = get(FONTS_URL).decode()
+            for i, url in enumerate(dict.fromkeys(re.findall(r"url\((https://[^)]+)\)", sheet))):
+                name = f"font{i}.woff2"
+                (out / name).write_bytes(get(url))
+                sheet = sheet.replace(url, name)
+            css.write_text(sheet, encoding="utf-8")
+    except OSError as e:
+        WARNINGS.append(f"fonts and MathJax not fetched ({e}): the pages load them from the web")
+        return
+    VENDOR_CSS, VENDOR_JS = "vendor/fonts.css", "vendor/tex-svg.min.js"
+
+
+THEME = """<script>try{const q=new URLSearchParams(location.search).get("theme"),t=q!==null?q:localStorage.getItem("damp-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>"""
+
+
+def layout(title: str, crumb: str, body: str, nav: str, toc: list[tuple[str, str]], tab: str) -> str:
+    """A page: the top bar (tab: home, design or option), the category tree, the body and the page's contents."""
+    toc_html = "".join(f'<a href="#{a}">{esc(t)}</a>' for a, t in toc)
+    tabs = [("home", "index.html", "Home"), ("design", "designs.html", "Designs"), ("option", "options.html", "Options")]
+    tabs_html = "".join(f'<a href="{h}"{" aria-current=page" if k == tab else ""}>{t}</a>' for k, h, t in tabs)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title + " · Damp" if title else "Damp")}</title>
+<link rel="stylesheet" href="{VENDOR_CSS}">
+<link rel="stylesheet" href="style.css">
+{THEME}
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html">damp</a><span class="ver">v{esc(readme()["version"])} · C++20, header-only</span>
+  <nav class="tabs" aria-label="Site">{tabs_html}<a href="{GITHUB}">GitHub</a></nav>
+  <details class="dl"><summary>Download</summary><div><a href="{ZIP_NAME}" download>All pages, as a .zip</a><a href="{ONE_PAGE}">Every page on one page, to read or print</a></div></details>
+  <div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button><button type="button" data-t="">Auto</button></div>
+  <button type="button" class="menu" aria-controls="side" aria-expanded="false">Menu</button>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Reference">{nav}</nav>
+<main>
+<div class="crumb">{crumb}</div>
+{body}
+</main>
+<nav class="toc" aria-label="On this page">{"<b>On this page</b>" + toc_html if toc else ""}</nav>
+</div>
+<script src="site.js"></script>
+<script>window.MathJax={{tex:{{inlineMath:[["\\\\(","\\\\)"]]}},svg:{{fontCache:"global"}}}};</script>
+<script defer src="{VENDOR_JS}"></script>
+</body>
+</html>
+"""
+
+
+def nav_html(current: str, where: dict[str, str]) -> str:
+    """The category tree down the left: every design and option type under its category, the current page's open and marked."""
+    out = ['<input id="q" type="search" placeholder="Filter designs and options" aria-label="Filter designs and options">']
+    for kind in ("design", "option"):
+        out.append(f'<div class="navsec"><a class="navh" href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a>')
+        for cat, names in CATEGORIES[kind]:
+            links = "".join(
+                f'<a href="{page_file(kind, n)}"' + (' class="on" aria-current="page"' if page_file(kind, n) == current else "") + f">{esc(n)}</a>"
+                for n in names
+            )
+            here = " open" if where.get(current) == cat and current.startswith(kind + ".") else ""
+            out.append(f'<details class="cat"{here}><summary>{esc(cat)}</summary>{links}</details>')
+        out.append("</div>")
+    out.append('<p class="none" id="qnone" hidden>Nothing matches.</p>')
+    return "".join(out)
+
+
+def crumb_html(kind: str, cat: str) -> str:
+    home = SECTION_HOME[kind].split("#")[0]
+    return f'<a href="{SECTION_HOME[kind]}">{SECTION_TITLES[kind]}</a> › <a href="{home}#{slug(cat)}">{esc(cat)}</a>'
+
+
+def details(summary: str, inner: str, sub: str = "", open_: bool = False, id_: str = "") -> str:
+    f = f'<span class="f">{sub}</span>' if sub else ""
+    i = f' id="{id_}"' if id_ else ""
+    return f'<details{i}{" open" if open_ else ""}><summary>{summary}{f}</summary><div class="body">{inner}</div></details>'
+
+
+def section(id_: str, title: str, inner: str, toc: list[tuple[str, str]], body: list[str]) -> None:
+    if inner:
+        toc.append((id_, title))
+        body.append(f'<h2 id="{id_}">{esc(title)}</h2>{inner}')
+
+
+def plain_text(html_: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", html_)).split())
+
+
+def code_html(s: str) -> str:
+    """A code span of Markdown-ish text: backticks to <code>."""
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+
+
+class Design:
+    """A design's forms, read by the conventions: their overloads, the names their Syntax lines give, bodies and @par sections."""
+
+    def __init__(self, name: str, c: Corpus):
+        self.name, self.c = name, c
+        # An overload whose @brief starts "Refuses" exists only to fail a wrong call at compile time: not a form.
+        self.fs = [f for f in c.functions(name) if not inlines(f.find("doc/brief"), c).startswith("Refuses")]
+        self.parts = [split_sections(f.find("doc/document")) for f in self.fs]
+        self.option_notes: dict[str, list[str]] = {}
+        for _, secs in self.parts:
+            for names, html_ in keyed_items(secs.get("Options", []), c):
+                for n in names:
+                    self.option_notes.setdefault(n, []).append(html_)
+        self.targs = [spelled_tparams(f) for f in self.fs]
+        self.args = [self.arg_names(f) for f in self.fs]
+        lines = [self.call(i) for i in range(len(self.fs))]
+        for ln in sorted({ln for ln in lines if lines.count(ln) > 1}):
+            warn(f"two forms of design::{self.name} print the same Syntax line, {ln}")
+
+    def arg_names(self, f: ET.Element) -> list[str]:
+        """The names a form's Syntax line gives its arguments: the header's, except where another form has the
+        same names, an argument whose type differs there is named from its type (FOPDT model: fopdt)."""
+        ps = f.findall("params/param")
+        names = [p.findtext("name") or "" for p in ps]
+        clash = [g for g in self.fs if g is not f and [p.findtext("name") or "" for p in g.findall("params/param")] == names]
+        for i, p in enumerate(ps):
+            if any(bare_type(g.findall("params/param")[i]) != bare_type(p) for g in clash):
+                names[i] = snake(bare_type(p))
+        return [n + "..." if is_pack(p) else n for n, p in zip(names, ps)]
+
+    def call(self, i: int, ns: str = "design::") -> str:
+        """Form i as its Syntax line writes it, untyped: design::mpc<NP, NC>(sys, weights, opts...)."""
+        targs = "<" + ", ".join(t.findtext("name") or "" for t in self.targs[i]) + ">" if self.targs[i] else ""
+        return f"{ns}{self.name}{targs}(" + ", ".join(self.args[i]) + ")"
+
+    @staticmethod
+    def anchor(i: int) -> str:
+        return f"form-{i + 1}"
+
+
+def arg_type(p: ET.Element) -> str:
+    """A parameter's type as Input arguments shows it: without const, & and a detail:: spelling."""
+    t = type_text(p.find("type"))
+    t = re.sub(r"^const ", "", t)
+    t = re.sub(r"&+(\.\.\.)?$", r"\1", t)
+    return DISPLAY_TYPES.get(t, t)
+
+
+def option_spelling(rec: ET.Element, c: Corpus) -> str:
+    """An option type as the examples write it, inside namespace damp: design::InputLimits, InputDelay."""
+    ns = c.by_id.get(rec.findtext("parent") or "", ET.Element("x")).findtext("name")
+    name = rec.findtext("name") or ""
+    return f"{ns}::{name}" if ns and ns != "damp" else name
+
+
+def option_call(rec: ET.Element, c: Corpus) -> str:
+    """An option with a placeholder per field, its real names in declaration order: design::InputLimits{.lower = {…}, .upper = {…}}."""
+    fields = c.members(rec, "variables")
+    return option_spelling(rec, c) + "{" + ", ".join(f".{v.findtext('name')} = {'{…}' if v.find('type/array') is not None else '…'}" for v in fields) + "}"
+
+
+def kind_types(kind: str, c: Corpus, labels: dict[str, str]) -> list[ET.Element]:
+    """A kind's option types, in the order its comment in design/options.hpp names them."""
+    named = re.findall(r"`(\w+)`", labels.get(kind, ""))
+    recs = c.options.get(kind, [])
+    return sorted(recs, key=lambda r: named.index(r.findtext("name")) if r.findtext("name") in named else len(named))
+
+
+def builder_data(d: Design, listed: option_table.Listed, labels: dict[str, str], meanings: dict[str, str]) -> dict | None:
+    """What the call builder needs: the forms, the kinds of option the design takes with their types and fields, and the groups."""
+    c = d.c
+    kinds = {}
+    for k in listed.kinds:
+        recs = kind_types(k, c, labels)
+        if not recs:
+            continue
+        kinds[k] = {
+            "label": recs[0].findtext("name") if len(recs) == 1 else k,
+            "title": plain_text(brief(recs[0], c)) if len(recs) == 1 else meanings.get(k, "").capitalize(),
+            "types": [{"name": r.findtext("name"), "call": option_call(r, c), "href": c.pages.get(r.findtext("id") or "", ""), "title": plain_text(brief(r, c))} for r in recs],
+        }
+    forms = []
+    for i, f in enumerate(d.fs):
+        ps = f.findall("params/param")
+        forms.append({
+            "label": ", ".join(a for a, p in zip(d.args[i], ps) if not is_pack(p)),
+            "head": d.call(i).split("(")[0],
+            "args": ["kTs" if a == "Ts" else a for a, p in zip(d.args[i], ps) if not is_pack(p)],  # AGENTS.md: a call in the docs names its period kTs
+            "pack": any(is_pack(p) for p in ps),
+            "href": "#" + d.anchor(i),
+            "title": plain_text(brief(f, c)),
+        })
+    if len(forms) < 2 and not kinds:
+        return None
+    grouped = {k for g in listed.groups for k in g}
+    return {
+        "forms": forms,
+        "groups": [[k for k in g if k in kinds] for g in listed.groups],
+        "chips": [k for k in kinds if k not in grouped],
+        "order": list(kinds),
+        "kinds": kinds,
+    }
+
+
+def builder_html(data: dict) -> str:
+    js = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return (
+        '<section class="build" id="build" aria-label="Build the call">'
+        '<div class="ctl" id="bctl"></div>'
+        '<div class="out"><pre><code id="bcall" aria-live="polite"></code></pre>'
+        '<div class="bfoot"><span id="blinks"></span><button class="copy" id="bcopy" type="button">Copy</button></div></div>'
+        "</section>"
+        f'<script type="application/json" id="build-data">{js}</script>'
+    )
+
+
+def design_page(d: Design, listed: option_table.Listed, meta: tuple[dict[str, str], dict[str, str]], cat: str) -> tuple[str, list[tuple[str, str]]]:
+    c, fs, name = d.c, d.fs, d.name
+    labels, meanings = meta
+    q = f"design::{name}"
+    header = fs[0].findtext("loc/defLoc/shortPath") or ""
+    first_body = d.parts[0][0]
+    lede = inlines(first_body[0], c) if first_body and first_body[0].tag == "paragraph" else brief(fs[0], c)
+    body = [f"<h1>{esc(q).replace('::', '::<wbr>').replace('_', '_<wbr>')}</h1>", f'<p class="lede">{lede}</p>', f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Category <b>{esc(cat)}</b></span></div>']
+    toc: list[tuple[str, str]] = []
+
+    data = builder_data(d, listed, labels, meanings)
+    if data:
+        toc.append(("build", "Build the call"))
+        body.append(builder_html(data))
+
+    syn = "".join(f'<a href="#{d.anchor(i)}"><code class=hl>{esc(d.call(i))};</code></a><p>{brief(f, c)}</p>' for i, f in enumerate(fs))
+    section("syntax", "Syntax", f'<div class="syn">{syn}</div>', toc, body)
+
+    desc = '<button class="reset" id="expand" type="button">Expand all</button>'
+    for i, f in enumerate(fs):
+        bs = d.parts[i][0][1:] if i == 0 and lede != brief(fs[0], c) else d.parts[i][0]
+        inner = f'<pre class="decl"><code class=hl>{esc(declaration(f, q))}</code></pre>' + blocks(bs, c)
+        desc += details(f"<code class=hl>{esc(d.call(i))};</code><span class=s>— {brief(f, c)}</span>", inner, open_=(i == 0), id_=d.anchor(i))
+    section("description", "Description", desc, toc, body)
+
+    # Input arguments: the template arguments a caller spells, then every @param once by the name its
+    # Syntax lines give it, in the order the longest forms place them, with the forms that read it
+    # differently; the options last.
+    entries: dict[str, tuple[int, list[tuple[str, str, str]]]] = {}
+    place: dict[str, int] = {}
+    for i, f in enumerate(fs):
+        label = d.call(i, "")
+        tdocs = {t.findtext("name"): t for t in f.findall("doc/tparams/tParam")}
+        for tp in d.targs[i]:
+            n = tp.findtext("name") or ""
+            if n not in tdocs:
+                warn(f"design::{name}'s template argument {n} has no @tparam ({f.findtext('loc/defLoc/shortPath')}:{f.findtext('loc/defLoc/lineNumber')})")
+            kind = "typename" if tp.tag == "type" else type_text(tp.find("type"))
+            dflt = tparam_default(tp)
+            entries.setdefault(n, (0, []))[1].append((label, f"template argument, {kind}" + (f", default {dflt}" if dflt else ""), inlines(tdocs.get(n), c)))
+        docs = {p.findtext("name"): p for p in f.findall("doc/params/param")}
+        for j, (p, shown) in enumerate(zip(f.findall("params/param"), d.args[i])):
+            n = shown.removesuffix("...")
+            place[n] = max(place.get(n, 0), j)
+            entries.setdefault(n, (2 if is_pack(p) else 1, []))[1].append((label, arg_type(p), inlines(docs.get(p.findtext("name")), c)))
+    req = ""
+    for n in sorted(entries, key=lambda n: (entries[n][0], place.get(n, 0))):
+        uses = entries[n][1]
+        texts = list(dict.fromkeys(t for _, _, t in uses if t))
+        types = list(dict.fromkeys(ty for _, ty, _ in uses))
+        if len(texts) > 1:
+            inner = "".join(f"<p><code>{esc(next(u[0] for u in uses if u[2] == t))}</code>: {t}</p>" for t in texts)
+        else:
+            inner = f"<p>{texts[0]}</p>" if texts else ""
+        req += details(f"<code>{esc(n)}</code><span class=s>— {texts[0] if texts else ''}</span>", inner, esc(" | ".join(types)))
+    section("inputs", "Input arguments", req, toc, body)
+
+    opt = "<p>The options trail in any order, at most one of each kind.</p>" if listed.kinds else ""
+    for g in listed.groups:
+        names = [code_html(esc(option_table.legend_name(k, labels, meanings))) for k in g]
+        opt += f"<p>At most one of {option_table.listing(names)} per call.</p>"
+    for k in listed.kinds:
+        recs = kind_types(k, c, labels)
+        if not recs:
+            continue
+        names = [r.findtext("name") or "" for r in recs]
+        notes = list(dict.fromkeys(h for n in names for h in d.option_notes.get(n, [])))
+        inner = "".join(f'<p><a href="{c.pages.get(r.findtext("id") or "", "#")}"><code>{esc(r.findtext("name"))}</code></a>: {brief(r, c)}</p>' for r in recs) if len(recs) > 1 else ""
+        if notes:
+            inner += f"<h4>On {esc(q)}</h4>" + "".join(notes)
+        inner += f'<a class="more" href="{c.pages.get(recs[0].findtext("id") or "", "#")}">Read more about {esc(names[0]) if len(recs) == 1 else "each"} →</a>'
+        summary = brief(recs[0], c) if len(recs) == 1 else "one of these."
+        opt += details(f"<code>{esc(', '.join(names))}</code><span class=s>— {summary}</span>", inner)
+    section("opt", "Options", opt, toc, body)
+
+    out = ""
+    for f in fs:
+        ret = f.find("doc/returns/returns")
+        if ret is None:
+            continue
+        out = f"<p>{inlines(ret, c)}</p>"
+        ref = next((r for r in ret.iter("reference")), None)
+        rec = c.by_id.get(ref.findtext("id") or "") if ref is not None else None
+        if rec is not None:
+            rows = "".join(
+                f'<tr><td data-l="Member"><code>{esc(v.findtext("name"))}</code></td><td data-l="Meaning">{brief(v, c)}</td></tr>'
+                for v in c.members(rec, "variables")
+            )
+            out += f'<div class="scroll"><table class="stack"><thead><tr><th>Member</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>'
+        break
+    section("returns", "Output arguments", out, toc, body)
+
+    errs: dict[str, list[str]] = {}
+    for i, (_, secs) in enumerate(d.parts):
+        label = "" if i == 0 else f"<code>{esc(d.call(i, ''))}</code>: "
+        for names, html_ in keyed_items(secs.get("Errors", []), c):
+            html_ = html_.replace("<p>", "<p>" + label, 1)
+            for n in names:
+                errs.setdefault(n, [])
+                if html_ not in errs[n]:
+                    errs[n].append(html_)
+    rows = "".join(f'<tr><td data-l="DesignStatus"><code>{esc(s)}</code></td><td data-l="When">{"".join(h)}</td></tr>' for s, h in errs.items())
+    section("errors", "Errors", f'<div class="scroll"><table class="stack"><thead><tr><th>DesignStatus</th><th>When</th></tr></thead><tbody>{rows}</tbody></table></div>' if errs else "", toc, body)
+
+    algo = "".join(blocks(secs.get("Algorithm", []), c) for _, secs in d.parts)
+    section("algorithm", "Algorithm", algo, toc, body)
+
+    mat = list(dict.fromkeys(blocks(a.find("blocks"), c) for _, secs in d.parts for a in secs.get("MATLAB", [])))
+    section("matlab", "Compare with MATLAB®", "".join(mat), toc, body)
+
+    refs = list(dict.fromkeys(s for f in fs for s in sees(f, c)))
+    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
+
+    ex = example_uses(name)
+    section("examples", "Examples", '<div class="ex">' + "".join(
+        f'<a href="{GITHUB}/tree/main/{esc(p)}"><b>{esc(p.split("/")[-1])}</b><p>{esc(b)}</p></a>' for p, b in ex) + "</div>" if ex else "", toc, body)
+    return "\n".join(body), toc
+
+
+def taken_by(kind: str, lists: dict[str, option_table.Listed], prefix: str = "") -> str:
+    """The designs whose list has @p kind, linked to their pages."""
+    by = sorted(d for d, ks in lists.items() if kind in ks)
+    return ", ".join(f'<a href="design.{d}.html"><code>{prefix}{d}</code></a>' if d in PAGED else f"<code>{prefix}{d}</code>" for d in by)
+
+
+def option_page(rec: ET.Element, kind: str, c: Corpus, lists: dict[str, option_table.Listed], designs: list[Design], cat: str) -> tuple[str, list[tuple[str, str]]]:
+    name = rec.findtext("name") or ""
+    header = rec.findtext("loc/defLoc/shortPath") or ""
+    fields = c.members(rec, "variables")
+    body = [f"<h1>{esc(name)}</h1>", f'<p class="lede">{brief(rec, c)}</p>',
+            f'<div class="meta"><span>Header <b>&lt;{esc(header)}&gt;</b></span><span>Kind <b>design::kind::{esc(kind)}</b></span><span>Category <b>{esc(cat)}</b></span></div>']
+    toc: list[tuple[str, str]] = []
+    section("syntax", "Syntax", f"<pre><code class=hl>{esc(option_call(rec, c))}</code></pre>", toc, body)
+    section("description", "Description", blocks(rec.find("doc/document"), c), toc, body)
+    rows = "".join(
+        f'<tr><td data-l="Field"><code>.{esc(f.findtext("name"))}</code></td><td data-l="Type"><code>{esc(shown_type(f.find("type")))}</code></td><td data-l="Meaning">{brief(f, c)}</td></tr>'
+        for f in fields
+    )
+    section("fields", "Fields", f'<div class="scroll"><table class="stack fields"><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody>{rows}</tbody></table></div>' if fields else "", toc, body)
+    on = "".join(f'<h3><a href="design.{d.name}.html"><code>design::{esc(d.name)}</code></a></h3>' + "".join(d.option_notes[name]) for d in designs if name in d.option_notes)
+    section("designs", "On each design", on, toc, body)
+    section("taken", "Taken by", f"<p>{taken_by(kind, lists, 'design::')}</p>", toc, body)
+    refs = sees(rec, c)
+    section("see", "References", '<ul class="plain">' + "".join(f"<li>{r}</li>" for r in refs) + "</ul>" if refs else "", toc, body)
+    return "\n".join(body), toc
+
+
+def lede_sentence(d: Design) -> str:
+    """A design's one line on the front page: the first sentence of its page's lede, ended by a full stop outside code and math."""
+    first = d.parts[0][0] if d.parts else []
+    lede = inlines(first[0], d.c) if first and first[0].tag == "paragraph" else brief(d.fs[0], d.c)
+    depth = 0
+    for m in re.finditer(r"<code>|</code>|\\\(|\\\)|[.!?](?=\s)", lede):
+        t = m.group(0)
+        if t in ("<code>", "\\("):
+            depth += 1
+        elif t in ("</code>", "\\)"):
+            depth -= 1
+        elif depth == 0:
+            return lede[:m.end()]
+    return lede
+
+
+def table(head: list[str], rows: list[list[str]], cls: str = "") -> str:
+    th = "".join(f"<th>{h}</th>" for h in head)
+    tr = "".join("<tr>" + "".join(f'<td data-l="{head[i]}">{cell}</td>' for i, cell in enumerate(r)) + "</tr>" for r in rows)
+    return f'<div class="scroll"><table class="stack {cls}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
+
+
+DOCS = [  # The Markdown docs written as pages, (title, source, page); the first six are the front page's links row.
+    ("Guide", "docs/guide.md", "guide.html"),
+    ("Examples", "examples/README.md", "examples.html"),
+    ("Design calls", "docs/design_calls.md", "design-calls.html"),
+    ("Architecture", "docs/architecture.md", "architecture.html"),
+    ("Migrating to 0.5", "docs/migrating_0.5.md", "migrating-0.5.html"),
+    ("CHANGELOG", "CHANGELOG.md", "changelog.html"),
+    ("Migrating to 0.4", "docs/migrating_0.4.md", "migrating-0.4.html"),
+    ("Known limitations", "docs/known_limitations.md", "known-limitations.html"),
+    ("Known issues", "docs/known_issues.md", "known-issues.html"),
+]
+DOC_PAGES = {src: page for _, src, page in DOCS}
+LINKS_ROW = 6
+
+
+def doc_href(target: str, base: str = "") -> str:
+    """The href of a link in a doc at @p base (a path from the repo root) to @p target: a doc the site writes is its page, anything else in the repo is the file on GitHub."""
+    if "://" in target or target.startswith(("#", "mailto:")):
+        return target
+    path, _, anchor = target.partition("#")
+    resolved = (Path(base).parent / path).as_posix() if path else base
+    resolved = re.sub(r"(^|/)\./", r"\1", resolved)
+    while "/../" in "/" + resolved:
+        resolved = re.sub(r"(^|/)[^/]+/\.\./", r"\1", resolved, count=1)
+    page = DOC_PAGES.get(resolved)
+    if page:
+        return page + (f"#{anchor}" if anchor else "")
+    return f"{GITHUB}/blob/main/{resolved}" + (f"#{anchor}" if anchor else "")
+
+
+def gh_slug(text: str, seen: dict[str, int]) -> str:
+    """GitHub's heading anchor: lower case, punctuation dropped, spaces to hyphens, a repeat numbered."""
+    base = re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+    n = seen.get(base, 0)
+    seen[base] = n + 1
+    return base if n == 0 else f"{base}-{n}"
+
+
+def doc_page(src: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """A Markdown doc as a page: its title (its first heading), its body, and its h2 headings for the contents list."""
+    from markdown_it import MarkdownIt  # pip install markdown-it-py: the docs pages only
+
+    md = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+    tokens = md.parse((ROOT / src).read_text(encoding="utf-8"))
+    title, toc, seen = "", [], {}
+    # A contents list ahead of the first h2, every link in it an anchor: the page's own list replaces it.
+    first_h2 = next((i for i, t in enumerate(tokens) if t.type == "heading_open" and t.tag == "h2"), len(tokens))
+    for i, t in enumerate(tokens[:first_h2]):
+        if t.type == "bullet_list_open" and t.level == 0:
+            end = next(j for j in range(i + 1, len(tokens)) if tokens[j].type == "bullet_list_close" and tokens[j].level == 0)
+            hrefs = [c.attrGet("href") or "" for tk in tokens[i:end] if tk.type == "inline" for c in tk.children or [] if c.type == "link_open"]
+            if hrefs and all(h.startswith("#") for h in hrefs):
+                del tokens[i:end + 1]
+            break
+    skip: set[int] = set()
+    for i, t in enumerate(tokens):
+        if t.type == "heading_open":
+            text = "".join(c.content for c in tokens[i + 1].children or [] if c.type in ("text", "code_inline"))
+            t.attrSet("id", gh_slug(text, seen))
+            if t.tag == "h1" and not title:
+                title = text
+                skip.update((i, i + 1, i + 2))
+            elif t.tag == "h2":
+                toc.append((t.attrGet("id"), text))
+        if t.type == "inline":
+            for c in t.children or []:
+                if c.type == "link_open":
+                    c.attrSet("href", doc_href(c.attrGet("href") or "", src))
+                elif c.type == "image":
+                    c.attrSet("src", doc_href(c.attrGet("src") or "", src))
+    keep = [t for i, t in enumerate(tokens) if i not in skip]
+
+    def fence(renderer, tokens_, idx, options, env):  # noqa: ARG001: markdown-it-py's render rule
+        t = tokens_[idx]
+        lang = t.info.strip().split(" ")[0].lower()
+        if lang == "math":
+            return f"<p>\\[{esc(t.content)}\\]</p>"
+        cls = " class=hl" if lang in ("", "cpp", "c++", "c", "hpp") else ""
+        return f"<pre><code{cls}>{esc(t.content.rstrip())}</code></pre>"
+
+    md.add_render_rule("fence", fence)
+    md.add_render_rule("code_block", fence)
+    html_ = md.renderer.render(keep, md.options, {})
+    html_ = re.sub(r"\$<code>(.*?)</code>\$", r"\\(\1\\)", html_)  # GitHub's inline math, $`…`$
+    html_ = html_.replace("<table>", '<div class="scroll"><table class="md">').replace("</table>", "</table></div>")
+    return title or src, html_, toc
+
+
+
+
+def landing(designs: dict[str, Design], option_recs: list[tuple[str, ET.Element]], c: Corpus) -> tuple[str, list[tuple[str, str]]]:
+    r = readme()
+    links = "".join(f'<a href="{page}">{esc(t)}</a>' for t, _, page in DOCS[:LINKS_ROW])
+    body = ['<h1 class="home">Damp</h1>', f'<p class="lede">{md_inline(r["tagline"])}</p>', f'<p class="intro">{md_inline(r["intro"])}</p>', f'<div class="links">{links}</div>']
+    toc: list[tuple[str, str]] = []
+    sample = f'<pre><code class=hl>{esc(r["sample"])}</code></pre><p class="note">{md_inline(r["after"])} From README.md.</p>'
+    section("sample", r["title"], sample, toc, body)
+    for kind, noun in (("design", "design"), ("option", "option")):
+        section(SECTION_TITLES[kind].lower(), SECTION_TITLES[kind], category_cards(kind, noun), toc, body)
+    return "\n".join(body), toc
+
+
+def category_cards(kind: str, noun: str) -> str:
+    """The categories of @p kind as a grid of cards, each its name, its note and its count, a link to its section of the index page."""
+    cards = "".join(
+        f'<a href="{SECTION_HOME[kind]}#{slug(cat)}"><b>{esc(cat)}</b><span>{esc(CATEGORY_NOTES[cat])}</span>'
+        f'<small>{len(names)} {noun}{"s" if len(names) > 1 else ""}</small></a>'
+        for cat, names in CATEGORIES[kind]
+    )
+    return f'<div class="cards">{cards}</div>'
+
+
+def designs_index(designs: dict[str, Design]) -> tuple[str, list[tuple[str, str]]]:
+    body = ['<h1 class="title">Designs</h1>', '<p class="lede">The design calls, by category. Each takes a plant or a model and its spec, and returns a result that a law deploys from.</p>']
+    toc: list[tuple[str, str]] = []
+    for cat, names in CATEGORIES["design"]:
+        rows = [[f'<a href="design.{n}.html"><code>{esc(n)}</code></a>', lede_sentence(designs[n])] for n in names]
+        section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + table(["Design", "What it designs"], rows, "cat"), toc, body)
+    return "\n".join(body), toc
+
+
+def options_index(option_recs: list[tuple[str, ET.Element]], c: Corpus, lists: dict[str, option_table.Listed]) -> tuple[str, list[tuple[str, str]]]:
+    body = ['<h1 class="title">Options</h1>', '<p class="lede">The trailing options of the design calls, by category. The options trail in any order, at most one of each kind.</p>']
+    toc: list[tuple[str, str]] = []
+    by_name = {r.findtext("name"): (k, r) for k, r in option_recs}
+    for cat, names in CATEGORIES["option"]:
+        rows = [[f'<a href="option.{n}.html"><code>{esc(n)}</code></a>', brief(by_name[n][1], c), taken_by(by_name[n][0], lists)] for n in names]
+        section(slug(cat), cat, f'<p class="catnote">{esc(CATEGORY_NOTES[cat])}</p>' + table(["Option", "What it is", "Taken by"], rows, "cat opts"), toc, body)
+    return "\n".join(body), toc
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--mrdocs")
+    ap.add_argument("--xml", help="reuse an existing MrDocs reference.xml instead of running MrDocs")
+    args = ap.parse_args()
+    if args.xml:
+        c = Corpus(Path(args.xml))
+    else:
+        BUILD.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="mrdocs-", dir=BUILD) as work:  # one per run: two runs at once don't share it
+            c = Corpus(run_mrdocs(find_mrdocs(args.mrdocs), Path(work)))
+    check_design_calls(c)
+    lists = option_table.lists()
+    lists.update({m: lists[d] for m, d in FAMILIES.items()})  # a family's design calls take its list
+    labels, meanings = option_table.kinds()
+
+    kinds = list(dict.fromkeys(k for d in DESIGNS for k in lists[d].kinds))
+    option_recs = [(k, r) for k in kinds for r in kind_types(k, c, labels)]
+    where = check_placed({"design": PAGED, "option": [r.findtext("name") or "" for _, r in option_recs]})
+    for d in PAGED:
+        for f in c.functions(d):
+            c.pages[f.findtext("id") or ""] = f"design.{d}.html"
+    for _, r in option_recs:
+        c.pages[r.findtext("id") or ""] = f"option.{r.findtext('name')}.html"
+    designs = {d: Design(d, c) for d in PAGED}
+
+    BUILD.mkdir(parents=True, exist_ok=True)
+    vendor()
+    for stale in BUILD.glob("*.html"):  # a page renamed or removed since the last run
+        stale.unlink()
+    written = 0
+
+    pages: list[tuple[str, str, str]] = []  # (file, title, body), for the one page
+
+    def write(file: str, title: str, crumb: str, page: tuple[str, list[tuple[str, str]]], tab: str) -> None:
+        nonlocal written
+        body, toc = page
+        pages.append((file, title, body))
+        (BUILD / file).write_text(layout(title, crumb, body, nav_html(file, where), toc, tab), encoding="utf-8", newline="\n")
+        written += 1
+
+    for d in designs.values():
+        file = page_file("design", d.name)
+        write(file, f"design::{d.name}", crumb_html("design", where[file]), design_page(d, lists[d.name], (labels, meanings), where[file]), "design")
+    for k, r in option_recs:
+        file = page_file("option", r.findtext("name") or "")
+        write(file, r.findtext("name") or "", crumb_html("option", where[file]), option_page(r, k, c, lists, list(designs.values()), where[file]), "option")
+    write("index.html", "", "", landing(designs, option_recs, c), "home")
+    write("designs.html", "Designs", "", designs_index(designs), "design")
+    for _, src, page in DOCS:
+        title, body, toc = doc_page(src)
+        write(page, title, '<a href="index.html">Home</a>', (f'<h1 class="title">{esc(title)}</h1>' + body, toc), "doc")
+    write("options.html", "Options", "", options_index(option_recs, c, lists), "option")
+    order = ["index.html"] + [pg for _, _, pg in DOCS] + ["designs.html"] + [page_file("design", n) for _, ns in CATEGORIES["design"] for n in ns]
+    order += ["options.html"] + [page_file("option", n) for _, ns in CATEGORIES["option"] for n in ns]
+    rank = {f: i for i, f in enumerate(order)}
+    write(ONE_PAGE, "Every page", "", one_page(sorted(pages, key=lambda pg: rank.get(pg[0], len(order)))), "")
+    for f in ("style.css", "site.js"):
+        shutil.copyfile(SITE / f, BUILD / f)
+    package(pages)
+    for w in WARNINGS:
+        print(f"gen_site: warning: {w}", file=sys.stderr)
+    print(f"gen_site: {written} pages in {BUILD.relative_to(ROOT).as_posix()}/")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -305,7 +305,7 @@ struct StateFeedback : private detail::StateFeedbackCore<NX, NU, T, NI, NY, Est,
 
     // ---- r and a measured d ------------------------------------------------------------------
 
-    /** @brief The law holding @p r under the measured disturbance @p d: the target under d, after the reference. */
+    /** @brief The law holding @p r under the measured disturbance `d`: the target under d, after the reference. */
     [[nodiscard]] constexpr ColVec<NU, T> control(const ColVec<Core::NR, T>& r, const ColVec<NM, T>& d)
         requires(Core::NR > 0 && NM > 0)
     {
@@ -423,7 +423,7 @@ struct lq_design_of<design::StateFeedbackResult<NX_, NU_, U, NI_, NY_, Observer,
                                                               : (NI_ > 0 ? LQKind::lqgi : LQKind::lqg); ///< The alias that runs it
 };
 
-/** @brief The refusal of a design @p R of another kind by the alias of @p Kind: its message names the options that make a design that kind. */
+/** @brief The refusal of a design @p R of another kind by the alias of `Kind`: its message names the options that make a design that kind. */
 template<typename R, LQKind Kind>
 consteval bool refuse_lq_kind() {
     if constexpr (Kind == LQKind::lqr) {
@@ -463,7 +463,7 @@ struct LQKindRefused : HeldGains {
 template<typename R, LQKind Kind>
 concept lq_design_not_of = state_feedback_result<R> && (lq_design_of<R>::kind != Kind);
 
-/** @brief The filter of a refused design's law of the shape of @p Kind: a filter on the law's model, with one disturbance state for OFLQG (LQG, LQGI and OFLQG; LQR and LQI have none). */
+/** @brief The filter of a refused design's law of the shape of `Kind`: a filter on the law's model, with one disturbance state for OFLQG (LQG, LQGI and OFLQG; LQR and LQI have none). */
 template<typename R, LQKind Kind, typename D = lq_design_of<R>>
 using refused_lq_filter = FixedGainObserver<
     D::NXL + (Kind == LQKind::oflqg ? 1 : 0), D::NU + D::NM, D::NY, typename D::Scalar, (Kind == LQKind::oflqg ? 1 : 0),

@@ -1,0 +1,268 @@
+// Damp reference site: C++ highlighting in VS Code's Light+ and Dark+ token colors, the theme
+// switch, the category tree and its filter, "Expand all", a linked entry opening, and the call builder.
+{
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    // --- C++ highlighting -----------------------------------------------------------------------
+    // A lexer, then a pass that names each identifier from its neighbours, as a TextMate grammar
+    // with semantic tokens would: k keyword, c control keyword, t type or namespace, f function,
+    // v variable, K named constant, s string, n number, m comment, p preprocessor directive.
+    const words = s => new Set(s.split(/\s+/));
+    const KEYWORDS = words(`alignas alignof asm auto bool char char8_t char16_t char32_t class concept const consteval
+        constexpr constinit const_cast decltype double dynamic_cast enum explicit export extern false float friend inline
+        int long mutable namespace noexcept nullptr private protected public register reinterpret_cast requires short
+        signed sizeof static static_assert static_cast struct template this thread_local true typedef typeid typename
+        union unsigned virtual void volatile wchar_t`);
+    const CONTROL = words("break case catch co_await co_return co_yield continue default delete do else for goto if new operator return switch throw try using while");
+    const LEX = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(^[ \t]*#[ \t]*[a-z]+)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+')|((?:0[xX][\da-fA-F']+|0[bB][01']+|(?:\d[\d']*\.?[\d']*|\.\d[\d']*)(?:[eE][+-]?\d+)?)[a-zA-Z]*)|([A-Za-z_]\w*)|(\s+)|(::|->|\.\.\.|[\s\S])/gm;
+    const KINDS = ["m", "p", "s", "n", "id", "ws", "op"];
+
+    const tokenize = text => {
+        const toks = [];
+        for (const m of text.matchAll(LEX)) {
+            const i = m.slice(1).findIndex(g => g !== undefined);
+            toks.push({ t: KINDS[i], s: m[0] });
+        }
+        return toks;
+    };
+
+    const hl = text => {
+        const toks = tokenize(text), L = toks.length;
+        const skip = k => { while (k < L && toks[k].t === "ws") k++; return k; };
+        const back = k => { while (k >= 0 && toks[k].t === "ws") k--; return k; };
+        const pastAngles = k => { // the index past the ">" that closes the "<" at k, or -1
+            let depth = 0;
+            for (let j = k; j < L; j++) {
+                const s = toks[j].s;
+                if (s === "<") depth++;
+                else if (s === ">" && --depth === 0) return j + 1;
+                else if (s === ";" || s === "{" || s === "}") return -1;
+            }
+            return -1;
+        };
+        let directive = "";
+        for (let i = 0; i < L; i++) {
+            const tk = toks[i];
+            if (tk.t === "p") { directive = tk.s.replace(/[#\s]/g, ""); continue; }
+            if (tk.s.includes("\n")) directive = "";
+            if (directive === "include" && tk.s === "<") { // #include <header>: one string
+                let j = i;
+                while (j < L && toks[j].s !== ">" && !toks[j].s.includes("\n")) j++;
+                if (j < L && toks[j].s === ">") {
+                    tk.t = "s"; tk.s = toks.slice(i, j + 1).map(x => x.s).join("");
+                    for (let k = i + 1; k <= j; k++) { toks[k].s = ""; toks[k].t = "ws"; }
+                }
+                continue;
+            }
+            if (tk.t !== "id") continue;
+            const s = tk.s, p = back(i - 1), n = skip(i + 1);
+            const ps = p >= 0 ? toks[p].s : "", ns = n < L ? toks[n].s : "";
+            let after = ns;
+            if (ns === "<") { const q = pastAngles(n); if (q > 0) after = toks[skip(q)]?.s ?? ""; }
+            if (directive && (directive === "define" || directive === "ifdef" || directive === "ifndef" || directive === "pragma")) { tk.t = "f"; directive = "x"; }
+            else if (KEYWORDS.has(s)) tk.t = "k";
+            else if (CONTROL.has(s)) tk.t = "c";
+            else if (after === "::" || /_t$/.test(s)) tk.t = "t";
+            else if (ps === "." || ps === "->") tk.t = after === "(" ? "f" : "v";
+            else if (/^k[A-Z]/.test(s)) tk.t = "K";
+            else if (/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(s)) tk.t = "f"; // a macro
+            else if (/^[A-Z](?:[A-Z0-9]*|[a-z0-9])$/.test(s)) { // NX, T, FOPDT, Ts, L: a type only where a type stands
+                const caps = /^[A-Z][A-Z0-9]*$/.test(s);
+                const declares = n < L && (toks[n].t === "id" || /^(?:[{<&]|::|\.\.\.)$/.test(ns)); // T Ts, FOPDT<T>, AMIGO{}
+                const targ = caps && (ps === "<" || ps === ",") && (ns === "," || ns === ">"); // <NX, NU, T>
+                const declared = caps && p >= 0 && (toks[p].t === "k" || toks[p].t === "t"); // size_t NX, typename T
+                tk.t = declares || targ || declared ? "t" : "v";
+            }
+            else if (/^[A-Z]/.test(s)) tk.t = "t";
+            else tk.t = after === "(" ? "f" : "v";
+        }
+        return toks.map(x => x.t === "ws" || x.t === "op" || x.t === "id" ? esc(x.s) : `<span class=tk-${x.t}>${esc(x.s)}</span>`).join("");
+    };
+    window.dampHighlight = hl;
+    for (const el of document.querySelectorAll("code.hl")) el.innerHTML = hl(el.textContent);
+
+    // --- The theme: light, dark or the OS's; ?theme=dark forces one without saving it -------------
+    const root = document.documentElement, tb = [...document.querySelectorAll(".theme button")];
+    const setTheme = (t, save) => {
+        if (t) root.dataset.theme = t; else delete root.dataset.theme;
+        for (const b of tb) b.setAttribute("aria-pressed", b.dataset.t === (t || ""));
+        if (save) { try { localStorage.setItem("damp-theme", t); } catch (e) { } }
+    };
+    let saved = null;
+    try { saved = localStorage.getItem("damp-theme"); } catch (e) { }
+    const forced = new URLSearchParams(location.search).get("theme");
+    setTheme(forced !== null ? forced : saved !== null ? saved : (root.dataset.theme || ""), false);
+    for (const b of tb) b.addEventListener("click", () => setTheme(b.dataset.t, true));
+
+    // --- Code blocks wrap their long lines, or scroll them: one choice for every block, kept -------
+    let wrap = true;
+    try { wrap = localStorage.getItem("damp-wrap") !== "0"; } catch (e) { }
+    const wraps = [];
+    const setWrap = on => {
+        wrap = on;
+        root.classList.toggle("wrap", on);
+        for (const b of wraps) { b.textContent = on ? "No wrap" : "Wrap"; b.setAttribute("aria-pressed", on); }
+        try { localStorage.setItem("damp-wrap", on ? "1" : "0"); } catch (e) { }
+    };
+    for (const pre of document.querySelectorAll("main pre")) {
+        const box = document.createElement("div");
+        box.className = "code";
+        pre.replaceWith(box);
+        box.append(pre);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "wrapbtn";
+        b.addEventListener("click", () => setWrap(!wrap));
+        box.append(b);
+        wraps.push(b);
+    }
+    setWrap(wrap);
+
+    // --- On a phone the tree, the tabs and the theme sit behind the Menu button ------------------
+    const menu = document.querySelector(".top .menu");
+    if (menu) menu.addEventListener("click", () => menu.setAttribute("aria-expanded", document.body.classList.toggle("menu-open")));
+
+    // --- The category tree: the filter opens the categories it matches; a category opened by hand
+    // stays open from page to page --------------------------------------------------------------
+    const side = document.getElementById("side"), q = document.getElementById("q");
+    if (side) {
+        const cats = [...side.querySelectorAll("details.cat")];
+        const name = d => d.querySelector("summary").textContent;
+        let kept = [];
+        try { kept = JSON.parse(sessionStorage.getItem("damp-nav") || "[]"); } catch (e) { }
+        for (const d of cats) {
+            if (kept.includes(name(d))) d.open = true;
+            d.dataset.was = d.open ? "1" : "";
+        }
+        side.addEventListener("toggle", e => {
+            if (q && q.value.trim()) return;
+            const d = e.target;
+            d.dataset.was = d.open ? "1" : "";
+            const open = cats.filter(x => x.open && !x.querySelector("a.on")).map(name);
+            try { sessionStorage.setItem("damp-nav", JSON.stringify(open)); } catch (err) { }
+        }, true);
+        const on = side.querySelector("a.on");
+        if (on) side.scrollTop = Math.max(0, on.offsetTop - side.clientHeight / 2);
+        if (q) {
+            const none = document.getElementById("qnone");
+            q.addEventListener("input", () => {
+                const v = q.value.trim().toLowerCase();
+                let any = false;
+                for (const d of cats) {
+                    const all = v && name(d).toLowerCase().includes(v);
+                    let hit = false;
+                    for (const a of d.querySelectorAll("a")) {
+                        const ok = !v || all || a.textContent.toLowerCase().includes(v);
+                        a.hidden = !ok;
+                        hit = hit || ok;
+                    }
+                    d.hidden = !!v && !hit;
+                    d.open = v ? hit : d.dataset.was === "1";
+                    any = any || hit;
+                }
+                for (const h of side.querySelectorAll(".navsec")) h.hidden = !!v && !h.querySelector("details.cat:not([hidden])");
+                if (none) none.hidden = !v || any;
+            });
+            q.addEventListener("keydown", e => {
+                if (e.key === "Enter") {
+                    const a = side.querySelector("details.cat:not([hidden]) a:not([hidden])");
+                    if (a && q.value.trim()) location.href = a.href;
+                } else if (e.key === "Escape") {
+                    q.value = "";
+                    q.dispatchEvent(new Event("input"));
+                }
+            });
+        }
+    }
+
+    // --- "Expand all", and an entry opened when a link names it ----------------------------------
+    const ex = document.getElementById("expand");
+    if (ex) ex.addEventListener("click", () => {
+        const ds = [...document.querySelectorAll("main details")];
+        const open = !ds.every(d => d.open);
+        for (const d of ds) d.open = open;
+        ex.textContent = open ? "Collapse all" : "Expand all";
+    });
+    const openNamed = id => {
+        const el = id && document.getElementById(id);
+        if (el && el.tagName === "DETAILS") el.open = true;
+    };
+    openNamed(decodeURIComponent(location.hash.slice(1)));
+    addEventListener("hashchange", () => openNamed(decodeURIComponent(location.hash.slice(1))));
+    document.addEventListener("click", e => {
+        const a = e.target.closest && e.target.closest('a[href^="#"]');
+        if (a) openNamed(decodeURIComponent(a.getAttribute("href").slice(1)));
+    });
+
+    // --- The call builder: the form, one choice per group of options that exclude each other, the
+    // other options as chips, and the call they spell --------------------------------------------
+    const data = document.getElementById("build-data");
+    if (data) {
+        const D = JSON.parse(data.textContent);
+        const st = { form: 0, pick: D.groups.map(() => ""), on: new Set(), type: {} };
+        const ctl = document.getElementById("bctl"), out = document.getElementById("bcall"), links = document.getElementById("blinks");
+        const chosen = k => st.on.has(k) || st.pick.includes(k);
+        const typeOf = k => D.kinds[k].types[st.type[k] || 0];
+        const btn = (attrs, label, title, pressed, off) =>
+            `<button type="button" ${Object.entries(attrs).map(([a, v]) => `data-${a}="${esc(v)}"`).join(" ")} aria-pressed="${pressed}"${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${esc(label)}</button>`;
+        const group = (title, hint, buttons, cls) =>
+            `<div class="g"><h3>${esc(title)}${hint ? ` <i>${esc(hint)}</i>` : ""}</h3><div class="${cls}" role="group" aria-label="${esc(title)}">${buttons.join("")}</div></div>`;
+
+        const render = () => {
+            const f = D.forms[st.form], off = !f.pack;
+            let h = "";
+            if (D.forms.length > 1) {
+                h += group("Form", "pick one", D.forms.map((x, i) => btn({ act: "form", v: i }, x.label, x.title, i === st.form, false)), "seg");
+            }
+            D.groups.forEach((g, gi) => {
+                const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
+                for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off));
+                h += group("At most one of", "", bs, "seg");
+            });
+            if (D.chips.length) {
+                h += group("Options", "any of them", D.chips.map(k => btn({ act: "chip", v: k }, D.kinds[k].label, D.kinds[k].title, st.on.has(k), off)), "chips");
+            }
+            for (const k of D.order) {
+                if (!off && chosen(k) && D.kinds[k].types.length > 1) {
+                    h += group(D.kinds[k].label, "which type", D.kinds[k].types.map((t, i) => btn({ act: "type", k, v: i }, t.name, t.title, (st.type[k] || 0) === i, false)), "seg");
+                }
+            }
+            ctl.innerHTML = h;
+
+            const opts = off ? [] : D.order.filter(chosen).map(typeOf);
+            const head = `constexpr auto kRes = ${f.head}(${f.args.join(", ")}`;
+            const text = opts.length ? `${head},\n${opts.map(t => "    " + t.call).join(",\n")});` : `${head});`;
+            out.innerHTML = hl(text);
+            out.dataset.text = text;
+            links.innerHTML = `Form <a href="${esc(f.href)}">${esc(f.label)}</a>` +
+                (opts.length ? " · " + opts.map(t => `<a href="${esc(t.href)}">${esc(t.name)}</a>`).join(", ") : "");
+        };
+        ctl.addEventListener("click", e => {
+            const b = e.target.closest("button");
+            if (!b || b.disabled) return;
+            const { act, v, g, k } = b.dataset;
+            if (act === "form") st.form = +v;
+            else if (act === "pick") st.pick[+g] = v;
+            else if (act === "chip") { if (st.on.has(v)) st.on.delete(v); else st.on.add(v); }
+            else if (act === "type") st.type[k] = +v;
+            render();
+            const again = ctl.querySelector(`button[data-act="${act}"][data-v="${CSS.escape(v)}"]${g !== undefined ? `[data-g="${g}"]` : ""}${k !== undefined ? `[data-k="${CSS.escape(k)}"]` : ""}`);
+            if (again) again.focus();
+        });
+        const copy = document.getElementById("bcopy");
+        copy.addEventListener("click", async () => {
+            const done = label => { copy.textContent = label; setTimeout(() => { copy.textContent = "Copy"; }, 1400); };
+            try {
+                await navigator.clipboard.writeText(out.dataset.text);
+                done("Copied");
+            } catch (e) {
+                const r = document.createRange();
+                r.selectNodeContents(out);
+                getSelection().removeAllRanges();
+                getSelection().addRange(r);
+                done("Selected");
+            }
+        });
+        render();
+    }
+}

@@ -148,7 +148,7 @@ public:
     }
 
     /**
-     * @brief Gate a reading into @p tracker: accepted readings update it, a Resync restarts it at
+     * @brief Gate a reading into `tracker`: accepted readings update it, a Resync restarts it at
      *        the reading with its speed, dropped readings never reach it.
      * @return the verdict, as @ref check
      */

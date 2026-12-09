@@ -98,10 +98,10 @@ namespace design {
 template<typename T = double>
 struct PRSpec {
     static_assert(damp::is_floating_point_v<T>, "PRSpec's gains are floating-point: PRSpec{.Kp = 1.0, .Ki = 200.0, .w0 = 314.0, .wc = 10.0}.");
-    T                        Kp{}; ///< Proportional gain (finite)
-    damp::type_identity_t<T> Ki{}; ///< Resonant (integral) gain (finite): the resonant term's gain at ω₀
-    damp::type_identity_t<T> w0{}; ///< [rad/s] Resonant frequency, the fundamental's in a bank, e.g. 2π·50 for a 50 Hz grid (> 0)
-    damp::type_identity_t<T> wc{}; ///< [rad/s] Resonant-term bandwidth (≥ 0); 0 = ideal PR, 5–15 rad/s typical non-ideal
+    T                        Kp{}; ///< The proportional gain Kp, finite
+    damp::type_identity_t<T> Ki{}; ///< The resonant (integral) gain Kᵢ, finite: the resonant term's gain at ω₀
+    damp::type_identity_t<T> w0{}; ///< The resonant frequency ω₀ [rad/s], > 0, the fundamental's in a bank: 2π·50 for a 50 Hz grid
+    damp::type_identity_t<T> wc{}; ///< The resonant term's bandwidth ωc [rad/s], ≥ 0; 0 is the ideal PR, 5–15 rad/s a typical non-ideal one
 };
 
 /**
@@ -175,7 +175,7 @@ struct PRGains {
 
 /**
  * @struct Harmonics
- * @brief The harmonics of ω₀ a PR law resonates at, among design::pr's options: `Harmonics{1, 5, 7}`
+ * @brief The harmonics of ω₀ a PR law resonates at, one resonator per order: `Harmonics{1, 5, 7}`.
  *
  * One resonant term per order h listed, of gain Kᵢ/h at h·ω₀; the law's proportional term is
  * applied once. Left out, the law has one resonance, at ω₀. The orders are a set, listed in
@@ -185,6 +185,9 @@ struct PRGains {
  * or a resonance at or above Nyquist is refused with DesignStatus::invalid_parameter. Its length is
  * deduced from the list, `Harmonics{1, 5, 7}` (or `Harmonics{{1, 5, 7}}`, @ref orders in its braces).
  *
+ * A bank targets a specific, sparse set of harmonics with independent resonators. Repetitive
+ * control (design::repetitive) rejects every harmonic of a period with one delay loop instead.
+ *
  * @tparam N The resonators: the orders listed (≥ 1: an empty list does not compile)
  */
 template<size_t N>
@@ -192,7 +195,7 @@ struct Harmonics {
     static_assert(N >= 1, "Harmonics lists at least one order: Harmonics{{1, 5, 7}}.");
     static constexpr size_t listed = N;  ///< The orders listed: the law's resonators
     using option_kind = kind::Harmonics; ///< Its kind of design option
-    size_t orders[N]{};                  ///< The harmonic orders h ≥ 1, each once, in increasing order (the fundamental is 1)
+    size_t orders[N]{};                  ///< The harmonic orders h ≥ 1, each once and in increasing order; the fundamental is 1
 };
 
 /** @brief Harmonics{1, 5, 7}: N from the orders, as Poles{…} takes its count. */
@@ -249,10 +252,10 @@ struct [[nodiscard]] PRResult {
     static_assert(NH >= 1, "A PR law has at least one resonator.");
     static constexpr size_t resonators = NH; ///< The resonant terms
 
-    PRGains<T>              gains{};                             ///< The gains, the fundamental's in a bank
+    PRGains<T>              gains{};                             ///< The gains Kp, Kᵢ, ω₀ and ωc, the fundamental's in a bank, and the tracking time T_t
     damp::array<size_t, NH> harmonics{};                         ///< The order h of each resonator, Kᵢ/h at h·ω₀ ({1} without Harmonics)
-    PRLimits<T>             limits{};                            ///< The limits the law starts with
-    T                       Ts{};                                ///< [s] Sample period of the fixed-rate tick
+    PRLimits<T>             limits{};                            ///< The limits the law starts with: on the command, on its move and on the resonant terms' sum
+    T                       Ts{};                                ///< The sample period of the fixed-rate tick [s]
     bool                    success{false};                      ///< status == DesignStatus::ok
     DesignStatus            status{DesignStatus::not_converged}; ///< ok, or why the design failed
 
@@ -265,7 +268,7 @@ struct [[nodiscard]] PRResult {
         return PRResult<U, NH>{gains.template as<U>(), harmonics, limits.template as<U>(), static_cast<U>(Ts), success, status};
     }
 
-    /** @brief The continuous law of resonator @p i: its harmonic's resonant term, and Kp on the first. */
+    /** @brief The continuous law of resonator `i`: its harmonic's resonant term, and Kp on the first. */
     [[nodiscard]] constexpr PRGains<T> resonator(size_t i) const {
         PRGains<T> g = gains.harmonic(harmonics[i]);
         g.Kp = (i == 0) ? gains.Kp : T{0};
@@ -334,7 +337,7 @@ using pr_options = option_set<kind::InputLimits, kind::InputRateLimits, kind::An
 template<typename... Opts>
 inline constexpr size_t pr_resonators = (option_count<kind::Harmonics, Opts...> > 0) ? listed_by<kind::Harmonics, Opts...> : size_t{1};
 
-/** @brief The harmonic orders among @p opts: a Harmonics' list, else the fundamental alone. */
+/** @brief The harmonic orders among `opts`: a Harmonics' list, else the fundamental alone. */
 template<size_t NH, typename... Opts>
 [[nodiscard]] constexpr damp::array<size_t, NH> pr_harmonics_of(const Opts&... opts) {
     damp::array<size_t, NH> out{};
@@ -353,14 +356,18 @@ template<size_t NH, typename... Opts>
 } // namespace detail
 
 /**
- * @brief A proportional-resonant law from its linear law, deployed at @p Ts
+ * @brief A proportional-resonant law from its gains and resonance, deployed at Ts.
  *
- * The scalar follows @p Ts, so a braced spec needs no template argument:
- * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, kTs)`. The options trail in any
- * order, at most one of each kind: InputLimits{.lower, .upper} (the command, one input),
- * InputRateLimits{.lower, .upper} (its rate, per second), AntiWindup{.tracking_time, .limits} (how the
- * resonant terms meet a clamp, and their sum's own limits) and Harmonics{{h, …}} (a bank at
- * harmonics of ω₀).
+ * The proportional-resonant law: a proportional term, and a resonant term with infinite gain at
+ * ω₀, for zero steady-state error on a sinusoidal reference or disturbance at that frequency. It is
+ * the AC counterpart of a PI on a DC one. With a Harmonics among the options the law is a bank,
+ * one resonant term per harmonic of ω₀. The design deploys as `Law<kRes, T>`, or as a
+ * PRController built from the result.
+ *
+ * The spec names every number. The scalar follows Ts, so a braced spec needs no template argument:
+ * `design::pr({.Kp = 1.0, .Ki = 200.0, .w0 = w, .wc = 10.0}, kTs)`. The ideal PR,
+ * @f$\omega_c = 0@f$, has infinite gain exactly at ω₀ and is fragile to a drift in the grid's
+ * frequency, so a non-ideal PR with a few rad/s of @f$\omega_c@f$ is preferred in practice.
  *
  * @code
  * constexpr double kTs = 1e-4;
@@ -373,15 +380,53 @@ template<size_t NH, typename... Opts>
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
- * @param spec Kp and Kᵢ finite, ω₀ > 0, ω_c ≥ 0 (0 = ideal PR)
- * @param Ts   [s] The law's sample period (finite and positive)
- * @param opts InputLimits, InputRateLimits, AntiWindup, Harmonics
- * @return The design, for PRController or Law, its PRGains the spec's with the AntiWindup's tracking
- *         time (0 without one); refused, with zero gains, with invalid_sample_time for a Ts that is
- *         not finite and positive, and with invalid_parameter for a gain out of its domain, a
- *         tracking time below 0 or not finite, an order of 0, orders listed twice or out of
- *         increasing order, a resonance at or above Nyquist π/Ts, a resonator coefficient that
- *         overflows at Ts, a limit that is not a box, or resonant limits that do not hold 0
+ * @param spec The linear law: Kp and Kᵢ finite, ω₀ > 0 and ωc ≥ 0, both in rad/s.
+ * @param Ts The law's sample period [s], finite and positive.
+ * @param opts The options, in any order, at most one of each kind.
+ * @return The design, a @ref PRResult with the gains, the harmonics it resonates at, the limits
+ *         the law starts with and Ts. Its gains are the spec's, with the AntiWindup's tracking time
+ *         (0 without one).
+ *
+ * @par Options
+ * - `InputLimits`: the command step returns is clamped into them, and the resonators hold against
+ *   that clamp.
+ * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
+ *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
+ *   back_calculate's u_sat − u_ff or track's u. The resonators hold against that clamp as against
+ *   the InputLimits'.
+ * - `AntiWindup`: the memory is the resonant terms. Its tracking time is the law's
+ *   PRGains::tracking_time, which set_gains retunes, and its .limits clamp the resonant terms' sum
+ *   (PRLimits::resonant). Those limits must hold 0, as a resonant term has no constant part. A
+ *   bound the oscillation reaches clips it, so set it beyond the amplitude the law needs in steady
+ *   state: it is a guard against the resonators winding up (an open loop, a fault).
+ * - `Harmonics`: the result has one resonator per order listed (PRResult::harmonics), and the
+ *   spec's gains are the fundamental's.
+ *
+ * @par Errors
+ * - `invalid_sample_time`: Ts is not finite and positive.
+ * - `invalid_parameter`: a gain out of its domain, a tracking time below 0 or not finite, a
+ *   Harmonics order of 0, orders listed twice or out of increasing order, a resonance at or above
+ *   Nyquist π/Ts, a resonator coefficient that overflows at Ts, a limit that is not a box, or
+ *   resonant limits that do not hold 0. A refused design has zero gains.
+ *
+ * @par Algorithm
+ * Each resonant term is
+ * @f[
+ *   R(s) = \frac{2 K_i \omega_c\, s}{s^2 + 2 \omega_c s + \omega_0^2} \quad (\omega_c > 0),\qquad
+ *   R(s) = \frac{K_i s}{s^2 + \omega_0^2} \quad (\omega_c = 0),
+ * @f]
+ * and a bank is @f$C(s) = K_p + \sum_h R_h(s)@f$, harmonic h of gain @f$K_i/h@f$ at @f$h\omega_0@f$.
+ * The runtime discretizes each resonant term by Tustin at its pre-warped frequency
+ * @f$\omega' = (2/T_s)\tan(\omega T_s/2)@f$, so each digital resonance sits exactly on its ω.
+ *
+ * @note Compare with MATLAB®'s tf form of the non-ideal law, `s = tf('s');` and
+ *       `C = Kp + 2 * Ki * wc * s / (s^2 + 2 * wc * s + w0^2);`.
+ * @see R. Teodorescu et al., "Proportional-resonant controllers and filters for
+ *      grid-connected voltage-source converters," IEE Proc. Electr. Power Appl.,
+ *      2006. DOI: 10.1049/ip-epa:20060008
+ * @see D. N. Zmood and D. G. Holmes, "Stationary frame current regulation of PWM
+ *      inverters with zero steady-state error," IEEE Trans. Power Electron.,
+ *      2003. DOI: 10.1109/TPEL.2003.810852
  */
 template<typename T = double, typename... Opts>
 [[nodiscard]] constexpr PRResult<T, detail::pr_resonators<Opts...>> pr(const PRSpec<T>& spec, T Ts, const Opts&... opts) {
@@ -547,7 +592,7 @@ public:
         return out;
     }
 
-    /** @brief One tick on the reference @p r and the measurement @p y: step(r − y). */
+    /** @brief One tick on the reference @p r and the measurement `y`: step(r − y). */
     [[nodiscard]] constexpr T step(T r, T y) { return step(r - y); }
 
     /**

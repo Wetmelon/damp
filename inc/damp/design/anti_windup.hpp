@@ -19,27 +19,24 @@ namespace damp::design {
 
 /**
  * @struct AntiWindup
- * @brief How a law's memory meets a clamp: the tracking time, and the memory's own limits, among
- *        design::pid's and design::pr's options
+ * @brief How a law's memory meets a clamp: the tracking time, and the memory's own limits.
  *
- * The memory is the PID's integral term I, or the PR's resonant terms, each entering the command
- * with unit gain, so in u's units. Without it, as with a tracking time of 0, the memory holds where
- * it would push a clamped command further (conditional integration): it keeps what it carries,
- * which is why that is the default, as on the LQ laws (IntegralAction). A tracking time T_t > 0
- * unwinds it by back-calculation instead, min(T_s/T_t, 1) of the clamp's excess each tick.
- * `.limits` clamps the memory itself, in u's units: the I term (PIDLimits::integral), or the
- * resonant terms' sum (PRLimits::resonant). Neither changes the linear law, so they are an option
- * and not a gain: the law's gains (Parallel, Standard, PRSpec) are the same with or without it, and
- * the runtime holds the tracking time beside them (PIDGains::tracking_time,
- * PRGains::tracking_time), which set_gains retunes.
+ * The memory is the law's integrating term, a PID's integral term I or a PR's resonant terms. It
+ * enters the command with unit gain, so it is in u's units. Without an AntiWindup, as with a
+ * tracking time of 0, the memory holds where it would push a clamped command further (conditional
+ * integration): it keeps what it carries, which is why that is the default, as on the LQ laws
+ * (IntegralAction). A tracking time T_t > 0 unwinds it by back-calculation instead,
+ * min(T_s/T_t, 1) of the clamp's excess each tick. `.limits` clamps the memory itself, in u's
+ * units. Neither changes the linear law, so they are an option and not a gain: the law's gains are
+ * the same with or without it, and the runtime holds the tracking time beside them, which
+ * set_gains retunes.
  *
  * Not IntegralAction, which an LQ design takes: there the integrators themselves are the option, so
  * their tracking time is a field of it, and its `.limits` bound ξ ≈ ∫e dt, which a gain row turns
- * into u. A PID or a PR holds its memory as a term of the command, already in u's units, so a
- * clamp on it is in u's units too: design::pid and design::pr refuse an IntegralAction at compile
+ * into u. A law that holds its memory as a term of the command, already in u's units, has its
+ * clamp in u's units too: the designs that take an AntiWindup refuse an IntegralAction at compile
  * time, with a message that names AntiWindup in its place. A tracking time below 0 or not finite,
- * or limits that are not a box, are refused with DesignStatus::invalid_parameter, and on a PR
- * limits that do not hold 0 too (a resonant term has no constant part).
+ * or limits that are not a box, are refused with DesignStatus::invalid_parameter.
  *
  * The same T_t governs the law's own clamp and a clamp after it, reported with back_calculate(u_sat,
  * u_ff), and holding suits both: a clamp is a clamp wherever it sits. An input from another source
@@ -56,8 +53,8 @@ namespace damp::design {
 template<typename T = double>
 struct AntiWindup {
     using option_kind = kind::AntiWindup;                ///< Its kind of design option
-    T                                   tracking_time{}; ///< [s] Back-calculation tracking time T_t (0: conditional integration)
-    damp::type_identity_t<Bounds<1, T>> limits{};        ///< The memory's limits, in u's units: a PID's I term, a PR's resonant sum (default unbounded)
+    T                                   tracking_time{}; ///< The back-calculation tracking time T_t [s], ≥ 0; 0, the default, holds the memory instead (conditional integration)
+    damp::type_identity_t<Bounds<1, T>> limits{};        ///< The memory's own limits [units of u]: a PID's I term, a PR's resonant sum; left out, unbounded
 };
 
 namespace detail {

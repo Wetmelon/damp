@@ -169,7 +169,7 @@ struct Bounds {
  *
  * Read the law u = u* − K·z, z = [x − x*; ξ], as a cascade on the state s: u = −K_s·(z_s − z_c) − (the
  * other terms), where the outer terms (the plant states and integrators listed in @ref outer) ask for
- * z_c = −(Σ K_j·z_j)/K_s. The law clamps z_c into [@ref lower, @ref upper], per input that acts on s (K_s ≠ 0). A
+ * z_c = −(Σ K_j·z_j)/K_s. The law clamps z_c into [lower, upper], per input that acts on s (K_s ≠ 0). A
  * balancing robot's position, speed and integral ask for a lean; this bounds the lean they may ask
  * for, not the lean itself, which no law without a prediction can bound. The integrators hold
  * against the clamp as against the InputLimits', or unwind with a tracking_time. At a steady state the outer terms carry the input that holds it (none
@@ -205,9 +205,9 @@ struct Bounds {
  * integrators held against it, is not in that work. docs/demand_lim.md derives the construction, the
  * loop it makes, and a regional certificate Damp does not compute yet.
  *
- * A design takes it among its trailing options (design::state_feedback), the terms that ask listed
- * by index in @ref outer: the plant states 0 … NX − 1, then the integrators NX … NX + NI − 1 (the
- * delay states of a plant whose input arrives late are never outer).
+ * A design takes it among its trailing options, the terms that ask listed by index in `outer`:
+ * the plant states 0 … NX − 1, then the integrators NX … NX + NI − 1 (the delay states of a plant
+ * whose input arrives late are never outer).
  * `DemandLimit{.state = 2, .outer = {0, 1, 4}, .lower = -0.26, .upper = 0.26}`: the position, the
  * speed and the integrator ask for the lean, x₂, at most 0.26 either way. @ref outer is an array,
  * so the limit takes M, how many terms ask, from its list; the ends are scalars, one state's, and
@@ -216,8 +216,9 @@ struct Bounds {
  * or the lower above the upper) is refused with DesignStatus::invalid_parameter.
  *
  * A runtime that holds its matrices holds it with its other limits, read with `limits()` and set at
- * run time with `set_limits()` (`auto l = law.limits(); l.demand = DemandLimit{…};
- * law.set_limits(l);`, and `l.demand = {}` turns it off). The Law of a `constexpr` design holds
+ * run time with `set_limits()`
+ * (`auto l = law.limits(); l.demand = DemandLimit{…}; law.set_limits(l);`, and
+ * `l.demand = {}` turns it off). The Law of a `constexpr` design holds
  * it as a constant of the type, so it costs that law nothing, and has no set_limits; its ::Tunable
  * holds it as a member, and its set_limits refuses one where the design gives none.
  *
@@ -237,10 +238,11 @@ struct DemandLimit {
     static_assert(M > 0, "DemandLimit lists the terms that ask by index: .outer = {i, ...}, at least one.");
     using option_kind = design::kind::DemandLimit; ///< Its kind of design option
 
-    size_t state{static_cast<size_t>(-1)};         ///< s: the state asked for, an index of the plant state x (required)
-    size_t outer[M]{};                             ///< The terms that ask, by index: plant states 0 … NX − 1, then the integrators (an array, so M is its list's length)
-    T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest they may ask of x_s, as a deviation from the reference point (the target with one; default unbounded)
-    T      upper{damp::numeric_limits<T>::max()};  ///< The highest they may ask of x_s, as that deviation (default unbounded)
+    size_t state{static_cast<size_t>(-1)}; ///< s: the state asked for, an index of the plant state x (required)
+    // An array, so that bare braces give M.
+    size_t outer[M]{};                             ///< The terms that ask, by index: plant states 0 … NX − 1, then the integrators; M is the list's length
+    T      lower{-damp::numeric_limits<T>::max()}; ///< The lowest they may ask of x_s, as a deviation from the reference point, the target with one [units of x_s]; default unbounded
+    T      upper{damp::numeric_limits<T>::max()};  ///< The highest they may ask of x_s, as that deviation [units of x_s]; default unbounded
 };
 
 namespace detail {
