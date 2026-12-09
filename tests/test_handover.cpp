@@ -20,7 +20,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/controllers/state_feedback_types.hpp"
 #include "damp/design/disturbance.hpp"
@@ -278,16 +277,16 @@ TEST_SUITE("Handover") {
         }
     }
 
-    TEST_CASE("an OFLQG and an OFMPC tracking an operator against a load learn it into d-hat, and their first command is u") {
+    TEST_CASE("an LQG and an MPC with a disturbance model tracking an operator against a load learn it into d-hat, and their first command is u") {
         constexpr double w = -0.25; // a load on the force
         constexpr double y_r = 0.6;
         constexpr double u = y_r - w; // the force that holds y at r against it
         const auto       of = design::state_feedback(plant(), kTs, kWeights, kNoise, design::InputDisturbance{.walk = 1.0});
-        const auto       ofmpc = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
+        const auto       mpc_dist = design::mpc<10, 3>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
         REQUIRE(of.success);
-        REQUIRE(ofmpc.success);
-        OFLQG     lq{of};
-        OFMPC     mpc{ofmpc};
+        REQUIRE(mpc_dist.success);
+        LQG       lq{of};
+        MPC       mpc{mpc_dist};
         ColVec<2> x{y_r, 0.0};
         for (int k = 0; k < 3000; ++k) {
             const ColVec<1> y = kSampled.C * x;
@@ -533,14 +532,14 @@ TEST_SUITE("Handover") {
         static constexpr auto kLqi = design::state_feedback(plant(), kTs, kWeights, kIntegral);
         static constexpr auto kLqrFaded = design::state_feedback(plant(), kTs, kWeights, kHandover);
         static constexpr auto kLqgFaded = design::state_feedback(plant(), kTs, kWeights, kNoise, kHandover);
-        static constexpr auto kOfmpc = design::mpc<6, 2>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
+        static constexpr auto kMpcDist = design::mpc<6, 2>(plant(), kTs, design::MPCCost{}, kNoise, design::InputDisturbance{.walk = 1.0});
         static const auto     kAtInit = design::state_feedback(plant(), kTs, kWeights, kNoise, kIntegral);
         static_assert(detail::constant_design<kLqrFaded> && !detail::constant_design<kAtInit>);
 
         Law<kLqi, float>::Tunable      lqi;
         Law<kLqrFaded, float>::Tunable lqr;
         Law<kLqgFaded, float>::Tunable lqg;
-        Law<kOfmpc, float>::Tunable    ofmpc;
+        Law<kMpcDist, float>::Tunable  mpc_dist;
         Law<kAtInit, float>::Dense     lqgi{kAtInit.as<float>()};
         LQI                            lqi_held{kLqi.as<float>()};
         LQR                            lqr_held{kLqrFaded.as<float>()};
@@ -555,7 +554,7 @@ TEST_SUITE("Handover") {
             lqr.track(ColVec<1, float>{u}, xf);
             lqr_held.track(ColVec<1, float>{u}, xf);
             lqg.track(ColVec<1, float>{u}, y);
-            ofmpc.track(ColVec<1, float>{u}, r, y);
+            mpc_dist.track(ColVec<1, float>{u}, r, y);
             lqgi.track(ColVec<1, float>{u}, r, y);
             x = advance(x, static_cast<double>(u));
         }
@@ -567,7 +566,7 @@ TEST_SUITE("Handover") {
         CHECK(near(lqi_held.step(r, xf)(0), u, tol));
         CHECK(near(lqgi.step(r, y)(0), u, tol));
         CHECK(near(lqg.step(y)(0), u, tol));
-        CHECK(near(ofmpc.step(r, y)(0), u, 1e-3f)); // d-hat learned in float
+        CHECK(near(mpc_dist.step(r, y)(0), u, 1e-3f)); // d-hat learned in float
         CHECK(near(lqr.step(xf)(0), u, tol));
         CHECK(near(lqr_held.step(xf)(0), u, tol));
         for (int k = 0; k < 20; ++k) {

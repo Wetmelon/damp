@@ -44,7 +44,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/pid.hpp"
 #include "damp/controllers/pr.hpp"
 #include "damp/controllers/repetitive.hpp"
@@ -698,13 +697,13 @@ inline constexpr auto kLqrSpring = design::state_feedback(kSpringDelayed, design
 inline constexpr auto kLqiSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::IntegralAction{.Q = 1e2}, design::InputLimits{.lower = {-5.0}, .upper = {5.0}});
 inline constexpr auto kLqgSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kLqgiSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kOflqgSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kLqgDistSpring = design::state_feedback(kSpringDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 inline constexpr auto kKalmanSpring = design::kalman(kSpringDelayed, design::KalmanNoise{.Q = kQn, .R = 1e-4});
 inline constexpr auto kPlacedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92});
 inline constexpr auto kGivenSpring = design::observer(kSpring, design::ObserverGain{.M = kPlacedSpring.M});
 inline constexpr auto kRecordedSpring = design::observer(kSpring, design::ObserverPoles{0.9, 0.92}, design::InnovationRecord{}); // its Law keeps the last innovation
 inline constexpr auto kEsoChain = design::eso<2>({.wo = 50.0, .b0 = 2.0}, 1e-3);
-inline constexpr auto kOfmpcSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kMpcDistSpring = design::mpc<12, 3>(kSpringDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /** @brief An LQ law that retunes its gain: it takes back the K it reports. */
 template<typename L>
@@ -748,12 +747,12 @@ inline constexpr bool redesign_retunes = Redesignable<typename Law<Res, float>::
 
 } // namespace
 
-static_assert(ram_within<kLqrAxes> && ram_within<kLqrSpring> && ram_within<kLqiSpring> && ram_within<kLqgSpring> && ram_within<kLqgiSpring> && ram_within<kOflqgSpring>);
-static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_within<kGivenSpring> && ram_within<kEsoChain> && ram_within<kOfmpcSpring>);
-static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kOflqgSpring>);
+static_assert(ram_within<kLqrAxes> && ram_within<kLqrSpring> && ram_within<kLqiSpring> && ram_within<kLqgSpring> && ram_within<kLqgiSpring> && ram_within<kLqgDistSpring>);
+static_assert(ram_within<kKalmanSpring> && ram_within<kPlacedSpring> && ram_within<kGivenSpring> && ram_within<kEsoChain> && ram_within<kMpcDistSpring>);
+static_assert(lq_retunes<kLqrAxes> && lq_retunes<kLqrSpring> && lq_retunes<kLqiSpring> && lq_retunes<kLqgSpring> && lq_retunes<kLqgiSpring> && lq_retunes<kLqgDistSpring>);
 static_assert(observer_retunes<kKalmanSpring> && observer_retunes<kPlacedSpring> && observer_retunes<kGivenSpring>);
 static_assert(redesign_retunes<kEsoChain>);
-static_assert(FilterOfRetunable<Law<kOfmpcSpring, float>::Tunable> && FilterOfRetunable<Law<kOfmpcSpring, float>::Dense> && !FilterOfRetunable<Law<kOfmpcSpring, float>>);
+static_assert(FilterOfRetunable<Law<kMpcDistSpring, float>::Tunable> && FilterOfRetunable<Law<kMpcDistSpring, float>::Dense> && !FilterOfRetunable<Law<kMpcDistSpring, float>>);
 
 // The issue's two-axis LQR: ::Tunable holds K's 4 nonzeros, ::Dense all 8, the Law none.
 // The Law holds no limit its design leaves out either (#221), so it is at least those 4 smaller.
@@ -825,12 +824,12 @@ TEST_SUITE("Runtime contract") {
         CHECK(worst_of_three_matrices<kLqiSpring, T>(lqi, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqgSpring, T>(lqg, 2000) <= tol);
         CHECK(worst_of_three_matrices<kLqgiSpring, T>(lqgi, 2000) <= tol);
-        CHECK(worst_of_three_matrices<kOflqgSpring, T>(lqgi, 2000) <= tol);
+        CHECK(worst_of_three_matrices<kLqgDistSpring, T>(lqgi, 2000) <= tol);
         CHECK(worst_of_three_matrices<kKalmanSpring, T>(observe, 2000) <= tol);
         CHECK(worst_of_three_matrices<kPlacedSpring, T>(observe, 2000) <= tol);
         CHECK(worst_of_three_matrices<kGivenSpring, T>(observe, 2000) <= tol);
         CHECK(worst_of_three_matrices<kEsoChain, T>(eso, 2000) <= tol);
-        CHECK(worst_of_three_matrices<kOfmpcSpring, T>(mpc, 400) <= tol);
+        CHECK(worst_of_three_matrices<kMpcDistSpring, T>(mpc, 400) <= tol);
     }
 
     TEST_CASE("an LQ Law's set_gains keeps the design's zeros: a nonzero outside them, a NaN and an unfit redesign are refused") {
@@ -905,9 +904,9 @@ TEST_SUITE("Runtime contract") {
         CHECK(placed.valid());
 
         // An MPC's filter retunes through its estimator, within the same zeros.
-        Law<kOfmpcSpring, float>::Tunable mpc;
+        Law<kMpcDistSpring, float>::Tunable mpc;
         CHECK(mpc.estimator.set_gain(mpc.estimator.gain() * 0.5F));
-        auto   unfit_filter = kOfmpcSpring.observer;
+        auto   unfit_filter = kMpcDistSpring.observer;
         size_t zero = 16; // an entry of the filter's A that is exactly 0: the delay state's row
         for (size_t i = 0; i < 16; ++i) {
             zero = (zero == 16 && unfit_filter.sys.A(i / 4, i % 4) == 0.0) ? i : zero;
@@ -915,7 +914,7 @@ TEST_SUITE("Runtime contract") {
         REQUIRE(zero < 16);
         unfit_filter.sys.A(zero / 4, zero % 4) = 0.5;
         CHECK(!mpc.estimator.set_gains(unfit_filter));
-        CHECK(mpc.estimator.set_gains(kOfmpcSpring.observer));
+        CHECK(mpc.estimator.set_gains(kMpcDistSpring.observer));
     }
 }
 
@@ -1054,12 +1053,12 @@ TEST_SUITE("Runtime contract") {
 
 namespace {
 
-constinit PIDController<float>            idle_pid;
-constinit LQR<2, 1, float>                idle_lqr;
-constinit Law<kLqgiSpring, float>::Dense  idle_lqgi;
-constinit Law<kOfmpcSpring, float>::Dense idle_mpc;
-constinit CascadePI                       idle_cascade;
-constinit Law<kSmith, float>::Dense       idle_smith;
+constinit PIDController<float>              idle_pid;
+constinit LQR<2, 1, float>                  idle_lqr;
+constinit Law<kLqgiSpring, float>::Dense    idle_lqgi;
+constinit Law<kMpcDistSpring, float>::Dense idle_mpc;
+constinit CascadePI                         idle_cascade;
+constinit Law<kSmith, float>::Dense         idle_smith;
 
 /** @brief Whether a SISO law default-constructed, @p L, is not valid() and commands 0. */
 template<typename L, typename T>
@@ -1118,26 +1117,26 @@ TEST_SUITE("Runtime contract") {
 
         // The matrix families' ::Dense: the LQ laws, MPC (which holds its input), the observers and the ESO.
         using C1 = ColVec<1, T>;
-        typename Law<kLqrAxes, T>::Dense     lqr;
-        typename Law<kLqrSpring, T>::Dense   lqr_limited;
-        typename Law<kLqiSpring, T>::Dense   lqi;
-        typename Law<kLqgSpring, T>::Dense   lqg;
-        typename Law<kLqgiSpring, T>::Dense  lqgi;
-        typename Law<kOflqgSpring, T>::Dense oflqg;
-        typename Law<kOfmpcSpring, T>::Dense mpc;
+        typename Law<kLqrAxes, T>::Dense       lqr;
+        typename Law<kLqrSpring, T>::Dense     lqr_limited;
+        typename Law<kLqiSpring, T>::Dense     lqi;
+        typename Law<kLqgSpring, T>::Dense     lqg;
+        typename Law<kLqgiSpring, T>::Dense    lqgi;
+        typename Law<kLqgDistSpring, T>::Dense lqg_dist;
+        typename Law<kMpcDistSpring, T>::Dense mpc;
         CHECK_FALSE(lqr.valid());
         CHECK_FALSE(lqr_limited.valid());
         CHECK_FALSE(lqi.valid());
         CHECK_FALSE(lqg.valid());
         CHECK_FALSE(lqgi.valid());
-        CHECK_FALSE(oflqg.valid());
+        CHECK_FALSE(lqg_dist.valid());
         CHECK_FALSE(mpc.valid());
         CHECK(lqr.step(ColVec<4, T>{T{1}, T{1}, T{1}, T{1}}).norm() == T{0});
         CHECK(lqr_limited.step(ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
         CHECK(lqi.step(C1{T{1}}, ColVec<3, T>{T{1}, T{1}, T{1}}).norm() == T{0});
         CHECK(lqg.step(C1{T{1}}).norm() == T{0});
         CHECK(lqgi.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
-        CHECK(oflqg.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
+        CHECK(lqg_dist.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
         CHECK(mpc.step(C1{T{1}}, C1{T{1}}).norm() == T{0});
         CHECK(mpc.last_status() == design::QPStatus::Refused);
         CHECK_FALSE(typename Law<kKalmanSpring, T>::Dense{}.valid());
@@ -1159,8 +1158,8 @@ TEST_SUITE("Runtime contract") {
         CHECK(runs_from_its_type<kLqiSpring, T>());
         CHECK(runs_from_its_type<kLqgSpring, T>());
         CHECK(runs_from_its_type<kLqgiSpring, T>());
-        CHECK(runs_from_its_type<kOflqgSpring, T>());
-        CHECK(runs_from_its_type<kOfmpcSpring, T>());
+        CHECK(runs_from_its_type<kLqgDistSpring, T>());
+        CHECK(runs_from_its_type<kMpcDistSpring, T>());
     }
 
     TEST_CASE_TEMPLATE("a set_gains that installs the whole law makes it valid; one that installs part of it does not", T, float, double) {

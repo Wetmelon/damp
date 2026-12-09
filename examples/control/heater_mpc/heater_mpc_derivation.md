@@ -1,8 +1,8 @@
-# Heater with dead time — offset-free MPC, the dead time in one sample
+# Heater with dead time — MPC with a disturbance model, the dead time in one sample
 
-Read this before forking the sketch. Numbers here match [`heater_ofmpc_controller.hpp`](heater_ofmpc_controller.hpp) and [`heater_ofmpc_sil.cpp`](heater_ofmpc_sil.cpp).
+Read this before forking the sketch. Numbers here match [`heater_mpc_controller.hpp`](heater_mpc_controller.hpp) and [`heater_mpc_sil.cpp`](heater_mpc_sil.cpp).
 
-**What you are looking at.** A 3D-printer hotend: a 40 W heater cartridge in an aluminium block, read by a thermistor. Heat takes about 5 s to travel from the cartridge to the thermistor, and the controller runs every 5 s, so the thermistor reports what the heater did one period ago. The controller is an offset-free MPC with that period of delay in its model. The SIL runs it next to the same MPC designed without the delay, on the same hotend.
+**What you are looking at.** A 3D-printer hotend: a 40 W heater cartridge in an aluminium block, read by a thermistor. Heat takes about 5 s to travel from the cartridge to the thermistor, and the controller runs every 5 s, so the thermistor reports what the heater did one period ago. The controller is an MPC with a disturbance model with that period of delay in its model. The SIL runs it next to the same MPC designed without the delay, on the same hotend.
 
 ---
 
@@ -36,10 +36,10 @@ The whole design and runtime:
 ```cpp
 constexpr StateSpace kPlant{.A = {{-1.0 / kTau}}, .B = {{kGain / kTau}}, .C = {{1}}};  // the block, per second
 inline constexpr auto kLaw = design::mpc<12, 4>(kPlant, kTs, kCost, kLimits, kNoise, design::InputDisturbance{.walk = 0.05}, InputDelay{kDeadTime});
-static constinit Law<kLaw, float> law;  // the design's OFMPC: sizes, estimator and delay state from the design, the filter on its nonzeros; a failed design does not compile
+static constinit Law<kLaw, float> law;  // the design's MPC: sizes, estimator and delay state from the design, the filter on its nonzeros; a failed design does not compile
 ```
 
-The design takes the continuous plant and the period, then the cost, then the options, in any order: the limits (`InputLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which makes it offset-free, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, cost, limits, noise, disturbance, delay)`, run as `OFMPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
+The design takes the continuous plant and the period, then the cost, then the options, in any order: the limits (`InputLimits`), the estimator's noise (`KalmanNoise`, so the controller runs from the thermistor reading through a Kalman filter), the disturbance model (`InputDisturbance`, which removes the offset a load leaves, with its random walk) and the dead time (`InputDelay`): `design::mpc<NP, NC>(plant, Ts, cost, limits, noise, disturbance, delay)`, run as `MPC`, whose tick is `step(r, y)`. The weights and the noise are per second, as the plant is, and the design integrates them exactly over the period.
 
 The dead time is one control period, $`\theta = T_s`$, so the power decided now reaches the block only over the next period. The design's model carries the previous command as one delay state, with no approximation: with $`a = e^{-T_s/\tau}`$,
 
@@ -61,13 +61,13 @@ A longer dead time means more delay states, `InputDelay<N>{θ}`, or sampling slo
 
 ---
 
-## Offset-free MPC
+## The disturbance model: no offset
 
 The MPC predicts the temperature over the next 12 periods (60 s, two time constants) on that model, and picks the next four power moves that keep the temperature on the setpoint with the power near what holds it, subject to $`0 \le P \le P_{\max}`$. Only the first move is applied; next period it plans again from the new measurement.
 
 The weights are per second, the cost of the LQG in [`../heater_lqg/`](../heater_lqg/heater_lqg_derivation.md): `Qy = 1` on the temperature error and R = 0.2 per W² on the power's distance from what holds the setpoint, both integrated over time, and none on the power's moves (`Rdu = 0`). The MPC weighs each signal over its limit's range, 0 … 40 W here, so R in its units is `Ru = R·Pmax² = 320`. With that cost the MPC applies the LQG's power while no limit binds, and the heat-up ends without overshoot. A smaller R, or a weight on the moves alone, leaves the loop a pole on the negative axis: the error changes sign every period, and the heat-up overshoots by 0.4 °C or more. The LQG's derivation says how R sets that pole.
 
-A model is never exact: the room is colder than assumed, and a part-cooling fan switches on halfway through and takes 5 W that nobody measures. A plain MPC would settle with a steady error. The offset-free form (`design::InputDisturbance`) adds a disturbance $`w`$ to the model, entering like the heater power, and lets a Kalman filter estimate it along with the state:
+A model is never exact: the room is colder than assumed, and a part-cooling fan switches on halfway through and takes 5 W that nobody measures. A plain MPC would settle with a steady error. A disturbance model (`design::InputDisturbance`) adds a disturbance $`w`$ to the model, entering like the heater power, and lets a Kalman filter estimate it along with the state:
 
 ```math
 x_{k+1} = A x_k + B (P_k + w_k),\qquad w_{k+1} = w_k
@@ -101,7 +101,7 @@ The SIL runs the profile 210 °C → 190 °C at 360 s twice with the same delay-
 | Setpoint known 60 s ahead | 57 °C·s |
 | Setpoint held | 154 °C·s |
 
-What is left with preview is the ramp itself: the block cools a few °C per second, and the power is held over 5 s periods. The control horizon matters once the plan looks ahead: with too few moves and a held tail, the optimizer banks heat before a step down so the lowered tail can coast (with two moves it runs 4 °C over 210 °C before the step and does worse than holding). Four moves of 5 s, 20 s of the 60 s plan, give it room. Plot: `plots/control/heater_ofmpc_preview.html`. The SIL fails if preview does not cut the error by more than half (the held run pays 100 °C·s for the dead time alone), or if the loop does not land on 190 °C within 0.1 °C.
+What is left with preview is the ramp itself: the block cools a few °C per second, and the power is held over 5 s periods. The control horizon matters once the plan looks ahead: with too few moves and a held tail, the optimizer banks heat before a step down so the lowered tail can coast (with two moves it runs 4 °C over 210 °C before the step and does worse than holding). Four moves of 5 s, 20 s of the 60 s plan, give it room. Plot: `plots/control/heater_mpc_preview.html`. The SIL fails if preview does not cut the error by more than half (the held run pays 100 °C·s for the dead time alone), or if the loop does not land on 190 °C within 0.1 °C.
 
 ## What the SIL shows
 
@@ -120,7 +120,7 @@ The SIL integrates the block, `kPlant` in degrees above the true room, with RK4 
 
 The SIL fails if either law leaves 0 … 40 W; if the delay-aware law overshoots the heat-up by 0.1 °C (the thermistor's σ) or more, lets the fan's dip run 0.5 °C past those 8.5 °C, or leaves an offset of 0.1 °C or more in the last minute; or if ignoring the delay does not overshoot by more than 2 °C (near 210 °C full power still heats the block by 1.7 °C/s, 8 °C over the period it cannot see). The profile runs add their own checks above.
 
-The ringing is not an MPC trait: any law tuned for the 30 s time constant and blind to the period of dead time does this. The law the MPC reduces to while no limit binds, the offset-free LQG with the same cost and the power limit in its design, is [`../heater_lqg/`](../heater_lqg/heater_lqg_derivation.md); on this plant it matches the MPC, since only full power during the heat-up ever binds.
+The ringing is not an MPC trait: any law tuned for the 30 s time constant and blind to the period of dead time does this. The law the MPC reduces to while no limit binds, the LQG with the same cost, disturbance model and the power limit in its design, is [`../heater_lqg/`](../heater_lqg/heater_lqg_derivation.md); on this plant it matches the MPC, since only full power during the heat-up ever binds.
 
 ---
 

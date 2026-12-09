@@ -495,12 +495,12 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(lqg.valid());
         CHECK(lqg.estimator.gain() == kPlacedCart.M);
 
-        //! With a disturbance model: OFLQG on the given gain.
+        //! With a disturbance model: LQG on the given gain.
         const auto of_placed = design::observer(kCart, kTs, design::ObserverPoles{-30.0, -35.0, -40.0}, design::InputDisturbance{});
         const auto of = design::state_feedback(kCart, kTs, kWeights, design::ObserverGain{.M = of_placed.M}, design::InputDisturbance{});
         REQUIRE(of.success);
-        OFLQG oflqg{of};
-        CHECK(oflqg.valid());
+        LQG lqg_dist{of};
+        CHECK(lqg_dist.valid());
 
         //! An MPC's filter.
         const auto mpc = design::mpc<10, 2>(kCart, kTs, design::MPCCost{.Rdu = 1.0}, design::ObserverGain{.M = kPlacedCart.M});
@@ -510,9 +510,9 @@ TEST_SUITE("design::observer: one call for every filter gain") {
         CHECK(law.valid());
 
         //! The target takes the same pack and ignores the filter spec, whatever its kind.
-        const auto target = design::steady_state_target(kCart, kTs, design::TrackedOutputs{}, design::ObserverGain{.M = kPlacedCart.M});
-        const auto target_poles = design::steady_state_target(kCart, kTs, design::TrackedOutputs{}, design::ObserverPoles{-30.0, -35.0});
-        const auto target_alone = design::steady_state_target(kCart, kTs, design::TrackedOutputs{});
+        const auto target = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{}, design::ObserverGain{.M = kPlacedCart.M});
+        const auto target_poles = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{}, design::ObserverPoles{-30.0, -35.0});
+        const auto target_alone = design::detail::steady_state_target(kCart, kTs, design::TrackedOutputs{});
         CHECK(target.success);
         CHECK((target.target_r - target_alone.target_r).norm() <= 1e-12 * target_alone.target_r.norm());
         CHECK((target_poles.target_r - target_alone.target_r).norm() <= 1e-12 * target_alone.target_r.norm());

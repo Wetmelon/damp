@@ -79,7 +79,7 @@ GITHUB = "https://github.com/Wetmelon/damp"
 # design or an option type missing here, or a name here with no page, stops the run.
 CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
     "design": [
-        ("State feedback and MPC", ["state_feedback", "mpc", "steady_state_target", "state_feedforward", "output_inverse"]),
+        ("State feedback and MPC", ["state_feedback", "mpc", "state_feedforward", "output_inverse"]),
         ("State estimation", ["kalman", "observer", "mhe", "eso", "dob", "classical_dob"]),
         ("Single-loop control", ["pid", "pr", "lead_lag", "lead", "lag", "lead_lag_direct", "smc", "stsmc", "adrc", "smith_predictor", "repetitive", "repetitive_binomial", "esc", "esc_mppt"]),
         ("Identification and tuning", ["rls", "first_order_plant_estimator", "relay_test"]),
@@ -101,7 +101,7 @@ CATEGORIES: dict[str, list[tuple[str, list[str]]]] = {
 }
 # What each category holds, one line: its card on the front page and its lede on designs.html and options.html.
 CATEGORY_NOTES = {
-    "State feedback and MPC": "LQ laws and model-predictive control, with the steady-state targets and model inverses they track through.",
+    "State feedback and MPC": "LQ laws and model-predictive control, and the model inverses that give them a reference trajectory.",
     "State estimation": "Kalman filters, observers, moving-horizon estimation, and extended-state and disturbance observers.",
     "Single-loop control": "PID and PR, lead-lag, sliding mode, ADRC, the Smith predictor, and repetitive and extremum-seeking control.",
     "Identification and tuning": "Online least squares, a first-order plant's gain and time constant, and the relay test.",

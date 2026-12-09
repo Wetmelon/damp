@@ -9,7 +9,7 @@
  * @file mpc.hpp
  * @brief Constrained linear MPC: condensed-QP synthesis (`design::mpc`) and the fixed-budget
  *        runtime `damp::MPC`, on the measured state or through a filter (Kalman, placed at ObserverPoles or given an ObserverGain), offset-free
- *        with a disturbance model (`damp::OFMPC`), with a DARE terminal cost by default, an opt-in
+ *        with a disturbance model, with a DARE terminal cost by default, an opt-in
  *        Gilbert–Tan positively invariant terminal set, and its unconstrained loop certified.
  *
  * Finite-horizon constrained control of a discrete-time plant
@@ -172,7 +172,7 @@
  * constexpr StateSpace<2, 1, 1, double, 2, 1> plant{.A = sys.A, .B = sys.B, .C = sys.C, .Ts = 0.1};
  * constexpr auto of = design::mpc<15, 5>(plant, design::MPCCost{}, design::InputLimits{.lower = {-0.5}, .upper = {0.5}},
  *                                          design::KalmanNoise{.Q = Qn, .R = Rn}, design::InputDisturbance{.walk = Qd});
- * static constinit OFMPC offset_free{of.as<float>()};
+ * static constinit MPC offset_free{of.as<float>()};
  * // each tick: u = offset_free.step(ColVec<1, float>{r}, ColVec<1, float>{y});
  * @endcode
  */
@@ -475,8 +475,8 @@ TerminalCost(TQ) -> TerminalCost<TQ>;
  * InvariantSet<0> does not compile, nor InvariantSet{} without a room, nor a design with NC < NP
  * (the shifted plan needs a free move at every step) or with a StateLimits, whose rows the set
  * does not cover. A margin outside (0, 1) is refused (invalid_parameter). The runtime's set_limits
- * refuses a change of the u, Δu and output limits, which the set was built for; an OFMPC's
- * disturbance limit still moves.
+ * refuses a change of the u, Δu and output limits, which the set was built for; the disturbance
+ * limit of an MPC with a disturbance model still moves.
  *
  * @see "Linear Systems with State and Control Constraints: The Theory and Application of Maximal
  *      Output Admissible Sets" (Gilbert & Tan, 1991)
@@ -509,7 +509,7 @@ struct InvariantSet {
  *
  * @tparam NXC States with bounds (the design's StateLimits; 0: none, state empty)
  * @tparam NYC Outputs with bounds (the design's OutputLimits; 0: none, output empty)
- * @tparam ND  Disturbance states of the filter (0: none, disturbance empty; an OFMPC's)
+ * @tparam ND  Disturbance states of the filter (0: none, disturbance empty; > 0 with a disturbance model)
  * @tparam NDU Inputs with a move limit: NU with an InputRateLimits among the design's options (0: none, input_rate empty)
  */
 template<size_t NU, size_t NXC = 0, size_t NYC = 0, typename T = double, size_t ND = 0, size_t NDU = 0>
@@ -1923,15 +1923,16 @@ struct [[nodiscard]] MPCResult {
      *
      * The inputs are the tick's, in its order: r on the NH outputs the target holds (none for a
      * regulator), d the disturbance channels [d̂; d], the estimate of a disturbance model's states
-     * (an OFMPC's disturbance_estimate()) then a MeasuredDisturbance's inputs (none without either),
-     * and x the state of the law's model the QP is solved from: the plant's state with an
-     * InputDelay's delay states after it (on the measured state, the delayed model's state), or
-     * the filter's estimate of it (state_estimate()). Close it around a plant that reports
-     * [0; d; x] (r and a measured d entering through the first rows) for the loop's poles, margins
-     * and DC gain; through a filter, x and d̂ are the filter's (the observer's model and gain,
-     * outside this block). The block is the law with no limit active, r held (no Preview), Ru
-     * toward the target's input (no set_input_target) and no planned trajectory (x_ref, u_ref): its
-     * poles are those design::mpc certified. A failed design gives the zero block.
+     * (the disturbance_estimate() of an MPC with a disturbance model) then a MeasuredDisturbance's
+     * inputs (none without either), and x the state of the law's model the QP is solved from: the
+     * plant's state with an InputDelay's delay states after it (on the measured state, the delayed
+     * model's state), or the filter's estimate of it (state_estimate()). Close it around a plant
+     * that reports [0; d; x] (r and a measured d entering through the first rows) for the loop's
+     * poles, margins and DC gain; through a filter, x and d̂ are the filter's (the observer's model
+     * and gain, outside this block). The block is the law with no limit active, r held (no
+     * Preview), Ru toward the target's input (no set_input_target) and no planned trajectory
+     * (x_ref, u_ref): its poles are those design::mpc certified. A failed design gives the zero
+     * block.
      *
      * @note Compare with MATLAB®'s ss(mpcobj): the controller while no constraint is active, here
      *       without its estimator.
@@ -2119,7 +2120,7 @@ template<size_t NY, typename Aim>
 /**
  * @brief The MPC on the measured state: the measurement is x, the QP on the plant's model and its
  *        outputs C·x with the measured-disturbance channel, and the target of
- *        design::steady_state_target with the same options (held_target): on the outputs a
+ *        design::detail::steady_state_target with the same options (held_target): on the outputs a
  *        TrackedOutputs @p held lists, else a regulator's (NoDisturbance), under the measured d.
  */
 template<
@@ -2160,7 +2161,7 @@ template<
  * @brief The MPC through an estimator: the filter of @p filter (a KalmanNoise, ObserverPoles'
  *        PlacedPoles or an ObserverGain's gain: design::observer's with the same options,
  *        filter_design), the QP on the law's model and every output with the disturbance
- *        channel, and the target of design::steady_state_target: under the disturbance model,
+ *        channel, and the target of design::detail::steady_state_target: under the disturbance model,
  *        holding the outputs it lists, else on the outputs a TrackedOutputs @p held lists, else a
  *        regulator's. A @p measured disturbance (NM > 0) is the filter's known input after u, and
  *        the QP's and the target's channels after the estimated ones: [d̂; d], so d̂ estimates
@@ -2294,11 +2295,11 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *
  * The constrained linear model-predictive law, run as the kind its options pick: an MPC on the
  * measured state, an MPC through a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and an
- * offset-free OFMPC with a filter and a disturbance model. Each tick the law solves a condensed QP
- * in the moves Δu over a prediction horizon of NP steps and a control horizon of NC moves, the
- * template arguments of design::mpc<NP, NC>, under hard limits on u and Δu and limits on the
- * outputs and states, soft by default. It deploys as MPC, as `Law<kRes, T>` or `MPC law{res}`; the
- * alias OFMPC takes only an offset-free design (`OFMPC law{res}`).
+ * MPC with a filter and a disturbance model, which holds r without offset. Each tick the law solves
+ * a condensed QP in the moves Δu over a prediction horizon of NP steps and a control horizon of NC
+ * moves, the template arguments of design::mpc<NP, NC>, under hard limits on u and Δu and limits on
+ * the outputs and states, soft by default. It deploys as MPC, as `Law<kRes, T>` or `MPC law{res}`,
+ * whichever options it took.
  *
  * This form takes a discrete plant, and the cost's weights are per prediction step. The plant and
  * the cost are positional, the cost an MPCCost that names no size: the design sizes it from the
@@ -2314,10 +2315,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   regulator under d, step(d, x);
  * - with a KalmanNoise: MPC through a Kalman filter on x from the outputs, a regulator, step(y);
  *   with a TrackedOutputs{} too, step(r, y), the QP about the target of r;
- * - with a KalmanNoise and a disturbance model: OFMPC, the MPC through a Kalman filter on [x; d],
- *   offset-free;
- * - with a KalmanNoise, a disturbance model and a MeasuredDisturbance{Bd}: OFMPC that also takes d
- *   each tick, d̂ estimating the rest;
+ * - with a KalmanNoise and a disturbance model: MPC through a Kalman filter on [x; d], which holds
+ *   r without offset under a constant load;
+ * - with a KalmanNoise, a disturbance model and a MeasuredDisturbance{Bd}: the same, taking d each
+ *   tick, d̂ estimating the rest;
  * - with ObserverPoles{…} or ObserverGain{.M} in place of the KalmanNoise: the same, the filter's
  *   gain placed or given.
  *
@@ -2328,8 +2329,8 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  * on a measured state integrates r − C·x; a state the cost weighs is a row of C. With a filter, C
  * and D are the measured outputs, which the filter reconstructs the state from.
  *
- * The runtime poses the QP about the steady state (x_t, u_t) of the reference, the target of
- * design::steady_state_target with the design's options, as the LQ laws do. The QP's reference on
+ * The runtime poses the QP about the steady state (x_t, u_t) of the reference, the result's
+ * steady-state target (`res.target`), as the LQ laws do. The QP's reference on
  * each output at each step is r itself when the target holds every output, else that steady
  * state's output for r at that step, so an output r does not list settles where the target puts
  * it, the lean at which gravity balances a load. Ru weighs the input's deviation from the target's
@@ -2377,10 +2378,10 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   reset(), until back_calculate records another.
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
  *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
- *   update(y); with a disturbance model it is OFMPC. The noise picks the law, and deduces its sizes
- *   from its fields: a matrix gives its own, a scalar is 1 × 1. With a disturbance model the filter
- *   also reads the model's .walk: a model without one does not compile, and one that is not
- *   positive definite is refused with bad_weights.
+ *   update(y); with a disturbance model the filter estimates d too. The noise picks the law, and
+ *   deduces its sizes from its fields: a matrix gives its own, a scalar is 1 × 1. With a
+ *   disturbance model the filter also reads the model's .walk: a model without one does not
+ *   compile, and one that is not positive definite is refused with bad_weights.
  * - `ObserverPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
  *   KalmanNoise gives it the steady-state Kalman gain: the same filter on the same model, its
  *   error poles placed there as design::state_feedback places an LQG's, one per plant state and per
@@ -2390,29 +2391,29 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   given, one row per state of the filter's model and one column per reading, checked as
  *   design::observer checks it: finite, its error dynamics Schur stable. A disturbance model's
  *   .walk is not read, only checked for its size.
- * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a filter,
- *   the design is OFMPC, the offset-free MPC of Muske and Badgwell and of Pannocchia and Rawlings.
- *   The filter estimates [x; d], design::observer's with the same options (design::kalman's for a
- *   KalmanNoise, which reads the model's .walk, the random walk of d: how fast the estimate may
- *   move against the measurement noise). The estimate rides the QP's disturbance channels B_d and
- *   C_d, so the predictions and the output limits carry it. The model chooses where d enters:
- *   InputDisturbance (B_d = B, C_d = D, one per input: a load or an actuator bias, the usual
- *   choice, detectable on an integrating plant), OutputDisturbance (B_d = 0, C_d = I, a bias on
- *   each reading, MATLAB®'s default), PlantDisturbance (B_d = G, C_d = H), or a
- *   CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a force on a load that an accelerometer also
- *   feels). Each tick the target holds the outputs the model's .outputs lists at r under d̂, every
- *   output when it lists none, as in the OFLQG; r is on those outputs, while the weights and an
- *   OutputLimits are on every output, so CustomDisturbance{.Bd = …, .outputs = {0}} on a plant
- *   with four readings weighs all four and holds the first at a scalar r, the others at the
- *   target's. Offset-free tracking of every listed output needs NZ ≤ NU and a steady state that
- *   reaches any r: with NZ = NU the target is unique or the design is refused (singular), and more
- *   listed outputs than inputs, or no list on a plant with more outputs than inputs, does not
- *   compile. The augment must be detectable (so ND ≤ NY; see Algorithm), or the design is refused
- *   (not_detectable): an output disturbance on a plant with a pole at z = 1 is not, which is why
- *   MATLAB® falls back to input disturbances on integrating plants. Without a filter a disturbance
- *   model does not compile.
+ * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
+ *   filter, the law holds r without offset, the disturbance model of Muske and Badgwell and of
+ *   Pannocchia and Rawlings. The filter estimates [x; d], design::observer's with the same options
+ *   (design::kalman's for a KalmanNoise, which reads the model's .walk, the random walk of d: how
+ *   fast the estimate may move against the measurement noise). The estimate rides the QP's
+ *   disturbance channels B_d and C_d, so the predictions and the output limits carry it. The model
+ *   chooses where d enters: InputDisturbance (B_d = B, C_d = D, one per input: a load or an
+ *   actuator bias, the usual choice, detectable on an integrating plant), OutputDisturbance
+ *   (B_d = 0, C_d = I, a bias on each reading, MATLAB®'s default), PlantDisturbance (B_d = G,
+ *   C_d = H), or a CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a force on a load that an
+ *   accelerometer also feels). Each tick the target holds the outputs the model's .outputs lists at
+ *   r under d̂, every output when it lists none, as an LQG with a disturbance model does; r is on
+ *   those outputs, while the weights and an OutputLimits are on every output, so
+ *   CustomDisturbance{.Bd = …, .outputs = {0}} on a plant with four readings weighs all four and
+ *   holds the first at a scalar r, the others at the target's. Offset-free tracking of every listed
+ *   output needs NZ ≤ NU and a steady state that reaches any r: with NZ = NU the target is unique
+ *   or the design is refused (singular), and more listed outputs than inputs, or no list on a plant
+ *   with more outputs than inputs, does not compile. The augment must be detectable (so ND ≤ NY;
+ *   see Algorithm), or the design is refused (not_detectable): an output disturbance on a plant
+ *   with a pole at z = 1 is not, which is why MATLAB® falls back to input disturbances on
+ *   integrating plants. Without a filter a disturbance model does not compile.
  * - `MeasuredDisturbance`: a disturbance input measured each tick. The target is the steady state
- *   under it, steady_state_target's with the same options, and the QP is posed about that target
+ *   under it, the result's target (`res.target`), and the QP is posed about that target
  *   and holds d over its horizon. The runtime takes d after the reference and its feedforward,
  *   control(r, d), step(r, d, m), control(r, x_ref, u_ref, d) and step(r, x_ref, u_ref, d, m), and
  *   a regulator's control(d) and step(d, m), about the steady state that holds every output at 0
@@ -2444,7 +2445,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   output limits' slack, its penalty ρ MPCCost::ecr_weight, and set_limits moves them at run
  *   time (MPCLimits::state). An InvariantSet, whose rows do not cover the states, does not compile
  *   beside it.
- * - `DisturbanceLimits`: with a disturbance model (OFMPC), the filter's d̂ is clamped into them
+ * - `DisturbanceLimits`: with a disturbance model, the filter's d̂ is clamped into them
  *   after each update, before the target and the QP read d̂. The filter's gain is the same without
  *   them, and set_limits moves them at run time (MPCLimits::disturbance), with an InvariantSet
  *   too. Without a disturbance model it does not compile.
@@ -2474,7 +2475,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   inputs named.
  * - `OutputDelay`: on the sampled form with a filter (a KalmanNoise, ObserverPoles or an
  *   ObserverGain), the reading arrives θ late. The filter and the target are design::observer's
- *   (design::kalman's for a noise) and steady_state_target's with the same delays, the late
+ *   (design::kalman's for a noise) and the steady-state target on the same delays, the late
  *   readings' delay states the filter's alone; the QP's model and its weights are as without it.
  *   Without a filter it does not compile.
  * - `InnovationRecord`: with a filter, it keeps the filter's last innovation for
@@ -2510,7 +2511,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   not detect among them (design::observer's).
  * - `not_converged`: the terminal cost's DARE does not converge; an InvariantSet's set does not fit
  *   its NT_max rows, is not closed within the 32 steps of its iteration, or is empty; the target's
- *   least-squares solve does not converge (design::steady_state_target's); the eigenvalues of an
+ *   least-squares solve does not converge; the eigenvalues of an
  *   ObserverGain's error dynamics do not converge.
  *
  * @par Algorithm
@@ -2562,7 +2563,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *   =
  *   \begin{bmatrix} -B_d\hat d \\ r - C_{d,z}\hat d \end{bmatrix},
  * @f]
- * solved once at design for unit d and r (design::steady_state_target), and the QP is posed in
+ * solved once at design for unit d and r (the result's `target`), and the QP is posed in
  * deviations from (x_t, u_t). At a steady state of the closed loop the innovation is zero, so the
  * readings match the model with d̂ and z = r whatever the true disturbance or model error: no
  * offset under constant disturbances and plant/model mismatch. The estimator holds deviations from
@@ -2580,7 +2581,7 @@ template<Domain D, size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typena
  *      2003), AIChE Journal 49(2)
  * @see "Offset-free reference tracking with model predictive control" (Maeder, Borrelli &
  *      Morari, 2009), Automatica 45(9)
- * @see damp::MPC, design::observer, design::kalman and design::steady_state_target
+ * @see damp::MPC, damp::SteadyStateTarget, design::observer and design::kalman
  */
 template<size_t NP, size_t NC, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Cost = detail::Unspelled, typename... Opts>
     requires(!damp::is_arithmetic_v<Cost>)
@@ -3918,7 +3919,7 @@ private:
         return true;
     }
 
-    [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as OFLQG's (NDE > 0; default unbounded)
+    [[no_unique_address]] DisturbanceLim disturbance_lim_{}; ///< Limits on the disturbance estimate d̂, in d's units: update clamps it, as an LQG's (NDE > 0; default unbounded)
     Artifacts                            art{};
     [[no_unique_address]] InputMove      move_{}; ///< The fallback clamp's box on Δu: the limits' rate times T_s, formed where they are set (NDU > 0)
     Solver                               qp_solver_{};
@@ -3943,7 +3944,7 @@ private:
 /**
  * @ingroup discrete_controllers
  * @brief Constrained linear MPC (design::mpc): on the measured state, or on the outputs through a
- *        filter (a Kalman gain, placed or given), offset-free when it estimates a disturbance (OFMPC)
+ *        filter (a Kalman gain, placed or given), offset-free when it estimates a disturbance
  *
  * One runtime for every design::mpc, over its estimator, the last template parameter. The tick is
  * update(m) then control(r), or step(r, m) for both; @p r is the reference of the outputs the
@@ -3955,10 +3956,10 @@ private:
  *   and the public member estimator, a FixedGainObserver with the filter's fixed gain
  *   (design::observer's), reconstructs the state state_estimate() reads. Without a disturbance
  *   model the QP is posed about the target of the reference, as on the measured state.
- * - With a filter and a disturbance model (OFMPC), the filter is on [x; d], holding
+ * - With a filter and a disturbance model, the filter is on [x; d], holding
  *   deviations from the steady-state target under d̂, and the law is offset-free. update() clamps
  *   d̂ into MPCLimits::disturbance (a DisturbanceLimits among the design's options; unbounded by default), in d's units, as
- *   OFLQG's: limits() reads it and set_limits() moves it at run time, with the QP's limits.
+ *   an LQG's: limits() reads it and set_limits() moves it at run time, with the QP's limits.
  *   disturbance_estimate() reads d̂.
  *
  * A design with a measured disturbance (ND > 0; through a filter, its inputs after u) takes d each
@@ -4041,13 +4042,6 @@ public:
     template<typename Observer>
         requires(detail::mpc_estimator_traits<Estimator>::template built_from<Observer>)
     constexpr MPC(const design::MPCResult<typename Core::Artifacts, Observer, typename Core::TargetResult, NID, NH>& result, const Solver& solver) : Core(result, solver) {}
-
-    /** @brief OFMPC law{res} of a design without a disturbance model: its solver, detail::OFMPCRefused, refuses it in words, and nothing else does. */
-    template<typename R>
-        requires(requires { Solver::ofmpc_refused; })
-    constexpr explicit MPC(const R& /*refused*/) {
-        static_assert(Solver::refuse());
-    }
 
     /** @brief The measurement update with `m`: the plant's state, held for the next control (a design with an InputDelay holds the delay states itself), or the outputs through the filter. */
     constexpr void update(const ColVec<NYM, T>& m) { Core::update(m); }
@@ -4253,32 +4247,11 @@ public:
     using Core::valid;
 };
 
-/**
- * @ingroup discrete_controllers
- * @brief Offset-free constrained linear MPC: the MPC whose filter estimates a disturbance
- *        (design::mpc with a filter and a disturbance model)
- *
- * The filter is on [x; d] and the QP about the steady-state target under d̂ (see MPC). `OFMPC
- * law{res}` deduces through the alias the type `MPC law{res}` does, and refuses a design whose
- * filter estimates no disturbance, or that has no filter; `MPC law{res}` takes every design::mpc.
- * Spelled out, its estimator follows the terminal rows, and the measured disturbance is the
- * filter's inputs after u. Deduction through a constrained alias template needs GCC 10 or
- * Clang 19.
- *
- * @note Compare with MATLAB®'s mpcmove(mpcobj, xc, ym, r, v) with its default disturbance model.
- */
-template<
-    size_t NX, size_t NU, size_t NY, size_t NP, size_t NC, typename T, typename Solver, size_t NT_max, typename Estimator, size_t NXC = 0, size_t NYC = 0, size_t NID = 0,
-    size_t NH = NY, size_t NDU = 0>
-    requires(detail::mpc_estimator_traits<Estimator>::disturbances > 0)
-using OFMPC = MPC<NX, NU, NY, NP, NC, detail::mpc_estimator_traits<Estimator>::inputs - NU, T, Solver, NT_max, NXC, NYC, NID, NH, NDU, Estimator>;
-
 namespace detail {
 
 /**
  * @brief The solver `MPC law{res}` runs a design's QP @p Artifacts on, in the scalar `T`: the
- *        warm-started active set of its sizes. A member type, so the deduction through OFMPC's
- *        alias reads it as a non-deduced context and does not match it against Solver.
+ *        warm-started active set of its sizes.
  */
 template<typename Artifacts, typename T>
 struct mpc_default_solver {
@@ -4293,12 +4266,11 @@ inline constexpr size_t mpc_measured_disturbances = NDQ - mpc_estimator_traits<r
 
 /**
  * @brief MPC law{res}: every size of design::mpc's result, its scalar and its filter: on the
- *        measured state, or through its filter's FixedGainObserver (OFMPC with a disturbance model);
+ *        measured state, or through its filter's FixedGainObserver (on [x; d] with a disturbance model);
  *        with a MeasuredDisturbance the QP and the target have NDQ = ND̂ + ND disturbance channels.
  *
  * The guide names the artifacts' sizes as its own parameters, where mpc_runtime reads them
- * (MPCArtifacts::nx, …): OFMPC, an alias, deduces through this guide, and a size it reads off a
- * member is one it cannot deduce.
+ * (MPCArtifacts::nx, …).
  */
 template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH>
 MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&) -> MPC<
@@ -4322,78 +4294,6 @@ MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT
 template<size_t NXM, size_t NU, size_t NY, size_t NP, size_t NC, size_t NDQ, typename T, size_t NT, size_t NXC, size_t NYC, size_t NDU, typename Observer, typename Target, size_t NID, size_t NH, typename Solver>
 MPC(const design::MPCResult<design::MPCArtifacts<NXM, NU, NY, NP, NC, NDQ, T, NT, NXC, NYC, NDU>, Observer, Target, NID, NH>&, const Solver&)
     -> MPC<NXM, NU, NY, NP, NC, detail::mpc_measured_disturbances<Observer, NDQ, T>, T, Solver, NT, NXC, NYC, NID, NH, NDU, detail::runtime_estimator_t<Observer, T>>;
-
-namespace detail {
-
-/** @brief The sizes of a design::mpc result @p R, for OFMPC's refusal of one without a disturbance model (none for other types). */
-template<typename R>
-struct mpc_design_of {};
-
-/** @brief Those of design::mpc's result. */
-template<size_t NXM_, size_t NU_, size_t NY_, size_t NP_, size_t NC_, size_t NDQ, typename T, size_t NT_, size_t NXC_, size_t NYC_, size_t NDU_, typename Observer, typename Target, size_t NID_, size_t NH_>
-struct mpc_design_of<design::MPCResult<design::MPCArtifacts<NXM_, NU_, NY_, NP_, NC_, NDQ, T, NT_, NXC_, NYC_, NDU_>, Observer, Target, NID_, NH_>> {
-    using Scalar = T;                                                                                               ///< The design's scalar
-    static constexpr size_t NXM = NXM_;                                                                             ///< The prediction model's states
-    static constexpr size_t NU = NU_;                                                                               ///< Inputs
-    static constexpr size_t NY = NY_;                                                                               ///< Outputs
-    static constexpr size_t NP = NP_;                                                                               ///< Prediction horizon
-    static constexpr size_t NC = NC_;                                                                               ///< Control horizon
-    static constexpr size_t NM = mpc_measured_disturbances<Observer, NDQ, T>;                                       ///< Measured-disturbance inputs
-    static constexpr size_t NT = NT_;                                                                               ///< Terminal set rows
-    static constexpr size_t NXC = NXC_;                                                                             ///< Bounded states
-    static constexpr size_t NYC = NYC_;                                                                             ///< Bounded outputs
-    static constexpr size_t NDU = NDU_;                                                                             ///< Inputs with a move limit
-    static constexpr size_t NID = NID_;                                                                             ///< Input delay states per input
-    static constexpr size_t NH = NH_ > 0 ? NH_ : 1;                                                                 ///< Outputs held at r, at least one: OFMPC's shape takes r
-    static constexpr bool   offset_free = mpc_estimator_traits<runtime_estimator_t<Observer, T>>::disturbances > 0; ///< A filter that estimates a disturbance: OFMPC's kind
-};
-
-/** @brief A design::mpc result whose filter estimates no disturbance, or that has none: not OFMPC's. */
-template<typename R>
-concept mpc_design_not_offset_free = requires { mpc_design_of<R>::offset_free; } && !mpc_design_of<R>::offset_free;
-
-/**
- * @brief The solver of the MPC that `OFMPC law{res}` deduces from a design @p R without a
- *        disturbance model: a law built with it does not compile, and its error names the options
- *        that make one
- *
- * OFMPC deduces, through a guide of MPC less specialized than the design's own, a law of its shape
- * on this solver, so that a design of another kind is refused in words rather than with a failed
- * deduction. The law's constructor refuses it (refuse), not the type, so a test of whether OFMPC
- * deduces, `requires { OFMPC{res}; }`, is true, and the type it deduces has this solver
- * (ofmpc_refused).
- */
-template<typename R>
-struct OFMPCRefused {
-    static constexpr bool ofmpc_refused = true; ///< A refusal: the law's constructor takes nothing from the design
-
-    /** @brief Refuses the design, in words: the law's constructor calls it. */
-    [[nodiscard]] static consteval bool refuse() {
-        static_assert(sizeof(R) == 0, "OFMPC law{res}: res is not an OFMPC's design, which has a filter, a KalmanNoise, ObserverPoles or an ObserverGain, and a disturbance model, InputDisturbance, OutputDisturbance, PlantDisturbance or CustomDisturbance, among design::mpc's options. Give it both, or deploy it as MPC law{res}, which runs every design::mpc.");
-        return true;
-    }
-};
-
-} // namespace detail
-
-/** @brief OFMPC law{res} of a design without a disturbance model: a law of OFMPC's shape on the solver detail::OFMPCRefused, which refuses it in words. Less specialized than the design's own guide, which MPC law{res} takes. */
-template<detail::mpc_design_not_offset_free R>
-MPC(const R&) -> MPC<
-    detail::mpc_design_of<R>::NXM,
-    detail::mpc_design_of<R>::NU,
-    detail::mpc_design_of<R>::NY,
-    detail::mpc_design_of<R>::NP,
-    detail::mpc_design_of<R>::NC,
-    detail::mpc_design_of<R>::NM,
-    typename detail::mpc_design_of<R>::Scalar,
-    detail::OFMPCRefused<R>,
-    detail::mpc_design_of<R>::NT,
-    detail::mpc_design_of<R>::NXC,
-    detail::mpc_design_of<R>::NYC,
-    detail::mpc_design_of<R>::NID,
-    detail::mpc_design_of<R>::NH,
-    detail::mpc_design_of<R>::NDU,
-    FixedGainObserver<detail::mpc_design_of<R>::NXM + 1, detail::mpc_design_of<R>::NU + detail::mpc_design_of<R>::NM, detail::mpc_design_of<R>::NY, typename detail::mpc_design_of<R>::Scalar, 1>>;
 
 namespace detail {
 

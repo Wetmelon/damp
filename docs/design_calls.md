@@ -108,29 +108,29 @@ One matrix per family, printed from each design's option list by [tools/option_t
 
 ### LQ and MPC
 
-<!-- option-matrix: state_feedback steady_state_target mpc -->
-| Option | `state_feedback` | `steady_state_target` | `mpc` |
-| --- | --- | --- | --- |
-| `InputLimits` | ✓ | ✓ | ✓ |
-| `InputRateLimits` | ✓ | ✓ | ✓ |
-| `DisturbanceLimits` | ✓ | ✓ | ✓ |
-| `DemandLimit` | ✓ | ✓ |  |
-| `IntegralAction` ¹ | ✓ | ✓ |  |
-| `TrackedOutputs` ¹ | ✓ | ✓ | ✓ |
-| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` ¹ | ✓ | ✓ | ✓ |
-| `MeasuredDisturbance` | ✓ | ✓ | ✓ |
-| `KalmanNoise` ² | ✓ | ✓ | ✓ |
-| `ObserverPoles` ² | ✓ | ✓ | ✓ |
-| `ObserverGain` ² | ✓ | ✓ | ✓ |
-| `InputDelay` | ✓ | ✓ | ✓ |
-| `OutputDelay` | ✓ | ✓ | ✓ |
-| `Handover` | ✓ | ✓ |  |
-| `OutputLimits` |  | ✓ | ✓ |
-| `StateLimits` |  | ✓ | ✓ |
-| `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ | ✓ |
-| `QPIterations` |  | ✓ | ✓ |
-| `InnovationRecord` | ✓ | ✓ | ✓ |
-| `OperatingPoint` | ✓ | ✓ |  |
+<!-- option-matrix: state_feedback mpc -->
+| Option | `state_feedback` | `mpc` |
+| --- | --- | --- |
+| `InputLimits` | ✓ | ✓ |
+| `InputRateLimits` | ✓ | ✓ |
+| `DisturbanceLimits` | ✓ | ✓ |
+| `DemandLimit` | ✓ |  |
+| `IntegralAction` ¹ | ✓ |  |
+| `TrackedOutputs` ¹ | ✓ | ✓ |
+| `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance` or `NoDisturbance` ¹ | ✓ | ✓ |
+| `MeasuredDisturbance` | ✓ | ✓ |
+| `KalmanNoise` ² | ✓ | ✓ |
+| `ObserverPoles` ² | ✓ | ✓ |
+| `ObserverGain` ² | ✓ | ✓ |
+| `InputDelay` | ✓ | ✓ |
+| `OutputDelay` | ✓ | ✓ |
+| `Handover` | ✓ |  |
+| `OutputLimits` |  | ✓ |
+| `StateLimits` |  | ✓ |
+| `DareCost`, `InvariantSet` or `TerminalCost` |  | ✓ |
+| `QPIterations` |  | ✓ |
+| `InnovationRecord` | ✓ | ✓ |
+| `OperatingPoint` | ✓ |  |
 
 - ¹ At most one of `IntegralAction`, `TrackedOutputs` and a disturbance model per call.
 - ² At most one of `KalmanNoise`, `ObserverPoles` and `ObserverGain` per call.
@@ -139,9 +139,7 @@ One matrix per family, printed from each design's option list by [tools/option_t
 Its groups aside, the matrix shows each option alone. Some other combinations do not compile:
 
 - On `state_feedback` and `mpc`, a disturbance model, an `OutputDelay` or an `InnovationRecord` needs a filter: a `KalmanNoise`, `ObserverPoles` or an `ObserverGain`.
-- A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles`, an `ObserverGain` and `steady_state_target` do not read it, and check only its size when it is given.
-
-`steady_state_target` takes every option of `state_feedback` and `mpc`, so a law's pack gives the target the law holds. It reads the disturbance model, `TrackedOutputs`, `MeasuredDisturbance`, the delays and an `IntegralAction`'s outputs, and ignores the rest.
+- A disturbance model's `.walk`, d's random walk, is read by a Kalman filter (a `KalmanNoise`, `kalman`, `mhe`): there a disturbance model without one does not compile. `ObserverPoles` and an `ObserverGain` do not read it, and check only its size when it is given.
 
 ### Model inverses
 
@@ -210,9 +208,8 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::adrc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `adrc<NX>(gains, kTs, opts...)` | `ADRCController` | [controllers/adrc.hpp](../inc/damp/controllers/adrc.hpp) |
 | [`design::esc`, `esc_mppt`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `esc(spec, kTs, opts...)` | `ExtremumSeekingController` | [controllers/esc.hpp](../inc/damp/controllers/esc.hpp) |
 | [`design::smith_predictor`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `smith_predictor(model, kTs, InputDelay<N>{θ}, primary, opts...)` | `SmithPredictor` | [controllers/smith_predictor.hpp](../inc/damp/controllers/smith_predictor.hpp) |
-| [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`, `OFLQG`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
-| [`design::steady_state_target`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `steady_state_target(plant, kTs, opts...)` | `SteadyStateTarget`, held by the laws that track through a target | [design/steady_state_target.hpp](../inc/damp/design/steady_state_target.hpp) |
-| [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` (`OFMPC`) | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
+| [`design::state_feedback`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedback(plant, kTs, spec, opts...)` | `StateFeedback` (`LQR`, `LQI`, `LQG`, `LQGI`) | [controllers/state_feedback.hpp](../inc/damp/controllers/state_feedback.hpp), [controllers/state_feedback_runtime.hpp](../inc/damp/controllers/state_feedback_runtime.hpp) |
+| [`design::mpc`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `mpc<NP, NC>(plant, kTs, cost, opts...)` | `MPC` | [controllers/mpc.hpp](../inc/damp/controllers/mpc.hpp) |
 | [`design::state_feedforward`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `state_feedforward(plant, kTs, opts...)` | `StateFeedforward` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::output_inverse`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `output_inverse<NP>(plant, kTs, opts...)` | `OutputInverse` | [design/model_inverse.hpp](../inc/damp/design/model_inverse.hpp) |
 | [`design::observer`](../REFERENCE.md#observers--estimators) | `observer(plant, kTs, spec, opts...)` | `FixedGainObserver`; with a noise also `KalmanFilter` (`Law<kRes, T>::Recursive`) | [estimation/observer.hpp](../inc/damp/estimation/observer.hpp), [estimation/fixed_gain_observer.hpp](../inc/damp/estimation/fixed_gain_observer.hpp) |
@@ -226,7 +223,7 @@ Each design links to its section of [REFERENCE.md](../REFERENCE.md), and its hea
 | [`design::pll`](../REFERENCE.md#filters--signal-conditioning) | `pll(f_nom, kTs, spec, opts...)` | `SinglePhasePLL`, `ThreePhasePLL`, `DsogiPll` | [filters/pll.hpp](../inc/damp/filters/pll.hpp) |
 | [`design::encoder_tracker`](../REFERENCE.md#embedded-helpers-controls-adjacent-utilities) | `encoder_tracker(spec, kTs, opts...)` | `EncoderTracker` | [encoder/tracker.hpp](../inc/damp/encoder/tracker.hpp) |
 | [`design::relay_test`](../REFERENCE.md#observers--estimators) | `relay_test(spec, kTs, opts...)` | `RelayAutotuner` | [estimation/relay_autotune.hpp](../inc/damp/estimation/relay_autotune.hpp) |
-| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer`, `kalman` and `steady_state_target`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
+| [`design::linearize`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `linearize(f, h, opts...)`, `linearize(f, opts...)` (y = x) | none: the result is itself the plant of `state_feedback`, `observer` and `kalman`, whose laws then run about its point in absolute units | [design/linearization.hpp](../inc/damp/design/linearization.hpp) |
 | [`design::trim`](../REFERENCE.md#design-time-synthesis-not-pwm-rate) | `trim(f, h, opts...)`, `trim(f, opts...)` | none: its `operating_point` is the point `linearize` takes | [design/trim.hpp](../inc/damp/design/trim.hpp) |
 | [`design::eskf_imu`, `eskf_marg`](../REFERENCE.md#observers--estimators) | `eskf_imu(noise)`, `eskf_marg(noise)` | `ErrorStateKalmanFilter`, `ESKFOrientationFilter` | [estimation/eskf.hpp](../inc/damp/estimation/eskf.hpp), [estimation/sensor_fusion.hpp](../inc/damp/estimation/sensor_fusion.hpp) |
 | [`design::ins_eskf`](../REFERENCE.md#observers--estimators) | `ins_eskf(noise)` | `InsNavigator` | [estimation/ins_eskf.hpp](../inc/damp/estimation/ins_eskf.hpp) |

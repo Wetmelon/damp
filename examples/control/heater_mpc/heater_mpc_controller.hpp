@@ -4,16 +4,16 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /**
- * @file heater_ofmpc_controller.hpp
- * @brief Heater with dead time — offset-free MPC, the dead time in one sample (flashable)
+ * @file heater_mpc_controller.hpp
+ * @brief Heater with dead time — MPC with a disturbance model, the dead time in one sample (flashable)
  *
  * Folder layout:
  *
- *   heater_ofmpc_controller.hpp  — this file (nameplate, plant, design, the period in degrees C)
- *   heater_ofmpc_sketch.cpp      — Arduino setup/loop
- *   heater_ofmpc_sil.cpp         — host plant: the MPC vs the same MPC blind to the delay,
+ *   heater_mpc_controller.hpp  — this file (nameplate, plant, design, the period in degrees C)
+ *   heater_mpc_sketch.cpp      — Arduino setup/loop
+ *   heater_mpc_sil.cpp         — host plant: the MPC vs the same MPC blind to the delay,
  *                                  and the setpoint known ahead vs held
- *   heater_ofmpc_derivation.md   — FOPDT, the delay state, offset-free MPC, preview
+ *   heater_mpc_derivation.md   — FOPDT, the delay state, the disturbance model, preview
  *
  * A 3D-printer hotend: a 40 W cartridge in an aluminium block, read by a thermistor. Heat
  * takes 5 s to reach the thermistor, one control period. The design takes the dead time as an
@@ -28,7 +28,7 @@
 
 #include "damp/control.hpp"
 
-namespace damp::examples_heater_ofmpc {
+namespace damp::examples_heater_mpc {
 
 // Nameplate
 inline constexpr double kGain = 6.0;     // [°C/W] steady rise per watt
@@ -57,7 +57,7 @@ inline constexpr design::KalmanNoise kNoise{.Q = 0.01, .R = 0.01};
 /// walk that may drift 0.05 W²/s, about √(0.05 · 60) ≈ 1.7 W in a minute.
 inline constexpr design::InputDisturbance kHeatLoss{.walk = 0.05};
 
-/// 12 periods ahead, 4 moves, offset-free under a heat loss at the heater's input, the dead time
+/// 12 periods ahead, 4 moves, no offset under a heat loss at the heater's input (a disturbance model), the dead time
 /// one delay state the filter carries. Designed at compile time; a failed design does not compile
 /// into a Law.
 inline constexpr auto kLaw = design::mpc<kHorizon, 4>(kPlant, kTs, kCost, kLimits, kNoise, kHeatLoss, InputDelay{kDeadTime});
@@ -86,4 +86,4 @@ template<typename Mpc>
     return mpc.step(r, temperature_c - ambient)(0);
 }
 
-} // namespace damp::examples_heater_ofmpc
+} // namespace damp::examples_heater_mpc

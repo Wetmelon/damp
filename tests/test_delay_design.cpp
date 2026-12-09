@@ -25,7 +25,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/riccati.hpp"
@@ -225,9 +224,9 @@ void check_output_laws(double theta) {
     CHECK(ta.worst < 1e-4);
 
     const design::KalmanNoise noise{.Q = Matrix{{1e-4, 0.0}, {0.0, 1e-2}}, .R = Matrix{{1e-6}}};
-    const auto                oflqg = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
-    REQUIRE(oflqg.success);
-    OFLQG     holding{oflqg};
+    const auto                lqg_dist = design::state_feedback(model, design::LQRCost{.Q = position_weight_on<N>(1e3), .R = Matrix{{1e-4}}}, noise, design::InputDisturbance{.walk = 1e-2});
+    REQUIRE(lqg_dist.success);
+    LQG       holding{lqg_dist};
     Truth<NS> b{truth};
     Tail      tb;
     for (int k = 0; k < 2000; ++k) {
@@ -237,9 +236,9 @@ void check_output_laws(double theta) {
     CHECK(tb.worst < 1e-4);
 
     design::MPCCost<double, double> w{.Qy = 1e3, .Rdu = 1e-4}; // named: clang deduces nothing here (llvm/llvm-project#114870)
-    const auto                      ofmpc = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
-    REQUIRE(ofmpc.success);
-    OFMPC     planner{ofmpc};
+    const auto                      mpc_dist = design::mpc<20 + N, 5>(model, w, noise, design::InputDisturbance{.walk = 1e-2});
+    REQUIRE(mpc_dist.success);
+    MPC       planner{mpc_dist};
     Truth<NS> c{truth};
     Tail      tc;
     for (int k = 0; k < 2000; ++k) {
@@ -249,7 +248,7 @@ void check_output_laws(double theta) {
     CHECK(tc.worst < 1e-4);
 
     // Deployed in float: the same offset-free law, to float's precision.
-    OFLQG     single{oflqg.template as<float>()};
+    LQG       single{lqg_dist.template as<float>()};
     Truth<NS> d{truth};
     Tail      td;
     for (int k = 0; k < 2000; ++k) {
@@ -555,8 +554,8 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(naive.success);
         const auto run = [&](const auto& aware) {
             REQUIRE(aware.success);
-            OFMPC         ca{aware};
-            OFMPC         cb{naive};
+            MPC           ca{aware};
+            MPC           cb{naive};
             Truth<3>      a{kTrue1};
             Truth<3>      b{kTrue1};
             const ColVec  r{0.2};
@@ -670,14 +669,14 @@ TEST_SUITE("Design on the delayed model") {
 
     TEST_CASE("offset-free MPC with an InputDelay: design::kalman's filter with the same delay, offset-free under a load") {
         // The noise as densities of the continuous plant; the filter and the target are the ones
-        // design::kalman and design::steady_state_target give with the same options.
+        // design::kalman and design::detail::steady_state_target give with the same options.
         const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
         const design::KalmanNoise noise{.Q = Matrix{{1e-2, 0.0}, {0.0, 1.0}}, .R = Matrix{{1e-6}}};
         const auto                aware = design::mpc<40, 10>(mass_spring(), kTs, w, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs});
         REQUIRE(aware.success);
         CHECK(within_ulps(aware.observer.M, design::kalman(mass_spring(), kTs, noise, design::InputDisturbance{.walk = 1.0}, InputDelay{kTs}).M, 64.0)); // two instantiations of one design: to rounding
-        CHECK(within_ulps(aware.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
-        OFMPC         ca{aware};
+        CHECK(within_ulps(aware.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, InputDelay{kTs}).target_d, 64.0));
+        MPC           ca{aware};
         Truth<3>      a{kTrue1};
         const ColVec  r{0.2};
         Tail          ta;
@@ -691,7 +690,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(ca.disturbance_estimate()(0) == doctest::Approx(0.5).epsilon(1e-3));
     }
 
-    TEST_CASE("an OFMPC on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
+    TEST_CASE("an MPC with a disturbance model on a late reading: the filter and the target of design::kalman and steady_state_target with the same delays, offset-free with the input late too") {
         // The QP is on the input-delayed plant as without the late reading; the filter carries the
         // readings' delay states after it. The true plants are the late models themselves.
         const design::MPCCost     w{.Qy = 1e5, .Rdu = 1e-10};
@@ -703,8 +702,8 @@ TEST_SUITE("Design on the delayed model") {
         static_assert(decltype(both.mpc)::NXA == 3 + 1 + 1); // [x; v(k−1)], u′ and d: none of the readings' delay states
         const auto kf = design::kalman(mass_spring(), kTs, dnoise, design::InputDisturbance{.walk = 1.0}, in, out);
         CHECK(within_ulps(both.observer.M, kf.M, 64.0)); // two instantiations of one design: to rounding
-        CHECK(within_ulps(both.target.target_d, design::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
-        OFMPC         cb{both};
+        CHECK(within_ulps(both.target.target_d, design::detail::steady_state_target(mass_spring(), kTs, design::InputDisturbance{}, in, out).target_d, 64.0));
+        MPC           cb{both};
         Truth<5>      b{discretize(mass_spring(), kTs, in, out).value()};
         const ColVec  r{0.2};
         Tail          tb;
@@ -740,9 +739,9 @@ TEST_SUITE("Design on the delayed model") {
         REQUIRE(aware.success);
         REQUIRE(naive.success);
 
-        OFLQG            ca{aware};
-        OFLQG            cc{aware}; // the same law, its feedforward not led
-        OFLQG            cb{naive};
+        LQG              ca{aware};
+        LQG              cc{aware}; // the same law, its feedforward not led
+        LQG              cb{naive};
         Truth<3>         a{kTrue1};
         Truth<3>         c{kTrue1};
         Truth<3>         b{kTrue1};
@@ -917,13 +916,13 @@ TEST_SUITE("Design on the delayed model") {
 
         const auto lq = design::state_feedback(model, design::LQRCost{.Q = blkdiag(Matrix<2, 2>::identity() * 1e3, Matrix<4, 4>{}), .R = Matrix<2, 2>::identity() * 1e-2}, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(lq.success);
-        OFLQG holding{lq};
+        LQG holding{lq};
         run(holding);
 
         design::MPCCost w{.Qy = Matrix<2, 2>::identity() * 1e3, .Rdu = Matrix<2, 2>::identity() * 1e-2};
         const auto      mpc = design::mpc<30, 5>(model, w, noise, design::InputDisturbance{.walk = walk});
         REQUIRE(mpc.success);
-        OFMPC planning{mpc};
+        MPC planning{mpc};
         run(planning);
     }
 
@@ -1035,7 +1034,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto                      of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Q, .R = R}, dnoise, design::InputDisturbance{.walk = 1e-2}, OutputDelay<2>{1.4 * kTs});
         REQUIRE(of.success);
         static_assert(decltype(of)::NK == 2); // the gain reads the plant's state alone
-        OFLQG         cof{of};
+        LQG           cof{of};
         Truth<4>      a{discretize(mass_spring(), kTs, OutputDelay<2>{1.4 * kTs}).value()};
         const ColVec  r{0.3};
         Tail          ta;
@@ -1097,7 +1096,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(a.sys.A(2, 4) == doctest::Approx(moved.B(0, 0) + kBias(0, 0)).epsilon(1e-12));
         CHECK(moved.B(0, 0) > 1e-6);
 
-        //! The OFLQG's and the OFMPC's filter is that one.
+        //! The filter of the LQG and the MPC with a disturbance model is that one.
         const design::MPCCost w{.Qy = 1e3, .Rdu = 1e-3};
         const auto            of = design::state_feedback(mass_spring(), kTs, design::LQRCost{.Q = Matrix{{1e3, 0.0}, {0.0, 0.0}}, .R = 1e-3}, kHeldNoise, dm, in, late);
         const auto            ofm = design::mpc<20, 5>(mass_spring(), kTs, w, kHeldNoise, dm, in, late);
@@ -1116,7 +1115,7 @@ TEST_SUITE("Design on the delayed model") {
 
         //! The target holds a late reading's delay states at the steady output, C·x_t + C_d·d̂: per
         //! unit d̂ the output r holds does not move.
-        const auto tg = design::steady_state_target(mass_spring(), kTs, dm, late);
+        const auto tg = design::detail::steady_state_target(mass_spring(), kTs, dm, late);
         REQUIRE(tg.success);
         static_assert(std::is_same_v<decltype(tg.target_d), Matrix<5, 1>>); // [x; the readings on their way] then u
         CHECK(tg.target_d(0, 0) == doctest::Approx(-0.5).epsilon(1e-12));
@@ -1125,7 +1124,7 @@ TEST_SUITE("Design on the delayed model") {
         CHECK(tg.target_r(2, 0) == doctest::Approx(1.0).epsilon(1e-12));
     }
 
-    TEST_CASE("after a step in an estimated d, an OFLQG on a late reading predicts every reading exactly, and its d̂ settles at d") {
+    TEST_CASE("after a step in an estimated d, an LQG with a disturbance model on a late reading predicts every reading exactly, and its d̂ settles at d") {
         // The true plant is the delayed model of the plant with d held, d stepping to 0.2 at k0.
         // Told the step at once (reset to the true state), the filter predicts each late reading
         // exactly: those taken before the step hold the old d, the first taken after it what the
@@ -1137,7 +1136,7 @@ TEST_SUITE("Design on the delayed model") {
         const auto truth = discretize(held_disturbance(kForce, kBias), kTs, late).value(); // [x; d; z(k−1); z(k−2)]
         for (const bool told : {true, false}) {
             CAPTURE(told);
-            OFLQG         law{of};
+            LQG           law{of};
             ColVec<5>     s{};
             const ColVec  r{0.3};
             constexpr int k0 = 1500;

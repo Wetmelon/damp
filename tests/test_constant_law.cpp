@@ -20,7 +20,6 @@
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/lqr.hpp"
 #include "damp/controllers/mpc.hpp"
-#include "damp/controllers/oflqg.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/disturbance.hpp"
 #include "damp/design/model_inverse.hpp"
@@ -70,8 +69,8 @@ inline constexpr auto kLqgDelayed = design::state_feedback(kDelayed, design::LQR
 inline constexpr auto kLqgTrack = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::TrackedOutputs{{0}});
 inline constexpr auto kLqgi = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
 inline constexpr auto kLqgiDelayed = design::state_feedback(kDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::IntegralAction{.Q = 1e2});
-inline constexpr auto kOflqg = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
-inline constexpr auto kOflqgDelayed = design::state_feedback(kDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kLqgDist = design::state_feedback(kPlant, design::LQRCost{.Q = kQ2, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+inline constexpr auto kLqgDistDelayed = design::state_feedback(kDelayed, design::LQRCost{.Q = kQ3, .R = 1e-2}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
 
 /// The same design on the runtime with dense members.
 template<const auto& Res, typename T>
@@ -261,13 +260,13 @@ TEST_SUITE("Law of a constexpr design") {
     TEST_CASE("Law's matrices take no room in the object, ::Tunable's only the nonzeros; the same laws run as the design's runtimes") {
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Dense) / 2);
         static_assert(sizeof(Law<kLqr, float>) < sizeof(Law<kLqr, float>::Dense));
-        static_assert(sizeof(Law<kOflqgDelayed, float>) < sizeof(Law<kOflqgDelayed, float>::Dense) / 2);
+        static_assert(sizeof(Law<kLqgDistDelayed, float>) < sizeof(Law<kLqgDistDelayed, float>::Dense) / 2);
         static_assert(std::is_empty_v<detail::ConstantObserver<kLqg, float, 2>::Model>);
 
         // ::Tunable holds the nonzeros: the delay state's zeros of A, B, C, M and K cost no room.
         static_assert(sizeof(Law<kLqgDelayed, float>) < sizeof(Law<kLqgDelayed, float>::Tunable));
         static_assert(sizeof(Law<kLqgDelayed, float>::Tunable) < sizeof(Law<kLqgDelayed, float>::Dense));
-        static_assert(sizeof(Law<kOflqgDelayed, float>::Tunable) < sizeof(Law<kOflqgDelayed, float>::Dense));
+        static_assert(sizeof(Law<kLqgDistDelayed, float>::Tunable) < sizeof(Law<kLqgDistDelayed, float>::Dense));
         static_assert(sizeof(Law<kLqr, float>::Tunable) <= sizeof(Law<kLqr, float>::Dense));
 
         // The delay state's row of A, and of M, is no code at all.
@@ -301,12 +300,12 @@ TEST_SUITE("Law of a constexpr design") {
     }
 
     TEST_CASE("constinit, and in float by default construction") {
-        static constinit Law<kLqgDelayed, float>::Tunable   lqg;
-        static constinit Law<kLqr, float>::Tunable          lqr;
-        static constinit Law<kOflqgDelayed, float>::Tunable oflqg;
+        static constinit Law<kLqgDelayed, float>::Tunable     lqg;
+        static constinit Law<kLqr, float>::Tunable            lqr;
+        static constinit Law<kLqgDistDelayed, float>::Tunable lqg_dist;
         CHECK(damp::isfinite(lqg.step(ColVec{0.5F})[0]));
         CHECK(damp::isfinite(lqr.step(ColVec{0.5F, 0.0F})[0]));
-        CHECK(damp::isfinite(oflqg.step(ColVec{0.5F}, ColVec{0.1F})[0]));
+        CHECK(damp::isfinite(lqg_dist.step(ColVec{0.5F}, ColVec{0.1F})[0]));
     }
 
     TEST_CASE("what a law exposes reads the design's numbers") {
@@ -366,20 +365,20 @@ TEST_SUITE("Law of a constexpr design") {
         check_three<kLqgiDelayed, double>(isr);
     }
 
-    TEST_CASE("OFLQG: the same commands and disturbance estimate, the anchor moving and a reference point") {
+    TEST_CASE("LQG with a disturbance model: the same commands and disturbance estimate, the anchor moving and a reference point") {
         const auto isr = [](auto& law, int k) {
             using L = std::remove_cvref_t<decltype(law)>;
             return isr_tick<double>(law, k, ColVec<1, double>{reading(k)}, [&](L& l) { return l.control(ColVec<1, double>{second(k)}); });
         };
-        check_three<kOflqg, double>(isr);
-        check_three<kOflqgDelayed, double>(isr);
+        check_three<kLqgDist, double>(isr);
+        check_three<kLqgDistDelayed, double>(isr);
         const auto point = [](auto& law, int k) {
             return law.step(ColVec<1, double>{second(k)}, ColVec<3, double>{0.1 * second(k), 0.0, 0.05}, ColVec{0.05}, ColVec<1, double>{reading(k)})[0];
         };
-        check_three<kOflqgDelayed, double>(point);
+        check_three<kLqgDistDelayed, double>(point);
 
-        auto                                held = ::held<kOflqgDelayed, double>();
-        Law<kOflqgDelayed, double>::Tunable fixed;
+        auto                                  held = ::held<kLqgDistDelayed, double>();
+        Law<kLqgDistDelayed, double>::Tunable fixed;
         for (int k = 0; k < 500; ++k) {
             static_cast<void>(held.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
             static_cast<void>(fixed.step(ColVec{0.2}, ColVec<1, double>{reading(k)}));
@@ -564,8 +563,8 @@ TEST_SUITE("Law of a constexpr design") {
     TEST_CASE("deployed in float: the same commands to float's precision") {
         const auto lqg = [](auto& law, int k) { return law.step(ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
         check_three<kLqgDelayed, float>(lqg);
-        const auto oflqg = [](auto& law, int k) { return law.step(ColVec{0.2F}, ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
-        check_three<kOflqgDelayed, float>(oflqg);
+        const auto lqg_dist = [](auto& law, int k) { return law.step(ColVec{0.2F}, ColVec<1, float>{static_cast<float>(reading(k))})[0]; };
+        check_three<kLqgDistDelayed, float>(lqg_dist);
     }
 }
 
@@ -637,15 +636,15 @@ TEST_SUITE("The other runtimes on a constexpr design") {
         CHECK(worst < 1e-10);
     }
 
-    TEST_CASE("OFMPC: the same commands, its filter on the design's nonzeros (members, or constants on Law) and its QP unchanged") {
-        static constexpr auto kOfmpc = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
-        REQUIRE(kOfmpc.success);
-        static_assert(sizeof(Law<kOfmpc, float>) < sizeof(Law<kOfmpc, float>::Tunable));
-        static_assert(sizeof(Law<kOfmpc, float>::Tunable) < sizeof(Law<kOfmpc, float>::Dense));
-        Law<kOfmpc, double>::Dense   held{kOfmpc};
-        Law<kOfmpc, double>::Tunable fixed;
-        Law<kOfmpc, double>          folded;
-        double                       worst = 0.0;
+    TEST_CASE("MPC with a disturbance model: the same commands, its filter on the design's nonzeros (members, or constants on Law) and its QP unchanged") {
+        static constexpr auto kMpcDist = design::mpc<12, 3>(kDelayed, design::MPCCost{.Rdu = 1.0}, design::KalmanNoise{.Q = kQn, .R = 1e-4}, design::InputDisturbance{.walk = 1e-2});
+        REQUIRE(kMpcDist.success);
+        static_assert(sizeof(Law<kMpcDist, float>) < sizeof(Law<kMpcDist, float>::Tunable));
+        static_assert(sizeof(Law<kMpcDist, float>::Tunable) < sizeof(Law<kMpcDist, float>::Dense));
+        Law<kMpcDist, double>::Dense   held{kMpcDist};
+        Law<kMpcDist, double>::Tunable fixed;
+        Law<kMpcDist, double>          folded;
+        double                         worst = 0.0;
         for (int k = 0; k < 800; ++k) {
             const auto a = held.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];
             const auto b = fixed.step(ColVec<1>{second(k)}, ColVec<1>{reading(k)})[0];

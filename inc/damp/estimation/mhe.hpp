@@ -909,8 +909,8 @@ template<Domain D, size_t NH, size_t NX, size_t NU, size_t NY, typename T, size_
  *   an offset the plant's model does not explain goes to d̂ rather than to x̂. The augment must be
  *   detectable (ND ≤ NY, else it does not compile). The window carries rows on d̂ at every window
  *   state, hard and unbounded from the design, which MHE::set_limits() bounds
- *   (MHELimits::disturbance): the most of a load the estimate takes, as an OFLQG's or an OFMPC's,
- *   and the estimate of x the one that fits the readings with d̂ inside them.
+ *   (MHELimits::disturbance): the most of a load the estimate takes, as an LQG's or an MPC's with
+ *   a disturbance model, and the estimate of x the one that fits the readings with d̂ inside them.
  * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u, its B_d per step on
  *   this form. The window's model's B is [B, B_d], and its noise is unchanged; the runtime takes
  *   step(y, [u; d]). Beside a disturbance model, d̂ estimates only the part of a load that is not
@@ -1104,7 +1104,7 @@ constexpr auto mhe(const P& plant, const Args&... args) {
  * With a disturbance model the window estimates d with x: state() holds both, state_estimate()
  * reads the model's states without d and disturbance_estimate() reads d̂, as on FixedGainObserver.
  * The estimate is absolute, as KalmanFilter's on [x; d]: there is no target anchor, which a law
- * holds (an OFLQG's or OFMPC's FixedGainObserver).
+ * holds (the FixedGainObserver of an LQG or MPC with a disturbance model).
  *
  * The arrival step, the Kalman step on the sample leaving the window, refuses a departing input
  * that is not finite (the arrival holds) and a reading that is not finite (the prediction stands),

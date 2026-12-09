@@ -4,18 +4,18 @@
 // (See accompanying file LICENSE or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /**
- * @file heater_ofmpc_sketch.cpp
- * @brief Heater with dead time — offset-free MPC, flashable sketch (Design Is Deploy)
+ * @file heater_mpc_sketch.cpp
+ * @brief Heater with dead time — MPC with a disturbance model, flashable sketch (Design Is Deploy)
  *
- * Target: copy this file + heater_ofmpc_controller.hpp; replace the thermistor read and the
- * heater PWM write. Closed-loop SIL: heater_ofmpc_sil.cpp (same law, same tick).
+ * Target: copy this file + heater_mpc_controller.hpp; replace the thermistor read and the
+ * heater PWM write. Closed-loop SIL: heater_mpc_sil.cpp (same law, same tick).
  */
 
 #include "damp/control.hpp"
-#include "heater_ofmpc_controller.hpp"
+#include "heater_mpc_controller.hpp"
 
 using namespace damp;
-using namespace damp::examples_heater_ofmpc;
+using namespace damp::examples_heater_mpc;
 
 #if defined(ARDUINO)
 #include <Arduino.h>
@@ -25,7 +25,7 @@ using namespace damp::examples_heater_ofmpc;
 
 static constexpr int kHeaterPin = 5;
 
-// The design's offset-free MPC in float: its QP data and limits in members, its filter, delay state
+// The design's MPC in float: its QP data and limits in members, its filter, delay state
 // and target on the design's nonzeros
 static constinit Law<kLaw, float> law;
 static constexpr float            kSetpointC = 210.0f;

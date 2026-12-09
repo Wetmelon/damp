@@ -79,10 +79,10 @@ inline void fence_in_register(S& v) {
  * Under g++ the fence is an empty asm with x̂ as its one `"+m"` operand: g++ stores one value of x̂
  * before it and every read after it reloads that value. It names x̂ alone (no `"memory"` clobber).
  * Where x̂ lives in memory between ticks, as a law's member does, that is no instruction: the
- * OFLQG, Kalman and ESKF reference ticks of checks/codegen at GCC -O2 and -Os are as short as with
+ * LQG, Kalman and ESKF reference ticks of checks/codegen at GCC -O2 and -Os are as short as with
  * no fence, and shorter than with an asm per entry in a register, which g++ keeps in a loop there
  * (a load, a store and a branch per entry, #301). Where an inlined tick holds x̂ in registers it is
- * a store and a reload per entry (the OFLQG tick at GCC -O3: 12 instructions more than the asm per
+ * a store and a reload per entry (the LQG tick at GCC -O3: 12 instructions more than the asm per
  * entry; the Kalman update's, 19 fewer). g++ splits no global, so the fence takes the estimate
  * itself.
  *
@@ -92,7 +92,7 @@ inline void fence_in_register(S& v) {
  * asm hands back, so the copies are one again and a gap opened in a prediction lasts until the next
  * update. The asms are a plain loop, which Clang unrolls at -O2 and -O3, where it costs no
  * instruction on Cortex-M33, M4F and M7, Cortex-R5F (tiarmclang) and C29, and keeps at -Os, the
- * smallest form there (written at constant indices, the fence went out of line: the OFLQG tick 17
+ * smallest form there (written at constant indices, the fence went out of line: the LQG tick 17
  * instructions longer). A global law stays one Clang splits into its fields. Where the target has
  * no such register for the scalar (a double on a single-precision FPU, soft-float, AArch64 or
  * RISC-V, not yet measured) or the estimate is not a vector of them (SplitReal, InsState), Clang's
@@ -120,7 +120,7 @@ inline void fence_in_register(S& v) {
  *
  * | Runtime | x̂ |
  * | ------- | -- |
- * | FixedGainObserver::update (LQG, LQGI, OFLQG, an MPC through a filter) | x̂ |
+ * | FixedGainObserver::update (LQG, LQGI, an MPC through a filter) | x̂ |
  * | KalmanFilter, every update (Law<kRes, T>::Recursive) | x̂ |
  * | ExtendedKalmanFilter::update, UnscentedKalmanFilter::update | x̂ |
  * | ESO::update (ADRCController) | ẑ |

@@ -7,7 +7,7 @@
 
 /**
  * @file steady_state_target.hpp
- * @brief The steady-state target a law tracks through: design::steady_state_target → SteadyStateTargetResult → SteadyStateTarget
+ * @brief The steady-state target a law tracks through: SteadyStateTargetResult, a law's res.target → SteadyStateTarget
  *
  * The target holds the controlled outputs @f$ z = C_z x + D_z u + C_{d,z} \hat d @f$ (rows of
  * the measured outputs) at r under the estimated disturbance:
@@ -20,9 +20,10 @@
  * solved once at design time for unit d and r, so the runtime target is two matrix–vector
  * products (with NZ < NU the minimum-norm solution). More held outputs than inputs does not
  * compile: no steady state holds them all. Shared by the laws that track through a target
- * (OFLQG, OFMPC); a law with a disturbance model re-anchors its estimator (a FixedGainObserver
- * with design::kalman's fixed gain) on it. A MeasuredDisturbance d, read each tick, enters
- * beside d̂ through its own B_d (none on the readings): the right side is then under [d̂; d].
+ * (an LQR, LQG or MPC with TrackedOutputs or a disturbance model); a law with a disturbance model
+ * re-anchors its estimator (a FixedGainObserver with design::kalman's fixed gain) on it. A
+ * MeasuredDisturbance d, read each tick, enters beside d̂ through its own B_d (none on the
+ * readings): the right side is then under [d̂; d].
  *
  * @see "Disturbance Models for Offset-Free Model-Predictive Control" (Pannocchia & Rawlings,
  *      2003), AIChE Journal 49(2)
@@ -50,12 +51,11 @@ namespace design {
  *        steady-state target.
  *
  * `TrackedOutputs{0}` lists them, in that order (the references r follow it). Left out, the law is
- * a regulator and takes no r. A law takes it with or without a filter; design::steady_state_target
- * takes it for the target alone.
+ * a regulator and takes no r. A law takes it with or without a filter.
  *
  * The target is the model's: x* = Nₓ·r, u* = Nᵤ·r. A model error or a constant disturbance
- * leaves an offset; integral action (lqi, lqgi) or a disturbance model (oflqg, an offset-free
- * mpc, whose model's outputs are the held ones) removes it. An MPC's QP still weighs every output,
+ * leaves an offset; integral action (an LQI, an LQGI) or a disturbance model (an LQG or an
+ * MPC, whose model's outputs are the held ones) removes it. An MPC's QP still weighs every output,
  * those it does not list toward C·x*. Beside a disturbance model it does not compile: the model's
  * .outputs are the held ones. Nor does it beside an IntegralAction, whose integrators hold r, nor a
  * list longer than the plant's inputs, or TrackedOutputs{} on a plant with more outputs than
@@ -99,11 +99,10 @@ TrackedOutputs(size_t (&&)[NZ]) -> TrackedOutputs<NZ>;
  * then the measured one's NM, as every law's target is: SteadyStateTarget::equilibrium(r, [d̂; d])
  * gives the (x_t, u_t) the law holds under that d.
  *
- * About an operating point (design::steady_state_target or a law's design on a linearization, or
- * with an OperatingPoint option) the maps are the deviation model's and r is in y's units: @c offset
- * is the point on the target's model less target_r times the held outputs' y_op, so
- * [x_t; u_t] = target_d·d + target_r·r + offset is absolute, and at r = y_op and d = 0 it is the
- * point itself.
+ * About an operating point (a law's design on a linearization, or with an OperatingPoint option)
+ * the maps are the deviation model's and r is in y's units: @c offset is the point on the target's
+ * model less target_r times the held outputs' y_op, so [x_t; u_t] = target_d·d + target_r·r +
+ * offset is absolute, and at r = y_op and d = 0 it is the point itself.
  *
  * @tparam NX States of the filter's model before the disturbance (the plant, then the delay states of an InputDelay and an OutputDelay)
  * @tparam ND Disturbance columns: the disturbance model's states, then a MeasuredDisturbance's inputs (0: the target from r alone)
@@ -191,7 +190,7 @@ consteval size_t held_count() {
 
 /**
  * @brief The compile-time check of the outputs a design's target holds, the same in every design
- *        with one (design::state_feedback, design::mpc, design::steady_state_target): at most NU
+ *        with one (design::state_feedback, design::mpc, steady_state_target): at most NU
  *        outputs held. One TrackedOutputs at most, and none beside a disturbance model or an
  *        IntegralAction, is the design's option set's check (one_of).
  *
@@ -232,14 +231,14 @@ template<typename Spec, typename Held>
 }
 
 /**
- * @brief The options steady_state_target takes: every option of design::state_feedback and
+ * @brief The kinds of option steady_state_target takes: every option of design::state_feedback and
  *        design::mpc, in their groups, so a law's pack fits its target. The model features (a
  *        disturbance model, TrackedOutputs, MeasuredDisturbance, the delays) make the target, and
  *        so does an IntegralAction's list of outputs, the ones an LQI's target holds at 0 under a
  *        measured d; the rest (a filter spec, the limits, DemandLimit, Handover, InnovationRecord,
  *        an MPC's terminal option and QP budget) leave it as it is and are ignored.
  */
-using steady_state_target_options = option_set<
+using steady_state_target_kinds = option_set<
     kind::InputDelay,
     kind::OutputDelay,
     one_of<kind::IntegralAction, kind::TrackedOutputs, kind::Disturbance>,
@@ -420,7 +419,7 @@ template<size_t NY, typename T, typename Spec>
 /**
  * @brief The target @p res about the operating point @p point: the same maps, carrying the offset
  *        that makes it absolute (target_offset), r in y's units through @p map, the outputs it holds.
- *        design::steady_state_target's and design::state_feedback's, on the target's model with
+ *        steady_state_target's and design::state_feedback's, on the target's model with
  *        @p NID input delay states per input.
  */
 template<size_t NID, size_t NXE, size_t NU, size_t ND, size_t NZ, typename T, size_t NX, size_t NY>
@@ -463,7 +462,7 @@ using held_target_t = SteadyStateTargetResult<NX + delay_states<Delay, NU, NY>, 
  *        under d that holds at 0 the outputs @p held selects, an LQI's integrated outputs Ci (NS >
  *        0), else every output (held_at_zero), or none without a measured d, the target x = 0,
  *        u = 0, with no map at all. design::mpc's, design::state_feedback's and
- *        design::steady_state_target's.
+ *        steady_state_target's.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Aim, typename Delay, size_t NM, size_t NS = 0>
 [[nodiscard]] constexpr held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T> held_target(
@@ -529,10 +528,10 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Delay, typename... Opts>
 [[nodiscard]] constexpr auto target_with(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Delay& delay, const Opts&... opts) {
-    steady_state_target_options::check<Opts...>();
+    steady_state_target_kinds::check<Opts...>();
     constexpr size_t NL = listed_by<kind::IntegralAction, Opts...>; // an LQI's integrated outputs, listed (0: every output)
     check_held_outputs<NU, NY, NL, Opts...>();
-    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_options::apart<Opts...>;
+    constexpr bool   kModelFits = check_delays<D, Opts...>() && check_disturbance<NX, NU, NY, T, NW, NV, false, Opts...>() && steady_state_target_kinds::apart<Opts...>;
     const auto       spec = target_spec_of(option<kind::Disturbance>(NoDisturbance{}, opts...), option<kind::TrackedOutputs>(NoDisturbance{}, opts...));
     const auto       measured = measured_of<NX, T>(opts...);
     constexpr size_t NM = option_t<kind::MeasuredDisturbance, MeasuredDisturbance<NX, 0, T>, Opts...>::inputs;
@@ -585,18 +584,17 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
     }
 }
 
-} // namespace detail
-
 /**
- * @brief The steady-state target of a law on a discrete plant: the maps from the disturbance and
- *        the reference to the steady state and input [x_t; u_t].
+ * @brief The steady-state target of a law on a discrete plant, on its own: the maps from the
+ *        disturbance and the reference to the steady state and input [x_t; u_t].
  *
  * The steady state (x_t, u_t) at which the outputs a law holds equal r under the estimated and the
  * measured disturbance, as two linear maps of d and r, solved once at design time so the runtime
- * target is two matrix–vector products. It is the target of the laws that track through one
- * (design::state_feedback, design::mpc), and it takes every option they take, so a law's option
- * pack fits its target unchanged and gives the target that law holds. It runs as
- * SteadyStateTarget, `SteadyStateTarget target{res}`.
+ * target is two matrix–vector products. A law's design holds it as its result's `target`
+ * (design::state_feedback, design::mpc: held_target, target_at_point), and this call solves it
+ * alone, so the tests compare a design's target with its parts. It takes every option those
+ * designs take, so a law's option pack fits it unchanged and gives the target that law holds. It
+ * runs as SteadyStateTarget, `SteadyStateTarget target{res}`, as a law's `res.target` does.
  *
  * This form takes a discrete plant. It solves, for unit d and r,
  * @f[
@@ -625,18 +623,14 @@ template<typename... Opts, PlantModel P, size_t NXE, size_t NU, size_t ND, size_
  * IntegralAction beside either, two filter specs, more held outputs than inputs, or a delay on this form does not
  * compile, as in design::state_feedback and design::mpc.
  *
- * @code
- * constexpr auto tgt = design::steady_state_target(kPlantD, design::InputDisturbance{});
- * @endcode
- *
  * @param sys The discrete plant (Ts > 0): a StateSpace, or a linearization that carries its operating point.
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least; the rest are accepted and ignored.
- * @return The target's maps and status, a @ref SteadyStateTargetResult.
+ * @return The target's maps and status, a SteadyStateTargetResult.
  *
  * @par Options
  * - `TrackedOutputs`: the outputs the target holds at r, in that order, every measured output when
- *   it lists none: C_z and D_z are their rows. design::steady_state_target takes it for the target
- *   alone. Beside a disturbance model it does not compile: the model's .outputs are the held ones.
+ *   it lists none: C_z and D_z are their rows. Beside a disturbance model it does not compile:
+ *   the model's .outputs are the held ones.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the target
  *   holds the outputs the model's .outputs lists, every one when it lists none, under the
  *   disturbance d̂; B_d and C_d are its channels. The model needs no filter here; a law needs one
@@ -694,16 +688,10 @@ template<PlantModel P, typename... Opts>
  * The target of steady_state_target(sys, opts…) on the plant sampled at Ts (ZOH), with the same
  * options and the delays this form takes. It is refused as the discrete form is, and as below.
  *
- * @code
- * constexpr double kTs = 0.01;
- * constexpr double kTheta = 0.015; // the input arrives 15 ms late: two delay states at kTs
- * constexpr auto tgt_delayed = design::steady_state_target(plant, kTs, design::TrackedOutputs{}, InputDelay<2>{kTheta});
- * @endcode
- *
  * @param sys The continuous plant (sys.Ts = 0): a StateSpace, or a linearization that carries its operating point.
  * @param Ts The law's sample period, finite and positive [s].
  * @param opts A law's options, in any order, at most one of each kind: a disturbance model, a TrackedOutputs or a MeasuredDisturbance at least, an IntegralAction, an InputDelay, an OutputDelay; the rest are accepted and ignored.
- * @return The target's maps and status on the sampled model, a @ref SteadyStateTargetResult.
+ * @return The target's maps and status on the sampled model, a SteadyStateTargetResult.
  *
  * @par Options
  * - `InputDelay`: on the sampled form only, the model is the plant whose input arrives θ late,
@@ -727,6 +715,8 @@ template<PlantModel P, typename... Opts>
     return detail::target_about<Opts...>(sys, detail::target_with<detail::Domain::sampled>(detail::plant_of(sys), Ts, detail::delays_of(opts...), opts...), opts...);
 }
 
+} // namespace detail
+
 } // namespace design
 
 /** @brief A state and the input at it: a steady state (SteadyStateTarget), or a point of a reference trajectory (OutputInverse). */
@@ -740,11 +730,12 @@ struct TargetPoint {
  * @brief The steady-state target at run time: (x_t, u_t) from the reference and the estimated
  *        disturbance, two matrix–vector products, and the re-anchoring of a FixedGainObserver on it.
  *
- * Shared by the laws that track through a target (OFLQG, MPC, OFMPC): equilibrium() for a law
- * on the absolute state, anchor() for one on the estimator's deviation (ND > 0).
+ * Shared by the laws that track through a target (an LQR, LQG or MPC with TrackedOutputs or a
+ * disturbance model): equilibrium() for a law on the absolute state, anchor() for one on the
+ * estimator's deviation (ND > 0).
  *
- * About an operating point (OP: design::steady_state_target, or a law's design, on a linearization
- * or with an OperatingPoint option) the target is absolute: r is in y's units and equilibrium()
+ * About an operating point (OP: a law's design on a linearization or with an OperatingPoint
+ * option) the target is absolute: r is in y's units and equilibrium()
  * returns the state and input themselves, the offset added (SteadyStateTargetResult::offset), so
  * anchor() hands an estimator about the same point an absolute anchor, as its other readings are.
  *
@@ -766,7 +757,7 @@ struct SteadyStateTarget {
     constexpr SteadyStateTarget() = default;
 
     /**
-     * @brief From design::steady_state_target (any scalar), into the maps' stores: dense members,
+     * @brief From a design's target, a law's res.target (any scalar), into the maps' stores: dense members,
      *        or the nonzeros of a `constexpr` design's (a constant store is the type's and takes
      *        none). A failed design does not compile when constant-evaluated.
      */
@@ -819,7 +810,7 @@ struct SteadyStateTarget {
         const ColVec<NX, T>& x_ref = ColVec<NX, T>{},
         const ColVec<NU, T>& u_ref = ColVec<NU, T>{}
     ) const {
-        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (design::steady_state_target and design::kalman or design::observer), or to neither.");
+        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
         const auto p = equilibrium(r, estimator.disturbance_estimate());
         estimator.anchor(ColVec<NX, T>(p.x + x_ref), ColVec<NU, T>(p.u + u_ref), x_ref, u_ref);
     }
@@ -833,7 +824,7 @@ struct SteadyStateTarget {
     template<typename Estimator, size_t NM>
         requires(NM > 0 && NM < ND)
     constexpr void anchor(Estimator& estimator, const ColVec<NZ, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NM, T>& d) const {
-        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (design::steady_state_target and design::kalman or design::observer), or to neither.");
+        static_assert(same_point<Estimator>(), "The target and the estimator are about the same operating point: give it to both designs (the law's design, whose res.target this is, and design::kalman or design::observer), or to neither.");
         const auto               d_hat = estimator.disturbance_estimate();
         const auto               p = equilibrium(r, detail::stacked(d_hat, d));
         const ColVec<NU + NM, T> u_a = detail::stacked(ColVec<NU, T>(p.u + u_ref), d);

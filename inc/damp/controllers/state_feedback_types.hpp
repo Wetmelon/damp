@@ -14,8 +14,8 @@
  *        design/input_limits.hpp)
  *
  * The design is design::state_feedback (state_feedback.hpp); the runtime is StateFeedback
- * (state_feedback_runtime.hpp), which LQR, LQI, LQG, LQGI and OFLQG (lqr.hpp, lqi.hpp, lqg.hpp,
- * lqgi.hpp, oflqg.hpp) alias, over detail/state_feedback_core.hpp.
+ * (state_feedback_runtime.hpp), which LQR, LQI, LQG and LQGI (lqr.hpp, lqi.hpp, lqg.hpp,
+ * lqgi.hpp) alias, over detail/state_feedback_core.hpp.
  */
 
 #include "damp/backend.hpp"
@@ -417,8 +417,9 @@ struct IntegralAction<TQ, T, 0> {
  *
  * While another source drives the plant (an operator, another law), the caller calls the law's
  * track(u, …) in place of step(…), u the input applied. An LQI or LQGI preloads its integrators so
- * that its first command is u, and an OFLQG at a steady state has learned the load into d̂; an LQR
- * or LQG has nothing to preload, and an OFLQG not at a steady state has a transient. With this
+ * that its first command is u, and an LQG with a disturbance model at a steady state has learned the load
+ * into d̂; an LQR or LQG has nothing to preload, and one with a disturbance model not at a steady
+ * state has a transient. With this
  * option the first step after a track stores the mismatch e = u − u_law and adds it to the command,
  * e decaying by exp(−Ts/fade_time) each tick. The sum is clamped into the input limits, and the
  * integrators take e as a feedforward, not as saturation. An LQI or LQGI takes it too, for what the
@@ -456,7 +457,7 @@ struct IntegralDesign {
  * @brief A state-feedback design: the gain, and the parts the law's options add
  *
  * Its template arguments are the runtime's: StateFeedback deduces them from it, and so does the name of
- * its kind, LQR, LQI, LQG, LQGI or OFLQG, which refuses another kind's. The
+ * its kind, LQR, LQI, LQG or LQGI, which refuses another kind's. The
  * gain is on the law's state [x; xi]: the plant, then the integrators (NI > 0).
  *
  * With an operating point (a linearization as the plant, or an OperatingPoint option) the gain,
@@ -515,9 +516,9 @@ struct [[nodiscard]] StateFeedbackResult {
     bool                                        success{false};                      ///< True when status is DesignStatus::ok
     DesignStatus                                status{DesignStatus::not_converged}; ///< DesignStatus::ok, or the first failure: the gain's, the limits', the filter's, the target's
     T                                           Ts{0};                               ///< The law's sample time [s]: 0 continuous (e in the s-plane), > 0 discrete
-    [[no_unique_address]] Observer              observer{};                          ///< The filter, design::observer's result, with a KalmanNoise, ObserverPoles or an ObserverGain among the options (LQG, LQGI, OFLQG)
+    [[no_unique_address]] Observer              observer{};                          ///< The filter, design::observer's result, with a KalmanNoise, ObserverPoles or an ObserverGain among the options (LQG, LQGI)
     [[no_unique_address]] Integral              integral{};                          ///< The integral action: the integrated outputs Ci, Ci·C, Ci·D and the step (NI > 0)
-    [[no_unique_address]] Target                target{};                            ///< The steady-state target, design::steady_state_target's result (NZ > 0, or NM > 0: under the measured disturbance); absolute about an operating point
+    [[no_unique_address]] Target                target{};                            ///< The steady-state target, the maps of r and d to [x_t; u_t] (NZ > 0, or NM > 0: under the measured disturbance); absolute about an operating point
     StateFeedbackLimits<NX, NU, T, NI, ND, NDU> limits{};                            ///< The limits the law starts with, its limits(): input, input_rate, integral, demand, disturbance (default unbounded, the demand limit off)
     [[no_unique_address]] TrackingTime          tracking_time{};                     ///< The integrators' back-calculation tracking time [s], IntegralAction::tracking_time (NI > 0; default 0)
     [[no_unique_address]] FadeTime              fade_time{};                         ///< The handover's fade time [s], Handover::fade_time (with a Handover among the options)
@@ -598,7 +599,7 @@ struct [[nodiscard]] StateFeedbackResult {
      * | measured state | none | x | u = −Kx |
      * | measured state, integrators | ξ | [r; x] | u |
      * | filter | x̂(k−1\|k−1) | y | u |
-     * | filter, disturbance model (OFLQG) | [x̂; d̂](k−1\|k−1) | y | u |
+     * | filter, disturbance model | [x̂; d̂](k−1\|k−1) | y | u |
      * | filter, integrators | [x̂(k\|k−1); ξ; u_prev] | [r; y] | u |
      *
      * With input delay states, x is the law's model [x; v(k−1); …], the state of the delayed plant the
