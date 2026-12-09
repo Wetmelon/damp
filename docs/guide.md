@@ -10,6 +10,68 @@ The plant is the process under control (motor, heater, pendulum). Damp holds a
 model of it: command $`u`$ in, measurement $`y`$ (and often state $`x`$) out —
 `StateSpace`, a transfer function, or `Dynamics`.
 
+## Add the library
+
+Headers only: point the compiler at `inc/` and include `damp/control.hpp`. Nothing to link for the core.
+
+```bash
+g++ -std=c++20 -I path/to/inc your_firmware.cpp
+```
+
+```cpp
+#include "damp/control.hpp"      // MCU path
+// #include "damp/workbench.hpp" // host only (Bode, ODE, simulate, matlab::)
+```
+
+`damp/control.hpp` is the embeddable core, heap-free; `damp/workbench.hpp` adds host analysis and simulation and stays out of firmware. Motor FOC (`damp/motor/`) and poses (`damp/kinematics/`) are outside `control.hpp`: include them by name.
+
+**CMake,** FetchContent or `find_package`, the same target:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(damp
+    GIT_REPOSITORY https://github.com/Wetmelon/damp.git
+    GIT_TAG v0.4.1     # 0.x: pin a commit or tag; the API can move
+    GIT_SUBMODULES ""  # libs/ is only for this repo's own tests and examples
+)
+FetchContent_MakeAvailable(damp)
+target_link_libraries(your_fw PRIVATE wetmelon::damp)
+```
+
+**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@^0.4.1` puts `inc/` on the include path. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 11, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.120301.0` (GCC 12.3).
+
+**Compilers:** GCC 11.3+ (tested with 14) and Clang 19+. MSVC is not supported. On Windows, Clang needs `--target=x86_64-w64-mingw32` and a MinGW GCC installed for its libstdc++. [Known issues](known_issues.md) lists the compiler bugs that change results, among them GCC 15's `pow(0, y)` under `-ffast-math`.
+
+**Flags:** `-O3 -ffast-math -fno-associative-math` keeps everything `-ffast-math` gives a Damp tick. The PID, PI and LQG ticks compile to the same instruction count with or without the last flag on Cortex-M4F and M7, with g++ and Clang. What helps is `-ffinite-math-only` and `-fno-signed-zeros`, which let a clamp become `vminnm`/`vmaxnm`, and contraction into fused multiply-adds. Reciprocal math stays on, so a division by a constant still becomes a multiply. Reassociation lets g++ carry two copies of a value through an inlined loop, each summed in its own order. Damp fences its filters' estimates against that ([#183](https://github.com/Wetmelon/damp/issues/183)), but nothing fences your own loops.
+
+### ETL instead of the standard library
+
+Damp includes ETL as `<etl/...>`, so ETL can live anywhere. Put ETL's `include/` folder on the include path, and add a `damp_profile.hpp` to a folder on the include path too:
+
+```cpp
+#pragma once
+#define DAMP_BACKEND_ETL
+#define DAMP_MATH_BACKEND_FREESTANDING // constexpr series math at run time; no libm
+```
+
+```bash
+g++ -std=c++20 -I. -Ipath/to/damp/inc -isystem path/to/etl/include main.cpp
+```
+
+With CMake, `add_subdirectory` both trees and `target_link_libraries(your_fw PRIVATE wetmelon::damp etl::etl)`.
+
+If the toolchain has no C++ standard headers, add an `etl_profile.h` to the same folder:
+
+```cpp
+#pragma once
+#define ETL_NO_STL
+#define ETL_NO_CPP_NAN_SUPPORT // quiet_NaN() from the NAN macro, never libm's nanf()
+```
+
+ETL reads this file itself, so these apply even if a file includes `<etl/...>` before Damp. In `damp_profile.hpp` they can arrive too late, and ETL then silently uses the standard library. On Clang 19 and 20, include Damp before ETL: with no C++ headers, `etl/tuple.h` needs two declarations that Damp provides.
+
+Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must agree on the backend, and Damp warns when it sees a backend macro but no profile. Without a C++ header on the toolchain, `DAMP_MATH_BACKEND_DAMP` and the default math backend are out, because they need `<cmath>`: use `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER`. The host-only `damp/workbench.hpp` still needs the standard library. [Known limitations](known_limitations.md) has what is tested.
+
 ## Canonical path
 
 [`examples/control/lqi/`](../examples/control/lqi/) is the one to copy first:
@@ -491,7 +553,7 @@ void control_isr() {
 
 Limits go the same way, a second limits struct applied with `set_limits`, and so does a redesign of the same shape, applied with `set_gains(res)` on the laws that take one (the LQ laws, the observers, the ESO, the model inverses). A change of structure that `set_gains` refuses goes through a second `Law<kRes, T>::Dense`, filled the same way and assigned by the ISR to the `::Dense` law it ticks; the assignment replaces the law's memory too.
 
-## Bumpless handover
+## Bumpless transfer
 
 While another source drives the plant (an operator, another law), call the law's `track(u, …)` in place of `step(…)`: each `step` overload has a twin with step's arguments and the applied input first. It predicts and updates as `step` does, then sets the law's memory so that its command at this state, with these arguments, would be u. There is no mode flag: the law tracks for as long as `track` is called, and the first `step` after it starts from u.
 
@@ -518,75 +580,13 @@ A u outside the input limits is one the law cannot emit: an LQ law hands over fr
 
 ## Tick
 
-`step(r, m)` is predict, then update(m), then control. Low-latency ISR: update → control → write → `back_calculate` → predict. After a clamp, pass the applied input to `back_calculate(u_sat, u_ff)`. While another source drives the plant, `track(u, r, m)` takes the place of `step(r, m)` ([Bumpless handover](#bumpless-handover)).
+`step(r, m)` is predict, then update(m), then control. Low-latency ISR: update → control → write → `back_calculate` → predict. After a clamp, pass the applied input to `back_calculate(u_sat, u_ff)`. While another source drives the plant, `track(u, r, m)` takes the place of `step(r, m)` ([Bumpless transfer](#bumpless-transfer)).
 
 Readings, references and reported inputs are the application's to check, with `damp::isfinite` (on the bits, so it holds under `-ffast-math`): what to do when a sensor fails, stop, hold or switch to a backup, is the application's call. A NaN or ±Inf that reaches a law stays in its memory until that is reset: `reset()` clears the integrators, a filter restarts with `estimator.reset(x0)`, and `law = decltype(law){}` starts the whole law over.
 
 Check the readings, not the command. Under `-ffast-math` a clamp turns a NaN command into one of its limits, so a test on u right before the PWM write never fires while the law's memory holds the NaN. A filter's update skips a reading that is not finite by itself: the estimate keeps its prediction for that tick, and `last_status()` says `refused`.
 
-## Add the library
-
-Headers only: point the compiler at `inc/` and include `damp/control.hpp`. Nothing to link for the core.
-
-```bash
-g++ -std=c++20 -I path/to/inc your_firmware.cpp
-```
-
-```cpp
-#include "damp/control.hpp"      // MCU path
-// #include "damp/workbench.hpp" // host only (Bode, ODE, simulate, matlab::)
-```
-
-`damp/control.hpp` is the embeddable core, heap-free; `damp/workbench.hpp` adds host analysis and simulation and stays out of firmware. Motor FOC (`damp/motor/`) and poses (`damp/kinematics/`) are outside `control.hpp`: include them by name.
-
-**CMake,** FetchContent or `find_package`, the same target:
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(damp
-    GIT_REPOSITORY https://github.com/Wetmelon/damp.git
-    GIT_TAG v0.4.1     # 0.x: pin a commit or tag; the API can move
-    GIT_SUBMODULES ""  # libs/ is only for this repo's own tests and examples
-)
-FetchContent_MakeAvailable(damp)
-target_link_libraries(your_fw PRIVATE wetmelon::damp)
-```
-
-**PlatformIO,** from the registry: `lib_deps = wetmelon/damp@^0.4.1` puts `inc/` on the include path. The package holds the headers, the docs and the license, no submodules. C++20 has to be on for C++ only, since `-std=gnu++20` in `build_flags` also reaches every C file of the framework: append it to `CXXFLAGS` from a `pre:` script, as [targets/pio_cxx_flags.py](../targets/pio_cxx_flags.py) does, and `build_unflags` the platform's older `-std`. On a platform whose toolchain predates GCC 11, swap one in with `platform_packages`, for ARM `toolchain-gccarmnoneeabi@~1.120301.0` (GCC 12.3).
-
-**Compilers:** GCC 11.3+ (tested with 14) and Clang 19+. MSVC is not supported. On Windows, Clang needs `--target=x86_64-w64-mingw32` and a MinGW GCC installed for its libstdc++. [Known issues](known_issues.md) lists the compiler bugs that change results, among them GCC 15's `pow(0, y)` under `-ffast-math`.
-
-**Flags:** `-O3 -ffast-math -fno-associative-math` keeps everything `-ffast-math` gives a Damp tick. The PID, PI and LQG ticks compile to the same instruction count with or without the last flag on Cortex-M4F and M7, with g++ and Clang. What helps is `-ffinite-math-only` and `-fno-signed-zeros`, which let a clamp become `vminnm`/`vmaxnm`, and contraction into fused multiply-adds. Reciprocal math stays on, so a division by a constant still becomes a multiply. Reassociation lets g++ carry two copies of a value through an inlined loop, each summed in its own order. Damp fences its filters' estimates against that ([#183](https://github.com/Wetmelon/damp/issues/183)), but nothing fences your own loops.
-
-### ETL instead of the standard library
-
-Damp includes ETL as `<etl/...>`, so ETL can live anywhere. Put ETL's `include/` folder on the include path, and add a `damp_profile.hpp` to a folder on the include path too:
-
-```cpp
-#pragma once
-#define DAMP_BACKEND_ETL
-#define DAMP_MATH_BACKEND_FREESTANDING // constexpr series math at run time; no libm
-```
-
-```bash
-g++ -std=c++20 -I. -Ipath/to/damp/inc -isystem path/to/etl/include main.cpp
-```
-
-With CMake, `add_subdirectory` both trees and `target_link_libraries(your_fw PRIVATE wetmelon::damp etl::etl)`.
-
-If the toolchain has no C++ standard headers, add an `etl_profile.h` to the same folder:
-
-```cpp
-#pragma once
-#define ETL_NO_STL
-#define ETL_NO_CPP_NAN_SUPPORT // quiet_NaN() from the NAN macro, never libm's nanf()
-```
-
-ETL reads this file itself, so these apply even if a file includes `<etl/...>` before Damp. In `damp_profile.hpp` they can arrive too late, and ETL then silently uses the standard library. On Clang 19 and 20, include Damp before ETL: with no C++ headers, `etl/tuple.h` needs two declarations that Damp provides.
-
-Use the profile rather than `-DDAMP_BACKEND_ETL`: every file in the program must agree on the backend, and Damp warns when it sees a backend macro but no profile. Without a C++ header on the toolchain, `DAMP_MATH_BACKEND_DAMP` and the default math backend are out, because they need `<cmath>`: use `DAMP_MATH_BACKEND_FREESTANDING` or your own `DAMP_MATH_BACKEND_HEADER`. The host-only `damp/workbench.hpp` still needs the standard library. [Known limitations](known_limitations.md) has what is tested.
-
-### Habits that pay off
+## Habits that pay off
 
 | Habit | What it does |
 | ----- | ------------ |

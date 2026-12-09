@@ -208,19 +208,21 @@ A runtime about a point works in deviations inside, and the user sees none of th
 
 ### Reference pages
 
-`make site` (`tools/gen_site.py`) writes a page per design and per option from the headers, through MrDocs. It reads these, so every design and option follows them:
+`make site` (`tools/gen_site.py`) writes a page per design, per option and per spec from the headers, through MrDocs. It reads these, so every design, option and spec follows them:
 
 - **A design's overloads:**
-  - `@brief`: one sentence on what that form designs, shown under Syntax.
+  - `@brief`: one sentence on what that form designs, shown beside the form's call under Description.
   - The body: what that form does. The first overload in the header opens with one paragraph on the design as a whole, the page's lede.
-  - `@param` for each positional argument (the plant, `Ts`, the weights or rule) and one for `opts`: Required inputs.
-  - The two forms `fn(sys, …)` and `fn(plant, Ts, …)` show as one, `fn(sys, [Ts,] …)`: an argument both take has one `@param` text, the same on both overloads, that says what `Ts` changes ("discrete, or continuous with `Ts`"; `make site` warns where they differ). The form with `Ts` says only what `Ts` changes, under "With Ts", and a delay, which only it takes, needs no note on the other.
+  - `@param` for each positional argument (the plant, `Ts`, the spec) and one for `opts`: Input arguments, a row each with the argument's type. The type of a spec slot shows as the spec types it takes, each linked to its page. The `opts` text's "in any order, at most one of each kind" is the rule the Options section states, and the row links there.
+  - The two forms `fn(sys, …)` and `fn(plant, Ts, …)` show as one, `fn(sys, [Ts,] …)`. Each overload's `@param` says what that overload takes, so an editor's hover is exact: the form without `Ts` a discrete plant (or a continuous one where it designs the gain alone), the form with `Ts` a continuous one. Where the two texts differ, the row shows both, labelled Without `Ts` and With `Ts`. The form with `Ts` says only what `Ts` changes, under "With Ts"; a delay, which only it takes, needs no note saying so: the page says it under the delay.
   - `@tparam` for each template argument the caller spells, shown under Input arguments.
   - `@return`, naming the result with `@ref`: Output arguments, with the result's fields.
-  - `@par Options`, then a list with one item per option this design reads its own way, each starting with the option's name in code (`` `IntegralAction`: … ``). Only what differs on this design goes there; what an option means everywhere goes on the option. The note shows under that option on the design's page and on the option's page.
+  - `@par Options`, then a list with one item per option this design reads its own way, each starting with the option's name in code (`` `IntegralAction`: … ``). Only what differs on this design goes there; what an option means everywhere goes on the option. The note shows under that option on the design's page and on the option's page, its first word capitalized.
   - `@par Errors`, then a list with one item per status, each starting with it in code (`` `bad_weights`: … ``).
   - `@par Algorithm`, and `@see` for the papers.
-- **An option type:** a one-sentence `@brief`, its summary line on every design page; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment.
+  - What a spec type means (its fields, their units, its time domain) goes on the spec type; the design says only what differs on it.
+- **An option type:** a one-sentence `@brief`, its summary line on every design page; a body with what it means on every design that takes it, written once; and a `///<` on each field for the user: its meaning, units and default. A note for maintainers is a `//` comment. Its page shows the body, the type as a call spells it with its fields, and every design that takes it, each with its note.
+- **A spec type** (a cost, poles, a gain, a rule, a design's `*Spec` or `*Gains`, the models a PID rule tunes on): as an option type, and its page lists the designs that take it, by the argument it fills. `make site` finds them in the `<design>_spec` lists, `SLOT_TYPES` and the designs' parameter types, and stops on one `CATEGORIES` does not place.
 - MrDocs does not parse Markdown headings or tables in a comment: they come out as plain text. Use `@par` and lists.
 - MrDocs reads a comment as Markdown, so:
   - an underscore after a non-ASCII letter starts emphasis (`ω_bw … ω_bw`): use `@f$\omega_{bw}@f$` or a plain name;
