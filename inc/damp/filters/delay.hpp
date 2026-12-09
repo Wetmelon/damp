@@ -91,10 +91,7 @@ public:
         write_idx_ = 0;
     }
 
-    /**
-     * @brief Get current delay in samples
-     * @return Number of delay samples
-     */
-    constexpr size_t get_delay_samples() const { return delay_samples_; }
+    /** @brief The delay in force, in samples (SmithPredictor::delay_samples() reads its own the same way). */
+    [[nodiscard]] constexpr size_t delay_samples() const { return delay_samples_; }
 };
 } // namespace damp

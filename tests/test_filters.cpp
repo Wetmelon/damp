@@ -531,10 +531,10 @@ TEST_SUITE("Runtime Filters") {
 
     TEST_CASE("Delay<1> reports the delay it actually realizes") {
         Delay<1, double> d;
-        CHECK(d.get_delay_samples() == 0);
+        CHECK(d.delay_samples() == 0);
         CHECK(d(5.0) == doctest::Approx(5.0));
         Delay<3, double> d3;
-        CHECK(d3.get_delay_samples() == 1);
+        CHECK(d3.delay_samples() == 1);
         CHECK(d3(5.0) == doctest::Approx(0.0));
         CHECK(d3(6.0) == doctest::Approx(5.0));
     }
@@ -542,18 +542,18 @@ TEST_SUITE("Runtime Filters") {
     TEST_CASE("Delay takes a time that is a whole number of samples, and refuses one that is not") {
         Delay<10, float> d;
         CHECK(d.init(0.003, 1e-3)); // 0.003/0.001 rounds below 3 in double: read as 3
-        CHECK(d.get_delay_samples() == 3);
+        CHECK(d.delay_samples() == 3);
         CHECK(d.init(0.0, 1e-3));
-        CHECK(d.get_delay_samples() == 0);
+        CHECK(d.delay_samples() == 0);
         CHECK(d.init(4.5e-3f, 0.5e-3f)); // float: 9 samples
-        CHECK(d.get_delay_samples() == 9);
+        CHECK(d.delay_samples() == 9);
 
         CHECK(d.init(0.003, 1e-3));
         CHECK_FALSE(d.init(0.0035, 1e-3)); // half a sample: refused, never rounded
         CHECK_FALSE(d.init(0.010, 1e-3));  // 10 samples: past MaxDelay − 1
         CHECK_FALSE(d.init(-0.001, 1e-3));
         CHECK_FALSE(d.init(0.001, 0.0));
-        CHECK(d.get_delay_samples() == 3); // nothing changed
+        CHECK(d.delay_samples() == 3); // nothing changed
     }
 } // TEST_SUITE
 

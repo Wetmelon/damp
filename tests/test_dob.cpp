@@ -25,27 +25,27 @@ using design::DesignStatus;
 
 // The disturbance observer is a lightweight SISO estimator:
 //   innovation = y_measured − y_predicted
-//   d_hat[k+1] = (1 − leak)·d_hat[k] + gain·innovation
-// with gain = 1 − e^(−ω_b·Ts) and leak = 1 − e^(−Ts/τ), an optional innovation deadband and a box
+//   d_hat[k+1] = (1 − leak)·d_hat[k] + innovation_weight·innovation
+// with innovation_weight = 1 − e^(−ω_b·Ts) and leak = 1 − e^(−Ts/τ), an optional innovation deadband and a box
 // on d̂. These tests cover the design, the recursion's tracking and steady state, the deadband,
 // the box and the runtime's gains and limits.
 //
 // @see Li et al., "Disturbance Observer-Based Control" (CRC Press, 2016).
 
 TEST_SUITE("Disturbance Observer") {
-    TEST_CASE_TEMPLATE("design::dob turns a bandwidth and a leak time into the per-sample gain and leak", T, float, double) {
+    TEST_CASE_TEMPLATE("design::dob turns a bandwidth and a leak time into the per-sample innovation weight and leak", T, float, double) {
         const T    Ts = static_cast<T>(1e-3);
         const auto res = design::dob<T>({.bandwidth = T{50}, .leak_time = T{2}}, Ts);
         REQUIRE(res.success);
-        CHECK(damp::test::within_ulps(res.gain, static_cast<T>(-std::expm1(-50.0 * 1e-3)), T{16}));
+        CHECK(damp::test::within_ulps(res.innovation_weight, static_cast<T>(-std::expm1(-50.0 * 1e-3)), T{16}));
         CHECK(damp::test::within_ulps(res.leak, static_cast<T>(-std::expm1(-1e-3 / 2.0)), T{16}));
-        CHECK(damp::test::within_ulps(res.steady_state_gain, res.gain / res.leak));
+        CHECK(damp::test::within_ulps(res.steady_state_gain, res.innovation_weight / res.leak));
         CHECK(res.Ts == Ts);
 
         // A slow observer at a fast rate keeps its digits in float: 1 − e^(−x) without the cancellation.
         const auto slow = design::dob<T>({.bandwidth = static_cast<T>(0.01)}, static_cast<T>(1e-5));
         REQUIRE(slow.success);
-        CHECK(damp::test::within_ulps(slow.gain, static_cast<T>(-std::expm1(-1e-7)), T{16}));
+        CHECK(damp::test::within_ulps(slow.innovation_weight, static_cast<T>(-std::expm1(-1e-7)), T{16}));
 
         // No leak: 0 (the default) or unbounded; an integrator has no steady-state gain.
         CHECK(design::dob<T>({.bandwidth = T{50}}, Ts).leak == T{0});
@@ -80,8 +80,8 @@ TEST_SUITE("Disturbance Observer") {
         CHECK(worst <= T{64} * std::numeric_limits<T>::epsilon() * d);
     }
 
-    TEST_CASE("a leaky integrator settles at (gain/leak)·innovation") {
-        // With a constant innovation not fed back, d̂ settles at gain/leak times it.
+    TEST_CASE("a leaky integrator settles at (innovation_weight/leak)·innovation") {
+        // With a constant innovation not fed back, d̂ settles at innovation_weight/leak times it.
         const auto  res = design::dob({.bandwidth = 20.0, .leak_time = 0.05}, 1e-3);
         DOB<double> dob{res};
         for (int k = 0; k < 2000; ++k) {
@@ -139,7 +139,7 @@ TEST_SUITE("Disturbance Observer") {
         const double held = dob.state().disturbance_hat;
         CHECK(dob.gains().bandwidth == 50.0);
         REQUIRE(dob.set_gains({.bandwidth = 100.0, .leak_time = 2.0}));
-        CHECK(dob.gain() == doctest::Approx(-std::expm1(-0.1)).epsilon(1e-15));
+        CHECK(dob.innovation_weight() == doctest::Approx(-std::expm1(-0.1)).epsilon(1e-15));
         CHECK(dob.state().disturbance_hat == held); // d̂ kept
         CHECK_FALSE(dob.set_gains({.bandwidth = -1.0}));
         CHECK(dob.gains().bandwidth == 100.0);
@@ -159,7 +159,6 @@ TEST_SUITE("Disturbance Observer") {
         CHECK_FALSE(bad.valid());
         bad.update(0.0, 1.0);
         CHECK(bad.last_status() == UpdateStatus::refused);
-        CHECK(bad.last_status() == UpdateStatus::refused);
         bad.reset();
         bad.update(0.0, 1.0);
         CHECK(bad.last_status() == UpdateStatus::refused);
@@ -169,7 +168,7 @@ TEST_SUITE("Disturbance Observer") {
         const auto res = design::dob({.bandwidth = 50.0, .leak_time = std::numeric_limits<double>::max()}, 1e-3, design::InnovationDeadband{.threshold = 0.01}, design::DisturbanceLimits{.upper = {5.0}});
         const auto rf = res.as<float>();
         CHECK(rf.success);
-        CHECK(rf.gain == doctest::Approx(res.gain));
+        CHECK(rf.innovation_weight == doctest::Approx(res.innovation_weight));
         CHECK(rf.deadband == doctest::Approx(0.01f));
         CHECK(rf.limits.disturbance.upper(0) == doctest::Approx(5.0f));
         CHECK(rf.gains.leak_time >= std::numeric_limits<float>::max() / 4.0f);

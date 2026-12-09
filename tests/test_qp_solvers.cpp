@@ -649,13 +649,13 @@ TEST_CASE("ActionGovernor::as keeps a NaN or ±Inf bound one, and the converted 
     for (const double bad : {runtime_nan(), runtime_inf(), -runtime_inf()}) {
         const ActionGovernor<2, 3, double> gov{A, ColVec<3>{2.0, bad, 3.0}};
         auto                               narrow = gov.as<float>();
-        CHECK_FALSE(damp::isfinite(narrow.b()(1)));
+        CHECK_FALSE(damp::isfinite(narrow.limits().b(1)));
         const auto res = narrow.filter(ColVec<2, float>{3.0F, 3.0F});
         CHECK(res.status == design::QPStatus::NonFinite);
         CHECK_FALSE(res.success);
     }
     auto sound = ActionGovernor<2, 3, double>{A, ColVec<3>{2.0, design::unbounded_bound<double>(), 3.0}}.as<float>();
-    CHECK(sound.b()(1) == design::unbounded_bound<float>());
+    CHECK(sound.limits().b(1) == design::unbounded_bound<float>());
     CHECK(sound.filter(ColVec<2, float>{3.0F, 3.0F}).success);
 }
 
@@ -674,7 +674,7 @@ TEST_CASE("a finite double bound past float's range becomes float's sentinel in 
 
     //! ActionGovernor::as.
     const Matrix<3, 2> A{{1.0, 1.0}, {-1.0, 2.0}, {2.0, 1.0}};
-    CHECK(ActionGovernor<2, 3, double>{A, b}.as<float>().b() == ColVec{big, -big, 0.5F});
+    CHECK(ActionGovernor<2, 3, double>{A, b}.as<float>().limits().b == ColVec{big, -big, 0.5F});
 
     //! An MPC's rows and its terminal set's (MPCResult::as converts its MPCArtifacts).
     auto mpc = design::mpc<5, 2>(double_integrator, design::MPCCost{.Qy = 1.0, .Rdu = 0.1}, design::TrackedOutputs{});
