@@ -1,13 +1,13 @@
 #!/bin/sh
 # Run one example binary, then write a tup stamp.
-# Usage (CWD = examples/ as set by tup):
-#   sh ../tools/run_example.sh <exe> <stamp>
+# Usage (CWD = examples/ or checks/ as set by tup):
+#   sh ../tools/run_example.sh <exe> <stamp> [skip-empty]
 #
 # Portable: Linux / macOS / Windows+MSYS/Git-Bash. No Python, no .bat.
 set -e
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: run_example.sh <exe> <stamp>" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "usage: run_example.sh <exe> <stamp> [skip-empty]" >&2
     exit 2
 fi
 
@@ -20,6 +20,20 @@ if [ ! -f "$exe" ]; then
 fi
 
 base=$(basename "$exe")
+mkdir -p "$(dirname "$stamp")"
+
+# With skip-empty (a clang build), an empty exe is one tools/clang_cxx.sh skipped: a "skipped" stamp,
+# which make names on its last lines. Its size through a read, not test -s, as clang_cxx.sh does.
+# Without it, an empty exe fails: sh would run it as an empty script, and pass.
+if [ "$(wc -c <"$exe")" -eq 0 ]; then
+    if [ "${3:-}" = skip-empty ]; then
+        echo "skipped: no clang++ 19+ on PATH, or none that links -flto" >"$stamp"
+        exit 0
+    fi
+    echo "run_example: $exe is empty" >&2
+    exit 1
+fi
+
 echo "=== $base ==="
 
 # Run once, stderr shown, and exit with the example's status when it fails. A relative path
@@ -36,5 +50,4 @@ if [ "$status" -ne 0 ]; then
     exit "$status"
 fi
 
-mkdir -p "$(dirname "$stamp")"
 echo ok >"$stamp"
