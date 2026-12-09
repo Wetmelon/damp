@@ -242,7 +242,7 @@ struct MaskedGains : LqMatrices<Res, T> {
     template<size_t N, typename U>
     using PointU = ColVec<N, U>; ///< The operating point's u
     template<size_t N, typename U>
-    using PointR = ColVec<N, U>; ///< The integrators' reference at the point
+    using PointR = ColVec<N, U>; ///< The reference at the point (point_reference): the integrators' on the measured state, or a target's
     template<size_t R, size_t C, typename U>
     using PointMap = Matrix<R, C, U>; ///< The reference's map of y
 };
@@ -290,7 +290,7 @@ struct ConstantGains : LqMatrices<Res, T> {
     template<size_t, typename>
     using PointU = ConstantMasked<Matrices::kPointU>; ///< The operating point's u
     template<size_t, typename>
-    using PointR = ConstantMasked<Matrices::kPointR>; ///< The integrators' reference at the point
+    using PointR = ConstantMasked<Matrices::kPointR>; ///< The reference at the point (point_reference): constants of the type
     template<size_t R, size_t C, typename U>
     using PointMap = Matrix<R, C, U>; ///< Unused: nothing moves the point of a Law<kRes, T>
 };

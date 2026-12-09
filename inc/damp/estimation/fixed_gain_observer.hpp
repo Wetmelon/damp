@@ -576,7 +576,8 @@ public:
      * For a plant re-identified, or a noise retuned, at run time. The estimate, the anchor and the
      * held input stay. Refused (false, nothing changed) for a failed or continuous design, an entry
      * that is not finite, and on a `constexpr` design's Law<kRes, T> a nonzero where its design has
-     * an exact 0. An observer that was not valid() is valid after one it takes.
+     * an exact 0. An observer that was not valid() is valid after one it takes, and about a point
+     * starts as the constructor starts it: the estimate at the point, the held input u_op.
      * @note One context owns an estimator: call this between ticks, from the context that runs them (docs/guide.md, "Who owns a law").
      */
     template<typename R>
@@ -593,6 +594,10 @@ public:
         if constexpr (Store::point) {
             if (!take_point(result.operating_point.template as<T>())) { // the design's, on its model: the same plant's (observer_result_for)
                 return false;                                           // the rest is untouched yet
+            }
+            if (!valid_) {
+                x_ = ColVec<NX, T>{}; // an observer with no design before starts as the constructor starts it: at the point
+                u_prev_ = start_input();
             }
         }
         sys_ = model_store(model);

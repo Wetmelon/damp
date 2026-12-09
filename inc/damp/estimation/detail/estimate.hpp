@@ -227,9 +227,10 @@ constexpr auto correct_estimate(V& xhat, const Correct& correct) {
  *
  * `δx̂ − (r − r_op)` is free to become `(δx̂ + r_op) − r` under -fassociative-math, and the sum
  * rounds δx̂ at r_op's resolution: at r_op = 4096 in float, 2.4e-4 where δx̂ carried 1e-9. The
- * fence is EstimateFence's: an empty asm that takes the value, or each entry of a vector, in a
- * floating-point register, no instruction, or the value in memory where the target has no such
- * register.
+ * fence is EstimateFence's, in the same form per compiler: under Clang an empty asm that takes the
+ * value, or each entry of a vector, in a floating-point register, no instruction, or the value in
+ * memory where the target has no such register; under g++ the value in memory, one store and its
+ * reload, where a register fence per entry costs g++ more (see EstimateFence).
  *
  * @tparam V A float or double, a vector of them, or any other type (in memory)
  * @return @p v
@@ -237,6 +238,7 @@ constexpr auto correct_estimate(V& xhat, const Correct& correct) {
 template<typename V>
 [[nodiscard]] constexpr V formed(V v) {
     if (!damp::is_constant_evaluated()) {
+#if defined(__clang__)
         if constexpr (fences_in_register<V>()) {
             if constexpr (requires { v.begin(); }) {
                 for (auto& e : v) {
@@ -248,6 +250,9 @@ template<typename V>
         } else {
             asm volatile("" : "+m"(v)); // no instruction: v is stored once here and reloaded after
         }
+#else
+        asm volatile("" : "+m"(v)); // g++: the memory form, as EstimateFence's (a register fence per entry costs g++ more)
+#endif
     }
     return v;
 }
