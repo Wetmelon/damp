@@ -380,7 +380,7 @@ template<size_t NH, typename... Opts>
  *                                   design::Harmonics{{1, 5, 7}});
  * @endcode
  *
- * @param spec The linear law: Kp and Kᵢ finite, ω₀ > 0 and ωc ≥ 0, both in rad/s.
+ * @param spec The linear law: Kp, Kᵢ, ω₀ and ωc.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PRResult with the gains, the harmonics it resonates at, the limits
@@ -390,10 +390,7 @@ template<size_t NH, typename... Opts>
  * @par Options
  * - `InputLimits`: the command step returns is clamped into them, and the resonators hold against
  *   that clamp.
- * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
- *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
- *   back_calculate's u_sat − u_ff or track's u. The resonators hold against that clamp as against
- *   the InputLimits'.
+ * - `InputRateLimits`: the resonators hold against the clamp.
  * - `AntiWindup`: the memory is the resonant terms. Its tracking time is the law's
  *   PRGains::tracking_time, which set_gains retunes, and its .limits clamp the resonant terms' sum
  *   (PRLimits::resonant). Those limits must hold 0, as a resonant term has no constant part. A

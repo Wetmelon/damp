@@ -941,8 +941,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant The plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, or with `Ts` its density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param plant The discrete plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise.
+ * @param noise The noise, a KalmanNoise sized to the plant: Q the process covariance per step, R the covariance of each sample's readings.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult, the window QP's data: deploy it with `MHE estimator{res}`.
  *
@@ -963,9 +963,7 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *   The model is design::kalman's, through the same checks and with the same messages, and the
  *   window is on the model design::kalman's filter is on: ND disturbance states after the plant's,
  *   d(k+1) = d(k) + w(k), entering the state through B_d and the readings through C_d, the model
- *   [A, B_d; 0, I], read through [C, C_d], each window state holding [x; d]. The walk is required,
- *   per step here: a model without one does not compile, and one that is not positive definite is
- *   refused with bad_weights. The window weights
+ *   [A, B_d; 0, I], read through [C, C_d], each window state holding [x; d]. The window weights
  *   a move of d by the walk's inverse, as it does the plant's process noise, and the arrival weight
  *   is the inverse of P∞ on [x; d]: unconstrained, the estimate is that filter's, d̂ included, and
  *   an offset the plant's model does not explain goes to d̂ rather than to x̂. The augment must be
@@ -973,15 +971,9 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  *   state, hard and unbounded from the design, which MHE::set_limits() bounds
  *   (MHELimits::disturbance): the most of a load the estimate takes, as an LQG's or an MPC's with
  *   a disturbance model, and the estimate of x the one that fits the readings with d̂ inside them.
- * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u, its B_d per step on
- *   this form. The window's model's B is [B, B_d], and its noise is unchanged; the runtime takes
- *   step(y, [u; d]). Beside a disturbance model, d̂ estimates only the part of a load that is not
- *   measured.
- * - `OperatingPoint`: the point a StateSpace plant was linearized about, its fields left out filled
- *   (x and u zero, y the model's C·x + D·u there). The window's rows are the StateLimits less x_op,
- *   and the estimator works in absolute units about it, each input delay state at u_op and each
- *   late reading's at y_op. Beside a linearization, which carries its own point, it does not
- *   compile.
+ * - `MeasuredDisturbance`: the runtime takes step(y, [u; d]).
+ * - `OperatingPoint`: the window's rows are the StateLimits less x_op, and the estimator works in
+ *   absolute units about it, each input delay state at u_op and each late reading's at y_op.
  *
  * @par Errors
  * - `invalid_sample_time`: a plant that is not discrete; a continuous one takes mhe(plant, Ts, …).
@@ -1078,9 +1070,9 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  * @endcode
  *
  * @tparam NH Estimation horizon (window covers NH+1 states / measurements; ≥ 1, else it does not compile)
- * @param plant The plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
+ * @param plant The continuous plant (D = 0), a StateSpace or a linearization that carries its operating point, G and H carrying the noise.
  * @param Ts The window's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q the process covariance per step, or with `Ts` its density, NW × NW; R the covariance of each sample's readings, NV × NV; both positive semidefinite.
+ * @param noise The noise, a KalmanNoise sized to the plant: Q the process-noise density, R the covariance of each sample's readings.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MHEResult on the sampled model: deploy it with `MHE estimator{res}`.
  *
@@ -1089,18 +1081,13 @@ template<size_t NH, PlantModel P, typename Noise = detail::Unspelled, typename..
  *   periods, known exactly. The runtime holds them, shifting in the input of each predict, and
  *   the window reads them as inputs rather than estimating them: the QP is the size of the plant's,
  *   its conditioning the plant's, and a float deployment holds as without the delay.
- * - `OutputDelay`: each reading arrives θ late (one θ, or a ColVec of one per output). The window
- *   estimates M delay states per output after the plant's, the readings already taken, and
- *   update(y) takes the reading as it arrives: the estimate is the current state. A delay state
+ * - `OutputDelay`: the window estimates the readings' delay states after the plant's. A delay state
  *   that loads a reading taken at a sample instant, or loads the delay state before it, holds no
  *   noise of its own, so the window weights its shift by the inverse of its δ, as it does any
  *   direction without noise, and the Hessian's condition grows to about 1/√ε of the design's
  *   scalar. A delay of a whole sample or more has one: designed in double, as<float>() refuses it
  *   (singular). OutputDelay<1>{θ} with θ < Ts holds the noise of the part of the period before
  *   the reading, and deploys in float.
- * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant, none on
- *   the input's delay states, and on a late reading's what the plant moved under it until the
- *   reading was taken: a known input after u.
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the model is
  *   design::kalman(plant, Ts, …)'s: B_d continuous (a CustomDisturbance's) ZOH'd with the plant,
  *   the model's `walk` the density of d's walk, and the noise, on [x; d], one period of

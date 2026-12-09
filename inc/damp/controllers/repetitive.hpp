@@ -243,7 +243,7 @@ using repetitive_options = option_set<>;
  *
  * @tparam MaxPeriod The buffer the runtime of a design made at start-up runs on, its Law's ::Dense
  *                   (0: a `constexpr` design's, its own period)
- * @param spec The fundamental ω₀ > 0 [rad/s], the gain k_rc in (0, 2], the filter's DC gain q in (0, 1], and the lead [s], ≥ 0, with m = round(lead/Ts) < N samples.
+ * @param spec The fundamental ω₀, the gain k_rc, the filter's DC gain q and the lead, its m = round(lead/Ts) samples below N.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts None: an option does not compile, as the law it adds to holds the limits.
  * @return The design, a @ref RepetitiveResult with the tuning: the period, the gain, the robustness
@@ -301,7 +301,7 @@ template<size_t MaxPeriod = 0, typename T = double, typename... Opts>
  *
  * @tparam M         FIR Q half-width (the binomial order); MaxQHalf of the result
  * @tparam MaxPeriod As design::repetitive's: the buffer of a design made at start-up, N + M at most
- * @param spec The fundamental ω₀ > 0 [rad/s], the gain k_rc in (0, 2], the filter's scale q in (0, 1], 1 being the binomial filter itself, and the lead [s], ≥ 0, with m = round(lead/Ts) and m + M < N.
+ * @param spec The fundamental ω₀, the gain k_rc, the binomial filter's scale q and the lead, with m = round(lead/Ts) and m + M < N.
  * @param Ts The law's sample period [s], finite and positive.
  * @param opts None, as design::repetitive's.
  * @return The design, a @ref RepetitiveResult with the tuning; refused as design::repetitive's.

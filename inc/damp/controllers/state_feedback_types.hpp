@@ -415,8 +415,8 @@ struct IntegralAction<TQ, T, 0> {
 };
 
 /**
- * @brief Bumpless handover after track(): the first command is the input tracked, and the law's
- *        own takes over with the time constant fade_time.
+ * @brief Bumpless transfer after track(): the first command is the input tracked, and its
+ *        mismatch with the law's own command fades with the time constant fade_time.
  *
  * While another source drives the plant (an operator, another law), the caller calls the law's
  * track(u, …) in place of step(…), u the input applied. An LQI or LQGI preloads its integrators so
@@ -429,7 +429,7 @@ struct IntegralAction<TQ, T, 0> {
  * preload leaves: the least-squares remainder with fewer integrators than inputs, or a ξ held at
  * its limit. Without it the first step is the law's own command, and the law pays nothing for it:
  * no storage, no per-tick work. With it the law holds NU values, the factor and a flag, and adds e
- * to each command. design::mpc refuses it: an offset outside the QP would break its constraints,
+ * to each command. The gain is the same with it or without. design::mpc refuses it: an offset outside the QP would break its constraints,
  * and the MPC's handover is its held input, the base of its first move.
  *
  * A fade_time that is not finite and positive is refused with DesignStatus::invalid_parameter.

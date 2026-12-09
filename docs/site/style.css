@@ -98,6 +98,7 @@ h3{font:600 17px/1.3 "Inter Tight",sans-serif;margin:26px 0 8px}
 .ctl{display:flex;flex-wrap:wrap;gap:14px 30px;align-items:flex-start}
 .ctl h3{margin:0 0 7px;font:500 14px/1.3 Inter,sans-serif;color:var(--ink)}
 .ctl h3 i{font-style:normal;font-size:12.5px;color:var(--mute);margin-left:6px}
+.ctl p.spec{margin:0;align-self:flex-end;padding-bottom:8px}
 .seg,.chips{display:flex;flex-wrap:wrap;gap:6px}
 .ctl button{display:inline-flex;align-items:center;gap:8px;font:500 13.5px/1 "JetBrains Mono",monospace;min-height:36px;padding:0 11px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
 .ctl button::before{content:"";width:11px;height:11px;border:1.5px solid currentColor;flex:none}
@@ -146,6 +147,7 @@ table.opts td:last-child code{background:none;padding:0}
 .ex b{font:600 15px "JetBrains Mono",monospace}
 .ex p{margin:4px 0 6px;font-size:14px}
 ul.plain{padding-left:20px}ul.plain li{margin:5px 0}
+ul.takers{list-style:none;padding-left:0}ul.takers>li{margin:0 0 16px}ul.takers .who{margin:0 0 4px;font-weight:600}ul.takers .how{font-weight:400;color:var(--mute);margin-left:8px}ul.takers>li>p:not(.who){margin:4px 0 4px 16px}
 .adm{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:12px 0}
 .adm>b{display:block;font-size:13px;color:var(--mute);font-weight:600}
 .adm p{margin:4px 0}

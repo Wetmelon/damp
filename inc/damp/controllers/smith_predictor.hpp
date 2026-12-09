@@ -250,21 +250,19 @@ template<size_t N, typename T>
  * @note Compare with the textbook Smith structure: primary controller designed
  *       for @f$G(s)@f$ only; the delay is restored by the parallel model path.
  *
- * @param model The delay-free plant K/(τs + 1): K finite and nonzero, τ finite and positive [s], L = 0.
+ * @param model The delay-free plant K/(τs + 1), L = 0.
  * @param Ts The law's sample period [s], finite and positive, in the model's scalar.
  * @param delay The input delay θ [s], 0 ≤ θ ≤ N·Ts, in N delay states: a scalar, as there is one input, so a ColVec does not compile.
  * @param primary The PID's rule on the delay-free model (SIMC), or its gains (Parallel, Standard).
- * @param opts The primary PID's options, in any order, at most one of each kind.
+ * @param opts The primary PID's options.
  * @return The design, a @ref SmithPredictorResult with the primary PID's design, the model's
  *         coefficients and the delay's whole samples.
  *
  * @par Options
  * - `InputLimits`: the primary's. The command step returns is the primary's, clamped into them,
  *   and the primary's memory holds against that clamp. Both models run on the clamped command.
- * - `InputRateLimits`: the primary's, a clamp on the command's move. Each tick the command is
- *   clamped into u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last
- *   command, back_calculate's u_sat − u_ff or track's u. The primary holds against that clamp as
- *   against the InputLimits', and both models run on the clamped command.
+ * - `InputRateLimits`: the primary's: the primary holds against the clamp, and both models run on
+ *   the clamped command.
  * - `DerivativeFilter`, `SetpointWeights`, `AntiWindup`: the primary PID's, as on design::pid with
  *   SIMC or with gains given.
  *
@@ -340,7 +338,7 @@ template<typename T, size_t N, typename S, typename Primary, typename... Opts>
  * them, the primary comes first, smith_predictor(model, Ts, delay, primary, opts...). It is
  * refused as that form is.
  *
- * @param model The delay-free plant K/(τs + 1): K finite and nonzero, τ finite and positive [s], L = 0.
+ * @param model The delay-free plant K/(τs + 1), L = 0.
  * @param Ts The law's sample period [s], finite and positive, in the model's scalar.
  * @param delay The input delay θ [s], 0 ≤ θ ≤ N·Ts, in N delay states: a scalar, as there is one input, so a ColVec does not compile.
  * @return The design, a @ref SmithPredictorResult with the primary PI's design, the model's

@@ -157,7 +157,7 @@ using pll_spec = spec_set<kind::PLLSpec>;
  *
  * @param f_nom The nominal frequency f_nom [Hz], finite and positive.
  * @param Ts The loop's sample period [s], finite and positive.
- * @param given The phase loop, PLLSpec{.bandwidth, .damping}: its natural frequency ωn [rad/s] and its damping ζ, each finite and positive.
+ * @param given The phase loop: its natural frequency ωn and its damping ζ.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PLLResult with the phase loop, the nominal frequency, Ts and the
  *         loop filter's PI design.

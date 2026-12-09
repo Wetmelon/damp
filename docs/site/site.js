@@ -232,6 +232,10 @@
             if (D.spec && D.spec.types.length > 1) {
                 h += group(D.spec.name, "pick one", D.spec.types.map((t, i) => btn({ act: "spec", v: i }, t.name, t.title, i === st.spec, false)), "seg");
             }
+            if (D.spec && D.spec.types[st.spec].href) { // the spec's page: its fields and what they mean
+                const t = D.spec.types[st.spec];
+                h += `<p class="spec"><a class="more" href="${esc(t.href)}">${esc(t.name)}'s fields →</a></p>`;
+            }
             D.groups.forEach((g, gi) => {
                 const bs = [btn({ act: "pick", g: gi, v: "" }, "none", "", !st.pick[gi], off)];
                 for (const k of g) bs.push(btn({ act: "pick", g: gi, v: k }, D.kinds[k].label, D.kinds[k].title, st.pick[gi] === k, off || !takes(k)));

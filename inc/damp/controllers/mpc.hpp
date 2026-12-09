@@ -2523,29 +2523,20 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param sys The plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds: discrete, or continuous with `Ts`.
- * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant: per prediction step, or with `Ts` per second (left out: Qy = I, RΔu = I, Ru = 0).
+ * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
+ * @param cost The cost, its weights per prediction step.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MPCResult, with the condensed QP, the filter, the target and the limits the law starts with; deploy it with `MPC law{res}`.
  *
  * @par Options
  * - `InputLimits`: hard rows on u over the control horizon, as MATLAB®'s are by default; left out,
- *   u is unbounded. The weights act on u scaled by this range, so a limit retunes the loop, even
- *   one that never binds (#255).
+ *   u is unbounded.
  * - `InputRateLimits`: hard rows Δu ∈ [lower, upper]·Ts over the control horizon, so the plan is
  *   one a slew-limited actuator can make, and a clamp on the applied move; set_limits rewrites the
- *   rows the same way (MPCLimits::input_rate). The QP carries its 2·NC·NU rows on Δu only with
- *   one: left out, the moves are shaped by MPCCost::Rdu alone. One left unbounded keeps the rows
- *   and the clamp, for set_limits to move at run time. Where the held input sits outside the
- *   InputLimits (after a limit change), the two boxes do not meet and the InputLimits win: the
- *   command is their end nearest the move's box. The held input is 0 after construction and
- *   reset(), until back_calculate records another.
+ *   rows the same way (MPCLimits::input_rate). u_prev is the held input.
  * - `KalmanNoise`: the law runs on a steady-state Kalman filter's estimate of the state from the
  *   measured outputs C and D (design::kalman's with the same options) and takes the outputs,
- *   update(y); with a disturbance model the filter estimates d too. The noise picks the law, and
- *   deduces its sizes from its fields: a matrix gives its own, a scalar is 1 × 1. With a
- *   disturbance model the filter also reads the model's .walk: a model without one does not
- *   compile, and one that is not positive definite is refused with bad_weights.
+ *   update(y); with a disturbance model the filter estimates d too.
  * - `ObserverPoles`: in place of the KalmanNoise, the law's filter gets a placed gain where a
  *   KalmanNoise gives it the steady-state Kalman gain: the same filter on the same model, its
  *   error poles placed there as design::state_feedback places an LQG's, one per plant state and per
@@ -2558,14 +2549,9 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: with a
  *   filter, the law holds r without offset, the disturbance model of Muske and Badgwell and of
  *   Pannocchia and Rawlings. The filter estimates [x; d], design::observer's with the same options
- *   (design::kalman's for a KalmanNoise, which reads the model's .walk, the random walk of d: how
- *   fast the estimate may move against the measurement noise). The estimate rides the QP's
- *   disturbance channels B_d and C_d, so the predictions and the output limits carry it. The model
- *   chooses where d enters: InputDisturbance (B_d = B, C_d = D, one per input: a load or an
- *   actuator bias, the usual choice, detectable on an integrating plant), OutputDisturbance
- *   (B_d = 0, C_d = I, a bias on each reading, MATLAB®'s default), PlantDisturbance (B_d = G,
- *   C_d = H), or a CustomDisturbance{.Bd, .Cd}, B_d and C_d given (a force on a load that an
- *   accelerometer also feels). Each tick the target holds the outputs the model's .outputs lists at
+ *   (design::kalman's for a KalmanNoise). The estimate rides the QP's disturbance channels B_d and
+ *   C_d, so the predictions and the output limits carry it. Each tick the target holds the outputs
+ *   the model's .outputs lists at
  *   r under d̂, every output when it lists none, as an LQG with a disturbance model does; r is on
  *   those outputs, while the weights and an OutputLimits are on every output, so
  *   CustomDisturbance{.Bd = …, .outputs = {0}} on a plant with four readings weighs all four and
@@ -2575,18 +2561,9 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  *   with more outputs than inputs, does not compile. The augment must be detectable (so ND ≤ NY;
  *   see Algorithm), or the design is refused (not_detectable): an output disturbance on a plant
  *   with a pole at z = 1 is not, which is why MATLAB® falls back to input disturbances on
- *   integrating plants. Without a filter a disturbance model does not compile.
- * - `MeasuredDisturbance`: a disturbance input measured each tick. The target is the steady state
- *   under it, the result's target (`res.target`), and the QP is posed about that target
- *   and holds d over its horizon. The runtime takes d after the reference and its feedforward,
- *   control(r, d), step(r, d, m), control(r, x_ref, u_ref, d) and step(r, x_ref, u_ref, d, m), and
- *   a regulator's control(d) and step(d, m), about the steady state that holds every output at 0
- *   under d. With a filter it is the filter's known input after u, its model's B being [B, B_m],
- *   design::kalman's with it, and the next predict moves the filter with it. Beside a disturbance
- *   model it is the QP's and the target's channels after the estimated ones, [d̂; d]: the target
- *   holds the listed outputs at r under both, and since the readings no longer carry the part of a
- *   load d accounts for, d̂ estimates only the rest. With an InputDelay, d enters the plant, not
- *   the delay states.
+ *   integrating plants.
+ * - `MeasuredDisturbance`: a regulator ticks control(d) and step(d, m). Beside a disturbance model,
+ *   d's channels follow the estimated ones in the QP and the target, [d̂; d].
  * - `TrackedOutputs`: without a disturbance model, the outputs r holds through the target,
  *   TrackedOutputs{} every output; left out, with no disturbance model, the design is a regulator
  *   and takes no r. r is on the listed outputs, in their order: TrackedOutputs{{0}} on a plant with
@@ -2602,17 +2579,15 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  * - `OutputLimits`: soft rows on the outputs it lists, over the whole prediction horizon, on the
  *   absolute outputs the QP predicts, as MATLAB®'s are on the plant's: a limit that should ride
  *   the reference (a speed window around the commanded speed) is moved at run time with
- *   set_limits (MPCLimits::output). Qy acts on each listed output divided by its range, so a limit
- *   retunes the loop (#255). With a disturbance model the predicted outputs carry d̂ through C_d.
+ *   set_limits (MPCLimits::output). With a disturbance model the predicted outputs carry d̂ through
+ *   C_d.
  * - `StateLimits`: rows on the predicted states it lists over the whole prediction horizon: a
  *   lean, a speed or a temperature the law must keep within without tracking it. They share the
  *   output limits' slack, its penalty ρ MPCCost::ecr_weight, and set_limits moves them at run
  *   time (MPCLimits::state). An InvariantSet, whose rows do not cover the states, does not compile
  *   beside it.
- * - `DisturbanceLimits`: with a disturbance model, the filter's d̂ is clamped into them
- *   after each update, before the target and the QP read d̂. The filter's gain is the same without
- *   them, and set_limits moves them at run time (MPCLimits::disturbance), with an InvariantSet
- *   too. Without a disturbance model it does not compile.
+ * - `DisturbanceLimits`: d̂ is clamped before the target and the QP read it, and set_limits moves
+ *   them at run time with an InvariantSet too.
  * - `DareCost`, `InvariantSet`, `TerminalCost`: the terminal option, at most one; left out, the
  *   DARE cost, which DareCost{} spells. The DARE cost replaces the last step's output weight with
  *   the cost-to-go of the stage cost itself, a DARE on the Δu form solved here once, nothing added
@@ -2626,26 +2601,16 @@ template<Domain D, size_t NP, size_t NC, PlantModel P, typename Cost, typename..
  *   limit is active (see Algorithm).
  * - `QPIterations`: the QP's iteration budget each tick; left out, 10·(NZ + 1 + NI + 1), NZ the
  *   moves and NI the constraint rows.
- * - `InputDelay`: on the sampled form only, the plant's input arrives θ late. The model is
- *   discretize(plant, Ts, design::InputDelay<N>{θ}): the plant, then the delay states v(k−1) … v(k−N), the
- *   commands still on their way. The cost and the noise are the plant's, as without the delay;
- *   the output cost is integrated exactly over each period, the plant holding the older command
- *   until each input's switch. A measured-state MPC takes the plant's state, update(x), and holds
- *   the delay states itself from the input back_calculate recorded (else its command); a filter
- *   carries them, as design::kalman with the same delay does. The first outputs of the horizon are
- *   ones no decision can change, so a longer delay wants a longer NP. A delay on a discrete plant
- *   does not compile, as it is sampled with the plant; a discrete model with the delay built in is
- *   designed on like any plant, its delay states then part of the measured state and its noise
- *   inputs named.
- * - `OutputDelay`: on the sampled form with a filter (a KalmanNoise, ObserverPoles or an
- *   ObserverGain), the reading arrives θ late. The filter and the target are design::observer's
- *   (design::kalman's for a noise) and the steady-state target on the same delays, the late
- *   readings' delay states the filter's alone; the QP's model and its weights are as without it.
- *   Without a filter it does not compile.
- * - `OperatingPoint`: the point a StateSpace plant was linearized about, its fields left out filled
- *   (x and u zero, y the model's C·x + D·u there). The QP's rows are the limits less it, each
- *   input delay state at u_op, and the filter and the target carry it, so the law works in
- *   absolute units. Beside a linearization, which carries its own point, it does not compile.
+ * - `InputDelay`: the output cost is integrated exactly over each period, the plant holding the
+ *   older command until each input's switch. A measured-state MPC takes the plant's state,
+ *   update(x), and holds the delay states itself from the input back_calculate recorded (else its
+ *   command); a filter carries them, as design::kalman with the same delay does. The first outputs
+ *   of the horizon are ones no decision can change, so a longer delay wants a longer NP.
+ * - `OutputDelay`: the filter and the target are design::observer's (design::kalman's for a noise)
+ *   and the steady-state target on the same delays, the late readings' delay states the filter's
+ *   alone; the QP's model and its weights are as without it.
+ * - `OperatingPoint`: the QP's rows are the limits less it, each input delay state at u_op, and the
+ *   filter and the target carry it, so the law works in absolute units.
  *
  * @par Errors
  * - `invalid_sample_time`: the plant is not discrete; a continuous plant takes mpc(plant, Ts, …).
@@ -2769,24 +2734,18 @@ template<size_t NP, size_t NC, PlantModel P, typename Cost = detail::Unspelled, 
  * default, and an InvariantSet's) is the cost-to-go of that period cost. The same weights at a
  * shorter Ts, with the horizons in steps rescaled to the same seconds, give nearly the same loop.
  *
- * The options are those of mpc(sys, cost, opts…) and mean the same; InputDelay and OutputDelay
- * are taken on this form only. It is refused as the discrete form is, and as below.
+ * The options are those of mpc(sys, cost, opts…) and mean the same. It is refused as the discrete
+ * form is, and as below.
  *
  * @tparam NP Prediction horizon (steps, NP ≥ 1; 0 does not compile)
  * @tparam NC Control horizon (moves, 1 ≤ NC ≤ NP, else it does not compile; NC = NP with an InvariantSet)
- * @param plant The plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds: discrete, or continuous with `Ts`.
+ * @param plant The continuous plant, a StateSpace or a linearization that carries its operating point; C its outputs, D = 0 on those the QP weighs or bounds.
  * @param Ts The law's sample period, finite and positive [s].
- * @param cost The cost MPCCost{.Qy, .Rdu, .Ru, .ecr_weight}, its weights on every output and input of the plant: per prediction step, or with `Ts` per second (left out: Qy = I, RΔu = I, Ru = 0).
+ * @param cost The continuous cost, its weights per second.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref MPCResult at Ts; deploy it with `MPC law{res}`.
  *
  * @par Options
- * - `KalmanNoise`: on the sampled form the estimator is continuous in, discrete out,
- *   design::kalman(plant, Ts, noise, …)'s: the process and disturbance noise are densities,
- *   discretized exactly over the period (Van Loan), and the measurement noise is the variance of
- *   one reading.
- * - `MeasuredDisturbance`: on the sampled form its B_d is continuous, ZOH'd with the plant (d held
- *   over the period).
  * - `OutputLimits`: on the sampled form it holds at the samples.
  *
  * @par Errors
@@ -3393,7 +3352,7 @@ public:
      *
      * The next move plans the total input from u_sat and returns the law's share, the planned
      * total less u_ff: adding u_ff back outside the law applies the plan, and the total lies in
-     * the u box. Also seeds the held input for a bumpless takeover from another controller:
+     * the u box. Also seeds the held input for a bumpless transfer from another controller:
      * record the input that controller applied, and the next step moves from it.
      */
     constexpr void back_calculate(const ColVec<NU, T>& u_sat, const ColVec<NU, T>& u_ff = ColVec<NU, T>{}) { applied_.record(u_sat, u_ff); }

@@ -75,7 +75,9 @@ struct InputLimits {
  * max()/4, or one whose product with the period would reach it, stays unbounded, and no product
  * overflows.
  *
- * What each design does with them is on that design's page.
+ * On a law's tick the command is clamped into u_prev + [lower, upper]·Ts and the InputLimits,
+ * u_prev being the law's last command, back_calculate's u_sat − u_ff or track's u, and the law's
+ * memory holds against that clamp as against the InputLimits'.
  *
  * Only a matrix design with one pays for it: an MPC's QP carries the 2·NC·NU rows on Δu, and an
  * LQ law the clamp and the record of u_prev, only with it. Left out, an MPC shapes its moves with
@@ -89,8 +91,9 @@ struct InputLimits {
  * every set_limits.
  *
  * Where u_prev sits outside the InputLimits (after a limit change), the two boxes do not meet and
- * the InputLimits win: the command is their end nearest the move's box, as the MPC's clamp gives. After construction and reset() u_prev is 0, as an MPC's held input is, until
- * back_calculate records another (a bumpless takeover).
+ * the InputLimits win: the command is their end nearest the move's box, as the MPC's clamp gives.
+ * After construction and reset() u_prev is 0, as an MPC's held input is, until back_calculate
+ * records another (a bumpless transfer).
  *
  * @note Compare with MATLAB®'s mpc object's ManipulatedVariables RateMin/RateMax, hard as they are
  *       by default. Those are per sample period: a RateMax of r there is r/T_s here.
@@ -123,7 +126,8 @@ struct InputRateLimits {
  * MPCLimits::disturbance). An LQ or MPC design without a disturbance model does not compile with
  * one, nor does any design with a count other than its disturbance states (one on a DOB), and
  * every design refuses an end that is NaN or ±Inf, or a lower end above its upper one, with
- * DesignStatus::invalid_parameter.
+ * DesignStatus::invalid_parameter. A DOB holds its box at run time, DOBLimits::disturbance, which
+ * limits() reads and set_limits() moves.
  */
 template<size_t ND = 1, typename T = double>
 struct DisturbanceLimits {

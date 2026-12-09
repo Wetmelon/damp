@@ -11,7 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Added
 
-- User docs at [wetmelon.github.io/damp](https://wetmelon.github.io/damp/), and as `damp-docs.zip` to read offline: the guide, the examples, and a page per design and option written from the headers ([#102](https://github.com/Wetmelon/damp/issues/102)). The README is now for developers working on Damp.
+- User docs at [wetmelon.github.io/damp](https://wetmelon.github.io/damp/), and as `damp-docs.zip` to read offline: the guide, the examples, and a page per design, option and spec (a cost, poles, a gain, a PID rule, a design's `*Spec`) written from the headers, each spec's fields and the designs that take it on its page ([#102](https://github.com/Wetmelon/damp/issues/102)). The README is now for developers working on Damp.
 - `design::trim` finds where a nonlinear model rests: x and u with ẋ = 0, some states and inputs held and some outputs at targets, as an `OperatingPoint` that `design::linearize` takes ([#336](https://github.com/Wetmelon/damp/issues/336)).
 - `design::OperatingPoint{.x, .u, .y}`: one type for a model's state, input and output at a point, its sizes and scalar from braces or from ColVecs in hand as `StateSpace{.A, .B, .C}` takes them, a field left out ahead of a given one written `{}`.
 - `design::state_feedback`, `design::observer` and `design::kalman` take the linearization itself as the plant, `design::state_feedback(design::linearize(f, h), kTs, …)`, or an `OperatingPoint` option, and their laws and filters work in absolute units about it: x, y, r and a planned trajectory in, u out, the target and the limits absolute ([#336](https://github.com/Wetmelon/damp/issues/336)).

@@ -18,13 +18,8 @@
  * Parallel{.Kp, .Ki, .Kd} or Standard{.Kp, .Ti, .Td}. The scalar is the model's, or the gains',
  * and Ts converts to it.
  *
- * | Rule | Models | What it does |
- * | --- | --- | --- |
- * | SIMC{.tau_c, .mode} | FOPDT | Skogestad's IMC rule, one number: the closed-loop time constant |
- * | AMIGO{} | FOPDT; Ultimate with .K | Åström and Hägglund's robust PI (M_s ≈ 1.4) |
- * | LoopShape{.wc, .phase_margin, .mode} | StateSpace, TransferFunction; Ultimate | a crossover and a phase margin, the closed loop certified on a plant; the relay autotuner's phase-margin design at the ultimate point |
- * | PolePlacement{.omega, .zeta, .omega_i} | first- or second-order StateSpace / TransferFunction | a PI on the first, a PD or PID with its filter on the second, in closed form |
- * | Poles{p…} | first-order StateSpace / TransferFunction | the s-plane poles of the law sampled at Ts, exact: two for a PI, three for a PID |
+ * The rules (SIMC, AMIGO, LoopShape, PolePlacement, Poles) and the models each takes are listed
+ * on design::pid, and each rule's own doc says what it does.
  *
  * The options trail in any order, at most one of each kind (design/options.hpp), and set what the
  * rule does not: InputLimits{.lower, .upper} (the command), InputRateLimits{.lower, .upper} (its
@@ -614,18 +609,14 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  * to it. The design deploys as `Law<kRes, T>`, or as a PIDController built from the result.
  *
  * @par Rules
- * - `SIMC{.tau_c, .mode}`, on an FOPDT: Skogestad's IMC rule, one number, the closed-loop time
- *   constant.
- * - `AMIGO{}`, on an FOPDT, or on an Ultimate with .K: Åström and Hägglund's robust PI
- *   (M_s ≈ 1.4).
- * - `LoopShape{.wc, .phase_margin, .mode}`, on a StateSpace or a TransferFunction, or on an
- *   Ultimate: a crossover and a phase margin, the closed loop certified on a plant. At an Ultimate
- *   it is the relay autotuner's phase-margin design at the ultimate point.
- * - `PolePlacement{.omega, .zeta, .omega_i}`, on a first- or second-order StateSpace or
- *   TransferFunction: a PI on the first, a PD or PID with its filter on the second, in closed
- *   form.
- * - `Poles{p…}`, on a first-order StateSpace or TransferFunction: the s-plane poles of the law
- *   sampled at Ts, exact. Two place a PI, three a PID.
+ * - `SIMC`, on an FOPDT.
+ * - `AMIGO`, on an FOPDT, or on an Ultimate with .K.
+ * - `LoopShape`, on a StateSpace or a TransferFunction, the closed loop certified on the plant, or
+ *   on an Ultimate, the relay autotuner's phase-margin design at the ultimate point.
+ * - `PolePlacement`, on a first- or second-order StateSpace or TransferFunction: a PI on the
+ *   first, a PD or PID with its filter on the second.
+ * - `Poles`, on a first-order StateSpace or TransferFunction, exact at Ts: two place a PI, three a
+ *   PID.
  *
  * A rule that cannot use the model, an option twice or of another design, and a rule among the
  * options do not compile.
@@ -643,17 +634,14 @@ template<typename T, typename Model, typename Rule, typename... Opts>
  *
  * @param model The plant K·e^{−Ls}/(τs + 1).
  * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: SIMC{.tau_c, .mode} or AMIGO{}.
+ * @param rule The rule: SIMC or AMIGO.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
  *
  * @par Options
  * - `InputLimits`: the command step returns is clamped into them, and the integral holds against
  *   that clamp.
- * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
- *   u_prev + [lower, upper]·Ts (·dt on step(r, y, dt)) and the InputLimits, u_prev being the law's
- *   last command, back_calculate's u_sat − u_ff or track's u. The integral holds against that
- *   clamp as against the InputLimits'.
+ * - `InputRateLimits`: the integral holds against the clamp.
  * - `DerivativeFilter`: the law's filter with SIMC and with gains given (Parallel, Standard).
  *   LoopShape fits the law with it, so the delivered loop meets the crossover and the phase
  *   margin. AMIGO (a PI), PolePlacement (which places its own) and Poles (exact for an unfiltered
@@ -707,7 +695,7 @@ template<typename T, typename Rule, typename... Opts>
  *
  * @param model The relay test's ultimate point K_u and T_u, and the static gain .K for AMIGO.
  * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape{.phase_margin, .mode} or AMIGO{}.
+ * @param rule The rule: LoopShape or AMIGO.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
  *
@@ -750,7 +738,7 @@ template<typename T, typename Rule, typename... Opts>
  *
  * @param plant The continuous plant, one input and one output.
  * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}.
+ * @param rule The rule: LoopShape, PolePlacement or Poles.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
  *
@@ -817,7 +805,7 @@ pid(const StateSpace<NX, NU, NY, T, NW, NV>& plant, damp::type_identity_t<T> Ts,
  *
  * @param plant The continuous plant num(s)/den(s).
  * @param Ts The law's sample period [s], finite and positive.
- * @param rule The rule: LoopShape{.wc, .phase_margin, .mode}, PolePlacement{.omega, .zeta, .omega_i} or Poles{p…}.
+ * @param rule The rule: LoopShape, PolePlacement or Poles.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref PIDResult with the gains, the limits the law starts with and Ts.
  *

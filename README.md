@@ -8,7 +8,7 @@ v0.4.1 (alpha) · **[User docs][docs]** · [CHANGELOG](CHANGELOG.md) · [Migrati
 runtime and calls `step` every tick. SIL uses that same object. Hardware variants
 are `constexpr` parameters in the same headers.
 
-**Using Damp:** point the compiler at `inc/`, include `damp/control.hpp`, and start from the [user docs][docs]: the guide, the examples, and a reference page for every design and option. They're also on each release as `damp-docs.zip` to read offline, and `make site` builds them from this tree. The rest of this page is for C++ and control developers working on Damp itself.
+**Using Damp:** point the compiler at `inc/`, include `damp/control.hpp`, and start from the [user docs][docs]: the guide, the examples, and a reference page for every design, option and spec. The guide and the examples are also in this tree, [docs/guide.md](docs/guide.md) and [examples/README.md](examples/README.md). They're also on each release as `damp-docs.zip` to read offline, and `make site` builds them from this tree. The rest of this page is for C++ and control developers working on Damp itself.
 
 ## Plant → law → tick
 
@@ -50,7 +50,7 @@ An option a design leaves out costs its `Law` no code and no RAM, and `checks/pa
 
 **One shape for every design call:** `design::fn(plant, [Ts,] spec, opts...)`. The spec names its type (`LQRCost`, `Poles`, `KalmanNoise`, …), and the options trail in any order, one per kind. A misuse is one `static_assert` with a sentence saying what to write instead. Options that exclude each other are `one_of` groups in the design's `option_set`, and [docs/design_calls.md](docs/design_calls.md) holds the matrices `make` checks against the headers.
 
-**The runtime:** no heap, exceptions, RTTI or virtuals; every loop bounded by a template size; no run-time faults: a refusal is a compile error under constant evaluation, and otherwise a `DesignStatus` or `valid()`. Ticks are hardened for `-ffast-math`, fused multiply-adds and GCC 15's folding: `damp::isfinite` is bit-pattern based, no decision waits on a cancellation, and a filter corrects one stored estimate (`detail::correct_estimate`). About an operating point, a law takes and returns absolute values and works inside in deviations from the point: it subtracts the point from each reading once per tick, keeps its state as a deviation, and adds the point back to the command and to an estimate read out.
+**The runtime:** no heap, exceptions, RTTI or virtuals; every loop bounded by a template size; no run-time faults: a refusal is a compile error under constant evaluation, and otherwise a `DesignStatus` or `valid()`. Ticks are hardened for `-ffast-math`, fused multiply-adds and GCC 15's folding: `damp::isfinite` is bit-pattern based, no decision waits on a cancellation, and a filter corrects one stored estimate (`detail::correct_estimate`).
 
 **Backends:** the standard library by default; ETL and a freestanding math backend through `damp_profile.hpp`. `make nostd-check` builds the core with no C++ standard headers at all.
 
@@ -68,20 +68,27 @@ checks/        # contract checks built by make: pay-for-use, nostd, two-file law
 examples/      # design-is-deploy demos: deploy header, sketch, host SIL, derivation
 tools/         # gen_site (the docs), option_table, gen_reference, detail_namespace_check, …
 docs/site/     # the user docs' template; make site writes docs/site/build/
+targets/       # the board builds, make targets
+cmake/         # the CMake package config
+clang-tests/   # make clang-tests' build
+libs/          # the submodules the tests and examples use
 ```
 
 Each layer's internals live in that namespace's `detail`, and a lower layer's `detail` is never called from beside or below: `tools/detail_namespace_check.py` spells out the layers and `make` enforces them.
 
 ## Building and checking
 
-[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 11.3+, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl).
+[tup](https://gittup.org/tup/) under a Makefile. You need GNU make, `sh`, `g++` 11.3+, `clang-format` and Python 3. The first `make` copies `tup.config.default` to `tup.config`: set `CONFIG_COMPILER_PATH` or `CONFIG_CXX` there for another compiler. Clone with `--recurse-submodules` for the host libraries the tests and examples use (fmt, json, plotlypp, etl; their licenses are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ```bash
 make                # format, the test runners, every example built and run, every check below
 make clang-tests    # the test runners built with clang 19+ too
 make site           # the user docs (needs MrDocs and markdown-it-py)
 make codegen-budget # rewrite checks/codegen/budget.txt after a tick moves on purpose
+make targets        # the board builds
 ```
+
+`make targets` needs PlatformIO®: [targets/README.md](targets/README.md).
 
 What `make` checks, beyond the tests:
 

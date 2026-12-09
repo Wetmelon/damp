@@ -83,6 +83,9 @@ concept WalkLike = requires { walk_shape<W>::size; };
  * estimates d on [x; d], and the target the law holds is the steady state under d̂, so a constant
  * load leaves no offset at the held outputs.
  *
+ * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
+ * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ *
  * NZ is the count listed, `InputDisturbance{0, 2}` (or `InputDisturbance{{0, 2}}`, @ref outputs in
  * its braces); `InputDisturbance{}` holds every measured output. @ref walk is d's random walk, which
  * a Kalman filter reads: `InputDisturbance{.walk = 10.0}`,
@@ -143,6 +146,9 @@ InputDisturbance(size_t (&&)[NZ], W) -> InputDisturbance<NZ, detail::walk_shape<
  *
  * One disturbance per output.
  *
+ * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
+ * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ *
  * NZ is the count listed, `OutputDisturbance{0, 2}` (or `OutputDisturbance{{0, 2}}`, @ref outputs
  * in its braces); `OutputDisturbance{}` holds every measured output. @ref walk is d's random walk,
  * in (units of y)²/s on a continuous plant, as InputDisturbance's walk.
@@ -199,6 +205,9 @@ OutputDisturbance(size_t (&&)[NZ], W) -> OutputDisturbance<NZ, detail::walk_shap
  * sensors (a force on the carriage that an accelerometer also reads). The process and
  * measurement noise still enter through G and H.
  *
+ * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
+ * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
+ *
  * NZ is the count listed, `PlantDisturbance{0, 2}` (or `PlantDisturbance{{0, 2}}`, @ref outputs in
  * its braces); `PlantDisturbance{}` holds every measured output. @ref walk is d's random walk, as
  * InputDisturbance's.
@@ -251,6 +260,9 @@ PlantDisturbance(size_t (&&)[NZ], W) -> PlantDisturbance<NZ, detail::walk_shape<
  * (OutputDelay) each holds what the plant moved under d until it was taken, and C_d·d as it was
  * then: the filter's model is the delayed discretization of [A, B_d; 0, 0], read through
  * [C, C_d].
+ *
+ * A law, design::state_feedback or design::mpc, takes it beside a filter (a KalmanNoise,
+ * ObserverPoles or an ObserverGain), which is what estimates d: without one it does not compile.
  *
  * @ref outputs is an array, so `CustomDisturbance{.Bd = Bd, .Cd = Cd, .outputs = {0}}` takes NZ from
  * its list, and NX, NY and ND from the matrices; left out, every measured output is held. With

@@ -288,7 +288,7 @@ template<typename T, typename... Opts>
  * constexpr auto kBiased = design::relay_test({.amplitude = 0.2}, kTs, design::OperatingPoint{.x = {}, .u = {0.25}, .y = {1.0}});
  * @endcode
  *
- * @param spec The relay: d⁺ > 0, ε ≥ 0 and d⁻ ≥ 0 (0: symmetric), each finite.
+ * @param spec The relay: its levels d⁺ and d⁻ and its hysteresis ε.
  * @param Ts The period the experiment ticks at [s], finite and positive.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref RelayTestResult with the relay, the operating point, the limit cycle,

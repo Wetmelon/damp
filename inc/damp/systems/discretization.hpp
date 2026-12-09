@@ -561,6 +561,12 @@ namespace design {
  * (NX + N·NU)² per tick for a filter's products and more for a recursive KalmanFilter. For many
  * samples of dead time, sample slower or, for a single loop, use SmithPredictor.
  *
+ * A design takes it as a trailing option on its sampled form, with Ts: the delay is sampled with
+ * the plant, and on a discrete plant it does not compile (design on the model discretize returns).
+ * The cost and the noise stay the plant's, as without the delay. An InputDisturbance adds to u, so
+ * it reaches the plant through the delay states; a load on the plant itself, which acts at once, is
+ * CustomDisturbance{.Bd = sys.B, .Cd = sys.D} or a PlantDisturbance.
+ *
  * @tparam N Delay states, the longest delay the model can hold in samples
  * @tparam S The delay: a scalar, the same on every input, or ColVec<NU, T>, one per input
  */
@@ -593,9 +599,11 @@ InputDelay(S) -> InputDelay<1, S>;
  * DesignStatus::invalid_parameter.
  *
  * A design takes it as a trailing option on its sampled form,
- * `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its noise exact.
- * design::state_feedback and design::mpc take it with a filter (a KalmanNoise, ObserverPoles or
- * an ObserverGain).
+ * `kalman(plant, Ts, noise, OutputDelay<2>{0.015})`: the filter on this model, its noise exact. The
+ * filter carries the readings already taken in N delay states per output, update(y) takes the
+ * reading as it arrives, and the estimate is the current state. design::state_feedback and
+ * design::mpc take it with a filter (a KalmanNoise, ObserverPoles or an ObserverGain), and without
+ * one it does not compile.
  *
  * @tparam N Delay states, the longest delay the model can hold in samples
  * @tparam S The delay: a scalar, the same on every output, or ColVec<NY, T>, one per output

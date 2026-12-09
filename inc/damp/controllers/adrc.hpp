@@ -263,9 +263,7 @@ using adrc_options = option_set<kind::InputLimits, kind::InputRateLimits>;
  * @par Options
  * - `InputLimits`: the command step returns is clamped into them, and the ESO runs on the clamped
  *   command.
- * - `InputRateLimits`: a clamp on the command's move. Each tick the command is clamped into
- *   u_prev + [lower, upper]·Ts and the InputLimits, u_prev being the law's last command,
- *   back_calculate's u_sat − u_ff or track's u. The ESO runs on that clamped command too.
+ * - `InputRateLimits`: the ESO runs on the clamped command too.
  *
  * @par Errors
  * - `invalid_sample_time`: Ts is not finite and positive.

@@ -219,15 +219,10 @@ template<typename T, typename... Opts>
  * // each tick: dob.update(y_model, y); u = dob.compensate(u_nominal);
  * @endcode
  *
- * @param spec The tuning DOBSpec{.bandwidth, .leak_time}: the bandwidth ω_b in rad/s, finite and > 0, and the leak time τ in seconds, ≥ 0 (0 or max(): none).
+ * @param spec The tuning: the bandwidth and the leak time.
  * @param Ts The period between updates, finite and positive [s]
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref DOBResult, with the per-sample innovation weight and leak it runs at Ts.
- *
- * @par Options
- * - `DisturbanceLimits`: one disturbance, so one entry at each end (another count does not
- *   compile). d̂ is clamped into them after each update; at run time they are DOBLimits::disturbance,
- *   which limits() reads and set_limits() moves.
  *
  * @par Errors
  * - `invalid_sample_time`: a Ts that is not finite and positive.
@@ -583,16 +578,11 @@ template<size_t NQ, Domain D, size_t NX, typename T, size_t NW, size_t NV, typen
  * @endcode
  *
  * @tparam NQ Q's first-order sections (≥ 1)
- * @param plant The SISO nominal plant, strictly proper: discrete, or continuous with `Ts`.
+ * @param plant The continuous SISO nominal plant, strictly proper.
  * @param Ts The period the observer runs at, finite and positive [s]
- * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
+ * @param spec The Q filter's corner
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref ClassicalDobResult, with the filters Fy and Fu, Q's step and the limits.
- *
- * @par Options
- * - `DisturbanceLimits`: one disturbance, so one entry at each end (another count does not
- *   compile). d̂ is clamped into them after each update; at run time they are DOBLimits::disturbance,
- *   which limits() reads and set_limits() moves.
  *
  * @par Errors
  * - `invalid_sample_time`: a plant that is not continuous, or a Ts that is not finite and positive.
@@ -625,8 +615,8 @@ template<size_t NQ = 1, size_t NX, typename T, size_t NW, size_t NV, typename Sp
  * sampled form's. Refused as the sampled form is otherwise.
  *
  * @tparam NQ Q's first-order sections (≥ 1)
- * @param sys The SISO nominal plant, strictly proper: discrete, or continuous with `Ts`.
- * @param spec The Q filter ClassicalDobSpec{.q_bandwidth}: each section's corner ω_q [rad/s]
+ * @param sys The discrete SISO nominal plant, strictly proper.
+ * @param spec The Q filter's corner
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, a @ref ClassicalDobResult at the plant's period.
  *

@@ -1170,8 +1170,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * // each tick: auto xhat = obs.step(y, u);
  * @endcode
  *
- * @param sys The plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q on the NW inputs of G, the process covariance per step, or with `Ts` a density, never multiplied by Ts; R on the NV inputs of H, the covariance of each sample's readings, a variance per reading with `Ts` too; both positive semidefinite.
+ * @param sys The discrete plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise.
+ * @param noise The noise, a KalmanNoise sized to the plant: Q the process covariance per step, R the covariance of each sample's readings.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the plant and a disturbance model's d: the gains L and M, the error poles e, the covariance P and the status.
  *
@@ -1179,22 +1179,14 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  * - `InputDisturbance`, `OutputDisturbance`, `PlantDisturbance`, `CustomDisturbance`: the filter
  *   is on [x; d], ND integrating disturbances after the plant's state; without one it is the plain
  *   filter on x. The process noise enters through G as without one, and the model's `walk` is the
- *   random walk of d, so G is blkdiag(G, I) on [x; d]. The
- *   walk is required: a model without one does not compile, and one that is not positive definite
- *   (a d that never moves, which no filter learns) is refused with bad_weights. The augment must
- *   be detectable, so ND ≤ NY, else it does not compile.
- * - `MeasuredDisturbance`: a disturbance read each tick, a known input after u. The model's B is
- *   [B, B_d], its D is [D, 0], and its noise is unchanged, so M, L and P are the design's without
- *   it: d is not noise. Predict with [u; d]. Beside a disturbance model the readings no longer
- *   carry the part of a load d accounts for, so d̂ estimates only the part that is not measured.
- * - `InputDelay`, `OutputDelay`: without `Ts`, a delayed plant is the model
- *   discretize(plant, Ts, design::InputDelay{θ}, design::OutputDelay{θ}) returns, given as the discrete plant.
- * - `OperatingPoint`: the point a StateSpace plant's model is about, its fields left out filled (x
- *   and u zero, y the model's C·x + D·u there). The result carries it as operating_point, on the
- *   filter's model before the disturbance: the plant's x, each input delay state at the point's u,
+ *   random walk of d, so G is blkdiag(G, I) on [x; d]. The augment must be detectable, so
+ *   ND ≤ NY, else it does not compile.
+ * - `MeasuredDisturbance`: the model's D is [D, 0], so M, L and P are the design's without it: d
+ *   is not noise. Predict with [u; d].
+ * - `OperatingPoint`: the result carries it as operating_point, on the filter's model before the
+ *   disturbance: the plant's x, each input delay state at the point's u,
  *   each late reading's at its y. The runtime forms u − u_op and y − y_op itself, and its estimate
- *   is absolute (FixedGainObserver, KalmanFilter). Beside a linearization, which carries its own
- *   point, it does not compile.
+ *   is absolute (FixedGainObserver, KalmanFilter).
  *
  * @par Errors
  * - `invalid_sample_time`: a plant that is not discrete (Ts ≤ 0): there is no continuous-time
@@ -1285,9 +1277,9 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  * constexpr auto camera = design::kalman(plant, kTs, design::KalmanNoise{.Q = Qc, .R = sigma2}, design::OutputDelay<2>{0.015});
  * @endcode
  *
- * @param sys The plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise: discrete, or continuous with `Ts`.
+ * @param sys The continuous plant, a StateSpace or a linearization that carries its operating point, G and H carrying the noise.
  * @param Ts The filter's sample period, finite and positive [s]
- * @param noise KalmanNoise{.Q, .R} sized to the plant: Q on the NW inputs of G, the process covariance per step, or with `Ts` a density, never multiplied by Ts; R on the NV inputs of H, the covariance of each sample's readings, a variance per reading with `Ts` too; both positive semidefinite.
+ * @param noise The noise, a KalmanNoise sized to the plant: Q the process-noise density, never multiplied by Ts; R the variance of each reading, not a density.
  * @param opts The options, in any order, at most one of each kind.
  * @return The design, an @ref ObserverResult of the Kalman kind (KalmanResult), on the discretized plant, its delay states and d (G = I; with an InputDelay alone, [I; 0]): L, M, e, P and the status.
  *
@@ -1296,22 +1288,14 @@ template<PlantModel P, typename Noise = detail::Unspelled, typename... Opts>
  *   sampled form the process noise is one period of ẋ = Ax + Bu + B_d d + Gw, ḋ = w_d, with the
  *   density noise.Q on w and the model's `walk` on w_d (Van Loan, cross terms included: the walk
  *   of d moves x within the period), so G is I on [x; d].
- * - `MeasuredDisturbance`: on the sampled form B_d is continuous, ZOH'd with the plant: none on the
- *   input's delay states, and on a late reading's what the plant moved under it until the reading
- *   was taken. Predict with [u; d], the d the plant held over the period.
  * - `InputDelay`: the filter is on the model discretize(sys, Ts, delay), the plant then the delay
  *   states v(k−1) … v(k−N) of the inputs still on their way. The process noise acts on the plant,
  *   not through the delay: Q_d is the plant's over the period (Van Loan) and the delay states take
  *   none, so G on the model is [I; 0]. The filter carries them exactly: predict shifts the applied
- *   input in, their covariance is zero and no reading moves them. A disturbance enters where its
- *   model says on that model: an InputDisturbance adds to u, so it reaches the plant through the
- *   delay states; a load on the plant itself, which acts at once, is
- *   CustomDisturbance{.Bd = sys.B, .Cd = sys.D, .walk = q} or PlantDisturbance.
- * - `OutputDelay`: each reading arrives θ late, one θ for every output or a ColVec of one per
- *   output. The filter is on discretize(sys, Ts, OutputDelay), or discretize(sys, Ts, InputDelay,
- *   OutputDelay) with both: the plant, the input's delay states, then M delay states per output
- *   holding the readings already taken. Its y is the reading that arrives now, so update(y) takes
- *   the late reading as it is, and the estimate is the current state. The noise is exact on that
+ *   input in, their covariance is zero and no reading moves them.
+ * - `OutputDelay`: the filter is on discretize(sys, Ts, OutputDelay), or discretize(sys, Ts,
+ *   InputDelay, OutputDelay) with both: the plant, the input's delay states, then M delay states
+ *   per output holding the readings already taken. The noise is exact on that
  *   model. The process noise is the plant's: a reading taken s into the period holds the noise up
  *   to then, C·Q(s)·Cᵀ, and shares e^{A(Ts−s)}·Q(s)·Cᵀ with the state at the period's end (Van
  *   Loan, exact; a reading taken at a sample holds none), so G on the model is I. The measurement
