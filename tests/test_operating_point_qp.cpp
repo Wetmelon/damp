@@ -707,7 +707,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         }
 
         const auto inverse = [&](auto& about, auto& hand) {
-            using Preview = typename std::remove_cvref_t<decltype(about)>::Preview;
+            using Preview = std::remove_cvref_t<decltype(about)>::Preview;
             for (int k = 0; k < 100; ++k) {
                 Preview ahead{};
                 Preview ahead_hand{};
@@ -773,7 +773,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
 
         const auto check_inverse = [](auto& about, auto& hand, auto one) {
             using T = decltype(one);
-            using Preview = typename std::remove_cvref_t<decltype(about)>::Preview;
+            using Preview = std::remove_cvref_t<decltype(about)>::Preview;
             const Point<T> p{kHeld};
             for (int k = 0; k < 30; ++k) {
                 Preview ahead{};
@@ -821,7 +821,7 @@ TEST_SUITE("Operating point: MPC, MHE and the model inverses") {
         CHECK(within_ulps(ff.control(kHeldMoved.x, kHeldMoved.x), kHeldMoved.u(0), 16.0, 1.0));
         OutputInverse inverse{kInverse};
         REQUIRE(inverse.set_gains(kInverseMoved));
-        typename decltype(inverse)::Preview rest{};
+        decltype(inverse)::Preview rest{};
         for (auto& r : rest) {
             r = kHeldMoved.y;
         }

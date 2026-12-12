@@ -746,8 +746,8 @@ template<typename S, size_t NZ, typename T>
         typename S::Reference;
     }
 struct TargetPointStores<S, NZ, T> {
-    using Offset = typename S::Offset;       ///< The offset's store
-    using Reference = typename S::Reference; ///< The store of r at the point
+    using Offset = S::Offset;       ///< The offset's store
+    using Reference = S::Reference; ///< The store of r at the point
 };
 
 } // namespace detail
@@ -790,8 +790,8 @@ template<
     size_t NX, size_t NU, size_t ND, size_t NZ, typename T = float, typename TargetD = Matrix<NX + NU, ND, T>, typename TargetR = Matrix<NX + NU, NZ, T>, bool OP = false,
     typename OffsetStore = ColVec<NX + NU, T>>
 struct SteadyStateTarget {
-    using OffsetColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
-    using ReferenceColumn = typename detail::TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of r at the point
+    using OffsetColumn = detail::TargetPointStores<OffsetStore, NZ, T>::Offset;       ///< The offset's store
+    using ReferenceColumn = detail::TargetPointStores<OffsetStore, NZ, T>::Reference; ///< The store of r at the point
     using Offset = detail::maybe<OP, OffsetColumn, detail::OffSlot::target_offset>;
     static constexpr bool kReference = OP && NZ > 0 && ND > 0 && !damp::is_same_v<ReferenceColumn, detail::Off<detail::OffSlot::target_reference>>; ///< The target holds r at the point: about one, with a reference and a disturbance to anchor a filter under, where its store parameter keeps one (a law whose d is measured only reads none)
     using Reference = detail::maybe<kReference, ReferenceColumn, detail::OffSlot::target_reference>;

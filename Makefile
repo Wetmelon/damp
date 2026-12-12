@@ -249,8 +249,11 @@ clangdb: compiledb
 # clang-tidy --fix over every .cpp in compile_commands.json and the inc/ headers they use.
 # (run-clang-tidy spells its option -extra-arg. It is a Python script whose
 # `#!/usr/bin/env python3` shebang fails on Windows, so run it through $(PYTHON).)
+# TIDY_CHECKS runs those checks in place of .clang-tidy's:
+#   make tidy "TIDY_CHECKS=-*,readability-redundant-typename"
+TIDY_CHECKS ?=
 tidy: clangdb
-	@$(PYTHON) "$$(command -v run-clang-tidy)" -p . -fix -header-filter='inc[/\\].*' \
+	@$(PYTHON) "$$(command -v run-clang-tidy)" -p . -fix -header-filter='inc[/\\].*' $(if $(TIDY_CHECKS),-checks='$(TIDY_CHECKS)') \
 		$(subst --extra-arg,-extra-arg,$(CLANG_ARGS)) '\.cpp$$'
 
 # Include hygiene with clang-include-cleaner; IWYU keep/export pragmas apply.

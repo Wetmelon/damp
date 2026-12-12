@@ -526,7 +526,7 @@ TEST_SUITE("Law of a constexpr design") {
             for (int k = 0; k < 300; ++k) {
                 const double u = std::sin(0.031 * k) + ((k / 70) % 2 == 0 ? 0.4 : -0.4);
                 const auto   y = ColVec<1>(plant.C.template as<double>() * truth.template as<double>()) + ColVec<1>{1e-3 * std::sin(1.7 * k)};
-                using S = typename std::remove_cvref_t<decltype(held.state())>::value_type;
+                using S = std::remove_cvref_t<decltype(held.state())>::value_type;
                 const ColVec<1, S> ys{static_cast<S>(y(0))};
                 const ColVec<1, S> us{static_cast<S>(u)};
                 on_constants.update(ys);

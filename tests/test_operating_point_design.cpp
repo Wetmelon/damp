@@ -885,9 +885,9 @@ TEST_SUITE("Operating point designs") {
     TEST_CASE("A target holds r at the point only where it anchors a filter on a disturbance: a measured d alone keeps none") {
         using Measured = std::remove_cvref_t<decltype(std::declval<Law<kLqrPush, float>::Dense&>().target)>;
         using Anchored = std::remove_cvref_t<decltype(std::declval<Law<kLqgDist, float>::Dense&>().target)>;
-        static_assert(!Measured::kReference && std::is_empty_v<typename Measured::Reference>);
+        static_assert(!Measured::kReference && std::is_empty_v<Measured::Reference>);
         static_assert(Anchored::kReference);
-        static_assert(sizeof(typename Measured::Reference) <= 1);
+        static_assert(sizeof(Measured::Reference) <= 1);
     }
 
     TEST_CASE_TEMPLATE("An LQI or LQGI whose integrated output reads the input holds still at its point: the Law and ::Dense", T, float, double) {

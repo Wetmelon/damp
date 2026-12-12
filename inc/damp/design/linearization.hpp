@@ -95,14 +95,14 @@ consteval size_t model_count() {
 /** @brief The scalar a nonlinear design works in: the model's when its type gives it, else the point's entries' (double when it gives none). */
 template<typename F, typename P>
 struct ModelScalar {
-    using type = typename P::scalar; ///< The point's
+    using type = P::scalar; ///< The point's
 };
 
 /** @brief A model whose call gives its scalar. */
 template<typename F, typename P>
     requires shaped_model<F>
 struct ModelScalar<F, P> {
-    using type = typename model_shape<F>::scalar; ///< The model's
+    using type = model_shape<F>::scalar; ///< The model's
 };
 
 /**
@@ -116,7 +116,7 @@ template<typename F, typename P>
 struct ModelSizes {
     static constexpr size_t states = (P::states > 0) ? P::states : model_count<F, 0>(); ///< NX (0: unknown)
     static constexpr size_t inputs = (P::inputs > 0) ? P::inputs : model_count<F, 1>(); ///< NU (0: unknown)
-    using scalar = typename ModelScalar<F, P>::type;                                    ///< The scalar it computes in
+    using scalar = ModelScalar<F, P>::type;                                             ///< The scalar it computes in
 
     /** @brief The compile-time check of the sizes: known, and the point's the model's; false refuses. */
     static consteval bool known() {
@@ -361,7 +361,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
     } else {
         constexpr size_t NX = Sizes::states;
         constexpr size_t NU = Sizes::inputs;
-        using T = typename Sizes::scalar;
+        using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
         constexpr bool kOutput = kStateOutput || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };

@@ -485,7 +485,7 @@ namespace detail {
 template<const auto& M>
 inline constexpr auto pattern_of = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;
-    using Value = typename Stored::value_type;
+    using Value = Stored::value_type;
     SparsityPattern<Stored::rows(), Stored::cols()> p{};
     for (size_t r = 0; r < Stored::rows(); ++r) {
         for (size_t c = 0; c < Stored::cols(); ++c) {

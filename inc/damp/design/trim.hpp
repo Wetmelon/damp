@@ -541,7 +541,7 @@ template<bool kMeasured, typename F, typename H, typename... Opts>
     } else {
         constexpr size_t NX = Sizes::states;
         constexpr size_t NU = Sizes::inputs;
-        using T = typename Sizes::scalar;
+        using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
         constexpr bool kOutput = !kMeasured || requires(const H& h, const ColVec<NX, T>& x, const ColVec<NU, T>& u) { h(x, u); };

@@ -1295,14 +1295,14 @@ template<size_t NX, size_t NU, typename T = float, typename Store = detail::Held
 struct StateFeedforward {
     /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
-        [[no_unique_address]] typename Store::PointX x{}; ///< x_op on the model
-        [[no_unique_address]] typename Store::PointU u{}; ///< u_op
+        [[no_unique_address]] Store::PointX x{}; ///< x_op on the model
+        [[no_unique_address]] Store::PointU u{}; ///< u_op
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
 
-    [[no_unique_address]] typename Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
-    [[no_unique_address]] typename Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
-    [[no_unique_address]] Point                  point{};  ///< The operating point x* and u* are absolute about (a design that took one)
+    [[no_unique_address]] Store::B_pinv B_pinv{}; ///< B⁺: u* per unit state step
+    [[no_unique_address]] Store::drift  drift{};  ///< B⁺(A − I): u* per unit state
+    [[no_unique_address]] Point         point{};  ///< The operating point x* and u* are absolute about (a design that took one)
 
     constexpr StateFeedforward() = default;
 
@@ -1450,22 +1450,22 @@ struct OutputInverse {
     struct NoTracked {};
     /** @brief The operating point as the store holds it: columns that are members, or constants of the type whose zeros are no code. */
     struct HeldPoint {
-        [[no_unique_address]] typename Store::PointX                                                   x{};       ///< x_op on the model
-        [[no_unique_address]] typename Store::PointU                                                   u{};       ///< u_op
-        [[no_unique_address]] typename Store::PointY                                                   y{};       ///< y_op on the controlled outputs
+        [[no_unique_address]] Store::PointX                                                            x{};       ///< x_op on the model
+        [[no_unique_address]] Store::PointU                                                            u{};       ///< u_op
+        [[no_unique_address]] Store::PointY                                                            y{};       ///< y_op on the controlled outputs
         [[no_unique_address]] damp::conditional_t<Store::constant, NoTracked, damp::array<size_t, NU>> tracked{}; ///< The controlled outputs among the plant's, for set_operating_point (none on a `constexpr` design's Law)
     };
     using Point = detail::maybe<Store::point, HeldPoint, detail::OffSlot::inverse_offset>; ///< The operating point, where the design took one
 
-    [[no_unique_address]] typename Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
-    [[no_unique_address]] typename Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
-    [[no_unique_address]] typename Store::x_preview     x_preview{};           ///< x* per unit preview step
-    [[no_unique_address]] typename Store::u_preview     u_preview{};           ///< u* per unit preview step
-    [[no_unique_address]] typename Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
-    [[no_unique_address]] typename Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
-    [[no_unique_address]] typename Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
-    [[no_unique_address]] Point                         point{};               ///< The operating point y*, x* and u* are absolute about (a design that took one)
-    ColVec<NX, T>                                       zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
+    [[no_unique_address]] Store::x_hold        x_hold{};              ///< x* per unit y*ₖ
+    [[no_unique_address]] Store::u_hold        u_hold{};              ///< u* per unit y*ₖ
+    [[no_unique_address]] Store::x_preview     x_preview{};           ///< x* per unit preview step
+    [[no_unique_address]] Store::u_preview     u_preview{};           ///< u* per unit preview step
+    [[no_unique_address]] Store::zero_dynamics zero_dynamics{};       ///< The stable zero dynamics
+    [[no_unique_address]] Store::zero_preview  zero_preview{};        ///< Their input per unit preview step
+    [[no_unique_address]] Store::u_zero        u_zero{};              ///< u* per unit zero-dynamics state
+    [[no_unique_address]] Point                point{};               ///< The operating point y*, x* and u* are absolute about (a design that took one)
+    ColVec<NX, T>                              zero_dynamics_state{}; ///< The stable zero dynamics' state (0 at rest)
 
     constexpr OutputInverse() = default;
 

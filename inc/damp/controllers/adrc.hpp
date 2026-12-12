@@ -367,7 +367,7 @@ template<size_t NX, typename T = float, typename Gains = void>
 class ADRCController {
     static_assert(NX == 1 || NX == 2, "ADRC supports 1st- and 2nd-order plants only");
     using GainSet = damp::conditional_t<damp::is_same_v<Gains, void>, detail::ADRCGainSet<NX, T>, Gains>; ///< The gains' storage
-    using EsoStore = typename GainSet::Eso;                                                               ///< Where the ESO's maps live
+    using EsoStore = GainSet::Eso;                                                                        ///< Where the ESO's maps live
     static constexpr bool kHeld = !GainSet::constant;                                                     ///< The gains are members: set_gains changes them
     using Fixed = detail::fixed_limits_t<GainSet>;                                                        ///< void, the limits members; or the constants of the type they are (a `constexpr` design's Law)
     static constexpr bool kLimitsHeld = damp::is_same_v<Fixed, void>;                                     ///< The limits are members: set_limits changes them

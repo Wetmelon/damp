@@ -120,12 +120,12 @@ struct fixed_limits {
 template<typename Gains>
     requires requires { typename Gains::Limits; }
 struct fixed_limits<Gains> {
-    using type = typename Gains::Limits; ///< Constants of the type
+    using type = Gains::Limits; ///< Constants of the type
 };
 
 /** @brief void where a SISO law's limits are members, else the constants of the type they are: its gain store's Limits (fixed_limits). */
 template<typename Gains>
-using fixed_limits_t = typename fixed_limits<Gains>::type;
+using fixed_limits_t = fixed_limits<Gains>::type;
 
 /**
  * @brief A one-input law's command: the box on u, the box on its rate per second and on one tick's

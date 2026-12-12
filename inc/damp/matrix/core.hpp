@@ -1555,7 +1555,7 @@ namespace detail {
  */
 template<typename V>
 [[nodiscard]] constexpr V normalized_vector(const V& v) {
-    using T = typename V::value_type;
+    using T = V::value_type;
     using R = scalar_type_t<T>;
     constexpr size_t N = V::rows() * V::cols();
     if constexpr (damp::is_floating_point_v<T>) {

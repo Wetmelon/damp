@@ -79,7 +79,7 @@ struct scalar_of<Matrix<R, C, T>> {
 
 /** @brief The scalar of a weight's value. */
 template<typename V>
-using scalar_of_t = typename scalar_of<V>::type;
+using scalar_of_t = scalar_of<V>::type;
 
 /** @brief A weight's value that is an N × N matrix: a square Matrix of that size, or a floating-point scalar for N = 1. */
 template<typename V, size_t N>

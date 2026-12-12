@@ -718,7 +718,7 @@ private:
 
     /** @brief Whether every entry of @p model has a place in the model's store: finite, and on a masked store zero off its masks. */
     [[nodiscard]] static constexpr bool model_admits(const StateSpace<NX, NU, NY, T>& model) {
-        using M = typename Store::Model;
+        using M = Store::Model;
         return detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().A)>>(model.A)
             && detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().B)>>(model.B)
             && detail::store_admits<damp::remove_cvref_t<decltype(damp::declval<M&>().C)>>(model.C)
@@ -726,7 +726,7 @@ private:
     }
 
     /** @brief @p model in the model's store: itself, or its nonzeros on a masked store (which model_admits checks it fits). */
-    [[nodiscard]] static constexpr typename Store::Model model_store(const StateSpace<NX, NU, NY, T>& model)
+    [[nodiscard]] static constexpr Store::Model model_store(const StateSpace<NX, NU, NY, T>& model)
         requires(!Store::constant)
     {
         if constexpr (damp::is_same_v<typename Store::Model, StateSpace<NX, NU, NY, T>>) {
@@ -776,8 +776,8 @@ private:
     };
     struct NoAnchor {};
 
-    [[no_unique_address]] typename Store::Model                           sys_{};                         ///< The observer's model, [x; d]
-    [[no_unique_address]] typename Store::Gain                            M_{};                           ///< The innovation gain (zero when !valid_)
+    [[no_unique_address]] Store::Model                                    sys_{};                         ///< The observer's model, [x; d]
+    [[no_unique_address]] Store::Gain                                     M_{};                           ///< The innovation gain (zero when !valid_)
     ColVec<NX, T>                                                         x_{};                           ///< Estimate as stored: a deviation from the operating point about one, and from the anchor when ND > 0
     ColVec<NY, T>                                                         innov_{};                       ///< The last innovation y − C x̂ − D u the update took
     [[no_unique_address]] HeldInput                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough: none where the design's D is 0
@@ -971,10 +971,10 @@ struct MaskedObserver : ObserverMatrices<Res, T> {
         constexpr Model() = default;
 
         /** @brief From a dense model that fits the masks (FixedGainObserver checks it first). */
-        constexpr explicit Model(const typename Matrices::Plant& s) : A(s.A), B(s.B), C(s.C), D(s.D), Ts(s.Ts) {}
+        constexpr explicit Model(const Matrices::Plant& s) : A(s.A), B(s.B), C(s.C), D(s.D), Ts(s.Ts) {}
 
         /** @brief The model, dense. */
-        [[nodiscard]] constexpr typename Matrices::Plant dense() const { return {.A = A.to_matrix(), .B = B.to_matrix(), .C = C.to_matrix(), .D = D.to_matrix(), .Ts = Ts}; }
+        [[nodiscard]] constexpr Matrices::Plant dense() const { return {.A = A.to_matrix(), .B = B.to_matrix(), .C = C.to_matrix(), .D = D.to_matrix(), .Ts = Ts}; }
     };
     using Gain = MaskedOf<Matrices::kM>; ///< M
     template<size_t N>
@@ -1008,7 +1008,7 @@ struct ConstantObserver : ObserverMatrices<Res, T> {
     using PointU = ConstantMasked<Matrices::kPointU>; ///< The point's u
     using PointY = ConstantMasked<Matrices::kPointY>; ///< The point's y
 
-    static constexpr typename Matrices::Plant model{.A = Matrices::kA, .B = Matrices::kB, .C = Matrices::kC, .D = Matrices::kD, .Ts = Matrices::filter.sys.Ts}; ///< What model() reads
+    static constexpr Matrices::Plant model{.A = Matrices::kA, .B = Matrices::kB, .C = Matrices::kC, .D = Matrices::kD, .Ts = Matrices::filter.sys.Ts}; ///< What model() reads
 };
 
 /** @brief The runtime an observer design runs as: none for anything else. */

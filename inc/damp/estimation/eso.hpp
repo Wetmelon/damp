@@ -399,9 +399,9 @@ class ESO {
     template<size_t, typename, typename>
     friend class ESO;
 
-    [[no_unique_address]] typename Store::Phi              Phi_{};                         ///< ZOH state map
-    [[no_unique_address]] typename Store::Gamma            Gamma_{};                       ///< ZOH input map
-    [[no_unique_address]] typename Store::L                L_{};                           ///< Current-estimator gain
+    [[no_unique_address]] Store::Phi                       Phi_{};                         ///< ZOH state map
+    [[no_unique_address]] Store::Gamma                     Gamma_{};                       ///< ZOH input map
+    [[no_unique_address]] Store::L                         L_{};                           ///< Current-estimator gain
     ColVec<NX + 1, T>                                      z_{};                           ///< ESO state: [ŷ, ŷ̇, …, f̂]
     ColVec<1, T>                                           innov_{};                       ///< The last innovation y − ŷ the update took
     T                                                      u_prev_{T{0}};                  ///< Last applied command (post-saturation)

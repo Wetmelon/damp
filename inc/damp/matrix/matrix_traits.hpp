@@ -54,7 +54,7 @@ struct scalar_type<damp::complex<T>> {
 };
 
 template<typename T>
-using scalar_type_t = typename scalar_type<T>::type;
+using scalar_type_t = scalar_type<T>::type;
 
 namespace detail {
 template<typename From, typename To>

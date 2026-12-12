@@ -88,7 +88,7 @@ struct GainMask {
 template<const auto& M>
 inline constexpr auto nonzero_mask = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;
-    using Value = typename Stored::value_type;
+    using Value = Stored::value_type;
     GainMask<Stored::rows(), Stored::cols()> mask{};
     for (size_t r = 0; r < Stored::rows(); ++r) {
         for (size_t c = 0; c < Stored::cols(); ++c) {
@@ -515,7 +515,7 @@ template<size_t R, size_t C, size_t NR, size_t NC, typename T>
 template<const auto& M>
 inline constexpr auto nonzero_values = [] {
     using Stored = damp::remove_cvref_t<decltype(M)>;
-    using Value = typename Stored::value_type;
+    using Value = Stored::value_type;
     constexpr size_t                    N = mask_count<nonzero_mask<M>>;
     damp::array<Value, (N > 0) ? N : 1> out{};
     size_t                              k = 0;

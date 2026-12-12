@@ -160,7 +160,7 @@ template<typename Kind, typename L, typename R>
 
 /** @brief The type of the first option of the kind @p Kind among @p Opts (a design takes at most one), else @p Default. */
 template<typename Kind, typename Default, typename... Opts>
-using option_t = typename decltype((OptionPick<Kind, damp::remove_cvref_t<Opts>>{} | ... | OptionPick<Kind, Default>{}))::type;
+using option_t = decltype((OptionPick<Kind, damp::remove_cvref_t<Opts>>{} | ... | OptionPick<Kind, Default>{}))::type;
 
 /**
  * @brief The option of the kind @p Kind among @p opts, which hold one: for code inside an
@@ -462,7 +462,7 @@ struct option_kind_of {
 template<typename O>
     requires requires { typename O::option_kind; }
 struct option_kind_of<O> {
-    using type = typename O::option_kind; ///< The kind it names
+    using type = O::option_kind; ///< The kind it names
 };
 
 /**
@@ -473,7 +473,7 @@ struct option_kind_of<O> {
  */
 template<typename Given, typename... Kinds>
 consteval bool refuse_known_option() {
-    using K = typename option_kind_of<Given>::type;
+    using K = option_kind_of<Given>::type;
     if constexpr (damp::is_same_v<K, kind::InputLimits>) {
         static_assert(option_of_kinds<Given, Kinds...>, "InputLimits bounds a law's command: an option of design::state_feedback, mpc, pid, pr, lead_lag, smc, stsmc, adrc, esc, pll and relay_test, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::InputRateLimits>) {
@@ -597,7 +597,7 @@ template<typename Set, typename L, typename R>
 
 /** @brief The first of @p Opts of no kind @p Set lists, else void: the option a design's refusal names. */
 template<typename Set, typename... Opts>
-using unlisted_t = typename decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | ... | UnlistedPick<Set, void>{}))::type;
+using unlisted_t = decltype((UnlistedPick<Set, damp::remove_cvref_t<Opts>>{} | ... | UnlistedPick<Set, void>{}))::type;
 
 /**
  * @brief The kinds of option a design takes, each design's list in one place

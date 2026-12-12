@@ -119,7 +119,7 @@ inline constexpr size_t plant_outputs = plant_shape<plant_t<P>>::NY;
 
 /** @brief The scalar of a plant @p P. */
 template<PlantModel P>
-using plant_scalar_t = typename plant_shape<plant_t<P>>::T;
+using plant_scalar_t = plant_shape<plant_t<P>>::T;
 
 /**
  * @brief Whether a plant's model is refused before any design runs on it: ok for a StateSpace; for

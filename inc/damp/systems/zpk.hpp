@@ -830,7 +830,7 @@ using damp::to_zpk;
  * @note Compare with MATLAB®'s minreal(zpk_sys) in factored form.
  */
 template<size_t Nz, size_t Np, typename T = double>
-[[nodiscard]] constexpr typename ZPK<Nz, Np, T>::CancelResult
+[[nodiscard]] constexpr ZPK<Nz, Np, T>::CancelResult
 minreal_zpk(const ZPK<Nz, Np, T>& sys, T tol = damp::sqrt(eps<T>())) {
     return sys.cancel_matching(tol);
 }

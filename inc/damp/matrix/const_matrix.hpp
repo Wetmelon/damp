@@ -92,7 +92,7 @@ constexpr void const_rows_times(ColVec<NR, T>& out, const ColVec<NC, T>& x, damp
 template<const auto& M>
 struct ConstMatrix {
     using Stored = damp::remove_cvref_t<decltype(M)>; ///< The matrix's type
-    using Scalar = typename Stored::value_type;       ///< Its scalar
+    using Scalar = Stored::value_type;                ///< Its scalar
 
     /** @brief Rows. */
     [[nodiscard]] static constexpr size_t rows() { return Stored::rows(); }

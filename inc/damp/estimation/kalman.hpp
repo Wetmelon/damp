@@ -1335,9 +1335,9 @@ namespace detail {
  */
 template<typename Store, size_t NXE, size_t NU, size_t NY, typename T>
 struct HeldFilterPoint {
-    [[no_unique_address]] typename Store::template PointX<NXE> x{}; ///< x_op on the model before d
-    [[no_unique_address]] typename Store::PointU               u{}; ///< u_op, then 0 for a measured disturbance's
-    [[no_unique_address]] typename Store::PointY               y{}; ///< y_op
+    [[no_unique_address]] Store::template PointX<NXE> x{}; ///< x_op on the model before d
+    [[no_unique_address]] Store::PointU               u{}; ///< u_op, then 0 for a measured disturbance's
+    [[no_unique_address]] Store::PointY               y{}; ///< y_op
 
     constexpr HeldFilterPoint() = default;
 
@@ -2113,19 +2113,19 @@ private:
     /** @brief Keep an update's outcome for last_status(). */
     constexpr void record(bool taken) { last_status_ = taken ? UpdateStatus::ok : UpdateStatus::refused; }
 
-    [[no_unique_address]] typename Store::Model         sys{};                          ///< The filter's model
-    ColVec<NX, T>                                       x{};                            ///< Estimate as stored: a deviation from the operating point about one
-    ColVec<NU, T>                                       u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
-    ColVec<NY, T>                                       innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
-    Matrix<NX, NX, T>                                   S_{initial_factor()};           ///< Lower-triangular factor of the error covariance, P = S Sᵀ
-    [[no_unique_address]] typename Store::ProcessNoise  Q_{};                           ///< Process noise covariance
-    [[no_unique_address]] typename Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
-    [[no_unique_address]] typename Store::ProcessFactor Gamma_{};                       ///< Γ, Γ Γᵀ = G Q Gᵀ, factored once
-    [[no_unique_address]] typename Store::ReadingFactor Lr_{};                          ///< H R Hᵀ factored once; not valid when it is not a covariance, and update(y) then refuses
-    UpdateStatus                                        last_status_{UpdateStatus::ok}; ///< What the last measurement update did
-    bool                                                model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
-    bool                                                covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
-    [[no_unique_address]] Point                         point_{};                       ///< The operating point the deviations are about (a design that took one)
+    [[no_unique_address]] Store::Model         sys{};                          ///< The filter's model
+    ColVec<NX, T>                              x{};                            ///< Estimate as stored: a deviation from the operating point about one
+    ColVec<NU, T>                              u_prev_{initial_input()};       ///< The input the plant holds, for the feedthrough
+    ColVec<NY, T>                              innov_{};                       ///< The innovation of the last update(y) taken, the model's own reading
+    Matrix<NX, NX, T>                          S_{initial_factor()};           ///< Lower-triangular factor of the error covariance, P = S Sᵀ
+    [[no_unique_address]] Store::ProcessNoise  Q_{};                           ///< Process noise covariance
+    [[no_unique_address]] Store::ReadingNoise  R_{};                           ///< Measurement noise covariance of the model's own reading
+    [[no_unique_address]] Store::ProcessFactor Gamma_{};                       ///< Γ, Γ Γᵀ = G Q Gᵀ, factored once
+    [[no_unique_address]] Store::ReadingFactor Lr_{};                          ///< H R Hᵀ factored once; not valid when it is not a covariance, and update(y) then refuses
+    UpdateStatus                               last_status_{UpdateStatus::ok}; ///< What the last measurement update did
+    bool                                       model_valid_{Store::constant};  ///< Built from a successful design, or a discrete model whose noise factors; a constant store does not compile otherwise
+    bool                                       covariance_valid_{true};        ///< P₀, at construction or the last reset(x0, P0), factored
+    [[no_unique_address]] Point                point_{};                       ///< The operating point the deviations are about (a design that took one)
 };
 
 /** @brief Deduce the filter from its design, keeping the result's scalar and its operating point: KalmanFilter kf{res.as<float>()}. */
