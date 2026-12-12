@@ -51,8 +51,8 @@ template<typename M, typename Fill>
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
-    ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
-    const T* const lp = L.data();     // storage, as detail::forward_solved() reads it
+    ColVec<N, T>   x{detail::unfilled}; // every entry written before it is read
+    const T* const lp = L.data();       // storage, as detail::forward_solved() reads it
     const T* const bp = b.data();
     T* const       xp = x.data();
 
@@ -79,8 +79,8 @@ constexpr ColVec<N, T> forward_substitute(const Matrix<N, N, T>& L, const ColVec
  */
 template<size_t N, typename T>
 constexpr ColVec<N, T> backward_substitute_transpose(const Matrix<N, N, T>& L, const ColVec<N, T>& b) {
-    ColVec<N, T> x{detail::unfilled}; // every entry written before it is read
-    const T* const lp = L.data();     // storage, as detail::forward_solved() reads it
+    ColVec<N, T>   x{detail::unfilled}; // every entry written before it is read
+    const T* const lp = L.data();       // storage, as detail::forward_solved() reads it
     const T* const bp = b.data();
     T* const       xp = x.data();
 
@@ -389,7 +389,7 @@ namespace detail {
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> lu_solved(
     const damp::tuple<Matrix<N, N, T>, Matrix<N, N, T>, damp::array<size_t, N>>& lu,
-    const Matrix<N, M, T>&                                                    B
+    const Matrix<N, M, T>&                                                       B
 ) {
     // damp::get, not a structured binding: that needs std::tuple_size, absent under ETL_NO_STL.
     const auto& L = damp::get<0>(lu);
