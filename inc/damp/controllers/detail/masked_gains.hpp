@@ -119,13 +119,13 @@ inline constexpr auto mask_layout = [] {
     constexpr size_t NR = MaskType::rows();
     constexpr size_t NC = MaskType::cols();
     constexpr size_t N = Mask.count();
-    struct Layout {
+    struct IndexMap {
         damp::array<size_t, NR + 1>                          row_begin{};
         damp::array<size_t, (N > 0) ? N : 1>                 col{};
         damp::array<size_t, ((NR * NC) > 0) ? (NR * NC) : 1> slot{};
     };
-    Layout out{};
-    size_t k = 0;
+    IndexMap out{};
+    size_t   k = 0;
     for (size_t r = 0; r < NR; ++r) {
         out.row_begin[r] = k;
         for (size_t c = 0; c < NC; ++c) {

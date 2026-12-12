@@ -17,3 +17,7 @@ CONFIG_COMPILER_PATH=
 # supports, and the newest on hand. Each defaults to its name on PATH; a missing one is skipped.
 #   CONFIG_CODEGEN_CLANG19=C:/Tools/LLVM-19.1.0/bin/clang++   # default clang++-19
 #   CONFIG_CODEGEN_CLANG=C:/Tools/LLVM/bin/clang++            # default clang++
+
+# The oldest g++ Damp supports, 13.3 (AGENTS.md), which compiles the tests of what older g++
+# rejects (tests/Tupfile.lua). Defaults to g++-13 on PATH; a missing one, or another version, is skipped.
+#   CONFIG_GCC_FLOOR=C:/Tools/gcc-13.3.0-2/bin/g++            # default g++-13
