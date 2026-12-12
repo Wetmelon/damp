@@ -2291,7 +2291,7 @@ template<
     const auto cost = mpc_continuous_cost<D>(sys, measured.Bd, Ts, input_delays_of<NU>(delay, Ts));
     const auto map = held_map_of<NY, T>(held);
     out.mpc = mpc_impl<NP, NC, NM, NT_max>(m.law, *Bd, Matrix<NY, NM, T>{}, weights, constraints_about<NXL, NID>(constraints, point), terminal, budget, cost); // about a point, on the deviations
-    out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd), point, map);
+    out.target = target_at<NID>(held_target<D>(sys, Ts, held, delay, *Bd, Matrix<0, NY, T>{}, &m), point, map);                                                // on the QP's model, sampled once
     out = set_status(out, first_failure(out.mpc.status, out.target.status, in_output_order<NY>(held) ? DesignStatus::ok : DesignStatus::bad_weights));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, Bounds<0, T>{});
@@ -2357,8 +2357,13 @@ template<
         const Matrix<NXL, NM, T> Bm_law = Bm->template block<NXL, NM>(0, 0); // the law's model: before the late readings' delay states
         out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, cost);
     }
-    //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
-    out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm), point, map);
+    //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output.
+    //! Without a late reading that is the QP's model, sampled once.
+    if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>) {
+        out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, Matrix<0, NY, T>{}, &m), point, map);
+    } else {
+        out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm), point, map);
+    }
     out = set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
