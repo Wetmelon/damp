@@ -1,4 +1,6 @@
 ---
+# readability-redundant-parentheses: its fix deletes the name of an `auto` template parameter
+# (`Law<Res, T>` becomes `Law<, T>`), and drops the parentheses a `decltype(auto)` return needs.
 Checks: "*,
   -abseil-*,
   -altera-*,
@@ -32,6 +34,7 @@ Checks: "*,
   -readability-identifier-length,
   -readability-function-cognitive-complexity,
   -readability-redundant-member-init,
+  -readability-redundant-parentheses,
   -hicpp-avoid-c-arrays,
   -hicpp-explicit-conversions,
   -hicpp-signed-bitwise,
