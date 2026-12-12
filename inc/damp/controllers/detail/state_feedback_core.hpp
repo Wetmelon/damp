@@ -51,9 +51,9 @@ struct IntegralAction {
     [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = r − Ci·(measurement)
     [[no_unique_address]] CiuMatrix    Ci_u{};                        ///< Ci·D: the integrated outputs' feedthrough of the input
     [[no_unique_address]] Step         step{held_or_off<Step>(T{1})}; ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); none on a `constexpr` design's Law, whose is the type's
-    ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough
+    ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough (after a predict, the feedthrough Ci·D·u of the input it took: a second integrates 0)
     [[no_unique_address]] HeldY        y{};                           ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with
+    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with (under back-calculation moved with ξ by each predict, to the command asked at the new ξ)
     [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
 };
 
@@ -1432,6 +1432,47 @@ private:
         return c;
     }();
 
+    /** @brief The integrators' columns of K, the last NI: the ones ∂u/∂ξ = −K reads (command_move). */
+    static constexpr damp::array<bool, NK> kIntegratorColumns = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = NXL; j < NK; ++j) {
+            c[j] = true;
+        }
+        return c;
+    }();
+
+    /** @brief A move of the integrators, read at K's columns: at integrator i's column, entry i of the move (command_move). */
+    struct IntegratorMove {
+        const ColVec<NI, T>* dxi{}; ///< The move of ξ
+
+        /** @brief The move's entry at K's column @p C, one of the integrators'. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            static_assert(C >= NXL, "Only the integrators' columns of K read a move of ξ.");
+            return (*dxi)(C - NXL);
+        }
+    };
+
+    /**
+     * @brief ∂u/∂ξ·@p dxi: the move of the command a move of the integrators by dxi makes, −K's
+     *        integrator columns times it, each input's row over the entries the gain's store holds
+     *        (a `constexpr` design's zeros no code), with no read of K at an index the compiler does
+     *        not know
+     */
+    [[nodiscard]] constexpr ColVec<NU, T> command_move(const ColVec<NI, T>& dxi) const
+        requires(NI > 0)
+    {
+        ColVec<NU, T> out{};
+        command_move_rows(out, IntegratorMove{&dxi}, damp::make_index_sequence<NU>{});
+        return out;
+    }
+
+    /** @brief command_move()'s inputs @p I. */
+    template<size_t... I>
+    constexpr void command_move_rows(ColVec<NU, T>& out, const IntegratorMove& move, damp::index_sequence<I...> /*inputs*/) const {
+        ((out[I] = -detail::store_row_times<I, kIntegratorColumns>(K, move)), ...);
+    }
+
     /**
      * @brief z = [x − x*; ξ], what K multiplies, read in its pieces at K's columns and never built:
      *        x − x* on the plant's states, x − u* on the delay states (each one's reference is the input
@@ -1448,18 +1489,32 @@ private:
 
         static constexpr bool kLessPoint = kPointState && AboutPoint; ///< x* about the point, on a measured state: x_op off first
 
+        /**
+         * @brief @p v less entry @p I of the point's store @p p, formed (detail::formed) where the
+         *        store holds one: K multiplies it, and under fast-math K·(x − x_op) with K and x_op
+         *        constants of a Law's type folds to K·x − K·x_op, rounded at K·x_op's resolution
+         */
+        template<size_t I, typename S>
+        [[nodiscard]] static constexpr T less_point(T v, const S& p) {
+            if constexpr (detail::store_holds<S, I, 0>()) {
+                return detail::formed(detail::less_column_entry<I>(v, p));
+            } else {
+                return v;
+            }
+        }
+
         /** @brief z's entry @p C: on a measured state about a point, (x − x_op) − x*, the deviation first. */
         template<size_t C>
         [[nodiscard]] constexpr T at() const {
             if constexpr (C < NX) {
                 if constexpr (kLessPoint) {
-                    return detail::less_column_entry<C>((*x)(C), point->x) - (*x_ref)(C);
+                    return less_point<C>((*x)(C), point->x) - (*x_ref)(C);
                 } else {
                     return (*x)(C) - (*x_ref)(C);
                 }
             } else if constexpr (C < NXL) {
                 if constexpr (kLessPoint) {
-                    return detail::less_column_entry<(C - NX) % NU>((*x)(C), point->u) - (*u_ref)((C - NX) % NU);
+                    return less_point<(C - NX) % NU>((*x)(C), point->u) - (*u_ref)((C - NX) % NU);
                 } else {
                     return (*x)(C) - (*u_ref)((C - NX) % NU);
                 }
@@ -1678,7 +1733,16 @@ private:
         return command<AboutPoint>(u_ref, Deviation<NS, AboutPoint>{&x, &x_ref, &u_ref, integrator_state(), point_state()});
     }
 
-    /** @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p r and the measurement, with the feedthrough @p fed (Ci·D·u) it carries added back. */
+    /**
+     * @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p r and the
+     *        measurement, with the feedthrough @p fed (Ci·D·u) it carries added back
+     *
+     * About a point each difference of large terms is formed (detail::formed) before the next term
+     * meets it: on the measured state r comes less its value at the point, then Ci·x, absolute, is
+     * taken off it; through a filter r and the reading are both absolute, and their difference is
+     * formed before the feedthrough adds to it. Under fast-math (r + Ci·D·u) − y would otherwise
+     * round the feedthrough at r's resolution every tick: 2.4e-4 at r = 4096 in float.
+     */
     template<bool AboutPoint, size_t NS, size_t NMeas>
     [[nodiscard]] constexpr ColVec<NU, T> integral_law(
         const ColVec<NI, T>&    r,
@@ -1689,7 +1753,13 @@ private:
         const ColVec<NI, T>&    fed
     ) {
         const ColVec<NU, T> u = reference_law<AboutPoint>(x, x_ref, u_ref);
-        integral.e = ColVec<NI, T>((r - (integral.Ci * meas)) + fed);
+        if constexpr (kPointIntegral) {
+            integral.e = ColVec<NI, T>((detail::formed(r) - (integral.Ci * meas)) + fed); // r − r_op, formed
+        } else if constexpr (kPoint) {
+            integral.e = ColVec<NI, T>(detail::formed(ColVec<NI, T>(r - (integral.Ci * meas))) + fed); // r − y, both absolute
+        } else {
+            integral.e = ColVec<NI, T>((r - (integral.Ci * meas)) + fed);
+        }
         return u;
     }
 
@@ -1727,11 +1797,18 @@ private:
      * every target and under any floating-point flags, not a rounding of two formulas. Neither
      * anti-windup decides on it: both take it in proportion, so an excess that rounds to a few
      * ulps moves the integrators by as little.
+     *
+     * The held error is left at the feedthrough Ci·D·u of the input just applied, as
+     * point_error() starts it: a second predict before the next control (a missed tick) integrates
+     * what a back_calculate in between moved that feedthrough by, −h·Ci·D·Δu, and 0 without one,
+     * not −h·Ci·D·u. The same product forms both, so with no report between them the second
+     * difference is 0 on the same operands.
      */
     constexpr void integrate()
         requires(NI > 0)
     {
-        const ColVec<NI, T> e = integral.e - (integral.Ci_u * applied_.applied);
+        const ColVec<NI, T> fed(integral.Ci_u * applied_.applied); // no code where D = 0 on a `constexpr` design's Law: the product is masked
+        const ColVec<NI, T> e = integral.e - fed;
         const T             h = integrator_step();
         if constexpr (Store::constant) {
             if constexpr (Store::kTrackingTime > T{0}) { // the design's choice: the other is no code
@@ -1744,8 +1821,7 @@ private:
         } else {
             integrate_within_clamp(e, h);
         }
-        integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls xi in
-        integral.e = ColVec<NI, T>{};
+        integral.e = fed; // the period's error taken: a predict before the next control integrates 0, as point_error()'s start
     }
 
     /** @brief The change of ξ that takes the last command onto the input applied: (∂u/∂ξ)⁺ times the excess, the applied input less the command asked (0 where no clamp cut). */
@@ -1753,9 +1829,22 @@ private:
         return ColVec<NI, T>(integral.unwind * ColVec<NU, T>(applied_.applied - integral.asked));
     }
 
-    /** @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the excess, the applied input less the command asked, through (∂u/∂ξ)⁺. */
+    /**
+     * @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the
+     *        excess, the applied input less the command asked, through (∂u/∂ξ)⁺, into their limits;
+     *        the command asked moves with them, by ∂u/∂ξ·Δξ
+     *
+     * The excess is the last command's, asked at the ξ before this predict: once the integrators
+     * have moved, the command at the new ξ is the one asked plus ∂u/∂ξ·Δξ (command_move), and that
+     * is what a second predict before the next control compares the applied input with. That
+     * one takes back what the command at the new ξ is still past the clamp: at T_t ≤ Ts with at
+     * least as many integrators as inputs, the first predict's step, so the command rests on the
+     * limit, where the old excess taken again put it as far past the limit's other side.
+     */
     constexpr void unwind_against_clamp(const ColVec<NI, T>& e, T h) {
-        integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * excess_in_xi()));
+        const ColVec<NI, T> from = integral.xi;
+        integral.xi = clamp_integral(ColVec<NI, T>((from + (h * e)) + (back_calculation_share() * excess_in_xi()))); // a limit narrowed at run time pulls ξ in
+        integral.asked = ColVec<NU, T>(integral.asked + command_move(ColVec<NI, T>(integral.xi - from)));
     }
 
     /**
@@ -1797,6 +1886,7 @@ private:
             const T up = damp::max(step, T{0}); // the step's ends are 0 and step: up the upper, step − up the lower, exactly
             integral.xi(i) += damp::max(step - up, damp::min(up, step + w(i)));
         }
+        integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls ξ in
     }
 };
 

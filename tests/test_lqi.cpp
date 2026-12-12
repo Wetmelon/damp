@@ -12,10 +12,12 @@
 
 #include "damp/backend.hpp"
 #include "damp/controllers/detail/lq_cost.hpp"
+#include "damp/controllers/lqgi.hpp"
 #include "damp/controllers/lqi.hpp"
 #include "damp/controllers/state_feedback.hpp"
 #include "damp/design/riccati.hpp"
 #include "damp/design/status.hpp"
+#include "damp/estimation/kalman.hpp"
 #include "damp/math/complex.hpp"
 #include "damp/math/math.hpp"
 #include "damp/matrix/matrix.hpp"
@@ -486,6 +488,41 @@ constexpr StateSpace<1, 1, 1, double, 1, 1> feedthrough_plant(double D, double T
     const double b = (Ts > 0.0) ? 1.0 - a : 1.0;
     return {.A = Matrix<1, 1>{{a}}, .B = Matrix<1, 1>{{b}}, .C = Matrix{{1.0}}, .D = Matrix<1, 1>{{D}}, .Ts = Ts};
 }
+
+// Its LQI and LQGI at D = 0.5, whose integrated output reads the input (Ci·D ≠ 0).
+constexpr design::LQRCost<1, 1>  kFedCost{.Q = 1.0, .R = 1.0};
+constexpr design::IntegralAction kFedIntegral{.Q = 10.0};
+constexpr auto                   kFedLqi = design::state_feedback(feedthrough_plant(0.5, 0.1), kFedCost, kFedIntegral);
+constexpr auto                   kFedLqgi = design::state_feedback(feedthrough_plant(0.5, 0.1), kFedCost, design::KalmanNoise<1, 1>{.Q = 1.0, .R = 0.01}, kFedIntegral);
+static_assert(kFedLqi.success && kFedLqgi.success);
+
+/**
+ * @brief A second predict with no control since the first (a missed tick) integrates nothing, and
+ *        a feedforward reported between the two its feedthrough alone, −h·Ci·D·u_ff (#403)
+ */
+template<typename T, typename Law>
+void check_second_predict(Law& law) {
+    const T            h = static_cast<T>(kFedLqi.integral.step);
+    const T            fed = static_cast<T>(kFedLqi.integral.Ci_u(0, 0)); // Ci·D
+    const ColVec<1, T> r{T{1}};
+    const ColVec<1, T> reading{static_cast<T>(0.3)};
+    for (int k = 0; k < 3; ++k) {
+        law.update(reading);
+        const T u = law.control(r);
+        law.predict();
+        const T xi = law.integral.xi(0);
+        law.predict();
+        CHECK(within_ulps(law.integral.xi(0), xi, T{8}, h * fed * damp::abs(u))); // −h·Ci·D·u where the held error was 0
+    }
+    law.update(reading);
+    const T u = law.control(r);
+    law.predict();
+    const T xi = law.integral.xi(0);
+    const T ff = static_cast<T>(0.25);
+    law.back_calculate(ColVec<1, T>{u + ff}, ColVec<1, T>{ff}); // a feedforward added outside the law, over the next period
+    law.predict();
+    CHECK(within_ulps(law.integral.xi(0), xi - (h * fed * ff), T{8}, h * fed * damp::abs(u)));
+}
 } // namespace
 
 TEST_SUITE("LQI on a plant with feedthrough") {
@@ -523,6 +560,19 @@ TEST_SUITE("LQI on a plant with feedthrough") {
                 CHECK(y == doctest::Approx(1.0).epsilon(1e-9));
             }
         }
+    }
+
+    TEST_CASE_TEMPLATE("a second predict with no control between integrates nothing: LQI and LQGI, the Law and ::Dense (#403)", T, float, double) {
+        //! integrate() took the applied input's feedthrough off a held error it had set to 0: a
+        //! second predict integrated −h·Ci·D·u, a kick by the feedthrough alone.
+        Law<kFedLqi, T> lqi;
+        check_second_predict<T>(lqi);
+        typename Law<kFedLqi, T>::Dense lqi_dense{kFedLqi.as<T>()};
+        check_second_predict<T>(lqi_dense);
+        Law<kFedLqgi, T> lqgi;
+        check_second_predict<T>(lqgi);
+        typename Law<kFedLqgi, T>::Dense lqgi_dense{kFedLqgi.as<T>()};
+        check_second_predict<T>(lqgi_dense);
     }
 
     TEST_CASE("a failed design is not reported stable") {
