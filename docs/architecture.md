@@ -443,6 +443,7 @@ A law or a filter about a point holds it as a rest point: at x_op it commands u_
 - That is twice the bound `design::trim` certifies its answer to. The point a converged trim found passes, in float and in double.
 - Two trims give a point that is not at rest: one with a `StateDerivative`, on purpose, and one that did not converge, whose last iterate it is. `linearize` reads the model again there and does not carry the trim's status, so test the trim's own `success`.
 - A `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that the StateSpace is the deviation's model about that point, and the design takes it.
+- A linearization without an `OperatingPoint` is at the origin and about no point (`LinearizationResult::about_point`, #396): a design on it is the plain design on its Jacobians, and its `::Tunable` and `::Dense` hold no point. It still refuses an origin that is not at rest, and one where the output y = h(0, 0) is not 0 (`LinearizationResult::reads_zero`, the same bound on y as on the drift), an offset a law about no point would not subtract. `OperatingPoint{}` names the origin as the point.
 
 ## Errors
 

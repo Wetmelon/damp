@@ -14,7 +14,9 @@
  * plant in either is a PlantModel: a StateSpace, or a model that carries its own operating point
  * (LinearizationResult, and anything else with to_state_space(), operating_point, at_rest(),
  * success and status). Each design reads it through design::detail::plant_of, point_of and
- * model_status, so the forms stay two and the branching is here.
+ * model_status, so the forms stay two and the branching is here. A linearization that says it is
+ * about no point (about_point false: design::linearize without an OperatingPoint) runs as its
+ * StateSpace, about no point.
  *
  * A law or a filter about a point treats it as a rest point: it holds x_op with u_op and predicts
  * no motion there. A linearization knows whether that is so (its drift, the model's ẋ at the
@@ -76,6 +78,18 @@ struct NoPoint {
 template<typename P>
 inline constexpr bool has_point = !damp::is_same_v<damp::remove_cvref_t<P>, NoPoint>;
 
+/** @brief Whether a design on the plant @p P runs about a point the plant carries: a linearized model's about_point, true where it does not say, false for a StateSpace (whose point is an option). */
+template<typename P>
+consteval bool carries_point() {
+    if constexpr (is_state_space_v<P>) {
+        return false;
+    } else if constexpr (requires { P::about_point; }) {
+        return P::about_point;
+    } else {
+        return true;
+    }
+}
+
 /** @brief The StateSpace of a plant: itself, or a linearized model's to_state_space(). */
 template<PlantModel P>
 [[nodiscard]] constexpr decltype(auto) plant_of(const P& plant) {
@@ -129,7 +143,9 @@ using plant_scalar_t = plant_shape<plant_t<P>>::T;
  *
  * Every design that takes a PlantModel calls it, so each refuses a point that is not at rest: its
  * law or filter would hold x_op with u_op, where the model moves. A StateSpace has no model to
- * ask, with or without an OperatingPoint option.
+ * ask, with or without an OperatingPoint option. A linearization about no point (at the origin,
+ * carries_point false) is also refused, with not_at_rest, where its output there is not 0
+ * (reads_zero()): its law reads y as it is, and would take that offset for a deviation.
  */
 template<PlantModel P>
 [[nodiscard]] constexpr DesignStatus model_status(const P& plant) {
@@ -138,6 +154,8 @@ template<PlantModel P>
         return DesignStatus::ok;
     } else if (!plant.success) {
         return plant.status;
+    } else if constexpr (!carries_point<P>()) {
+        return (plant.at_rest() && plant.reads_zero()) ? DesignStatus::ok : DesignStatus::not_at_rest;
     } else {
         return plant.at_rest() ? DesignStatus::ok : DesignStatus::not_at_rest;
     }
@@ -153,7 +171,7 @@ template<typename P, typename... Opts>
 consteval bool check_point() {
     constexpr bool kOption = option_count<kind::OperatingPoint, Opts...> > 0;
     constexpr bool kOnce = detail::is_state_space_v<P> || !kOption;
-    static_assert(kOnce, "The linearization carries its operating point: give it as the plant alone, design::fn(design::linearize(f, h, OperatingPoint{...}), kTs, ...), with no OperatingPoint option beside it.");
+    static_assert(kOnce, "A linearization's operating point is linearize's option, where its Jacobians are: give it there, design::fn(design::linearize(f, h, OperatingPoint{...}), kTs, ...), with no OperatingPoint option beside the plant.");
     if constexpr (kOnce && kOption) {
         using Given = option_t<kind::OperatingPoint, void, Opts...>;
         constexpr bool kSized = (Given::states == 0 || Given::states == plant_states<P>) && (Given::inputs == 0 || Given::inputs == plant_inputs<P>)
@@ -168,8 +186,9 @@ consteval bool check_point() {
 
 /**
  * @brief The point a design on @p plant runs about, whole, in the plant's scalar: a linearized
- *        model's own, else the OperatingPoint among @p opts, its fields left out filled (x and u
- *        zero, y the model's C·x + D·u there), else NoPoint
+ *        model's own where it carries one (carries_point), NoPoint where it does not, else the
+ *        OperatingPoint among @p opts, its fields left out filled (x and u zero, y the model's
+ *        C·x + D·u there), else NoPoint
  */
 template<PlantModel P, typename... Opts>
 [[nodiscard]] constexpr auto point_of(const P& plant, const Opts&... opts) {
@@ -177,9 +196,13 @@ template<PlantModel P, typename... Opts>
     constexpr size_t NX = plant_states<P>;
     constexpr size_t NU = plant_inputs<P>;
     constexpr size_t NY = plant_outputs<P>;
-    if constexpr (!detail::is_state_space_v<P>) {
+    if constexpr (carries_point<P>()) {
         (static_cast<void>(opts), ...);
         return plant.operating_point.template as<T>();
+    } else if constexpr (!detail::is_state_space_v<P>) {
+        (static_cast<void>(opts), ...);
+        static_cast<void>(plant);
+        return NoPoint{}; // a linearization about no point: the plain design on its Jacobians
     } else if constexpr (option_count<kind::OperatingPoint, Opts...> == 0) {
         static_cast<void>(plant);
         return NoPoint{};

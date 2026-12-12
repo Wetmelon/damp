@@ -587,6 +587,43 @@ TEST_SUITE("Operating point designs") {
         CHECK_FALSE(dense.valid());
     }
 
+    TEST_CASE("A linearization without a point is about none: a design on it is the plain design, and ::Tunable and ::Dense hold no point (#396)") {
+        static constexpr auto f = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - (2.0 * damp::sin(x(0)))}; };
+        static constexpr auto h = [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0)}; };
+        static constexpr auto origin = design::linearize(f, h);
+        static constexpr auto named = design::linearize(f, h, design::OperatingPoint{}); // the origin, named: about it
+        static_assert(!origin.about_point && named.about_point && origin.at_rest() && origin.reads_zero());
+
+        static constexpr design::InputLimits kLimits{.lower = {kLow}, .upper = {kHigh}};
+        static constexpr auto                on_origin = design::state_feedback(origin, kTs, kWeights, kNoise, kLimits);
+        static constexpr auto                on_plant = design::state_feedback(origin.to_state_space(), kTs, kWeights, kNoise, kLimits);
+        static constexpr auto                on_named = design::state_feedback(named, kTs, kWeights, kNoise, kLimits);
+        static_assert(on_origin.success && on_named.success);
+        static_assert(std::is_same_v<decltype(on_origin), decltype(on_plant)>); // the plain design on the Jacobians
+        static_assert(std::is_same_v<Law<on_origin, float>::Dense, Law<on_plant, float>::Dense>);
+        static_assert(sizeof(Law<on_origin, float>::Tunable) == sizeof(Law<on_plant, float>::Tunable));
+        static_assert(sizeof(Law<on_origin, float>::Tunable) < sizeof(Law<on_named, float>::Tunable)); // a point named is held, zero or not
+        static_assert(sizeof(Law<on_origin, float>::Dense) < sizeof(Law<on_named, float>::Dense));
+        static_assert(sizeof(Law<on_origin, float>) == sizeof(Law<on_named, float>)); // constants of the type: a zero point costs the Law nothing either way
+        static_assert(std::is_same_v<decltype(design::kalman(origin, kTs, kNoise)), decltype(design::kalman(origin.to_state_space(), kTs, kNoise))>);
+
+        // A reading with an offset at the origin, which a law about no point would take for a
+        // deviation: refused without a point, and subtracted about OperatingPoint{}
+        static constexpr auto biased = [](const ColVec<2>& x, const ColVec<1>& /*u*/) { return ColVec{x(0) + 0.2}; };
+        const auto            unnamed = design::linearize(f, biased);
+        CHECK(unnamed.success);
+        CHECK_FALSE(unnamed.reads_zero());
+        CHECK(design::state_feedback(unnamed, kTs, kWeights).status == design::DesignStatus::not_at_rest);
+        CHECK(design::kalman(unnamed, kTs, kNoise).status == design::DesignStatus::not_at_rest);
+        const auto about = design::state_feedback(design::linearize(f, biased, design::OperatingPoint{}), kTs, kWeights);
+        CHECK(about.success);
+        CHECK(about.operating_point.y(0) == 0.2);
+
+        // An origin where the model moves is refused as a point is
+        static constexpr auto pulled = [](const ColVec<2>& x, const ColVec<1>& u) { return ColVec{x(1), u(0) - 2.0}; };
+        CHECK(design::state_feedback(design::linearize(pulled, h), kTs, kWeights).status == design::DesignStatus::not_at_rest);
+    }
+
     TEST_CASE("An observer about a point takes absolute readings and inputs, and its estimate is absolute") {
         static constexpr auto kAbout = design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0}, kPoint);
         static constexpr auto kPlain = design::observer(kCart, kTs, design::ObserverPoles{-20.0, -25.0});

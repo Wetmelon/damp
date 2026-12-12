@@ -41,7 +41,7 @@ enum class DesignStatus : uint8_t {
     not_placeable,       ///< Pole placement cannot assign the requested spectrum
     invalid_sample_time, ///< Ts ≤ 0 or non-finite, Ts given for an already-discrete plant, or no design for this time domain. Ts = 0 is often plain braces in the Ts slot: fn(plant, {}, …) is the sampled form
     invalid_parameter,   ///< A scalar design input outside its domain: a cutoff outside (0, Nyquist), a non-positive gain, time constant, damping or bandwidth; a limit that is not a box
-    not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest
+    not_at_rest,         ///< The plant is a linearization whose point is not an equilibrium of its model, ẋ = f(x_op, u_op) ≠ 0 (LinearizationResult::drift): a law or a filter about it would hold a point the plant leaves. design::trim finds a point at rest. Also one at the origin without an OperatingPoint whose output there, h(0, 0), is not 0, an offset a law about no point does not subtract: OperatingPoint{} names the origin
 };
 
 } // namespace design
@@ -160,7 +160,10 @@ inline void invalid_parameter() noexcept {
  * ẋ = f(x_op, u_op) is not 0 there (LinearizationResult::drift), and a law or a filter about the
  * point would treat it as a rest point. Find one with design::trim and linearize there, or give
  * the Jacobians as a StateSpace with an OperatingPoint option, which states that the model is the
- * deviation's about that point.
+ * deviation's about that point. A linearization without an OperatingPoint, at the origin and about
+ * no point, is refused also where its output there, h(0, 0), is not 0
+ * (LinearizationResult::reads_zero): `OperatingPoint{}` linearizes about the origin, and its law
+ * subtracts that output.
  */
 inline void not_at_rest() noexcept {
     refuse_failed_design();

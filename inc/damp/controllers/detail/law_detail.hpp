@@ -700,7 +700,7 @@ template<bool Success, design::DesignStatus Status, bool Discrete = true>
     } else if constexpr (Status == invalid_parameter) {
         static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::invalid_parameter: a scalar input is outside its domain, or a limit is not a box.");
     } else if constexpr (Status == not_at_rest) {
-        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point), or state the point yourself: lin.to_state_space() as the plant, with a design::OperatingPoint option.");
+        static_assert(Success, "Law<kRes, T>: kRes failed, DesignStatus::not_at_rest: its plant is a linearization at a point where the model does not rest, f(x_op, u_op) is not 0 (LinearizationResult::drift), and a law about it would hold a point the plant leaves. Linearize at the point design::trim finds, design::linearize(f, h, design::trim(f, h, ...).operating_point), or state the point yourself: lin.to_state_space() as the plant, with a design::OperatingPoint option. A linearization without an OperatingPoint is also refused where its output at the origin, h(0, 0), is not 0, which a law about no point would not subtract: linearize with design::OperatingPoint{}, about the origin.");
     } else {
         static_assert(Success, "Law<kRes, T>: kRes failed.");
     }

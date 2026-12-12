@@ -68,8 +68,9 @@ inline constexpr double pole_lsb = 2.0 * numbers::pi_v<double> / 4096.0; // the 
 
 // The model at upright and at rest, linearized at compile time: A and B from cart_pole, C from
 // encoders (central differences; a coordinate a function does not read gives an exact 0). With no
-// OperatingPoint, linearize takes the origin, its sizes from cart_pole's parameter types. The
-// linearization is the design's plant, and its point, the origin, the law's.
+// OperatingPoint, linearize takes the origin, its sizes from cart_pole's parameter types, and the
+// result is about no point. The linearization is the design's plant: the law reads the encoders
+// and commands the force as they are, and holds no point.
 inline constexpr auto upright = design::linearize(cart_pole, encoders);
 
 // The weights, on p, ṗ, θ, θ̇ and on F: the pole upright tightly, the cart moderately

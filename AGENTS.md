@@ -141,7 +141,7 @@ A runtime about a point works in deviations inside, and the user sees none of th
   - `design::linearize` succeeds at any point and keeps the model's ẋ there, `LinearizationResult::drift`;
   - `model_status` (`design/plant_model.hpp`) checks it for every design on a `PlantModel`, against a tolerance relative to ẋ's terms (`LinearizationResult::at_rest`, twice `design::trim`'s certificate);
   - a `StateSpace` with an `OperatingPoint` option has no model to ask. The caller states that it is the deviation's model about that point.
-- A design without a point pays nothing: the type it had, no storage, the same tick.
+- A design without a point pays nothing: the type it had, no storage, the same tick. A point is there only where the user named one: `design::linearize` without an `OperatingPoint` is about none (`LinearizationResult::about_point`).
 - A new law or estimator that takes a point gets a float test at a far point (`kFar`, x_op = 4096) against the hand-offset design, to a few ulps:
   - every reading, input and reference goes through `handed_over()` (a volatile), as a sensor's would. A test that forms y_op + δy where the compiler sees it lets fast-math cancel the point for free, and hides the bug or invents one in the hand design;
   - the runner builds it at `-O3 -ffast-math`. Check it at `-O2` and at `-O3 -ffast-math -march=x86-64-v3` too.

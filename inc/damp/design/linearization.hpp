@@ -29,7 +29,9 @@
  *
  * The Jacobians are valid at any point, and the result keeps what they leave out: its drift,
  * ẋ = f(x_op, u_op), which is 0 at an equilibrium. A design that builds a law or a filter about the
- * point reads it, and refuses a point that is not at rest (DesignStatus::not_at_rest).
+ * point reads it, and refuses a point that is not at rest (DesignStatus::not_at_rest). Without an
+ * OperatingPoint the result is about no point, and a design on it is the plain design on its
+ * Jacobians, whose law holds no point and pays for none.
  *
  * Primary API: @c damp::design::linearize (same pattern as @c design::pid, @c design::state_feedback).
  */
@@ -216,15 +218,30 @@ inline constexpr T trim_certificate = static_cast<T>(64 * (NX + NU));
  * not at_rest(), with DesignStatus::not_at_rest. The linearization itself succeeds at any point:
  * the Jacobians are valid there, and an analysis of them (poles, a frequency response, a gain
  * schedule's local model) reads them through to_state_space().
+ *
+ * Only a linearization given an OperatingPoint, @p OP, is about its point. One without is at the
+ * origin and about no point: a design on it is the plain design on to_state_space(), whose law
+ * reads y and commands u as they are and holds nothing for a point. It still refuses an origin
+ * that is not at rest, and one whose output there, y = h(0, 0), is not 0 (reads_zero()), an offset
+ * it would not subtract: `OperatingPoint{}` names the origin as the point, and a design about it
+ * subtracts y there.
+ *
+ * @tparam NX States
+ * @tparam NU Inputs
+ * @tparam NY Outputs
+ * @tparam T  Scalar
+ * @tparam OP Whether the linearization was given its point, an OperatingPoint option (false: the
+ *            origin, about no point)
  */
-template<size_t NX, size_t NU, size_t NY, typename T = double>
+template<size_t NX, size_t NU, size_t NY, typename T = double, bool OP = false>
 struct [[nodiscard]] LinearizationResult {
-    Matrix<NX, NX, T> A{}; ///< State Jacobian A = ∂f/∂x
-    Matrix<NX, NU, T> B{}; ///< Input Jacobian B = ∂f/∂u
-    Matrix<NY, NX, T> C{}; ///< Output Jacobian C = ∂h/∂x
-    Matrix<NY, NU, T> D{}; ///< Feedthrough Jacobian D = ∂h/∂u
+    static constexpr bool about_point = OP; ///< Whether a design on it runs about its point: true where linearize was given an OperatingPoint
+    Matrix<NX, NX, T>     A{};              ///< State Jacobian A = ∂f/∂x
+    Matrix<NX, NU, T>     B{};              ///< Input Jacobian B = ∂f/∂u
+    Matrix<NY, NX, T>     C{};              ///< Output Jacobian C = ∂h/∂x
+    Matrix<NY, NU, T>     D{};              ///< Feedthrough Jacobian D = ∂h/∂u
 
-    OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x and u, and y = h(x, u) there
+    OperatingPoint<NX, NU, NY, T> operating_point{}; ///< The point: x and u, and y = h(x, u) there (the origin, without an OperatingPoint)
 
     ColVec<NX, T> drift{}; ///< ẋ = f(x, u) at the point, in x's units per second: 0 at an equilibrium, and what the linear model leaves out anywhere else
 
@@ -239,7 +256,7 @@ struct [[nodiscard]] LinearizationResult {
     /** @brief The same linearization in the scalar @p U. */
     template<typename U>
     [[nodiscard]] constexpr auto as() const {
-        return LinearizationResult<NX, NU, NY, U>{
+        return LinearizationResult<NX, NU, NY, U, OP>{
             A.template as<U>(),
             B.template as<U>(),
             C.template as<U>(),
@@ -285,6 +302,27 @@ struct [[nodiscard]] LinearizationResult {
     }
 
     /**
+     * @brief Whether y = h(x, u) at the point is 0 to the rounding of the terms that form it: what a
+     *        design on a linearization about no point needs, since its law reads y as it is
+     *
+     * Each |yᵢ| ≤ 128·(NX + NU)·ε·sᵢ, with sᵢ = Σⱼ |Cᵢⱼ|·max(|xⱼ|, 1) + Σⱼ |Dᵢⱼ|·max(|uⱼ|, 1), the
+     * bound at_rest() holds the drift to. At the origin sᵢ is the row sums of |C| and |D|, so a
+     * reading that is 0 there by construction (an encoder, sin θ) passes, and an offset (a bias in
+     * h, an accelerometer's g·cos θ) does not.
+     *
+     * @return true where y is 0 there; false where it is not, or not finite, or where the
+     *         linearization did not succeed
+     */
+    [[nodiscard]] constexpr bool reads_zero() const {
+        if (!success) {
+            return false;
+        }
+        const auto          finite = [](T v) { return damp::isfinite(v); };
+        const ColVec<NY, T> s = detail::term_sizes<NY, NX, NU, T>(hcat(C, D), operating_point.x, operating_point.u);
+        return mat::all_of(operating_point.y, finite) && mat::all_of(s, finite) && detail::residual_within(operating_point.y, s, T{2} * detail::trim_certificate<NX, NU, T>);
+    }
+
+    /**
      * @brief Convert Jacobians into a continuous-time state-space model
      */
     [[nodiscard]] constexpr StateSpace<NX, NU, NY, T> to_state_space() const {
@@ -300,10 +338,10 @@ struct [[nodiscard]] LinearizationResult {
 
 namespace detail {
 
-/** @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks. */
-template<size_t NX, size_t NU, size_t NY, typename T, typename F, typename H>
-[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T> linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon) {
-    using Result = LinearizationResult<NX, NU, NY, T>;
+/** @brief linearize at a point whose sizes are known: the Jacobians, y there, and the checks; about the point where @p OP. */
+template<size_t NX, size_t NU, size_t NY, typename T, bool OP, typename F, typename H>
+[[nodiscard]] constexpr LinearizationResult<NX, NU, NY, T, OP> linearized(const F& dynamics, const H& output, const ColVec<NX, T>& x, const ColVec<NU, T>& u, T epsilon) {
+    using Result = LinearizationResult<NX, NU, NY, T, OP>;
     if (!damp::finite_positive(epsilon)) {
         return refused<Result>(DesignStatus::invalid_parameter);
     }
@@ -361,6 +399,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
     } else {
         constexpr size_t NX = Sizes::states;
         constexpr size_t NU = Sizes::inputs;
+        constexpr bool   OP = option_count<kind::OperatingPoint, Opts...> > 0; // about a point only where the call names one
         using T = Sizes::scalar;
         constexpr bool kDynamics = Dynamics<F, NX, NU, T>;
         static_assert(kDynamics, "The model is ẋ = f(x, u): a function or callable that takes x and u as ColVecs and returns ẋ, a ColVec of x's size.");
@@ -375,16 +414,16 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
         } else if constexpr (kStateOutput) {
             static_cast<void>(output);
             if constexpr (!point_outputs_fit<Point, NX>()) {
-                return LinearizationResult<NX, NU, NX, T>{}; // refused at compile time
+                return LinearizationResult<NX, NU, NX, T, OP>{}; // refused at compile time
             } else {
-                return linearized<NX, NU, NX, T>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
+                return linearized<NX, NU, NX, T, OP>(dynamics, StateOutput<NX, NU, T>{}, x, u, epsilon);
             }
         } else {
             constexpr size_t NY = measurement_outputs<H, NX, NU, T>();
             if constexpr (!point_outputs_fit<Point, NY>()) {
-                return LinearizationResult<NX, NU, NY, T>{}; // refused at compile time
+                return LinearizationResult<NX, NU, NY, T, OP>{}; // refused at compile time
             } else {
-                return linearized<NX, NU, NY, T>(dynamics, output, x, u, epsilon);
+                return linearized<NX, NU, NY, T, OP>(dynamics, output, x, u, epsilon);
             }
         }
     }
@@ -405,7 +444,11 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * measurement's; the rest by central differences.
  *
  * The point is an OperatingPoint option, whose .x and .u are where the model is linearized; a
- * field left out is zero, and without one the model is linearized at the origin. The result's
+ * field left out is zero. Without one the model is linearized at the origin, and the result is
+ * about no point: a design on it is the plain design on its Jacobians, as on to_state_space(), and
+ * its law holds no point, so `::Tunable` and `::Dense` pay nothing for one. Such a design refuses
+ * an origin where y = h(0, 0) is not 0 (LinearizationResult::reads_zero), an offset its law would
+ * not subtract: `OperatingPoint{}` linearizes at the origin about it. The result's
  * point holds y = h(x, u) there, so a .y given is not read (one of another size than h's does not compile). The sizes come from the point where it
  * gives them, else from the model's parameter types: a plain function, or a struct or lambda with
  * one non-template operator()(x, u) const, gives NX and NU, and so does the point of a generic one,
@@ -430,8 +473,9 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *
  * @param dynamics Continuous dynamics ẋ = f(x, u) (Dynamics)
  * @param output   Measurement y = h(x, u) (Measurement)
- * @param opts     OperatingPoint (where; the origin without one) and JacobianStep (ε; ∛eps without
- *                 one), each at most once (another kind does not compile)
+ * @param opts     OperatingPoint (where, and the point a design on the result runs about; the
+ *                 origin and no point without one) and JacobianStep (ε; ∛eps without one), each
+ *                 at most once (another kind does not compile)
  * @return LinearizationResult with A, B, C, D Jacobians, the point and the drift there; refused with
  *         DesignStatus::invalid_parameter for a JacobianStep that is not finite and positive or an
  *         operating point with an entry that is not finite, and DesignStatus::bad_weights when the
@@ -440,7 +484,10 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  *       linearize, which return the Jacobians at any point and drop f there, and with Drake's
  *       Linearize, which refuses a point that is not an equilibrium unless told otherwise
  *       (equilibrium_check_tolerance, an absolute bound on ẋ). Here the linearization keeps ẋ and
- *       the designs about the point refuse it, against a bound relative to ẋ's terms.
+ *       the designs about the point refuse it, against a bound relative to ẋ's terms. MATLAB® returns
+ *       the point's offsets only when asked (linearizeOptions' StoreOffsets), python-control's
+ *       StateSpace has none, and Drake's LinearSystem works in u − u0, x − x0 and y − y0. Here
+ *       a point given is carried into the law, and none is without one.
  */
 template<typename F, typename H, typename... Opts>
     requires(!detail::design_option<H>)
