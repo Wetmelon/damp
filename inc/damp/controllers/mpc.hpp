@@ -2330,16 +2330,25 @@ template<
     constexpr size_t NID = input_delay_states<Delay>;
     constexpr size_t NXL = NX + (NID * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
-    const auto       Bm = measured_channel<D>(sys, Ts, measured, delay);                                                   // on the filter's model
-    const auto       kf = filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm), point); // its readings and inputs absolute about a point
-    const auto       aim = target_spec_of(spec, held);
-    const auto       map = held_map_of<NY, T>(aim);
+    const auto       m = sampled_model(sys, Ts, D, in); // the QP's model
+    //! The filter's and the target's model, sampled once for both: the QP's, unless a late reading's
+    //! delay states set it apart
+    const auto mf = [&] {
+        if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>) {
+            return m;
+        } else {
+            return sampled_model(sys, Ts, D, delay);
+        }
+    }();
+    const auto Bm = measured_channel<D>(sys, Ts, measured, delay);                                                        // on the filter's model
+    const auto kf = filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point); // its readings and inputs absolute about a point
+    const auto aim = target_spec_of(spec, held);
+    const auto map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
     using Target = decltype(target_at<NID>(damp::declval<held_target_t<Aim, NX, NU, NY, NW, Delay, NM, T>>(), point, map));
     using Law = MPCArtifacts<NXL, NU, NY, NP, NC, ND + NM, T, NT_max, NXC, NYC, NDU>;
     using Result = MPCResult<Law, damp::remove_cvref_t<decltype(kf)>, Target, NID, reference_outputs<Aim, NY>, point_outputs<Point>>; // the filter carries the delay states
-    Result     out{.observer = kf};
-    const auto m = sampled_model(sys, Ts, D, in);
+    Result out{.observer = kf};
     if (m.status != DesignStatus::ok || !Bm) {
         return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::bad_weights)); // a delay refused, a non-finite B_d
     }
@@ -2357,13 +2366,8 @@ template<
         const Matrix<NXL, NM, T> Bm_law = Bm->template block<NXL, NM>(0, 0); // the law's model: before the late readings' delay states
         out.mpc = mpc_impl<NP, NC, ND + NM, NT_max>(m.law, side_by_side(Bd, Bm_law), side_by_side(channels.Cd, Matrix<NY, NM, T>{}), weights, about, terminal, budget, cost);
     }
-    //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output.
-    //! Without a late reading that is the QP's model, sampled once.
-    if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>) {
-        out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, Matrix<0, NY, T>{}, &m), point, map);
-    } else {
-        out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm), point, map);
-    }
+    //! On the filter's model: under d̂ with a disturbance model, and d; a late reading's delay states hold the steady output
+    out.target = target_at<NID>(held_target<D>(sys, Ts, aim, delay, *Bm, Matrix<0, NY, T>{}, &mf), point, map);
     out = set_status(out, first_failure(kf.status, out.target.status, out.mpc.status, in_output_order<NY>(aim) ? DesignStatus::ok : DesignStatus::bad_weights));
     place_at_point<NID>(out, point, map, constraints.limits);
     return with_mpc_limits(out, disturbance_limits_of<ND, T>(disturbance_limits));
