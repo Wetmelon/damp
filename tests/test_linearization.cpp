@@ -162,6 +162,25 @@ static_assert(kAtOrigin.drift(0) == 0.0 && kAtOrigin.drift(1) == 0.0 && kAtOrigi
 constexpr auto kTorqued = design::linearize(damped_pendulum, angle, design::OperatingPoint{.x = {0.0, 0.0}, .u = {1.5}});
 static_assert(kTorqued.success && kTorqued.drift(0) == 0.0 && kTorqued.drift(1) == 1.5 && !kTorqued.at_rest());
 
+// Constants that cancel at the rest point x = 0.3 (#399): constant evaluation is IEEE whatever the
+// flags, so 1e8 + 0.3 rounds as written and the point drifts by that rounding, 3e-9, past the bound
+constexpr ColVec<1, double> cancelling(const ColVec<1, double>& x, const ColVec<1, double>& u) {
+    return ColVec{((1e8 + 0.3) - 1e8) - x(0) + (0.0 * u(0))};
+}
+constexpr design::OperatingPoint kCancelPoint{.x = {0.3}, .u = {0.0}};
+constexpr auto                   kCancelling = design::linearize(cancelling, kCancelPoint);
+static_assert(kCancelling.success && kCancelling.drift(0) != 0.0 && !kCancelling.at_rest());
+static_assert(design::state_feedback(kCancelling, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}).status == design::DesignStatus::not_at_rest);
+// Stated: at rest, and a design on it succeeds
+constexpr auto kCancellingRests = design::linearize(cancelling, kCancelPoint, design::RestTolerance{.drift = {1e-7}});
+static_assert(kCancellingRests.success && kCancellingRests.at_rest() && kCancellingRests.drift(0) == kCancelling.drift(0));
+static_assert(design::state_feedback(kCancellingRests, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}).success);
+// The tolerance is the linearization's: the design on it, and so its Law, is of the type it has without one
+static_assert(std::is_same_v<decltype(design::state_feedback(kCancellingRests, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0})), decltype(design::state_feedback(kCancelling, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}))>);
+// A tolerance negative or below the drift
+static_assert(design::linearize(cancelling, kCancelPoint, design::RestTolerance{.drift = {-1e-7}}).status == design::DesignStatus::invalid_parameter);
+static_assert(!design::linearize(cancelling, kCancelPoint, design::RestTolerance{.drift = {1e-9}}).at_rest());
+
 } // namespace
 
 TEST_SUITE("Linearization at an OperatingPoint") {
@@ -298,7 +317,7 @@ TEST_SUITE("Linearization at an OperatingPoint") {
         CHECK_FALSE(refused.at_rest());
     }
 
-    TEST_CASE("terms that cancel at the point and depend on neither x nor u are not in the bound: a true equilibrium is refused, and stated instead") {
+    TEST_CASE("terms that cancel at the point and depend on neither x nor u are not in the bound: a true equilibrium is refused, and passes with a RestTolerance (#399)") {
         //! ẋ = (c + p) − c − x with c = 1e8 and p = 0.3: in exact arithmetic x = 0.3 is at rest, but
         //! the model's evaluation rounds c + p at c's resolution (1.5e-8 in double), and the Jacobians
         //! see only the −x term. The volatiles keep the model's own order of evaluation, which
@@ -310,15 +329,112 @@ TEST_SUITE("Linearization at an OperatingPoint") {
             volatile double net = sum - c;
             return ColVec{net - x(0) + (0.0 * u(0))};
         };
-        const auto lin = design::linearize(f, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        const design::OperatingPoint at{.x = {p}, .u = {0.0}};
+        const design::LQRCost        cost{.Q = 1.0, .R = 1.0};
+        const auto                   lin = design::linearize(f, at);
         REQUIRE(lin.success);
         CHECK(lin.drift(0) != 0.0); // the constants' rounding
         CHECK(damp::abs(lin.drift(0)) <= 1e-8);
         CHECK_FALSE(lin.at_rest()); // the bound is 6e-14 of the −x term
-        //! The caller who knows the point is a rest point says so: the StateSpace with the point as an option, unchecked.
-        const auto law = design::state_feedback(lin.to_state_space(), 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}, design::OperatingPoint{.x = {p}, .u = {0.0}});
+        CHECK(design::state_feedback(lin, 0.01, cost).status == design::DesignStatus::not_at_rest);
+
+        //! The caller who knows how much this model's evaluation rounds says so: a drift up to 1e-7 is rest
+        const auto rests = design::linearize(f, at, design::RestTolerance{.drift = {1e-7}});
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(rests)>, design::LinearizationResult<1, 1, 1, double, true>>);
+        REQUIRE(rests.success);
+        CHECK(rests.drift(0) == lin.drift(0)); // the same model at the same point: only the decision differs
+        CHECK(rests.rest_tolerance.drift(0) == 1e-7);
+        CHECK(rests.at_rest());
+        const auto law = design::state_feedback(rests, 0.01, cost); // the design reads the decision linearize was told to make
         CHECK(law.success);
-        CHECK(design::state_feedback(lin, 0.01, design::LQRCost{.Q = 1.0, .R = 1.0}).status == design::DesignStatus::not_at_rest);
+        CHECK(law.operating_point.x(0) == p);
+
+        //! A tolerance below the drift changes nothing, and nor does one of 0
+        CHECK_FALSE(design::linearize(f, at, design::RestTolerance{.drift = {1e-12}}).at_rest());
+        CHECK_FALSE(design::linearize(f, at, design::RestTolerance{.drift = {0.0}}).at_rest());
+
+        //! Stating the point beside the StateSpace, unchecked, still works as before
+        CHECK(design::state_feedback(lin.to_state_space(), 0.01, cost, at).success);
+    }
+
+    TEST_CASE_TEMPLATE("a drift past the RestTolerance is refused, one within it is at rest, and the tolerance only widens the rounding bound", T, float, double) {
+        const T                      g = static_cast<T>(9.81);
+        const auto                   f = [g](const ColVec<2, T>& x, const ColVec<1, T>& u) { return ColVec{x(1), (g * damp::sin(x(0))) - (static_cast<T>(0.1) * x(1)) + u(0)}; };
+        const T                      theta = static_cast<T>(0.5);
+        const T                      hold = -g * damp::sin(theta);
+        const T                      off = static_cast<T>(1e-2); // a torque off by 1e-2: θ̈ = 1e-2, far past the rounding of g·sin θ
+        const design::OperatingPoint pushed{.x = {theta, T{0}}, .u = {hold + off}};
+        const auto                   bare = design::linearize(f, pushed);
+        REQUIRE(bare.success);
+        CHECK(damp::abs(bare.drift(1) - off) <= T{8} * damp::eps<T>() * g);
+        CHECK_FALSE(bare.at_rest());
+        // A tolerance below the drift: still refused, in the state that drifts
+        CHECK_FALSE(design::linearize(f, pushed, design::RestTolerance{.drift = {T{1}, static_cast<T>(5e-3)}}).at_rest());
+        // One state's tolerance does not cover another's drift
+        CHECK_FALSE(design::linearize(f, pushed, design::RestTolerance{.drift = {T{1}, T{0}}}).at_rest());
+        // Within it: at rest
+        const auto within = design::linearize(f, pushed, design::RestTolerance{.drift = {T{0}, static_cast<T>(2e-2)}});
+        CHECK(within.at_rest());
+        // A point held exactly needs none, and an entry of 0 keeps the rounding bound
+        CHECK(design::linearize(f, design::OperatingPoint{.x = {theta, T{0}}, .u = {hold}}, design::RestTolerance{.drift = {T{0}, T{0}}}).at_rest());
+        // The result converts with its tolerance
+        const auto other = within.template as<double>();
+        CHECK(other.rest_tolerance.drift(1) == static_cast<double>(static_cast<T>(2e-2)));
+        CHECK(other.at_rest());
+    }
+
+    TEST_CASE("a RestTolerance deduces its counts and scalar from braces or ColVecs, a field left out ahead written {}") {
+        const design::RestTolerance both{.drift = {1e-6, 1e-6}, .output = {1e-3}};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(both)>, design::RestTolerance<2, 1, double>>);
+        const design::RestTolerance drift_only{.drift = {1e-6f}};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(drift_only)>, design::RestTolerance<1, 0, float>>);
+        const design::RestTolerance output_only{.drift = {}, .output = {1e-3, 2e-3}};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(output_only)>, design::RestTolerance<0, 2, double>>);
+        CHECK(output_only.output(1) == 2e-3);
+        const ColVec                in_hand{1e-6, 2e-6};
+        const design::RestTolerance from_colvec{.drift = in_hand};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(from_colvec)>, design::RestTolerance<2, 0, double>>);
+        CHECK(from_colvec.drift(1) == 2e-6);
+        const design::RestTolerance integers{.drift = {0, 1}};
+        static_assert(std::is_same_v<std::remove_cv_t<decltype(integers)>, design::RestTolerance<2, 0, double>>); // as a Matrix literal
+        // With or without one, the result is of one type: zeros are the rounding bound alone
+        constexpr auto f2 = [](const ColVec<2, double>& x, const ColVec<1, double>& u) { return ColVec{x(1), u(0) - x(0)}; };
+        constexpr auto h2 = [](const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) { return ColVec{x(0)}; };
+        constexpr auto bare = design::linearize(f2, h2, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}});
+        constexpr auto held = design::linearize(f2, h2, design::OperatingPoint{.x = {0.0, 0.0}, .u = {0.0}}, design::RestTolerance{.drift = {1e-6, 1e-6}});
+        static_assert(std::is_same_v<decltype(bare), decltype(held)>);
+        static_assert(bare.rest_tolerance.drift(0) == 0.0 && bare.rest_tolerance.output(0) == 0.0);
+        static_assert(held.rest_tolerance.drift(1) == 1e-6);
+    }
+
+    TEST_CASE("an output that rounds past the bound at the origin reads 0 with a RestTolerance on it, and a real offset is still refused (#396, #399)") {
+        //! y = ((c + p) − c) − p + x₀: 0 at the origin in exact arithmetic, 3e-9 from the rounding of c + p
+        const double c = 1e8;
+        const double p = 0.3;
+        const auto   f = [](const ColVec<2, double>& x, const ColVec<1, double>& u) { return ColVec{x(1), u(0) - (2.0 * damp::sin(x(0)))}; };
+        const auto   h = [c, p](const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) {
+            volatile double sum = c + p;
+            volatile double net = sum - c;
+            return ColVec{net - p + x(0)};
+        };
+        const design::LQRCost cost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = 1.0};
+        const auto            bare = design::linearize(f, h);
+        REQUIRE(bare.success);
+        CHECK(bare.operating_point.y(0) != 0.0);
+        CHECK(bare.at_rest());
+        CHECK_FALSE(bare.reads_zero());
+        CHECK(design::state_feedback(bare, 0.01, cost).status == design::DesignStatus::output_offset);
+        const auto stated = design::linearize(f, h, design::RestTolerance{.drift = {}, .output = {1e-7}});
+        static_assert(!std::remove_cvref_t<decltype(stated)>::about_point); // still about no point
+        CHECK(stated.reads_zero());
+        CHECK(design::state_feedback(stated, 0.01, cost).success);
+        //! A bias of 0.2 is an offset, not rounding: a tolerance below it does not hide it
+        const auto biased = [](const ColVec<2, double>& x, const ColVec<1, double>& /*u*/) { return ColVec{x(0) + 0.2}; };
+        const auto offset = design::linearize(f, biased, design::RestTolerance{.drift = {}, .output = {0.1}});
+        CHECK_FALSE(offset.reads_zero());
+        CHECK(design::state_feedback(offset, 0.01, cost).status == design::DesignStatus::output_offset);
+        //! The drift's tolerance is not the output's
+        CHECK_FALSE(design::linearize(f, h, design::RestTolerance{.drift = {1.0, 1.0}}).reads_zero());
     }
 
     TEST_CASE("an ẋ that is not finite at the point is refused, where the model's own Jacobian is") {

@@ -92,6 +92,7 @@ struct InnovationDeadband {};   ///< InnovationDeadband: an innovation a DOB tak
 struct InterpolatePosition {};  ///< InterpolatePosition: an EncoderTracker's position() is its loop's sub-count estimate
 struct OperatingPoint {};       ///< OperatingPoint: the point a nonlinear model is linearized or trimmed about, a relay test oscillates about, or a design on a linearized model works about
 struct JacobianStep {};         ///< JacobianStep: the relative step of a central-difference Jacobian
+struct RestTolerance {};        ///< RestTolerance: the drift a linearization or a trim takes for rest, and the output it takes for 0
 struct FixedStates {};          ///< FixedStates: the states a trim holds at the point's values
 struct FixedInputs {};          ///< FixedInputs: the inputs a trim holds at the point's values
 struct StateDerivative {};      ///< StateDerivative: the ẋ a trim solves for, other than 0
@@ -282,6 +283,8 @@ consteval void at_most_one() {
         static_assert(N <= 1, "One FixedStates lists every state held fixed: FixedStates{i, ...}.");
     } else if constexpr (damp::is_same_v<Kind, kind::FixedInputs>) {
         static_assert(N <= 1, "One FixedInputs lists every input held fixed: FixedInputs{i, ...}.");
+    } else if constexpr (damp::is_same_v<Kind, kind::RestTolerance>) {
+        static_assert(N <= 1, "One RestTolerance holds every tolerance: RestTolerance{.drift = {...}, .output = {...}}, one entry per state and one per output.");
     } else {
         static_assert(N <= 1, "An option given twice: each kind of option is given at most once.");
     }
@@ -524,6 +527,12 @@ consteval bool refuse_known_option() {
         static_assert(option_of_kinds<Given, Kinds...>, "OperatingPoint is an option of design::linearize, trim, relay_test, state_feedback, mpc, observer, kalman, mhe, state_feedforward and output_inverse, not of this design: here the model is in deviations from its point, and so is the law (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::JacobianStep>) {
         static_assert(option_of_kinds<Given, Kinds...>, "JacobianStep is an option of design::linearize and trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
+    } else if constexpr (damp::is_same_v<K, kind::RestTolerance>) {
+        static_assert(
+            option_of_kinds<Given, Kinds...>,
+            "RestTolerance is an option of design::linearize and trim, not of this design: a design on a linearization reads the tolerance linearize was given, "
+            "design::fn(design::linearize(f, h, OperatingPoint{...}, RestTolerance{...}), kTs, ...) (option_of_kinds<the option given, kind::...> names the kinds it takes)."
+        );
     } else if constexpr (damp::is_same_v<K, kind::FixedStates> || damp::is_same_v<K, kind::FixedInputs> || damp::is_same_v<K, kind::StateDerivative>) {
         static_assert(option_of_kinds<Given, Kinds...>, "FixedStates, FixedInputs and StateDerivative are options of design::trim, not of this design (option_of_kinds<the option given, kind::...> names the kinds it takes).");
     } else if constexpr (damp::is_same_v<K, kind::LimitCycle> || damp::is_same_v<K, kind::Timeout>) {

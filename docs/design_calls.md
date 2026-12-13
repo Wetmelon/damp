@@ -185,6 +185,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 | `TrackedOutputs` |  | ✓ |
 | `OperatingPoint` | ✓ | ✓ |
 | `JacobianStep` | ✓ | ✓ |
+| `RestTolerance` | ✓ | ✓ |
 | `FixedStates` |  | ✓ |
 | `FixedInputs` |  | ✓ |
 | `StateDerivative` |  | ✓ |
@@ -193,6 +194,7 @@ Its groups aside, the matrix shows each option alone. Some other combinations do
 - The model is positional, `fn(f, [h,] opts...)`, a continuous `Dynamics` f and a `Measurement` h; there is no `Ts` and no discrete form.
 - The `OperatingPoint{.x, .u, .y}` is where: left out, the origin, its sizes from the model's parameter types; a generic model, whose call names no sizes, takes them from the point.
 - `trim` is square: the states held (`FixedStates`), the inputs held (`FixedInputs`) and the outputs held at the point's `.y` (every output with a `.y`, or a `TrackedOutputs`) number the model's inputs, or it does not compile.
+- `RestTolerance{.drift, .output}` is how much drift is rest and how far an output may be from 0 or its target, absolute, one entry per state and per output, each field left out 0: the rounding bound of ẋ's terms alone. Give `linearize` the one `trim` took.
 
 ## The designs
 

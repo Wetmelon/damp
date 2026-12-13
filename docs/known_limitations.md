@@ -13,6 +13,7 @@
 | Limits and anti-windup | One contract, with the gaps [below](#limits-and-anti-windup) |
 | A large operating point in float | A float reading far from 0 against the resolution the loop needs has lost it before the law sees it: [below](#a-large-operating-point-in-float) |
 | NaN and ±Inf | A parameter is refused; on a tick, a filter refuses a reading that is not finite and a law checks nothing else: [below](#nan-and-inf) |
+| A rest point's drift | Judged against the rounding of ẋ's terms, or a `RestTolerance` the caller states; terms that cancel at the point are not measured: [below](#a-rest-points-drift) |
 
 ## No C++ standard headers
 
@@ -95,6 +96,12 @@ Units:
 A law or a filter designed about an operating point costs no precision beyond the reading's own: [`OperatingPoint`](../inc/damp/systems/operating_point.hpp) says how.
 
 The limit is the reading itself. A `float` near y_op resolves about half an ulp of y_op before Damp sees it: at y_op = 300 that is 1.5e-5, harmless; for a raw encoder count near 1e7 it is 0.5 count, and for a timestamp in seconds since boot it grows by the hour. No subtraction recovers that. Take the reading relative to a nearby reference before it becomes a `float` (an integer count difference, the encoder tracker's wrap), or deploy that law in `double`.
+
+## A rest point's drift
+
+- A design on a linearization refuses a point whose drift ẋ passes the rounding of the terms that form it, 128·(NX + NU)·ε of their size (`LinearizationResult::at_rest`), and `design::trim` certifies its point to half that.
+- Terms of f that cancel at the point and depend on neither x nor u are not in that bound. No design measures how much the model's evaluation rounds: the caller states it, a `design::RestTolerance` of `linearize` and `trim` (#399).
+- In float the bound is about 1e-4 of the terms' size with a few states, the scalar's own resolution of them: a point a few ulps of large terms off its equilibrium passes. A `RestTolerance` only widens the bound; nothing tightens it.
 
 ## Implementation notes
 

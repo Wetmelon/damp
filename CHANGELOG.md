@@ -9,6 +9,10 @@ and [known limitations](docs/known_limitations.md)).
 
 ## [Unreleased]
 
+### Added
+
+- `design::RestTolerance{.drift = {…}, .output = {…}}`, an option of `design::linearize` and `design::trim`, says how much drift counts as rest per state (and how far an output may be from 0 or its target), so a model whose terms cancel at its rest point is no longer refused with `not_at_rest` ([#399](https://github.com/Wetmelon/damp/issues/399)).
+
 ### Changed
 
 - Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with the new `DesignStatus::output_offset` and takes `OperatingPoint{}` ([#396](https://github.com/Wetmelon/damp/issues/396)).

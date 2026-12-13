@@ -951,7 +951,27 @@ TEST_SUITE("NaN guards") {
             CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {bad}}).status == DesignStatus::invalid_parameter); // a target
             CHECK(design::trim(f, design::FixedStates{0}, design::StateDerivative{T{0}, bad}).status == DesignStatus::invalid_parameter);
             CHECK(design::trim(f, design::FixedStates{0}, design::JacobianStep{bad}).status == DesignStatus::invalid_parameter);
+            // A RestTolerance entry that is not finite (#399), in either field, the drift's or an output's, held or not
+            CHECK(design::linearize(f, design::RestTolerance{.drift = {T{0}, bad}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::linearize(f, h, design::RestTolerance{.drift = {}, .output = {bad}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, design::FixedStates{0}, design::RestTolerance{.drift = {bad, T{0}}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, h, design::OperatingPoint{.x = {}, .u = {}, .y = {T{0}}}, design::RestTolerance{.drift = {}, .output = {bad}}).status == DesignStatus::invalid_parameter);
+            CHECK(design::trim(f, h, design::FixedStates{0}, design::RestTolerance{.drift = {}, .output = {bad}}).status == DesignStatus::invalid_parameter); // an output not held
         }
+        // A negative one too
+        CHECK(design::linearize(f, design::RestTolerance{.drift = {T{-1}, T{0}}}).status == DesignStatus::invalid_parameter);
+        CHECK(design::trim(f, design::FixedStates{0}, design::RestTolerance{.drift = {T{0}, T{-1}}}).status == DesignStatus::invalid_parameter);
+        // A result built by hand with a NaN tolerance is not at rest, nor does it read 0: no comparison decides on it
+        design::LinearizationResult<1, 1, 1, T, true> held{};
+        held.rest_tolerance.drift(0) = runtime_nan<T>();
+        held.rest_tolerance.output(0) = runtime_nan<T>();
+        design::detail::set_status(held, DesignStatus::ok);
+        CHECK_FALSE(held.at_rest());
+        CHECK_FALSE(held.reads_zero());
+        held.rest_tolerance.drift(0) = T{0};
+        held.rest_tolerance.output(0) = T{0};
+        CHECK(held.at_rest()); // zeros at the origin, with no tolerance past the bound
+        CHECK(held.reads_zero());
     }
 
     TEST_CASE_TEMPLATE("PID set_gains and set_limits refuse a bad value at run time and change nothing", T, float, double) {

@@ -243,7 +243,7 @@ static_assert(takes_exactly<detail::parameter_drift_monitor_options>);
 // Nonlinear models
 // ---------------------------------------------------------------------------------------------
 
-static_assert(takes_exactly<detail::linearize_options, kind::OperatingPoint, kind::JacobianStep>);
+static_assert(takes_exactly<detail::linearize_options, kind::OperatingPoint, kind::JacobianStep, kind::RestTolerance>);
 static_assert(takes_exactly<
               detail::trim_options,
               kind::OperatingPoint,
@@ -251,7 +251,8 @@ static_assert(takes_exactly<
               kind::FixedInputs,
               kind::TrackedOutputs,
               kind::StateDerivative,
-              kind::JacobianStep>);
+              kind::JacobianStep,
+              kind::RestTolerance>);
 
 // ---------------------------------------------------------------------------------------------
 // The refusal names the first option of no listed kind, and the kinds listed
