@@ -18,6 +18,7 @@ and [known limitations](docs/known_limitations.md)).
 - An LQI or LQGI whose integrated outputs read the input no longer kicks its integrators when `predict()` runs twice with no `control()` between, and under back-calculation a second predict no longer takes the clamp's excess back twice ([#403](https://github.com/Wetmelon/damp/issues/403)).
 - With several inputs, an LQI's or LQGI's default anti-windup decides per input, so an input held on its limit no longer leaves a steady error, which depended on how the law got there, on a channel whose input is free ([#393](https://github.com/Wetmelon/damp/issues/393)).
 - Constexpr designs need about half the compile-time evaluation budget they did, with bit-identical results; an offset-free MPC with an input delay and two readings now fits g++'s default `-fconstexpr-ops-limit` ([#107](https://github.com/Wetmelon/damp/issues/107)).
+- A `constexpr` LQG or MPC with a filter samples the delayed plant once for its law, its filter and its target, and works out a disturbance model's channels once, so an offset-free MPC with an input delay and four readings now fits g++'s default `-fconstexpr-ops-limit`, with bit-identical results ([#419](https://github.com/Wetmelon/damp/issues/419)).
 
 ## [0.5.0] — 2026-12-09
 
