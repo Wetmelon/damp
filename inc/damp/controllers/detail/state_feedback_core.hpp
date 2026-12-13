@@ -35,14 +35,15 @@ namespace detail {
 /**
  * @brief The integral action of a law: the integrators, the integrated outputs Ci (on the
  *        measurement) and their feedthrough Ci·D, the per-sample step, the error and the unclamped
- *        command held for the next predict, and with an estimator the measurement held from the
- *        last update (NYH = NY; 0: none). Their limits are the law's (StateFeedbackLimits::integral).
+ *        command held for the next predict, with an estimator the measurement held from the last
+ *        update (NYH = NY; 0: none), and the maps the anti-windup moves them through. Their limits
+ *        are the law's (StateFeedbackLimits::integral).
  *        The step is a member where @p HeldStep, and a constant of the type on a `constexpr`
  *        design's Law, which reads it from its store (StateFeedbackCore::integrator_step).
  */
 template<
     size_t NI, size_t NC, size_t NU, size_t NYH, typename T, typename CiMatrix = Matrix<NI, NC, T>, typename CiuMatrix = Matrix<NI, NU, T>, typename UnwindMatrix = Matrix<NI, NU, T>,
-    bool HeldStep = true>
+    typename UnseenMatrix = Matrix<NI, NI, T>, bool HeldStep = true>
 struct IntegralAction {
     using HeldY = maybe<(NYH > 0), ColVec<NYH, T>, OffSlot::held_y>;
     using Step = maybe<HeldStep, T, OffSlot::integrator_step>; ///< The per-sample gain, where held
@@ -54,7 +55,8 @@ struct IntegralAction {
     ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough (after a predict, the feedthrough Ci·D·u of the input it took: a second integrates 0)
     [[no_unique_address]] HeldY        y{};                           ///< Measurement from the last update (with an estimator)
     ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with (moved with ξ by each predict, to the command asked at the new ξ)
-    [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
+    [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess, and conditional integration per unit of what the inputs keep of the push (dense, or a constant of a Law<kRes, T>)
+    [[no_unique_address]] UnseenMatrix unseen{};                      ///< N = I − (∂u/∂ξ)⁺·∂u/∂ξ, the directions of ξ no input sees, which conditional integration gives their whole step (none with one input and one integrator; on a `constexpr` design's store none where ∂u/∂ξ has full column rank)
 };
 
 /**
@@ -108,6 +110,8 @@ struct HeldGains {
     using Ci_u = Matrix<R, C, T>; ///< Their feedthrough
     template<size_t R, size_t C, typename T>
     using Unwind = Matrix<R, C, T>; ///< What back-calculation moves the integrators by
+    template<size_t R, size_t C, typename T>
+    using Unseen = Matrix<R, C, T>; ///< The integrators' directions no input sees
     template<size_t R, size_t C, typename T>
     using TargetD = Matrix<R, C, T>; ///< The target per unit d̂
     template<size_t R, size_t C, typename T>
@@ -243,8 +247,9 @@ struct LawPoint {
  *   control holds the part it knows, r − Ci·C·x (from the measured state, or from the
  *   measurement less the feedthrough D·u of the input it was taken under), and @ref predict
  *   subtracts Ci·D·u for the input applied, then advances xi by the part of its step that the
- *   applied input leaves it where the actuator clamped (conditional integration: none of it where
- *   the command was past the limit by more than the step, so the command rests on the limit), or
+ *   applied input leaves it where the actuator clamped (conditional integration, decided per
+ *   input: none of the step's push on an input past its limit by more than that push, so the
+ *   command rests on the limit, and all of it on an input no clamp cut), or
  *   with a @ref tracking_time advances it and pulls it toward the value that asks for the input
  *   applied (back-calculation), and clamps xi into the integrators' limits;
  * - with a measured disturbance (NMD > 0): the target is the steady state under it too, x_t and
@@ -323,6 +328,7 @@ struct StateFeedbackCore {
     using CiStore = Store::template Ci<NI, NM, T>;                       ///< The integrated outputs' store
     using CiuStore = Store::template Ci_u<NI, NU, T>;                    ///< Their feedthrough's store
     using UnwindStore = Store::template Unwind<NI, NU, T>;               ///< The back-calculation map's store
+    using UnseenStore = Store::template Unseen<NI, NI, T>;               ///< The store of N, the integrators' directions no input sees
     using TargetDStore = Store::template TargetD<NXE + NU, ND + NMD, T>; ///< The target's map of d̂ (then d)
     using TargetRStore = Store::template TargetR<NXE + NU, NZ, T>;       ///< The target's map of r
     /** @brief The target's stores about a point where the law holds them as members: the offset, and r at the point only where the target anchors a filter on [x; d] (ND > 0); with a measured d alone nothing reads it. */
@@ -332,7 +338,11 @@ struct StateFeedbackCore {
     };
     using TargetOffsetStore = damp::conditional_t<Store::constant, typename Store::template TargetOffset<NXE + NU, T>, HeldTargetPoint>; ///< The target's offset about an operating point (on a `constexpr` design's Law the type that names its store and the store of r at the point)
     using Target = detail::maybe<kTarget, SteadyStateTarget<NXE, NU, ND + NMD, NZ, T, TargetDStore, TargetRStore, (NYP > 0), TargetOffsetStore>, detail::OffSlot::target>;
-    using Integral = detail::maybe<(NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, !Store::constant>, detail::OffSlot::integral>;
+    /** @brief Conditional integration clips per input, through (∂u/∂ξ)⁺ and N (several inputs or integrators); with one of each, in ξ, and N is none. */
+    static constexpr bool kClipPerInput = (NI > 0) && !(NU == 1 && NI == 1);
+    using Integral = detail::maybe<
+        (NI > 0), detail::IntegralAction<NI, NM, NU, (kEstimated ? NY : 0), T, CiStore, CiuStore, UnwindStore, detail::maybe<kClipPerInput, UnseenStore, detail::OffSlot::integral_unseen>, !Store::constant>,
+        detail::OffSlot::integral>;
     using HeldX = detail::maybe<!kEstimated, ColVec<NXL, T>, detail::OffSlot::held_x>;
     static constexpr bool kLimitsHeld = !Store::constant;                                                                                         ///< The limits are members, which set_limits moves; a `constexpr` design's Law's are constants of the type
     using DisturbanceLim = detail::maybe<(ND > 0 && Store::disturbance_limited && kLimitsHeld), Bounds<ND, T>, detail::OffSlot::disturbance_lim>; ///< The box on d̂, where held as a member
@@ -717,8 +727,9 @@ public:
      *
      * For new weights on the same plant: the integrated outputs, the target's maps and the filter
      * are the plant's and the noise's, not K's, and stay. What is derived from K is recomputed:
-     * with integrators, the back-calculation map (∂u/∂ξ)⁺, the pseudo-inverse of −K on them
-     * (detail::integrator_unwind). The integrators, the filter's estimate, the limits and the
+     * with integrators, the maps their anti-windup moves them through, (∂u/∂ξ)⁺, the pseudo-inverse
+     * of −K on them, and with several inputs or integrators N = I − (∂u/∂ξ)⁺·∂u/∂ξ, the directions
+     * no input sees (detail::integrator_maps). The integrators, the filter's estimate, the limits and the
      * tracking time stay, so a new K moves the next command by the change in K at the state it meets.
      *
      * On a law K is all of (no filter, integrators, target, move limit or handover fade: an LQR,
@@ -730,7 +741,9 @@ public:
      * Refused (false, nothing changed) when an entry of @p K_new is not finite, on a law that is not
      * valid() and runs on more than K, on one whose limits are not boxes, when the integrators'
      * pseudo-inverse cannot be formed, and on a `constexpr` design's Law<kRes, T>, whose K holds the
-     * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0. That
+     * design's nonzeros only, when @p K_new needs a nonzero where the design's K is exactly 0, or
+     * (with several inputs or integrators) an ∂u/∂ξ that has lost the full column rank the design's
+     * had, whose N, all 0 in the design, would need a nonzero. That
      * zero is a promise about structure: one from the model (decoupled axes, a delay state's column)
      * holds for any weights on that model; one the weights happened to produce may not, and a K
      * without it needs Law<kRes, T>::Dense. Law<kRes, T> has no set_gains.
@@ -744,11 +757,14 @@ public:
             return false;
         }
         if constexpr (NI > 0) {
-            const auto unwind = detail::integrator_unwind<NI>(K_new);
-            if (!unwind || !detail::store_admits<UnwindStore>(*unwind)) {
+            const auto maps = detail::integrator_maps<NI>(K_new);
+            if (!maps || !detail::store_admits<UnwindStore>(maps->unwind) || (kClipPerInput && !detail::store_admits<UnseenStore>(maps->unseen))) {
                 return false;
             }
-            integral.unwind = UnwindStore(*unwind);
+            integral.unwind = UnwindStore(maps->unwind);
+            if constexpr (kClipPerInput) {
+                integral.unseen = UnseenStore(maps->unseen);
+            }
         }
         K = KStore(K_new);
         refresh_demand();
@@ -1182,6 +1198,9 @@ private:
             ok = ok && detail::store_admits<CiStore>(integrated_outputs(result)) && detail::store_admits<CiuStore>(result.integral.Ci_u.template as<T>())
               && detail::store_admits<UnwindStore>(result.integral.unwind.template as<T>()) && damp::finite_positive(static_cast<T>(result.integral.step));
         }
+        if constexpr (kClipPerInput) {
+            ok = ok && detail::store_admits<UnseenStore>(result.integral.unseen.template as<T>()); // on a masked store: within the design's structure
+        }
         if constexpr (kTarget) {
             ok = ok && detail::store_admits<TargetDStore>(result.target.target_d.template as<T>()) && detail::store_admits<TargetRStore>(result.target.target_r.template as<T>());
         }
@@ -1210,6 +1229,9 @@ private:
             integral.Ci = CiStore(integrated_outputs(result));
             integral.Ci_u = CiuStore(result.integral.Ci_u.template as<T>());
             integral.unwind = UnwindStore(result.integral.unwind.template as<T>());
+            if constexpr (kClipPerInput) {
+                integral.unseen = UnseenStore(result.integral.unseen.template as<T>());
+            }
             integral.step = static_cast<T>(result.integral.step);
             tracking_time_ = static_cast<T>(result.tracking_time); // admits(): finite and ≥ 0
             tracking_share_ = detail::tracking_share(integral.step, tracking_time_);
@@ -1817,9 +1839,9 @@ private:
     /**
      * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, into the
      *        integrators' limits, against a clamp (the input and move limits, the demand limit, or
-     *        one back_calculate reported): each integrator takes the part of its step h·eᵢ that the
-     *        last command's excess, taken back through (∂u/∂ξ)⁺, leaves of it, never more than the
-     *        step and never against it (conditional integration), or with a tracking time T_t > 0
+     *        one back_calculate reported): the integrators take the part of their step h·e whose
+     *        push on each input that input's excess leaves, never more than the push and never
+     *        against it (conditional integration), or with a tracking time T_t > 0
      *        the whole step, less min(Ts/T_t, 1) of the excess through (∂u/∂ξ)⁺ (back-calculation,
      *        IntegralAction::tracking_time)
      *
@@ -1880,44 +1902,95 @@ private:
     }
 
     /**
-     * @brief Conditional integration: integrator i advances by its step h·eᵢ less what the last
-     *        command was past the clamps, taken back through (∂u/∂ξ)⁺, kept between 0 and h·eᵢ:
-     *        the part of the step that leaves the command at the limit, never more and never backward
+     * @brief Conditional integration: the integrators advance by the part of their step h·e whose
+     *        push on each input leaves that input at the clamp it was past, decided per input:
+     *        never more and never backward, and an input no clamp cut takes the whole push
      *
      * The step is decided on the command it moves, not held whole or taken whole. The last
-     * command, asked at ξ, was past a limit by an excess; (∂u/∂ξ)⁺ times it, w, is the change of ξ
-     * that would have asked for the input applied. Integrator i moves by h·eᵢ + wᵢ, clamped
-     * between 0 and h·eᵢ:
-     * - no clamp cut: w = 0 exactly, the whole step;
-     * - the step pushes the command away from the clamp: w points with it, the whole step;
-     * - the step pushes into the clamp further than the command was past it: w takes the excess
-     *   off the step and the integrator advances by the rest, so the next command at this state
-     *   asks for the limit plus that rest, and sits on the limit;
-     * - an excess larger than the step: the integrator holds, and never gives up what it held
-     *   before (a jump of another term through the limit does not reset it, as back-calculation
-     *   of a short tracking time would).
+     * command, asked at ξ, was past a limit by an excess εⱼ on input j (the applied input less the
+     * asked: εⱼ < 0 where a clamp cut it from above). The whole step's push on input j is
+     * pⱼ = (∂u/∂ξ·h·e)ⱼ, and the input keeps pⱼ + εⱼ of it, kept between 0 and pⱼ: pⱼ + cⱼ, with the
+     * cut cⱼ = clamp(εⱼ, −pⱼ, 0) (between −pⱼ and 0, whichever way pⱼ points). What the inputs keep
+     * goes back to ξ through (∂u/∂ξ)⁺, and a direction of ξ no input sees keeps its whole step:
+     * @f[ \Delta\xi = \left(\tfrac{\partial u}{\partial \xi}\right)^{+} (p + c) + N\,h\,e,
+     *     \qquad N = I - \left(\tfrac{\partial u}{\partial \xi}\right)^{+} \tfrac{\partial u}{\partial \xi}. @f]
+     * Per input:
+     * - no clamp cut: εⱼ = 0 exactly, so cⱼ = 0, the whole push;
+     * - the push leads the command away from the clamp: cⱼ = 0, the whole push;
+     * - the push leads into the clamp further than the command was past it: the excess comes off
+     *   it, so the next command at this state asks for the limit plus the rest, and sits on it;
+     * - an excess larger than the push: the input's push is held whole, pⱼ + cⱼ = 0 exactly, and
+     *   what was held before is never given up (a jump of another term through the limit does not
+     *   reset it, as back-calculation of a short tracking time would).
+     *
+     * N, the projector on the directions of ξ no input sees, is formed where (∂u/∂ξ)⁺ is (the
+     * design and set_gains, detail::integrator_maps), from the same SVD, and is exactly 0 where
+     * ∂u/∂ξ has full column rank. Every design's has: a direction of ξ that moved no input would
+     * hold an integrator's mode at 1, which no stabilizing gain leaves, so N has a nonzero only
+     * after a set_gains(K) of such a K. With every input held, then, p + c is 0 entry by entry and
+     * ξ does not move, exactly, as with one input and one integrator. Written as h·e + (∂u/∂ξ)⁺·c, the same in exact arithmetic, a held tick
+     * moved ξ by (I − (∂u/∂ξ)⁺·∂u/∂ξ)·h·e rounded: about cond(∂u/∂ξ)·ε·|h·e|, the same every tick
+     * while r stays out of reach, a drift of 0.014 over 20000 ticks at cond 1000 in float with both
+     * inputs on their limits. The price is on the free tick: its step is (∂u/∂ξ)⁺·∂u/∂ξ·h·e + N·h·e,
+     * h·e to rounding (cond(∂u/∂ξ)·ε of it), no longer exactly; at rest, e = 0, it is 0 exactly.
+     *
+     * With as many integrators as inputs and ∂u/∂ξ of full rank, the push on input j after the cut
+     * is pⱼ + cⱼ: an input that is free takes its whole push, whatever the others' clamps, and the
+     * integrators move however that needs, an integrator past its own step or against it. A last
+     * clamp of each integrator into [0, h·eᵢ] would put back the coupling this rule removes, and
+     * there is none. (∂u/∂ξ)⁺ maps what the inputs keep by least squares where it cannot be met
+     * exactly: with fewer integrators than inputs a held input still takes part of the push (the
+     * integrators cannot move one input alone).
+     *
+     * Clipping each integrator's step after the excess was taken through (∂u/∂ξ)⁺ (#389) let the
+     * excess of an input held on its limit take from the step of an integrator whose input was
+     * free: the free channel kept a steady error that depended on how the law got there (#393),
+     * 4 times back-calculation's on a coupled 2 × 2 law, and on one integrator with two inputs it
+     * held the integrator with the second input free. Per input, a steady state with input j held
+     * and the others free has (∂u/∂ξ·e)ₖ = 0 on each free input k: the gain's own cross-coupling of
+     * the held channel's error, e₁ = −(J₁₀/J₁₁)·e₀ on two, back-calculation's steady state too.
+     * Clearing it would need a pairing of integrators with inputs that the gain does not carry.
      *
      * Holding the whole step whenever the last command was clamped, and taking it whole whenever it
-     * was not, made the command hunt across its limit: on the limit the integrator froze, the
-     * state-feedback part fell as the plant moved, the command slid under the limit, the next
-     * tick took a whole step and put it over again, a dip every few ticks (#362). Taking the part
-     * the excess leaves keeps the unclamped command at the limit plus one step's push, less what
-     * the feedback fell since, so the command rests on the limit while the error drives it there
-     * and leaves it once the step no longer covers the fall. It is the PID's hold
-     * (detail::hold_against_clamp), which takes back at most the excess and the step, on the
-     * excess the law last measured; through (∂u/∂ξ)⁺ it covers several inputs and integrators.
-     * predict() moves the command asked with the integrators, as under back-calculation (move_asked).
+     * was not, made the command hunt across its limit (#362): taking the part the excess leaves keeps
+     * the unclamped command at the limit plus one step's push, less what the feedback fell since,
+     * so the command rests on the limit while the error drives it there and leaves it once the
+     * push no longer covers the fall. It is the PID's hold (detail::hold_against_clamp), per input.
+     *
+     * With one input and one integrator the rule is clipped in ξ, h·e + ε/(∂u/∂ξ) between 0 and
+     * h·e, the same in exact arithmetic, with a held step 0 and a free one h·e, both exactly: no
+     * product with ∂u/∂ξ. With several the tick makes NU × NI products over the stores: the push
+     * ∂u/∂ξ·h·e (command_move), (∂u/∂ξ)⁺ of what the inputs keep, and N·h·e, which is no code on a
+     * `constexpr` design's Law or ::Tunable whose ∂u/∂ξ has full column rank (N on the design's
+     * structure, all of it 0) and NI × NI multiply-adds on ::Dense. predict() then moves the
+     * command asked with ξ (move_asked), one more NU × NI product; step() leaves it out.
      *
      * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: conditional integration
      * @see "Conditioning technique, a general anti-windup and bumpless transfer method" (Hanus,
      *      Kinnaert & Henrotte, 1987): the controller state moved so it asks for the input applied
+     * @see "Conditioning technique for multiinput multioutput processes with input saturation"
+     *      (Walgama & Sternby, 1993): the conditioning in several inputs, each one's realizable
+     *      input, and the windup one saturation leaves on the others
      */
     constexpr void integrate_within_clamp(const ColVec<NI, T>& e, T h) {
-        const ColVec<NI, T> w = excess_in_xi();
-        for (size_t i = 0; i < NI; ++i) {
-            const T step = h * e(i);
+        if constexpr (!kClipPerInput) {
+            const T step = h * e(0);
             const T up = damp::max(step, T{0}); // the step's ends are 0 and step: up the upper, step − up the lower, exactly
-            integral.xi(i) += damp::max(step - up, damp::min(up, step + w(i)));
+            integral.xi(0) += damp::max(step - up, damp::min(up, step + excess_in_xi()(0)));
+        } else {
+            const ColVec<NI, T> step(h * e);
+            const ColVec<NU, T> push = command_move(step);
+            ColVec<NU, T>       kept{};
+            for (size_t j = 0; j < NU; ++j) {
+                const T back = -push(j);
+                const T up = damp::max(back, T{0});                                                               // the cut's ends are 0 and −pⱼ: up the upper, back − up the lower, exactly
+                kept(j) = push(j) + damp::max(back - up, damp::min(up, applied_.applied(j) - integral.asked(j))); // pⱼ + cⱼ: 0 exactly where the input is held whole
+            }
+            ColVec<NI, T> dxi(integral.unwind * kept);
+            if constexpr (detail::store_holds_any<UnseenStore>()) { // none on a `constexpr` design's Law of full column rank
+                dxi += ColVec<NI, T>(integral.unseen * step);
+            }
+            integral.xi += dxi;
         }
         integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls ξ in
     }

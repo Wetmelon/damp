@@ -405,30 +405,20 @@ template<size_t M, size_t N, typename T>
 }
 
 /**
- * @brief Moore–Penrose pseudoinverse A⁺ via SVD.
- *
- * A⁺ = V·Σ⁺·Uᴴ, where Σ⁺ inverts each singular value above the tolerance and
- * zeros the rest. Gives the least-squares minimum-norm solution: for an
- * overdetermined system x = A⁺·b minimizes ‖A·x − b‖; for an underdetermined
- * one it returns the smallest-norm solution. Reduces to A⁻¹ when A is square and
- * nonsingular.
- *
- * @param A Input matrix (any shape).
- * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®).
- * @return Pseudoinverse (N×M), or damp::nullopt when the SVD fails (a non-finite entry in A, or
- *         the sweeps did not converge).
- *
- * @note Compare with MATLAB®'s pinv(A).
+ * @brief Moore–Penrose pseudoinverse A⁺ from a precomputed SVD result of A: as pseudo_inverse(A),
+ *        for a caller that reads the same SVD for more (the rank, the null space).
+ * @param s SVD of the matrix.
+ * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®): rank_from_svd's.
+ * @return Pseudoinverse (N×M), or damp::nullopt for a failed SVD.
  */
 template<size_t M, size_t N, typename T>
-[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> pseudo_inverse(
-    const Matrix<M, N, T>& A,
-    scalar_type_t<T>       rel_tol = detail::svd_default_rel_tol<M, N, T>()
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> pseudo_inverse_from_svd(
+    const SVDResult<M, N, T>& s,
+    scalar_type_t<T>          rel_tol = detail::svd_default_rel_tol<M, N, T>()
 ) {
     using real_t = scalar_type_t<T>;
     constexpr size_t K = (M < N) ? M : N;
 
-    const auto s = svd(A);
     if (!s.success) {
         return damp::nullopt;
     }
@@ -450,12 +440,57 @@ template<size_t M, size_t N, typename T>
     return Matrix<N, M, T>(s.singular_V * Sp_Uh);
 }
 
+/**
+ * @brief Moore–Penrose pseudoinverse A⁺ via SVD.
+ *
+ * A⁺ = V·Σ⁺·Uᴴ, where Σ⁺ inverts each singular value above the tolerance and
+ * zeros the rest. Gives the least-squares minimum-norm solution: for an
+ * overdetermined system x = A⁺·b minimizes ‖A·x − b‖; for an underdetermined
+ * one it returns the smallest-norm solution. Reduces to A⁻¹ when A is square and
+ * nonsingular.
+ *
+ * @param A Input matrix (any shape).
+ * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®).
+ * @return Pseudoinverse (N×M), or damp::nullopt when the SVD fails (a non-finite entry in A, or
+ *         the sweeps did not converge).
+ *
+ * @note Compare with MATLAB®'s pinv(A).
+ */
+template<size_t M, size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> pseudo_inverse(
+    const Matrix<M, N, T>& A,
+    scalar_type_t<T>       rel_tol = detail::svd_default_rel_tol<M, N, T>()
+) {
+    return pseudo_inverse_from_svd(svd(A), rel_tol);
+}
+
 /** @brief Orthonormal basis for the null space (kernel) of a matrix. */
 template<size_t N, typename T>
 struct [[nodiscard]] NullSpace {
     Matrix<N, N, T> vectors{}; ///< Kernel basis = the last `dim` columns.
     size_t          dim = 0;   ///< Nullity (number of basis vectors).
 };
+
+/**
+ * @brief Orthonormal basis for the null space of a matrix from a precomputed SVD result of it: as
+ *        null_space(A), for a caller that reads the same SVD for more (the pseudoinverse).
+ * @param s SVD of the matrix.
+ * @param rel_tol Singular values ≤ rel_tol·σ_max are treated as zero (default max(M, N)·eps, as MATLAB®): rank_from_svd's.
+ * @return NullSpace whose last `dim` columns form an orthonormal kernel basis, or damp::nullopt for a failed SVD.
+ */
+template<size_t M, size_t N, typename T>
+[[nodiscard]] constexpr damp::optional<NullSpace<N, T>> null_space_from_svd(
+    const SVDResult<M, N, T>& s,
+    scalar_type_t<T>          rel_tol = detail::svd_default_rel_tol<M, N, T>()
+) {
+    if (!s.success) {
+        return damp::nullopt;
+    }
+    NullSpace<N, T> out;
+    out.vectors = s.singular_V;
+    out.dim = N - rank_from_svd(s, rel_tol);
+    return out;
+}
 
 /**
  * @brief Orthonormal basis for the null space {x : A·x = 0} via SVD.
@@ -476,15 +511,7 @@ template<size_t M, size_t N, typename T>
     const Matrix<M, N, T>& A,
     scalar_type_t<T>       rel_tol = detail::svd_default_rel_tol<M, N, T>()
 ) {
-    const auto s = svd(A);
-    if (!s.success) {
-        return damp::nullopt;
-    }
-    const size_t    r = rank_from_svd(s, rel_tol);
-    NullSpace<N, T> out;
-    out.vectors = s.singular_V;
-    out.dim = N - r;
-    return out;
+    return null_space_from_svd(svd(A), rel_tol);
 }
 
 } // namespace mat

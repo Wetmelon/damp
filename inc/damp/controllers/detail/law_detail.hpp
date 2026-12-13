@@ -39,6 +39,7 @@ enum class OffSlot : uint8_t {
     held_x,                ///< StateFeedbackCore::x_ (with an estimator: the state is not held)
     disturbance_lim,       ///< StateFeedbackCore::disturbance_lim (no disturbance model)
     integral_lim,          ///< StateFeedbackCore::integral_lim (NI = 0)
+    integral_unseen,       ///< IntegralAction::unseen (one input and one integrator: conditional integration clips in ξ)
     integrator_step,       ///< IntegralAction::step (a constant of the type on a `constexpr` design's Law)
     tracking_time,         ///< StateFeedbackCore::tracking_time (NI = 0)
     tracking_share,        ///< StateFeedbackCore's back-calculation share, min(Ts/T_t, 1) (NI = 0, or a constant of the type on a `constexpr` design's Law)

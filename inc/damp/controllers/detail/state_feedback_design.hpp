@@ -229,8 +229,9 @@ template<typename Result, size_t NX, size_t NU, typename T, size_t NI, size_t ND
     law.limits.demand = limits.demand;
     if constexpr (NI > 0) {
         law.tracking_time = tracking_time;
-        if (const auto unwind = integrator_unwind<NI>(law.K)) {
-            law.integral.unwind = *unwind; // conditional integration and back-calculation both take a clamp's excess through it
+        if (const auto maps = integrator_maps<NI>(law.K)) {
+            law.integral.unwind = maps->unwind; // conditional integration and back-calculation both move ξ through it
+            law.integral.unseen = maps->unseen; // conditional integration's directions of ξ no input sees: 0 at full column rank
         } else {
             return refused<Result>(DesignStatus::not_converged); // no SVD of the gain
         }

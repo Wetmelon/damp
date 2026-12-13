@@ -151,6 +151,102 @@ T slew_gap(const StateSpace<NXM, 1, 1, T>& model, A& rated, B& outside, Feed fee
 constexpr auto kTracked = design::state_feedback(plant(), kTs, kFree, kBound, design::IntegralAction{.Q = 80.0, .tracking_time = kTs});
 static_assert(kTracked.success);
 
+constexpr double kMax = damp::numeric_limits<double>::max(); // an unbounded end
+
+/// Two first-order channels, each input on its own state, each state leaking into the other's: an integrator on each output, the first input alone limited (#393).
+constexpr StateSpace<2, 2, 2> coupled() {
+    return {.A = Matrix{{-1.0, 0.3}, {0.2, -1.0}}, .B = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .C = Matrix{{1.0, 0.0}, {0.0, 1.0}}};
+}
+constexpr design::LQRCost<2, 2>  kCoupledCost{.Q = Matrix{{1.0, 0.0}, {0.0, 1.0}}, .R = Matrix{{0.1, 0.0}, {0.0, 0.1}}};
+constexpr design::InputLimits    kFirstBound{.lower = {-1.0, -kMax}, .upper = {1.0, kMax}};
+constexpr design::IntegralAction kCoupledIntegral{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}};
+constexpr design::IntegralAction kCoupledTracking{.Q = Matrix{{10.0, 0.0}, {0.0, 10.0}}, .tracking_time = 0.05};
+constexpr auto                   kCoupledHeld = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledIntegral);
+constexpr auto                   kCoupledTracked = design::state_feedback(coupled(), kTs, kCoupledCost, kFirstBound, kCoupledTracking);
+static_assert(kCoupledHeld.success && kCoupledTracked.success);
+
+/// Three such channels, each leaking into the others: the first input on its box, the second on a move limit, the third free.
+constexpr StateSpace<3, 3, 3> three_channels() {
+    return {
+        .A = Matrix{{-1.0, 0.2, 0.1}, {0.1, -1.0, 0.2}, {0.2, 0.1, -1.0}},
+        .B = Matrix<3, 3>::identity(),
+        .C = Matrix<3, 3>::identity(),
+    };
+}
+constexpr double kMove = 0.5; // the second input's move a tick
+constexpr auto   kThree = design::state_feedback(
+    three_channels(), kTs, design::LQRCost<3, 3>{.Q = Matrix<3, 3>::identity(), .R = Matrix<3, 3>::identity() * 0.1}, design::IntegralAction{.Q = Matrix<3, 3>::identity() * 10.0},
+    design::InputLimits{.lower = {-1.0, -kMax, -kMax}, .upper = {1.0, kMax, kMax}}, design::InputRateLimits{.lower = {-kMax, -kMove / kTs, -kMax}, .upper = {kMax, kMove / kTs, kMax}}
+);
+static_assert(kThree.success);
+
+/// One integrator on the position and two forces, the second at half the leverage (NI < NU): the first force limited.
+constexpr StateSpace<2, 2, 1> two_forces() {
+    return {.A = Matrix{{0.0, 1.0}, {-1.0, -0.5}}, .B = Matrix{{0.0, 0.0}, {1.0, 0.5}}, .C = Matrix{{1.0, 0.0}}};
+}
+constexpr auto kTwoForces = design::state_feedback(
+    two_forces(), kTs, design::LQRCost<2, 2>{.Q = Q, .R = Matrix<2, 2>::identity()}, kIntegral, design::InputLimits{.lower = {-0.2, -kMax}, .upper = {0.2, kMax}}
+);
+static_assert(kTwoForces.success);
+
+/// coupled() under a given gain whose integrators drive both inputs nearly alike, ∂u/∂ξ = ½·[1.001 0.999; 0.999 1.001] (cond 1000), and no state feedback: both inputs limited.
+constexpr auto kNearlyAlike = design::state_feedback(
+    coupled(), kTs, design::Gain{.K = Matrix{{0.0, 0.0, -0.5005, -0.4995}, {0.0, 0.0, -0.4995, -0.5005}}}, kCoupledIntegral, design::InputLimits{.lower = {-1.0, -1.0}, .upper = {1.0, 1.0}}
+);
+static_assert(kNearlyAlike.success);
+
+/// ∂u/∂ξ of @p K, NI integrators after the plant's NX states: −K's last NI columns.
+template<size_t NI, size_t NU, size_t NK, typename T>
+Matrix<NU, NI, T> du_dxi_of(const Matrix<NU, NK, T>& K) {
+    Matrix<NU, NI, T> J{};
+    for (size_t j = 0; j < NU; ++j) {
+        for (size_t i = 0; i < NI; ++i) {
+            J(j, i) = -K(j, NK - NI + i);
+        }
+    }
+    return J;
+}
+
+/**
+ * One tick of @p law from ξ = @p xi at the state @p x toward @p r, with the clamps the law meets:
+ * the push of the integrators' whole step on each input, p = ∂u/∂ξ·h·e, the excess of each input
+ * (the applied less the asked) and the push the integrators' move made, ∂u/∂ξ·Δξ.
+ */
+template<typename T, size_t NI, size_t NU, size_t NX, typename Law>
+damp::array<ColVec<NU, T>, 3> one_tick(Law& law, const Matrix<NU, NI, T>& J, const ColVec<NI, T>& xi, const ColVec<NX, T>& x, const ColVec<NI, T>& r) {
+    law.integral.xi = xi;
+    law.update(x);
+    const ColVec<NU, T> u = law.control(r);
+    const ColVec<NU, T> push = J * ColVec<NI, T>(law.integral.e * static_cast<T>(kTs));
+    const ColVec<NU, T> excess = u - law.integral.asked;
+    law.predict();
+    return {push, excess, ColVec<NU, T>(J * ColVec<NI, T>(law.integral.xi - xi))};
+}
+
+/** @brief What conditional integration leaves of the push @p p on an input past its clamp by @p excess: p plus the excess, between 0 and p. */
+template<typename T>
+T push_left(T p, T excess) {
+    return (p > T{0}) ? damp::clamp(p + excess, T{0}, p) : damp::clamp(p + excess, p, T{0});
+}
+
+/**
+ * @brief The errors r − y of @p law on coupled(), sampled at kTs, from rest toward @p r, after 8000
+ *        ticks; with @p late, r₁ is 0 until the first input has sat on its limit for 30 s.
+ */
+template<typename T, typename Law>
+ColVec<2, T> coupled_errors(Law& law, const ColVec<2, T>& r, bool late) {
+    const auto            d = discretize(coupled(), kTs).value();
+    const Matrix<2, 2, T> A = d.A.template as<T>();
+    const Matrix<2, 2, T> B = d.B.template as<T>();
+    ColVec<2, T>          x{};
+    for (int k = 0; k < 8000; ++k) {
+        const ColVec<2, T> rk{r(0), (late && k < 3000) ? T{0} : r(1)};
+        const ColVec<2, T> u = law.step(rk, x);
+        x = ColVec<2, T>((A * x) + (B * u));
+    }
+    return ColVec<2, T>(r - x);
+}
+
 /// A few hundred ticks of a closed loop keep a rounding difference near its size: well under this.
 template<typename T>
 constexpr T tol = T{1024} * eps<T>();
@@ -920,6 +1016,175 @@ TEST_SUITE("LQ limits") {
         LQGI filtered{lqgi.template as<T>()};
         rise(measured, [](auto& l, const ColVec<2, T>& x) { l.update(x); });
         rise(filtered, [&model](auto& l, const ColVec<2, T>& x) { l.update(ColVec<1, T>(model.C * x)); });
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, one input and one integrator: each step is h·e + ε·(∂u/∂ξ)⁺ clipped between 0 and h·e, over a rise on the limit, as before #393", T, float, double) {
+        //! The clip moved into the input's space for several inputs; one input and one integrator
+        //! keep the clip in ξ, no product with ∂u/∂ξ, a held step 0 exactly.
+        const auto res = design::state_feedback(plant(), kTs, design::LQRCost<2, 1>{.Q = Q, .R = 0.1}, design::InputLimits{.lower = {-1.2}, .upper = {1.2}}, kIntegral);
+        REQUIRE(res.success);
+        LQI          law{res.template as<T>()};
+        const auto   model = sampled<T>();
+        const T      h = static_cast<T>(kTs);
+        ColVec<2, T> x{};
+        int          clamped = 0;
+        for (int k = 0; k < 300; ++k) {
+            law.update(x);
+            const T u = law.control(ColVec<1, T>{T{1}});
+            const T xi = law.integral.xi(0);
+            const T step = h * law.integral.e(0);
+            const T w = law.integral.unwind(0, 0) * (u - law.integral.asked(0));
+            const T up = damp::max(step, T{0});
+            const T expect = damp::max(step - up, damp::min(up, step + w));
+            law.predict();
+            clamped += (w != T{0}) ? 1 : 0;
+            if (expect == T{0}) {
+                CHECK(law.integral.xi(0) == xi); // held: exactly
+            } else {
+                CHECK(within_ulps(law.integral.xi(0) - xi, expect, T{8}, damp::abs(xi)));
+            }
+            x = ColVec<2, T>((model.A * x) + (model.B * ColVec<1, T>{u}));
+        }
+        CHECK(clamped > 50); // resting on the limit over the rise, a part of each step taken
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, two inputs and two integrators: an input held on its limit leaves the free channel back-calculation's steady error, the gain's own coupling (#393)", T, float, double) {
+        //! The excess on the held input, taken back through (∂u/∂ξ)⁺ and clipped per integrator,
+        //! took from the other integrator's step: the channel whose input is free kept a steady
+        //! error that depended on how the law got there: −0.144 here with r₁ stepped in after the
+        //! first input saturated, −0.030 from rest, where back-calculation's is −0.036 either way.
+        //! Clipped per input, the free input takes its whole push, so at a steady state its push
+        //! (∂u/∂ξ·e)₁ is 0: e₁ = −(J₁₀/J₁₁)·e₀, the gain's cross-coupling of the held channel's
+        //! error, as under back-calculation.
+        const Matrix<2, 2, T> J = du_dxi_of<2>(kCoupledHeld.K.template as<T>());
+        for (const double r1 : {-2.0, -0.5}) {
+            const ColVec<2, T> r{T{5}, static_cast<T>(r1)}; // r₀ out of the first input's reach
+            for (const bool late : {false, true}) {
+                LQI                held{kCoupledHeld.template as<T>()};
+                LQI                tracked{kCoupledTracked.template as<T>()};
+                const ColVec<2, T> e = coupled_errors(held, r, late);
+                const ColVec<2, T> e_tracked = coupled_errors(tracked, r, late);
+                CHECK(e(0) > T{1});                                                                              // the held channel short of r
+                CHECK(damp::abs(e(1) + ((J(1, 0) / J(1, 1)) * e(0))) <= static_cast<T>(1e-4) * damp::abs(e(0))); // was 4 times that with r₁ stepped in late
+                CHECK(damp::abs(e(1) - e_tracked(1)) <= static_cast<T>(1e-4) * damp::abs(e(0)));
+            }
+        }
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, one integrator and two inputs: with the first force on its limit the second takes the integrator's whole push, and y reaches r (#393)", T, float, double) {
+        //! (∂u/∂ξ)⁺ maps the held force's excess onto the one integrator, which held its whole
+        //! step and left y short of r, though the second force was free to close the gap.
+        LQI                law{kTwoForces.template as<T>()};
+        const auto         d = discretize(two_forces(), kTs).value();
+        ColVec<2, T>       x{};
+        const ColVec<1, T> r{T{1}}; // a force of 1 holds it: the first can give 0.2
+        for (int k = 0; k < 6000; ++k) {
+            const ColVec<2, T> u = law.step(r, x);
+            CHECK(damp::abs(u(0)) <= static_cast<T>(0.2));
+            x = ColVec<2, T>((d.A.template as<T>() * x) + (d.B.template as<T>() * u));
+        }
+        CHECK(damp::abs(x(0) - T{1}) <= static_cast<T>(1e-3)); // was 0.65 short, held
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, three inputs: one on its box, one on its move limit, one free, in one tick: each keeps the push its own excess leaves, the free one all of it (#393)", T, float, double) {
+        const Matrix<3, 3, T> J = du_dxi_of<3>(kThree.K.template as<T>());
+        LQI                   law{kThree.template as<T>()};
+        //! ξ asking u = (1.01, 2, 0.3) at x = 0: the first input past its box by less than a step's
+        //! push, the second past its move (0.5 from the last input, 0) by more, the third free.
+        const ColVec<3, T> xi(mat::solve(J, ColVec<3, T>{static_cast<T>(1.01), T{2}, static_cast<T>(0.3)}).value());
+        const auto         tick = one_tick(law, J, xi, ColVec<3, T>{}, ColVec<3, T>{T{1}, T{1}, T{1}});
+        const auto&        push = tick[0];
+        const auto&        excess = tick[1];
+        const auto&        moved = tick[2];
+        REQUIRE(push(0) > T{0});
+        REQUIRE(push(1) > T{0});
+        CHECK(excess(0) < T{0});
+        CHECK(excess(0) > -push(0));                                       // past its box by part of the push
+        CHECK(within_ulps(excess(1), static_cast<T>(kMove) - T{2}, T{8})); // relative to its move box, not to the input box
+        CHECK(excess(1) < -push(1));                                       // past its move by more than the push
+        CHECK(excess(2) == T{0});
+        const T scale = T{4} * J.norm() * xi.norm(); // the rounding of ξ + Δξ − ξ, through ∂u/∂ξ
+        for (size_t j = 0; j < 3; ++j) {
+            CHECK(within_ulps(moved(j), push_left(push(j), excess(j)), T{64}, scale));
+        }
+        CHECK(damp::abs(moved(1)) <= T{64} * eps<T>() * scale); // held whole
+        CHECK(within_ulps(moved(2), push(2), T{64}, scale));    // the free input's whole push
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, a gain whose integrators drive the inputs alike (∂u/∂ξ of rank 1): no clamp, the whole step; a clamp, the step less a move only the inputs see (#393)", T, float, double) {
+        typename Law<kCoupledHeld, T>::Dense law{kCoupledHeld.template as<T>()};
+        Matrix<2, 4, T>                      K = law.gains();
+        K(0, 3) = K(0, 2); // both integrators on both inputs alike: ∂u/∂ξ = j·[1 1; 1 1], (1, −1) its null space
+        K(1, 2) = K(0, 2);
+        K(1, 3) = K(0, 2);
+        REQUIRE(law.set_gains(K));
+        const Matrix<2, 2, T> J = du_dxi_of<2>(K);
+        const T               j = J(0, 0);
+        REQUIRE(j > T{0});
+        const T h = static_cast<T>(kTs);
+        //! N = I − J⁺·J, the projector on (1, −1), the direction no input sees.
+        CHECK(within_ulps(Matrix<2, 2, T>(law.integral.unseen), Matrix<2, 2, T>{{T{0.5}, T{-0.5}}, {T{-0.5}, T{0.5}}}, T{8}));
+        //! ::Tunable holds N on its design's structure: none, the design's ∂u/∂ξ of full rank, so
+        //! a K that drops the rank is refused, nothing changed.
+        typename Law<kCoupledHeld, T>::Tunable tunable;
+        CHECK_FALSE(tunable.set_gains(K));
+        CHECK(tunable.gains() == kCoupledHeld.K.template as<T>());
+        //! Inside the limit: the whole step, J⁺·J·h·e + N·h·e, to rounding.
+        law.integral.xi = ColVec<2, T>{};
+        law.update(ColVec<2, T>{});
+        static_cast<void>(law.control(ColVec<2, T>{static_cast<T>(0.2), static_cast<T>(-0.1)}));
+        const ColVec<2, T> step = law.integral.e * h;
+        law.predict();
+        CHECK(within_ulps(law.integral.xi(0), step(0), T{8}, step.norm()));
+        CHECK(within_ulps(law.integral.xi(1), step(1), T{8}, step.norm()));
+        //! The first input past its box by more than the push (the second is free, but moves with
+        //! it): the integrators' difference, which no input sees, takes its whole step, and their
+        //! sum gives up the cut through (∂u/∂ξ)⁺, the least-squares share, half the held push.
+        const ColVec<2, T> xi{T{1} / j, T{1} / j}; // asks u = 2 of both
+        const auto         tick = one_tick(law, J, xi, ColVec<2, T>{}, ColVec<2, T>{T{1}, static_cast<T>(-0.5)});
+        const auto&        push = tick[0];
+        const auto&        excess = tick[1];
+        const auto&        moved = tick[2];
+        REQUIRE(push(0) > T{0});
+        REQUIRE(excess(0) < -push(0));
+        CHECK(excess(1) == T{0});
+        const ColVec<2, T> dxi = law.integral.xi - xi;
+        const T            scale = T{4} * damp::abs(xi(0));
+        CHECK(within_ulps(dxi(0) - dxi(1), h * static_cast<T>(1.5), T{64}, scale)); // h·(e₀ − e₁)
+        CHECK(within_ulps(moved(0), T{0.5} * push(0), T{64}, j * scale));           // p + J·J⁺·cut, the cut −p on the first input
+        CHECK(within_ulps(moved(1), moved(0), T{64}, j * scale));                   // the inputs move alike
+    }
+
+    TEST_CASE_TEMPLATE("tracking_time 0, every input held for 20000 ticks on an ill-conditioned ∂u/∂ξ (cond 1000): ξ does not move, the Law and ::Dense (#393)", T, float, double) {
+        //! With every input held, Δξ = h·e + (∂u/∂ξ)⁺·c with c = −∂u/∂ξ·h·e is 0 in exact arithmetic
+        //! only: rounded, about cond(∂u/∂ξ)·ε·|h·e| a tick, the same every tick while r stays out of
+        //! reach. ξ drifted along the direction the inputs barely see, 0.014 here in float and 3e-11
+        //! in double over the 20000 ticks, while the command sat on both limits.
+        const auto check = [](auto& law) {
+            const ColVec<2, T> xi{T{3}, T{3}}; // asks u = (3, 3): past both limits by more than a step's push
+            const ColVec<2, T> r{T{5}, T{-3}}; // out of reach, and not along the direction the inputs see best
+            law.integral.xi = xi;
+            int off_limit = 0;
+            for (int k = 0; k < 20000; ++k) {
+                law.update(ColVec<2, T>{});
+                const ColVec<2, T> u = law.control(r);
+                off_limit += (u(0) != T{1} || u(1) != T{1}) ? 1 : 0;
+                law.predict();
+            }
+            CHECK(off_limit == 0);
+            CHECK(law.integral.xi(0) == xi(0)); // held exactly, as with one input and one integrator
+            CHECK(law.integral.xi(1) == xi(1));
+        };
+        Law<kNearlyAlike, T> constant;
+        check(constant);
+        typename Law<kNearlyAlike, T>::Dense dense{kNearlyAlike.template as<T>()};
+        check(dense);
+        //! N, 0 exactly at full column rank, costs the Law and its ::Tunable nothing; ::Dense holds it.
+        static_assert(kNearlyAlike.integral.unseen == Matrix<2, 2>{});
+        static_assert(std::is_empty_v<decltype(constant.integral.unseen)>);
+        static_assert(std::is_empty_v<decltype(typename Law<kNearlyAlike, T>::Tunable{}.integral.unseen)>);
+        static_assert(!std::is_empty_v<decltype(dense.integral.unseen)>);
+        static_assert(std::is_empty_v<decltype(LQI{kTracked.template as<T>()}.integral.unseen)>); // one input and one integrator: clipped in ξ, no N
     }
 
     TEST_CASE("tracking_time: refused when negative or not finite, carried by LQGI and by a constexpr design's Law") {
