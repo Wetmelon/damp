@@ -1154,6 +1154,271 @@ TEST_SUITE("cholesky rank deficiency") {
     }
 }
 
+// Each Cholesky kernel has two copies: the storage form constant evaluation runs
+// (detail::cholesky_lower_stored, detail::cholesky_swept_stored) and the operator() form a tick runs,
+// which GCC makes better code of on a Cortex-M (#424: one storage form, with or without __restrict__
+// parameters, grew the codegen budget's ESKF update at -Os on every core). These run both on the same
+// inputs, at run time and the storage form also at compile time, so a fix made to one copy alone fails:
+// positive definite and Hermitian matrices of a few sizes, and every refusal (an indefinite matrix, a
+// pivot either side of its floor, a NaN or an Inf).
+namespace {
+
+using mat::detail::cholesky_lower;
+using mat::detail::cholesky_lower_stored;
+using mat::detail::cholesky_swept;
+using mat::detail::cholesky_swept_stored;
+
+/** @brief @p x through a volatile, as a sensor's reading would arrive: nothing about it is known at compile time. */
+template<typename T>
+[[nodiscard]] T handed_over(T x) {
+    if constexpr (damp::is_floating_point_v<T>) {
+        volatile T v = x;
+        return v;
+    } else {
+        volatile scalar_type_t<T> re = x.real();
+        volatile scalar_type_t<T> im = x.imag();
+        return T{re, im};
+    }
+}
+
+template<size_t R, size_t C, typename T>
+[[nodiscard]] Matrix<R, C, T> handed_over(const Matrix<R, C, T>& m) {
+    Matrix<R, C, T> out{};
+    for (size_t r = 0; r < R; ++r) {
+        for (size_t c = 0; c < C; ++c) {
+            out(r, c) = handed_over(m(r, c));
+        }
+    }
+    return out;
+}
+
+/** @brief An entry of a fixed pattern in [−1, 1], with an imaginary part for a complex T. */
+template<typename T>
+[[nodiscard]] constexpr T pattern(size_t i, size_t j) {
+    using R = scalar_type_t<T>;
+    const R re = (static_cast<R>(((i * 7) + (j * 3) + 1) % 11) / R{5}) - R{1};
+    if constexpr (damp::is_floating_point_v<T>) {
+        return re;
+    } else {
+        return T{re, (static_cast<R>(((i * 5) + (j * 2)) % 7) / R{4}) - static_cast<R>(0.75)};
+    }
+}
+
+/** @brief A Hermitian positive definite N × N: G Gᴴ + N·I, G of the pattern. */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> positive_definite() {
+    Matrix<N, N, T> G{};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            G(i, j) = pattern<T>(i, j);
+        }
+    }
+    Matrix<N, N, T> A = G * G.conjugate_transpose();
+    for (size_t i = 0; i < N; ++i) {
+        A(i, i) += T{static_cast<scalar_type_t<T>>(N)};
+    }
+    return A;
+}
+
+template<size_t N, size_t M, typename T>
+[[nodiscard]] constexpr Matrix<N, M, T> right_side() {
+    Matrix<N, M, T> B{};
+    for (size_t i = 0; i < N; ++i) {
+        for (size_t j = 0; j < M; ++j) {
+            B(i, j) = pattern<T>(i + 3, j + 1);
+        }
+    }
+    return B;
+}
+
+/** @brief Every entry of @p a and @p b finite and within @p ulps ulps of the largest of either (ulps.hpp's test, complex entries too). */
+template<size_t R, size_t C, typename T>
+[[nodiscard]] bool agree(const Matrix<R, C, T>& a, const Matrix<R, C, T>& b, scalar_type_t<T> ulps = 8) {
+    using Real = scalar_type_t<T>;
+    Real largest{0};
+    for (size_t r = 0; r < R; ++r) {
+        for (size_t c = 0; c < C; ++c) {
+            if (!mat::detail::is_finite_entry(a(r, c)) || !mat::detail::is_finite_entry(b(r, c))) {
+                return false;
+            }
+            largest = damp::max({largest, damp::abs(a(r, c)), damp::abs(b(r, c))});
+        }
+    }
+    for (size_t r = 0; r < R; ++r) {
+        for (size_t c = 0; c < C; ++c) {
+            if (!(damp::abs(a(r, c) - b(r, c)) <= ulps * eps<T>() * Real{2} * largest)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+template<size_t N, typename T>
+[[nodiscard]] bool agree(const damp::array<T, N>& a, const damp::array<T, N>& b) {
+    Matrix<N, 1, T> ma{};
+    Matrix<N, 1, T> mb{};
+    for (size_t i = 0; i < N; ++i) {
+        ma(i, 0) = a[i];
+        mb(i, 0) = b[i];
+    }
+    return agree(ma, mb);
+}
+
+/** @brief Both factorizations of @p A at run time: each accepts it when @p expected, else refuses it, and where both accept, the same L and reciprocals. */
+template<bool Reciprocals, size_t N, typename T>
+[[nodiscard]] bool factors_agree(const Matrix<N, N, T>& A, bool expected) {
+    Matrix<N, N, T>                  L_called{};
+    Matrix<N, N, T>                  L_stored{};
+    damp::array<scalar_type_t<T>, N> inv_called{};
+    damp::array<scalar_type_t<T>, N> inv_stored{};
+    const bool                       called = cholesky_lower<Reciprocals>(A, L_called, inv_called); // run time: the operator() form
+    const bool                       stored = cholesky_lower_stored<Reciprocals>(A, L_stored, inv_stored);
+    INFO("N ", N, ", the operator() form ", called, ", the storage form ", stored, ", expected ", expected);
+    if (called != expected || stored != expected) {
+        return false;
+    }
+    return !expected || (agree(L_called, L_stored) && (!Reciprocals || agree(inv_called, inv_stored)));
+}
+
+/** @brief Both sweeps at run time on one factor of @p A and @p B. */
+template<bool Reciprocals, size_t N, size_t M, typename T>
+[[nodiscard]] bool sweeps_agree(const Matrix<N, N, T>& A, const Matrix<N, M, T>& B) {
+    Matrix<N, N, T>                  L{};
+    damp::array<scalar_type_t<T>, N> inv{};
+    if (!cholesky_lower_stored<true>(A, L, inv)) {
+        return false;
+    }
+    Matrix<N, M, T> X_stored{};
+    cholesky_swept_stored<Reciprocals>(L, inv, B, X_stored);
+    const auto X_called = cholesky_swept<Reciprocals>(L, inv, B); // run time: the operator() form
+    return X_called.has_value() && agree(*X_called, X_stored);
+}
+
+template<size_t N, typename T>
+void check_positive_definite() {
+    CAPTURE(N);
+    const auto A = handed_over(positive_definite<N, T>());
+    CHECK(factors_agree<true>(A, true));
+    CHECK(factors_agree<false>(A, true));
+    CHECK(sweeps_agree<true>(A, handed_over(right_side<N, 1, T>())));
+    CHECK(sweeps_agree<false>(A, handed_over(right_side<N, 4, T>())));
+    // The storage form under constant evaluation, against the operator() form at run time.
+    constexpr auto L_constant = cholesky(positive_definite<N, T>());
+    constexpr auto X_constant = cholesky_solve(positive_definite<N, T>(), right_side<N, 4, T>());
+    constexpr auto Xr_constant = mat::detail::cholesky_solve_by_reciprocals(positive_definite<N, T>(), right_side<N, 1, T>());
+    static_assert(L_constant.has_value() && X_constant.has_value() && Xr_constant.has_value());
+    const auto L_run = cholesky(A);
+    const auto X_run = cholesky_solve(A, handed_over(right_side<N, 4, T>()));
+    const auto Xr_run = mat::detail::cholesky_solve_by_reciprocals(A, handed_over(right_side<N, 1, T>()));
+    REQUIRE(L_run.has_value());
+    REQUIRE(X_run.has_value());
+    REQUIRE(Xr_run.has_value());
+    CHECK(agree(*L_run, *L_constant));
+    CHECK(agree(*X_run, *X_constant));
+    CHECK(agree(*Xr_run, *Xr_constant));
+}
+
+/**
+ * @brief [[1, 0, …], …, [0, …, 1, 1], [0, …, 1, 1 + δ]], δ = @p ulps·eps: the last pivot is δ exactly, and its
+ *        floor 16·N·eps·(2 + δ) is 32·N·eps and a little more (2 + δ rounds to 2 + 32·N·eps at either δ below).
+ *        δ = 32·N·eps is just under it, refused; δ = (32·N + 1)·eps just over it, accepted.
+ */
+template<size_t N, typename T>
+[[nodiscard]] constexpr Matrix<N, N, T> at_the_floor(int ulps) {
+    using R = scalar_type_t<T>;
+    Matrix<N, N, T> A = Matrix<N, N, T>::identity();
+    A(N - 1, N - 2) = T{R{1}};
+    A(N - 2, N - 1) = T{R{1}};
+    A(N - 1, N - 1) = T{R{1} + (static_cast<R>(ulps) * eps<T>())};
+    return A;
+}
+
+template<size_t N, typename T>
+void check_floor() {
+    CAPTURE(N);
+    constexpr int below = 32 * static_cast<int>(N);
+    static_assert(!cholesky(at_the_floor<N, T>(below)).has_value(), "the storage form refuses a pivot just under its floor");
+    static_assert(cholesky(at_the_floor<N, T>(below + 1)).has_value(), "and accepts one just over it");
+    // Not at run time in complex float: under -ffast-math GCC divides a vector of floats by a reciprocal
+    // estimate (RCPPS), whose 1/1 is 1 − 2⁻²⁴. The pivot is then δ to an ulp, and either form, vectorized
+    // or not, can come out on either side of the floor: compile time holds that case.
+    if constexpr (!damp::is_same_v<T, complex<float>>) {
+        CHECK(factors_agree<true>(handed_over(at_the_floor<N, T>(below)), false));
+        CHECK(factors_agree<false>(handed_over(at_the_floor<N, T>(below)), false));
+        CHECK(factors_agree<true>(handed_over(at_the_floor<N, T>(below + 1)), true));
+        CHECK(factors_agree<false>(handed_over(at_the_floor<N, T>(below + 1)), true));
+    }
+}
+
+/** @brief @p T's entry with @p x as its real part, or as its imaginary part when @p imaginary (a complex T). */
+template<typename T>
+[[nodiscard]] T entry_of(scalar_type_t<T> x, bool imaginary) {
+    if constexpr (damp::is_floating_point_v<T>) {
+        static_cast<void>(imaginary);
+        return x;
+    } else {
+        return imaginary ? T{scalar_type_t<T>{0}, x} : T{x, scalar_type_t<T>{0}};
+    }
+}
+
+} // namespace
+
+TEST_SUITE("cholesky kernels agree") {
+    TEST_CASE_TEMPLATE("on positive definite and Hermitian matrices", T, float, double, complex<float>, complex<double>) {
+        check_positive_definite<1, T>();
+        check_positive_definite<2, T>();
+        check_positive_definite<3, T>();
+        check_positive_definite<5, T>();
+        check_positive_definite<8, T>();
+    }
+
+    TEST_CASE_TEMPLATE("on an indefinite matrix", T, float, double, complex<float>, complex<double>) {
+        using R = scalar_type_t<T>;
+        constexpr Matrix<3, 3, T> indefinite{{T{R{2}}, T{R{1}}, T{R{0}}}, {T{R{1}}, T{R{2}}, T{R{3}}}, {T{R{0}}, T{R{3}}, T{R{1}}}};
+        static_assert(!cholesky(indefinite).has_value());
+        CHECK(factors_agree<true>(handed_over(indefinite), false));
+        CHECK(factors_agree<false>(handed_over(indefinite), false));
+        const Matrix<1, 1, T> negative{{T{R{-1}}}};
+        CHECK(factors_agree<true>(handed_over(negative), false));
+    }
+
+    TEST_CASE_TEMPLATE("on a pivot either side of its floor", T, float, double, complex<float>, complex<double>) {
+        check_floor<2, T>();
+        check_floor<3, T>();
+        check_floor<5, T>();
+    }
+
+    TEST_CASE_TEMPLATE("on a NaN or an Inf in the lower triangle, and past one in the upper", T, float, double, complex<float>, complex<double>) {
+        using R = scalar_type_t<T>;
+        constexpr bool complex_entries = !damp::is_floating_point_v<T>;
+        struct Spot {
+            size_t row;
+            size_t col;
+        };
+        for (const Spot s : {Spot{0, 0}, Spot{2, 2}, Spot{1, 0}, Spot{3, 1}, Spot{3, 2}}) {
+            for (const R bad : {runtime_nan<R>(), runtime_inf<R>(), -runtime_inf<R>()}) {
+                for (const bool imaginary : {false, complex_entries}) {
+                    CAPTURE(s.row);
+                    CAPTURE(s.col);
+                    CAPTURE(imaginary);
+                    auto A = handed_over(positive_definite<4, T>());
+                    A(s.row, s.col) = entry_of<T>(bad, imaginary);
+                    CHECK(factors_agree<true>(A, false));
+                    CHECK(factors_agree<false>(A, false));
+                    // Only the lower triangle is read: its mirror image above the diagonal is not.
+                    if (s.row != s.col) {
+                        auto upper = handed_over(positive_definite<4, T>());
+                        upper(s.col, s.row) = entry_of<T>(bad, imaginary);
+                        CHECK(factors_agree<true>(upper, true));
+                        CHECK(factors_agree<false>(upper, true));
+                    }
+                }
+            }
+        }
+    }
+}
+
 namespace {
 
 template<typename T>

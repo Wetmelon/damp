@@ -161,7 +161,8 @@ template<size_t N, size_t M, typename T, typename VT = damp::remove_const_t<T>>
  *
  * g++'s constant evaluator inlines nothing and counts every call, as in forward_solved(). At run
  * time GCC makes better code of the operator() form (on storage the codegen budget's ESKF update
- * grew by 1.3% at -O2), so a tick keeps that.
+ * grew by 1.3% at -O2), so a tick keeps that. A change to one copy goes into both:
+ * tests/test_decomposition.cpp ("cholesky kernels agree") runs the two on the same matrices.
  */
 template<bool Reciprocals, size_t N, size_t M, typename T, typename R>
 constexpr void cholesky_swept_stored(const Matrix<N, N, T>& L, const damp::array<R, N>& inv, const Matrix<N, M, T>& B, Matrix<N, M, T>& X) {

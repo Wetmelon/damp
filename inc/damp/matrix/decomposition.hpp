@@ -141,7 +141,9 @@ namespace detail {
  *
  * g++'s constant evaluator inlines nothing and counts every call, and operator()'s cost a design's
  * factorizations more than the arithmetic. At run time GCC makes better code of the operator()
- * form (on storage the codegen budget's ESKF update grew by 2% at -Os), so a tick keeps that.
+ * form (on storage the codegen budget's ESKF update grew by 2% at -Os, and still by about 1% with the storage
+ * passed as __restrict__ parameters), so a tick keeps that. A change to one copy goes into both:
+ * tests/test_decomposition.cpp ("cholesky kernels agree") runs the two on the same matrices.
  */
 template<bool Reciprocals, size_t N, typename T>
 [[nodiscard]] constexpr bool cholesky_lower_stored(const Matrix<N, N, T>& A, Matrix<N, N, T>& L, damp::array<scalar_type_t<T>, N>& inv) {
