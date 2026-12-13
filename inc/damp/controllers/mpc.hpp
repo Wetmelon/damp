@@ -2330,18 +2330,30 @@ template<
     constexpr size_t NID = input_delay_states<Delay>;
     constexpr size_t NXL = NX + (NID * NU); // the QP's: the plant, then the input's delay states (the filter's has the late readings' after them)
     const auto&      in = input_delay_of(delay);
-    const auto       m = sampled_model(sys, Ts, D, in); // the QP's model
+    constexpr bool   kLate = !damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>; // a late reading: its delay states are the filter's alone
+    const auto       m = sampled_model(sys, Ts, D, in);                                   // the QP's model
     //! The filter's and the target's model, sampled once for both: the QP's, unless a late reading's
     //! delay states set it apart
     const auto mf = [&] {
-        if constexpr (damp::is_same_v<damp::remove_cvref_t<decltype(in)>, Delay>) {
-            return m;
-        } else {
+        if constexpr (kLate) {
             return sampled_model(sys, Ts, D, delay);
+        } else {
+            return m;
         }
     }();
-    const auto Bm = measured_channel<D>(sys, Ts, measured, delay);                                                        // on the filter's model
-    const auto kf = filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point); // its readings and inputs absolute about a point
+    //! The disturbance model's channels on the QP's model, worked out once: the filter's too without a late reading
+    const auto channels = [&] {
+        using Channels = decltype(disturbance_channels(spec, sys, m.law, Ts));
+        return (m.status == DesignStatus::ok) ? disturbance_channels(spec, sys, m.law, Ts) : Channels{};
+    }();
+    const auto Bm = measured_channel<D>(sys, Ts, measured, delay); // on the filter's model
+    const auto kf = [&] {                                          // its readings and inputs absolute about a point
+        if constexpr (kLate) {
+            return filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf), Bm), point);
+        } else {
+            return filter_at<NID>(with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &mf, &channels), Bm), point);
+        }
+    }();
     const auto aim = target_spec_of(spec, held);
     const auto map = held_map_of<NY, T>(aim);
     using Aim = damp::remove_cvref_t<decltype(aim)>;
@@ -2353,7 +2365,6 @@ template<
         return set_status(out, first_failure(kf.status, m.status, Bm ? DesignStatus::ok : DesignStatus::bad_weights)); // a delay refused, a non-finite B_d
     }
     //! The QP predicts and weighs every output of the law's model (and bounds the ones an OutputLimits lists), the estimate riding B_d and C_d, then the measured d riding its channel
-    const auto         channels = disturbance_channels(spec, sys, m.law, Ts);
     const auto         cost = mpc_continuous_cost<D>(sys, side_by_side(channels.Bd_c, measured.Bd), Ts, input_delays_of<NU>(in, Ts));
     const auto         about = constraints_about<NXL, NID>(constraints, point); // about a point, on the deviations
     Matrix<NXL, ND, T> Bd{};

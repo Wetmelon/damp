@@ -847,7 +847,8 @@ template<size_t NID, size_t NX, size_t NU, size_t NY, typename T, size_t NW, siz
  * ẋ = Ax + B_d d + Gw, ḋ = w_d (Van Loan, cross terms included), on a late reading what the plant
  * and d moved up to when it was taken (late_reading_noise), so G on the model is I. The model is
  * augmented_filter_model()'s, the one the placed and given filters estimate on; this adds its noise.
- * @p model is the model of @p sys with @p delay when the caller has sampled it already, else null.
+ * @p model is the model of @p sys with @p delay when the caller has sampled it already, else null,
+ * and @p channels the disturbance's channels on it when the caller has worked them out, else null.
  *
  * @return The model and its noise; status sampled_model()'s refusal of the plant, Ts or the delay,
  *         bad_weights for an entry that is not finite (the disturbance's channels included), not_detectable when the augment is not
@@ -863,7 +864,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const KalmanNoise<NW, NV, T>&                                            noise,
     const Spec&                                                              spec,
     const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     static_assert(ND <= NY, "Estimating ND disturbances needs at least ND independent readings (ND <= NY).");
@@ -872,7 +874,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     constexpr size_t         NXK = NXE + ND;
     constexpr size_t         NWK = (D == Domain::plant) ? (NW + ND) : NXK;
     using Model = FilterModel<NXK, NU, NY, T, NWK, NV>;
-    const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model); // d on a late reading as it was when taken
+    const auto am = augmented_filter_model<D>(sys, Ts, spec, delay, model, channels); // d on a late reading as it was when taken
     if (am.status != DesignStatus::ok) {
         return Model{.status = am.status}; // the plant, Ts or the delay; a CustomDisturbance's B_d or C_d not finite: before the detectability test reads it
     }
@@ -944,7 +946,8 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
  *        when @p delay is an InputDelay, then the disturbance of @p spec, with its walk), in the
  *        plant's own time domain (@p D plant) or sampled at @p Ts. @p model is the model of @p sys
  *        with @p delay when the caller has sampled it already (sampled_model(sys, Ts, D, delay)),
- *        else null.
+ *        else null, and @p channels the disturbance's channels on it when the caller has worked
+ *        them out (disturbance_channels), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename Delay = NoDelay>
 [[nodiscard]] constexpr auto kalman_design(
@@ -953,11 +956,13 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const KalmanNoise<NW, NV, T>&                                            noise,
     const Spec&                                                              spec,
     const Delay&                                                             delay = Delay{},
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
 ) {
     constexpr size_t ND = disturbance_states<Spec, NU, NY, NW>;
     if constexpr (ND == 0) {
         static_cast<void>(spec);
+        static_cast<void>(channels); // no disturbance model: no channels
         if constexpr (D == Domain::plant) {
             static_cast<void>(Ts);
             static_cast<void>(model);
@@ -966,7 +971,7 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
             return kalman_sampled(sys, Ts, noise, delay, model);
         }
     } else {
-        const auto m = disturbance_filter_model<D>(sys, Ts, noise, spec, delay, model);
+        const auto m = disturbance_filter_model<D>(sys, Ts, noise, spec, delay, model, channels);
         using Result = decltype(with_disturbance_states<ND>(kalman_plain(m.sys, m.noise)));
         if (m.status != DesignStatus::ok) {
             return refused<Result>(m.status);

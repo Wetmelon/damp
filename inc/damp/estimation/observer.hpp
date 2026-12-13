@@ -237,7 +237,9 @@ template<size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, type
  *        GivenGain (given_filter_design), each the ObserverResult of its kind. design::observer's,
  *        design::state_feedback's and design::mpc's. @p model is the model of @p sys with @p delay
  *        when the caller has sampled it already (sampled_model(sys, Ts, D, delay), as a law's design
- *        has for its own), else null: the filter's design samples it.
+ *        has for its own), else null: the filter's design samples it. @p channels are the
+ *        disturbance model's channels on it when the caller has worked them out
+ *        (disturbance_channels, as design::mpc has for its QP), else null.
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Filter, typename Spec, typename Delay>
 [[nodiscard]] constexpr auto filter_design(
@@ -246,14 +248,15 @@ template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_
     const Filter&                                                            filter,
     const Spec&                                                              spec,
     const Delay&                                                             delay,
-    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>* model = nullptr,
+    const channels_t<Spec, Delay, NX, NU, NY, T, NW>*                        channels = nullptr
 ) {
     if constexpr (OptionOf<Filter, kind::KalmanNoise>) {
-        return kalman_design<D>(sys, Ts, filter, spec, delay, model);
+        return kalman_design<D>(sys, Ts, filter, spec, delay, model, channels);
     } else if constexpr (requires { filter.poles; }) {
-        return placed_filter_design<D>(sys, Ts, filter, spec, delay, model);
+        return placed_filter_design<D>(sys, Ts, filter, spec, delay, model, channels);
     } else {
-        return given_filter_design<D>(sys, Ts, filter.M, spec, delay, model);
+        return given_filter_design<D>(sys, Ts, filter.M, spec, delay, model, channels);
     }
 }
 
