@@ -51,9 +51,9 @@ struct IntegralAction {
     [[no_unique_address]] CiMatrix     Ci{};                          ///< Integrated outputs: e = r − Ci·(measurement)
     [[no_unique_address]] CiuMatrix    Ci_u{};                        ///< Ci·D: the integrated outputs' feedthrough of the input
     [[no_unique_address]] Step         step{held_or_off<Step>(T{1})}; ///< Per-sample integrator gain: the design's Ts (xi += Ts·e ≈ ∫e dt); none on a `constexpr` design's Law, whose is the type's
-    ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough
+    ColVec<NI, T>                      e{};                           ///< Error held from control for the next predict, before the input's feedthrough (after a predict, the feedthrough Ci·D·u of the input it took: a second integrates 0)
     [[no_unique_address]] HeldY        y{};                           ///< Measurement from the last update (with an estimator)
-    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with
+    ColVec<NU, T>                      asked{};                       ///< The law's last command before its limits, and the feedforward a back_calculate reported added outside it: what the applied input is compared with (moved with ξ by each predict, to the command asked at the new ξ)
     [[no_unique_address]] UnwindMatrix unwind{};                      ///< (∂u/∂ξ)⁺: what back-calculation moves ξ by per unit of a clamp's excess (dense, or a constant of a Law<kRes, T>)
 };
 
@@ -486,24 +486,16 @@ public:
     /**
      * @brief Time update with the input the plant received over the last period (back_calculate's,
      *        else the last command): the integrators advance by what of their step a clamp
-     *        leaves them (integrate), the estimator predicts.
+     *        leaves them (integrate), the estimator predicts, and the command asked moves with the
+     *        integrators to the command at their new value (move_asked).
      */
     constexpr void predict() {
         if constexpr (NI > 0) {
-            integrate();
-        }
-        if constexpr (kEstimated && NMD > 0) {
-            estimator.predict(detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
-        } else if constexpr (kEstimated) {
-            estimator.predict(applied_.applied);
-        }
-        if constexpr (NID > 0 && !kEstimated) {
-            for (size_t i = NXL; i-- > NX + NU;) { // oldest first: each delay state takes the one before it
-                x_(i) = x_(i - NU);
-            }
-            for (size_t j = 0; j < NU; ++j) {
-                x_(NX + j) = applied_.applied(j);
-            }
+            const ColVec<NI, T> from = integral.xi;
+            time_update();
+            move_asked(from);
+        } else {
+            time_update();
         }
     }
 
@@ -571,7 +563,7 @@ public:
     [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
-        predict();
+        time_update(); // the command control forms replaces the command asked: no move of it with ξ
         if constexpr (!kEstimated && NID == 0) {
             return control_at<Trajectory>(m, r, x_ref, u_ref); // the reading straight to the law, not kept: x_ is update()'s
         } else {
@@ -585,7 +577,7 @@ public:
     [[nodiscard]] constexpr ColVec<NU, T> step(const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
         requires(NMD > 0)
     {
-        predict();
+        time_update(); // the command control forms replaces the command asked: no move of it with ξ
         if constexpr (!kEstimated && NID == 0) {
             return control_at<Trajectory>(m, r, x_ref, u_ref, d); // the reading straight to the law, not kept: x_ is update()'s
         } else {
@@ -603,7 +595,7 @@ public:
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NIn, T>& m)
         requires(NMD == 0)
     {
-        predict();
+        time_update(); // the command follow forms replaces the command asked: no move of it with ξ
         update(m);
         follow(u, [&] { return control<Trajectory>(r, x_ref, u_ref); });
     }
@@ -613,7 +605,7 @@ public:
     constexpr void track(const ColVec<NU, T>& u, const ColVec<NR, T>& r, const ColVec<NX, T>& x_ref, const ColVec<NU, T>& u_ref, const ColVec<NMD, T>& d, const ColVec<NIn, T>& m)
         requires(NMD > 0)
     {
-        predict();
+        time_update(); // the command follow forms replaces the command asked: no move of it with ξ
         update(m);
         follow(u, [&] { return control<Trajectory>(r, x_ref, u_ref, d); });
     }
@@ -1432,6 +1424,47 @@ private:
         return c;
     }();
 
+    /** @brief The integrators' columns of K, the last NI: the ones ∂u/∂ξ = −K reads (command_move). */
+    static constexpr damp::array<bool, NK> kIntegratorColumns = [] {
+        damp::array<bool, NK> c{};
+        for (size_t j = NXL; j < NK; ++j) {
+            c[j] = true;
+        }
+        return c;
+    }();
+
+    /** @brief A move of the integrators, read at K's columns: at integrator i's column, entry i of the move (command_move). */
+    struct IntegratorMove {
+        const ColVec<NI, T>* dxi{}; ///< The move of ξ
+
+        /** @brief The move's entry at K's column @p C, one of the integrators'. */
+        template<size_t C>
+        [[nodiscard]] constexpr T at() const {
+            static_assert(C >= NXL, "Only the integrators' columns of K read a move of ξ.");
+            return (*dxi)(C - NXL);
+        }
+    };
+
+    /**
+     * @brief ∂u/∂ξ·@p dxi: the move of the command a move of the integrators by dxi makes, −K's
+     *        integrator columns times it, each input's row over the entries the gain's store holds
+     *        (a `constexpr` design's zeros no code), with no read of K at an index the compiler does
+     *        not know
+     */
+    [[nodiscard]] constexpr ColVec<NU, T> command_move(const ColVec<NI, T>& dxi) const
+        requires(NI > 0)
+    {
+        ColVec<NU, T> out{};
+        command_move_rows(out, IntegratorMove{&dxi}, damp::make_index_sequence<NU>{});
+        return out;
+    }
+
+    /** @brief command_move()'s inputs @p I. */
+    template<size_t... I>
+    constexpr void command_move_rows(ColVec<NU, T>& out, const IntegratorMove& move, damp::index_sequence<I...> /*inputs*/) const {
+        ((out[I] = -detail::store_row_times<I, kIntegratorColumns>(K, move)), ...);
+    }
+
     /**
      * @brief z = [x − x*; ξ], what K multiplies, read in its pieces at K's columns and never built:
      *        x − x* on the plant's states, x − u* on the delay states (each one's reference is the input
@@ -1710,6 +1743,49 @@ private:
     }
 
     /**
+     * @brief predict() but the command asked's move: the integrators (integrate), the estimator and
+     *        the delay states. What step() and track() predict with: the command their control
+     *        forms next replaces the command asked, so moving it with ξ would be work for nothing.
+     */
+    constexpr void time_update() {
+        if constexpr (NI > 0) {
+            integrate();
+        }
+        if constexpr (kEstimated && NMD > 0) {
+            estimator.predict(detail::stacked(applied_.applied, measured_)); // the measured d the last control took, held over the period
+        } else if constexpr (kEstimated) {
+            estimator.predict(applied_.applied);
+        }
+        if constexpr (NID > 0 && !kEstimated) {
+            for (size_t i = NXL; i-- > NX + NU;) { // oldest first: each delay state takes the one before it
+                x_(i) = x_(i - NU);
+            }
+            for (size_t j = 0; j < NU; ++j) {
+                x_(NX + j) = applied_.applied(j);
+            }
+        }
+    }
+
+    /**
+     * @brief The command asked moved with the integrators from @p from to where they are, by
+     *        ∂u/∂ξ·Δξ (command_move): the command at the new ξ and the state the last control met
+     *
+     * Both anti-windups keep the command asked so. A back_calculate before the next control
+     * compares the input it reports with it, and so does a second predict (a missed tick): the
+     * law's own command at the new ξ is no clamp, and an excess is what the command at the new ξ
+     * is past the clamp. Left at the old ξ's, it read a report of the new ξ's command as a clamp
+     * of ∂u/∂ξ·Δξ, which held part of a conditional step, and a back-calculation took the old
+     * excess back again (#403). Δξ is the move ξ made, after its limits; with one input and one
+     * integrator its command's move is one multiply. step() and track() leave it out
+     * (time_update): their control replaces the command asked.
+     */
+    constexpr void move_asked(const ColVec<NI, T>& from)
+        requires(NI > 0)
+    {
+        integral.asked = ColVec<NU, T>(integral.asked + command_move(ColVec<NI, T>(integral.xi - from)));
+    }
+
+    /**
      * @brief Integrate the held error less the applied input's feedthrough Ci·D·u, into the
      *        integrators' limits, against a clamp (the input and move limits, the demand limit, or
      *        one back_calculate reported): each integrator takes the part of its step h·eᵢ that the
@@ -1727,11 +1803,18 @@ private:
      * every target and under any floating-point flags, not a rounding of two formulas. Neither
      * anti-windup decides on it: both take it in proportion, so an excess that rounds to a few
      * ulps moves the integrators by as little.
+     *
+     * The held error is left at the feedthrough Ci·D·u of the input just applied, as
+     * point_error() starts it: a second predict before the next control (a missed tick) integrates
+     * what a back_calculate in between moved that feedthrough by, −h·Ci·D·Δu, and 0 without one,
+     * not −h·Ci·D·u. The same product forms both, so with no report between them the second
+     * difference is 0 on the same operands.
      */
     constexpr void integrate()
         requires(NI > 0)
     {
-        const ColVec<NI, T> e = integral.e - (integral.Ci_u * applied_.applied);
+        const ColVec<NI, T> fed(integral.Ci_u * applied_.applied); // no code where D = 0 on a `constexpr` design's Law: the product is masked
+        const ColVec<NI, T> e = integral.e - fed;
         const T             h = integrator_step();
         if constexpr (Store::constant) {
             if constexpr (Store::kTrackingTime > T{0}) { // the design's choice: the other is no code
@@ -1744,8 +1827,7 @@ private:
         } else {
             integrate_within_clamp(e, h);
         }
-        integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls xi in
-        integral.e = ColVec<NI, T>{};
+        integral.e = fed; // the period's error taken: a predict before the next control integrates 0, as point_error()'s start
     }
 
     /** @brief The change of ξ that takes the last command onto the input applied: (∂u/∂ξ)⁺ times the excess, the applied input less the command asked (0 where no clamp cut). */
@@ -1753,9 +1835,19 @@ private:
         return ColVec<NI, T>(integral.unwind * ColVec<NU, T>(applied_.applied - integral.asked));
     }
 
-    /** @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the excess, the applied input less the command asked, through (∂u/∂ξ)⁺. */
+    /**
+     * @brief Back-calculation: the integrators advance by h·e and take back min(Ts/T_t, 1) of the
+     *        excess, the applied input less the command asked, through (∂u/∂ξ)⁺, into their limits
+     *
+     * The excess is the last command's, asked at the ξ before this predict; predict() then moves
+     * the command asked with ξ (move_asked). A second predict before the next control takes back
+     * what the command at the new ξ is still past the clamp:
+     * at T_t ≤ Ts with at least as many integrators as inputs, nothing more after the first
+     * predict's step, so the command rests on the limit, where the old excess taken again put it
+     * as far past the limit's other side.
+     */
     constexpr void unwind_against_clamp(const ColVec<NI, T>& e, T h) {
-        integral.xi = ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * excess_in_xi()));
+        integral.xi = clamp_integral(ColVec<NI, T>((integral.xi + (h * e)) + (back_calculation_share() * excess_in_xi()))); // a limit narrowed at run time pulls ξ in
     }
 
     /**
@@ -1785,6 +1877,7 @@ private:
      * and leaves it once the step no longer covers the fall. It is the PID's hold
      * (detail::hold_against_clamp), which takes back at most the excess and the step, on the
      * excess the law last measured; through (∂u/∂ξ)⁺ it covers several inputs and integrators.
+     * predict() moves the command asked with the integrators, as under back-calculation (move_asked).
      *
      * @see "Advanced PID Control" (Åström & Hägglund, 2006), §3.5: conditional integration
      * @see "Conditioning technique, a general anti-windup and bumpless transfer method" (Hanus,
@@ -1797,6 +1890,7 @@ private:
             const T up = damp::max(step, T{0}); // the step's ends are 0 and step: up the upper, step − up the lower, exactly
             integral.xi(i) += damp::max(step - up, damp::min(up, step + w(i)));
         }
+        integral.xi = clamp_integral(integral.xi); // held or not: a limit narrowed at run time pulls ξ in
     }
 };
 

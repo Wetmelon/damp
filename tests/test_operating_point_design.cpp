@@ -341,6 +341,10 @@ void check_at_rest(Law& law, const Reading& reading) {
         for (int k = 0; k < 4; ++k) {
             CHECK(within_ulps(law.step(r, reading), u_op, T{8}, u_op));
             CHECK(damp::abs(law.integral.xi(0)) <= T{8} * eps<T>()); // the first predict integrated −Ts·Ci·D·u_op
+            if (k % 2 == 1) {
+                law.predict(); // the ISR's trailing predict: the next step's is a second with no control between, which integrated −Ts·Ci·D·u_op (#403)
+                CHECK(damp::abs(law.integral.xi(0)) <= T{8} * eps<T>());
+            }
         }
         law.reset();
     }
