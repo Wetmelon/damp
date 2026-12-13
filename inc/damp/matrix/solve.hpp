@@ -389,7 +389,10 @@ namespace detail {
  *
  * The factors are lu_decomposition()'s, which accepted every pivot of U (finite, and above its
  * floor) and gave L a unit diagonal, so neither substitution tests its pivots again, and the result
- * always holds X. B is permuted through its storage, as the substitutions read theirs.
+ * always holds X. B is permuted through its storage, as the substitutions read theirs, and L Y = P B
+ * is solved without dividing by L's diagonal: x / 1 is x, so Y is forward_solved()'s, bit for bit.
+ * Y is a matrix of its own: solved in place in P B, the sweep vectorized otherwise at -O3
+ * -ffast-math on x86-64-v3 and moved a design made at run time by an ulp or two.
  */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> lu_solved(
@@ -410,8 +413,20 @@ template<size_t N, size_t M, typename T>
             pp[(r * M) + c] = row[c];
         }
     }
-    const auto Y = detail::forward_solved(L.lower_triangle(), B_perm); // L Y = P B
-    return detail::backward_solved(U.upper_triangle(), *Y);            // U X = Y
+    Matrix<N, M, T> Y{detail::unfilled}; // L Y = P B: every entry written before it is read
+    const T* const  lp = L.data();
+    T* const        yp = Y.data();
+    for (size_t col = 0; col < M; ++col) {
+        for (size_t i = 0; i < N; ++i) {
+            const T* const lrow = lp + (i * N);
+            T              sum = pp[(i * M) + col];
+            for (size_t j = 0; j < i; ++j) {
+                sum -= lrow[j] * yp[(j * M) + col];
+            }
+            yp[(i * M) + col] = sum;
+        }
+    }
+    return detail::backward_solved(U.upper_triangle(), Y); // U X = Y
 }
 
 } // namespace detail
