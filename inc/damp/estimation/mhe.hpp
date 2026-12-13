@@ -991,6 +991,8 @@ template<Domain D, size_t NH, PlantModel P, typename Noise, typename... Opts>
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
  *   (LinearizationResult::drift): the window's deviation model would rest at x_op under u_op,
  *   where the model moves.
+ * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
+ *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
  *
  * @par Algorithm
  * Each tick minimizes, over the NH + 1 window states x₀ … x_NH, the cost

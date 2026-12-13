@@ -144,7 +144,7 @@ using plant_scalar_t = plant_shape<plant_t<P>>::T;
  * Every design that takes a PlantModel calls it, so each refuses a point that is not at rest: its
  * law or filter would hold x_op with u_op, where the model moves. A StateSpace has no model to
  * ask, with or without an OperatingPoint option. A linearization about no point (at the origin,
- * carries_point false) is also refused, with not_at_rest, where its output there is not 0
+ * carries_point false) is also refused, with output_offset, where its output there is not 0
  * (reads_zero()): its law reads y as it is, and would take that offset for a deviation.
  */
 template<PlantModel P>
@@ -155,7 +155,10 @@ template<PlantModel P>
     } else if (!plant.success) {
         return plant.status;
     } else if constexpr (!carries_point<P>()) {
-        return (plant.at_rest() && plant.reads_zero()) ? DesignStatus::ok : DesignStatus::not_at_rest;
+        if (!plant.at_rest()) {
+            return DesignStatus::not_at_rest;
+        }
+        return plant.reads_zero() ? DesignStatus::ok : DesignStatus::output_offset;
     } else {
         return plant.at_rest() ? DesignStatus::ok : DesignStatus::not_at_rest;
     }

@@ -282,6 +282,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, typename T>
  * - `invalid_parameter`: an operating point with an entry that is not finite.
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
  *   (LinearizationResult::drift): the feedforward would hold u_op at x_op, where the model moves.
+ * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
+ *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
  *
  * @par Algorithm
  * B⁺ comes from the Householder QR of B, B = QR, as R⁻¹Qᵀ by back substitution: no normal
@@ -1049,6 +1051,8 @@ template<typename... Opts, PlantModel P, size_t NX, size_t NU, size_t NP, typena
  * - `not_at_rest`: a linearization as the plant whose point is not an equilibrium of its model
  *   (LinearizationResult::drift): a reference held at y_op would return the point, where the
  *   model moves.
+ * - `output_offset`: a linearization without an OperatingPoint whose output at the origin,
+ *   h(0, 0), is not 0: the law, about no point, would take it for a deviation.
  *
  * @par Algorithm
  * The inverse decouples the controlled outputs, then splits its zero dynamics at the unit circle.

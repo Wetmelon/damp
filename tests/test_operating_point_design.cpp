@@ -613,8 +613,8 @@ TEST_SUITE("Operating point designs") {
         const auto            unnamed = design::linearize(f, biased);
         CHECK(unnamed.success);
         CHECK_FALSE(unnamed.reads_zero());
-        CHECK(design::state_feedback(unnamed, kTs, kWeights).status == design::DesignStatus::not_at_rest);
-        CHECK(design::kalman(unnamed, kTs, kNoise).status == design::DesignStatus::not_at_rest);
+        CHECK(design::state_feedback(unnamed, kTs, kWeights).status == design::DesignStatus::output_offset);
+        CHECK(design::kalman(unnamed, kTs, kNoise).status == design::DesignStatus::output_offset);
         const auto about = design::state_feedback(design::linearize(f, biased, design::OperatingPoint{}), kTs, kWeights);
         CHECK(about.success);
         CHECK(about.operating_point.y(0) == 0.2);

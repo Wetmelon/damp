@@ -222,9 +222,13 @@ inline constexpr T trim_certificate = static_cast<T>(64 * (NX + NU));
  * Only a linearization given an OperatingPoint, @p OP, is about its point. One without is at the
  * origin and about no point: a design on it is the plain design on to_state_space(), whose law
  * reads y and commands u as they are and holds nothing for a point. It still refuses an origin
- * that is not at rest, and one whose output there, y = h(0, 0), is not 0 (reads_zero()), an offset
- * it would not subtract: `OperatingPoint{}` names the origin as the point, and a design about it
- * subtracts y there.
+ * that is not at rest, and refuses one whose output there, y = h(0, 0), is not 0 (reads_zero()),
+ * an offset it would not subtract, with DesignStatus::output_offset: `OperatingPoint{}` names the
+ * origin as the point, and a design about it subtracts y there.
+ *
+ * So `linearize(f, h)` and `linearize(f, h, OperatingPoint{…})` are of two types, which differ in
+ * @p OP: hold a result with `auto` or `constexpr auto`, and a function that takes either names
+ * `LinearizationResult<NX, NU, NY, T, OP>` with OP a template parameter of its own.
  *
  * @tparam NX States
  * @tparam NU Inputs
@@ -448,7 +452,7 @@ template<bool kStateOutput, typename F, typename H, typename... Opts>
  * about no point: a design on it is the plain design on its Jacobians, as on to_state_space(), and
  * its law holds no point, so `::Tunable` and `::Dense` pay nothing for one. Such a design refuses
  * an origin where y = h(0, 0) is not 0 (LinearizationResult::reads_zero), an offset its law would
- * not subtract: `OperatingPoint{}` linearizes at the origin about it. The result's
+ * not subtract, with DesignStatus::output_offset: `OperatingPoint{}` linearizes at the origin about it. The result's
  * point holds y = h(x, u) there, so a .y given is not read (one of another size than h's does not compile). The sizes come from the point where it
  * gives them, else from the model's parameter types: a plain function, or a struct or lambda with
  * one non-template operator()(x, u) const, gives NX and NU, and so does the point of a generic one,

@@ -11,7 +11,7 @@ and [known limitations](docs/known_limitations.md)).
 
 ### Changed
 
-- Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with `not_at_rest` and takes `OperatingPoint{}` ([#396](https://github.com/Wetmelon/damp/issues/396)).
+- Breaking: `design::linearize` without an `OperatingPoint` gives a result about no point, so a design on it is the plain design and its `::Tunable` and `::Dense` hold no zero point; a model whose output at the origin isn't 0 is refused with the new `DesignStatus::output_offset` and takes `OperatingPoint{}` ([#396](https://github.com/Wetmelon/damp/issues/396)).
 
 ### Fixed
 
