@@ -1481,18 +1481,32 @@ private:
 
         static constexpr bool kLessPoint = kPointState && AboutPoint; ///< x* about the point, on a measured state: x_op off first
 
+        /**
+         * @brief @p v less entry @p I of the point's store @p p, formed (detail::formed) where the
+         *        store holds one: K multiplies it, and under fast-math K·(x − x_op) with K and x_op
+         *        constants of a Law's type folds to K·x − K·x_op, rounded at K·x_op's resolution
+         */
+        template<size_t I, typename S>
+        [[nodiscard]] static constexpr T less_point(T v, const S& p) {
+            if constexpr (detail::store_holds<S, I, 0>()) {
+                return detail::formed(detail::less_column_entry<I>(v, p));
+            } else {
+                return v;
+            }
+        }
+
         /** @brief z's entry @p C: on a measured state about a point, (x − x_op) − x*, the deviation first. */
         template<size_t C>
         [[nodiscard]] constexpr T at() const {
             if constexpr (C < NX) {
                 if constexpr (kLessPoint) {
-                    return detail::less_column_entry<C>((*x)(C), point->x) - (*x_ref)(C);
+                    return less_point<C>((*x)(C), point->x) - (*x_ref)(C);
                 } else {
                     return (*x)(C) - (*x_ref)(C);
                 }
             } else if constexpr (C < NXL) {
                 if constexpr (kLessPoint) {
-                    return detail::less_column_entry<(C - NX) % NU>((*x)(C), point->u) - (*u_ref)((C - NX) % NU);
+                    return less_point<(C - NX) % NU>((*x)(C), point->u) - (*u_ref)((C - NX) % NU);
                 } else {
                     return (*x)(C) - (*u_ref)((C - NX) % NU);
                 }
@@ -1711,7 +1725,16 @@ private:
         return command<AboutPoint>(u_ref, Deviation<NS, AboutPoint>{&x, &x_ref, &u_ref, integrator_state(), point_state()});
     }
 
-    /** @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p r and the measurement, with the feedthrough @p fed (Ci·D·u) it carries added back. */
+    /**
+     * @brief The law (reference_law<@p AboutPoint>), then the integrators' error from @p r and the
+     *        measurement, with the feedthrough @p fed (Ci·D·u) it carries added back
+     *
+     * About a point each difference of large terms is formed (detail::formed) before the next term
+     * meets it: on the measured state r comes less its value at the point, then Ci·x, absolute, is
+     * taken off it; through a filter r and the reading are both absolute, and their difference is
+     * formed before the feedthrough adds to it. Under fast-math (r + Ci·D·u) − y would otherwise
+     * round the feedthrough at r's resolution every tick: 2.4e-4 at r = 4096 in float.
+     */
     template<bool AboutPoint, size_t NS, size_t NMeas>
     [[nodiscard]] constexpr ColVec<NU, T> integral_law(
         const ColVec<NI, T>&    r,
@@ -1722,7 +1745,13 @@ private:
         const ColVec<NI, T>&    fed
     ) {
         const ColVec<NU, T> u = reference_law<AboutPoint>(x, x_ref, u_ref);
-        integral.e = ColVec<NI, T>((r - (integral.Ci * meas)) + fed);
+        if constexpr (kPointIntegral) {
+            integral.e = ColVec<NI, T>((detail::formed(r) - (integral.Ci * meas)) + fed); // r − r_op, formed
+        } else if constexpr (kPoint) {
+            integral.e = ColVec<NI, T>(detail::formed(ColVec<NI, T>(r - (integral.Ci * meas))) + fed); // r − y, both absolute
+        } else {
+            integral.e = ColVec<NI, T>((r - (integral.Ci * meas)) + fed);
+        }
         return u;
     }
 
