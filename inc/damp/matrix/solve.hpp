@@ -386,6 +386,10 @@ namespace detail {
  *
  * One factorization for several right-hand sides that are not at hand together, as each step of
  * damp::detail::dare_sda() solves with one matrix for two.
+ *
+ * The factors are lu_decomposition()'s, which accepted every pivot of U (finite, and above its
+ * floor) and gave L a unit diagonal, so neither substitution tests its pivots again, and the result
+ * always holds X. B is permuted through its storage, as the substitutions read theirs.
  */
 template<size_t N, size_t M, typename T>
 [[nodiscard]] constexpr damp::optional<Matrix<N, M, T>> lu_solved(
@@ -397,22 +401,17 @@ template<size_t N, size_t M, typename T>
     const auto& U = damp::get<1>(lu);
     const auto& piv = damp::get<2>(lu);
 
-    // Apply row permutation to B
-    Matrix<N, M, T> B_perm{detail::unfilled}; // every entry written
+    Matrix<N, M, T> B_perm{detail::unfilled}; // P B: every entry written
+    const T* const  bp = B.data();
+    T* const        pp = B_perm.data();
     for (size_t r = 0; r < N; ++r) {
+        const T* const row = bp + (piv[r] * M);
         for (size_t c = 0; c < M; ++c) {
-            B_perm(r, c) = B(piv[r], c);
+            pp[(r * M) + c] = row[c];
         }
     }
-
-    // Forward substitution: solve L * Y = P*B
-    auto Y_opt = mat::solve(L.lower_triangle(), B_perm);
-    if (!Y_opt) {
-        return damp::nullopt;
-    }
-
-    // Backward substitution: solve U * X = Y
-    return mat::solve(U.upper_triangle(), Y_opt.value());
+    const auto Y = detail::forward_solved(L.lower_triangle(), B_perm); // L Y = P B
+    return detail::backward_solved(U.upper_triangle(), *Y);            // U X = Y
 }
 
 } // namespace detail
