@@ -118,13 +118,23 @@ consteval bool check_gain_spec_size() {
  * the integrators' included), checked by design::detail::given_gain_on: every entry finite, and
  * eig(A − B·K) inside the unit circle (the left half plane for the continuous gain).
  *
+ * @p model is the law's model, sampled_model(sys, Ts, D, delay), when the caller has sampled it
+ * already, else null.
+ *
  * @return The design's @p Result as law_design fills it for the LQ cost, S zero (no Riccati
  *         equation); status sampled_model's for the plant, then for a placement invalid_parameter
  *         for a pole that is not finite and the placement kernel's (not_placeable, singular), for a given
  *         gain given_gain_on's (invalid_parameter, not_stabilizable, not_converged)
  */
 template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, typename In>
-[[nodiscard]] constexpr Result placed_or_given_law_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const Spec& spec, const Matrix<NI, NY, T>& Ci, const In& delay) {
+[[nodiscard]] constexpr Result placed_or_given_law_design(
+    const StateSpace<NX, NU, NY, T, NW, NV>&                              sys,
+    T                                                                     Ts,
+    const Spec&                                                           spec,
+    const Matrix<NI, NY, T>&                                              Ci,
+    const In&                                                             delay,
+    const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T, NW, NV>* model = nullptr
+) {
     constexpr size_t NID = input_delay_states<In>;
     constexpr size_t NXL = NX + (NID * NU); // the law's model: the plant, then the delay states
     constexpr size_t NK = NXL + NI;
@@ -153,7 +163,7 @@ template<typename Result, Domain D, size_t NI, size_t NX, size_t NU, size_t NY, 
             return set_status(out, gain.status);
         }
     }
-    const auto m = sampled_model(sys, Ts, D, delay);
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D, delay);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }

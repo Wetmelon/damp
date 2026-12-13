@@ -48,10 +48,17 @@ template<typename Result, size_t NK, size_t NU, typename T>
 /**
  * @brief The law on a measured state: the gain on [x; xi] for the cost of @p w, and the
  *        integrators @p integ (NI > 0), in the design's @p Result. A continuous plant with no Ts
- *        and no integrators gets the continuous law (CARE).
+ *        and no integrators gets the continuous law (CARE). @p model is the plant's model,
+ *        sampled_model(sys, Ts, D), when the caller has sampled it already, else null.
  */
 template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI>
-[[nodiscard]] constexpr Result law_design(const StateSpace<NX, NU, NY, T, NW, NV>& sys, T Ts, const LQRCost<NX, NU, T>& w, const Integrators<NI, NY, T>& integ) {
+[[nodiscard]] constexpr Result law_design(
+    const StateSpace<NX, NU, NY, T, NW, NV>&   sys,
+    T                                          Ts,
+    const LQRCost<NX, NU, T>&                  w,
+    const Integrators<NI, NY, T>&              integ,
+    const SampledModel<NX, NU, NY, T, NW, NV>* model = nullptr
+) {
     const auto& Ci = integ.Ci;
     if (!mat::cholesky(w.R).has_value()) {
         return refused<Result>(DesignStatus::bad_weights); // R not positive definite, on every route
@@ -62,7 +69,7 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
             return with_gain(Result{}, lq);
         }
     }
-    const auto m = sampled_model(sys, Ts, D);
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, D);
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }
@@ -102,15 +109,18 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
 /**
  * @brief The law on a measured state of a continuous plant whose input arrives @p delay late:
  *        the gain on [x; v(k−1); …; v(k−N); ξ] for the continuous cost of @p w, exact (delayed_cost),
- *        and the integrators @p integ (NI > 0), in the design's @p Result.
+ *        and the integrators @p integ (NI > 0), in the design's @p Result. @p model is the delayed
+ *        model, sampled_model(sys, Ts, Domain::sampled, delay), when the caller has sampled it
+ *        already, else null.
  */
 template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t N, typename S, size_t NI>
 [[nodiscard]] constexpr Result delayed_law_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const InputDelay<N, S>&                  delay,
-    const LQRCost<NX, NU, T>&                w,
-    const Integrators<NI, NY, T>&            integ
+    const StateSpace<NX, NU, NY, T, NW, NV>&              sys,
+    T                                                     Ts,
+    const InputDelay<N, S>&                               delay,
+    const LQRCost<NX, NU, T>&                             w,
+    const Integrators<NI, NY, T>&                         integ,
+    const SampledModel<NX + (N * NU), NU, NY, T, NW, NV>* model = nullptr
 ) {
     const auto& Ci = integ.Ci;
     if (!mat::cholesky(w.R).has_value()) {
@@ -121,22 +131,22 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
             return refused<Result>(DesignStatus::bad_weights); // an unweighted integrator
         }
     }
-    const auto m = sampled_model(sys, Ts, Domain::sampled, delay); // a continuous plant, a usable Ts, finite entries, a delay discretize takes
+    const auto m = (model != nullptr) ? *model : sampled_model(sys, Ts, Domain::sampled, delay); // a continuous plant, a usable Ts, finite entries, a delay discretize takes
     if (m.status != DesignStatus::ok) {
         return refused<Result>(m.status);
     }
-    const auto& model = m.law;
+    const auto& law = m.law;
     const auto  inputs = channel_delay_splits<NU>(delay.seconds, Ts, N); // as discretize accepted them
-    const auto  cost = inputs ? delayed_cost(sys, model, *inputs, Ci, w, integ.Q, Ts) : damp::nullopt;
+    const auto  cost = inputs ? delayed_cost(sys, law, *inputs, Ci, w, integ.Q, Ts) : damp::nullopt;
     if (!cost) {
         return refused<Result>(DesignStatus::bad_weights); // a non-finite weight on the sampled plant
     }
     Result out{.Ts = Ts};
     if constexpr (NI == 0) {
-        return with_gain(out, discrete_lqr(model.A, model.B, *cost));
+        return with_gain(out, discrete_lqr(law.A, law.B, *cost));
     } else {
-        const auto im = integral_model(model.A, model.B, model.C, model.D, Ci, Ts);
-        out.integral = IntegralDesign<NI, NX + (N * NU), NU, NY, T>{Ci, Ci * model.C, Ci * model.D, Ts};
+        const auto im = integral_model(law.A, law.B, law.C, law.D, Ci, Ts);
+        out.integral = IntegralDesign<NI, NX + (N * NU), NU, NY, T>{Ci, Ci * law.C, Ci * law.D, Ts};
         return with_gain(out, discrete_lqr(im.A, im.B, *cost));
     }
 }
@@ -145,28 +155,39 @@ template<typename Result, size_t NX, size_t NU, size_t NY, typename T, size_t NW
  * @brief The gain of a design in its `Result`: the LQ gain of @p w (@p gain LQGain), on the plant
  *        (law_design) or on the model with the input delay states of @p delay
  *        (delayed_law_design), or the gain placed at @p gain's poles or given as @p gain on the
- *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0).
+ *        same model (placed_or_given_law_design); with the integrators @p integ (NI > 0). @p model
+ *        is the model of @p sys with @p delay, sampled_model(sys, Ts, D, delay): the law's, unless a
+ *        late reading's delay states set it apart, and the law then samples its own.
  */
 template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, size_t NI, typename Delay, typename LawGain>
 [[nodiscard]] constexpr Result gain_design(
-    const StateSpace<NX, NU, NY, T, NW, NV>& sys,
-    T                                        Ts,
-    const LQRCost<NX, NU, T>&                w,
-    const Integrators<NI, NY, T>&            integ,
-    const Delay&                             delay,
-    const LawGain&                           gain
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const LQRCost<NX, NU, T>&                                                w,
+    const Integrators<NI, NY, T>&                                            integ,
+    const Delay&                                                             delay,
+    const LawGain&                                                           gain,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model
 ) {
     using In = damp::remove_cvref_t<decltype(input_delay_of(delay))>;
+    const auto* law_model = [&] {
+        if constexpr (damp::is_same_v<In, Delay>) {
+            return &model;
+        } else {
+            static_cast<void>(model);
+            return static_cast<const SampledModel<NX + delay_states<In, NU, NY>, NU, NY, T, NW, NV>*>(nullptr);
+        }
+    }();
     if constexpr (!damp::is_same_v<LawGain, LQGain>) {
         static_cast<void>(w); // placed at its poles or given: the weights are the LQ gain's
-        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay));
+        return placed_or_given_law_design<Result, D, NI>(sys, Ts, gain, integ.Ci, input_delay_of(delay), law_model);
     } else if constexpr (damp::is_same_v<In, NoDelay>) {
         static_cast<void>(gain);
         static_cast<void>(delay);
-        return law_design<Result, D>(sys, Ts, w, integ); // a late reading leaves the gain the plant's: only the filter carries it
+        return law_design<Result, D>(sys, Ts, w, integ, law_model); // a late reading leaves the gain the plant's: only the filter carries it
     } else {
         static_cast<void>(gain);
-        return delayed_law_design<Result>(sys, Ts, input_delay_of(delay), w, integ); // a delay only on the sampled form: check_delays
+        return delayed_law_design<Result>(sys, Ts, input_delay_of(delay), w, integ, law_model); // a delay only on the sampled form: check_delays
     }
 }
 
@@ -181,21 +202,22 @@ template<typename Result, Domain D, size_t NX, size_t NU, size_t NY, typename T,
  *
  * The law is u = u_t − K·(x − x_t) about it: for a d held constant, as the MPC holds it over its
  * horizon, that is the LQ law in the deviation from the steady state under d, so no term beyond
- * the target is optimal.
+ * the target is optimal. @p model is that model, sampled_model(sys, Ts, D, delay).
  */
 template<Domain D, size_t NX, size_t NU, size_t NY, typename T, size_t NW, size_t NV, typename Spec, size_t NI, size_t NM, typename Delay>
 [[nodiscard]] constexpr held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T> measured_target(
-    const StateSpace<NX, NU, NY, T, NW, NV>&                               sys,
-    T                                                                      Ts,
-    const Spec&                                                            spec,
-    const Matrix<NI, NY, T>&                                               Ci,
-    const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>& Bm,
-    const Delay&                                                           delay
+    const StateSpace<NX, NU, NY, T, NW, NV>&                                 sys,
+    T                                                                        Ts,
+    const Spec&                                                              spec,
+    const Matrix<NI, NY, T>&                                                 Ci,
+    const damp::optional<Matrix<NX + delay_states<Delay, NU, NY>, NM, T>>&   Bm,
+    const Delay&                                                             delay,
+    const SampledModel<NX + delay_states<Delay, NU, NY>, NU, NY, T, NW, NV>& model
 ) {
     if (!Bm) {
         return refused<held_target_t<Spec, NX, NU, NY, NW, Delay, NM, T>>(DesignStatus::bad_weights); // a non-finite B_d
     }
-    return held_target<D>(sys, Ts, spec, delay, *Bm, Ci);
+    return held_target<D>(sys, Ts, spec, delay, *Bm, Ci, &model);
 }
 
 /**
@@ -281,10 +303,11 @@ template<
     constexpr bool kHeld = DisturbanceModel<OffsetFree> || OptionOf<Track, kind::TrackedOutputs>; // r is the target's
     constexpr bool kTarget = kHeld || (NM > 0);                                                   // a measured d moves every law's target
     const auto     spec = target_spec_of(offset_free, track);
+    const auto     m = sampled_model(sys, Ts, D, delay);               // the law's, the filter's and the target's model, sampled once
     const auto     Bm = measured_channel<D>(sys, Ts, measured, delay); // d on the model, none on the input's delay states
     const auto     estimator = [&] {
         if constexpr (kEstimated) {
-            const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay), Bm); // d a known input after u
+            const auto f = with_measured_inputs(filter_design<D>(sys, Ts, filter, spec, delay, &m), Bm); // d a known input after u
             if constexpr (has_point<Point>) {
                 return with_operating_point<input_delay_states<Delay>>(f, point); // its readings and inputs absolute, about the point
             } else {
@@ -299,7 +322,7 @@ template<
     constexpr size_t NYL = (kEstimated || NI > 0) ? NY : NX; // what the law reads: y with a filter or integrators, else x
     using Result = StateFeedbackResult<NX, NU, T, NI, NYL, damp::remove_cvref_t<decltype(estimator)>, NZ, input_delay_states<Delay>, NM, NDU, !is_unset<Fade>, point_outputs<Point>>;
 
-    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain), limits, integ.tracking_time, handover);
+    Result       out = with_limits(gain_design<Result, D>(sys, Ts, w, integ, delay, gain, m), limits, integ.tracking_time, handover);
     DesignStatus status = out.status;
     out.limits.disturbance = disturbance_limits_of<Result::ND, T>(disturbance_limits);
     if (status == DesignStatus::ok && !out.limits.disturbance.valid()) {
@@ -319,9 +342,9 @@ template<
     if constexpr (kTarget) {
         const auto target = [&] {
             if constexpr (NM == 0) {
-                return target_design<D>(sys, Ts, spec, delay);
+                return target_design<D>(sys, Ts, spec, delay, Matrix<NX + delay_states<Delay, NU, NY>, 0, T>{}, &m);
             } else {
-                return measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay);
+                return measured_target<D>(sys, Ts, spec, integ.Ci, Bm, delay, m);
             }
         }();
         if constexpr (has_point<Point>) {
